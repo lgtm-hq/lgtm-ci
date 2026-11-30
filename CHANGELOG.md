@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.117.0] - 2026-11-30
+
+### Changed
+
+- **sbom**: **BREAKING** — accept only expected, verified files in the release uploader
+  (#1754) (a0dd82f). **Migration:** `docs/migration/v0.117.md` lists each case (file
+  names outside the default list, a full re-run after a successful upload, `python3` on
+  the runner) with its error message and what to set.
+- **comments**: cut the lines before the first heading in one pass (#1737) (7ae3ba6)
+
 ## [0.116.5] - 2026-11-24
 
 ### Fixed
@@ -3874,7 +3884,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.5...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.0...HEAD
+[0.117.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.5...v0.117.0
 [0.116.5]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.4...v0.116.5
 [0.116.4]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.3...v0.116.4
 [0.116.3]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.2...v0.116.3
