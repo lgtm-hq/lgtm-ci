@@ -23,8 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **sbom**: accept only expected, verified files in the release uploader (#1754)
-  (a0dd82f)
+- **sbom**: **BREAKING** — accept only expected, verified files in the release uploader
+  (#1754) (a0dd82f). **Migration:** `docs/migration/v0.117.md` lists each case (file
+  names outside the default list, a full re-run after a successful upload, `python3` on
+  the runner) with its error message and what to set.
 - **comments**: cut the lines before the first heading in one pass (#1737) (7ae3ba6)
 
 ## [0.116.5] - 2026-11-24
