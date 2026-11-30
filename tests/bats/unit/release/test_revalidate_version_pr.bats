@@ -1,0 +1,555 @@
+#!/usr/bin/env bats
+# SPDX-License-Identifier: MIT
+# Purpose: Tests for scripts/ci/release/revalidate-version-pr.sh (#910)
+#
+# A real bare origin with clones holds the branch and tag states; a stub gh
+# holds the API states. Cases refer to the #910 consumer-side cases.
+
+load "../../../helpers/common"
+load "../../../helpers/github_env"
+load "../../../helpers/release_state"
+
+SCRIPT="${PROJECT_ROOT}/scripts/ci/release/revalidate-version-pr.sh"
+
+setup() {
+	setup_temp_dir
+	setup_github_env
+	rs_setup_world
+	BASE="$(rs_remote_tip)"
+	# The prepared release changes, uncommitted, as create-pull-request sees them.
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	# Recorded by the token-free step before revalidation (fix round 1).
+	TREE="$(rs_prepared_tree)"
+}
+
+teardown() {
+	teardown_github_env
+	teardown_temp_dir
+}
+
+run_revalidate() {
+	run env REPO="$RS_REPO" DEFAULT_BRANCH=main BASE_SHA="$BASE" PREPARED_TREE="$TREE" NEXT_VERSION=1.1.0 \
+		TAG_PREFIX=v BRANCH_PREFIX=release/v BRANCH=release/v1.1.0 RELEASE_AUTHOR="$RS_BOT" "$@" \
+		bash -c 'cd "$RS_WORK" && "$0" 2>&1' "$SCRIPT"
+}
+
+@test "case 1 ordinary: main is the base, nothing released, no PR: publish" {
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_line "outcome=publish"
+	assert_line "pr-number="
+}
+
+@test "case 16 repeat run: own PR with the same base and tree is a green no-op naming that PR" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	run_revalidate
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=unchanged"
+	assert_line "pr-number=42"
+}
+
+@test "case 17 own PR on an older base: updated, not a second PR" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=42"
+}
+
+@test "case 17 own PR on the same base with different content: updated" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE" "older changelog")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=42"
+}
+
+@test "case 14 tag for the version exists on main == base: green no-op; the tag is mirrored locally, no remote tag is created or moved" {
+	rs_land_tag v1.1.0 "$BASE"
+	local remote_tags_before
+	remote_tags_before="$(git -C "$RS_REMOTE" show-ref --tags)"
+	run_revalidate
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=already-tagged"
+	# Fix round 1 (Sol should-fix 3): the honest claim. The local tag is a
+	# mirror of origin's; origin's tags are exactly as before.
+	assert_equal "$(git -C "$RS_WORK" rev-parse 'v1.1.0^{commit}')" "$BASE"
+	assert_equal "$(git -C "$RS_REMOTE" show-ref --tags)" "$remote_tags_before"
+}
+
+@test "case 14 tag for the version on a commit without the base fails red" {
+	(cd "$RS_OTHER" && git checkout -q --detach v1.0.0 && git commit -q --allow-empty -m side &&
+		git tag v1.1.0 && git push -q origin v1.1.0 && git checkout -q main)
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=version tagged elsewhere::"
+	assert_output --partial "Re-run all jobs of this run"
+}
+
+@test "case 15 the one release commit for the version landed after the base: green no-op" {
+	rs_land "chore(release): version 1.1.0 (#7)"
+	run_revalidate
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=already-released"
+}
+
+@test "case 15 a release commit for the version already in the base, untagged: red, re-run once tagged" {
+	rs_land "chore(release): version 1.1.0"
+	rs_land "feat: change A"
+	BASE="$(rs_remote_tip)"
+	git -C "$RS_WORK" fetch -q origin main && git -C "$RS_WORK" checkout -q --detach FETCH_HEAD
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=release pending::"
+	assert_output --partial "once v1.1.0 exists"
+}
+
+@test "case 21 main moved by an ordinary commit after compute: fail closed, nothing published" {
+	rs_land "feat: landed during the run"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::main moved from ${BASE}"
+	assert_output --partial "Re-run all jobs of this run"
+	refute_output --partial "publish=true"
+}
+
+@test "case 21 two release commits for the version landed after the base: red, not a no-op" {
+	rs_land "chore(release): version 1.1.0"
+	rs_land "chore(release): version 1.1.0"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::"
+}
+
+@test "default branch rewritten so the base is gone: red" {
+	(cd "$RS_OTHER" && git fetch -q origin && git reset -q --hard v1.0.0 &&
+		git commit -q --allow-empty -m "feat: rewritten" && git push -q -f origin main)
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch rewritten::"
+}
+
+@test "case 12 remote unreadable: red, never 'not moved'" {
+	git -C "$RS_WORK" remote set-url origin "${BATS_TEST_TMPDIR}/missing.git"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=remote unreadable::"
+}
+
+@test "case 19 two own version PRs: fail closed" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$BASE")" "$(rs_pr_json 43 release/v1.1.1 "$BASE")"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+}
+
+@test "case 19 own PR for another version opened meanwhile: fail closed" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$BASE")"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+}
+
+@test "case 20 open-PR lookup fails: red, never 'no PR'" {
+	echo 1 >"$RS_GH/pulls.rc"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=pull request lookup failed::"
+	refute_output --partial "publish="
+}
+
+@test "case 22 release branch name not matching the version: rejected" {
+	run_revalidate BRANCH=release/v1.2.0
+	assert_failure
+	assert_output --partial "::error title=release branch mismatch::"
+}
+
+@test "case 22 malformed next version: rejected" {
+	run_revalidate NEXT_VERSION=v1.1 BRANCH=release/vv1.1
+	assert_failure
+	assert_output --partial "::error title=malformed next version::"
+}
+
+@test "workspace not on the base: refused" {
+	run_revalidate BASE_SHA="$(git -C "$RS_WORK" rev-parse v1.0.0)"
+	assert_failure
+	assert_output --partial "::error title=release base mismatch::"
+}
+
+@test "fix round 1 (Sol should-fix 1): the tree comparison is reached and the real index is byte-identical" {
+	local head index_before
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	git -C "$RS_WORK" add CHANGELOG.md
+	echo "unstaged" >>"${RS_WORK}/CHANGELOG.md"
+	index_before="$(shasum "${RS_WORK}/.git/index")"
+	TREE="$(rs_prepared_tree)"
+	run_revalidate
+	# Reaching the comparison: the PR's tree differs (unstaged line), so the
+	# outcome is an update of #42, which only the tree comparison decides.
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=42"
+	assert_equal "$(shasum "${RS_WORK}/.git/index")" "$index_before"
+}
+
+# --- fix round 1 -------------------------------------------------------------
+
+@test "fix round 1 (Sol 4, Opus M2): a release commit merged from a side branch cut before the base is not 'already released'" {
+	local side
+	side="$(rs_land_side_merge v1.0.0 "chore(release): version 1.1.0")"
+	run git -C "$RS_REMOTE" merge-base --is-ancestor "$BASE" "$side"
+	assert_failure
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::"
+	refute_output --partial "already-released"
+}
+
+@test "fix round 1 (Sol 4): a release commit on a side branch cut after the base and merged is 'already released'" {
+	rs_land_side_merge "$BASE" "chore(release): version 1.1.0" >/dev/null
+	run_revalidate
+	assert_success
+	assert_line "outcome=already-released"
+}
+
+@test "fix round 1 (Sol 6): a release tag pointing at a blob fails red, never 'no tag'" {
+	(cd "$RS_OTHER" && git tag v1.1.0 "$(git hash-object -w file.txt)" && git push -q origin v1.1.0)
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=release tag unreadable::"
+	refute_output --partial "publish=true"
+}
+
+@test "fix round 1 (Sol 6): a failing release-history read fails red" {
+	mkdir -p "${BATS_TEST_TMPDIR}/shim"
+	cat >"${BATS_TEST_TMPDIR}/shim/git" <<'SHIM'
+#!/usr/bin/env bash
+for arg in "$@"; do
+	[[ "$arg" == "--format=%H %s" ]] && { echo "fatal: simulated" >&2; exit 128; }
+done
+exec "$REAL_GIT" "$@"
+SHIM
+	chmod +x "${BATS_TEST_TMPDIR}/shim/git"
+	run_revalidate REAL_GIT="$(command -v git)" PATH="${BATS_TEST_TMPDIR}/shim:$PATH"
+	assert_failure
+	assert_output --partial "::error title=history unreadable::"
+	refute_output --partial "publish=true"
+}
+
+@test "fix round 1 (Sol 7): a human PR on the exact release branch into main is a red stop before any write" {
+	rs_set_pulls "$(rs_pr_json 9 release/v1.1.0 "$BASE" octo-human)"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=release branch occupied::pull request #9 by octo-human"
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "pr merge"
+	refute_output --partial "pr close"
+}
+
+@test "fix round 1 (Sol 7): a fork PR with the same branch name is not a collision" {
+	rs_set_pulls "$(rs_pr_json 9 release/v1.1.0 "$BASE" octo-human someone/widget)"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+}
+
+@test "fix round 1 (Sol 1, Opus S4): auto-merge on a stale own PR is turned off and read back before it is updated" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	run cat "$RS_GH/calls.log"
+	assert_output --partial "pr merge 42 --repo ${RS_REPO} --disable-auto"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "fix round 1 (Sol 1): auto-merge that stays on blocks the update" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+	touch "$RS_GH/sticky-auto"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=auto-merge still on::"
+	refute_output --partial "publish=true"
+}
+
+@test "fix round 1 (decision 1): a missing auto_merge field is an error, not 'off'" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" | jq 'del(.auto_merge)' >"$RS_GH/pr-42.json"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=version PR unreadable::"
+}
+
+@test "fix round 1 (consumer point 4): a PR left stale with auto-merge off is refreshed by the next run" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" >"$RS_GH/pr-42.json"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=42"
+	assert_line "pr-head=${head}"
+}
+
+@test "fix round 1: an unchanged own PR reports its head for the post-publication binding" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	run_revalidate
+	assert_success
+	assert_line "outcome=unchanged"
+	assert_line "pr-head=${head}"
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "pr merge"
+}
+
+@test "fix round 1: a malformed prepared tree is refused" {
+	TREE="nope" run_revalidate
+	assert_failure
+	assert_output --partial "::error title=prepared tree unreadable::"
+}
+
+# --- fix round 2 (Sol B, Opus M1): no red exit leaves an own PR's auto-merge on
+
+own_pr_auto_on() {
+	# $1 number, $2 head ref, $3 head sha
+	rs_pr_json "$1" "$2" "$3" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-$1.json"
+}
+
+@test "fix round 2 (Sol B): release branch unreadable after the list: red, auto-merge off" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.0
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=release branch unreadable::"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "fix round 2 (Sol B): default branch moved with an own PR whose auto-merge is on: red, auto-merge off" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	rs_land "feat: moved while hook ran"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "fix round 2 (Opus M1 probe A): own PR for another version: red, auto-merge off, close (not merge) instruction" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$BASE")"
+	own_pr_auto_on 43 release/v1.0.1 "$BASE"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+	assert_output --partial "auto-merge was turned off on #43; close #43"
+	refute_output --partial "Merge #43"
+	run cat "$RS_GH/calls.log"
+	assert_output --partial "pr merge 43 --repo ${RS_REPO} --disable-auto"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "fix round 2 (Opus M1 probe B): own PR whose branch differs from the API head: red, auto-merge off" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$BASE")"
+	own_pr_auto_on 42 release/v1.1.0 "$BASE"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=release branch moved::"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "fix round 2 (Opus M1 probe C): two own PRs: both held off, red" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$BASE")" "$(rs_pr_json 43 release/v1.1.1 "$BASE")"
+	own_pr_auto_on 42 release/v1.1.0 "$BASE"
+	own_pr_auto_on 43 release/v1.1.1 "$BASE"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "fix round 2: an unchanged own PR keeps its auto-merge (positive no-op untouched)" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	run_revalidate
+	assert_success
+	assert_line "outcome=unchanged"
+	assert_equal "$(jq -r '.auto_merge.merge_method' "$RS_GH/pr-42.json")" "squash"
+}
+
+# --- fix round 2 (Sol C): never change a PR that is no longer the workflow's own
+
+@test "fix round 2 (Sol C): listed into main but the detail says develop: left untouched, red" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" "$RS_BOT" "$RS_REPO" develop on >"$RS_GH/pr-42.json"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=not the workflow's own PR::"
+	refute_output --partial "publish=true"
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "--disable-auto"
+	assert_equal "$(jq -r '.auto_merge.merge_method' "$RS_GH/pr-42.json")" "squash"
+}
+
+@test "fix round 2 (Sol C): a PR whose detail shows another author is not held either" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$BASE")"
+	rs_pr_json 43 release/v1.0.1 "$BASE" octo-human "$RS_REPO" main on >"$RS_GH/pr-43.json"
+	run_revalidate
+	assert_failure
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "--disable-auto"
+	assert_equal "$(jq -r '.auto_merge.merge_method' "$RS_GH/pr-43.json")" "squash"
+}
+
+# --- fix round 2 (Sol D): built-in line-ending conversion keeps equivalence
+
+@test "fix round 2 (Sol D): with '*.txt text eol=crlf' an equivalent own PR is unchanged" {
+	rs_land_crlf_attributes
+	BASE="$(rs_remote_tip)"
+	# The checked-out file has CRLF bytes; its committed blob is LF.
+	run od -c "${RS_WORK}/file.txt"
+	assert_output --partial '\r'
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	TREE="$(rs_prepared_tree)"
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	rs_pr_json 42 release/v1.1.0 "$head" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+	run_revalidate
+	assert_success
+	assert_line "outcome=unchanged"
+	# Unchanged, so the workflow passes REFUSE_QUEUED=false: a queued PR is a
+	# green no-op (merge-queue strict tests), and auto-merge is left as is.
+	assert_line "publish=false"
+	assert_equal "$(jq -r '.auto_merge.merge_method' "$RS_GH/pr-42.json")" "squash"
+}
+
+# --- final fixes ---------------------------------------------------------------
+
+# The value GitHub keeps for a step output written several times: the last.
+last_failure_reason() {
+	sed -n 's/^failure-reason=//p' "$GITHUB_OUTPUT" | tail -n 1
+}
+
+@test "final fixes (item 7): when the trap's own hold fails, the original reason stays first and the second is appended" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	touch "$RS_GH/sticky-auto"
+	rs_land "feat: moved while hook ran"
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::"
+	assert_output --partial "::error title=auto-merge still on::"
+	assert_equal "$(last_failure_reason)" "default-branch-moved, then auto-merge-still-on"
+}
+
+@test "final fixes (Opus T2): a TERM while revalidation reads the remote still turns the own PR's auto-merge off" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	mkdir -p "${BATS_TEST_TMPDIR}/slow"
+	cat >"${BATS_TEST_TMPDIR}/slow/git" <<'SLOW'
+#!/usr/bin/env bash
+for arg in "$@"; do
+	if [[ "$arg" == "ls-remote" ]]; then
+		echo "$$" >"$BATS_TEST_TMPDIR/in-ls-remote"
+		exec sleep 30
+	fi
+done
+exec "$REAL_GIT" "$@"
+SLOW
+	chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+	(
+		cd "$RS_WORK" &&
+			exec env REPO="$RS_REPO" DEFAULT_BRANCH=main BASE_SHA="$BASE" PREPARED_TREE="$TREE" \
+				NEXT_VERSION=1.1.0 TAG_PREFIX=v BRANCH_PREFIX=release/v BRANCH=release/v1.1.0 \
+				RELEASE_AUTHOR="$RS_BOT" REAL_GIT="$(command -v git)" PATH="${BATS_TEST_TMPDIR}/slow:$PATH" "$SCRIPT"
+	) >"${BATS_TEST_TMPDIR}/revalidate.log" 2>&1 &
+	local pid=$! i
+	for i in $(seq 1 100); do
+		[[ -s "${BATS_TEST_TMPDIR}/in-ls-remote" ]] && break
+		sleep 0.1
+	done
+	assert_file_exists "${BATS_TEST_TMPDIR}/in-ls-remote"
+	# The script first, while it waits for the blocked remote read: without
+	# its TERM trap bash dies here and never holds. Then the blocked child.
+	kill -TERM "$pid" 2>/dev/null || true
+	sleep 0.5
+	kill -TERM "$(cat "${BATS_TEST_TMPDIR}/in-ls-remote")" 2>/dev/null || true
+	pkill -TERM -P "$pid" 2>/dev/null || true
+	wait "$pid" || true
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "final fixes (Opus T2): TERM reaching the blocked child first, then the script, does not abort the hold" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head")"
+	own_pr_auto_on 42 release/v1.1.0 "$head"
+	mkdir -p "${BATS_TEST_TMPDIR}/slow"
+	cat >"${BATS_TEST_TMPDIR}/slow/git" <<'SLOW'
+#!/usr/bin/env bash
+for arg in "$@"; do
+	if [[ "$arg" == "ls-remote" ]]; then
+		echo "$$" >"$BATS_TEST_TMPDIR/in-ls-remote"
+		exec sleep 30
+	fi
+done
+exec "$REAL_GIT" "$@"
+SLOW
+	chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+	(
+		cd "$RS_WORK" &&
+			exec env REPO="$RS_REPO" DEFAULT_BRANCH=main BASE_SHA="$BASE" PREPARED_TREE="$TREE" \
+				NEXT_VERSION=1.1.0 TAG_PREFIX=v BRANCH_PREFIX=release/v BRANCH=release/v1.1.0 \
+				RELEASE_AUTHOR="$RS_BOT" REAL_GIT="$(command -v git)" PATH="${BATS_TEST_TMPDIR}/slow:$PATH" "$SCRIPT"
+	) >"${BATS_TEST_TMPDIR}/revalidate.log" 2>&1 &
+	local pid=$! i
+	for i in $(seq 1 100); do
+		[[ -s "${BATS_TEST_TMPDIR}/in-ls-remote" ]] && break
+		sleep 0.1
+	done
+	assert_file_exists "${BATS_TEST_TMPDIR}/in-ls-remote"
+	# Children first, then the script, back to back: the failed read starts
+	# the EXIT hold while the script's TERM is still pending. Without the
+	# guard in the hold, that pending TERM aborts it before its first call.
+	pkill -TERM -P "$pid" 2>/dev/null || true
+	kill -TERM "$(cat "${BATS_TEST_TMPDIR}/in-ls-remote")" 2>/dev/null || true
+	kill -TERM "$pid" 2>/dev/null || true
+	wait "$pid" || true
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}

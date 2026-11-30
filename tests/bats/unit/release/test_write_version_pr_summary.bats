@@ -58,3 +58,139 @@ teardown() {
 	assert_output --partial "**Operation:** created"
 	assert_output --partial "**Ecosystems:** python,npm"
 }
+
+# =============================================================================
+# #910 release-state checks. Golden: with the checks passing (publish, ready)
+# the summary is byte-identical to the summary before #910.
+# =============================================================================
+
+PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=success VERIFY_RESULT=ready)
+
+@test "golden #910: created PR with passing checks is byte-identical to before" {
+	run env "${PASSING_CHECKS[@]}" IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true \
+		NEXT_VERSION=1.4.0 BUMP_TYPE=minor PR_URL=https://github.com/org/repo/pull/99 \
+		PR_OP=created ECOSYSTEMS=python,npm bash "$SCRIPT"
+	assert_success
+	printf '%s\n' "## Version PR Summary" "" "- **Version:** 1.4.0" "- **Bump type:** minor" \
+		"- **PR:** https://github.com/org/repo/pull/99" "- **Operation:** created" \
+		"- **Ecosystems:** python,npm" >"${BATS_TEST_TMPDIR}/golden"
+	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
+	assert_success
+}
+
+@test "golden #910: each skip path is byte-identical to before" {
+	local args
+	for args in "IS_RELEASE=true" "PR_EXISTS=true" "RELEASE_NEEDED=false"; do
+		: >"$GITHUB_STEP_SUMMARY"
+		# shellcheck disable=SC2086 # one VAR=value word per case
+		env "${PASSING_CHECKS[@]}" $args bash "$SCRIPT"
+		case "$args" in
+		IS_RELEASE=true) line="Skipped: last commit is a release commit (loop prevention)" ;;
+		PR_EXISTS=true) line="Skipped: version PR already exists" ;;
+		*) line="Skipped: no releasable commits found" ;;
+		esac
+		printf '%s\n' "## Version PR Summary" "" "$line" >"${BATS_TEST_TMPDIR}/golden"
+		run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
+		assert_success
+	done
+}
+
+@test "case 14 summary: already tagged before publishing states the reason" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		PUBLISH_OUTCOME=already-tagged bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: version 1.4.0 was tagged on a commit that contains this run's base"
+	refute_output --partial "**PR:**"
+}
+
+@test "case 15 summary: already released before publishing states the reason" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		PUBLISH_OUTCOME=already-released bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: the release commit for 1.4.0 landed on the default branch"
+}
+
+@test "case 16 summary: unchanged own PR is named" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		BUMP_TYPE=minor PUBLISH_OUTCOME=unchanged PR_NUMBER=42 VERIFY_STEP=success \
+		VERIFY_RESULT=ready bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **PR:** #42"
+	assert_output --partial "- **Operation:** unchanged"
+}
+
+@test "case 32 summary: a failed post-publication check is not reported as plain 'created'" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		BUMP_TYPE=minor PR_URL=https://github.com/org/repo/pull/99 PR_OP=created \
+		PUBLISH_OUTCOME=publish VERIFY_STEP=failure bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Operation:** created, then the post-publication check FAILED: not handed to review or auto-merge"
+	refute_line "- **Operation:** created"
+}
+
+@test "case 21 summary: a failed pre-publication check says nothing was published" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		BUMP_TYPE=minor REVALIDATE_STEP=failure bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **PR:** not created"
+	assert_output --partial "- **Pre-publication check:** FAILED (see the error of the step): nothing was published"
+}
+
+@test "fix round 1 (Opus S1): a red early step never reads as 'no releasable commits'" {
+	run env EARLY_FAILURE=true FAILURE_REASON=default-branch-missing bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "FAILED before publishing: default-branch-missing."
+	refute_output --partial "Skipped:"
+}
+
+@test "fix round 1 (Opus S1): a failed PR check is named, not 'PR: not created'" {
+	run env EARLY_FAILURE=true FAILURE_REASON=pull-request-lookup-failed RELEASE_NEEDED=true \
+		NEXT_VERSION=1.4.0 bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "FAILED before publishing: pull-request-lookup-failed."
+	refute_output --partial "**PR:**"
+}
+
+@test "fix round 1 (decision 7): the revalidation reason is printed" {
+	run env RELEASE_NEEDED=true NEXT_VERSION=1.4.0 BUMP_TYPE=minor REVALIDATE_STEP=failure \
+		FAILURE_REASON=default-branch-moved bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Pre-publication check:** FAILED (default-branch-moved): nothing was published"
+}
+
+@test "fix round 1 (decision 6): a queued unchanged PR is reported as a no-op" {
+	run env RELEASE_NEEDED=true NEXT_VERSION=1.4.0 BUMP_TYPE=minor PUBLISH_OUTCOME=unchanged \
+		PR_NUMBER=42 QUEUED=true bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **PR:** #42"
+	assert_output --partial "- **Merge queue:** the PR is queued and already holds these changes; nothing to do"
+}
+
+@test "golden #910 fix round 1: with EARLY_FAILURE=false and QUEUED=false the created path is unchanged" {
+	run env EARLY_FAILURE=false QUEUED=false FAILURE_REASON= "${PASSING_CHECKS[@]}" IS_RELEASE=false \
+		PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 BUMP_TYPE=minor \
+		PR_URL=https://github.com/org/repo/pull/99 PR_OP=created ECOSYSTEMS=python,npm bash "$SCRIPT"
+	assert_success
+	printf '%s\n' "## Version PR Summary" "" "- **Version:** 1.4.0" "- **Bump type:** minor" \
+		"- **PR:** https://github.com/org/repo/pull/99" "- **Operation:** created" \
+		"- **Ecosystems:** python,npm" >"${BATS_TEST_TMPDIR}/golden"
+	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
+	assert_success
+}
+
+@test "cases 27 and 28 summary: closing a shipped PR is reported" {
+	run env IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		PR_OP=created VERIFY_STEP=success VERIFY_RESULT=closed-tagged bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "closed the PR: the version was tagged meanwhile"
+}

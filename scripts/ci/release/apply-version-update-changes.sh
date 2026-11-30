@@ -16,6 +16,9 @@
 #                           When both are set and differ (a tag landed between
 #                           the jobs), the diff was built for another release
 #                           and is refused.
+#   HOOK_RESULT           - Optional; result of the version-update-hook job
+#                           in this run attempt. Anything but success is
+#                           refused before the diff is read (#910).
 
 set -euo pipefail
 
@@ -26,6 +29,15 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 source "$LIB_DIR/log.sh"
 
 : "${DIFF_PATH:?DIFF_PATH is required}"
+
+# #910: with HOOK_RESULT set (the version-update-hook job's result in this
+# run attempt), only a diff that job built in this attempt is applied. A
+# skipped or failed hook means any diff on disk came from an earlier attempt,
+# possibly built on another base.
+if [[ -n "${HOOK_RESULT:-}" && "$HOOK_RESULT" != "success" ]]; then
+	echo "::error title=hook not run in this attempt::the version-update-hook job did not succeed in this run attempt (${HOOK_RESULT}); a diff from an earlier attempt is not applied. Re-run all jobs of this run" >&2
+	exit 1
+fi
 
 if [[ ! -f "$DIFF_PATH" ]]; then
 	log_error "version-update diff not found: ${DIFF_PATH} (did the version-update-hook job upload it?)"

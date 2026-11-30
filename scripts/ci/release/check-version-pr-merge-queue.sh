@@ -52,6 +52,20 @@ emit() {
 	echo "skip-branch-update=${skip}"
 	echo "pr-number=${number}"
 	echo "reason=${reason}"
+
+	# #910 strict mode (both default false, which keeps the behaviour above):
+	# an unreadable queue state, or a queued PR this run would have to
+	# change, fails the step instead of skipping green.
+	if [[ "${REQUIRE_READABLE:-false}" == "true" && "$queued" == "unknown" ]]; then
+		echo "::error title=merge queue unreadable::could not tell whether version PR #${number:-?} is in the merge queue (${reason}); nothing was published. Re-run all jobs of this run" >&2
+		set_github_output "failure-reason" "merge-queue-unreadable"
+		exit 1
+	fi
+	if [[ "${REFUSE_QUEUED:-false}" == "true" && "$queued" == "true" ]]; then
+		echo "::error title=stale version PR queued::version PR #${number} is in the merge queue but does not hold this run's changes; nothing was published. Remove it from the queue, then re-run all jobs of this run" >&2
+		set_github_output "failure-reason" "stale-version-pr-queued"
+		exit 1
+	fi
 }
 
 if [[ -z "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]]; then
@@ -111,13 +125,36 @@ fi
 # shellcheck disable=SC2016
 QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number mergeQueueEntry{position state}}}}'
 
+GH_RC=0
 RESPONSE="$(
 	gh api graphql \
 		-F owner="$OWNER" \
 		-F name="$NAME" \
 		-F number="$PR_NUMBER" \
-		-f query="$QUERY" 2>/dev/null || true
-)"
+		-f query="$QUERY" 2>/dev/null
+)" || GH_RC=$?
+
+# #910 strict mode: the reply is read fail-closed before it is interpreted.
+# gh must exit 0 and print exactly one object with no GraphQL errors, the
+# repository and pull request objects, the requested number and an
+# explicitly present mergeQueueEntry that is null or an object. Anything else
+# is "unknown", which REQUIRE_READABLE turns into a red step.
+if [[ "${REQUIRE_READABLE:-false}" == "true" ]]; then
+	if ((GH_RC != 0)) || ! jq -e --slurp --argjson n "$PR_NUMBER" '
+		length == 1 and (.[0] | type == "object")
+		and ((.[0].errors // []) | type == "array" and length == 0)
+		and (.[0].data | type == "object")
+		and (.[0].data.repository | type == "object")
+		and (.[0].data.repository.pullRequest | type == "object")
+		and (.[0].data.repository.pullRequest.number == $n)
+		and (.[0].data.repository.pullRequest | has("mergeQueueEntry"))
+		and (.[0].data.repository.pullRequest.mergeQueueEntry | type == "null" or type == "object")
+		' <<<"$RESPONSE" >/dev/null 2>&1; then
+		log_warn "Merge-queue reply for PR #${PR_NUMBER} is unreadable (gh exit ${GH_RC})"
+		emit "unknown" "true" "$PR_NUMBER" "api-error"
+		exit 0
+	fi
+fi
 
 if [[ -z "$RESPONSE" ]]; then
 	log_warn "Merge-queue GraphQL query failed for PR #${PR_NUMBER}; skipping branch update"

@@ -300,9 +300,10 @@ jobs:
       pull-requests: read
     outputs:
       # Single gate for the hook job: mirrors the step conditions version-pr
-      # evaluates again for itself.
+      # evaluates again for itself. A deferred own-PR conflict (#910) builds
+      # no hook: version-pr holds that PR's auto-merge off and fails.
       # yamllint disable-line rule:line-length
-      hook-needed: ${{ steps.guard.outputs.is-release-commit == 'false' && steps.check-pr.outputs.pr-exists == 'false' && steps.version.outputs.release-needed == 'true' }}
+      hook-needed: ${{ steps.guard.outputs.is-release-commit == 'false' && steps.check-pr.outputs.pr-exists == 'false' && steps.check-pr.outputs.pr-conflict != 'true' && steps.version.outputs.release-needed == 'true' }}
       next-version: ${{ steps.version.outputs.next-version }}
       # Pinned once so the hook job and version-pr render the same
       # CHANGELOG heading even across midnight.
@@ -312,6 +313,9 @@ jobs:
       artifact-key: ${{ steps.artifact-key.outputs.key }}
       # SHA-256 of the tooling tarball the hook job extracts (#1451).
       tooling-digest: ${{ steps.pack-tooling.outputs.digest }}
+      # Live default-branch tip this run computes on (#910). The hook job
+      # checks it out and version-pr is bound to it.
+      base-sha: ${{ steps.base.outputs.base-sha }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -853,25 +857,34 @@ jobs:
         id: pack-tooling
         shell: bash
         run: .lgtm-ci-tooling/scripts/ci/release/pack-hook-tooling.sh
+      - name: Resolve release base
+        # The live default-branch tip and tags, read fresh (#910): a re-run
+        # of an old run computes on the newest tip, not the event commit.
+        id: base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: .lgtm-ci-tooling/scripts/ci/release/resolve-release-base.sh
+      - name: Check out release base
+        # No token in this step (#910): checkout hooks and filters cannot see
+        # one. Hooks are off and a configured filter driver is refused.
+        id: base-checkout
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+        run: .lgtm-ci-tooling/scripts/ci/release/checkout-release-base.sh
       - name: Guard release commit
         id: guard
         shell: bash
         env:
           SKIP_PATTERNS: ${{ inputs.skip-patterns }}
+          RELEASE_TIP_CHECK: "true"
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
-      - name: Check existing version PR
-        if: steps.guard.outputs.is-release-commit == 'false'
-        id: check-pr
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: >-
-          .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Calculate next version
-        if: >-
-          steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
+        if: steps.guard.outputs.is-release-commit == 'false'
         id: version
         shell: bash
         env:
@@ -885,6 +898,26 @@ jobs:
           VERSION_SCRIPT: ${{ (inputs.bump != 'auto-from-commits' || inputs.prerelease-tag != '') && 'resolve-multi-ecosystem-version.sh' || 'calculate-version.sh' }}
         run: >-
           ".lgtm-ci-tooling/scripts/ci/release/${VERSION_SCRIPT}"
+      - name: Check existing version PR
+        # Only the release App's own PR from the release branch counts; an
+        # API error fails the step (#910).
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.version.outputs.release-needed == 'true'
+        id: check-pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
+          # Read-only token here: another-version or several own PRs are
+          # passed on; version-pr holds their auto-merge off and fails.
+          DEFER_CONFLICTS: "true"
+        run: >-
+          .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Pin release date
         id: release-date
         shell: bash
@@ -1395,10 +1428,12 @@ jobs:
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
       - name: Checkout repository
+        # The base prepare computed on (#910), not the event commit; a
+        # missing base fails the checkout instead of building on another.
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.base-sha || 'release-base-missing' }}
           fetch-depth: 0
           persist-credentials: false
       # The tooling arrives from prepare, which checked it out with the
@@ -2071,8 +2106,8 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pin to the triggering commit — same guard race as
-          # reusable-release-auto-tag.yml (see comment there).
+          # The triggering commit; "Resolve release base" then moves to the
+          # base this run computes on (#910).
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
@@ -2201,26 +2236,38 @@ jobs:
             "GHES or mirror callers that must diverge can set tooling-ref-allow-divergence: true."
           exit 1
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
+      - name: Resolve release base
+        # Without the hook, the live default-branch tip read fresh; with
+        # it, the base prepare chose, so the hook's diff applies to the
+        # commit it was built on. A move since then is decided by "Revalidate
+        # before publishing": this token-bearing job never rebuilds (#910).
+        id: base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED_BASE: ${{ needs.prepare.outputs.base-sha }}
+        run: .lgtm-ci-tooling/scripts/ci/release/resolve-release-base.sh
+      - name: Check out release base
+        # No token in this step (#910): checkout hooks and filters cannot see
+        # one. Hooks are off and a configured filter driver is refused.
+        id: base-checkout
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+        run: .lgtm-ci-tooling/scripts/ci/release/checkout-release-base.sh
       - name: Guard release commit
         id: guard
         shell: bash
         env:
           SKIP_PATTERNS: ${{ inputs.skip-patterns }}
+          RELEASE_TIP_CHECK: "true"
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
-      - name: Check existing version PR
-        if: steps.guard.outputs.is-release-commit == 'false'
-        id: check-pr
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: >-
-          .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Calculate next version
         # yamllint disable-line rule:line-length
-        if: >-
-          steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
+        if: steps.guard.outputs.is-release-commit == 'false'
         id: version
         shell: bash
         env:
@@ -2234,6 +2281,26 @@ jobs:
           VERSION_SCRIPT: ${{ (inputs.bump != 'auto-from-commits' || inputs.prerelease-tag != '') && 'resolve-multi-ecosystem-version.sh' || 'calculate-version.sh' }}
         run: >-
           ".lgtm-ci-tooling/scripts/ci/release/${VERSION_SCRIPT}"
+      - name: Check existing version PR
+        # Only the release App's own PR from the release branch counts; an
+        # API error fails the step (#910).
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.version.outputs.release-needed == 'true'
+        id: check-pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
+          # Write token here: an own PR for another version, or several own
+          # PRs, get auto-merge turned off (read back) before the red exit.
+          HOLD_AUTO_MERGE: "true"
+        run: >-
+          .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Generate changelog
         # yamllint disable-line rule:line-length
         if: >-
@@ -2314,6 +2381,7 @@ jobs:
           && steps.check-pr.outputs.pr-exists == 'false'
           && steps.version.outputs.release-needed == 'true'
           && inputs.version-update-script != ''
+          && needs.version-update-hook.result == 'success'
         # yamllint disable-line rule:line-length
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2335,6 +2403,9 @@ jobs:
           # between the jobs).
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           EXPECTED_NEXT_VERSION: ${{ needs.prepare.outputs.next-version }}
+          # Only a diff the hook built in this run attempt (#910): a skipped
+          # hook (prepare deferred a conflict that has since gone) is red.
+          HOOK_RESULT: ${{ needs.version-update-hook.result }}
         run: .lgtm-ci-tooling/scripts/ci/release/apply-version-update-changes.sh
       - name: Refuse workflow file changes
         # Without workflows: write the push would be rejected late and
@@ -2362,24 +2433,70 @@ jobs:
         # yamllint disable-line rule:line-length
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/check-version-files-changed.sh
-      - name: Check version PR merge queue
-        # Skip branch updates when the target version PR is already queued.
-        # Queued branches cannot be updated by create-pull-request (#528).
-        # Runs before tooling removal so the detection script is still present.
+      - name: Record prepared tree
+        # No token in this step (#910). Builds the tree of the prepared
+        # changes from objects (no filters, no hooks, real index untouched);
+        # the revalidation compares it with an open PR as data.
         # yamllint disable-line rule:line-length
         if: >-
           steps.guard.outputs.is-release-commit == 'false'
           && steps.check-pr.outputs.pr-exists == 'false'
           && steps.version.outputs.release-needed == 'true'
           && steps.changes.outputs.has-pr-changes == 'true'
+        id: prepared-tree
+        shell: bash
+        run: .lgtm-ci-tooling/scripts/ci/release/record-prepared-tree.sh
+      - name: Revalidate before publishing
+        # Reads main, the tags and the open PRs again (#910), before the
+        # merge-queue decision. Publishes only when main is still the base; a
+        # positive no-op (already tagged, already released, own PR unchanged)
+        # is green, anything else red. Turns auto-merge off on an own PR it
+        # is about to update. Holds the token, runs no build code, does not
+        # touch the work tree.
+        # yamllint disable-line rule:line-length
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.check-pr.outputs.pr-exists == 'false'
+          && steps.version.outputs.release-needed == 'true'
+          && steps.changes.outputs.has-pr-changes == 'true'
+        id: revalidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+          PREPARED_TREE: ${{ steps.prepared-tree.outputs.tree }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          # yamllint disable-line rule:line-length
+          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: .lgtm-ci-tooling/scripts/ci/release/revalidate-version-pr.sh
+      - name: Check version PR merge queue
+        # Queued branches cannot be updated by create-pull-request (#528).
+        # Runs for the own PR the revalidation named (#910): queued and
+        # unchanged is a green no-op naming it; queued and stale, or an
+        # unreadable queue state, fails red. Runs before tooling removal so
+        # the detection script is still present.
+        # yamllint disable-line rule:line-length
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.check-pr.outputs.pr-exists == 'false'
+          && steps.version.outputs.release-needed == 'true'
+          && steps.changes.outputs.has-pr-changes == 'true'
+          && steps.revalidate.outputs.pr-number != ''
         id: mq-check
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.check-pr.outputs.pr-number }}
+          PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
           # yamllint disable-line rule:line-length
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           REPO: ${{ github.repository }}
+          REQUIRE_READABLE: "true"
+          REFUSE_QUEUED: ${{ steps.revalidate.outputs.publish }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/check-version-pr-merge-queue.sh
       - name: Notice skipped queued version PR update
@@ -2401,6 +2518,7 @@ jobs:
           && steps.version.outputs.release-needed == 'true'
           && steps.changes.outputs.has-pr-changes == 'true'
           && steps.mq-check.outputs.skip-branch-update != 'true'
+          && steps.revalidate.outputs.publish == 'true'
           && hashFiles('.lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh') == ''
         shell: bash
         # yamllint disable-line rule:line-length
@@ -2417,6 +2535,7 @@ jobs:
           && steps.version.outputs.release-needed == 'true'
           && steps.changes.outputs.has-pr-changes == 'true'
           && steps.mq-check.outputs.skip-branch-update != 'true'
+          && steps.revalidate.outputs.publish == 'true'
         shell: bash
         run: .lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh
       - name: Recheck harden-runner agent before Create or update version PR
@@ -2426,7 +2545,8 @@ jobs:
           (steps.guard.outputs.is-release-commit == 'false' && steps.check-pr.outputs.pr-exists ==
           'false' && steps.version.outputs.release-needed == 'true' &&
           steps.changes.outputs.has-pr-changes == 'true' &&
-          steps.mq-check.outputs.skip-branch-update != 'true') }}
+          steps.mq-check.outputs.skip-branch-update != 'true' &&
+          steps.revalidate.outputs.publish == 'true') }}
         timeout-minutes: 1
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -2524,6 +2644,7 @@ jobs:
           && steps.version.outputs.release-needed == 'true'
           && steps.changes.outputs.has-pr-changes == 'true'
           && steps.mq-check.outputs.skip-branch-update != 'true'
+          && steps.revalidate.outputs.publish == 'true'
         id: create-pr
         # yamllint disable-line rule:line-length
         uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
@@ -2613,32 +2734,63 @@ jobs:
           mkdir .lgtm-ci-tooling
           tar -xzf "$copy" --no-same-owner -C .lgtm-ci-tooling
           # lgtm-ci-inline:end verify-extract-hook-tooling
+      - name: Verify published version PR
+        # Before review request and auto-merge (#910): the PR must be this
+        # workflow's own, at the head this run published (or found
+        # unchanged), on the validated base, with main unmoved and the
+        # version not shipped. Closes its own PR when the version shipped
+        # meanwhile in a commit containing the base; on every failure turns
+        # auto-merge off and reads it back as off. Skipped for an unchanged
+        # PR already in the merge queue.
+        # yamllint disable-line rule:line-length
+        if: >-
+          (steps.create-pr.outputs.pull-request-number != '' || steps.revalidate.outputs.outcome == 'unchanged')
+          && steps.mq-check.outputs.queued != 'true'
+          && !cancelled()
+          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
+        id: verify-pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # yamllint disable-line rule:line-length
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
+          # yamllint disable-line rule:line-length
+          EXPECTED_HEAD: ${{ steps.create-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+          # yamllint disable-line rule:line-length
+          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: .lgtm-ci-tooling/scripts/ci/release/verify-published-version-pr.sh
       - name: Get PR author
         # Runs the tooling (#1624): only from the original checkout or a
         # verified restore (#1622), like its one reader below.
         # yamllint disable-line rule:line-length
         if: >-
-          steps.create-pr.outputs.pull-request-number != ''
+          steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
           && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: pr-author
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          PR_NUMBER: ${{ steps.verify-pr.outputs.pr-number }}
         run: .lgtm-ci-tooling/scripts/ci/release/get-pr-author.sh
       - name: Request CODEOWNER review
         # Runs the tooling: only from the original checkout or a verified
-        # restore (#1622).
+        # restore (#1622). Only for a PR the post-publication check passed.
         # yamllint disable-line rule:line-length
         if: >-
-          steps.create-pr.outputs.pull-request-number != ''
+          steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
           && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          PR_NUMBER: ${{ steps.verify-pr.outputs.pr-number }}
           PR_AUTHOR: ${{ steps.pr-author.outputs.author }}
           PR_AUTHOR_TYPE: Bot
           CODEOWNERS_PATH: ${{ inputs.codeowners-path }}
@@ -2648,7 +2800,7 @@ jobs:
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success' && (inputs.auto-merge &&
-          steps.create-pr.outputs.pull-request-number && ( !inputs.auto-merge-patch-only ||
+          steps.verify-pr.outputs.ready == 'true' && ( !inputs.auto-merge-patch-only ||
           steps.version.outputs.bump-type == 'patch' ) && (steps.stash-tooling.outputs.digest == '' ||
           steps.restore-tooling.outcome == 'success')) }}
         timeout-minutes: 1
@@ -2741,10 +2893,11 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
       - name: Enable auto-merge
+        # Only after "Verify published version PR" passed (#910).
         # yamllint disable-line rule:line-length
         if: >-
           inputs.auto-merge
-          && steps.create-pr.outputs.pull-request-number
+          && steps.verify-pr.outputs.ready == 'true'
           && (
             !inputs.auto-merge-patch-only
             || steps.version.outputs.bump-type == 'patch'
@@ -2753,7 +2906,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          PR_NUMBER: ${{ steps.verify-pr.outputs.pr-number }}
+          # GitHub refuses the merge if the head is no longer this commit.
+          HEAD_SHA: ${{ steps.verify-pr.outputs.head-sha }}
         # yamllint disable-line rule:line-length
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/enable-auto-merge.sh
@@ -2772,9 +2927,48 @@ jobs:
           PR_URL: ${{ steps.create-pr.outputs.pull-request-url }}
           PR_OP: ${{ steps.create-pr.outputs.pull-request-operation }}
           ECOSYSTEMS: ${{ inputs.ecosystems || inputs.manifests }}
+          REVALIDATE_STEP: ${{ steps.revalidate.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.revalidate.outputs.outcome }}
+          PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
+          VERIFY_STEP: ${{ steps.verify-pr.outcome }}
+          VERIFY_RESULT: ${{ steps.verify-pr.outputs.outcome }}
+          QUEUED: ${{ steps.mq-check.outputs.queued }}
+          # yamllint disable-line rule:line-length
+          EARLY_FAILURE: ${{ steps.base.outcome == 'failure' || steps.base-checkout.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.check-pr.outcome == 'failure' || steps.prepared-tree.outcome == 'failure' || steps.mq-check.outcome == 'failure' }}
+          # yamllint disable-line rule:line-length
+          FAILURE_REASON: ${{ steps.base.outputs.failure-reason || steps.base-checkout.outputs.failure-reason || steps.guard.outputs.failure-reason || steps.check-pr.outputs.failure-reason || steps.prepared-tree.outputs.failure-reason || steps.revalidate.outputs.failure-reason || steps.mq-check.outputs.failure-reason || steps.verify-pr.outputs.failure-reason }}
         # yamllint disable-line rule:line-length
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/write-version-pr-summary.sh
+      - name: Hold auto-merge off after a failure
+        # Catch-all (#910): once the job knows its own PR for this version, a
+        # red run turns that PR's auto-merge off and reads it back as off.
+        # The PR is the one known last: publication's, else revalidation's,
+        # else the first check's; if publication failed without a number,
+        # the script looks the own PR up by its release branch. Re-reads the
+        # PR and writes only if it is still the workflow's own. Placed after
+        # Write summary, right before the final recheck, which must stay the
+        # last step (#1203): a failure of that recheck is not covered here.
+        # yamllint disable-line rule:line-length
+        if: >-
+          failure()
+          && ((steps.create-pr.outputs.pull-request-number
+          || steps.revalidate.outputs.pr-number
+          || steps.check-pr.outputs.pr-number) != ''
+          || steps.create-pr.outcome == 'failure')
+          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # yamllint disable-line rule:line-length
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}
+          # yamllint disable-line rule:line-length
+          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: .lgtm-ci-tooling/scripts/ci/release/hold-version-pr-auto-merge.sh
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
