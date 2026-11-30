@@ -149,7 +149,8 @@ def compare_digests(actual: dict[str, str], expected: dict[str, str]) -> None:
 
 def gh_failed(args: list[str], *, code: int, stderr: bytes) -> None:
     """Report a failed gh read and raise CheckError."""
-    detail = shown(stderr.decode("utf-8", "replace").strip()[:300])
+    # The end of stderr: the error is the last thing a failing command prints.
+    detail = shown(stderr.decode("utf-8", "replace").strip()[-300:])
     fail(f"gh {args[0]} {args[1]} failed (exit {code}): {detail}")
     raise CheckError
 

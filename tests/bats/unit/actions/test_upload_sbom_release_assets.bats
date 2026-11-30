@@ -450,7 +450,9 @@ assert_no_gh_call() {
 	_default_artifact
 	run env GH_STUB_VIEW_FAIL=1 bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "gh release view failed (exit 1): HTTP 502\\x3a Bad Gateway"
+	# Two assertions: under kcov the stub's own trace precedes its message on stderr.
+	assert_output --partial "gh release view failed (exit 1): "
+	assert_output --partial "HTTP 502\\x3a Bad Gateway"
 	assert_output --partial "cannot read release 'v1.2.3' in owner/repo: it does not exist yet, or the API failed or denied the read"
 	assert_no_upload
 }
