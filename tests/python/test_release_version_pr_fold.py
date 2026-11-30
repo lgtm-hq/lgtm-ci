@@ -17,7 +17,9 @@ afterwards instead of removing and checking it out again, refuses a
 tooling-ref without the stash script, and runs later tooling steps only after
 a successful restore, as #1622 changed it, and that its inline steps are
 script calls or generated copies with their headers, as #1624 changed every
-workflow). Per job it holds the rendered job
+workflow, and that both computing jobs resolve the live base first, check the
+existing PR after the version, revalidate before publishing and verify the
+PR before review and auto-merge, as #910 changed it). Per job it holds the rendered job
 fields and the steps that can run. Each step ``if:`` becomes the truth table
 the ``gha_expr`` evaluator gives over every step/needs output it reads and
 ``job.status``; a step whose

@@ -2746,6 +2746,168 @@ section, registers the file with `git add --intent-to-add` (so
 the same version PR as its first entry. Contract:
 `tests/bats/integration/test_update_changelog.bats`.
 
+#### Live release state, duplicate-PR guard and recovery (#910) {#version-pr-live-state}
+
+**Which commit a run computes on.** `prepare` (or `version-pr` when no
+`version-update-script` is set) reads the default branch tip and every tag
+from origin at the start of the run (`resolve-release-base.sh`) and computes
+on that tip, not on the event commit. A re-run of an old run, or a run whose
+pending slot was taken by a newer one, therefore computes on the newest tip
+by itself. Tags are mirrored locally (added, moved or pruned to match origin;
+nothing is written to origin) and a shallow checkout is deepened first.
+
+**Binding.** `prepare` hands its base to the hook job, which checks out
+exactly that commit, and to `version-pr`, which checks it out too
+(`EXPECTED_BASE`), so the hook's diff applies to the commit it was built on.
+`version-pr` never rebuilds. "Revalidate before publishing" reads the branch,
+the tags and the open PRs again and publishes only when the default branch is
+still the base.
+
+**Release commits are recognised by subject only**: `chore(release): version
+X.Y.Z`, optionally followed by the PR number in parentheses, `(#n)`. Squash
+merges (either squash-title setting: the version PR's title and its single
+commit subject are the same) and rebase merges keep that subject.
+**Repositories that merge version PRs with merge commits are not supported.**
+The tip is then `Merge pull request …`, which neither this workflow nor
+`reusable-release-auto-tag.yml` recognises, so no tag is created by itself.
+Every later version-PR run finds the untagged release commit in its history
+and stops red (`release-pending`) until someone tags that release commit by
+hand. Use squash or rebase merges for version PRs.
+
+**Green outcomes without a PR** (each states its reason in the summary):
+
+| Outcome                            | Positive finding                                                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `already-tagged`                   | the tag for the version is on a commit that contains the base                                                                                                                    |
+| `already-released`                 | exactly one release commit for the version landed after the base and contains it                                                                                                 |
+| `unchanged`                        | the workflow's own PR already has the base as parent and the same tree (as git would commit it, line-ending conversion included); it is still verified, reviewed and auto-merged |
+| queued and unchanged               | as `unchanged`, and the PR is in the merge queue; it is left as it is                                                                                                            |
+| `merged`                           | the workflow's own PR already merged with the commit this run published                                                                                                          |
+| `closed-tagged`, `closed-released` | after publication, the version shipped in a commit that contains the base: the workflow's own PR is closed                                                                       |
+| release commit at the tip          | tagged on that commit, or the only release commit for its version (the tag will include everything before it)                                                                    |
+
+The last two rows and `already-released` rest on the tag being created for
+that release commit. `reusable-release-auto-tag.yml` reports a failed tagging
+run through its own failure issue (`report-failures`). **Known gap:** if the
+auto-tag workflow never runs for a merged release commit (not configured,
+filtered out, or its run is cancelled), nothing reports the missing tag.
+
+**Red outcomes and recovery.** Every failure prints an `::error` annotation
+and writes a `failure-reason` step output; the summary names it and never
+reads as a skip. Once the `version-pr` job has identified its own PR, a red
+run turns that PR's auto-merge off and reads it back as off:
+
+- the pre-publication and post-publication checks do so on their own red
+  exits, also when the step is cancelled with INT or TERM;
+- the step "Hold auto-merge off after a failure" does so after any other
+  failing step up to and including Write summary. It acts on the PR known
+  last (publication's number, else revalidation's, else the first check's);
+  if publication failed without returning a number, it looks the own PR up by
+  this run's release branch.
+
+Not covered:
+
+- confirming "off" fails (`auto-merge-still-on`, `auto-merge state unknown`):
+  auto-merge may still be on;
+- the final "Recheck harden-runner agent" step fails: it must stay the job's
+  last step (#1203), after the hold;
+- the job is cancelled: the hold step runs on `failure()`, not on
+  cancellation, so only a cancel that reaches the pre- or post-publication
+  check while it runs is handled; a SIGKILL never is;
+- a cancellation or failure before `version-pr` has identified the PR,
+  including a red `prepare` and, in the hook path, a red "Resolve release
+  base" or "Check out release base" after `prepare` passed an own-PR
+  conflict on;
+- a failure after the tooling was moved out for publication when restoring
+  it failed: the hold runs only from the verified tooling tree;
+- a PR retargeted between the hold's read and its write.
+  `prepare` holds only a read-only token, so it does not decide an own PR for
+  another version or several own PRs; it passes the conflict on, builds no hook,
+  and `version-pr` holds and fails. If confirming that auto-merge is off itself
+  fails, the run says so (`auto-merge-still-on` or `auto-merge state unknown`)
+  and nothing more is promised; the step's `failure-reason` keeps the original
+  reason first (for example `default-branch-moved, then auto-merge-still-on`).
+  A cancellation of the whole job before `version-pr` starts holds nothing.
+
+| `failure-reason`                                                                                                                                                                                             | Meaning                                                                                                                                                                                       | Recovery                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `default-branch-moved` (before publication, from "Revalidate before publishing")                                                                                                                             | the default branch moved after the version was computed; nothing was published; auto-merge was turned off on any own version PR                                                               | Re-run all jobs                                           |
+| `default-branch-moved` (after publication, from "Verify published version PR")                                                                                                                               | the default branch moved after this run published: a **stale version PR is open**, with auto-merge off and no review requested                                                                | Re-run all jobs; the next run refreshes that PR           |
+| `release-pending`                                                                                                                                                                                            | an untagged release commit for the version is already in the history                                                                                                                          | Re-run all jobs once the tag exists                       |
+| `ambiguous-release`                                                                                                                                                                                          | two untagged release commits for one version                                                                                                                                                  | Re-run all jobs once the tag exists                       |
+| `version-tagged-elsewhere`, `divergent-release-tag`, `default-branch-rewritten`                                                                                                                              | a tag or the branch does not contain the base                                                                                                                                                 | fix the tag or branch, then re-run all jobs               |
+| `other-version-pr-open`                                                                                                                                                                                      | the workflow's own PR for another (smaller) version is open. It does not hold the commits since its base, and merging it would ship them under that version. Auto-merge was turned off on it. | **Close** that PR (do not merge it), then re-run all jobs |
+| `several-version-prs-open`                                                                                                                                                                                   | more than one own version PR; auto-merge was turned off on all of them                                                                                                                        | close all but one, then re-run all jobs                   |
+| `release-branch-occupied`                                                                                                                                                                                    | a PR that is not the workflow's own is open from the release branch into the default branch; it was not changed                                                                               | close it or move it, then re-run all jobs                 |
+| `not-the-workflows-own-pr`                                                                                                                                                                                   | a PR the workflow had identified as its own is now someone else's or targets another base; it was left untouched                                                                              | check that PR, then re-run all jobs                       |
+| `stale-version-pr-queued`                                                                                                                                                                                    | the own PR is queued but does not hold this run's changes; auto-merge was turned off on it                                                                                                    | remove it from the queue, then re-run all jobs            |
+| `merge-queue-unreadable`, `pull-request-lookup-failed`, `pull-request-lookup-unreadable`, `remote-unreadable`, `history-unreadable`, `history-incomplete`, `release-tag-unreadable`, `version-pr-unreadable` | a read failed or returned malformed data; it is never read as "none"                                                                                                                          | re-run all jobs                                           |
+| `git-filter-configured`                                                                                                                                                                                      | a git filter driver is configured in the repository's own `.git/config` (see Git LFS below)                                                                                                   | remove it from the runner workspace's repository config   |
+| `release-branch-moved`, `release-branch-unreadable`, `version-pr-on-wrong-base`, `release-branch-missing`                                                                                                    | the version PR's branch is not what this run read or published; auto-merge was turned off on the own PR                                                                                       | re-run all jobs                                           |
+| `auto-merge-still-on`                                                                                                                                                                                        | turning auto-merge off could not be confirmed: **auto-merge may still be on**                                                                                                                 | turn it off by hand on the named PR, then re-run all jobs |
+| any other (`malformed-next-version`, `release-branch-mismatch`, `release-identity-unknown`, `release-base-…`, `prepared-tree-unreadable`, …)                                                                 | an input or local state is not what the workflow expects                                                                                                                                      | fix what the error names, then re-run all jobs            |
+
+**"Re-run all jobs", not "Re-run failed jobs".** GitHub's "Re-run failed jobs"
+keeps the outputs of jobs that succeeded. When `version-pr` failed and
+`prepare` succeeded, it re-runs `version-pr` with the old base: the run reads
+the moved branch again and fails the same way, without publishing. "Re-run
+all jobs" runs `prepare` again, which computes on the current tip. Callers
+without a `version-update-script` have no `prepare`; either button then
+recomputes.
+
+**Failure issues.** `report-release-failure` looks for one open issue per
+branch and workflow (`fix(release): release automation failed on <branch>
+(release-version-pr)`) and comments on it when found, so failures that happen
+one after the other land as comments on one issue, whatever their reason.
+This is best effort, not a guarantee: two runs that fail at the same time can
+both find no issue and each open one. The comment does not carry the
+`failure-reason`; the linked run does.
+
+**Auto-merge.** Before the workflow changes its own PR's branch it turns
+auto-merge off and reads it back as off. A red run after the PR is identified
+does the same, with the exceptions listed under "Not covered" above. "Enable
+auto-merge" runs only after
+the post-publication check passed and passes `--match-head-commit` with the
+verified head, so GitHub refuses it if the branch changed. Each hold and each
+close re-reads the PR and checks that it is still the workflow's own (author,
+head, base) before writing; the read and the write are still two requests, so
+a PR retargeted in between cannot be excluded.
+
+What remains open is the **default branch**: from the moment auto-merge is
+enabled until GitHub merges the PR (the whole check and review time, not only
+the gap before the enable call), commits can land on the default branch. They
+then ship inside that release but outside its changelog and version
+computation, and nothing in this workflow reacts unless a later run reaches
+the own-PR hold first. Only a rule on the caller's side closes this: "Require
+branches to be up to date before merging" or a merge queue. This workflow
+does not set or assume either.
+
+**Credential boundary.** Checkout of the base and the tree comparison run in
+steps with no token in their environment, with git hooks and fsmonitor off and
+no global or system git config. Both refuse a filter driver configured in the
+repository's config; the tree is then computed by `git add` into a temporary
+index, so git's built-in conversions (`text`, `eol`, `working-tree-encoding`)
+apply and no filter program can run. Network git calls get the token as a
+per-process header. The pinned `create-pull-request` action runs its own git
+commands (`add`, `commit`, `checkout`, cherry-pick) with the token: repository
+content can select a filter through `.gitattributes` but cannot define one,
+so this relies on the runner's own git config defining no untrusted filter or
+hook.
+
+**Git LFS.** On GitHub-hosted Ubuntu runners the `git-lfs` package's
+post-install runs `git lfs install --system`, so `filter.lfs.*` is in the
+**system** config; this workflow's checkouts do not set `lfs: true`, so
+`actions/checkout` writes no `filter.lfs.*` into the repository config and
+checks out with `GIT_LFS_SKIP_SMUDGE=1`. The token-free steps do not read
+system config, so they never see that filter: LFS files stay pointer files,
+as they already are after `actions/checkout`, and the PR's blobs are those
+pointers. A self-hosted runner whose workspace was checked out earlier with
+`lfs: true` (`git lfs install --local`) keeps `filter.lfs.*` in the
+repository config; this workflow then stops red with `git-filter-configured`.
+
+`DEFAULT_BRANCH` comes from `github.event.repository.default_branch`, which a
+`schedule` event does not carry; such a run fails red (`default-branch-unknown`).
+
 <!-- markdownlint-enable MD013 -->
 
 Canonical preset definitions live in `scripts/ci/lib/egress/presets.sh`;

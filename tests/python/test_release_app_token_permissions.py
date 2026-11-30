@@ -288,6 +288,14 @@ def test_workflow_file_check_sits_between_updates_and_publish(workflow: str) -> 
     assert_that(between).is_equal_to(
         [
             "Check for version file changes",
+            # No token (#910): builds a tree from objects through a temporary
+            # index; the work tree and the real index are byte-identical
+            # afterwards (test_record_prepared_tree.bats).
+            "Record prepared tree",
+            # Re-reads main, tags and open PRs (#910): fetches into .git and
+            # compares the PR's tree with the recorded one as data; never
+            # touches the work tree or the index.
+            "Revalidate before publishing",
             "Check version PR merge queue",
             "Notice skipped queued version PR update",
             # Fails on a tooling-ref older than the stash script (#1622):

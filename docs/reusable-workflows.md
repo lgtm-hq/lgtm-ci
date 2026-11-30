@@ -1811,6 +1811,32 @@ points newly deprecated or removed, each as a `**catalog**` bullet under
 repositories that keep an lgtm-ci support catalog; lgtm-ci's own version PR
 sets it. Nothing is added when either release has no catalog.
 
+**Live release state (#910).** A run computes on the default branch tip and
+tags read from origin when it starts, not on the commit that triggered it, so
+a re-run of an old run recomputes on the newest tip. Before publishing it
+reads the branch, tags and open PRs again and opens no duplicate: an already
+tagged or released version, or the workflow's own unchanged PR, is a green
+no-op; a moved branch is a red run that says to **re-run all jobs**. Only the
+release App's own PR counts as the version PR (author `<app-slug>[bot]`, head
+`<release-branch-prefix><tag-prefix><version>` in this repository, base the
+default branch): a PR from anyone else with the same title no longer
+suppresses the run, and one on the release branch stops it red. An own PR for
+the same version is refreshed (auto-merge is turned off first and enabled
+again only after the post-publication check, bound to the verified head); an
+own PR for another version gets auto-merge turned off and stops the run red,
+naming it: close that PR (merging it would ship the newer commits under its
+smaller version) and re-run all jobs. Once the job has identified its own
+PR, a red run turns its auto-merge off and confirms it; the cases this does
+not cover (a failed confirmation, the final harden-runner recheck, a
+cancelled job, failures before the PR is identified) are listed in the
+contract. Release commits are recognised by subject only:
+merge version PRs with squash or rebase; merge commits are not supported.
+Every outcome, its `failure-reason` and its recovery are listed in
+[workflow-contract.md](workflow-contract.md#version-pr-live-state). From the
+moment auto-merge is enabled until GitHub merges, commits can still land on
+the default branch and ship outside the release's changelog; to close that,
+require branches to be up to date before merging, or use a merge queue.
+
 `reusable-release-version-pr.yml` also covers what the removed
 `reusable-release-multi-ecosystem.yml` did, through optional inputs whose
 defaults keep version-pr's own behaviour (#1356). A caller that passes none

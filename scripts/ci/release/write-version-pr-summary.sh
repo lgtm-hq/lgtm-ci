@@ -31,17 +31,51 @@ source "$LIB_DIR/github.sh"
 : "${PR_URL:=}"
 : "${PR_OP:=}"
 : "${ECOSYSTEMS:=}"
+# Release-state checks (#910). Empty values keep the output above unchanged.
+#   REVALIDATE_STEP - outcome of the pre-publication check step
+#   PUBLISH_OUTCOME - its outcome output (publish, already-tagged,
+#                     already-released, unchanged)
+#   PR_NUMBER       - PR the run verified (also for an unchanged PR)
+#   VERIFY_STEP     - outcome of the post-publication check step
+#   VERIFY_RESULT   - its outcome output (ready, closed-tagged,
+#                     closed-released)
+#   EARLY_FAILURE   - true when a step before publication failed (base,
+#                     checkout, guard, PR check, prepared tree, merge queue)
+#   FAILURE_REASON  - machine-readable reason of the failed step, if any
+#   QUEUED          - true when the unchanged own PR is in the merge queue
+: "${REVALIDATE_STEP:=}"
+: "${PUBLISH_OUTCOME:=}"
+: "${PR_NUMBER:=}"
+: "${VERIFY_STEP:=}"
+: "${VERIFY_RESULT:=}"
+: "${EARLY_FAILURE:=false}"
+: "${FAILURE_REASON:=}"
+: "${QUEUED:=false}"
 
 add_github_summary "## Version PR Summary"
 add_github_summary ""
 
-if [[ "$IS_RELEASE" == "true" ]]; then
+if [[ "$EARLY_FAILURE" == "true" ]]; then
+	# A red run never reads as a skip.
+	add_github_summary "FAILED before publishing: ${FAILURE_REASON:-see the failed step}. Nothing was published; the step's error says what to re-run."
+elif [[ "$IS_RELEASE" == "true" ]]; then
 	add_github_summary "Skipped: last commit is a release commit (loop prevention)"
 elif [[ "$PR_EXISTS" == "true" ]]; then
 	add_github_summary "Skipped: version PR already exists"
 elif [[ "$RELEASE_NEEDED" != "true" ]]; then
 	add_github_summary "Skipped: no releasable commits found"
+elif [[ "$PUBLISH_OUTCOME" == "already-tagged" ]]; then
+	add_github_summary "Skipped: version $NEXT_VERSION was tagged on a commit that contains this run's base (checked before publishing)"
+elif [[ "$PUBLISH_OUTCOME" == "already-released" ]]; then
+	add_github_summary "Skipped: the release commit for $NEXT_VERSION landed on the default branch after this run's base and contains it (checked before publishing)"
 else
+	if [[ "$PUBLISH_OUTCOME" == "unchanged" ]]; then
+		PR_URL="${PR_URL:-#${PR_NUMBER}}"
+		PR_OP="${PR_OP:-unchanged}"
+	fi
+	if [[ "$VERIFY_STEP" == "failure" ]]; then
+		PR_OP="${PR_OP:-unknown}, then the post-publication check FAILED: not handed to review or auto-merge"
+	fi
 	add_github_summary "- **Version:** $NEXT_VERSION"
 	add_github_summary "- **Bump type:** $BUMP_TYPE"
 	add_github_summary "- **PR:** ${PR_URL:-not created}"
@@ -49,4 +83,17 @@ else
 	if [[ -n "$ECOSYSTEMS" ]]; then
 		add_github_summary "- **Ecosystems:** $ECOSYSTEMS"
 	fi
+	if [[ "$REVALIDATE_STEP" == "failure" ]]; then
+		add_github_summary "- **Pre-publication check:** FAILED (${FAILURE_REASON:-see the error of the step}): nothing was published"
+	elif [[ "$VERIFY_STEP" == "failure" && -n "$FAILURE_REASON" ]]; then
+		add_github_summary "- **Failure reason:** ${FAILURE_REASON}"
+	fi
+	if [[ "$QUEUED" == "true" ]]; then
+		add_github_summary "- **Merge queue:** the PR is queued and already holds these changes; nothing to do"
+	fi
+	case "$VERIFY_RESULT" in
+	closed-tagged) add_github_summary "- **Post-publication check:** closed the PR: the version was tagged meanwhile" ;;
+	closed-released) add_github_summary "- **Post-publication check:** closed the PR: the version was released meanwhile" ;;
+	merged) add_github_summary "- **Post-publication check:** the PR already merged with these changes" ;;
+	esac
 fi

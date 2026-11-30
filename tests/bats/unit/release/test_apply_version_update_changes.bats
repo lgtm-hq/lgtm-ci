@@ -117,3 +117,26 @@ run_apply() {
 	assert_failure
 	assert_output --partial "does not apply cleanly"
 }
+
+# =============================================================================
+# #910 final fixes (Opus F1): only a hook diff built in this run attempt
+# =============================================================================
+
+@test "final fixes (Opus F1): a diff left by an earlier attempt is refused when the hook did not run in this attempt" {
+	local diff
+	diff="$(diff_of 'echo 1.1.0 >src/version.txt')"
+	run bash -c "cd '$MOCK_GIT_REPO' && DIFF_PATH='$diff' HOOK_RESULT=skipped bash '$SCRIPT' 2>&1"
+	assert_failure
+	assert_output --partial "::error title=hook not run in this attempt::"
+	run cat "${MOCK_GIT_REPO}/src/version.txt"
+	assert_output "1.0.0"
+}
+
+@test "final fixes (Opus F1): a diff from a hook that succeeded in this attempt is applied" {
+	local diff
+	diff="$(diff_of 'echo 1.1.0 >src/version.txt')"
+	run bash -c "cd '$MOCK_GIT_REPO' && DIFF_PATH='$diff' HOOK_RESULT=success bash '$SCRIPT' 2>&1"
+	assert_success
+	run cat "${MOCK_GIT_REPO}/src/version.txt"
+	assert_output "1.1.0"
+}

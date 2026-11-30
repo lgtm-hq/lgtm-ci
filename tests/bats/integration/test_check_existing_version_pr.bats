@@ -1,72 +1,229 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
 # Purpose: Integration tests for scripts/ci/release/check-existing-version-pr.sh
+#
+# Since #910 only the release App's own PR from <prefix><version> in this
+# repository into the default branch counts, and every API failure fails
+# the step. Cases refer to the #910 consumer-side cases.
 
 load "../../helpers/common"
-load "../../helpers/mocks"
 load "../../helpers/github_env"
+load "../../helpers/release_state"
+
+SCRIPT="${PROJECT_ROOT}/scripts/ci/release/check-existing-version-pr.sh"
+SHA1="1111111111111111111111111111111111111111"
+SHA2="2222222222222222222222222222222222222222"
 
 setup() {
 	setup_temp_dir
-	save_path
 	setup_github_env
-	export LIB_DIR
-	export BATS_TEST_TMPDIR
-	export PROJECT_ROOT
+	rs_git_env
+	RS_GH="${BATS_TEST_TMPDIR}/gh-stub"
+	export RS_GH
+	rs_stub_gh
 }
 
 teardown() {
-	restore_path
 	teardown_github_env
 	teardown_temp_dir
 }
 
-# =============================================================================
-# Helper
-# =============================================================================
-
 run_check_pr() {
-	run bash -c "
-		export GITHUB_OUTPUT='$GITHUB_OUTPUT'
-		export GH_TOKEN='fake-token'
-		export PATH='$PATH'
-		'$PROJECT_ROOT/scripts/ci/release/check-existing-version-pr.sh' 2>&1
-	"
+	run env GH_TOKEN=fake-token REPO="$RS_REPO" DEFAULT_BRANCH=main \
+		RELEASE_AUTHOR="$RS_BOT" BRANCH_PREFIX=release/v NEXT_VERSION="${NEXT:-1.1.0}" "$@" \
+		bash -c '"$0" 2>&1' "$SCRIPT"
 }
 
-# =============================================================================
-# Tests
-# =============================================================================
-
-@test "check-existing-version-pr: returns false when no PRs match" {
-	mock_command "gh" ""
-
+@test "case 1 no version PR: pr-exists=false and no number" {
 	run_check_pr
 	assert_success
-	assert_line --partial "pr-exists=false"
+	assert_line "pr-exists=false"
+	assert_line "pr-number="
+	assert_equal "$(get_github_output pr-exists)" "false"
 }
 
-@test "check-existing-version-pr: returns true when a PR matches" {
-	mock_command "gh" '{"number":42,"title":"chore(release): version 1.0.0","url":"https://github.com/test/repo/pull/42"}'
-
+@test "case 17 own PR for the same version: kept as the PR to refresh, run not skipped" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
 	run_check_pr
 	assert_success
-	assert_line --partial "pr-exists=true"
-	assert_line --partial "pr-number=42"
+	assert_line "pr-exists=false"
+	assert_line "pr-number=42"
+	assert_line "pr-version=1.1.0"
+	assert_line "pr-url=https://github.com/${RS_REPO}/pull/42"
 }
 
-@test "check-existing-version-pr: handles gh CLI failure gracefully" {
-	mock_command "gh" "" 1
-
+@test "fix round 1 (Sol 8, consumer objection): own PR for another version fails red naming the PR, no green skip" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$SHA1")"
 	run_check_pr
-	assert_success
-	assert_line --partial "pr-exists=false"
+	assert_failure
+	assert_output --partial "::error title=other version PR open::version PR #42"
+	# Fix round 2 (Opus M1): never "merge it first"; that ships the commits
+	# since its base under its smaller version.
+	assert_output --partial "close #42 and re-run all jobs of this run"
+	refute_output --partial "Merge #42"
+	refute_output --partial "pr-exists=true"
+	assert_equal "$(get_github_output failure-reason)" "other-version-pr-open"
 }
 
-@test "check-existing-version-pr: handles null response" {
-	mock_command "gh" "null"
+@test "fix round 1 (Sol 5, Opus M1): malformed PR entries fail red, never 'no PR'" {
+	local reply
+	for reply in '[{}]' '[{"user":[]}]' '["x"]' \
+		"[$(rs_pr_json 7 release/v1.2.0 "$SHA1"),\"x\"]" \
+		"[$(rs_pr_json 7 release/v1.2.0 not-a-sha)]" \
+		"[$(rs_pr_json 7 release/v1.2.0 "$SHA1" | jq '.number = "7"')]" \
+		"[$(rs_pr_json 7 release/v1.2.0 "$SHA1" | jq 'del(.base)')]"; do
+		printf '%s\n' "$reply" >"$RS_GH/pulls.json"
+		run_check_pr
+		assert_failure
+		assert_output --partial "::error title=pull request lookup unreadable::"
+		refute_output --partial "pr-exists="
+	done
+}
 
+@test "fix round 1 (Sol 5): a malformed entry on a later page fails red" {
+	{
+		rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
+		cat "$RS_GH/pulls.json"
+		echo '[{"number":43}]'
+	} >"${BATS_TEST_TMPDIR}/pages.json"
+	mv "${BATS_TEST_TMPDIR}/pages.json" "$RS_GH/pulls.json"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup unreadable::"
+}
+
+@test "fix round 1 (Opus S3): a gh warning on stderr does not corrupt the reply" {
+	touch "$RS_GH/stderr-noise"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
 	run_check_pr
 	assert_success
-	assert_line --partial "pr-exists=false"
+	assert_line "pr-number=42"
+}
+
+@test "fix round 1 (decision 4): the base branch is URL-encoded in the query" {
+	run env GH_TOKEN=fake-token REPO="$RS_REPO" DEFAULT_BRANCH="rel/2026&x=1" \
+		RELEASE_AUTHOR="$RS_BOT" BRANCH_PREFIX=release/v NEXT_VERSION=1.1.0 \
+		bash -c '"$0" 2>&1' "$SCRIPT"
+	assert_success
+	run cat "$RS_GH/calls.log"
+	assert_output --partial "base=rel%2F2026%26x%3D1&per_page=100"
+}
+
+@test "case 18 PR from the release branch into another base is ignored" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1" "$RS_BOT" "$RS_REPO" develop)"
+	run_check_pr
+	assert_success
+	assert_line "pr-exists=false"
+	assert_line "pr-number="
+}
+
+@test "case 18 fork PR with the same branch name is ignored" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1" "$RS_BOT" "someone/widget")"
+	run_check_pr
+	assert_success
+	assert_line "pr-number="
+}
+
+@test "case 18 a human PR titled like a version PR no longer suppresses the release" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1" "octo-human")"
+	run_check_pr
+	assert_success
+	assert_line "pr-exists=false"
+	assert_line "pr-number="
+}
+
+@test "case 19 more than one own version PR fails closed" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")" "$(rs_pr_json 43 release/v1.0.1 "$SHA2")"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+	assert_output --partial "#42 #43"
+}
+
+@test "case 20 API error fails red, never 'no PR'" {
+	echo "HTTP 502" >"$RS_GH/pulls.json"
+	echo 1 >"$RS_GH/pulls.rc"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup failed::"
+	refute_output --partial "pr-exists="
+}
+
+@test "case 20 malformed API output fails red" {
+	echo '{"message":"Bad credentials"}' >"$RS_GH/pulls.json"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup unreadable::"
+	echo 'not json' >"$RS_GH/pulls.json"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup unreadable::"
+	: >"$RS_GH/pulls.json"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup unreadable::"
+}
+
+@test "case 20 own PR entry with an unexpected head branch fails closed" {
+	rs_set_pulls "$(rs_pr_json 42 release/vnext "$SHA1")"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=pull request lookup unreadable::"
+}
+
+@test "paginated output: matches across pages are counted" {
+	{
+		rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
+		cat "$RS_GH/pulls.json"
+		rs_set_pulls "$(rs_pr_json 43 release/v1.1.1 "$SHA2")"
+		cat "$RS_GH/pulls.json"
+	} >"${BATS_TEST_TMPDIR}/pages.json"
+	mv "${BATS_TEST_TMPDIR}/pages.json" "$RS_GH/pulls.json"
+	run_check_pr
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+}
+
+@test "case 22 malformed next version is rejected" {
+	NEXT="1.1" run_check_pr
+	assert_failure
+	assert_output --partial "::error title=malformed next version::"
+}
+
+@test "release identity unknown (empty App slug) fails closed" {
+	run_check_pr RELEASE_AUTHOR="[bot]"
+	assert_failure
+	assert_output --partial "::error title=release identity unknown::"
+}
+
+# --- fix round 2 (Opus M1): the decision with the write token holds; prepare defers
+
+@test "fix round 2 (Opus M1): with HOLD_AUTO_MERGE another-version PR is held off, then red with a close instruction" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-43.json"
+	run_check_pr HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "auto-merge was turned off on #43; close #43"
+	refute_output --partial "Merge #43"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "fix round 2 (Opus M1): with HOLD_AUTO_MERGE several own PRs are all held off, then red" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")" "$(rs_pr_json 43 release/v1.0.1 "$SHA2")"
+	rs_pr_json 42 release/v1.1.0 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+	rs_pr_json 43 release/v1.0.1 "$SHA2" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-43.json"
+	run_check_pr HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "fix round 2 (Opus M1): with DEFER_CONFLICTS (read-only prepare) a conflict is passed on, not decided" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	run_check_pr DEFER_CONFLICTS=true
+	assert_success
+	assert_line "pr-conflict=true"
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "pr merge"
 }
