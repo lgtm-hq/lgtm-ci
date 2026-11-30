@@ -165,6 +165,17 @@ on:
       attestation-url:
         description: "URL of the attestation, or 'not-run' if attestation was skipped"
         value: ${{ jobs.sbom.outputs.attestation-url || 'not-run' }}
+      artifact-id:
+        description: >-
+          ID of the SBOM artifact release-assets mode uploaded, or 'none' in
+          report mode. Pass it to reusable-sbom-release-upload.yml's
+          artifact-id so every job reads that exact artifact (#1750).
+        value: ${{ jobs.release-assets.outputs.artifact-id || 'none' }}
+      artifact-name:
+        description: >-
+          Name of the SBOM artifact release-assets mode uploaded, or 'none' in
+          report mode (#1750).
+        value: ${{ jobs.release-assets.outputs.artifact-name || 'none' }}
     secrets:
       LGTM_CI_TOOLING_TOKEN:
         description: >-
@@ -1495,6 +1506,12 @@ jobs:
       # declares the same scope, so this one does not widen the caller union.
       id-token: write
 
+    outputs:
+      # The artifact this job uploaded, so a caller can pass the same one to
+      # every later job instead of the newest of that name (#1750).
+      artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}
+      artifact-name: ${{ steps.upload-artifact.outcome == 'success' && inputs.artifact-name || '' }}
+
     env:
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
@@ -2054,9 +2071,10 @@ jobs:
           SBOM_DIR: sbom
         run: bash .lgtm-ci-tooling/scripts/ci/actions/sign-sbom-release-assets.sh
       # The handoff that replaces the in-job `gh release upload` (#770).
-      # reusable-sbom-release-upload.yml downloads this artifact by name and
-      # attaches every file in it to the release.
+      # reusable-sbom-release-upload.yml downloads this artifact by name or by
+      # the artifact-id output and attaches the expected files to the release.
       - name: Upload SBOM assets as artifact
+        id: upload-artifact
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

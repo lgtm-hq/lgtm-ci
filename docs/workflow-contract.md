@@ -3745,6 +3745,18 @@ that is not there (#935). Every `gh release` step in a publisher workflow or
 composite is held to that rule by
 `tests/bats/contract/test_gh_release_repo_context.bats`.
 
+Before its first write the upload step checks the artifact and the release
+(#1750): only expected file names (by default the release-assets mode's SBOM
+files and their `.bundle` files, or the caller's `expected-files`), no nested
+paths, symlinks or duplicate names, optional `expected-digests` in `sha256sum`
+format (only the empty default turns that off, and
+`require-expected-digests: true` makes it mandatory), an existing release for a
+tag git accepts, and no change to an existing asset with different bytes unless
+`replace-existing-assets: true`. Publication after the checks is not atomic. The caller
+can pass `reusable-sbom.yml`'s `artifact-id` output to read that exact
+artifact. Inputs, digest format and a caller example are in
+[reusable-workflows.md](reusable-workflows.md#what-the-uploader-accepts-1750).
+
 ## Supplier tool pins and digests
 
 Every tool that a script under `scripts/ci` installs (osv-scanner, syft,

@@ -81,13 +81,14 @@ _step_with_value() {
 # The SBOM handoff is the one the split created outright: release-assets mode
 # used to generate, sign and upload to the release in a single job. Both the
 # producer's upload and the uploader's download default to `sbom`, so a caller
-# that overrides neither still works.
+# that overrides neither still works. The uploader blanks the name only when
+# the caller passes artifact-id instead (#1750).
 @test "sbom: producer upload and release upload agree on the artifact name" {
 	local produced consumed
 	produced="$(_step_with_value "$SBOM" "Upload SBOM assets as artifact" name)"
 	consumed="$(_step_with_value "$SBOM_UPLOAD" "Download SBOM artifact" name)"
 	[ "$produced" = '${{ inputs.artifact-name }}' ]
-	[ "$consumed" = '${{ inputs.artifact-name }}' ]
+	[ "$consumed" = "\${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}" ]
 }
 
 # release-assets mode signs before handing over, or the signatures never reach

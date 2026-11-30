@@ -1,11 +1,16 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Unit tests for scripts/ci/actions/upload-sbom-release-assets.sh
+# Purpose: Unit tests for scripts/ci/actions/upload-sbom-release-assets.sh and
+# the checks it runs first in scripts/ci/actions/sbom_release_plan.py and
+# scripts/ci/actions/sbom_release_inputs.py (#1750).
 
 load "../../../helpers/common"
-load "../../../helpers/mocks"
+
+bats_require_minimum_version 1.5.0
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/upload-sbom-release-assets.sh"
+PLAN="${PROJECT_ROOT}/scripts/ci/actions/sbom_release_plan.py"
+GENERATOR="${PROJECT_ROOT}/scripts/ci/actions/generate-sbom-release-assets.sh"
 
 setup() {
 	setup_temp_dir
@@ -14,11 +19,108 @@ setup() {
 	export RELEASE_TAG="v1.2.3"
 	export ARTIFACT_NAME="sbom"
 	export SBOM_ARTIFACT_DIR="${BATS_TEST_TMPDIR}/sbom-artifact"
-	mkdir -p "${SBOM_ARTIFACT_DIR}"
+	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/runner-temp"
+	unset ARTIFACT_ID EXPECTED_FILES EXPECTED_DIGESTS REPLACE_EXISTING_ASSETS \
+		REQUIRE_EXPECTED_DIGESTS GITHUB_STEP_SUMMARY
+	mkdir -p "${SBOM_ARTIFACT_DIR}" "${RUNNER_TEMP}"
+	_stub_gh
 }
 
 teardown() {
 	teardown_temp_dir
+}
+
+# Stub gh: records every call, answers the two release reads from files the
+# test can rewrite, and serves asset bodies from GH_STUB_DIR/asset-<id>.
+_stub_gh() {
+	export GH_STUB_DIR="${BATS_TEST_TMPDIR}/gh-stub"
+	export GH_CALLS="${BATS_TEST_TMPDIR}/gh-calls"
+	mkdir -p "${GH_STUB_DIR}" "${BATS_TEST_TMPDIR}/bin"
+	: >"${GH_CALLS}"
+	printf '{"apiUrl":"https://api.github.com/repos/owner/repo/releases/42","tagName":"%s"}\n' \
+		"${RELEASE_TAG}" >"${GH_STUB_DIR}/view.json"
+	printf '[]\n' >"${GH_STUB_DIR}/assets.json"
+	cat >"${BATS_TEST_TMPDIR}/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${GH_CALLS}"
+case "$1 $2" in
+"release view")
+	if [[ -n "${GH_STUB_MUTATE:-}" ]]; then
+		printf 'rewritten after staging\n' >"${GH_STUB_MUTATE}"
+	fi
+	if [[ -n "${GH_STUB_VIEW_FAIL:-}" ]]; then
+		echo "HTTP 502: Bad Gateway" >&2
+		exit 1
+	fi
+	cat "${GH_STUB_DIR}/view.json"
+	;;
+"api --paginate")
+	if [[ -n "${GH_STUB_ASSETS_FAIL:-}" ]]; then
+		echo "HTTP 500" >&2
+		exit 1
+	fi
+	cat "${GH_STUB_DIR}/assets.json"
+	;;
+"api -H") cat "${GH_STUB_DIR}/asset-${4##*/}" ;;
+"release upload")
+	printf '%s\n' "${PWD}" >"${GH_STUB_DIR}/upload-cwd"
+	# As gh does: a file argument is `path#label`, split at the first `#`.
+	for arg in "$@"; do
+		arg="${arg%%#*}"
+		[[ -f "$arg" ]] || continue
+		python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() + "  " + sys.argv[1].rsplit("/",1)[1])' \
+			"$arg" >>"${GH_STUB_DIR}/uploaded"
+	done
+	if [[ " $* " == *" --clobber "* ]]; then
+		[[ -z "${GH_STUB_FAIL_CLOBBER:-}" ]] || exit 1
+	else
+		[[ -z "${GH_STUB_FAIL_NEW:-}" ]] || exit 1
+	fi
+	;;
+*)
+	echo "unexpected gh call: $*" >&2
+	exit 99
+	;;
+esac
+EOF
+	chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
+	export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+_sha() {
+	python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
+}
+
+# The default artifact of reusable-sbom.yml's release-assets mode, two formats.
+_default_artifact() {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	printf '{"bomFormat":"CycloneDX"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
+	printf 'bundle-spdx\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json.bundle"
+	printf 'bundle-cdx\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+}
+
+_digests_of_artifact() {
+	local f
+	for f in "${SBOM_ARTIFACT_DIR}"/*; do
+		printf '%s  %s\n' "$(_sha "$f")" "$(basename "$f")"
+	done
+}
+
+_existing_asset() { # name id digest-or-null
+	local digest="null"
+	[[ "$3" == "null" ]] || digest="\"sha256:$3\""
+	printf '[{"name":"%s","id":%s,"state":"uploaded","digest":%s}]\n' "$1" "$2" "$digest" \
+		>"${GH_STUB_DIR}/assets.json"
+}
+
+assert_no_upload() {
+	run grep -c '^release upload' "${GH_CALLS}"
+	assert_output "0"
+}
+
+assert_no_gh_call() {
+	run cat "${GH_CALLS}"
+	refute_output
 }
 
 @test "upload-sbom-release-assets.sh: fails without GH_TOKEN" {
@@ -45,27 +147,728 @@ teardown() {
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "No SBOM files found in downloaded artifact 'sbom'"
+	assert_no_upload
 }
 
-@test "upload-sbom-release-assets.sh: uploads sorted files via gh" {
-	printf 'a' >"${SBOM_ARTIFACT_DIR}/b.json"
-	printf 'b' >"${SBOM_ARTIFACT_DIR}/a.json"
-	mkdir -p "${SBOM_ARTIFACT_DIR}/nested"
-	printf 'c' >"${SBOM_ARTIFACT_DIR}/nested/c.json"
-	# Hidden files must be ignored
-	printf 'x' >"${SBOM_ARTIFACT_DIR}/.hidden"
+# Golden: a caller that sets none of the #1750 inputs and uploads the default
+# artifact to a release without those assets sees exactly the old output.
+@test "upload-sbom-release-assets.sh: default artifact output is unchanged (golden)" {
+	_default_artifact
+	run --separate-stderr bash "$SCRIPT"
+	assert_success
+	assert_output "Uploaded 4 SBOM file(s) to release v1.2.3"
+	run grep '^release upload' "${GH_CALLS}"
+	assert_output --regexp '^release upload -- v1\.2\.3 \./sbom\.cyclonedx\.json \./sbom\.cyclonedx\.json\.bundle \./sbom\.spdx\.json \./sbom\.spdx\.json\.bundle$'
+	refute_output --partial "--clobber"
+}
 
-	mock_command_record "gh" "uploaded"
-
+@test "upload-sbom-release-assets.sh: looks up the release with the tag after --" {
+	_default_artifact
 	run bash "$SCRIPT"
 	assert_success
-	assert_output --partial "Uploaded 3 SBOM file(s) to release v1.2.3"
+	run head -n 2 "${GH_CALLS}"
+	assert_line --index 0 "release view --json apiUrl,tagName -- v1.2.3"
+	assert_line --index 1 "api --paginate repos/{owner}/{repo}/releases/42/assets?per_page=100"
+}
 
-	run cat "${BATS_TEST_TMPDIR}/mock_calls_gh"
+@test "upload-sbom-release-assets.sh: rejects a nested path" {
+	_default_artifact
+	mkdir -p "${SBOM_ARTIFACT_DIR}/nested"
+	printf 'c' >"${SBOM_ARTIFACT_DIR}/nested/sbom.syft.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'nested/sbom.syft.json' is in a subdirectory; nested paths are rejected"
+	assert_output --partial "'nested' is a directory; nested paths are not accepted"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a symlink" {
+	_default_artifact
+	ln -s /etc/hostname "${SBOM_ARTIFACT_DIR}/sbom.syft.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'sbom.syft.json' is a symlink; only regular files are accepted"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a non-regular file" {
+	_default_artifact
+	mkfifo "${SBOM_ARTIFACT_DIR}/sbom.syft.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'sbom.syft.json' is not a regular file"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a duplicate basename" {
+	_default_artifact
+	mkdir -p "${SBOM_ARTIFACT_DIR}/copy"
+	printf 'other' >"${SBOM_ARTIFACT_DIR}/copy/sbom.spdx.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the artifact names the same release asset more than once: 'sbom.spdx.json', 'sbom.spdx.json'"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a name with a leading -" {
+	_default_artifact
+	printf 'x' >"${SBOM_ARTIFACT_DIR}/--clobber"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "artifact entry '--clobber' has a name that starts with '-'"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a name with a control character" {
+	_default_artifact
+	printf 'x' >"${SBOM_ARTIFACT_DIR}/evil"$'\n'"::warning::x"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'evil\\x0a\\x3a\\x3awarning\\x3a\\x3ax' has a name that contains a control character"
+	refute_output --partial $'\n::warning::x'
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a name with a path separator" {
+	_default_artifact
+	printf 'x' >"${SBOM_ARTIFACT_DIR}/a\\sbom.spdx.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "contains a path separator"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects an expected-files entry with a path separator" {
+	_default_artifact
+	run env EXPECTED_FILES="sbom.spdx.json ../x" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-files entry '../x' contains a path separator"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a file not on the expected list" {
+	_default_artifact
+	printf 'tarball' >"${SBOM_ARTIFACT_DIR}/package-1.2.3.tgz"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'package-1.2.3.tgz' is not an expected SBOM file name; list it in expected-files"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects a bundle without its SBOM file" {
+	printf 'b' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json.bundle"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'sbom.spdx.json.bundle' is a bundle without its SBOM file"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: expected-files accepts other names" {
+	printf '{}' >"${SBOM_ARTIFACT_DIR}/fixture.spdx.json"
+	printf '{}' >"${SBOM_ARTIFACT_DIR}/fixture.cdx.json"
+	run env EXPECTED_FILES=$'fixture.spdx.json\nfixture.cdx.json' bash "$SCRIPT"
 	assert_success
-	assert_output --partial "release upload v1.2.3"
-	assert_output --partial "--clobber"
-	assert_output --partial "${SBOM_ARTIFACT_DIR}/a.json"
-	assert_output --partial "${SBOM_ARTIFACT_DIR}/b.json"
-	assert_output --partial "${SBOM_ARTIFACT_DIR}/nested/c.json"
+	assert_line "Uploaded 2 SBOM file(s) to release v1.2.3"
+}
+
+@test "upload-sbom-release-assets.sh: matching expected-digests uploads" {
+	_default_artifact
+	run env EXPECTED_DIGESTS="$(_digests_of_artifact)" bash "$SCRIPT"
+	assert_success
+	assert_line "Uploaded 4 SBOM file(s) to release v1.2.3"
+	refute_output --partial "expected-digests is not set"
+}
+
+@test "upload-sbom-release-assets.sh: digest mismatch fails before upload" {
+	_default_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "SHA-256 of 'sbom.spdx.json' is $(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")"
+	assert_output --partial "the artifact differs from the verified bytes"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: a listed file missing from the artifact fails" {
+	_default_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	rm "${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'sbom.cyclonedx.json.bundle' is listed in expected-digests but missing from the artifact"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: an unlisted file present in the artifact fails" {
+	_default_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	printf 'extra' >"${SBOM_ARTIFACT_DIR}/sbom.syft.json"
+	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "artifact file 'sbom.syft.json' is not listed in expected-digests"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: a malformed expected-digests line fails" {
+	_default_artifact
+	run env EXPECTED_DIGESTS="$(_digests_of_artifact | tr 'a-f' 'A-F')" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-digests line 1 is not '<64 lowercase hex>  <name>'"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: an expected-digests name outside expected-files fails" {
+	_default_artifact
+	run env EXPECTED_DIGESTS="$(printf '%064d  package.tgz' 0)" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-digests lists 'package.tgz', which is not in expected-files"
+	assert_no_gh_call
+}
+
+# #1750 acceptance: the caller verified one artifact, the uploader got another
+# (a re-run uploaded a second artifact of the same name). Nothing is uploaded
+# and the release's existing assets are not touched.
+@test "upload-sbom-release-assets.sh: artifact changed after the caller's check uploads nothing" {
+	_default_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	printf '{"spdxVersion":"SPDX-2.3","poisoned":true}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	printf 'other bundle\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json.bundle"
+	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
+	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "SHA-256 of 'sbom.spdx.json' is"
+	assert_output --partial "SHA-256 of 'sbom.spdx.json.bundle' is"
+	assert_no_upload
+	run grep -cE 'release (upload|delete)|--method|-X' "${GH_CALLS}"
+	assert_output "0"
+}
+
+@test "upload-sbom-release-assets.sh: identical existing asset is a no-op (API digest)" {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	_existing_asset "sbom.spdx.json" 7 "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")"
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "sbom.spdx.json: identical asset already on release v1.2.3; not uploaded"
+	assert_output --partial "Uploaded 0 SBOM file(s) to release v1.2.3"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: identical existing asset without API digest is downloaded and hashed" {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	cp "${SBOM_ARTIFACT_DIR}/sbom.spdx.json" "${GH_STUB_DIR}/asset-7"
+	_existing_asset "sbom.spdx.json" 7 null
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "identical asset already on release v1.2.3"
+	run grep -F 'api -H Accept: application/octet-stream repos/{owner}/{repo}/releases/assets/7' "${GH_CALLS}"
+	assert_success
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: different existing asset fails without opt-in" {
+	_default_artifact
+	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "already has an asset 'sbom.spdx.json' with different bytes; set replace-existing-assets: true"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: different existing asset is replaced with opt-in" {
+	_default_artifact
+	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
+	run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+	assert_success
+	assert_line "Uploaded 4 SBOM file(s) to release v1.2.3"
+	run grep '^release upload' "${GH_CALLS}"
+	assert_line --index 0 --regexp '^release upload -- v1\.2\.3 .*sbom\.cyclonedx\.json .*sbom\.cyclonedx\.json\.bundle .*sbom\.spdx\.json\.bundle$'
+	assert_line --index 1 --regexp '^release upload --clobber -- v1\.2\.3 \./sbom\.spdx\.json$'
+}
+
+@test "upload-sbom-release-assets.sh: an asset differing only in case fails" {
+	_default_artifact
+	_existing_asset "SBOM.spdx.json" 7 "$(printf '%064d' 1)"
+	run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "has an asset 'SBOM.spdx.json' stored as 'sbom.spdx.json'"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: an unreadable existing asset digest fails" {
+	_default_artifact
+	printf '[{"name":"sbom.spdx.json","id":7,"state":"uploaded","digest":"md5:abc"}]\n' \
+		>"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the asset list is unreadable"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: other release assets are left alone" {
+	_default_artifact
+	_existing_asset "package-1.2.3.tgz" 9 "$(printf '%064d' 1)"
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c 'package-1.2.3.tgz' "${GH_CALLS}"
+	assert_output "0"
+}
+
+@test "upload-sbom-release-assets.sh: rejects bad tag forms before any gh call" {
+	_default_artifact
+	local tag
+	for tag in "-v1" "--clobber" "v1..2" "v1.lock" "v1." "v 1" "v1"$'\n'"x" "/v1" "foo.lock/bar" "a//b" ".v1" "v1@{1}" "v1~1" "v1^" "v1:x" "v1?" "v1*" "v1[" "a\\b"; do
+		: >"${GH_CALLS}"
+		run env RELEASE_TAG="$tag" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "::error::release-tag '"
+		assert_no_gh_call
+	done
+	run env RELEASE_TAG="-v1" bash "$SCRIPT"
+	assert_output --partial "starts with '-' and could be read as a flag"
+	run env RELEASE_TAG="v1"$'\t' bash "$SCRIPT"
+	assert_output --partial "contains a control character"
+}
+
+@test "upload-sbom-release-assets.sh: accepts tags with path segments and @" {
+	_default_artifact
+	local tag
+	for tag in "pkg/v1.2.3+build" "pkg@1.2.3" "@scope/pkg@1.0.0"; do
+		export RELEASE_TAG="$tag"
+		_stub_gh
+		run bash "$SCRIPT"
+		assert_success
+		assert_line "Uploaded 4 SBOM file(s) to release ${tag}"
+	done
+}
+
+@test "upload-sbom-release-assets.sh: an API error on the release lookup fails closed" {
+	_default_artifact
+	run env GH_STUB_VIEW_FAIL=1 bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh release view failed (exit 1): HTTP 502\\x3a Bad Gateway"
+	assert_output --partial "cannot read release 'v1.2.3' in owner/repo: it does not exist yet, or the API failed or denied the read"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: a release answer for another tag fails closed" {
+	_default_artifact
+	printf '{"apiUrl":"https://api.github.com/repos/owner/repo/releases/42","tagName":"v9"}\n' \
+		>"${GH_STUB_DIR}/view.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh release view returned an unreadable answer"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: an API error on the asset list fails closed" {
+	_default_artifact
+	run env GH_STUB_ASSETS_FAIL=1 bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh api --paginate failed (exit 1)"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: an unreadable asset list fails closed" {
+	_default_artifact
+	printf '[{"name":"x"}]\n' >"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the asset list is unreadable"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: an empty asset list answer fails closed" {
+	_default_artifact
+	: >"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the asset list is unreadable"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: uploads the hashed copies, not the download" {
+	_default_artifact
+	run bash "$SCRIPT"
+	assert_success
+	run grep '^release upload' "${GH_CALLS}"
+	refute_output --partial "${SBOM_ARTIFACT_DIR}"
+	# gh is given bare names and runs inside the staging directory.
+	run cat "${GH_STUB_DIR}/upload-cwd"
+	assert_output --regexp '/runner-temp/sbom-upload\.[A-Za-z0-9_]+/files$'
+}
+
+@test "sbom_release_plan.py: check-inputs rejects a malformed artifact-id" {
+	run env ARTIFACT_ID=12x python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "artifact-id '12x' is not a decimal artifact ID from 1 to 9007199254740991"
+	run env ARTIFACT_ID=123456 python3 -I "$PLAN" check-inputs
+	assert_success
+}
+
+@test "sbom_release_plan.py: check-inputs rejects a non-boolean replace-existing-assets" {
+	run env REPLACE_EXISTING_ASSETS=yes python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "replace-existing-assets 'yes' is not true or false"
+}
+
+@test "sbom_release_plan.py: check-inputs needs an artifact name or ID" {
+	run env ARTIFACT_NAME= python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "artifact-name is empty: set artifact-name or artifact-id"
+}
+
+# The default list must name what reusable-sbom.yml really writes: every
+# sbom_release_filename() name in the generator, plus each one's .bundle.
+@test "sbom_release_plan.py: default expected files match the generator's names" {
+	local generated
+	generated="$(sed -n 's|^[[:space:]]*echo "\${output_dir}/\(sbom\.[a-z.]*\)"$|\1|p' "$GENERATOR" | sort)"
+	[[ -n "$generated" ]]
+	run python3 -I "$PLAN" defaults
+	assert_success
+	local expected
+	expected="$(printf '%s\n' "$generated" | sed 'p;s/$/.bundle/' | sort)"
+	assert_equal "$(printf '%s\n' "$output" | sort)" "$expected"
+}
+
+# --- Fix round 1 (#1750 reviews) ---
+
+# Sol M1 / Opus M1: only the empty default turns the digest check off.
+@test "upload-sbom-release-assets.sh: an expected-digests value with no digest line fails" {
+	_default_artifact
+	local value
+	for value in $'\n' "  " $'\t' $'\r\n' $'\n\n'; do
+		: >"${GH_CALLS}"
+		run env EXPECTED_DIGESTS="$value" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "::error::expected-digests"
+		assert_no_gh_call
+	done
+	run env EXPECTED_DIGESTS=$'\n' bash "$SCRIPT"
+	assert_output --partial "expected-digests is set but holds no digest line"
+	run env EXPECTED_DIGESTS=$'\r\n' bash "$SCRIPT"
+	assert_output --partial "expected-digests contains a carriage return"
+}
+
+@test "upload-sbom-release-assets.sh: require-expected-digests makes an empty value fail" {
+	_default_artifact
+	run env REQUIRE_EXPECTED_DIGESTS=true EXPECTED_DIGESTS= bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-digests is empty but require-expected-digests is true"
+	assert_no_gh_call
+	run env REQUIRE_EXPECTED_DIGESTS=true EXPECTED_DIGESTS="$(_digests_of_artifact)" bash "$SCRIPT"
+	assert_success
+}
+
+@test "sbom_release_plan.py: check-inputs rejects a non-boolean require-expected-digests" {
+	run env REQUIRE_EXPECTED_DIGESTS=1 python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "require-expected-digests '1' is not true or false"
+}
+
+@test "upload-sbom-release-assets.sh: an unbound upload says so in the log and the summary" {
+	_default_artifact
+	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
+	run --separate-stderr bash "$SCRIPT"
+	assert_success
+	assert_output "Uploaded 4 SBOM file(s) to release v1.2.3"
+	[[ "$stderr" == *"::notice::expected-digests is not set"* ]]
+	[[ "$stderr" == *"::notice::artifact-id is not set: the newest artifact named 'sbom'"* ]]
+	run cat "${GITHUB_STEP_SUMMARY}"
+	assert_line --partial "- expected-digests is not set"
+	assert_line --partial "- artifact-id is not set"
+}
+
+@test "upload-sbom-release-assets.sh: a fully bound upload prints no binding notice" {
+	_default_artifact
+	run env ARTIFACT_ID=123 EXPECTED_DIGESTS="$(_digests_of_artifact)" bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::notice::"
+}
+
+@test "upload-sbom-release-assets.sh: an expected-files value with no name fails" {
+	_default_artifact
+	run env EXPECTED_FILES=$' \n\t' bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-files is set but names no file"
+	assert_no_gh_call
+}
+
+# Sol M2: the tag rule is git's, plus the leading '-' refusal.
+@test "sbom_release_plan.py: tag verdicts match git check-ref-format" {
+	command -v git >/dev/null || skip "git is not installed"
+	local tag git_ok
+	for tag in v1.2.3 _v1 +v1 rélease-1 'v1;rm' 'v1#2' release=1 pkg@1.2.3 @scope/pkg@1 @ \
+		foo.lock/bar foo/bar.lock v1..2 v1. .v1 a/.b 'a//b' /v1 v1/ 'v1@{1}' 'v 1' v1~1 'v1^' \
+		v1:x 'v1?' 'v1*' 'v1[' 'a\b' $'v1\x7f'; do
+		git_ok=0
+		git check-ref-format "refs/tags/${tag}" || git_ok=1
+		run env RELEASE_TAG="$tag" python3 -I "$PLAN" check-inputs
+		if ((git_ok == 0)); then
+			assert_success
+		else
+			assert_failure
+			assert_output --partial "::error::release-tag '"
+		fi
+	done
+}
+
+@test "upload-sbom-release-assets.sh: uploads to tags git accepts" {
+	_default_artifact
+	local tag
+	for tag in _v1 +v1 rélease-1; do
+		export RELEASE_TAG="$tag"
+		_stub_gh
+		run bash "$SCRIPT"
+		assert_success
+		assert_line "Uploaded 4 SBOM file(s) to release ${tag}"
+		run grep -c -- "^release upload -- ${tag} " "${GH_CALLS}"
+		assert_output "1"
+	done
+}
+
+# Sol M3: names must already be what GitHub stores.
+@test "upload-sbom-release-assets.sh: rejects expected names GitHub would rewrite" {
+	local name
+	for name in sbom.spdx.json. sbom..spdx.json; do
+		rm -f "${SBOM_ARTIFACT_DIR}"/*
+		printf '{}' >"${SBOM_ARTIFACT_DIR}/${name}"
+		: >"${GH_CALLS}"
+		run env EXPECTED_FILES="$name" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "expected-files entry '${name}' is not a canonical release asset name; GitHub would store it as 'sbom.spdx.json'"
+		assert_no_gh_call
+	done
+}
+
+@test "upload-sbom-release-assets.sh: rejects an artifact file GitHub would rename" {
+	_default_artifact
+	printf '{}' >"${SBOM_ARTIFACT_DIR}/sbom.syft.json."
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "artifact entry 'sbom.syft.json.' has a name that is not a canonical release asset name"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: rejects expected names that collide as assets" {
+	_default_artifact
+	run env EXPECTED_FILES="sbom.spdx.json SBOM.spdx.json" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected-files names the same release asset more than once: 'sbom.spdx.json', 'SBOM.spdx.json'"
+	assert_no_gh_call
+}
+
+@test "upload-sbom-release-assets.sh: a release listing two assets with one name fails" {
+	_default_artifact
+	printf '[{"name":"SBOM.spdx.json","id":7,"state":"uploaded","digest":null},' >"${GH_STUB_DIR}/assets.json"
+	printf '{"name":"sbom.spdx.json","id":8,"state":"uploaded","digest":null}]\n' >>"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "lists 'SBOM.spdx.json' and 'sbom.spdx.json', which name the same asset"
+	assert_no_upload
+}
+
+# Sol S1 / Opus S1: publication is not atomic; a failed call fails the job.
+@test "upload-sbom-release-assets.sh: a failed new-file upload stops before any replacement" {
+	_default_artifact
+	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
+	run env REPLACE_EXISTING_ASSETS=true GH_STUB_FAIL_NEW=1 bash "$SCRIPT"
+	assert_failure
+	refute_output --partial "Uploaded"
+	run grep -c '^release upload -- ' "${GH_CALLS}"
+	assert_output "1"
+	run grep -c -- '--clobber' "${GH_CALLS}"
+	assert_output "0"
+}
+
+@test "upload-sbom-release-assets.sh: a failed replacement fails the job" {
+	_default_artifact
+	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
+	run env REPLACE_EXISTING_ASSETS=true GH_STUB_FAIL_CLOBBER=1 bash "$SCRIPT"
+	assert_failure
+	refute_output --partial "Uploaded"
+	run grep -c '^release upload' "${GH_CALLS}"
+	assert_output "2"
+}
+
+# Opus S2: an asset a failed upload left behind.
+@test "upload-sbom-release-assets.sh: a half-uploaded asset gets its own message" {
+	_default_artifact
+	printf '[{"name":"sbom.spdx.json","id":7,"state":"starter","digest":null}]\n' >"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "has an incomplete asset 'sbom.spdx.json' (state starter): a failed or still running upload; once no other run is uploading, delete it or set replace-existing-assets: true"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: a half-uploaded asset is replaced with opt-in, unread" {
+	_default_artifact
+	printf '[{"name":"sbom.spdx.json","id":7,"state":"starter","digest":null}]\n' >"${GH_STUB_DIR}/assets.json"
+	run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+	assert_success
+	run grep -c 'releases/assets/7' "${GH_CALLS}"
+	assert_output "0"
+	run grep -- '--clobber' "${GH_CALLS}"
+	assert_output --regexp ' \./sbom\.spdx\.json$'
+}
+
+# Sol S3 / Opus N2: malformed asset fields never reach the replace decision.
+@test "upload-sbom-release-assets.sh: a malformed asset state fails even with opt-in" {
+	_default_artifact
+	local asset
+	for asset in '{"name":"sbom.spdx.json","id":7,"state":"unknown","digest":"bad"}' \
+		'{"name":"sbom.spdx.json","id":7,"state":"unknown","digest":null}' \
+		'{"name":"sbom.spdx.json","id":true,"state":"uploaded","digest":null}' \
+		'{"name":"sbom.spdx.json","id":0,"state":"uploaded","digest":null}'; do
+		printf '[%s]\n' "$asset" >"${GH_STUB_DIR}/assets.json"
+		: >"${GH_CALLS}"
+		run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "the asset list is unreadable"
+		assert_no_upload
+	done
+}
+
+# Sol S4 / Opus N3: download-artifact's parseInt is exact only to 2^53-1.
+@test "sbom_release_plan.py: artifact-id is bounded to JavaScript's safe integers" {
+	run env ARTIFACT_ID=9007199254740991 python3 -I "$PLAN" check-inputs
+	assert_success
+	local id
+	for id in 9007199254740992 18446744073709551615 0 007 -1 1,2; do
+		run env ARTIFACT_ID="$id" python3 -I "$PLAN" check-inputs
+		assert_failure
+		assert_output --partial "is not a decimal artifact ID from 1 to 9007199254740991"
+	done
+}
+
+# Opus S6: the report-mode sentinel says what to do.
+@test "sbom_release_plan.py: artifact-id none names report mode" {
+	run env ARTIFACT_ID=none python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "artifact-id 'none' is 'none': reusable-sbom.yml ran in report mode"
+}
+
+# Sol S5: the name is optional when an ID selects the artifact.
+@test "upload-sbom-release-assets.sh: ID-only mode needs no artifact name" {
+	_default_artifact
+	run env ARTIFACT_ID=123 ARTIFACT_NAME= bash "$SCRIPT"
+	assert_success
+	assert_line "Uploaded 4 SBOM file(s) to release v1.2.3"
+	run env -u ARTIFACT_NAME ARTIFACT_ID=123 bash "$SCRIPT"
+	assert_success
+	run env ARTIFACT_NAME= bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "artifact-name is empty: set artifact-name or artifact-id"
+}
+
+# Opus S4: a file swapped for a symlink after the scan is a clean error.
+@test "sbom_release_plan.py: a file swapped for a symlink before staging fails cleanly" {
+	mkdir -p "${BATS_TEST_TMPDIR}/staging"
+	ln -s /etc/hosts "${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	run python3 -I -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import sbom_release_plan as plan
+try:
+    plan.stage(Path(sys.argv[2]), names=["sbom.spdx.json"], staging=Path(sys.argv[3]))
+except plan.CheckError:
+    sys.exit(1)
+' "${PROJECT_ROOT}/scripts/ci/actions" "${SBOM_ARTIFACT_DIR}" "${BATS_TEST_TMPDIR}/staging"
+	assert_failure 1
+	assert_output --partial "::error::artifact file 'sbom.spdx.json' changed during the check"
+	refute_output --partial "Traceback"
+}
+
+# Opus S5: more pages, another repository, bytes really uploaded.
+@test "upload-sbom-release-assets.sh: a conflict on the second asset page fails" {
+	_default_artifact
+	{
+		printf '[{"name":"other.txt","id":5,"state":"uploaded","digest":null}]\n'
+		printf '[{"name":"sbom.spdx.json","id":7,"state":"uploaded","digest":"sha256:%064d"}]\n' 1
+	} >"${GH_STUB_DIR}/assets.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "already has an asset 'sbom.spdx.json' with different bytes"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: a release of another repository fails closed" {
+	_default_artifact
+	printf '{"apiUrl":"https://api.github.com/repos/other/repo/releases/42","tagName":"v1.2.3"}\n' \
+		>"${GH_STUB_DIR}/view.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh release view returned an unreadable answer"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets.sh: the bytes uploaded are the bytes hashed" {
+	_default_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	run env EXPECTED_DIGESTS="$digests" GH_STUB_MUTATE="${SBOM_ARTIFACT_DIR}/sbom.spdx.json" bash "$SCRIPT"
+	assert_success
+	run grep -c 'rewritten after staging' "${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	assert_output "1"
+	run sort "${GH_STUB_DIR}/uploaded"
+	assert_output "$(printf '%s\n' "$digests" | sort)"
+}
+
+# Opus N4: an '&' in the temp path must not alter the upload paths.
+@test "upload-sbom-release-assets.sh: an ampersand in RUNNER_TEMP is kept" {
+	_default_artifact
+	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/a&b"
+	mkdir -p "${RUNNER_TEMP}"
+	run bash "$SCRIPT"
+	assert_success
+	run wc -l <"${GH_STUB_DIR}/uploaded"
+	assert_output --regexp '^ *4$'
+}
+
+@test "upload-sbom-release-assets.sh: a failed asset download fails closed" {
+	_default_artifact
+	_existing_asset "sbom.spdx.json" 7 null
+	run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh api -H failed (exit 1)"
+	assert_no_upload
+}
+
+@test "upload-sbom-release-assets: a # in the runner temp path cannot make gh open another file" {
+	# gh splits a file argument at the first #. With the staging directory under
+	# <dir>/package.tar.gz#temp, an absolute path would make it upload the
+	# unrelated <dir>/package.tar.gz under that name.
+	printf 'unverified package\n' >"${BATS_TEST_TMPDIR}/package.tar.gz"
+	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/package.tar.gz#temp"
+	mkdir -p "${RUNNER_TEMP}"
+	printf 'verified SBOM\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	EXPECTED_DIGESTS="$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	export EXPECTED_DIGESTS
+	run "${SCRIPT}"
+	assert_success
+	run cat "${GH_STUB_DIR}/uploaded"
+	assert_output "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	run tail -n 1 "${GH_CALLS}"
+	assert_output 'release upload -- v1.2.3 ./sbom.spdx.json'
+}
+
+@test "upload-sbom-release-assets: a # in the runner temp path cannot redirect a replacement" {
+	printf 'unverified package\n' >"${BATS_TEST_TMPDIR}/package.tar.gz"
+	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/package.tar.gz#temp"
+	mkdir -p "${RUNNER_TEMP}"
+	printf 'verified SBOM\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	printf '[{"id":7,"name":"sbom.spdx.json","state":"starter","digest":null},{"id":8,"name":"package.tar.gz","state":"uploaded","digest":"sha256:%s"}]\n' \
+		"$(_sha "${BATS_TEST_TMPDIR}/package.tar.gz")" >"${GH_STUB_DIR}/assets.json"
+	export REPLACE_EXISTING_ASSETS=true
+	run "${SCRIPT}"
+	assert_success
+	run cat "${GH_STUB_DIR}/uploaded"
+	assert_output "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	run tail -n 1 "${GH_CALLS}"
+	assert_output 'release upload --clobber -- v1.2.3 ./sbom.spdx.json'
 }

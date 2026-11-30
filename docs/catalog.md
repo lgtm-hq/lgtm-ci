@@ -370,10 +370,13 @@ SBOM Release Upload
 
 - Grant the caller job every scope listed under Permissions; GitHub validates the union statically and a smaller block is a `startup_failure` (#735, fixture `perms-negative.yml`)
 - The release for `release-tag` exists and the run carries the SBOM artifact named `artifact-name` (the shape `reusable-sbom.yml` leaves in `release-assets` mode)
+- The artifact holds only expected file names: by default the release-assets mode's SBOM files and their `.bundle` files, otherwise the names in `expected-files` (#1750)
+- The runner has `python3` 3.10 or newer; GitHub-hosted runners do (#1750)
 
 **Limitations:**
 
 - Uploads with `github.token`; GitHub does not trigger workflows from events that token causes
+- Checks names, `expected-digests` and existing assets before writing, but does not verify the cosign bundles itself (#1750)
 - `reusable-sbom.yml` itself has no fixture run; the fixture fakes its artifact
 - Proven on GitHub-hosted ubuntu-24.04 only; macOS, Windows and GHES runners are untested (#1074)
 
