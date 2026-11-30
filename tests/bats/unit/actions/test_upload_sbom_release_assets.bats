@@ -450,9 +450,13 @@ assert_no_gh_call() {
 	_default_artifact
 	run env GH_STUB_VIEW_FAIL=1 bash "$SCRIPT"
 	assert_failure
-	# Two assertions: under kcov the stub's own trace precedes its message on stderr.
 	assert_output --partial "gh release view failed (exit 1): "
-	assert_output --partial "HTTP 502\\x3a Bad Gateway"
+	# The stub is a bash script. Under kcov its trace shares stderr with its
+	# message, and the bounded, escaped detail then holds only trace lines; the
+	# message text is asserted where kcov is not collecting.
+	if [[ -z "${KCOV_BASH_XTRACEFD:-}" ]]; then
+		assert_output --partial "HTTP 502\\x3a Bad Gateway"
+	fi
 	assert_output --partial "cannot read release 'v1.2.3' in owner/repo: it does not exist yet, or the API failed or denied the read"
 	assert_no_upload
 }
