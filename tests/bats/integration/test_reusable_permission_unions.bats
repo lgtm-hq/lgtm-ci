@@ -288,7 +288,7 @@ pages: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom.yml" \
 		"reusable-sbom.yml" \
-		5 \
+		6 \
 		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
 		"${PROJECT_ROOT}/docs/workflow-contract.md"
 	assert_success
@@ -338,7 +338,7 @@ pages: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" \
 		"reusable-sbom-release-upload.yml" \
-		1 \
+		2 \
 		"${PROJECT_ROOT}/docs/reusable-workflows.md"
 	assert_success
 }

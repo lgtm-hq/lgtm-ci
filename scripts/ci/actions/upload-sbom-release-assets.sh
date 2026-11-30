@@ -1,34 +1,71 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Upload downloaded SBOM artifact files to a GitHub Release.
+# Purpose: Upload downloaded SBOM artifact files to a GitHub Release, after
+# sbom_release_plan.py has accepted every file and the release (#1750).
 #
 # Required environment variables:
 #   GH_TOKEN          - Token for gh release upload
 #   GH_REPO           - owner/repo the release lives in. The upload job has no
 #                       caller checkout, so gh cannot infer it from a git
 #                       remote (#935)
-#   RELEASE_TAG       - Release tag to attach assets to
-#   ARTIFACT_NAME     - Artifact name (for error messages)
+#   RELEASE_TAG       - Release tag to attach assets to; it must already exist
 #   SBOM_ARTIFACT_DIR - Directory containing downloaded SBOM files
+#
+# Optional environment variables (#1750; see sbom_release_inputs.py):
+#   ARTIFACT_NAME            - Artifact name; required when ARTIFACT_ID is empty
+#   ARTIFACT_ID              - Artifact ID the files were downloaded by
+#   EXPECTED_FILES           - Accepted file names (default: the names
+#                              reusable-sbom.yml's release-assets mode writes)
+#   EXPECTED_DIGESTS         - `<sha256>  <name>` lines the files must match
+#   REQUIRE_EXPECTED_DIGESTS - true fails when EXPECTED_DIGESTS is empty
+#   REPLACE_EXISTING_ASSETS  - true replaces an expected-name asset whose bytes
+#                              differ; false (default) fails instead
+#
+# Nothing is written to the release until every check has passed. The files
+# uploaded are the copies sbom_release_plan.py hashed, not the download.
+# Publication itself is not atomic: if a gh call fails, files it uploaded
+# before the failure stay on the release, and a failed --clobber replacement
+# can leave the old asset deleted. The job then fails; re-running it with the
+# same artifact skips identical assets and uploads the rest.
 
 set -euo pipefail
 
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${GH_REPO:?GH_REPO is required}"
 : "${RELEASE_TAG:?RELEASE_TAG is required}"
-: "${ARTIFACT_NAME:?ARTIFACT_NAME is required}"
 : "${SBOM_ARTIFACT_DIR:?SBOM_ARTIFACT_DIR is required}"
+export ARTIFACT_NAME="${ARTIFACT_NAME:-}"
 
 if [[ ! -d "${SBOM_ARTIFACT_DIR}" ]]; then
 	echo "::error::SBOM artifact directory not found: ${SBOM_ARTIFACT_DIR}" >&2
 	exit 1
 fi
 
-mapfile -t files < <(find "${SBOM_ARTIFACT_DIR}" -type f ! -name '.*' | sort)
-if [[ ${#files[@]} -eq 0 ]]; then
-	echo "::error::No SBOM files found in downloaded artifact '${ARTIFACT_NAME}'" >&2
-	exit 1
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
+plan_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sbom-upload.XXXXXX")"
+trap 'rm -rf -- "${plan_dir}"' EXIT
 
-gh release upload "${RELEASE_TAG}" "${files[@]}" --clobber
-echo "Uploaded ${#files[@]} SBOM file(s) to release ${RELEASE_TAG}"
+python3 -I "${SCRIPT_DIR}/sbom_release_plan.py" plan "${plan_dir}"
+
+upload=()
+replace=()
+while IFS= read -r name; do
+	upload+=("./${name}")
+done <"${plan_dir}/upload.list"
+while IFS= read -r name; do
+	replace+=("./${name}")
+done <"${plan_dir}/replace.list"
+
+# gh reads a file argument as `path#label` and splits at the first `#` anywhere
+# in it, and expands glob characters, before it opens the file. A runner temp
+# path containing `#` would therefore make it open another file under another
+# asset name. So gh runs inside the staging directory and is given only
+# `./<name>`: the names are validated, and no parent path reaches gh.
+# `--` ends gh's flags: the tag and the names are never read as options.
+if ((${#upload[@]} > 0)); then
+	(cd -- "${plan_dir}/files" && gh release upload -- "${RELEASE_TAG}" "${upload[@]}")
+fi
+if ((${#replace[@]} > 0)); then
+	(cd -- "${plan_dir}/files" && gh release upload --clobber -- "${RELEASE_TAG}" "${replace[@]}")
+fi
+echo "Uploaded $((${#upload[@]} + ${#replace[@]})) SBOM file(s) to release ${RELEASE_TAG}"

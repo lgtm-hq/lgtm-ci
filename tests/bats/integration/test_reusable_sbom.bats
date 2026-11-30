@@ -226,3 +226,89 @@ UPLOAD_WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.
 	run grep -q 'scripts/ci/actions/upload-sbom-release-assets.sh' "$WORKFLOW"
 	assert_failure
 }
+
+# #1750: the uploader's new inputs, their safe defaults, and that each one
+# reaches both the pre-download input check and the upload script.
+@test "reusable-sbom-release-upload: #1750 inputs are optional with documented defaults" {
+	local input
+	for input in artifact-id expected-files expected-digests; do
+		run awk -v key="      ${input}:" '$0 == key {show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
+			"$UPLOAD_WORKFLOW"
+		assert_success
+		assert_output --partial 'type: string'
+		assert_output --partial 'default: ""'
+	done
+	for input in replace-existing-assets require-expected-digests; do
+		run awk -v key="      ${input}:" '$0 == key {show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
+			"$UPLOAD_WORKFLOW"
+		assert_output --partial 'type: boolean'
+		assert_output --partial 'default: false'
+	done
+}
+
+# Prints the body of the named step, up to the next step.
+_upload_step() {
+	awk -v step="      - name: $1" '
+		$0 == step { show = 1; print; next }
+		show && /^      - name: / { exit }
+		show { print }
+	' "$UPLOAD_WORKFLOW"
+}
+
+@test "reusable-sbom-release-upload: #1750 inputs reach the input check and the upload script" {
+	local step env_line
+	for step in "Check SBOM upload inputs" "Upload SBOM to GitHub Release"; do
+		run _upload_step "$step"
+		assert_success
+		for env_line in \
+			'ARTIFACT_ID: ${{ inputs.artifact-id }}' \
+			'EXPECTED_FILES: ${{ inputs.expected-files }}' \
+			'EXPECTED_DIGESTS: ${{ inputs.expected-digests }}' \
+			'REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}' \
+			'REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}' \
+			'ARTIFACT_NAME: ${{ inputs.artifact-name }}' \
+			"RELEASE_TAG: \${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}"; do
+			assert_line "          ${env_line}"
+		done
+	done
+	run _upload_step "Check SBOM upload inputs"
+	assert_line "        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_plan.py check-inputs"
+}
+
+@test "reusable-sbom-release-upload: inputs are checked before the artifact download" {
+	run awk '
+		/^      - name: Check SBOM upload inputs$/ { check = NR }
+		/^      - name: Download SBOM artifact$/ { download = NR }
+		/^      - name: Upload SBOM to GitHub Release$/ { upload = NR }
+		END { exit !(check && download && upload && check < download && download < upload) }
+	' "$UPLOAD_WORKFLOW"
+	assert_success
+}
+
+# artifact-id selects the exact artifact; name and artifact-ids are mutually
+# exclusive in download-artifact, so name is blanked when an ID is given.
+@test "reusable-sbom-release-upload: artifact-id download path" {
+	run _upload_step "Download SBOM artifact"
+	assert_success
+	assert_line "          name: \${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}"
+	assert_line '          artifact-ids: ${{ inputs.artifact-id }}'
+	assert_line '          path: sbom-artifact'
+	refute_output --partial 'github-token'
+	refute_output --partial 'run-id'
+}
+
+@test "reusable-sbom: outputs the uploaded artifact's ID and name" {
+	run awk '/^      artifact-id:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$WORKFLOW"
+	assert_success
+	assert_output --partial "value: \${{ jobs.release-assets.outputs.artifact-id || 'none' }}"
+	run awk '/^      artifact-name:$/{n++} n==2{show=1} show&&/value:/{print;exit}' "$WORKFLOW"
+	assert_output --partial "value: \${{ jobs.release-assets.outputs.artifact-name || 'none' }}"
+	run awk '
+		/^  release-assets:/ { in_job = 1 }
+		/^  [a-zA-Z0-9_-]+:/ && !/^  release-assets:/ { in_job = 0 }
+		in_job { print }
+	' "$WORKFLOW"
+	assert_line '      artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}'
+	assert_line "      artifact-name: \${{ steps.upload-artifact.outcome == 'success' && inputs.artifact-name || '' }}"
+	assert_line '        id: upload-artifact'
+}

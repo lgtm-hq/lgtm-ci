@@ -29,6 +29,53 @@ on:
         required: false
         type: string
         default: ""
+      artifact-id:
+        description: >-
+          Optional ID of the exact artifact to download, as reusable-sbom.yml's
+          artifact-id output gives it, instead of the newest artifact named
+          artifact-name in this run. Must be an artifact of this run (#1750).
+        required: false
+        type: string
+        default: ""
+      expected-files:
+        description: >-
+          Whitespace-separated file names the artifact may contain. Empty
+          (default) accepts the names reusable-sbom.yml's release-assets mode
+          writes: sbom.spdx.json, sbom.cyclonedx.json, sbom.cyclonedx.xml,
+          sbom.spdx, sbom.syft.json and each one's .bundle. Any other file, a
+          nested path, a symlink or a duplicate name fails before any upload
+          (#1750).
+        required: false
+        type: string
+        default: ""
+      expected-digests:
+        description: >-
+          Optional SHA-256 of every file to upload, one '<64 lowercase hex>
+          <name>' line each with two spaces between, as sha256sum writes.
+          When set, the artifact must hold exactly the listed files with
+          those digests, or nothing is uploaded. Only the empty default turns
+          the check off; a value with no digest line fails (#1750).
+        required: false
+        type: string
+        default: ""
+      require-expected-digests:
+        description: >-
+          true fails the job when expected-digests is empty, so a verify job
+          that produced no digests cannot turn the check off (#1750).
+        required: false
+        type: boolean
+        default: false
+      replace-existing-assets:
+        description: >-
+          An existing release asset with an expected name and identical bytes
+          is left alone. With different bytes, or an incomplete asset from a
+          failed upload, the job fails unless this is true. true deletes the
+          existing asset and uploads the new one; if that upload fails, the
+          asset stays deleted. Assets with other names are never touched
+          (#1750).
+        required: false
+        type: boolean
+        default: false
 
       tooling-ref:
         description: >-
@@ -132,8 +179,8 @@ jobs:
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
-      # `gh release upload --clobber` in
-      # scripts/ci/actions/upload-sbom-release-assets.sh:33 authenticates with
+      # `gh release upload` in
+      # scripts/ci/actions/upload-sbom-release-assets.sh authenticates with
       # GITHUB_TOKEN (GH_TOKEN below) and writes a release asset, which the REST
       # release API gates on `contents: write`. Unlike #730's `actions: write`,
       # there is no runtime-token code path to fall back on — which is exactly
@@ -630,11 +677,27 @@ jobs:
             "GHES or mirror callers that must diverge can set tooling-ref-allow-divergence: true."
           exit 1
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
+      - name: Check SBOM upload inputs
+        # Before the download (#1750): an artifact-id such as "12x" would
+        # otherwise reach download-artifact, which parses it as 12.
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}
+          ARTIFACT_NAME: ${{ inputs.artifact-name }}
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          EXPECTED_FILES: ${{ inputs.expected-files }}
+          EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
+          REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
+          REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_plan.py check-inputs
       - name: Download SBOM artifact
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.artifact-name }}
+          # name and artifact-ids are mutually exclusive; an artifact-id selects
+          # that one artifact of this run (#1750).
+          name: ${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}
+          artifact-ids: ${{ inputs.artifact-id }}
           path: sbom-artifact
       - name: Recheck harden-runner agent before Upload SBOM to GitHub Release
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
@@ -738,6 +801,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}
           ARTIFACT_NAME: ${{ inputs.artifact-name }}
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          EXPECTED_FILES: ${{ inputs.expected-files }}
+          EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
+          REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
+          REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
           SBOM_ARTIFACT_DIR: sbom-artifact
         run: bash .lgtm-ci-tooling/scripts/ci/actions/upload-sbom-release-assets.sh
       - name: Recheck harden-runner agent
