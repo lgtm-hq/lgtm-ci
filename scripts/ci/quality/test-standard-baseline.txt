@@ -50,7 +50,6 @@ tests/python/catalog/governance_helpers.py bare-assert 2
 tests/python/test_ai_review_credential_boundary.py bare-assert 64
 tests/python/test_ai_review_invocation_lifecycle.py bare-assert 28
 tests/python/test_all_checks_gate_caller.py bare-assert 22
-tests/python/test_all_checks_gate_rerun.py bare-assert 12
 tests/python/test_all_checks_gate_supersession.py bare-assert 30
 tests/python/test_apt_helper.py bare-assert 5
 tests/python/test_egress_preset_equivalence.py bare-assert 24

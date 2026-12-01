@@ -1139,7 +1139,7 @@ workflow run, check run and commit status on the commit. Use the first to
 require one job's verdict under a stable name, and the second so that native
 auto-merge and the merge queue wait for everything.
 
-### Ignored checks and retry refresh
+### Ignored checks
 
 `ignore-checks` changes the verdict, not visibility: the final step summary and
 log list observed matching workflow runs, check runs and status contexts under
@@ -1150,27 +1150,6 @@ ignored-only head still needs `allow-empty: true` to pass. Own-workflow and
 superseded exclusions are not treated as ignored checks. While judged workflows
 are pending, only workflow runs are fetched, so timeout summaries can list only
 the ignored workflow runs observed at that point.
-
-This repository also installs `all-checks-gate-rerun.yml`: a `workflow_run`
-completion handler with an explicit, contract-tested list of PR workflow names
-(excluding the gate itself). A successful **later attempt** (`run_attempt > 1`)
-refreshes failed `All Checks Gate` runs from `all-checks-gate.yml` on the same
-head SHA. It re-reads each gate immediately before posting `rerun-failed-jobs`
-and verifies that the attempt advanced or entered a running/queued state.
-Successful, queued and in-progress gates are left alone. Per-SHA concurrency
-serializes handlers, and gates completed at or after the triggering success
-are skipped, preventing delivery replay from retrying a newly failed attempt.
-The handler also rejects stale triggering attempts and deduplicates run IDs.
-Ambiguous write failures are not automatically retried.
-
-The privileged handler uses `actions: write` and `contents: read`, blocked egress
-and immutable action pins. It checks out only the trusted default-branch SHA,
-never the triggering PR SHA, and does not download PR artifacts. It becomes
-active only once its workflow exists on the default branch. Consumers can copy
-the caller and script, adjusting the explicit workflow-name list and gate file
-identity for their repository. This first version is intentionally not a generic
-reusable workflow: privileged trigger scope and trusted tooling checkout need
-an explicit consumer adoption contract.
 
 Limitations:
 
@@ -1196,7 +1175,8 @@ Limitations:
 - **Duplicate job names in one run** cannot be told apart from re-run
   attempts, so only the newest counts; the run's own conclusion still fails
   the gate.
-- **The verdict is final until refreshed.** The optional retry handler above
+- **The verdict is final until refreshed.** The optional
+  [re-run companion](#gate-re-run-companion-reusable-all-checks-gate-rerunyml)
   refreshes failed gates after successful later workflow attempts. Without it,
   or when a pending status resolves after the gate timed out, re-run the gate
   manually. First-attempt successes, third-party statuses and new workflow runs
@@ -1228,6 +1208,98 @@ Limitations:
   caller workflow (for example `ignore-checks: '.*'`). Protect
   `.github/workflows/` with CODEOWNERS review and pin the required check's
   source to GitHub Actions.
+
+### Gate re-run companion (`reusable-all-checks-gate-rerun.yml`)
+
+A gate verdict is final: when a check fails and a re-run of that check then
+succeeds, the gate that already failed stays red and auto-merge stalls. The
+re-run companion refreshes it. The caller owns a `workflow_run` trigger that
+lists the workflows the gate waits on. When one of them completes with
+`success` on a **later attempt** (`run_attempt > 1`), the companion re-runs the
+failed jobs of every failed run of the caller's gate workflow on the same head
+SHA. Add it as a second workflow file beside the gate (`preview` tier until a
+consumer run is recorded):
+
+```yaml
+name: Gate Refresh
+
+"on":
+  workflow_run:
+    # The workflows the gate waits on, by their `name:`. Never list the gate
+    # or this workflow: no refresh loops.
+    workflows: [CI, Lint]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.run_attempt > 1
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate-rerun.yml@<sha> # vX.Y.Z
+    permissions:
+      actions: write
+      contents: read
+    with:
+      gate-workflow: gate.yml
+```
+
+- **`gate-workflow`** (required): the file name of the workflow that calls
+  `reusable-all-checks-gate.yml`, for example `gate.yml`. Only a bare file name
+  is accepted: a letter or digit first, then letters, digits, `.`, `_` and
+  `-`, ending in `.yml` or `.yaml`, at most 128 characters. Anything else (a
+  path, another extension, spaces or shell characters) fails the job before
+  the handler makes any API call. The value reaches the handler through the environment, never
+  as shell text. Gate runs are matched by that workflow file, not by name.
+- **Trigger:** `workflow_run` with `types: [completed]` and an explicit list of
+  workflow names. A workflow missing from the list never refreshes the gate;
+  this repository contract-tests its own list against every pull request
+  workflow.
+- **No loops:** never list the gate workflow or the companion itself. The
+  handler refuses, and fails the job, when the completed workflow's file is the
+  gate (`gate-workflow`) or the companion (from `github.workflow_ref`), or when
+  the event carries no workflow path.
+- **Permissions:** `actions: write` and `contents: read` on the calling job,
+  and `permissions: {}` for the workflow. `actions: write` is the only scope
+  GitHub accepts for re-running another workflow's jobs. No secret is needed;
+  a private mirror passes only the optional tooling credential
+  (`LGTM_CI_TOOLING_TOKEN` or the tooling App pair).
+- **Code it runs:** a `workflow_run` workflow always runs from the default
+  branch, and the job checks out only the lgtm-ci tooling at the pinned
+  reusable commit (`job.workflow_sha`). It never checks out the pull request's
+  code or the event's head SHA and downloads no artifact. The trigger only
+  takes effect once the caller file is on the default branch.
+- **Egress:** `block` with the `github-minimal` preset by default; the
+  standard `egress-policy`, `egress-preset`, `allowed-endpoints`,
+  `allowed-endpoints-mode` and `runner-image` inputs apply as in
+  [workflow-contract.md](workflow-contract.md). `timeout-minutes` defaults
+  to 5.
+
+What it does on each eligible event: it re-reads the triggering run and skips
+the event when that run was retried again since the delivery. It lists the
+gate workflow's runs for the head SHA, deduplicates run IDs, and re-reads each
+gate immediately before posting `rerun-failed-jobs`. It re-runs only gates
+that completed with `failure` before the triggering success, then verifies that
+the attempt advanced or entered a queued or running state. Successful, queued
+and in-progress gates are left alone. Per-SHA concurrency (in the caller
+snippet and again on the job) serializes handlers without cancelling a running
+one. A failed re-run request is not retried, since an ambiguous response may
+already have applied; the job fails and names the gate.
+
+What it does not do: it does not re-run a gate after a first-attempt success,
+a new run of a workflow (as opposed to a later attempt of the same run), a
+third-party status or a check from another app. It does not re-run the failed
+check itself (see `reusable-auto-rerun-on-infra-failure.yml`), does not touch
+a gate on another head SHA, and does not create a new gate run.
+
+This repository's own `all-checks-gate-rerun.yml` calls the local reusable
+with `gate-workflow: all-checks-gate.yml` and, in replace mode, the exact five
+hosts it allowed before the reusable form existed.
 
 ## Tests
 

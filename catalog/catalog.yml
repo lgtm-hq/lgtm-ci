@@ -76,6 +76,23 @@ entries:
     check-names:
       - "✅ All Checks Passed"
 
+  - id: reusable-all-checks-gate-rerun
+    kind: reusable-workflow
+    tier: preview
+    reason: "New re-run companion for reusable-all-checks-gate; no external-fixture run recorded yet"
+    permissions:
+      actions: write
+      contents: read
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites: []
+    limitations:
+      - "Call it from a workflow_run caller that lists the gate's workflows; never the gate or the caller itself"
+      - "Acts only on a successful later attempt (run_attempt > 1); new runs and statuses do not refresh the gate"
+      - "Active only once the caller workflow is on the default branch"
+    check-names:
+      - "Refresh failed gates after retry"
+
   - id: reusable-auto-rerun-on-infra-failure
     kind: reusable-workflow
     tier: preview
@@ -2164,6 +2181,7 @@ deprecations:
     entries:
       - reusable-ai-review
       - reusable-all-checks-gate
+      - reusable-all-checks-gate-rerun
       - reusable-auto-rerun-on-infra-failure
       - reusable-build-artifact
       - reusable-build-python-dist
