@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check that comment posters and their wrappers pass comment-fields on (#1677).
+"""Check that comment posters and their wrappers pass the caller's comment inputs on.
 
-Usage: validate_comment_fields_forwarding.py <repository-root>
+Usage: validate_comment_input_forwarding.py <repository-root>
 
-Exits non-zero and prints each violation when:
+The inputs are ``comment-fields`` (#1677), set for the poster as
+``COMMENT_FIELDS``, and ``comment-legacy-marker`` (#1777), set as
+``LEGACY_MARKER``. For each of them, it exits non-zero and prints each
+violation when:
 
-- the ``post-pr-comment`` action does not declare ``comment-fields`` or does
-  not pass it to its post step as ``COMMENT_FIELDS``;
+- the ``post-pr-comment`` action does not declare the input or does not pass
+  it to its post step as its variable;
 - a reusable workflow (``.github/workflows/reusable-*.yml``) or a composite
   action (``.github/actions/*/action.yml``):
-  - has a step that uses an action declaring ``comment-fields`` (the
+  - has a step that uses an action declaring the input (the
     ``post-pr-comment`` action among them, local or pinned
-    ``owner/repo/...@ref``) without ``comment-fields: ${{ inputs.comment-fields }}``;
+    ``owner/repo/...@ref``) without ``<input>: ${{ inputs.<input> }}``;
   - has a step that runs ``post-pr-comment.sh`` for posting (``STEP: post``,
     or no ``STEP`` at all, since post is the script's default) without
-    ``COMMENT_FIELDS: ${{ inputs.comment-fields }}``;
-  - has a job that calls a workflow declaring ``comment-fields`` without
-    forwarding it;
+    ``<VARIABLE>: ${{ inputs.<input> }}``;
+  - has a job that calls a workflow declaring the input without forwarding
+    it;
   - does any of these without declaring the input.
 
 Files are read line by line, as the sibling
@@ -30,17 +33,12 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-INPUT = "comment-fields"
 POSTER = "post-pr-comment"
 ACTION = f".github/actions/{POSTER}/action.yml"
 _TAIL = r"\s*(?:#.*)?$"
-_FORWARD = rf"\$\{{\{{ inputs\.{INPUT} \}}\}}"
-_DECLARES = {
-    "workflow": re.compile(rf"^      {INPUT}:{_TAIL}", re.M),
-    "action": re.compile(rf"^  {INPUT}:{_TAIL}", re.M),
-}
 _UNIT_START = re.compile(r"^(?:  [A-Za-z0-9_-]+:\s*(?:#.*)?$|\s*- [A-Za-z_-]+:)")
 _USES_ACTION = re.compile(
     rf"^\s*(?:- )?uses: \S*?\.github/actions/([A-Za-z0-9._-]+)(?:@\S+)?{_TAIL}",
@@ -52,8 +50,45 @@ _CALLS = re.compile(
 )
 _SCRIPT = re.compile(rf"{POSTER}\.sh")
 _STEP = re.compile(r"^\s+STEP: [\"']?([A-Za-z-]+)[\"']?" + _TAIL, re.M)
-_WITH_FORWARD = re.compile(rf"^\s+{INPUT}: {_FORWARD}{_TAIL}", re.M)
-_ENV_FORWARD = re.compile(rf"^\s+COMMENT_FIELDS: {_FORWARD}{_TAIL}", re.M)
+
+
+@dataclass(frozen=True)
+class Forwarded:
+    """One caller input every poster and wrapper must take and pass on.
+
+    Attributes:
+        name: The input's name.
+        variable: The environment variable the poster script reads it from.
+    """
+
+    name: str
+    variable: str
+
+    def declares(self, kind: str) -> re.Pattern[str]:
+        """Return the pattern of the input's declaration in a workflow or action."""
+        indent = "      " if kind == "workflow" else "  "
+        return re.compile(rf"^{indent}{self.name}:{_TAIL}", re.M)
+
+    @property
+    def _value(self) -> str:
+        """Return the pattern of ``${{ inputs.<input> }}``."""
+        return rf"\$\{{\{{ inputs\.{self.name} \}}\}}"
+
+    @property
+    def with_forward(self) -> re.Pattern[str]:
+        """Return the pattern of ``<input>: ${{ inputs.<input> }}``."""
+        return re.compile(rf"^\s+{self.name}: {self._value}{_TAIL}", re.M)
+
+    @property
+    def env_forward(self) -> re.Pattern[str]:
+        """Return the pattern of ``<VARIABLE>: ${{ inputs.<input> }}``."""
+        return re.compile(rf"^\s+{self.variable}: {self._value}{_TAIL}", re.M)
+
+
+INPUTS = (
+    Forwarded("comment-fields", "COMMENT_FIELDS"),
+    Forwarded("comment-legacy-marker", "LEGACY_MARKER"),
+)
 
 
 def _units(text: str) -> list[tuple[int, str]]:
@@ -75,18 +110,18 @@ def _runs_post(unit: str) -> bool:
     return step is None or step.group(1) == "post"
 
 
-def _action_problems(root: Path) -> list[str]:
+def _action_problems(root: Path, spec: Forwarded) -> list[str]:
     """Check the post-pr-comment action itself."""
     path = root / ACTION
     if not path.is_file():
         return [f"{ACTION}: not found"]
     text = path.read_text(encoding="utf-8")
     problems = []
-    if not _DECLARES["action"].search(text):
-        problems.append(f"{ACTION}: does not declare {INPUT}")
-    if not _ENV_FORWARD.search(text):
+    if not spec.declares("action").search(text):
+        problems.append(f"{ACTION}: does not declare {spec.name}")
+    if not spec.env_forward.search(text):
         problems.append(
-            f"{ACTION}: does not pass {INPUT} to its post step as COMMENT_FIELDS",
+            f"{ACTION}: does not pass {spec.name} to its post step as {spec.variable}",
         )
     return problems
 
@@ -94,6 +129,7 @@ def _action_problems(root: Path) -> list[str]:
 def _unit_problems(
     where: str,
     unit: str,
+    spec: Forwarded,
     declarers: dict[str, set[str]],
 ) -> tuple[list[str], bool]:
     """Check one job or step; also tell whether it posts or forwards."""
@@ -103,25 +139,26 @@ def _unit_problems(
     called = _CALLS.search(unit)
     if action and action.group(1) in declarers["action"]:
         needs_input = True
-        if not _WITH_FORWARD.search(unit):
+        if not spec.with_forward.search(unit):
             name = action.group(1)
             what = f"{POSTER} step" if name == POSTER else f"step using {name}"
-            problems.append(f"{where}: {what} does not pass {INPUT}")
+            problems.append(f"{where}: {what} does not pass {spec.name}")
     elif _runs_post(unit):
         needs_input = True
-        if not _ENV_FORWARD.search(unit):
-            missing = "post step does not set COMMENT_FIELDS"
+        if not spec.env_forward.search(unit):
+            missing = f"post step does not set {spec.variable}"
             problems.append(f"{where}: {POSTER}.sh {missing}")
     if called and called.group(1) in declarers["workflow"]:
         needs_input = True
-        if not _WITH_FORWARD.search(unit):
+        if not spec.with_forward.search(unit):
             callee = called.group(1)
-            problems.append(f"{where}: call to {callee} does not forward {INPUT}")
+            problems.append(f"{where}: call to {callee} does not forward {spec.name}")
     return problems, needs_input
 
 
 def _file_problems(
     target: tuple[Path, str, str],
+    spec: Forwarded,
     declarers: dict[str, set[str]],
 ) -> tuple[list[str], bool]:
     """Check one workflow or composite action; also tell whether it posts."""
@@ -130,11 +167,11 @@ def _file_problems(
     problems: list[str] = []
     needs_input = False
     for start, unit in _units(text):
-        found, posts = _unit_problems(f"{name}:{start}", unit, declarers)
+        found, posts = _unit_problems(f"{name}:{start}", unit, spec, declarers)
         problems.extend(found)
         needs_input = needs_input or posts
-    if needs_input and not _DECLARES[kind].search(text):
-        problems.insert(0, f"{name}: does not declare {INPUT}")
+    if needs_input and not spec.declares(kind).search(text):
+        problems.insert(0, f"{name}: does not declare {spec.name}")
     return problems, needs_input
 
 
@@ -151,8 +188,36 @@ def _targets(root: Path) -> list[tuple[Path, str, str]]:
     return found
 
 
+def violations(root: Path, spec: Forwarded) -> tuple[list[str], int]:
+    """Return the violations for one input and how many files post or forward.
+
+    Args:
+        root: Repository root holding ``.github``.
+        spec: The input to check.
+
+    Returns:
+        tuple[list[str], int]: One line per violation, and the number of
+        files that post a comment or forward to a workflow that does.
+    """
+    targets = _targets(root)
+    declarers: dict[str, set[str]] = {"workflow": set(), "action": set()}
+    if (root / ACTION).is_file():
+        declarers["action"].add(POSTER)
+    for path, _, kind in targets:
+        if spec.declares(kind).search(path.read_text(encoding="utf-8")):
+            key = path.name if kind == "workflow" else path.parent.name
+            declarers[kind].add(key)
+    found = _action_problems(root, spec)
+    posting = 0
+    for target in targets:
+        more, needs_input = _file_problems(target, spec, declarers)
+        found.extend(more)
+        posting += needs_input
+    return found, posting
+
+
 def main(root: Path) -> int:
-    """Report posters and wrappers that do not take and pass comment-fields.
+    """Report posters and wrappers that do not take and pass every comment input.
 
     Args:
         root: Repository root holding ``.github``.
@@ -160,24 +225,16 @@ def main(root: Path) -> int:
     Returns:
         int: 0 when every one conforms, else 1.
     """
-    targets = _targets(root)
-    declarers: dict[str, set[str]] = {"workflow": set(), "action": set()}
-    if (root / ACTION).is_file():
-        declarers["action"].add(POSTER)
-    for path, _, kind in targets:
-        if _DECLARES[kind].search(path.read_text(encoding="utf-8")):
-            key = path.name if kind == "workflow" else path.parent.name
-            declarers[kind].add(key)
-    problems = _action_problems(root)
+    found: list[str] = []
     posting = 0
-    for target in targets:
-        found, needs_input = _file_problems(target, declarers)
-        problems.extend(found)
-        posting += needs_input
+    for spec in INPUTS:
+        more, count = violations(root, spec)
+        found.extend(more)
+        posting = max(posting, count)
     if not posting:
-        problems.append("no reusable workflow posts a comment through post-pr-comment")
-    sys.stdout.write("".join(f"{problem}\n" for problem in problems))
-    return int(bool(problems))
+        found.append("no reusable workflow posts a comment through post-pr-comment")
+    sys.stdout.write("".join(f"{problem}\n" for problem in found))
+    return int(bool(found))
 
 
 if __name__ == "__main__":

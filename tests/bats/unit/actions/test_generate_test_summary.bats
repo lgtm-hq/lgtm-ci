@@ -826,3 +826,57 @@ The same test failing as expected on several matrix legs is listed once.
 	assert_success
 	assert_output --partial "Target met (>=80%)"
 }
+
+
+# =============================================================================
+# Thresholds as the coverage gate reads them (#1775)
+# =============================================================================
+
+# _threshold_summary NAME=VALUE...: one passing run with coverage on.
+_threshold_summary() {
+	run env TESTS_PASSED=5 TESTS_FAILED=0 TESTS_TOTAL=5 COVERAGE_ENABLED=true JOB_RESULT=success "$@" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+}
+
+@test "generate-test-summary: no threshold, or 0, is shown as none, never 0% (#1775)" {
+	local threshold
+	for threshold in "" 0 0.0; do
+		_threshold_summary COVERAGE_PERCENT=91 COVERAGE_THRESHOLD="$threshold"
+		assert_success
+		assert_output --partial "| **Threshold** | - |"
+		assert_output --partial "Coverage recorded"
+		refute_output --regexp "(^|[^0-9.])0%"
+		refute_output --partial "Other thresholds"
+	done
+}
+
+@test "generate-test-summary: a decimal threshold is shown and compared as set (#1775)" {
+	_threshold_summary COVERAGE_PERCENT=85.4 COVERAGE_THRESHOLD=85.5
+	assert_success
+	assert_output --partial "| **Threshold** | 85.5% |"
+	assert_output --partial "Below target (<85.5%)"
+	refute_output --partial "🟢"
+	_threshold_summary COVERAGE_PERCENT=85.5 COVERAGE_THRESHOLD=85.5
+	assert_output --partial "Target met (>=85.5%)"
+}
+
+@test "generate-test-summary: a malformed threshold fails by name (#1775)" {
+	local name value
+	for name in COVERAGE_THRESHOLD COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS \
+		COVERAGE_THRESHOLD_STATEMENTS; do
+		for value in abc 80% 101; do
+			_threshold_summary COVERAGE_PERCENT=91 "${name}=${value}"
+			assert_failure 1
+			assert_output --partial "threshold is not a number from 0 to 100"
+		done
+	done
+}
+
+@test "generate-test-summary: the gate's other thresholds are listed, never as met here (#1775)" {
+	_threshold_summary COVERAGE_PERCENT=91 COVERAGE_THRESHOLD=80 COVERAGE_THRESHOLD_BRANCHES=85 \
+		COVERAGE_THRESHOLD_FUNCTIONS=0 COVERAGE_THRESHOLD_STATEMENTS=85.5
+	assert_success
+	assert_output --partial "| **Status** | Target met (>=80%) |"
+	assert_output --partial "| **Other thresholds** | branches >= 85%, statements >= 85.5%: checked by the test job's coverage gate, not shown in this summary |"
+	refute_output --partial "functions >="
+}

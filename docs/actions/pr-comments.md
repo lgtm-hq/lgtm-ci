@@ -249,6 +249,42 @@ becomes a note, never a failure. Rules, limits and messages:
       Environment URL: https://staging.example.com
 ```
 
+### Taking over an earlier comment (`comment-legacy-marker`, #1777)
+
+`comment-legacy-marker` names the marker of a comment an earlier tool posted,
+so a repository that moves to lgtm-ci's comment keeps one comment per pull
+request instead of two.
+
+- **Form.** One HTML comment on one line of at most 200 characters:
+  `<!--`, text, `-->`. The text is printable ASCII with at least one
+  character other than a space, and holds no `<`, `>` or `--`. Anything else
+  fails the step before any API call, naming the reason (never the value).
+- **When.** Only when no comment carries this action's own marker (see
+  [Which comment is updated](#which-comment-is-updated-1674)), in `upsert`,
+  `update` and delete-on-empty; `create` mode reads no comments.
+- **Which.** The newest comment by the account the token posts as (same login
+  and id) that has the legacy marker as a line of its own. When the legacy
+  marker is itself an lgtm-ci marker (`<!-- lgtm-ci:… -->`) it must be the
+  first line, as lgtm-ci writes it. A comment by any other account, or one
+  opening with another lgtm-ci marker, is never adopted; older matches are
+  left as they are, with a notice.
+- **What.** The adopted comment is written over in place under the current
+  marker (or deleted, with delete-on-empty and an empty body), and from then
+  on it is this marker's comment. With `history: "true"` its text is archived
+  once as an earlier run, without the legacy marker line and with the
+  `<!-- lgtm-ci:` namespace neutralised; an adopted lgtm-ci comment keeps its
+  stamp and archive.
+- **Without it** nothing changes: the comment is posted byte for byte as
+  before.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/post-pr-comment@<sha> # vX.Y.Z
+  with:
+    marker: "coverage-test-results"
+    file: coverage-summary.md
+    comment-legacy-marker: "<!-- coverage-report -->"
+```
+
 ### Run history (`history`, #1346)
 
 By default every run overwrites the marker comment, so it shows the latest
@@ -432,4 +468,34 @@ Generate a formatted PR comment from code coverage results.
 
 **Outputs:** `comment-body`, `lines-coverage`, `branches-coverage`,
 `functions-coverage`, `passed`. Supports Istanbul (JS), coverage.py
-(Python), and LCOV formats.
+(Python), and LCOV formats. `threshold-statements` (empty by default, shown
+as `-`) adds a statement threshold.
+
+With `strict-thresholds: "true"` (#1775) the thresholds are the ones the
+run's coverage gate (`check-coverage-threshold`) enforced, read the way the
+gate reads them, from the same report reader:
+
+- empty or `0` is no threshold, shown as `-` and never as `0%`; the 80/70/80
+  defaults do not apply; a value that is not a number from 0 to 100 fails the
+  step;
+- a metric the report format does not measure (functions in coverage.py and
+  Cobertura, statements in LCOV and Cobertura, branches without branch data)
+  is `n/a`, never a stand-in; with a threshold it is `⚠️ unavailable` and not
+  met;
+- the status names each threshold met, or each metric below target or not
+  measured; with no threshold at all it reads `ℹ️ RECORDED`;
+- a missing report shows `⚠️ missing` and leaves the percentage outputs
+  empty, never 0.
+
+`reusable-publish-test-summary.yml` always renders the rich comment this way.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/generate-coverage-comment@<sha> # vX.Y.Z
+  with:
+    coverage-file: "coverage/coverage-summary.json"
+    strict-thresholds: "true"
+    threshold-lines: "85"
+    threshold-branches: "85"
+    threshold-functions: "85"
+    threshold-statements: "85"
+```

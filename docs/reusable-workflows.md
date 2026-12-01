@@ -1472,9 +1472,37 @@ jobs:
 The input is accepted by every workflow that takes `comment-history` (listed
 above) and by `reusable-semantic-pr-title.yml`. The read-only `*-run.yml`
 variants publish nothing and do not declare it.
-`scripts/ci/workflows/validate_comment_fields_forwarding.py` fails when a
+`scripts/ci/workflows/validate_comment_input_forwarding.py` fails when a
 workflow posts a comment, or calls one that does, without declaring and
-forwarding the input.
+forwarding the input (and `comment-legacy-marker`, below).
+
+### Taking over an earlier tool's comment (`comment-legacy-marker`, #1777)
+
+A repository that moves from its own pull request comment to an lgtm-ci
+report comment would otherwise keep the old comment, stale, beside the new
+one on every open pull request. The same workflows take
+`comment-legacy-marker` (string, default empty): the old comment's marker, as
+one HTML comment on one line of at most 200 characters. When the workflow
+has no comment of its own on the pull request yet, the newest comment by the
+same account that carries the legacy marker on a line of its own is
+rewritten in place under the workflow's marker, so no second comment
+appears. Comments by any other account, and comments that open with another
+lgtm-ci marker, are never touched. A malformed marker fails the post before
+any API call. Remove the input after one release cycle, once every open pull
+request has been rewritten. Rules: [pr-comments.md](actions/pr-comments.md#taking-over-an-earlier-comment-comment-legacy-marker-1777).
+
+```yaml
+jobs:
+  test:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-node.yml@<sha>
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      coverage: true
+      comment-legacy-marker: "<!-- coverage-report -->"
+```
 
 ### Matrix aggregation waits for the artifact listing (#803)
 

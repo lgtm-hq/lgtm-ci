@@ -327,8 +327,8 @@ _aggregate_requires_prepare_success() {
 	assert_success
 }
 
-@test "every comment poster and wrapper declares and forwards comment-fields (#1677)" {
-	run python3 "${PROJECT_ROOT}/scripts/ci/workflows/validate_comment_fields_forwarding.py" \
+@test "every comment poster and wrapper declares and forwards comment-fields and comment-legacy-marker (#1677, #1777)" {
+	run python3 "${PROJECT_ROOT}/scripts/ci/workflows/validate_comment_input_forwarding.py" \
 		"${PROJECT_ROOT}"
 	assert_success
 }

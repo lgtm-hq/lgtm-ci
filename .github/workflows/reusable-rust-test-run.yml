@@ -50,7 +50,27 @@ on:
         type: boolean
         default: false
       coverage-threshold:
-        description: "Minimum line coverage percentage to pass (coverage mode only)"
+        description: "Minimum line coverage percentage to pass (coverage mode only; 0: none)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (coverage mode only; 0:
+          none). With a branch, function or statement threshold the gate reads
+          every metric from the LCOV report the PR comment reads, and the
+          comment states each threshold and whether it was met (#1775). LCOV
+          has no statement totals: a statement threshold is never met
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-functions:
+        description: "Minimum function coverage percentage to pass (0: none; see coverage-threshold-branches)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-statements:
+        description: "Minimum statement coverage percentage to pass (0: none; see coverage-threshold-branches)"
         required: false
         type: number
         default: 0
@@ -1413,12 +1433,22 @@ jobs:
           echo "::warning::Summary LCOV upload failed; the test result is unaffected."
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold > 0
+          || inputs.coverage-threshold-branches > 0 || inputs.coverage-threshold-functions > 0
+          || inputs.coverage-threshold-statements > 0)
         continue-on-error: true
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # With a branch, function or statement threshold every metric is
+          # read from the LCOV report the PR comment reads (#1775).
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: ${{ format('{0}/rust-coverage.lcov', inputs.working-directory) }}
+          coverage-format: lcov
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results

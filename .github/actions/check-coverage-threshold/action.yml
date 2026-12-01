@@ -2,16 +2,50 @@
 # For license details, see the repository root LICENSE file.
 ---
 name: "Check Coverage Threshold"
-description: "Check if coverage meets a minimum threshold"
+description: "Check if coverage meets a minimum threshold, per metric"
 author: "lgtm-hq"
 
 inputs:
   coverage-percent:
-    description: "Current coverage percentage (a number from 0 to 100)"
-    required: true
+    description: >-
+      Current line coverage percentage (a number from 0 to 100). Not used when
+      a branch, function or statement threshold is set: every metric is then
+      read from coverage-file
+    required: false
+    default: ""
   threshold:
-    description: "Minimum coverage percentage required (a number from 0 to 100)"
+    description: "Minimum line coverage percentage required (a number from 0 to 100; 0 skips)"
     required: true
+  threshold-branches:
+    description: >-
+      Minimum branch coverage percentage (a number from 0 to 100; empty or 0:
+      none). Needs coverage-file
+    required: false
+    default: ""
+  threshold-functions:
+    description: >-
+      Minimum function coverage percentage (a number from 0 to 100; empty or
+      0: none). Needs coverage-file
+    required: false
+    default: ""
+  threshold-statements:
+    description: >-
+      Minimum statement coverage percentage (a number from 0 to 100; empty or
+      0: none). Needs coverage-file
+    required: false
+    default: ""
+  coverage-file:
+    description: >-
+      Coverage report every metric is read from when a branch, function or
+      statement threshold is set, by the reader generate-coverage-comment uses
+      (#1775). A metric with a threshold that the report does not measure is
+      not met
+    required: false
+    default: ""
+  coverage-format:
+    description: "Format of coverage-file: istanbul, coverage-py, lcov, cobertura or auto"
+    required: false
+    default: "auto"
   fail-on-error:
     description: "Fail the step if coverage is below threshold"
     required: false
@@ -34,6 +68,11 @@ runs:
       env:
         COVERAGE: ${{ inputs.coverage-percent }}
         THRESHOLD: ${{ inputs.threshold }}
+        THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}
+        THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
+        THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
+        COVERAGE_FILE: ${{ inputs.coverage-file }}
+        COVERAGE_FORMAT: ${{ inputs.coverage-format }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/check-coverage-threshold.sh"
 

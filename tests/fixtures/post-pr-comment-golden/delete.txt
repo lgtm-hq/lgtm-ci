@@ -1,0 +1,10 @@
+exit=0
+--- log
+Deleted comment 7
+--- outputs
+action-taken=deleted
+--- calls
+api graphql -f query=query { viewer { login databaseId } }
+api --paginate -H Accept: application/vnd.github+json /repos/lgtm-hq/consumer/issues/42/comments?per_page=100
+api -X DELETE /repos/lgtm-hq/consumer/issues/comments/7
+--- body

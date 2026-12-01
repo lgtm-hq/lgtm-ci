@@ -122,7 +122,32 @@ on:
         type: boolean
         default: false
       coverage-threshold:
-        description: "Minimum coverage percentage threshold"
+        description: >-
+          Minimum line coverage percentage the run's coverage gate enforced (0:
+          none, shown as -; anything but a number from 0 to 100 fails the job)
+        required: false
+        type: string
+        default: "0"
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage the run's coverage gate enforced
+          (0: none). The rich coverage comment states each threshold and
+          whether it was met, read as check-coverage-threshold reads them
+          (#1775); the totals summary lists it as checked by that gate
+        required: false
+        type: string
+        default: "0"
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage the gate enforced (0: none; see
+          coverage-threshold-branches)
+        required: false
+        type: string
+        default: "0"
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage the gate enforced (0: none; see
+          coverage-threshold-branches)
         required: false
         type: string
         default: "0"
@@ -184,6 +209,19 @@ on:
           is an https:// address is shown as a link. A bad line becomes a note
           in the comment and a warning, never a failure. Rules:
           docs/comment-fields.md (#1677)
+        required: false
+        type: string
+        default: ""
+      comment-legacy-marker:
+        description: >-
+          Optional marker of a comment an earlier tool posted, as one HTML
+          comment on one line of at most 200 characters (e.g.
+          "<!-- coverage-report -->"). When this workflow's marker has no
+          comment of its own on the pull request, the newest comment by the
+          same account that carries the legacy marker on a line of its own is
+          rewritten in place under this workflow's marker, so no second
+          comment appears. A malformed value fails the post. Rules:
+          docs/actions/pr-comments.md (#1777)
         required: false
         type: string
         default: ""
@@ -770,9 +808,13 @@ jobs:
           coverage-file: >-
             ${{ format('coverage-test-summary/{0}', inputs.coverage-file) }}
           format: ${{ inputs.coverage-format }}
-          threshold-lines: "0"
-          threshold-branches: "0"
-          threshold-functions: "0"
+          # The thresholds the run's gate enforced, read as it reads them:
+          # 0 is none, never "met against 0%" (#1775).
+          strict-thresholds: "true"
+          threshold-lines: ${{ inputs.coverage-threshold }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
           test-suite-name: ${{ inputs.test-suite-name }}
       # results.v1 documents (#1080): the only test data the totals summary
       # reads when results-artifact-pattern is set. A missing or malformed
@@ -823,6 +865,9 @@ jobs:
           COVERAGE_ENABLED: ${{ inputs.coverage-enabled }}
           COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -875,6 +920,7 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          LEGACY_MARKER: ${{ inputs.comment-legacy-marker }}
           HISTORY_SUMMARY: ${{ steps.generate-test-summary.outputs.history-summary }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}
@@ -902,6 +948,7 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          LEGACY_MARKER: ${{ inputs.comment-legacy-marker }}
           HISTORY_SUMMARY: >-
             ${{ steps.rich-coverage.outputs.lines-coverage != ''
             && format('{0}% line coverage', steps.rich-coverage.outputs.lines-coverage) || '' }}

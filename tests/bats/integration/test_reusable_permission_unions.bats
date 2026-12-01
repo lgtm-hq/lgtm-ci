@@ -371,7 +371,7 @@ pull-requests: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-node.yml" \
 		"reusable-test-node.yml" \
-		2 \
+		3 \
 		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
 		"${PROJECT_ROOT}/examples/ci-node-vitest.yml"
 	assert_success

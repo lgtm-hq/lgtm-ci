@@ -192,6 +192,19 @@ on:
         required: false
         type: string
         default: ""
+      comment-legacy-marker:
+        description: >-
+          Optional marker of a comment an earlier tool posted, as one HTML
+          comment on one line of at most 200 characters (e.g.
+          "<!-- coverage-report -->"). When this workflow's marker has no
+          comment of its own on the pull request, the newest comment by the
+          same account that carries the legacy marker on a line of its own is
+          rewritten in place under this workflow's marker, so no second
+          comment appears. A malformed value fails the post. Rules:
+          docs/actions/pr-comments.md (#1777)
+        required: false
+        type: string
+        default: ""
       draft-pr-skip:
         description: "Skip jobs on draft pull requests"
         required: false
@@ -1688,6 +1701,7 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      comment-legacy-marker: ${{ inputs.comment-legacy-marker }}
       job-result: ${{ needs.site-test.result }}
       coverage-enabled: false
       tooling-ref: ${{ inputs.tooling-ref }}

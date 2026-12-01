@@ -1,0 +1,49 @@
+exit=0
+--- log
+Updated comment 99
+--- outputs
+action-taken=updated
+comment-id=99
+comment-url=https://github.com/c/99
+--- calls
+api graphql -f query=query { viewer { login databaseId } }
+api --paginate -H Accept: application/vnd.github+json /repos/lgtm-hq/consumer/issues/42/comments?per_page=100
+api -X PATCH -H Accept: application/vnd.github+json /repos/lgtm-hq/consumer/issues/comments/7 -f body=<!-- lgtm-ci:test-marker -->
+<!-- lgtm-ci:history:latest sha=def5678def5678def5678def5678def5678def5 run=200 attempt=1 number=2 at=2026-11-05T00:00:00Z -->
+new result
+
+---
+
+<details><summary>🕘 Previous runs (1)</summary>
+
+<!-- lgtm-ci:history:start -->
+<!-- lgtm-ci:history:entry sha=abc1234 run=100 attempt=1 number=1 at=2026-11-04T00:00:00Z -->
+<details><summary>Run #1 · abc1234 · 2026-11-04T00:00:00Z · <a href="https://github.com/lgtm-hq/consumer/actions/runs/100/attempts/1">workflow run</a></summary>
+
+ours
+
+</details>
+
+<!-- lgtm-ci:history:end -->
+
+</details>
+--- body
+<!-- lgtm-ci:test-marker -->
+<!-- lgtm-ci:history:latest sha=def5678def5678def5678def5678def5678def5 run=200 attempt=1 number=2 at=2026-11-05T00:00:00Z -->
+new result
+
+---
+
+<details><summary>🕘 Previous runs (1)</summary>
+
+<!-- lgtm-ci:history:start -->
+<!-- lgtm-ci:history:entry sha=abc1234 run=100 attempt=1 number=1 at=2026-11-04T00:00:00Z -->
+<details><summary>Run #1 · abc1234 · 2026-11-04T00:00:00Z · <a href="https://github.com/lgtm-hq/consumer/actions/runs/100/attempts/1">workflow run</a></summary>
+
+ours
+
+</details>
+
+<!-- lgtm-ci:history:end -->
+
+</details>

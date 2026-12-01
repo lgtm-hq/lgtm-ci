@@ -9,7 +9,10 @@ sanitiser (``HEAD`` before #1676); ``validate.txt`` alone has since dropped
 its ``<!-- lgtm-ci:validation -->`` line, which the poster writes (#1680).
 A passing case shows the migration kept the default output byte for byte.
 The ``coverage-*`` format cases and ``playwright-suites`` were rendered by
-the renderers as they were before #1692 tightened the report parsers.
+the renderers as they were before #1692 tightened the report parsers. The
+``coverage-strict-*`` cases are new with #1775 (the thresholds the gate
+enforced: none, lines only, all four, one unmet, one the report cannot
+measure) and were checked by hand when they were written.
 Only the date line (``- **Generated:** YYYY-MM-DD``) is normalised.
 
 The renderers need bash 4 or newer and ``jq`` on ``PATH``, as in CI.
@@ -136,6 +139,13 @@ def _bash(script: str) -> tuple[str, ...]:
     return ("bash", f"scripts/ci/actions/{script}")
 
 
+#: The thresholds of the strict (#1775) coverage cases, in this order.
+STRICT_KEYS = (
+    "THRESHOLD_LINES",
+    "THRESHOLD_BRANCHES",
+    "THRESHOLD_FUNCTIONS",
+    "THRESHOLD_STATEMENTS",
+)
 TEST_COUNTS = {
     "TESTS_PASSED": "5",
     "TESTS_FAILED": "0",
@@ -190,6 +200,27 @@ CASES = [
                 _fixture("coverage", "sample_cobertura.xml"),
             ),
             ("coverage-cobertura-lines", "coverage.xml", COBERTURA_LINES),
+        )
+    ),
+    *(
+        Case(
+            f"coverage-strict-{name}",
+            _bash("generate-coverage-comment.sh"),
+            {
+                "COVERAGE_FILE": file,
+                "TEST_SUITE_NAME": "Unit Tests",
+                "STRICT_THRESHOLDS": "true",
+                **dict(zip(STRICT_KEYS, thresholds, strict=True)),
+            },
+            {file: content},
+            "github-output",
+        )
+        for name, file, content, thresholds in (
+            ("none", "cov.json", COVERAGE, ("0", "0", "0", "0")),
+            ("lines", "cov.json", COVERAGE, ("80", "0", "0", "0")),
+            ("all", "cov.json", COVERAGE, ("85", "75", "85", "80")),
+            ("unmet", "cov.json", COVERAGE, ("85", "80", "85", "85")),
+            ("unavailable", "coverage.json", COVERAGE_PY_LINES, ("80", "0", "80", "")),
         )
     ),
     Case(

@@ -86,8 +86,10 @@ jobs:
 
 **Inputs:** `python-version` (default '3.12'), `test-path` (default
 'tests'), `coverage` (default false), `coverage-format` (xml/json/lcov,
-default 'json'), `coverage-threshold` (default 0), `upload-coverage`
-(default false), `artifact-prefix` (default 'python'; artifacts upload as
+default 'json'), `coverage-threshold` (line coverage, default 0),
+`coverage-threshold-branches`, `-functions` and `-statements` (default 0; see
+[Per-metric coverage thresholds](#per-metric-coverage-thresholds-1775)),
+`upload-coverage` (default false), `artifact-prefix` (default 'python'; artifacts upload as
 `<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
 see [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
@@ -159,7 +161,10 @@ executed — never inferred from lockfiles, see the
 [Node package-manager contract](../workflow-contract.md#node-package-manager-contract-1077)),
 `test-path` (default '.'), `coverage` (default false; needs
 `@vitest/coverage-v8` or `-istanbul` as a devDependency), `coverage-format`
-(json/lcov/html, default 'json'), `coverage-threshold` (default 0),
+(json/lcov/html, default 'json'), `coverage-threshold` (line coverage,
+default 0), `coverage-threshold-branches`, `-functions` and `-statements`
+(default 0; see
+[Per-metric coverage thresholds](#per-metric-coverage-thresholds-1775)),
 `upload-coverage` (default false), `pre-test-command` (after install, before
 tests), `post-test-command` (right after vitest, before parsing; non-zero
 fails the job — the fixture uses it for a clean-tree assertion),
@@ -842,8 +847,44 @@ It does **not** publish to Pages; since #770 that is a separate call to
 **Inputs:** `coverage-files` (glob or list, default auto-detect), `format`
 (input format: auto/istanbul/coverage-py/lcov, default 'auto'),
 `output-format` (json/lcov/cobertura; empty by default, meaning the merged
-report keeps the input format), `threshold` (default 0), `generate-badge`
-(default true).
+report keeps the input format), `threshold` (line coverage, default 0),
+`threshold-branches`, `-functions` and `-statements` (default 0; see
+[Per-metric coverage thresholds](#per-metric-coverage-thresholds-1775)),
+`generate-badge` (default true).
+
+### Per-metric coverage thresholds (#1775)
+
+`reusable-test-node.yml`, `reusable-test-python.yml` and
+`reusable-rust-test.yml` take `coverage-threshold-branches`,
+`coverage-threshold-functions` and `coverage-threshold-statements`, and
+`reusable-coverage.yml` takes `threshold-branches`, `threshold-functions` and
+`threshold-statements`, beside the line threshold they already had. Each is a
+percentage, 0 (the default) for none. There is one gate:
+`check-coverage-threshold` in the test (or coverage) job. With any of the
+three set it reads every metric, lines included, from the report the pull
+request comment reads (the Istanbul summary at `coverage-summary-file`, the
+coverage.py report, the Rust LCOV, the merged report), and the comment states
+each threshold and whether it was met from that same reading. A metric the
+report format does not measure never meets a threshold: coverage.py and
+Cobertura have no function totals, LCOV and Cobertura no statement totals.
+With only the line threshold set the gate checks the line percentage as
+before.
+
+```yaml
+jobs:
+  test:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-node.yml@<sha> # vX.Y.Z
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      coverage: true
+      coverage-threshold: 85
+      coverage-threshold-branches: 85
+      coverage-threshold-functions: 85
+      coverage-threshold-statements: 85
+```
 
 Since #1078 the merged report is never converted unless `output-format`
 asks for it, so an LCOV producer stays LCOV through merge, threshold and the

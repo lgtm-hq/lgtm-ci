@@ -607,3 +607,154 @@ assert_unreadable_not_passed() {
 	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 	assert_file_contains "$GITHUB_OUTPUT" "Status: ✅ PASSED"
 }
+
+
+# =============================================================================
+# Strict thresholds: the ones the run's gate enforced (#1775)
+# =============================================================================
+
+# _strict NAME=VALUE...: render with STRICT_THRESHOLDS=true and a fresh output.
+_strict() {
+	: >"$GITHUB_OUTPUT"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" STRICT_THRESHOLDS=true "$@" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+}
+
+_istanbul() { # lines branches functions statements
+	printf '{"total":{"lines":{"pct":%s},"branches":{"pct":%s},"functions":{"pct":%s},"statements":{"pct":%s}}}' \
+		"$@" >"${BATS_TEST_TMPDIR}/summary.json"
+	echo "${BATS_TEST_TMPDIR}/summary.json"
+}
+
+@test "generate-coverage-comment: strict thresholds of 0 or empty are none, never 0% (#1775)" {
+	_strict COVERAGE_FILE="$(_istanbul 86 75 90 85)" THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0.0 \
+		THRESHOLD_FUNCTIONS="" THRESHOLD_STATEMENTS=" "
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
+	assert_file_contains "$GITHUB_OUTPUT" "Status: ℹ️ RECORDED"
+	assert_file_contains "$GITHUB_OUTPUT" "No coverage threshold is configured."
+	run grep -c '| - |$' "$GITHUB_OUTPUT"
+	assert_output "4"
+	run grep -cE '(^|[^0-9.])0%' "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
+@test "generate-coverage-comment: strict thresholds do not take the 80/70/80 defaults (#1775)" {
+	_strict COVERAGE_FILE="$(_istanbul 50 40 30 20)"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
+	run grep -c "80%" "$GITHUB_OUTPUT"
+	assert_output "0"
+	run grep -c "70%" "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
+@test "generate-coverage-comment: a malformed strict threshold fails by name (#1775)" {
+	local name value
+	for name in LINES BRANCHES FUNCTIONS STATEMENTS; do
+		for value in abc 80% 100.5 -5; do
+			_strict COVERAGE_FILE="$(_istanbul 86 75 90 85)" "THRESHOLD_${name}=${value}"
+			assert_failure 1
+			assert_output --partial "The ${name,,} threshold is not a number from 0 to 100"
+			run grep -c '^body' "$GITHUB_OUTPUT"
+			assert_output "0"
+		done
+	done
+}
+
+@test "generate-coverage-comment: STRICT_THRESHOLDS takes only true or false (#1775)" {
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" STRICT_THRESHOLDS=yes COVERAGE_FILE="$(_istanbul 86 75 90 85)" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_failure 1
+	assert_output --partial "STRICT_THRESHOLDS must be true or false"
+}
+
+@test "generate-coverage-comment: a miss by a fraction is never green, a rounded 85% included (#1775)" {
+	_strict COVERAGE_FILE="$(_istanbul 84.6 75 90 85)" THRESHOLD_LINES=85
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Lines** | 🟡 85% | 85% |'
+	assert_file_contains "$GITHUB_OUTPUT" "Below target: lines."
+	_strict COVERAGE_FILE="$(_istanbul 70 75 90 85)" THRESHOLD_LINES=85
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Lines** | 🔴 70% | 85% |'
+}
+
+@test "generate-coverage-comment: below and unavailable are both named (#1775)" {
+	local lcov="${PROJECT_ROOT}/tests/fixtures/coverage/lcov-line-only.info"
+	_strict COVERAGE_FILE="$lcov" FORMAT=lcov THRESHOLD_LINES=99 THRESHOLD_BRANCHES=50 THRESHOLD_STATEMENTS=10
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	assert_file_contains "$GITHUB_OUTPUT" "Status: ⚠️ BELOW TARGET"
+	assert_file_contains "$GITHUB_OUTPUT" "Below target: lines. Not measured by this report, so not met: branches, statements."
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Branches** | ⚠️ unavailable | 50% |'
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Functions** | n/a | - |'
+}
+
+@test "generate-coverage-comment: strict reads only what each format measures (#1775)" {
+	local file="${BATS_TEST_TMPDIR}/coverage.json"
+	# coverage.py 7.x: percent_branches_covered, statements from the counts
+	printf '%s' '{"totals":{"covered_lines":90,"num_statements":100,"percent_covered":86.6,"num_branches":20,"covered_branches":14,"percent_branches_covered":70.0}}' >"$file"
+	_strict COVERAGE_FILE="$file" FORMAT=coverage-py
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "branches=70"
+	assert_file_contains "$GITHUB_OUTPUT" "functions=n/a"
+	assert_file_contains "$GITHUB_OUTPUT" "statements=90"
+	# Branch counts without a percentage: derived from them
+	printf '%s' '{"totals":{"covered_lines":9,"num_statements":10,"percent_covered":90,"num_branches":4,"covered_branches":3}}' >"$file"
+	_strict COVERAGE_FILE="$file" FORMAT=coverage-py
+	assert_file_contains "$GITHUB_OUTPUT" "branches=75"
+	# No branch keys: not measured, never the line percentage
+	printf '%s' '{"totals":{"covered_lines":9,"num_statements":10,"percent_covered":90}}' >"$file"
+	_strict COVERAGE_FILE="$file" FORMAT=coverage-py THRESHOLD_BRANCHES=50
+	assert_file_contains "$GITHUB_OUTPUT" "branches=n/a"
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	# Statement counts that disagree are unreadable
+	printf '%s' '{"totals":{"covered_lines":11,"num_statements":10,"percent_covered":90}}' >"$file"
+	_strict COVERAGE_FILE="$file" FORMAT=coverage-py
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	assert_file_contains "$GITHUB_OUTPUT" "statement coverage"
+	# Cobertura: no functions or statements; an absent branch-rate is n/a
+	_strict COVERAGE_FILE="${PROJECT_ROOT}/tests/fixtures/coverage/sample_cobertura.xml" FORMAT=cobertura
+	assert_file_contains "$GITHUB_OUTPUT" "functions=n/a"
+	assert_file_contains "$GITHUB_OUTPUT" "statements=n/a"
+	printf '%s\n' '<?xml version="1.0" ?>' '<coverage line-rate="0.5"><packages/></coverage>' \
+		>"${BATS_TEST_TMPDIR}/c.xml"
+	_strict COVERAGE_FILE="${BATS_TEST_TMPDIR}/c.xml" FORMAT=cobertura
+	assert_file_contains "$GITHUB_OUTPUT" "branches=n/a"
+	# LCOV: no statements
+	_strict COVERAGE_FILE="${PROJECT_ROOT}/tests/fixtures/coverage/lcov-full.info" FORMAT=lcov
+	assert_file_contains "$GITHUB_OUTPUT" "statements=n/a"
+}
+
+@test "generate-coverage-comment: strict, a missing report shows no 0 and leaves the values empty (#1775)" {
+	_strict COVERAGE_FILE="${BATS_TEST_TMPDIR}/absent.json" THRESHOLD_LINES=80
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	run grep -c '^lines=$' "$GITHUB_OUTPUT"
+	assert_output "1"
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Lines** | ⚠️ missing | 80% |'
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Branches** | ⚠️ missing | - |'
+	run grep -cE '(^|[^0-9.])0%' "$GITHUB_OUTPUT"
+	assert_output "0"
+	# Without strict thresholds the missing report reads as before.
+	: >"$GITHUB_OUTPUT"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="${BATS_TEST_TMPDIR}/absent.json" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_file_contains "$GITHUB_OUTPUT" "lines=0"
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Lines** | 0% | 80% |'
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Statements** | 0% | - |'
+}
+
+@test "generate-coverage-comment: a legacy statement threshold is shown and checked (#1775)" {
+	: >"$GITHUB_OUTPUT"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="$(_istanbul 86 75 90 85)" THRESHOLD_STATEMENTS=90 \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "passed=false"
+	assert_file_contains_literal "$GITHUB_OUTPUT" '| **Statements** | 🟡 85% | 90% |'
+	: >"$GITHUB_OUTPUT"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="$(_istanbul 86 75 90 85)" THRESHOLD_STATEMENTS=80 \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
+	assert_file_contains "$GITHUB_OUTPUT" "functions >= 80%, statements >= 80%)"
+}

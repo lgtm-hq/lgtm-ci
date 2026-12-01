@@ -24,7 +24,28 @@ on:
         type: string
         default: ""
       threshold:
-        description: "Minimum coverage percentage to pass"
+        description: "Minimum line coverage percentage to pass (0: none)"
+        required: false
+        type: number
+        default: 0
+      threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (0: none). With a branch,
+          function or statement threshold the gate reads every metric from the
+          merged report the PR comment reads, and the comment states each
+          threshold and whether it was met (#1775). A metric the merged format
+          does not measure (functions in Cobertura or coverage.py, statements
+          in LCOV or Cobertura) never meets a threshold
+        required: false
+        type: number
+        default: 0
+      threshold-functions:
+        description: "Minimum function coverage percentage to pass (0: none; see threshold-branches)"
+        required: false
+        type: number
+        default: 0
+      threshold-statements:
+        description: "Minimum statement coverage percentage to pass (0: none; see threshold-branches)"
         required: false
         type: number
         default: 0
@@ -146,6 +167,19 @@ on:
           is an https:// address is shown as a link. A bad line becomes a note
           in the comment and a warning, never a failure. Rules:
           docs/comment-fields.md (#1677)
+        required: false
+        type: string
+        default: ""
+      comment-legacy-marker:
+        description: >-
+          Optional marker of a comment an earlier tool posted, as one HTML
+          comment on one line of at most 200 characters (e.g.
+          "<!-- coverage-report -->"). When this workflow's marker has no
+          comment of its own on the pull request, the newest comment by the
+          same account that carries the legacy marker on a line of its own is
+          rewritten in place under this workflow's marker, so no second
+          comment appears. A malformed value fails the post. Rules:
+          docs/actions/pr-comments.md (#1777)
         required: false
         type: string
         default: ""
@@ -717,6 +751,15 @@ jobs:
         with:
           coverage-percent: ${{ steps.collect.outputs.coverage-percent }}
           threshold: ${{ inputs.threshold }}
+          # With a branch, function or statement threshold every metric is
+          # read from the merged report the PR comment reads (#1775).
+          threshold-branches: ${{ inputs.threshold-branches }}
+          threshold-functions: ${{ inputs.threshold-functions }}
+          threshold-statements: ${{ inputs.threshold-statements }}
+          coverage-file: >-
+            ${{ steps.collect.outputs.merged-coverage-file != '' && format('{0}/{1}',
+            inputs.working-directory, steps.collect.outputs.merged-coverage-file) || '' }}
+          coverage-format: ${{ steps.collect.outputs.merged-format || 'auto' }}
       # results/coverage/default/results.json (results.v1, #1080): the merged
       # percentages and the threshold verdict, no test counts.
       - name: Write results
@@ -879,12 +922,16 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      comment-legacy-marker: ${{ inputs.comment-legacy-marker }}
       # Fallback totals summary (rich comment unavailable) renders from the
       # results.v1 artifact this call wrote (#1080).
       results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results
       results-expected-count: "1"
       coverage-enabled: true
       coverage-threshold: ${{ inputs.threshold }}
+      coverage-threshold-branches: ${{ inputs.threshold-branches }}
+      coverage-threshold-functions: ${{ inputs.threshold-functions }}
+      coverage-threshold-statements: ${{ inputs.threshold-statements }}
       job-result: >-
         ${{ needs.coverage.result == 'success'
         && needs.coverage.outputs.passed == 'true'

@@ -38,7 +38,26 @@ on:
         type: string
         default: "json"
       coverage-threshold:
-        description: "Minimum coverage percentage to pass"
+        description: "Minimum line coverage percentage to pass (0: none)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (0: none). With a branch,
+          function or statement threshold the gate reads every metric from
+          coverage-summary-file, the file the PR comment reads, and the
+          comment states each threshold and whether it was met (#1775)
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-functions:
+        description: "Minimum function coverage percentage to pass (0: none; see coverage-threshold-branches)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-statements:
+        description: "Minimum statement coverage percentage to pass (0: none; see coverage-threshold-branches)"
         required: false
         type: number
         default: 0
@@ -1458,11 +1477,23 @@ jobs:
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold > 0
+          || inputs.coverage-threshold-branches > 0 || inputs.coverage-threshold-functions > 0
+          || inputs.coverage-threshold-statements > 0)
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # With a branch, function or statement threshold every metric is
+          # read from the summary the PR comment reads (#1775).
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: >-
+            ${{ inputs.working-directory == '.' && inputs.coverage-summary-file ||
+            format('{0}/{1}', inputs.working-directory, inputs.coverage-summary-file) }}
+          coverage-format: istanbul
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results

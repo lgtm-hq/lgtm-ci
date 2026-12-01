@@ -24,7 +24,13 @@
 #     coverage percentage
 #   COVERAGE_ENABLED - Whether coverage was requested (true|false; default false)
 #   COVERAGE_PERCENT - Coverage percentage (optional, numeric without %)
-#   COVERAGE_THRESHOLD - Coverage threshold (optional)
+#   COVERAGE_THRESHOLD - Line coverage threshold (optional; empty or 0: none,
+#     shown as -; anything but a number from 0 to 100 fails, #1775)
+#   COVERAGE_THRESHOLD_BRANCHES, COVERAGE_THRESHOLD_FUNCTIONS,
+#   COVERAGE_THRESHOLD_STATEMENTS - The other thresholds the test job's
+#     coverage gate enforced (optional, #1775; read as COVERAGE_THRESHOLD).
+#     This summary carries line coverage only, so it lists them as checked by
+#     that gate and never as met here
 #   JOB_RESULT - Job result (success/failure)
 #   GITHUB_RUN_ID - GitHub Actions run ID
 #   GITHUB_REPOSITORY - Repository name
@@ -55,6 +61,10 @@ fi
 # shellcheck source=../lib/github/comment_sanitize.sh
 source "$LIB_DIR/github/comment_sanitize.sh"
 
+# Thresholds are read as the coverage gate reads them (#1775).
+# shellcheck source=../lib/testing/coverage/threshold.sh
+source "$LIB_DIR/testing/coverage/threshold.sh"
+
 # Defaults
 TESTS_PASSED="${TESTS_PASSED:-0}"
 TESTS_FAILED="${TESTS_FAILED:-0}"
@@ -81,7 +91,12 @@ fi
 RESULTS_EXPECTED_FAILURES_FILE="${RESULTS_EXPECTED_FAILURES_FILE:-}"
 COVERAGE_ENABLED="${COVERAGE_ENABLED:-false}"
 COVERAGE_PERCENT="${COVERAGE_PERCENT:-}"
-COVERAGE_THRESHOLD="${COVERAGE_THRESHOLD:-0}"
+# A threshold of 0, or none, is no threshold, as the gate skips it; it is
+# never rendered as 0% (#1775).
+coverage_threshold_read COVERAGE_THRESHOLD lines "${COVERAGE_THRESHOLD:-}" || exit 1
+coverage_threshold_read THRESHOLD_BRANCHES branches "${COVERAGE_THRESHOLD_BRANCHES:-}" || exit 1
+coverage_threshold_read THRESHOLD_FUNCTIONS functions "${COVERAGE_THRESHOLD_FUNCTIONS:-}" || exit 1
+coverage_threshold_read THRESHOLD_STATEMENTS statements "${COVERAGE_THRESHOLD_STATEMENTS:-}" || exit 1
 JOB_RESULT="${JOB_RESULT:-unknown}"
 TEST_SUITE_NAME="${TEST_SUITE_NAME:-Shell Tests}"
 RESULTS_PARSE_STATUS="${RESULTS_PARSE_STATUS:-ok}"
@@ -133,7 +148,6 @@ comment_read_count TESTS_SKIPPED "skipped" "${TESTS_SKIPPED//[[:space:]]/}"
 comment_read_count TESTS_XFAILED "xfailed" "$TESTS_XFAILED"
 comment_read_count TESTS_XPASSED "xpassed" "$TESTS_XPASSED"
 COUNTS_UNREADABLE=${#COMMENT_UNREADABLE[@]}
-COVERAGE_THRESHOLD="$(sanitize_int "$COVERAGE_THRESHOLD")"
 COVERAGE_PROVIDED="true"
 # "n/a" (lowercase) is the coverage-on-empty=not-applicable policy (#1373):
 # no percent sign, no threshold verdict.
@@ -238,20 +252,31 @@ if [[ "$COVERAGE_ENABLED" == "true" ]]; then
 	if [[ "$COVERAGE_PROVIDED" == "true" ]]; then
 		# Normalize coverage: strip decimals for comparison, defaulting to 0 if empty
 		COVERAGE_NUMERIC="$(sanitize_int "${COVERAGE_PERCENT%.*}")"
-		if [[ "$COVERAGE_THRESHOLD" -gt 0 ]]; then
+		if [[ -n "$COVERAGE_THRESHOLD" ]]; then
+			# The verdict compares the percentage as reported with the
+			# threshold as set, never truncated copies (#1775).
+			COVERAGE_MET="false"
+			if [[ "$(coverage_metric_verdict "$COVERAGE_PERCENT" "$COVERAGE_THRESHOLD")" == "met" ]]; then
+				COVERAGE_MET="true"
+			fi
 			# Use score_emoji from shared library if available
 			if declare -f score_emoji &>/dev/null; then
 				COVERAGE_EMOJI=$(score_emoji "$COVERAGE_NUMERIC" "$COVERAGE_THRESHOLD")
+				# score_emoji compares whole numbers: a miss by a fraction
+				# is never green.
+				if [[ "$COVERAGE_MET" != "true" && "$COVERAGE_EMOJI" == "🟢" ]]; then
+					COVERAGE_EMOJI="🟡"
+				fi
 			else
 				# Fallback emoji logic
-				if [[ "$COVERAGE_NUMERIC" -ge "$COVERAGE_THRESHOLD" ]]; then
+				if [[ "$COVERAGE_MET" == "true" ]]; then
 					COVERAGE_EMOJI="✅"
 				else
 					COVERAGE_EMOJI="⚠️"
 				fi
 			fi
 
-			if [[ "$COVERAGE_NUMERIC" -ge "$COVERAGE_THRESHOLD" ]]; then
+			if [[ "$COVERAGE_MET" == "true" ]]; then
 				COVERAGE_STATUS="Target met (>=${COVERAGE_THRESHOLD}%)"
 			else
 				COVERAGE_STATUS="Below target (<${COVERAGE_THRESHOLD}%)"
@@ -423,9 +448,23 @@ if [[ -n "$RESULTS_EXPECTED_FAILURES_FILE" && -f "$RESULTS_EXPECTED_FAILURES_FIL
 	fi
 fi
 
-COVERAGE_THRESHOLD_DISPLAY="${COVERAGE_THRESHOLD}%"
+COVERAGE_THRESHOLD_DISPLAY="-"
+if [[ -n "$COVERAGE_THRESHOLD" ]]; then
+	COVERAGE_THRESHOLD_DISPLAY="${COVERAGE_THRESHOLD}%"
+fi
 if [[ "$COVERAGE_NA" == "true" ]]; then
 	COVERAGE_THRESHOLD_DISPLAY="n/a"
+fi
+# The gate's other thresholds (#1775): this summary has line coverage only,
+# so it names them and where they were checked, never claiming them met.
+OTHER_THRESHOLDS=""
+[[ -z "$THRESHOLD_BRANCHES" ]] || OTHER_THRESHOLDS+="branches >= ${THRESHOLD_BRANCHES}%"
+[[ -z "$THRESHOLD_FUNCTIONS" ]] || OTHER_THRESHOLDS+="${OTHER_THRESHOLDS:+, }functions >= ${THRESHOLD_FUNCTIONS}%"
+[[ -z "$THRESHOLD_STATEMENTS" ]] || OTHER_THRESHOLDS+="${OTHER_THRESHOLDS:+, }statements >= ${THRESHOLD_STATEMENTS}%"
+OTHER_THRESHOLDS_ROW=""
+if [[ -n "$OTHER_THRESHOLDS" ]]; then
+	OTHER_THRESHOLDS_ROW="
+| **Other thresholds** | ${OTHER_THRESHOLDS}: checked by the test job's coverage gate, not shown in this summary |"
 fi
 
 # Metrics table: omitted without parsed counts; no Pass Rate row without tests.
@@ -497,7 +536,7 @@ EOF
 |--------|-------|
 | **Line Coverage** | ${COVERAGE_DISPLAY} ${COVERAGE_EMOJI} |
 | **Threshold** | ${COVERAGE_THRESHOLD_DISPLAY} |
-| **Status** | ${COVERAGE_STATUS} |
+| **Status** | ${COVERAGE_STATUS} |${OTHER_THRESHOLDS_ROW}
 
 ### 📋 Coverage Details
 - **Generated:** $(date -u +%Y-%m-%d)

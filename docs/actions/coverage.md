@@ -84,6 +84,28 @@ Check if coverage meets a minimum threshold.
 **Outputs:** `passed`, `message`. Portable decimal comparison via awk; clear
 GitHub annotation on failure.
 
+**Per metric (#1775).** `threshold-branches`, `threshold-functions` and
+`threshold-statements` (empty or `0`: none) gate the other metrics. With any
+of them set, every metric, lines included, is read from `coverage-file`
+(format `coverage-format`, default `auto`) by the reader the coverage comment
+uses, so the comment can state exactly what the gate did; `coverage-percent`
+is not used then. A metric with a threshold that the report does not measure
+is not met (`functions not measured by the report`), an unreadable value in
+the report fails the step whatever the thresholds, and a missing
+`coverage-file` fails it too. Without them the step checks `coverage-percent`
+against `threshold` exactly as before.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/check-coverage-threshold@<sha> # vX.Y.Z
+  with:
+    threshold: "85"
+    threshold-branches: "85"
+    threshold-functions: "85"
+    threshold-statements: "85"
+    coverage-file: coverage/coverage-summary.json
+    coverage-format: istanbul
+```
+
 ## generate-coverage-badge
 
 Generate a coverage badge SVG/JSON for README display.

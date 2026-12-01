@@ -108,6 +108,7 @@ RENDERERS: dict[str, tuple[str, ...]] = {
         "THRESHOLD_LINES",
         "THRESHOLD_BRANCHES",
         "THRESHOLD_FUNCTIONS",
+        "THRESHOLD_STATEMENTS",
     ),
     "actions/generate-playwright-comment.sh": ("REPORT_URL", "FAILED_TESTS"),
     "actions/generate-lighthouse-comment.sh": ("REPORT_URL",),

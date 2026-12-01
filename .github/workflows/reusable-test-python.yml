@@ -30,7 +30,27 @@ on:
         type: string
         default: "json"
       coverage-threshold:
-        description: "Minimum coverage percentage to pass"
+        description: "Minimum line coverage percentage to pass (0: none)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (0: none). With a branch,
+          function or statement threshold the gate reads every metric from the
+          coverage report the PR comment reads, and the comment states each
+          threshold and whether it was met (#1775). coverage.py measures no
+          functions: a function threshold is never met
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-functions:
+        description: "Minimum function coverage percentage to pass (0: none; see coverage-threshold-branches)"
+        required: false
+        type: number
+        default: 0
+      coverage-threshold-statements:
+        description: "Minimum statement coverage percentage to pass (0: none; see coverage-threshold-branches)"
         required: false
         type: number
         default: 0
@@ -109,6 +129,19 @@ on:
           is an https:// address is shown as a link. A bad line becomes a note
           in the comment and a warning, never a failure. Rules:
           docs/comment-fields.md (#1677)
+        required: false
+        type: string
+        default: ""
+      comment-legacy-marker:
+        description: >-
+          Optional marker of a comment an earlier tool posted, as one HTML
+          comment on one line of at most 200 characters (e.g.
+          "<!-- coverage-report -->"). When this workflow's marker has no
+          comment of its own on the pull request, the newest comment by the
+          same account that carries the legacy marker on a line of its own is
+          rewritten in place under this workflow's marker, so no second
+          comment appears. A malformed value fails the post. Rules:
+          docs/actions/pr-comments.md (#1777)
         required: false
         type: string
         default: ""
@@ -1450,11 +1483,28 @@ jobs:
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0 && needs.prepare.outputs.pipeline-skip != 'true'
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold > 0
+          || inputs.coverage-threshold-branches > 0 || inputs.coverage-threshold-functions > 0
+          || inputs.coverage-threshold-statements > 0)
+          && needs.prepare.outputs.pipeline-skip != 'true'
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # With a branch, function or statement threshold every metric is
+          # read from the report the PR comment reads (#1775).
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: >-
+            ${{ steps.run.outputs.coverage-file != '' &&
+            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
+            || '' }}
+          coverage-format: >-
+            ${{ inputs.coverage-format == 'lcov' && 'lcov' ||
+            (inputs.coverage-format == 'xml' && 'cobertura' ||
+            'coverage-py') }}
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results
@@ -2287,6 +2337,7 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      comment-legacy-marker: ${{ inputs.comment-legacy-marker }}
       # The comment is rendered from this call's results.v1 artifacts, the
       # same ones the aggregate verdict read (#1080): single version by exact
       # name, matrix by prefix glob.
@@ -2296,6 +2347,9 @@ jobs:
       results-expected-count: ${{ needs.prepare.outputs.matrix-count }}
       coverage-enabled: ${{ inputs.coverage }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
+      coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
+      coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
+      coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
       job-result: >-
         ${{ needs.aggregate.result == 'success'
         && needs.aggregate.outputs.passed == 'true'

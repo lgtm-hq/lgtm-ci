@@ -29,6 +29,7 @@ Where applicable, workflows accept:
 | `comment-marker` / `comment-title` | Upsert identity for summary comments (marker + heading)                |
 | `comment-history` / `-limit`       | Keep earlier runs in a "Previous runs" archive (default `false` / `3`) |
 | `comment-fields`                   | Labelled `Label: value` lines shown under the comment heading (#1677)  |
+| `comment-legacy-marker`            | Marker of an earlier tool's comment to rewrite in place (#1777)        |
 | `draft-pr-skip`                    | Skip PR jobs on draft pull requests (default `true` on test reusables) |
 | `pipeline-skip`                    | Skip test jobs on pipeline-irrelevant diffs (default `false`)          |
 
@@ -1569,6 +1570,47 @@ The same frozen discipline applies to every `uv` invocation after the
 install: `run-pytest.sh` uses `uv run --frozen`, because a plain `uv run`
 re-locks and re-syncs the project on every call and would reintroduce the
 cold-cache fetch the install step just avoided.
+
+### Per-metric coverage thresholds (#1775)
+
+- **2026-12-01 — new inputs** (additive, no migration): a branch, function
+  and statement threshold beside the line one, number inputs defaulting to 0
+  (none): `coverage-threshold-branches`, `-functions` and `-statements` on
+  `reusable-test-node.yml`, `reusable-test-python.yml` and
+  `reusable-rust-test.yml` (and their read-only variants);
+  `threshold-branches`, `-functions` and `-statements` on
+  `reusable-coverage.yml`; string inputs `coverage-threshold-branches`,
+  `-functions` and `-statements` (default `"0"`) on
+  `reusable-publish-test-summary.yml`. `check-coverage-threshold` enforces
+  them on the report the comment reads
+  ([actions/coverage.md](actions/coverage.md#check-coverage-threshold)).
+  A caller that sets only `coverage-threshold` (or `threshold`) gets the
+  same gate result as before.
+- **Comment text changes.** The rich coverage comment of the test summary
+  publisher (every facade with coverage on) states the thresholds the gate
+  enforced, read with `strict-thresholds: "true"`: before, it claimed
+  `Target met (lines >= 0%, branches >= 0%, functions >= 0%)` whatever the
+  caller gated on. A metric without a threshold now shows `-`; with none at
+  all the status is `ℹ️ RECORDED`. A metric the format does not measure
+  shows `n/a` instead of the line figure (coverage.py and Cobertura
+  functions, LCOV and Cobertura statements), and coverage.py's branch row
+  reads the branch percentage instead of the combined one. The totals
+  summary shows `-` instead of `0%` for no threshold, a decimal threshold as
+  set (`85.5%`, not `855%`), and lists the other thresholds as checked by
+  the gate.
+- **Refused now.** A `coverage-threshold` for the publisher that is not a
+  number from 0 to 100 (`80%`, `abc`) fails the job instead of being read as
+  its digits.
+
+### Legacy comment marker (#1777)
+
+- **2026-12-01 — new input** (additive, no migration):
+  `comment-legacy-marker` (string, default empty) on the `post-pr-comment`
+  action and on every reusable workflow that takes `comment-fields`. It
+  rewrites an earlier tool's comment in place
+  ([rules](actions/pr-comments.md#taking-over-an-earlier-comment-comment-legacy-marker-1777)).
+  Callers that do not set it see no change. Remove it after one release
+  cycle.
 
 ### PR comment fields (#1677)
 

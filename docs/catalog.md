@@ -1341,7 +1341,7 @@ Validate Lintro Version
 | [`build-python-package`](#build-python-package) | `preview` | Preflight tag checks, validate metadata, build sdist/wheel, and twine-check dist |
 | [`bundle-workflow-artifacts`](#bundle-workflow-artifacts) | `preview` | Download CI workflow artifacts into a GitHub Pages site tree via manifest |
 | [`calculate-version`](#calculate-version) | `preview` | Calculate the next semantic version based on conventional commits |
-| [`check-coverage-threshold`](#check-coverage-threshold) | `preview` | Check if coverage meets a minimum threshold |
+| [`check-coverage-threshold`](#check-coverage-threshold) | `preview` | Check if coverage meets a minimum threshold, per metric |
 | [`collect-coverage`](#collect-coverage) | `preview` | Aggregate coverage from multiple sources and formats |
 | [`create-github-release`](#create-github-release) | `preview` | Create a GitHub release with changelog and optional assets |
 | [`create-release-tag`](#create-release-tag) | `preview` | Create an annotated git tag for release |
@@ -1543,7 +1543,7 @@ Calculate the next semantic version based on conventional commits
 
 #### `check-coverage-threshold`
 
-Check if coverage meets a minimum threshold
+Check if coverage meets a minimum threshold, per metric
 
 > [!WARNING]
 > **Preview.** No external-fixture run yet

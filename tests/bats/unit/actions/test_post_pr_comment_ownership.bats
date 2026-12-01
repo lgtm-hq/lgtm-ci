@@ -1,11 +1,12 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
 # Purpose: Tests for comment ownership, leading-marker matching, the reserved
-# lgtm-ci namespace (#1674) and the read-file output delimiter (#1675) in
-# scripts/ci/actions/post-pr-comment.sh
+# lgtm-ci namespace (#1674), the read-file output delimiter (#1675) and the
+# adoption of a legacy comment (#1777) in scripts/ci/actions/post-pr-comment.sh
 
 load "../../../helpers/common"
 load "../../../helpers/github_env"
+load "../../../helpers/golden_env"
 
 POSTER="${PROJECT_ROOT}/scripts/ci/actions/post-pr-comment.sh"
 MARKER_LINE='<!-- lgtm-ci:test-marker -->'
@@ -22,7 +23,7 @@ setup() {
 	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/github_output"
 	: >"$GITHUB_OUTPUT"
 	unset HISTORY GH_VIEWER_LOGIN GH_VIEWER_ID GH_VIEWER_FAIL GH_VIEWER_ERR GH_VIEWER_JSON \
-		GH_PAGES_FILE GH_LIST_EXIT
+		GH_PAGES_FILE GH_LIST_EXIT LEGACY_MARKER
 
 	# gh stub. Every call's argv goes to $GH_CALLS, one line per call.
 	#   api graphql: prints the viewer $GH_VIEWER_LOGIN / $GH_VIEWER_ID
@@ -518,4 +519,311 @@ _read_file() {
 	delim="$(sed -n 's/^body<<//p' "$GITHUB_OUTPUT")"
 	expected="$(printf '%s\n' "## Results" "" "trailing blank lines follow" "" "" "$delim")"
 	assert_equal "$(sed -n '/^body<</,$p' "$GITHUB_OUTPUT" | sed 1d)" "$expected"
+}
+
+# =============================================================================
+# Legacy marker adoption (#1777)
+# =============================================================================
+
+LEGACY='<!-- coverage-report -->'
+
+@test "post-pr-comment: a legacy comment is rewritten in place under the current marker" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '## Old coverage\n\n90%%\n%s' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	assert_output --partial "Adopting comment 5"
+	grep -q 'action-taken=updated' "$GITHUB_OUTPUT"
+	run grep -c -- '-X PATCH .*/issues/comments/5' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- '-X POST' "$GH_CALLS"
+	assert_output "0"
+	run cat "$GH_BODY"
+	assert_output "$(printf '%s\nnew result' "$MARKER_LINE")"
+}
+
+@test "post-pr-comment: a legacy marker on the first line of a CRLF body is adopted" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\r\nold\r\n' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	run grep -c -- '-X PATCH .*/issues/comments/5' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "post-pr-comment: a legacy comment by another account is left alone" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 'someone' "$(printf 'old\n%s' "$LEGACY")"),$(_comment 6 'other-app[bot]' "$(printf '%s\nold' "$LEGACY")"),$(_comment 7 "$ME" "$(printf 'same login, other id\n%s' "$LEGACY")" | jq -c '.user.id = 7')]"
+
+	_post "new result"
+
+	assert_success
+	refute_output --partial "Adopting"
+	grep -q 'action-taken=created' "$GITHUB_OUTPUT"
+	run grep -c -- '-X PATCH' "$GH_CALLS"
+	assert_output "0"
+	run grep -c -- '-X POST .*/issues/42/comments' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "post-pr-comment: the legacy marker must be a whole line, not part of one" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "see $LEGACY inline")]"
+
+	_post "new result"
+
+	assert_success
+	grep -q 'action-taken=created' "$GITHUB_OUTPUT"
+	run grep -c -- '-X PATCH' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: another lgtm-ci publisher's comment is never adopted" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '<!-- lgtm-ci:other-report -->\nquoted:\n%s' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	grep -q 'action-taken=created' "$GITHUB_OUTPUT"
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: an own marker comment wins over a legacy one" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$LEGACY")"),$(_comment 7 "$ME" "$(printf '%s\nours' "$MARKER_LINE")")]"
+
+	_post "new result"
+
+	assert_success
+	refute_output --partial "Adopting"
+	run grep -c -- '-X PATCH .*/issues/comments/7' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: of several legacy comments the newest is adopted, the rest are kept" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nolder' "$LEGACY")"),$(_comment 9 "$ME" "$(printf '%s\nnewer' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	assert_output --partial "Adopting comment 9"
+	assert_output --partial "1 older comment(s) with the legacy marker are left as they are"
+	run grep -c -- '-X PATCH .*/issues/comments/9' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: an lgtm-ci legacy marker matches only as the first line" {
+	export LEGACY_MARKER='<!-- lgtm-ci:coverage-report -->'
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf 'intro\n%s' "$LEGACY_MARKER")"),$(_comment 6 "$ME" "$(printf '%s\nold' "$LEGACY_MARKER")")]"
+
+	_post "new result"
+
+	assert_success
+	assert_output --partial "Adopting comment 6"
+	run grep -c -- '-X PATCH .*/issues/comments/6' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: update mode adopts a legacy comment, create mode never looks" {
+	export LEGACY_MARKER="$LEGACY"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$LEGACY")")]"
+
+	MODE=update _post "new result"
+	assert_success
+	run grep -c -- '-X PATCH .*/issues/comments/5' "$GH_CALLS"
+	assert_output "1"
+
+	: >"$GH_CALLS"
+	MODE=create _post "new result"
+	assert_success
+	run grep -c -- 'comments/5\|graphql\|per_page' "$GH_CALLS"
+	assert_output "0"
+	run grep -c -- '-X POST' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "post-pr-comment: delete-on-empty deletes an adopted legacy comment" {
+	export LEGACY_MARKER="$LEGACY" DELETE_ON_EMPTY="true"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$LEGACY")"),$(_comment 6 'someone' "$(printf '%s\nhuman' "$LEGACY")")]"
+
+	_post ""
+
+	assert_success
+	run grep -c -- '-X DELETE .*/comments/5' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- 'comments/6' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "post-pr-comment: unknown identity adopts nothing" {
+	export LEGACY_MARKER="$LEGACY" GH_VIEWER_FAIL=1 GH_VIEWER_ERR="HTTP 401"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+	grep -q 'action-taken=created' "$GITHUB_OUTPUT"
+}
+
+@test "post-pr-comment: history archives an adopted comment without its marker and with the namespace neutralised" {
+	export LEGACY_MARKER="$LEGACY" HISTORY=true GITHUB_RUN_ID=200 GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_NUMBER=2
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold result\n<!-- lgtm-ci:history:latest sha=x run=9 attempt=1 number=1 at=2026-11-04T00:00:00Z -->' "$LEGACY")")]"
+
+	_post "new result"
+
+	assert_success
+	run grep -c -- '-X PATCH .*/issues/comments/5' "$GH_CALLS"
+	assert_output "1"
+	run head -1 "$GH_BODY"
+	assert_output "$MARKER_LINE"
+	run grep -c 'old result' "$GH_BODY"
+	assert_output "1"
+	run grep -cF "$LEGACY" "$GH_BODY"
+	assert_output "0"
+	run grep -c '< !-- lgtm-ci:history:latest sha=x' "$GH_BODY"
+	assert_output "1"
+	run grep -c '<!-- lgtm-ci:history:entry' "$GH_BODY"
+	assert_output "1"
+}
+
+@test "post-pr-comment: history carries over an adopted lgtm-ci comment's stamp" {
+	export LEGACY_MARKER='<!-- lgtm-ci:coverage-report -->' HISTORY=true GITHUB_RUN_ID=200 GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_NUMBER=2
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\n<!-- lgtm-ci:history:latest sha=abc1234 run=100 attempt=1 number=1 at=2026-11-04T00:00:00Z -->\nold result' "$LEGACY_MARKER")")]"
+
+	_post "new result"
+
+	assert_success
+	run head -1 "$GH_BODY"
+	assert_output "$MARKER_LINE"
+	run grep -c 'run=100 attempt=1' "$GH_BODY"
+	assert_output "1"
+	run grep -c 'earlier run (unstamped)' "$GH_BODY"
+	assert_output "0"
+}
+
+@test "post-pr-comment: a malformed legacy marker is refused before any API call" {
+	local marker
+	local -a markers=(
+		'coverage-report'
+		'<!-- coverage-report'
+		$'<!-- a\nb -->'
+		$'<!-- a\rb -->'
+		"<!-- $(printf 'x%.0s' {1..192}) -->"
+		'<!-- a -- b -->'
+		'<!-- a > b -->'
+		'<!-- a < b -->'
+		'<!--    -->'
+		$'<!-- calf\xc3\xa9 -->'
+		$'<!-- tab\there -->'
+	)
+	for marker in "${markers[@]}"; do
+		: >"$GH_CALLS"
+		LEGACY_MARKER="$marker" _post "new result"
+		assert_failure 1
+		assert_output --partial "comment-legacy-marker is refused"
+		run cat "$GH_CALLS"
+		assert_output ""
+	done
+}
+
+@test "post-pr-comment: a legacy marker of exactly 200 characters is accepted" {
+	local marker
+	marker="<!-- $(printf 'x%.0s' {1..191}) -->"
+	[[ ${#marker} -eq 200 ]]
+	export LEGACY_MARKER="$marker"
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$marker")")]"
+
+	_post "new result"
+
+	assert_success
+	run grep -c -- '-X PATCH .*/issues/comments/5' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "post-pr-comment: an empty legacy marker changes nothing" {
+	export GH_LIST_JSON="[$(_comment 5 "$ME" "$(printf '%s\nold' "$LEGACY")")]"
+
+	_post "new result"
+	assert_success
+	local unset_calls unset_output unset_body
+	unset_calls="$(cat "$GH_CALLS")" unset_output="$output" unset_body="$(cat "$GH_BODY")"
+
+	: >"$GH_CALLS"
+	: >"$GITHUB_OUTPUT"
+	rm -f "$GH_BODY"
+	LEGACY_MARKER="" _post "new result"
+	assert_success
+	assert_output "$unset_output"
+	run cat "$GH_CALLS"
+	assert_output "$unset_calls"
+	run cat "$GH_BODY"
+	assert_output "$unset_body"
+	run grep -c -- 'comments/5' "$GH_CALLS"
+	assert_output "0"
+}
+
+# Without comment-legacy-marker the poster behaves as it did before #1777.
+# Each case runs the poster under golden_env on recorded API answers, with a
+# comment carrying a legacy-looking marker in the listing, and prints the
+# exit status, the log, the step outputs, every API call and the body sent.
+# tests/fixtures/post-pr-comment-golden/<case>.txt holds what the poster
+# printed before #1777; the rendering must stay byte for byte the same.
+_legacy_golden_render() {
+	local legacy own rc=0 log
+	legacy="$(_comment 5 "$ME" "$(printf '%s\nold report' "$LEGACY")")"
+	own="$(_comment 7 "$ME" "$(printf '%s\n%s\nours' "$MARKER_LINE" \
+		'<!-- lgtm-ci:history:latest sha=abc1234 run=100 attempt=1 number=1 at=2026-11-04T00:00:00Z -->')")"
+	local -a run_env=(
+		STEP=post EVENT_NAME=pull_request EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME=lgtm-hq/consumer
+		GH_TOKEN=test-token GITHUB_REPOSITORY=lgtm-hq/consumer PR_NUMBER=42 MARKER=test-marker
+		MODE=upsert DELETE_ON_EMPTY=false GITHUB_OUTPUT="$GITHUB_OUTPUT" GH_CALLS="$GH_CALLS"
+		GH_BODY="$GH_BODY" BODY_FROM_INPUT="new result" GH_LIST_JSON="[${legacy}]"
+	)
+	case "$1" in
+	create) ;;
+	update) run_env+=(GH_LIST_JSON="[${legacy},${own}]") ;;
+	history)
+		run_env+=(GH_LIST_JSON="[${legacy},${own}]" HISTORY=true GITHUB_RUN_ID=200
+			GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_NUMBER=2 HISTORY_NOW=2026-11-05T00:00:00Z
+			GITHUB_SHA=def5678def5678def5678def5678def5678def5)
+		;;
+	delete) run_env+=(GH_LIST_JSON="[${legacy},${own}]" DELETE_ON_EMPTY=true BODY_FROM_INPUT="") ;;
+	esac
+	: >"$GH_CALLS"
+	: >"$GITHUB_OUTPUT"
+	rm -f "$GH_BODY"
+	log="$(golden_env "${run_env[@]}" bash "$POSTER" 2>&1)" || rc=$?
+	printf 'exit=%s\n--- log\n%s\n--- outputs\n' "$rc" "$log"
+	cat "$GITHUB_OUTPUT"
+	printf -- '--- calls\n'
+	cat "$GH_CALLS"
+	printf -- '--- body\n'
+	if [[ -f "$GH_BODY" ]]; then
+		cat "$GH_BODY"
+		printf '\n'
+	fi
+}
+
+@test "post-pr-comment: without comment-legacy-marker every case renders as before #1777" {
+	local name
+	for name in create update history delete; do
+		run golden_matches "${PROJECT_ROOT}/tests/fixtures/post-pr-comment-golden/${name}.txt" \
+			_legacy_golden_render "$name"
+		assert_success
+	done
 }

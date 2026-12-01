@@ -30,6 +30,21 @@ inputs:
     description: "Minimum function coverage percentage"
     required: false
     default: "80"
+  threshold-statements:
+    description: "Minimum statement coverage percentage (empty: none, shown as -)"
+    required: false
+    default: ""
+  strict-thresholds:
+    description: >-
+      "true": the threshold-* inputs are the thresholds the run's coverage
+      gate (check-coverage-threshold) enforced, read as the gate reads them
+      (#1775): empty or 0 is no threshold (shown as -), a metric the report
+      does not measure is shown as n/a, and a threshold on such a metric is
+      unavailable and not met; a malformed threshold fails the step. "false":
+      empty thresholds take the 80/70/80 defaults and the comment reads as
+      before
+    required: false
+    default: "false"
   show-file-coverage:
     description: "Show per-file coverage breakdown"
     required: false
@@ -82,6 +97,8 @@ runs:
         THRESHOLD_LINES: ${{ inputs['threshold-lines'] }}
         THRESHOLD_BRANCHES: ${{ inputs['threshold-branches'] }}
         THRESHOLD_FUNCTIONS: ${{ inputs['threshold-functions'] }}
+        THRESHOLD_STATEMENTS: ${{ inputs['threshold-statements'] }}
+        STRICT_THRESHOLDS: ${{ inputs['strict-thresholds'] }}
         SHOW_FILE_COVERAGE: ${{ inputs['show-file-coverage'] }}
         MAX_FILES: ${{ inputs['max-files'] }}
         TEST_SUITE_NAME: ${{ inputs['test-suite-name'] }}

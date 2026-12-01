@@ -5,6 +5,8 @@
 # Usage:
 #   source "$(dirname "${BASH_SOURCE:-$0}")/threshold.sh"
 #   check_coverage_threshold 85.5 80
+#   coverage_threshold_read VAR NAME VALUE   (one threshold: none or 0..100)
+#   coverage_metric_verdict VALUE THRESHOLD  (none|met|below|unavailable|unreadable)
 
 # Prevent multiple sourcing
 [[ -n "${_LGTM_CI_TESTING_COVERAGE_THRESHOLD_LOADED:-}" ]] && return 0
@@ -58,5 +60,56 @@ get_coverage_delta() {
 	}'
 }
 
+# Tell whether VALUE is a percentage: a plain number from 0 to 100 (#1692):
+# a threshold of 100.5 can never be met, and coverage of 150 is no reading.
+# Usage: coverage_is_percentage VALUE
+coverage_is_percentage() {
+	[[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v p="$1" 'BEGIN { exit (p <= 100 ? 0 : 1) }'
+}
+
+# Read one threshold into VAR: empty, or a percentage of 0, is no threshold
+# (VAR empty), as the gate has always skipped a threshold of 0; any other
+# percentage is kept as written. Anything else is refused with an ::error
+# naming the threshold (never the value, which may carry a workflow command).
+# Usage: coverage_threshold_read VAR NAME VALUE
+# Returns: 0; 1 when VALUE is not a percentage.
+coverage_threshold_read() {
+	local var="$1" name="$2" value="${3-}"
+	value="${value#"${value%%[![:space:]]*}"}"
+	value="${value%"${value##*[![:space:]]}"}"
+	if [[ -z "$value" ]]; then
+		printf -v "$var" '%s' ""
+		return 0
+	fi
+	if ! coverage_is_percentage "$value"; then
+		echo "::error::The ${name} threshold is not a number from 0 to 100"
+		return 1
+	fi
+	if awk -v t="$value" 'BEGIN { exit (t > 0 ? 1 : 0) }'; then
+		value=""
+	fi
+	printf -v "$var" '%s' "$value"
+}
+
+# Judge one metric against its threshold.
+# Usage: coverage_metric_verdict VALUE THRESHOLD
+# Output: none (no threshold), met, below, unavailable (the report does not
+#   measure the metric: n/a) or unreadable (the value is not a percentage).
+coverage_metric_verdict() {
+	local value="$1" threshold="$2"
+	if [[ -z "$threshold" ]]; then
+		echo "none"
+	elif [[ "$value" == "${COVERAGE_NOT_MEASURED:-n/a}" ]]; then
+		echo "unavailable"
+	elif ! coverage_is_percentage "$value"; then
+		echo "unreadable"
+	elif awk -v v="$value" -v t="$threshold" 'BEGIN { exit (v >= t ? 0 : 1) }'; then
+		echo "met"
+	else
+		echo "below"
+	fi
+}
+
 # Export functions
 export -f check_coverage_threshold get_coverage_delta
+export -f coverage_is_percentage coverage_threshold_read coverage_metric_verdict

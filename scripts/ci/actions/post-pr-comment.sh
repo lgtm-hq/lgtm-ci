@@ -32,11 +32,23 @@
 #     Run metadata stamped on the result with HISTORY=true
 #   COMMENT_FIELDS - Optional caller `Label: value` lines (#1677), shown as a
 #     block under the body's first heading; rules in docs/comment-fields.md
+#   LEGACY_MARKER - Optional marker of a comment an earlier tool posted
+#     (#1777): one HTML comment on one line, at most 200 characters. A
+#     malformed one fails the step before any API call
 #
 # Ownership (#1674): a comment is this publisher's only when its first line is
 # exactly the marker line and its author is the account GH_TOKEN posts as.
 # No other comment is ever updated or deleted. The body may not carry the
 # reserved <!-- lgtm-ci: namespace; any occurrence is neutralised.
+#
+# Adoption (#1777): with LEGACY_MARKER set and no comment of this publisher's
+# own, the newest comment by that same account that carries the legacy
+# marker becomes this publisher's comment: the write replaces it in place
+# under the current marker, so no second comment appears. The legacy marker
+# must be a whole line of it (the first line when the marker is itself in
+# the lgtm-ci: namespace); a comment that opens with another lgtm-ci marker
+# belongs to another publisher and is never adopted, nor is any comment by
+# another account.
 #
 # Size (#1705): GitHub's limit on a comment body is 262,144 bytes of UTF-8
 # (measured; its error message says "65536 characters"). A body over it, or
@@ -196,6 +208,41 @@ fi
 if [[ "$MARKER" == *$'\n'* || "$MARKER" == *$'\r'* ]]; then
 	echo "::error::MARKER must be a single line"
 	exit 1
+fi
+
+# The legacy marker (#1777): "<!--", text, "-->", on one line of at most 200
+# characters. The text is printable ASCII with a character other than a
+# space, and no "<", ">" or "--", so it can end only where it ends. The
+# reason is named; the value is never echoed, as it may carry a workflow
+# command.
+LEGACY_MARKER="${LEGACY_MARKER:-}"
+LEGACY_MARKER_MAX=200
+legacy_marker_problem() {
+	# Bytes, not characters of the runner's locale: a range such as [ -~]
+	# matches more than ASCII in some UTF-8 locales.
+	local LC_ALL=C
+	local marker="$1" text
+	if ((${#marker} > LEGACY_MARKER_MAX)); then
+		echo "it is longer than ${LEGACY_MARKER_MAX} characters"
+	elif [[ "$marker" == *[$'\n\r']* ]]; then
+		echo "it is not one line"
+	elif [[ "$marker" != "<!--"*"-->" || ${#marker} -lt 8 ]]; then
+		echo "it is not an HTML comment (<!-- text -->)"
+	else
+		text="${marker:4:${#marker}-7}"
+		if [[ ! "$text" =~ ^[\ -~]+$ || "$text" == *[\<\>]* || "$text" == *--* ]]; then
+			echo "its text must be printable ASCII without <, > or --"
+		elif [[ -z "${text//[[:space:]]/}" ]]; then
+			echo "its text is blank"
+		fi
+	fi
+}
+if [[ -n "$LEGACY_MARKER" ]]; then
+	LEGACY_PROBLEM="$(legacy_marker_problem "$LEGACY_MARKER")"
+	if [[ -n "$LEGACY_PROBLEM" ]]; then
+		echo "::error title=comment-legacy-marker::comment-legacy-marker is refused: ${LEGACY_PROBLEM}; nothing is posted"
+		exit 1
+	fi
 fi
 
 # GitHub's limit on a comment body: 262,144 bytes of UTF-8, established by
@@ -732,6 +779,35 @@ body_is_empty() {
 	[[ -z "${COMMENT_BODY:+x}" && "$BODY_OVERSIZED" != "true" ]]
 }
 
+# Adopt a legacy comment (#1777) when this publisher has none of its own:
+# the newest comment by the poster account (login and id, as for its own
+# comments; none when the identity is unknown) that carries LEGACY_MARKER as
+# a whole line, the first line when that marker is in the lgtm-ci namespace.
+# A comment opening with any other lgtm-ci marker is another publisher's.
+# Sets OWN_COMMENTS_JSON to that comment alone and ADOPTED_LEGACY to its id.
+ADOPTED_LEGACY=""
+adopt_legacy_comment() {
+	local legacy_json count
+	[[ -n "$LEGACY_MARKER" && "$OWN_COMMENTS_JSON" == "[]" ]] || return 0
+	legacy_json=$(jq -c --arg legacy "$LEGACY_MARKER" --arg ns "$NAMESPACE" \
+		--arg login "$POSTER_LOGIN" --arg id "$POSTER_ID" '
+		if $login == "" or $id == "" then [] else
+			[.[] | select(((.user.login // "") == $login)
+				and (((.user.id // "") | tostring) == $id))
+			| select(((.body // "") | split("\n") | map(rtrimstr("\r"))) as $lines
+				| if ($legacy | startswith($ns)) then $lines[0] == $legacy
+				else (($lines[0] | startswith($ns)) | not) and any($lines[]; . == $legacy) end)]
+		end' <<<"$COMMENTS_JSON")
+	count=$(jq 'length' <<<"$legacy_json")
+	((count > 0)) || return 0
+	OWN_COMMENTS_JSON=$(jq -c '[max_by(.id)]' <<<"$legacy_json")
+	ADOPTED_LEGACY=$(jq -r '.[0].id' <<<"$OWN_COMMENTS_JSON")
+	echo "Adopting comment ${ADOPTED_LEGACY}, which carries comment-legacy-marker: it is rewritten under the current marker"
+	if ((count > 1)); then
+		echo "::notice title=comment-legacy-marker::$((count - 1)) older comment(s) with the legacy marker are left as they are; only the newest is adopted"
+	fi
+}
+
 # create mode with a body never reads existing comments.
 if [[ "$MODE" != "create" ]] || body_is_empty; then
 	resolve_poster
@@ -757,6 +833,7 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 				and (((.user.id // "") | tostring) == $id)
 				and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $marker))]
 		end' <<<"$COMMENTS_JSON")
+	adopt_legacy_comment
 fi
 EXISTING_COMMENT_IDS=$(jq -r '.[].id' <<<"$OWN_COMMENTS_JSON")
 
@@ -836,6 +913,19 @@ if [[ "$HISTORY_ENABLED" == "true" ]]; then
 		DELETE_DUPLICATES=true
 		EXISTING_BODY=$(jq -r --argjson id "$EXISTING_COMMENT_ID" \
 			'.[] | select(.id == $id) | .body' <<<"$OWN_COMMENTS_JSON")
+		if [[ -n "$ADOPTED_LEGACY" ]]; then
+			# The adopted body as history reads it (#1777). A comment under
+			# an earlier lgtm-ci marker was written by this poster as its own
+			# are: only that marker line goes, so its stamp and archive carry
+			# over. Any other comment loses its legacy marker lines and has
+			# the lgtm-ci namespace neutralised as in any body (#1674), so its
+			# text is archived once and never read as a stamp or sentinel.
+			EXISTING_BODY=$(jq -r --arg legacy "$LEGACY_MARKER" --arg ns "$NAMESPACE" '
+				.[0].body // "" | split("\n")
+				| if ($legacy | startswith($ns)) then .[1:] | join("\n")
+				else map(select(rtrimstr("\r") != $legacy)) | join("\n")
+					| split($ns) | join("< !-- lgtm-ci:") end' <<<"$OWN_COMMENTS_JSON")
+		fi
 	fi
 	NEW_BODY_FILE="$(mktemp)"
 	TEMP_FILES+=("$NEW_BODY_FILE")

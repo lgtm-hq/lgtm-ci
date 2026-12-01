@@ -1,0 +1,15 @@
+exit=0
+--- log
+Created comment 99
+--- outputs
+action-taken=created
+comment-id=99
+comment-url=https://github.com/c/99
+--- calls
+api graphql -f query=query { viewer { login databaseId } }
+api --paginate -H Accept: application/vnd.github+json /repos/lgtm-hq/consumer/issues/42/comments?per_page=100
+api -X POST -H Accept: application/vnd.github+json /repos/lgtm-hq/consumer/issues/42/comments -f body=<!-- lgtm-ci:test-marker -->
+new result
+--- body
+<!-- lgtm-ci:test-marker -->
+new result

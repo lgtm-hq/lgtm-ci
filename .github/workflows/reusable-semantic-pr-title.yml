@@ -56,6 +56,19 @@ on:
         required: false
         type: string
         default: ""
+      comment-legacy-marker:
+        description: >-
+          Optional marker of a comment an earlier tool posted, as one HTML
+          comment on one line of at most 200 characters (e.g.
+          "<!-- coverage-report -->"). When this workflow's marker has no
+          comment of its own on the pull request, the newest comment by the
+          same account that carries the legacy marker on a line of its own is
+          rewritten in place under this workflow's marker, so no second
+          comment appears. A malformed value fails the post. Rules:
+          docs/actions/pr-comments.md (#1777)
+        required: false
+        type: string
+        default: ""
       tooling-ref:
         description: >-
           Optional — pins egress composites and helper scripts under
@@ -684,6 +697,7 @@ jobs:
           file: semantic-pr-title-failure.md
           marker: ${{ inputs.comment-marker }}
           comment-fields: ${{ inputs.comment-fields }}
+          comment-legacy-marker: ${{ inputs.comment-legacy-marker }}
       - name: Clear semantic PR title failure comment
         if: >-
           always()
@@ -701,6 +715,7 @@ jobs:
         with:
           marker: ${{ inputs.comment-marker }}
           comment-fields: ${{ inputs.comment-fields }}
+          comment-legacy-marker: ${{ inputs.comment-legacy-marker }}
           delete-on-empty: "true"
       - name: Fail on invalid PR title
         if: >-

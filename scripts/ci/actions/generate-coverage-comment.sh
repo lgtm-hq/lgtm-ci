@@ -9,6 +9,13 @@
 #   THRESHOLD_LINES - Minimum line coverage percentage
 #   THRESHOLD_BRANCHES - Minimum branch coverage percentage
 #   THRESHOLD_FUNCTIONS - Minimum function coverage percentage
+#   THRESHOLD_STATEMENTS - Minimum statement coverage percentage (optional;
+#     empty: none, shown as -)
+#   STRICT_THRESHOLDS - "true": the thresholds are the ones the run's coverage
+#     gate enforced (#1775), read as the gate reads them: empty or 0 is no
+#     threshold (shown as -), a metric the report does not measure is n/a,
+#     and a threshold on such a metric fails as unavailable. "false" (the
+#     default): the thresholds default to 80/70/80 and read as before.
 #   TEST_SUITE_NAME - Suite name for the heading (optional)
 #
 # Caller inputs are untrusted (#1676): the suite name and thresholds are
@@ -34,26 +41,57 @@ source "$LIB_DIR/github/output.sh"
 # shellcheck source=../lib/github/comment_sanitize.sh
 source "$LIB_DIR/github/comment_sanitize.sh"
 
-if [[ -f "$LIB_DIR/testing/coverage/extract.sh" ]]; then
-	# shellcheck source=../lib/testing/coverage/extract.sh
-	source "$LIB_DIR/testing/coverage/extract.sh"
-fi
+# The report reader and the threshold verdicts the gate uses (#1775).
+# shellcheck source=../lib/testing/coverage/metrics.sh
+source "$LIB_DIR/testing/coverage/metrics.sh"
 
 : "${COVERAGE_FILE:=coverage/coverage-summary.json}"
 : "${FORMAT:=auto}"
 : "${REPORT_URL:=}"
-: "${THRESHOLD_LINES:=80}"
-: "${THRESHOLD_BRANCHES:=70}"
-: "${THRESHOLD_FUNCTIONS:=80}"
 : "${TEST_SUITE_NAME:=}"
+: "${STRICT_THRESHOLDS:=false}"
+case "$STRICT_THRESHOLDS" in
+true)
+	# A number from 0 to 100 or refused; the comment shows the sanitised
+	# *_THRESHOLD_TEXT copies below.
+	coverage_threshold_read THRESHOLD_LINES lines "${THRESHOLD_LINES-}" || exit 1                # comment-safe: validated, never printed
+	coverage_threshold_read THRESHOLD_BRANCHES branches "${THRESHOLD_BRANCHES-}" || exit 1       # comment-safe: validated, never printed
+	coverage_threshold_read THRESHOLD_FUNCTIONS functions "${THRESHOLD_FUNCTIONS-}" || exit 1    # comment-safe: validated, never printed
+	coverage_threshold_read THRESHOLD_STATEMENTS statements "${THRESHOLD_STATEMENTS-}" || exit 1 # comment-safe: validated, never printed
+	;;
+false)
+	: "${THRESHOLD_LINES:=80}"
+	: "${THRESHOLD_BRANCHES:=70}"
+	: "${THRESHOLD_FUNCTIONS:=80}"
+	: "${THRESHOLD_STATEMENTS:=}"
+	;;
+*)
+	echo "::error::STRICT_THRESHOLDS must be true or false"
+	exit 1
+	;;
+esac
 
 mapfile -d '' _safe_text < <(printf '%s\0' "$TEST_SUITE_NAME" "$THRESHOLD_LINES" "$THRESHOLD_BRANCHES" \
-	"$THRESHOLD_FUNCTIONS" | comment_sanitize text --nul)
+	"$THRESHOLD_FUNCTIONS" "$THRESHOLD_STATEMENTS" | comment_sanitize text --nul)
 SUITE_NAME_TEXT="${_safe_text[0]-}"
 LINES_THRESHOLD_TEXT="${_safe_text[1]-}"
 BRANCHES_THRESHOLD_TEXT="${_safe_text[2]-}"
 FUNCTIONS_THRESHOLD_TEXT="${_safe_text[3]-}"
+STATEMENTS_THRESHOLD_TEXT="${_safe_text[4]-}"
 SAFE_REPORT_URL="$(printf '%s' "$REPORT_URL" | comment_sanitize url)"
+
+# Threshold column cell: the percentage, or - for none.
+threshold_cell() {
+	if [[ -n "$1" ]]; then
+		printf '%s%%' "$1"
+	else
+		printf -- '-'
+	fi
+}
+LINES_THRESHOLD_CELL="$(threshold_cell "$LINES_THRESHOLD_TEXT")"
+BRANCHES_THRESHOLD_CELL="$(threshold_cell "$BRANCHES_THRESHOLD_TEXT")"
+FUNCTIONS_THRESHOLD_CELL="$(threshold_cell "$FUNCTIONS_THRESHOLD_TEXT")"
+STATEMENTS_THRESHOLD_CELL="$(threshold_cell "$STATEMENTS_THRESHOLD_TEXT")"
 
 if [[ -n "$TEST_SUITE_NAME" ]]; then
 	COVERAGE_HEADING="## 📊 Code Coverage Report — ${SUITE_NAME_TEXT}"
@@ -74,6 +112,16 @@ fi
 # Check if coverage file exists
 if [[ ! -f "$COVERAGE_FILE" ]]; then
 	echo "::warning::Coverage file not found at $COVERAGE_FILE"
+	# Without a report no metric has a value: with strict thresholds the
+	# comment says so and the percentage outputs stay empty, never 0 (#1775).
+	MISSING_CELL="0%"
+	MISSING_COVERAGE="⚪ 0%"
+	MISSING_VALUE="0"
+	if [[ "$STRICT_THRESHOLDS" == "true" ]]; then
+		MISSING_CELL="⚠️ missing"
+		MISSING_COVERAGE="⚠️ missing"
+		MISSING_VALUE=""
+	fi
 	BODY="${COVERAGE_HEADING}
 
 This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow.
@@ -82,7 +130,7 @@ This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow
 
 **Build:** ⚠️ No coverage data found
 
-**Coverage:** ⚪ 0%
+**Coverage:** ${MISSING_COVERAGE}
 
 **Status:** Coverage report was not generated.
 
@@ -90,10 +138,10 @@ This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow
 
 | Metric | Coverage | Threshold |
 |--------|----------|-----------|
-| **Lines** | 0% | ${LINES_THRESHOLD_TEXT}% |
-| **Branches** | 0% | ${BRANCHES_THRESHOLD_TEXT}% |
-| **Functions** | 0% | ${FUNCTIONS_THRESHOLD_TEXT}% |
-| **Statements** | 0% | - |
+| **Lines** | ${MISSING_CELL} | ${LINES_THRESHOLD_CELL} |
+| **Branches** | ${MISSING_CELL} | ${BRANCHES_THRESHOLD_CELL} |
+| **Functions** | ${MISSING_CELL} | ${FUNCTIONS_THRESHOLD_CELL} |
+| **Statements** | ${MISSING_CELL} | ${STATEMENTS_THRESHOLD_CELL} |
 
 ### 📋 Report Details
 - **Generated:** ${GENERATED_DATE}
@@ -112,111 +160,39 @@ ${COMMIT_LINE}"
 <sub>Generated by lgtm-ci coverage workflow</sub>"
 
 	{
-		echo "lines=0"
-		echo "branches=0"
-		echo "functions=0"
-		echo "statements=0"
+		echo "lines=${MISSING_VALUE}"
+		echo "branches=${MISSING_VALUE}"
+		echo "functions=${MISSING_VALUE}"
+		echo "statements=${MISSING_VALUE}"
 		echo "passed=false"
 	} >>"$GITHUB_OUTPUT"
 	set_github_output_multiline "body" "$BODY"
 	exit 0
 fi
 
-# "json" names a file type, not a report layout; detect which one it is
-[[ "$FORMAT" == "json" ]] && FORMAT="auto"
-# The format the caller declared (auto: none); the whole-report check below
-# reads the file as that format, as the merge and convert steps do (#1692).
-DECLARED_FORMAT="$FORMAT"
-
-# Auto-detect format
-if [[ "$FORMAT" == "auto" ]]; then
-	if jq -e '.total' "$COVERAGE_FILE" >/dev/null 2>&1; then
-		FORMAT="istanbul"
-	elif jq -e '.totals' "$COVERAGE_FILE" >/dev/null 2>&1; then
-		FORMAT="coverage-py"
-	elif declare -f detect_coverage_format &>/dev/null; then
-		case "$(detect_coverage_format "$COVERAGE_FILE")" in
-		lcov) FORMAT="lcov" ;;
-		cobertura) FORMAT="cobertura" ;;
-		coverage-py) FORMAT="coverage-py" ;;
-		istanbul) FORMAT="istanbul" ;;
-		*) FORMAT="istanbul" ;;
-		esac
-	else
-		FORMAT="istanbul"
-	fi
-fi
-
-# Extract coverage based on format (raw float values). A percentage the file
-# does not hold as a number (absent, null, a string such as "n/a" or
-# "Unknown", or a file that is not JSON) is unreadable (#1676), never 0.
-# A percentage must also be from 0 to 100 (#1692): 500% is not a pass. The
-# jq definitions are extract.sh's (_COVERAGE_JQ_DEFS), so the comment and the
-# gate judge a report alike; without them every percentage is unreadable.
-_pct() {
-	jq -r "${_COVERAGE_JQ_DEFS:-} $1"' | if type == "number" and . >= 0 and . <= 100 then . else "invalid" end' \
-		"$COVERAGE_FILE" 2>/dev/null || echo "invalid"
-}
-case "$FORMAT" in
-istanbul)
-	LINES_RAW=$(_pct '.total.lines.pct')
-	BRANCHES_RAW=$(_pct '.total.branches.pct')
-	FUNCTIONS_RAW=$(_pct '.total.functions.pct')
-	STATEMENTS_RAW=$(_pct '.total.statements.pct')
-	;;
-coverage-py)
-	LINES_RAW=$(_pct '.totals.percent_covered')
-	# Without branch coverage, coverage.py writes no branch key at all, and
-	# the line percentage stands in for the branch row. Any branch key the
-	# file does hold is checked first by extract.sh's coverage_py_branches_ok
-	# (#1692): by presence (has), not by value; counts are whole numbers in
-	# range, percentages are 0 to 100, num_branches and covered_branches come
-	# together with covered <= num, and a branch percentage agrees with them.
-	# Otherwise it is unreadable, never replaced by the line percentage.
-	# Which percentage key coverage.py 7.x writes for the branch row is #1719.
-	BRANCHES_RAW=$(_pct '.totals | if coverage_py_branches_ok | not then "invalid"
-		elif has("percent_covered_branches") then .percent_covered_branches
-		else .percent_covered end')
-	FUNCTIONS_RAW=$LINES_RAW # Python coverage doesn't track functions separately
-	STATEMENTS_RAW=$LINES_RAW
-	;;
-lcov)
-	if ! declare -f extract_coverage_details &>/dev/null; then
-		echo "::error::LCOV support requires scripts/ci/lib/testing/coverage/extract.sh"
-		exit 1
-	fi
-	extract_coverage_details "$COVERAGE_FILE" "$FORMAT"
-	LINES_RAW=${COVERAGE_LINES:-invalid}
-	BRANCHES_RAW=${COVERAGE_BRANCHES:-invalid}
-	FUNCTIONS_RAW=${COVERAGE_FUNCTIONS:-invalid}
-	STATEMENTS_RAW=${COVERAGE_STATEMENTS:-$LINES_RAW}
-	;;
-cobertura)
-	if ! declare -f extract_coverage_details &>/dev/null; then
-		echo "::error::Cobertura support requires scripts/ci/lib/testing/coverage/extract.sh"
-		exit 1
-	fi
-	extract_coverage_details "$COVERAGE_FILE" "$FORMAT"
-	LINES_RAW=${COVERAGE_LINES:-invalid}
-	BRANCHES_RAW=${COVERAGE_BRANCHES:-invalid}
-	FUNCTIONS_RAW=$LINES_RAW # Cobertura XML only exposes line/branch rates
-	STATEMENTS_RAW=$LINES_RAW
-	;;
-*)
-	echo "::error::Unknown coverage format: $FORMAT"
-	exit 1
-	;;
-esac
+# Extract coverage (raw float values) through the reader the gate uses
+# (#1775). A percentage the file does not hold as a number (absent, null, a
+# string such as "n/a" or "Unknown", or a file that is not JSON) is
+# unreadable (#1676), never 0, and so is one outside 0 to 100 (#1692). The
+# legacy reading keeps the stand-ins this comment used before #1775.
+READ_MODE="legacy"
+[[ "$STRICT_THRESHOLDS" == "true" ]] && READ_MODE="strict"
+coverage_metrics_read "$COVERAGE_FILE" "$FORMAT" "$READ_MODE" || exit 1
+LINES_RAW=$COVERAGE_METRIC_LINES
+BRANCHES_RAW=$COVERAGE_METRIC_BRANCHES
+FUNCTIONS_RAW=$COVERAGE_METRIC_FUNCTIONS
+STATEMENTS_RAW=$COVERAGE_METRIC_STATEMENTS
 
 # A metric the coverage file does not measure (line-only LCOV has no branch or
-# function totals) is reported as n/a: it neither passes nor fails its
-# threshold and is never shown as 0% (#1078).
+# function totals) is reported as n/a and never shown as 0% (#1078). With the
+# legacy thresholds it neither passes nor fails its threshold; with strict
+# thresholds a threshold on it fails as unavailable (#1775).
 NOT_MEASURED="${COVERAGE_NOT_MEASURED:-n/a}"
 is_measured() { [[ "$1" != "$NOT_MEASURED" ]]; }
 
 # The percentages come from the coverage file (#1676): a measured value that
 # is not a plain non-negative number is unreadable, fails the check and is
-# shown as unreadable; n/a (not measured) passes.
+# shown as unreadable.
 comment_read_decimal LINES_RAW "line coverage" "$LINES_RAW" "$NOT_MEASURED"
 comment_read_decimal BRANCHES_RAW "branch coverage" "$BRANCHES_RAW" "$NOT_MEASURED"
 comment_read_decimal FUNCTIONS_RAW "function coverage" "$FUNCTIONS_RAW" "$NOT_MEASURED"
@@ -226,40 +202,18 @@ unreadable() { [[ " ${COMMENT_UNREADABLE[*]} " == *" $1 "* ]]; }
 # The same whole-report check the merge, the threshold check and the badge
 # use (#1692): any metric extract.sh calls unreadable is unreadable here too,
 # so the comment and the gate can never disagree about one file.
-if declare -f coverage_report_readable &>/dev/null; then
-	while IFS= read -r _metric; do
-		case "$_metric" in
-		lines) _label="line coverage" ;;
-		branches) _label="branch coverage" ;;
-		functions) _label="function coverage" ;;
-		*) _label="statement coverage" ;;
-		esac
-		if ! unreadable "$_label"; then
-			echo "::warning::The report's ${_label} value is not a number; the comment says so" >&2
-			COMMENT_UNREADABLE+=("$_label")
-		fi
-	done < <(coverage_report_readable "$COVERAGE_FILE" "$DECLARED_FORMAT" || true)
-fi
-
-# Check thresholds using raw float values to avoid false positives from rounding
-# Use awk for float comparison (POSIX-compatible)
-# Thresholds are compared as numbers here; the comment shows the sanitised
-# *_THRESHOLD_TEXT copies.
-PASSED=true
-# comment-safe: numeric comparison
-if ! awk -v val="$LINES_RAW" -v thresh="$THRESHOLD_LINES" 'BEGIN { exit !(val >= thresh) }'; then
-	PASSED=false
-fi
-# comment-safe: numeric comparison
-if is_measured "$BRANCHES_RAW" && ! awk -v val="$BRANCHES_RAW" -v thresh="$THRESHOLD_BRANCHES" 'BEGIN { exit !(val >= thresh) }'; then
-	PASSED=false
-fi
-# comment-safe: numeric comparison
-if is_measured "$FUNCTIONS_RAW" && ! awk -v val="$FUNCTIONS_RAW" -v thresh="$THRESHOLD_FUNCTIONS" 'BEGIN { exit !(val >= thresh) }'; then
-	PASSED=false
-fi
-# An unreadable percentage is never a pass.
-((${#COMMENT_UNREADABLE[@]} == 0)) || PASSED=false
+for _metric in "${COVERAGE_METRICS_UNREADABLE[@]}"; do
+	case "$_metric" in
+	lines) _label="line coverage" ;;
+	branches) _label="branch coverage" ;;
+	functions) _label="function coverage" ;;
+	*) _label="statement coverage" ;;
+	esac
+	if ! unreadable "$_label"; then
+		echo "::warning::The report's ${_label} value is not a number; the comment says so" >&2
+		COMMENT_UNREADABLE+=("$_label")
+	fi
+done
 
 # Round to integers for display; n/a passes through
 display_percent() {
@@ -269,32 +223,10 @@ display_percent() {
 		printf "%s" "$NOT_MEASURED"
 	fi
 }
-LINES=$(printf "%.0f" "$LINES_RAW")
+LINES=$(display_percent "$LINES_RAW")
 BRANCHES=$(display_percent "$BRANCHES_RAW")
 FUNCTIONS=$(display_percent "$FUNCTIONS_RAW")
 STATEMENTS=$(display_percent "$STATEMENTS_RAW")
-
-# Table cell: emoji + percent for a measured metric, bare n/a otherwise
-metric_cell() {
-	local value="$1" threshold="$2"
-	if is_measured "$value"; then
-		echo "$(score_emoji "$value" "$threshold") ${value}%"
-	else
-		echo "$NOT_MEASURED"
-	fi
-}
-
-{
-	echo "lines=$LINES"
-	echo "branches=$BRANCHES"
-	echo "functions=$FUNCTIONS"
-	echo "statements=$STATEMENTS"
-} >>"$GITHUB_OUTPUT"
-
-# Output pass status (grouped with metrics above if needed)
-{
-	echo "passed=$PASSED"
-} >>"$GITHUB_OUTPUT"
 
 # Fallback score_emoji if library not available
 if ! declare -f score_emoji &>/dev/null; then
@@ -311,42 +243,195 @@ if ! declare -f score_emoji &>/dev/null; then
 	}
 fi
 
-# Generate comment body
-# score_emoji validates the threshold as a number and prints an emoji.
-COVERAGE_EMOJI=$(score_emoji "$LINES" "$THRESHOLD_LINES")           # comment-safe: emoji only
-LINES_CELL="$(metric_cell "$LINES" "$THRESHOLD_LINES")"             # comment-safe: emoji, checked number and %, or n/a
-BRANCHES_CELL="$(metric_cell "$BRANCHES" "$THRESHOLD_BRANCHES")"    # comment-safe: emoji, checked number and %, or n/a
-FUNCTIONS_CELL="$(metric_cell "$FUNCTIONS" "$THRESHOLD_FUNCTIONS")" # comment-safe: emoji, checked number and %, or n/a
-STATEMENTS_CELL="$(is_measured "$STATEMENTS" && echo "${STATEMENTS}%" || echo "$NOT_MEASURED")"
-COVERAGE_LINE="${COVERAGE_EMOJI} ${LINES}%"
 UNREADABLE_CELL="⚠️ unreadable"
-if unreadable "line coverage"; then
-	LINES_CELL="$UNREADABLE_CELL"
-	COVERAGE_LINE="$UNREADABLE_CELL"
+
+# Legacy thresholds: the comment's own check, as before #1775. Thresholds are
+# compared as numbers on the raw float values (awk, POSIX), so rounding never
+# turns a miss into a pass; the comment shows the sanitised *_THRESHOLD_TEXT
+# copies.
+legacy_verdicts() {
+	PASSED=true
+	# comment-safe: numeric comparison
+	if ! awk -v val="$LINES_RAW" -v thresh="$THRESHOLD_LINES" 'BEGIN { exit !(val >= thresh) }'; then
+		PASSED=false
+	fi
+	# comment-safe: numeric comparison
+	if is_measured "$BRANCHES_RAW" && ! awk -v val="$BRANCHES_RAW" -v thresh="$THRESHOLD_BRANCHES" 'BEGIN { exit !(val >= thresh) }'; then
+		PASSED=false
+	fi
+	# comment-safe: numeric comparison
+	if is_measured "$FUNCTIONS_RAW" && ! awk -v val="$FUNCTIONS_RAW" -v thresh="$THRESHOLD_FUNCTIONS" 'BEGIN { exit !(val >= thresh) }'; then
+		PASSED=false
+	fi
+	# comment-safe: numeric comparison
+	if [[ -n "$THRESHOLD_STATEMENTS" ]] && is_measured "$STATEMENTS_RAW"; then
+		# comment-safe: numeric comparison
+		awk -v val="$STATEMENTS_RAW" -v thresh="$THRESHOLD_STATEMENTS" 'BEGIN { exit !(val >= thresh) }' || PASSED=false
+	fi
+	# An unreadable percentage is never a pass.
+	((${#COMMENT_UNREADABLE[@]} == 0)) || PASSED=false
+
+	# score_emoji validates the threshold as a number and prints an emoji.
+	COVERAGE_EMOJI=$(score_emoji "$LINES" "$THRESHOLD_LINES")           # comment-safe: emoji only
+	LINES_CELL="$(metric_cell "$LINES" "$THRESHOLD_LINES")"             # comment-safe: emoji, checked number and %, or n/a
+	BRANCHES_CELL="$(metric_cell "$BRANCHES" "$THRESHOLD_BRANCHES")"    # comment-safe: emoji, checked number and %, or n/a
+	FUNCTIONS_CELL="$(metric_cell "$FUNCTIONS" "$THRESHOLD_FUNCTIONS")" # comment-safe: emoji, checked number and %, or n/a
+	if [[ -n "$THRESHOLD_STATEMENTS" ]]; then
+		STATEMENTS_CELL="$(metric_cell "$STATEMENTS" "$THRESHOLD_STATEMENTS")" # comment-safe: emoji, checked number and %, or n/a
+	else
+		STATEMENTS_CELL="$(is_measured "$STATEMENTS" && echo "${STATEMENTS}%" || echo "$NOT_MEASURED")"
+	fi
+	COVERAGE_LINE="${COVERAGE_EMOJI} ${LINES}%"
+	if unreadable "line coverage"; then
+		LINES_CELL="$UNREADABLE_CELL"
+		COVERAGE_LINE="$UNREADABLE_CELL"
+	fi
+	unreadable "branch coverage" && BRANCHES_CELL="$UNREADABLE_CELL"
+	unreadable "function coverage" && FUNCTIONS_CELL="$UNREADABLE_CELL"
+	unreadable "statement coverage" && STATEMENTS_CELL="$UNREADABLE_CELL"
+	if ((${#COMMENT_UNREADABLE[@]} > 0)); then
+		STATUS_EMOJI="⚠️"
+		STATUS_TEXT="UNREADABLE"
+		COVERAGE_STATUS="The coverage report has values that are not numbers; see the job log."
+	elif [[ "$PASSED" == "true" ]]; then
+		STATUS_EMOJI="✅"
+		STATUS_TEXT="PASSED"
+		# Name only the thresholds that were actually checked
+		CHECKED="lines >= ${LINES_THRESHOLD_TEXT}%"
+		is_measured "$BRANCHES_RAW" && CHECKED+=", branches >= ${BRANCHES_THRESHOLD_TEXT}%"
+		is_measured "$FUNCTIONS_RAW" && CHECKED+=", functions >= ${FUNCTIONS_THRESHOLD_TEXT}%"
+		if [[ -n "$THRESHOLD_STATEMENTS" ]] && is_measured "$STATEMENTS_RAW"; then
+			CHECKED+=", statements >= ${STATEMENTS_THRESHOLD_TEXT}%"
+		fi
+		COVERAGE_STATUS="Target met (${CHECKED})"
+	else
+		STATUS_EMOJI="⚠️"
+		STATUS_TEXT="BELOW TARGET"
+		COVERAGE_STATUS="Coverage is below one or more thresholds."
+	fi
+}
+
+# Table cell: emoji + percent for a measured metric, bare n/a otherwise
+metric_cell() {
+	local value="$1" threshold="$2"
+	if is_measured "$value"; then
+		echo "$(score_emoji "$value" "$threshold") ${value}%"
+	else
+		echo "$NOT_MEASURED"
+	fi
+}
+
+# Strict thresholds (#1775): one cell per metric from the verdict the gate
+# gives (coverage_metric_verdict), into STRICT_CELL; MET, BELOW and
+# UNAVAILABLE collect the metric names. The emoji follows the verdict on the
+# raw value, never the rounded one: green only when met, yellow within 10
+# points below, red further below. THRESHOLD is only compared as a number;
+# TEXT is its sanitised copy, the one the comment shows.
+# Usage: strict_cell NAME LABEL RAW SHOWN THRESHOLD TEXT
+strict_cell() {
+	local name="$1" label="$2" raw="$3" shown="$4" threshold="$5" text="$6" emoji
+	if unreadable "$label"; then
+		STRICT_CELL="$UNREADABLE_CELL"
+		return 0
+	fi
+	case "$(coverage_metric_verdict "$raw" "$threshold")" in
+	met)
+		STRICT_CELL="🟢 ${shown}%"
+		MET+=("${name} >= ${text}%")
+		;;
+	below)
+		emoji="🔴"
+		awk -v v="$raw" -v t="$threshold" 'BEGIN { exit (v >= t - 10 ? 0 : 1) }' && emoji="🟡"
+		STRICT_CELL="${emoji} ${shown}%"
+		BELOW+=("$name")
+		;;
+	unavailable)
+		STRICT_CELL="⚠️ unavailable"
+		UNAVAILABLE+=("$name")
+		;;
+	*)
+		STRICT_CELL="${shown}"
+		if is_measured "$raw"; then
+			STRICT_CELL+="%"
+		fi
+		;;
+	esac
+}
+
+# Join the arguments with ", ".
+join_names() {
+	local IFS=","
+	local joined="$*"
+	printf '%s' "${joined//,/, }"
+}
+
+strict_verdicts() {
+	MET=()
+	BELOW=()
+	UNAVAILABLE=()
+	# comment-safe: the threshold is compared as a number; the cell shows the sanitised text
+	strict_cell lines "line coverage" "$LINES_RAW" "$LINES" "$THRESHOLD_LINES" "$LINES_THRESHOLD_TEXT"
+	LINES_CELL="$STRICT_CELL"
+	# comment-safe: the threshold is compared as a number; the cell shows the sanitised text
+	strict_cell branches "branch coverage" "$BRANCHES_RAW" "$BRANCHES" "$THRESHOLD_BRANCHES" "$BRANCHES_THRESHOLD_TEXT"
+	BRANCHES_CELL="$STRICT_CELL"
+	# comment-safe: the threshold is compared as a number; the cell shows the sanitised text
+	strict_cell functions "function coverage" "$FUNCTIONS_RAW" "$FUNCTIONS" "$THRESHOLD_FUNCTIONS" "$FUNCTIONS_THRESHOLD_TEXT"
+	FUNCTIONS_CELL="$STRICT_CELL"
+	# comment-safe: the threshold is compared as a number; the cell shows the sanitised text
+	strict_cell statements "statement coverage" "$STATEMENTS_RAW" "$STATEMENTS" "$THRESHOLD_STATEMENTS" "$STATEMENTS_THRESHOLD_TEXT"
+	STATEMENTS_CELL="$STRICT_CELL"
+	COVERAGE_LINE="$LINES_CELL"
+	PASSED=true
+	if ((${#COMMENT_UNREADABLE[@]} > 0)); then
+		PASSED=false
+		STATUS_EMOJI="⚠️"
+		STATUS_TEXT="UNREADABLE"
+		COVERAGE_STATUS="The coverage report has values that are not numbers; see the job log."
+	elif ((${#BELOW[@]} + ${#UNAVAILABLE[@]} > 0)); then
+		PASSED=false
+		STATUS_EMOJI="⚠️"
+		STATUS_TEXT="BELOW TARGET"
+		((${#BELOW[@]} > 0)) || STATUS_TEXT="UNAVAILABLE"
+		COVERAGE_STATUS=""
+		if ((${#BELOW[@]} > 0)); then
+			COVERAGE_STATUS="Below target: $(join_names "${BELOW[@]}")."
+		fi
+		if ((${#UNAVAILABLE[@]} > 0)); then
+			COVERAGE_STATUS+="${COVERAGE_STATUS:+ }Not measured by this report, so not met: $(join_names "${UNAVAILABLE[@]}")."
+		fi
+	elif ((${#MET[@]} > 0)); then
+		STATUS_EMOJI="✅"
+		STATUS_TEXT="PASSED"
+		COVERAGE_STATUS="Target met ($(join_names "${MET[@]}"))"
+	else
+		STATUS_EMOJI="ℹ️"
+		STATUS_TEXT="RECORDED"
+		COVERAGE_STATUS="No coverage threshold is configured."
+	fi
+}
+
+if [[ "$STRICT_THRESHOLDS" == "true" ]]; then
+	strict_verdicts
+else
+	legacy_verdicts
 fi
-unreadable "branch coverage" && BRANCHES_CELL="$UNREADABLE_CELL"
-unreadable "function coverage" && FUNCTIONS_CELL="$UNREADABLE_CELL"
-unreadable "statement coverage" && STATEMENTS_CELL="$UNREADABLE_CELL"
+
+{
+	echo "lines=$LINES"
+	echo "branches=$BRANCHES"
+	echo "functions=$FUNCTIONS"
+	echo "statements=$STATEMENTS"
+} >>"$GITHUB_OUTPUT"
+
+# Output pass status (grouped with metrics above if needed)
+{
+	echo "passed=$PASSED"
+} >>"$GITHUB_OUTPUT"
+
 UNREADABLE_NOTES=""
 if ((${#COMMENT_UNREADABLE[@]} > 0)); then
 	UNREADABLE_NOTES=$'\n\n'"$(comment_unreadable_lines)"
-fi
-if ((${#COMMENT_UNREADABLE[@]} > 0)); then
-	STATUS_EMOJI="⚠️"
-	STATUS_TEXT="UNREADABLE"
-	COVERAGE_STATUS="The coverage report has values that are not numbers; see the job log."
-elif [[ "$PASSED" == "true" ]]; then
-	STATUS_EMOJI="✅"
-	STATUS_TEXT="PASSED"
-	# Name only the thresholds that were actually checked
-	CHECKED="lines >= ${LINES_THRESHOLD_TEXT}%"
-	is_measured "$BRANCHES_RAW" && CHECKED+=", branches >= ${BRANCHES_THRESHOLD_TEXT}%"
-	is_measured "$FUNCTIONS_RAW" && CHECKED+=", functions >= ${FUNCTIONS_THRESHOLD_TEXT}%"
-	COVERAGE_STATUS="Target met (${CHECKED})"
-else
-	STATUS_EMOJI="⚠️"
-	STATUS_TEXT="BELOW TARGET"
-	COVERAGE_STATUS="Coverage is below one or more thresholds."
 fi
 
 BODY="${COVERAGE_HEADING}
@@ -365,10 +450,10 @@ This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow
 
 | Metric | Coverage | Threshold |
 |--------|----------|-----------|
-| **Lines** | ${LINES_CELL} | ${LINES_THRESHOLD_TEXT}% |
-| **Branches** | ${BRANCHES_CELL} | ${BRANCHES_THRESHOLD_TEXT}% |
-| **Functions** | ${FUNCTIONS_CELL} | ${FUNCTIONS_THRESHOLD_TEXT}% |
-| **Statements** | ${STATEMENTS_CELL} | - |${UNREADABLE_NOTES}
+| **Lines** | ${LINES_CELL} | ${LINES_THRESHOLD_CELL} |
+| **Branches** | ${BRANCHES_CELL} | ${BRANCHES_THRESHOLD_CELL} |
+| **Functions** | ${FUNCTIONS_CELL} | ${FUNCTIONS_THRESHOLD_CELL} |
+| **Statements** | ${STATEMENTS_CELL} | ${STATEMENTS_THRESHOLD_CELL} |${UNREADABLE_NOTES}
 
 ### 📋 Report Details
 - **Generated:** ${GENERATED_DATE}
