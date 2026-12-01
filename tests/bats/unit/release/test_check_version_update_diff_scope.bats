@@ -205,7 +205,9 @@ CAPS="HOOK_MAX_DIFF_BYTES=4194304 HOOK_MAX_DIFF_FILES=50"
 	run env -u HOOK_ALLOWED_PATHS -u HOOK_MAX_DIFF_BYTES -u HOOK_MAX_DIFF_FILES \
 		DIFF_PATH="$diff" bash "$SCRIPT"
 	assert_success
-	assert_output "$(cat "${PROJECT_ROOT}/tests/fixtures/release/diff-scope-in-scope.golden")"
+	# The exact bytes main prints, colour codes included. Written as escapes: a
+	# file holding raw escape bytes makes a pull request's diff unreadable to tools.
+	assert_output "$(printf '\033[0;34m[INFO]\033[0m version-update diff in scope (2 path(s))')"
 }
 
 @test "check-version-update-diff-scope: accepts a diff inside the path list" {
