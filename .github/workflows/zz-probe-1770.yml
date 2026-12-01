@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+# THROWAWAY PROBE, NEVER MERGED (#1770). Records what sudo and the container
+# sockets look like on the real runner after harden-runner removes them.
+---
+name: Probe - sudo after disable-sudo-and-containers
+
+'on':
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/zz-probe-1770.yml]
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ${{ vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+          - ubuntu-24.04
+          - ubuntu-26.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >-
+            github.com:443 api.github.com:443
+      - name: Probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          out() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          out "## Probe on ${RUNNER_ENVIRONMENT:-?} ${RUNNER_OS:-?} ${ImageOS:-?} ${ImageVersion:-?}"
+          out "- runner name: ${RUNNER_NAME:-?}"
+          out "- sudo binary: $(command -v sudo || echo absent)"
+          out "- sudo version: $(sudo -V 2>&1 | head -1)"
+          text="$(LC_ALL=C sudo -n true 2>&1)"; out "- sudo -n true: exit $? text [${text}]"
+          text="$(LC_ALL=C sudo -n -l 2>&1)"; out "- sudo -n -l: exit $? text [${text}]"
+          out "- id: $(id)"
+          out "- /etc/sudoers.d: $(ls -la /etc/sudoers.d 2>&1 | tr '\n' ';')"
+          for sock in /var/run/docker.sock /run/containerd/containerd.sock; do
+            if [[ -e "$sock" ]]; then
+              r=no; w=no; [[ -r "$sock" ]] && r=yes; [[ -w "$sock" ]] && w=yes
+              out "- ${sock}: exists, readable=${r} writable=${w}, $(ls -la "$sock" 2>&1)"
+            else
+              out "- ${sock}: absent"
+            fi
+          done
+          out "- docker info: $(docker info --format '{{.ServerVersion}}' 2>&1 | head -1)"
+          out "- agent.json option: $(grep -o '"disable_sudo_and_containers":[a-z]*' /home/agent/agent.json 2>&1)"
+          out "- agent service: $(systemctl is-active agent.service 2>&1)"
+          out "- agent log build line: $(grep -m1 buildInfo /home/agent/agent.log 2>&1 | cut -c1-200)"
