@@ -8,9 +8,12 @@ name: Reusable All Checks Gate Re-run
 # one of them succeeds on attempt 2 or later, it re-runs the failed jobs of
 # every failed run of the caller's gate workflow on the same head SHA
 # (scripts/ci/actions/all-checks-gate-rerun.sh). The delivery only wakes the
-# handler: it reads every run on the head and re-runs each failed gate that
-# completed before the newest standing later-attempt success (of any workflow
-# but the gate and the companion). It re-reads each gate just before the
+# handler: it lists the head's gate runs and, when one failed, the head's runs
+# of every workflow, and re-runs each failed gate that completed before the
+# newest standing later-attempt success (of any workflow but the gate and the
+# companion). Both listings must be shown complete (GitHub returns at most
+# 1,000 runs for one head) and every run well-formed, or the job fails red
+# with the reason before any write. It re-reads each gate just before the
 # re-run and acts only for the completed head. The job serializes itself per
 # gate and head SHA; give the caller no workflow-level `concurrency:`, or a
 # skipped run can displace the handler that had work to do.
@@ -156,10 +159,12 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # The only serialization: one handler per gate and head SHA runs at a
     # time and a running one is never cancelled. GitHub keeps one waiting job
-    # per group and a newer one replaces it, in no guaranteed order; nothing
-    # is lost because the handler reconciles from the head's runs when it
-    # starts, and the job that replaced a waiting one was queued after that
-    # one's success had completed. Only jobs that pass the caller's `if` reach
+    # per group and a newer one replaces it, in no guaranteed order. The
+    # replaced job's refresh is not lost while the head's listings are
+    # complete: the handler reconciles from them when it starts, and the job
+    # that replaced a waiting one was queued after that one's success had
+    # completed. A listing that cannot be shown complete fails the job red
+    # instead of losing the refresh silently. Only jobs that pass the caller's `if` reach
     # this group, which is why the caller must not add a workflow-level group:
     # a run whose job is skipped would take the waiting place and reconcile
     # nothing. The gate is in the group so two gates' companions never replace

@@ -2,7 +2,9 @@
 ---
 # Dogfoods reusable-all-checks-gate-rerun.yml: a successful later attempt of a
 # listed workflow wakes the handler, which re-runs every failed All Checks Gate
-# run on that head that a standing later-attempt success has outdated.
+# run on that head that a standing later-attempt success has outdated. When
+# the head's runs cannot be listed completely or a run is malformed, it fails
+# red with the reason instead.
 # workflow_run runs only the default-branch definition, so the local reusable
 # and its handler are default-branch code; edits take effect once merged.
 name: All Checks Gate - Refresh After Retry

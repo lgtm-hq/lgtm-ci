@@ -24,22 +24,43 @@ setup() {
 #!/usr/bin/env bash
 set -eu
 echo "$*" >>"$GH_CALLS"
+# Print the runs on stdin as --paginate does: back-to-back page envelopes of
+# PAGE_SIZE runs. The total is the distinct run count unless the first
+# argument overrides it with raw JSON, or "absent" drops it; TOTAL_DRIFT adds
+# the page index to it.
+pages() {
+ jq -sc --argjson size "${PAGE_SIZE:-100}" --arg total "${1:-}" --arg drift "${TOTAL_DRIFT:-}" '
+  (if $total == "" or $total == "absent"
+   then (map(select(type == "object")) | unique_by(.id) | length) + (map(select(type != "object")) | length)
+   else $total | fromjson end) as $count
+  | . as $runs
+  | range(0; [length, 1] | max; $size) as $start
+  | {total_count: (if $drift == "" then $count else $count + $start end), workflow_runs: $runs[$start:$start + $size]}
+  | if $total == "absent" then del(.total_count) else . end'
+}
 case "$*" in
 *rerun-failed-jobs*)
  args="$*"; id="${args##*runs/}"; id="${id%%/*}"
  [[ "${FAIL_POST:-}" != true && "${FAIL_POST_ID:-}" != "$id" ]] || exit 1
  touch "$FIXTURES/reran" "$FIXTURES/reran-$id" ;;
-*'actions/runs?head_sha='*)
+*'actions/workflows/'*'/runs?head_sha='*)
  [[ "${FAIL_LIST:-}" != true ]] || exit 1
- # One page of every run on the head: the trigger, the gate(s) and extras.
- cat "$FIXTURES/trigger"
- if [[ -f "$FIXTURES/gate-listing" ]]; then cat "$FIXTURES/gate-listing"; else cat "$FIXTURES/gate"; fi
- [[ ! -f "$FIXTURES/gate11" ]] || cat "$FIXTURES/gate11"
- [[ ! -f "$FIXTURES/runs" ]] || cat "$FIXTURES/runs" ;;
+ [[ ! -f "$FIXTURES/gate-pages" ]] || { cat "$FIXTURES/gate-pages"; exit 0; }
+ # The gate file's runs on the head.
+ { if [[ -f "$FIXTURES/gate-listing" ]]; then cat "$FIXTURES/gate-listing"; else cat "$FIXTURES/gate"; fi
+   [[ ! -f "$FIXTURES/gate11" ]] || cat "$FIXTURES/gate11"; } | pages "${GATE_TOTAL:-}" ;;
+*'actions/runs?head_sha='*)
+ [[ "${FAIL_HEAD_LIST:-}" != true ]] || exit 1
+ [[ ! -f "$FIXTURES/head-pages" ]] || { cat "$FIXTURES/head-pages"; exit 0; }
+ # Every run on the head: the trigger, the gate(s) and extras.
+ { cat "$FIXTURES/trigger"
+   if [[ -f "$FIXTURES/gate-listing" ]]; then cat "$FIXTURES/gate-listing"; else cat "$FIXTURES/gate"; fi
+   [[ ! -f "$FIXTURES/gate11" ]] || cat "$FIXTURES/gate11"
+   [[ ! -f "$FIXTURES/runs" ]] || cat "$FIXTURES/runs"; } | pages "${HEAD_TOTAL:-}" ;;
 *actions/runs/7*) cat "$FIXTURES/trigger" ;;
 *actions/runs/9*)
+ [[ ! -f "$FIXTURES/gate-reread" ]] || { cat "$FIXTURES/gate-reread"; exit 0; }
  if [[ -f "$FIXTURES/reran-9" ]]; then jq -s '.[0] | .status="queued" | .conclusion=null | .run_attempt=2' "$FIXTURES/gate"; else jq -s '.[0]' "$FIXTURES/gate"; fi ;;
-*actions/runs/12*) jq -s '.[0]' "$FIXTURES/runs" ;;
 *actions/runs/11*)
  if [[ -f "$FIXTURES/reran-11" ]]; then jq '.status="queued" | .conclusion=null | .run_attempt=2' "$FIXTURES/gate11"; else cat "$FIXTURES/gate11"; fi ;;
 *) exit 2 ;;
@@ -120,12 +141,12 @@ teardown() {
 
 @test "gate-rerun: a gate without a valid run attempt is never re-run" {
 	cp "$FIXTURES/gate" "$FIXTURES/original"
-	for change in 'del(.run_attempt)' '.run_attempt=null' '.run_attempt="2"' '.run_attempt=0'; do
+	for change in 'del(.run_attempt)' '.run_attempt=null' '.run_attempt="2"' '.run_attempt=0' '.run_attempt=1.5'; do
 		: >"$GH_CALLS"
 		jq "$change" "$FIXTURES/original" >"$FIXTURES/gate"
 		run bash "$SCRIPT"
 		assert_failure
-		assert_output --partial "no valid run_attempt"
+		assert_output --partial "run 9: run_attempt is missing or malformed"
 		run grep -c rerun-failed-jobs "$GH_CALLS"
 		assert_output "0"
 	done
@@ -300,7 +321,9 @@ other_run() {
 
 @test "gate-rerun: only a standing completed later-attempt success after the gate failure counts" {
 	cp "$FIXTURES/gate" "$FIXTURES/original"
-	for change in '.run_attempt=1' '.run_attempt="2"' 'del(.run_attempt)' '.conclusion="failure"' '.conclusion="cancelled"' '.status="in_progress"' '.updated_at="2026-01-02T12:00:00Z"' '.updated_at="2026-01-03T00:00:00Z"' '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' 'del(.path)'; do
+	# Well-formed runs that are not a standing later-attempt success after the
+	# gate; malformed ones fail the handler instead (tests below).
+	for change in '.run_attempt=1' '.conclusion="failure"' '.conclusion="cancelled"' '.status="in_progress" | .conclusion=null' '.updated_at="2026-01-02T12:00:00Z"' '.updated_at="2026-01-03T00:00:00Z"' '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'; do
 		rm -f "$FIXTURES/runs" "$FIXTURES/reran"
 		: >"$GH_CALLS"
 		cp "$FIXTURES/original" "$FIXTURES/gate"
@@ -344,6 +367,303 @@ other_run() {
 	out_of_order '.updated_at="not a time"'
 	run bash "$SCRIPT"
 	assert_failure
+	assert_output --partial "run 8: updated_at is missing or malformed"
 	run grep -c rerun-failed-jobs "$GH_CALLS"
 	assert_output "0"
+}
+
+# Assert the handler failed with the given reason before any gate re-read or
+# re-run request.
+assert_refused_before_write() {
+	assert_failure
+	assert_output --partial "$1"
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "0"
+	run grep -c 'actions/runs/9$' "$GH_CALLS"
+	assert_output "0"
+}
+
+# Write PAGES pages of 100 well-formed first-attempt runs on the head, each
+# page reporting TOTAL, as the head-wide listing.
+head_pages() {
+	jq -nc --argjson total "$1" --argjson pages "$2" '
+		[range(1000; 1000 + 100 * $pages) | {id: ., path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", run_attempt: 1, head_sha: "0123456789abcdef0123456789abcdef01234567", updated_at: "2026-01-01T00:00:00Z"}] as $runs
+		| range(0; 100 * $pages; 100) as $start
+		| {total_count: $total, workflow_runs: $runs[$start:$start + 100]}' >"$FIXTURES/head-pages"
+}
+
+@test "gate-rerun: exactly 1,000 runs returned with a larger total fails before any write" {
+	out_of_order
+	head_pages 1500 10
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: 1500 runs reported; the API returns at most 1,000"
+}
+
+@test "gate-rerun: a listing at the 1,000-run cap fails even when the count matches" {
+	out_of_order
+	head_pages 1000 10
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: 1000 runs reported"
+}
+
+@test "gate-rerun: a gate listing at the cap fails before the head is listed" {
+	export GATE_TOTAL=1000
+	run bash "$SCRIPT"
+	assert_refused_before_write "gate runs: 1000 runs reported"
+	run grep -c 'actions/runs?head_sha=' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "gate-rerun: a complete multi-page listing reconciles across pages" {
+	export PAGE_SIZE=1
+	jq '.id=11 | .updated_at="2026-01-03T12:00:00Z"' "$FIXTURES/gate" >"$FIXTURES/gate11"
+	out_of_order
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Re-ran gate 9 attempt 1"
+	assert_output --partial "Re-ran gate 11 attempt 1"
+	run grep -c -- '--paginate repos/lgtm-hq/example/actions/workflows/all-checks-gate.yml/runs?head_sha=0123456789abcdef0123456789abcdef01234567&exclude_pull_requests=true&per_page=100' "$GH_CALLS"
+	assert_output "1"
+	run grep -c -- '--paginate repos/lgtm-hq/example/actions/runs?head_sha=' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "gate-rerun: fewer or more distinct runs than reported fail before any write" {
+	out_of_order
+	for total in 5 2; do
+		: >"$GH_CALLS"
+		HEAD_TOTAL="$total" run bash "$SCRIPT"
+		assert_refused_before_write "runs on the head: 3 distinct runs retrieved of ${total} reported"
+	done
+	: >"$GH_CALLS"
+	GATE_TOTAL=2 run bash "$SCRIPT"
+	assert_refused_before_write "gate runs: 1 distinct runs retrieved of 2 reported"
+}
+
+@test "gate-rerun: a total_count that is missing or not a non-negative integer fails" {
+	out_of_order
+	for total in absent null '"3"' 3.5 -1 true '{}'; do
+		: >"$GH_CALLS"
+		HEAD_TOTAL="$total" run bash "$SCRIPT"
+		assert_refused_before_write "runs on the head: a page has no non-negative integer total_count"
+		: >"$GH_CALLS"
+		GATE_TOTAL="$total" run bash "$SCRIPT"
+		assert_refused_before_write "gate runs: a page has no non-negative integer total_count"
+	done
+}
+
+@test "gate-rerun: pages without a run list, non-object pages and an empty answer fail" {
+	out_of_order
+	for page in '{"total_count": 0}' '{"total_count": 0, "workflow_runs": {}}' '[]' '5' ''; do
+		: >"$GH_CALLS"
+		printf '%s' "$page" >"$FIXTURES/head-pages"
+		run bash "$SCRIPT"
+		assert_refused_before_write "runs on the head: a page has no non-negative integer total_count and workflow_runs list"
+	done
+}
+
+@test "gate-rerun: totals that change between pages fail" {
+	out_of_order
+	# Two gate runs, so the gate listing has two pages to drift between.
+	jq '.id=11' "$FIXTURES/gate" >"$FIXTURES/gate11"
+	export PAGE_SIZE=1 TOTAL_DRIFT=1
+	run bash "$SCRIPT"
+	assert_refused_before_write "gate runs: the total changed between pages"
+	rm "$FIXTURES/gate11"
+	unset TOTAL_DRIFT
+	: >"$GH_CALLS"
+	# Only the head listing drifts now.
+	jq -sc 'to_entries[] | {total_count: (3 + .key), workflow_runs: [.value]}' "$FIXTURES/trigger" "$FIXTURES/gate" "$FIXTURES/runs" >"$FIXTURES/head-pages"
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: the total changed between pages"
+}
+
+@test "gate-rerun: a listing that is not JSON fails" {
+	out_of_order
+	echo 'not json' >"$FIXTURES/head-pages"
+	run bash "$SCRIPT"
+	assert_refused_before_write "the runs on the head listing is not JSON"
+	: >"$GH_CALLS"
+	echo 'not json' >"$FIXTURES/gate-pages"
+	run bash "$SCRIPT"
+	assert_refused_before_write "the gate runs listing is not JSON"
+}
+
+@test "gate-rerun: a failed head listing never writes" {
+	out_of_order
+	export FAIL_HEAD_LIST=true
+	run bash "$SCRIPT"
+	assert_refused_before_write "could not list runs on the head"
+}
+
+@test "gate-rerun: a head without a failed gate is never listed, however busy" {
+	jq '.conclusion="success"' "$FIXTURES/gate" >"$FIXTURES/changed"
+	cp "$FIXTURES/changed" "$FIXTURES/gate"
+	head_pages 5000 10
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "No failed gate on 0123456789abcdef0123456789abcdef01234567; nothing to refresh"
+	run grep -c 'actions/runs?head_sha=' "$GH_CALLS"
+	assert_output "0"
+}
+
+# Each field reconciliation reads, with missing, null and wrong-typed values.
+# Each line: field, then a jq filter that breaks it. An id problem has no
+# usable id, so its message differs.
+malformed_cases() {
+	cat <<'CASES'
+id	del(.id)
+id	.id=null
+id	.id="8"
+id	.id=1.5
+id	.id=0
+path	del(.path)
+path	.path=null
+path	.path=5
+path	.path=""
+head_sha	del(.head_sha)
+head_sha	.head_sha=null
+head_sha	.head_sha=5
+head_sha	.head_sha="abc"
+status	del(.status)
+status	.status=null
+status	.status=5
+status	.status=""
+conclusion	del(.conclusion)
+conclusion	.conclusion=null
+conclusion	.conclusion=5
+conclusion	.status="in_progress" | .conclusion=5
+run_attempt	del(.run_attempt)
+run_attempt	.run_attempt=null
+run_attempt	.run_attempt="2"
+run_attempt	.run_attempt=1.5
+run_attempt	.run_attempt=0
+updated_at	del(.updated_at)
+updated_at	.updated_at=null
+updated_at	.updated_at=5
+updated_at	.updated_at="not a time"
+CASES
+}
+
+# The reason the handler names for a broken field of run ID.
+malformed_reason() {
+	if [[ "$1" == id ]]; then
+		echo "a run has no positive integer id"
+	else
+		echo "run $2: $1 is missing or malformed"
+	fi
+}
+
+@test "gate-rerun: a malformed run in the head listing fails without a write" {
+	local field change
+	cp "$FIXTURES/gate" "$FIXTURES/original"
+	while IFS=$'\t' read -r field change; do
+		rm -f "$FIXTURES/runs"
+		: >"$GH_CALLS"
+		cp "$FIXTURES/original" "$FIXTURES/gate"
+		out_of_order "$change"
+		run bash "$SCRIPT"
+		assert_refused_before_write "runs on the head: $(malformed_reason "$field" 8)"
+	done < <(malformed_cases)
+}
+
+@test "gate-rerun: a malformed run in the gate listing fails before the head is listed" {
+	local field change
+	while IFS=$'\t' read -r field change; do
+		: >"$GH_CALLS"
+		jq "$change" "$FIXTURES/gate" >"$FIXTURES/gate-listing"
+		run bash "$SCRIPT"
+		assert_refused_before_write "gate runs: $(malformed_reason "$field" 9)"
+		run grep -c 'actions/runs?head_sha=' "$GH_CALLS"
+		assert_output "0"
+	done < <(malformed_cases)
+}
+
+@test "gate-rerun: a malformed gate re-read fails that gate without a write" {
+	local field change
+	cp "$FIXTURES/gate" "$FIXTURES/gate-listing"
+	out_of_order
+	cp "$FIXTURES/gate" "$FIXTURES/gate-listing"
+	while IFS=$'\t' read -r field change; do
+		: >"$GH_CALLS"
+		jq "$change" "$FIXTURES/gate" >"$FIXTURES/gate-reread"
+		run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "Gate 9 re-read: $(malformed_reason "$field" 9)"
+		assert_output --partial "Failed to refresh gate(s): 9"
+		run grep -c rerun-failed-jobs "$GH_CALLS"
+		assert_output "0"
+	done < <(malformed_cases)
+}
+
+@test "gate-rerun: a gate re-read that is not a JSON run fails that gate without a write" {
+	out_of_order
+	cp "$FIXTURES/gate" "$FIXTURES/gate-listing"
+	for answer in 'not json' '[]' '5'; do
+		: >"$GH_CALLS"
+		echo "$answer" >"$FIXTURES/gate-reread"
+		run bash "$SCRIPT"
+		assert_failure
+		if [[ "$answer" == 'not json' ]]; then
+			assert_output --partial "Gate 9 re-read is not JSON"
+		else
+			assert_output --partial "Gate 9 re-read: a run is not an object"
+		fi
+		run grep -c rerun-failed-jobs "$GH_CALLS"
+		assert_output "0"
+	done
+}
+
+@test "gate-rerun: a non-object run in a listing fails without a write" {
+	out_of_order
+	echo 5 >>"$FIXTURES/runs"
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: a run is not an object"
+}
+
+@test "gate-rerun: a malformed event run fails before any API call" {
+	local field change
+	cp "$GITHUB_EVENT_PATH" "$FIXTURES/original-event"
+	while IFS=$'\t' read -r field change; do
+		# A missing or non-string path is the loop refusal's (tested above).
+		[[ "$field" != path || "$change" == '.path=""' ]] || continue
+		: >"$GH_CALLS"
+		jq ".workflow_run |= ($change)" "$FIXTURES/original-event" >"$GITHUB_EVENT_PATH"
+		run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "workflow_run: $(malformed_reason "$field" 7)"
+		[[ ! -s "$GH_CALLS" ]] || fail "API called for: $change"
+	done < <(malformed_cases)
+}
+
+@test "gate-rerun: a head listing without the triggering run fails before any write" {
+	out_of_order
+	# Empty, and complete by its own count but without run 7.
+	echo '{"total_count": 0, "workflow_runs": []}' >"$FIXTURES/head-pages"
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: the triggering run 7 is not listed"
+	: >"$GH_CALLS"
+	jq -sc '{total_count: 2, workflow_runs: .}' "$FIXTURES/gate" "$FIXTURES/runs" >"$FIXTURES/head-pages"
+	run bash "$SCRIPT"
+	assert_refused_before_write "runs on the head: the triggering run 7 is not listed"
+}
+
+@test "gate-rerun: a run whose re-read names another head SHA is not re-run" {
+	out_of_order
+	cp "$FIXTURES/gate" "$FIXTURES/gate-listing"
+	jq '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$FIXTURES/gate" >"$FIXTURES/gate-reread"
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "0"
+	run grep -c 'actions/runs/9$' "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "gate-rerun: a run in progress without a conclusion is well-formed" {
+	out_of_order
+	other_run '.id=13 | .status="in_progress" | .conclusion=null'
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Re-ran gate 9 attempt 1"
 }

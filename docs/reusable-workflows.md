@@ -1257,10 +1257,12 @@ jobs:
 - **Trigger:** `workflow_run` with `types: [completed]` and an explicit list of
   workflow names. Only a successful later attempt of a listed workflow starts
   a refresh; this repository contract-tests its own list against every pull
-  request workflow. Once started, the handler judges the gate against every
-  workflow's runs on the head (see below), so a later-attempt success of an
-  unlisted workflow counts when a listed one starts the handler, but never
-  starts one on its own.
+  request workflow. Once started, the handler judges the gate against the
+  runs of every workflow on the head (see below), so a later-attempt success
+  of an unlisted workflow counts when a listed one starts the handler, but
+  never starts one on its own. That costs at most one extra gate run per
+  failed gate run and newly standing success; each event lane's gate run on
+  the head is a separate gate run and can get its own.
 - **Concurrency:** give the caller workflow no `concurrency:` of its own. The
   reusable job serializes handlers per gate file and head SHA and never
   cancels a running one. Every listed completion, first attempts and failures
@@ -1289,32 +1291,56 @@ jobs:
 
 What it does on each eligible event: the delivery only wakes the handler,
 which then reconciles from the head's current state rather than from its own
-event. It lists every workflow run on the head SHA in one paginated read
-(`GET /actions/runs?head_sha=…`, every event lane) and deduplicates run IDs.
-From that list it takes the newest **standing later-attempt success**: a run
-on the head, from neither the gate nor the companion, whose latest attempt is
-2 or later and completed with `success`. A run retried again since its success
-no longer stands; its newer attempt decides. With none, it refreshes nothing.
-Otherwise it re-reads each gate run immediately before posting
-`rerun-failed-jobs` and re-runs only a gate that completed with `failure`
-before that success; a gate that failed at or after it has already judged it,
-so a replayed delivery cannot retry a newly failed attempt. It then verifies
-that the attempt advanced or entered a queued or running state. Successful,
-queued and in-progress gates are left alone. A failed re-run request is not
-retried, since an ambiguous response may already have applied; the job fails
-and names the gate. A malformed completion time in the listing fails the job
-without a write.
+event, so a replayed or delayed delivery is not skipped: it runs and decides
+from the head's runs like any other.
 
-Why a replaced handler loses nothing: GitHub keeps one running and one waiting
-job per concurrency group, a newer job replaces the waiting one (it shows as
-cancelled), and start order is not guaranteed. Whichever job ends up running
-was queued after the replaced job, so after that job's success completed, and
-it reads the head's runs when it starts, so it sees that success and refreshes
-every gate it outdates. A delayed delivery whose own success is older than the
-gate failure therefore still refreshes the gate when a newer success stands.
-GitHub's `concurrency.queue: max` (up to 100 waiting) is not used: it would
-start one handler per success and cancel new ones once full, where
-reconciliation needs only the last one.
+1. It lists the gate file's runs on the head SHA
+   (`GET /actions/workflows/<gate-workflow>/runs?head_sha=…`). With no failed
+   gate run there it stops: nothing to refresh, however busy the head is.
+2. Otherwise it lists the runs of every workflow on the head SHA
+   (`GET /actions/runs?head_sha=…`, every event lane). The listing must
+   contain the run that woke the handler.
+3. From that list it takes the newest **standing later-attempt success**: a
+   run on the head, from neither the gate nor the companion, whose latest
+   attempt is 2 or later and completed with `success`. A run retried again
+   since its success no longer stands; its newer attempt decides. With none,
+   it refreshes nothing.
+4. It re-reads each failed gate run immediately before posting
+   `rerun-failed-jobs` and re-runs only one that completed with `failure`
+   before that success. A gate that failed at or after it has already judged
+   it, so a replayed delivery cannot retry a newly failed attempt. It then
+   verifies that the attempt advanced or entered a queued or running state.
+   Successful, queued and in-progress gates are left alone. A failed re-run
+   request is not retried, since an ambiguous response may already have
+   applied; the job fails and names the gate.
+
+**Complete or red.** GitHub answers a `head_sha` search with at most 1,000
+runs, and pagination cannot reach past that. Each listing is paginated, keeps
+every page's `total_count`, and counts only when every page reports the same
+total, that total is below 1,000, and the de-duplicated runs number exactly
+that total. Otherwise the job fails red with the reason before any write: a
+head with 1,000 or more runs cannot be reconciled, and needs a manual gate
+re-run. The same holds for malformed data. Every run in both listings, the
+run in the event and each freshly re-read gate run must have a positive
+integer `id`, a non-empty `path` and `status`, a 40-character `head_sha`, a
+string `conclusion` (or `null` while the run is not completed), an integer
+`run_attempt` of 1 or more and a parseable `updated_at`. Anything else, or a
+listing or re-read that is not JSON, fails the job and names the run and field,
+with no re-run posted for that gate. A problem with one gate run's re-read
+fails the job but does not stop the other gate runs from being refreshed.
+
+Why a replaced handler loses nothing, while the listings are complete: GitHub
+keeps one running and one waiting job per concurrency group, a newer job
+replaces the waiting one (it shows as cancelled), and start order is not
+guaranteed. Whichever job ends up running was queued after the replaced job,
+so after that job's success completed. It reads the head's runs when it
+starts, so it sees that success and refreshes every gate run it outdates. A
+delayed delivery whose own success is older than the gate failure therefore
+still refreshes the gate when a newer success stands. When a listing cannot be
+shown complete the job fails red instead, so a lost refresh is visible rather
+than silent. GitHub's `concurrency.queue: max` (up to 100 waiting) is not
+used: it would start one handler per success and cancel new ones once full,
+where reconciliation needs only the last one.
 
 What it does not do: it does not re-run a gate after a first-attempt success,
 a new run of a workflow (as opposed to a later attempt of the same run), a
@@ -1324,7 +1350,17 @@ a gate on another head SHA, and does not create a new gate run.
 
 This repository's own `all-checks-gate-rerun.yml` calls the local reusable
 with `gate-workflow: all-checks-gate.yml` and, in replace mode, the exact five
-hosts it allowed before the reusable form existed.
+hosts it allowed before the reusable form existed. Its behaviour changed with
+the reusable form in four ways:
+
+- it reconciles across the head's runs instead of judging only its own
+  delivery;
+- it counts unlisted workflows' later-attempt successes once a listed one
+  wakes it;
+- it has no workflow-level concurrency group, and is serialized by the job's
+  group per gate file and head SHA;
+- it fails red, with the reason, on an incomplete listing or malformed data,
+  where it used to skip quietly.
 
 ## Tests
 
