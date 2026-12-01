@@ -244,7 +244,8 @@ def test_check_fails_when_a_guard_marker_pair_is_removed(
     _edit(target, f"          # lgtm-ci-inline:end {GUARD}\n", "")
     assert_that(sync.main(argv=["--check"])).is_equal_to(1)
     err = capsys.readouterr().err
-    assert_that(err).contains(f"expected 12 copies of {GUARD}, found 11")
+    copies = sync.BLOCKS[GUARD].copies
+    assert_that(err).contains(f"expected {copies} copies of {GUARD}, found {copies - 1}")
 
 
 @pytest.mark.parametrize(

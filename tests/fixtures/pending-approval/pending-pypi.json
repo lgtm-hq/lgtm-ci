@@ -1,0 +1,18 @@
+[
+  {
+    "environment": {
+      "id": 161088068,
+      "node_id": "MDExOkVudmlyb25tZW50MTYxMDg4MDY4",
+      "name": "pypi",
+      "url": "https://api.github.com/repos/octo-org/octo-repo/environments/pypi",
+      "html_url": "https://github.com/octo-org/octo-repo/deployments/activity_log?environments_filter=pypi"
+    },
+    "wait_timer": 0,
+    "wait_timer_started_at": "2026-11-30T08:04:00Z",
+    "current_user_can_approve": false,
+    "reviewers": [
+      {"type": "User", "reviewer": {"login": "octocat", "id": 1, "type": "User"}},
+      {"type": "Team", "reviewer": {"id": 1, "name": "Release Team", "slug": "release-team"}}
+    ]
+  }
+]

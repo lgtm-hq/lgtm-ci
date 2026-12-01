@@ -64,6 +64,7 @@ standard summary comment when callers grant `pull-requests: write`.
 | `reusable-release-version-pr.yml`             | Release version PR with changelog                                                                                                       |
 | `reusable-release-auto-tag.yml`               | Tag + GitHub release on merge                                                                                                           |
 | `reusable-main-failure-notifier.yml`          | Dedup'd issue on any main-branch workflow failure                                                                                       |
+| `reusable-pending-approval-reporter.yml`      | Scheduled: one issue per run waiting on an environment approval past a threshold; closes it when the run concludes green                |
 | `reusable-auto-rerun-on-infra-failure.yml`    | Re-run failed jobs on transient infra outage signatures (capped by `max-reruns`; never for protected publish/promote workflows or jobs) |
 | `reusable-publish-artifact-preview.yml`       | Sticky PR comment linking a build artifact                                                                                              |
 | `reusable-publish-artifact-report.yml`        | Publish markdown report from an artifact                                                                                                |

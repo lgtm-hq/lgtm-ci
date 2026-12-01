@@ -325,11 +325,15 @@ _override_tree() {
 @test "divergence guard: every inline copy judges the tree itself and ignores a planted guard" {
 	require_python_yaml
 	local runs="${BATS_TEST_TMPDIR}/runs" work="${BATS_TEST_TMPDIR}/work"
-	local other="0123456789abcdef0123456789abcdef01234567" head script
+	local other="0123456789abcdef0123456789abcdef01234567" head script copies
 	mkdir -p "$runs" "$work"
+	# The registry declares how many copies the workflows carry.
+	copies="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1])
+from inline_block_registry import BLOCKS
+print(BLOCKS["refuse-diverging-tooling-ref"].copies)' "${PROJECT_ROOT}/scripts/ci/bootstrap")"
 	run _inline_guard_runs "$runs"
 	assert_success
-	assert_output "12"
+	assert_output "$copies"
 	head="$(_override_tree "$work")"
 	cd "$work"
 	for script in "$runs"/*.sh; do

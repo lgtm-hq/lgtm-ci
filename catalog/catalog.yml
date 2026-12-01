@@ -440,6 +440,24 @@ entries:
     check-names:
       - "Report main workflow failure"
 
+  - id: reusable-pending-approval-reporter
+    kind: reusable-workflow
+    tier: preview
+    reason: "New scheduled reporter for runs waiting on an environment approval; no external-fixture run recorded yet"
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites:
+      - "Call it from a scheduled caller on the default branch; GitHub runs schedules only there"
+    limitations:
+      - "Reports; never approves, rejects or cancels a deployment"
+      - "Reports waits for required reviewers only; a deployment held only by a wait timer or another protection rule has no approval to give"
+    check-names:
+      - "Report pending environment approvals"
+
   - id: reusable-pr-auto-assign
     kind: reusable-workflow
     tier: preview
@@ -2182,6 +2200,7 @@ deprecations:
       - reusable-github-release
       - reusable-link-check
       - reusable-main-failure-notifier
+      - reusable-pending-approval-reporter
       - reusable-pr-auto-assign
       - reusable-prune-build-staging-tags
       - reusable-publish-artifact-preview

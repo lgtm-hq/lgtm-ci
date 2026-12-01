@@ -39,6 +39,7 @@ reusable-ghcr-cleanup.yml
 reusable-github-release.yml
 reusable-link-check.yml
 reusable-main-failure-notifier.yml
+reusable-pending-approval-reporter.yml
 reusable-pr-auto-assign.yml
 reusable-pr-labeler.yml
 reusable-prune-build-staging-tags.yml

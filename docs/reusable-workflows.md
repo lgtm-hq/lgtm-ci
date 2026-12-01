@@ -2232,6 +2232,138 @@ rather than wait. The filed issue's summary states the classification reason
 section is
 [workflow-contract.md](workflow-contract.md#tag-publish-failure-reporting-release-mode).
 
+### Pending approval reporter
+
+A publish job behind a protected environment with required reviewers waits for
+an approval, and the release failure notifier above runs only after the jobs it
+`needs`: it starts after a rejection or after GitHub's 30-day expiry, never
+while the job waits. `reusable-pending-approval-reporter.yml` (`tier: preview`)
+tells someone instead. Call it on a schedule, from a workflow on the default
+branch (GitHub runs schedules only there):
+
+```yaml
+name: Pending Approvals
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  report:
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-pending-approval-reporter.yml@<sha> # vX.Y.Z
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    with:
+      workflow: publish.yml # the workflow whose publish job waits
+      environment: pypi # the protected environment
+      threshold-minutes: 60
+      tracking-key: publish # one key per workflow and environment
+```
+
+Inputs:
+
+| Input                  | Default                 | Accepted values                                                                                     |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `workflow`             | required                | a workflow file name: letters, digits, `.`, `_`, `-`, ending in `.yml` or `.yaml`, at most 128      |
+| `environment`          | required                | 1 to 255 letters, digits, spaces, `.`, `_`, `-`; no space at either end; matched case-insensitively |
+| `threshold-minutes`    | `60`                    | 5 to 40320 (28 days)                                                                                |
+| `tracking-key`         | required                | 1 to 63 lower-case letters, digits or `-`, starting with a letter or digit                          |
+| `max-runs` | `20` | 1 to 100; runs (and reported runs) checked per tick, in a window that moves on each tick |
+| `failure-issue-labels` | `ci,release,automation` | at most 10 comma-separated labels; labels the repository lacks are skipped, never created           |
+
+`runner-image`, `timeout-minutes`, `egress-policy` (`block` only), `tooling-ref`
+and `tooling-ref-allow-divergence` work as in the notifiers above. Every input
+is checked before the first API call, and a refused input fails the job.
+
+Permissions, each verified against GitHub's permission tables for the
+`GITHUB_TOKEN`:
+
+- `actions: read`: list the workflow's waiting runs, read each run's pending
+  deployments, a run attempt, the run and its review history (all listed under
+  the "Actions" repository permission, read).
+- `issues: write`: list, open, edit, comment on and close the reporter's issues.
+- `contents: read`: the lgtm-ci tooling checkout.
+
+Each tick (`scripts/ci/release/report-pending-approval.sh`):
+
+1. Lists the workflow's runs in the `waiting` state, every page. Each page must
+   carry the same `total_count`, and the distinct runs read must number that
+   count: a run that changes state while the pages are read makes the listing
+   incomplete, and the tick fails rather than miss it. GitHub returns at most
+   1,000 runs for a status-filtered listing, so a `total_count` over 1,000 also
+   fails the tick.
+2. Runs already reported cost nothing: their issue stays as it is while they
+   wait. The pending deployments of the others are read, at most `max-runs`
+   per tick, oldest first in a window that moves on by `max-runs` each tick
+   (the caller's run number picks it), so every waiting run is checked within
+   `ceil(count / max-runs)` ticks; a notice says when the window is in use.
+   Only a deployment to `environment` that lists required reviewers counts: one
+   held only by a wait timer or another protection rule has nobody to approve
+   it and is not reported. The wait is measured from `wait_timer_started_at`,
+   or from the run's start when GitHub gives none. At `threshold-minutes` or
+   more the reporter reads the run's review history, reads the pending
+   deployments again and checks the run's latest attempt; when the wait or the
+   attempt changed in between (a reviewer decided, or the run was re-run), it
+   files nothing this tick. Otherwise it opens one issue for that run attempt,
+   titled `fix(release): <environment> approval pending for <tag or ref>
+   (<tracking-key>)` (`run <id>` replaces a ref outside `[A-Za-z0-9._/+-]`).
+   The issue is filed once: a later tick finds its marker
+   (`<!-- lgtm-ci:pending-approval:<key>:<run>:<attempt> -->`, in an issue
+   opened by `github-actions[bot]`, read from the issues API on every page) and
+   neither comments nor edits while the run keeps waiting. An issue a person
+   closes while the run still waits counts too (issues of either state updated
+   since the oldest waiting run started), so closing it silences that attempt.
+   A re-run that waits again gets its own issue.
+3. Rechecks the run attempt behind each open issue whose run attempt left the
+   waiting listing, again at most `max-runs` per tick in a moving window:
+   - concluded successfully: comments and closes the issue;
+   - still running (approved, not finished): leaves it;
+   - otherwise reads the issue again, and writes nothing when it was closed
+     meanwhile, is no longer the bot's, or no longer carries that marker.
+     Else it writes the outcome into the issue body and as one comment,
+     retires the marker so later ticks leave the issue alone, and keeps it
+     open: **rejected** (with the reviewer and comment when the environment
+     has exactly one rejection), **approved but failed**, **cancelled** before
+     approval, **expired** (no approval within GitHub's 30 days), **ended
+     without approval**, or **deleted** (the run is gone, HTTP 404).
+
+GitHub's review history for a run spans every attempt and records no attempt
+or time, so each issue stores the environment's approved and rejected counts
+when it is filed (`<!-- lgtm-ci:pending-approval-reviews:<approved>:<rejected>
+-->`) and only reviews added after that count for its attempt. The history is
+read before the pending deployments are read the second time, so a decision on
+the wait being reported can never fall into the stored counts. When the run
+has been re-run since, the outcome says so, because GitHub does not say which
+attempt a newer review belongs to.
+
+Unreadable state fails the job, never reads as "nothing waiting": a failed
+request; an answer that is not exactly one JSON document (an empty answer
+included); an incomplete or capped run listing; a run or attempt status or
+conclusion outside GitHub's documented values; a malformed pending deployment
+(including a reviewer that is not a `User` with a valid login or a `Team` with
+a slug); a malformed review (state, environments, reviewer login, comment
+string of at most 65,536 characters); a malformed issue listing page or issue;
+an issue that lost its review baseline line; or a review history with fewer
+reviews than the baseline. API text that reaches an issue (the ref, reviewer
+names, a rejection comment) goes through the shared comment sanitiser
+([comment-sanitize.md](comment-sanitize.md)). The job is serialized per
+repository and `tracking-key` without cancelling a running tick.
+
+**What a pending approval holds open.** GitHub keeps a run waiting for an
+approval for up to 30 days, then fails the waiting job. Until then the run
+stays in progress, any notifier job in it that `needs` the waiting job (the
+release failure notifier, for one) cannot start, and the workflow's concurrency
+group stays occupied, so a later run in the same group queues behind it (or
+replaces a queued one, as GitHub allows one pending run per group).
+
+**What it does not do.** It never approves, rejects or cancels a deployment,
+never re-runs a run, runs no caller code and checks out only its own pinned
+tooling. It watches one workflow and one environment per call: call it once per
+pair, each with its own `tracking-key`.
+
 ### Auto re-run on infra failure
 
 `reusable-auto-rerun-on-infra-failure.yml` re-runs the failed jobs of a

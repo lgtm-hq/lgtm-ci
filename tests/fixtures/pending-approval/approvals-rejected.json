@@ -1,0 +1,10 @@
+[
+  {
+    "state": "rejected",
+    "comment": "Wrong tag, see @octo-org/admins",
+    "environments": [
+      {"id": 161088068, "node_id": "MDExOkVudmlyb25tZW50MTYxMDg4MDY4", "name": "pypi", "url": "https://api.github.com/repos/octo-org/octo-repo/environments/pypi", "html_url": "https://github.com/octo-org/octo-repo/deployments/activity_log?environments_filter=pypi", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}
+    ],
+    "user": {"login": "octocat", "id": 1, "type": "User"}
+  }
+]

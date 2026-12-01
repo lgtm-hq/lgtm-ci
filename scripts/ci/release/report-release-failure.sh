@@ -41,6 +41,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/log.sh"
 # shellcheck source=../lib/github/summary.sh
 source "$SCRIPT_DIR/../lib/github/summary.sh"
+# shellcheck source=../lib/github/issue_labels.sh
+source "$SCRIPT_DIR/../lib/github/issue_labels.sh"
 # Sourced for the transient-infrastructure signature matcher, which the
 # release-mode classifier reuses so "an automatic re-run may still fire" is
 # decided by exactly the same signatures the auto-rerun safety net acts on.
@@ -334,44 +336,10 @@ find_existing_issue() {
 	fi
 }
 
-# Resolve the configured issue labels against the repository's label list.
-# One listing (`gh label` has no `view` subcommand, so a per-label probe
-# never matched and every issue was filed unlabelled) and a case-insensitive
-# match, because GitHub label names are; the argument passed on is the
-# repository's own spelling. Labels the repository lacks are skipped with a
-# log line, never created.
+# Resolve the configured issue labels against the repository's label list
+# (lib/github/issue_labels.sh).
 collect_existing_issue_label_args() {
-	local -n _label_args=$1
-	local default_labels="${FAILURE_ISSUE_LABELS:-bug,ci,release,automation,infrastructure}"
-	local label existing wanted canonical applied
-	local repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-
-	_label_args=()
-	if ! existing="$(gh label list --repo "$repo" --json name --limit 500 --jq '.[].name' 2>/dev/null)"; then
-		log_info "Could not list issue labels for ${repo}; filing without labels"
-		return 0
-	fi
-	local -a labels
-	local -a applied_names=()
-	IFS=',' read -ra labels <<<"$default_labels"
-	for label in "${labels[@]}"; do
-		label="$(printf '%s\n' "$label" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-		if [[ -z "$label" ]]; then
-			continue
-		fi
-		wanted="$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')"
-		canonical="$(printf '%s\n' "$existing" | awk -v wanted="$wanted" 'tolower($0) == wanted { print; exit }')"
-		if [[ -n "$canonical" ]]; then
-			_label_args+=(--label "$canonical")
-			applied_names+=("$canonical")
-		else
-			log_info "Skipping missing issue label '$label'"
-		fi
-	done
-	if ((${#applied_names[@]} > 0)); then
-		applied="$(printf '%s, ' "${applied_names[@]}")"
-		log_info "Applying issue labels: ${applied%, }"
-	fi
+	issue_label_args "$1" "${FAILURE_ISSUE_LABELS:-bug,ci,release,automation,infrastructure}"
 }
 
 comment_on_failure_issue() {
