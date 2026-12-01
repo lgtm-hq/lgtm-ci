@@ -117,6 +117,70 @@ name: "Reusable: Release Version PR"
         required: false
         type: string
         default: ""
+      hook-allowed-endpoints:
+        description: >-
+          Extra egress hosts for the version-update-hook job only (#1753),
+          added to its effective allowlist; prepare, version-pr and the
+          failure reporter never get them. Only exact entries of the approved
+          list (env.LGTM_CI_EGRESS_HOOK_APPROVED: registry.npmjs.org:443,
+          release-assets.githubusercontent.com:443), whitespace-separated, at
+          most 512 bytes. Needs version-update-script, hook-allowed-paths and
+          a GitHub-hosted Linux runner. Empty (default) adds none.
+        required: false
+        type: string
+        default: ""
+      hook-allowed-paths:
+        description: >-
+          Exact repository-relative files the version-update-script may
+          change, one per line (#1753). version-pr refuses a hook diff that
+          touches any other path (both sides of a rename, deletions too).
+          Required with hook-allowed-endpoints; enforced whenever set. Files
+          only the built-in changelog or updaters write need no entry.
+        required: false
+        type: string
+        default: ""
+      hook-max-diff-bytes:
+        description: >-
+          Largest version-update-script diff version-pr applies, in bytes
+          (#1753), at most 16777216 (16 MiB). Enforced, with binary hunks
+          refused, when this, hook-max-diff-files, hook-allowed-paths or
+          hook-allowed-endpoints is set; empty there means 4194304 (4 MiB).
+          With none of them set, no cap applies, as before.
+        required: false
+        type: string
+        default: ""
+      hook-max-diff-files:
+        description: >-
+          Most paths a version-update-script diff may touch (a rename counts
+          twice) (#1753), at most 500. Enforced under the same rule as
+          hook-max-diff-bytes; empty there means 50.
+        required: false
+        type: string
+        default: ""
+      hook-bun-version:
+        description: >-
+          Exact Bun version (X.Y.Z) installed in the version-update-hook job
+          before the script, without cache or token (#1753). Empty skips.
+        required: false
+        type: string
+        default: ""
+      hook-bun-version-file:
+        description: >-
+          Instead of hook-bun-version: a package.json, .bun-version,
+          .tool-versions or .bumrc in the checkout (regular file, no symlink)
+          holding an exact Bun version X.Y.Z, read as setup-bun reads it and
+          installed as that exact version (#1753).
+        required: false
+        type: string
+        default: ""
+      hook-node-version:
+        description: >-
+          Exact Node.js version (X.Y.Z) installed in the version-update-hook
+          job before the script, without package-manager cache or token
+          (#1753). Empty skips.
+        required: false
+        type: string
+        default: ""
       release-metadata-container-package:
         # yamllint disable-line rule:line-length
         description: >-
@@ -280,6 +344,8 @@ env:
     release-assets.githubusercontent.com:443 uploads.github.com:443
     pipelines.actions.githubusercontent.com:443 pypi.org:443 files.pythonhosted.org:443
     static.rust-lang.org:443 crates.io:443 static.crates.io:443 index.crates.io:443"}
+  LGTM_CI_EGRESS_HOOK_APPROVED: >-
+    registry.npmjs.org:443 release-assets.githubusercontent.com:443
   # lgtm-ci-egress-presets:end
 
 jobs:
@@ -680,6 +746,188 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Validate version update hook inputs
+        # Before the App token and any caller-dependent step (#1753). Runs
+        # only when a hook input differs from its default.
+        if: >-
+          inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+          || inputs.hook-bun-version != '' || inputs.hook-bun-version-file != ''
+          || inputs.hook-node-version != ''
+          || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != ''
+        shell: bash
+        env:
+          VERSION_UPDATE_SCRIPT: ${{ inputs.version-update-script }}
+          APPROVED_HOOK_ENDPOINTS: ${{ env.LGTM_CI_EGRESS_HOOK_APPROVED }}
+          HOOK_ALLOWED_ENDPOINTS: ${{ inputs.hook-allowed-endpoints }}
+          HOOK_ALLOWED_PATHS: ${{ inputs.hook-allowed-paths }}
+          HOOK_MAX_DIFF_BYTES: ${{ inputs.hook-max-diff-bytes }}
+          HOOK_MAX_DIFF_FILES: ${{ inputs.hook-max-diff-files }}
+          HOOK_BUN_VERSION: ${{ inputs.hook-bun-version }}
+          HOOK_BUN_VERSION_FILE: ${{ inputs.hook-bun-version-file }}
+          HOOK_NODE_VERSION: ${{ inputs.hook-node-version }}
+        run: |
+          # lgtm-ci-inline:begin validate-hook-inputs
+          # Generated from scripts/ci/bootstrap/validate-hook-inputs.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before any checkout.
+          # Byte semantics for ${#x} and the character classes below.
+          LC_ALL=C
+          refuse() {
+            printf '::error title=%s::%s\n' "$1" "$2"
+            exit 1
+          }
+          hosts="${HOOK_ALLOWED_ENDPOINTS:-}"
+          paths="${HOOK_ALLOWED_PATHS:-}"
+          bun="${HOOK_BUN_VERSION:-}"
+          bun_file="${HOOK_BUN_VERSION_FILE:-}"
+          node="${HOOK_NODE_VERSION:-}"
+          max_bytes="${HOOK_MAX_DIFF_BYTES:-}"
+          max_files="${HOOK_MAX_DIFF_FILES:-}"
+          version_re='^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'
+          path_re='^[A-Za-z0-9._+@=,~-]+(/[A-Za-z0-9._+@=,~-]+)*$'
+          host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+:443$'
+          control_re=$'[^ -~\t\n]'
+          # A path check shared by the path list and the Bun version file. Prints the
+          # reason and returns 1 when the path is refused.
+          path_problem() {
+            local path="$1" lower
+            lower="${path,,}"
+            if [[ ! "$path" =~ $path_re ]]; then
+              printf '%s' "not an exact relative file path (A-Z a-z 0-9 . _ - + @ = , ~ /)"
+            elif [[ "/$path/" == */./* || "/$path/" == */../* ]]; then
+              printf '%s' "has a . or .. segment"
+            elif [[ "$lower" == .github/* || "$lower" == .git/* || "$lower" == .lgtm-ci-tooling/* ]]; then
+              printf '%s' "is under .github, .git or .lgtm-ci-tooling"
+            elif [[ "${lower##*/}" == .gitattributes || "${lower##*/}" == .gitmodules ]]; then
+              printf '%s' "is git configuration (.gitattributes, .gitmodules)"
+            else
+              return 0
+            fi
+            return 1
+          }
+
+          set_inputs=()
+          [[ -z "$hosts" ]] || set_inputs+=(hook-allowed-endpoints)
+          [[ -z "$paths" ]] || set_inputs+=(hook-allowed-paths)
+          [[ -z "$bun" ]] || set_inputs+=(hook-bun-version)
+          [[ -z "$bun_file" ]] || set_inputs+=(hook-bun-version-file)
+          [[ -z "$node" ]] || set_inputs+=(hook-node-version)
+          if [[ -z "${VERSION_UPDATE_SCRIPT:-}" && "${#set_inputs[@]}" -gt 0 ]]; then
+            refuse "hook inputs without a hook" \
+              "${set_inputs[*]} only apply to the version-update-hook job; set version-update-script or remove them"
+          fi
+
+          if [[ -n "$max_bytes" ]] && { [[ ! "$max_bytes" =~ ^[1-9][0-9]{0,7}$ ]] || ((max_bytes > 16777216)); }; then
+            refuse "hook-max-diff-bytes refused" \
+              "'${max_bytes}' is not an integer from 1 to 16777216 (16 MiB)"
+          fi
+          if [[ -n "$max_files" ]] && { [[ ! "$max_files" =~ ^[1-9][0-9]{0,2}$ ]] || ((max_files > 500)); }; then
+            refuse "hook-max-diff-files refused" "'${max_files}' is not an integer from 1 to 500"
+          fi
+
+          if [[ -n "$bun" && -n "$bun_file" ]]; then
+            refuse "hook-bun-version refused" "set hook-bun-version or hook-bun-version-file, not both"
+          fi
+          [[ -z "$bun" || "$bun" =~ $version_re ]] ||
+            refuse "hook-bun-version refused" "'${bun}' is not an exact version X.Y.Z"
+          [[ -z "$node" || "$node" =~ $version_re ]] ||
+            refuse "hook-node-version refused" "'${node}' is not an exact version X.Y.Z"
+          if [[ -n "$bun_file" ]]; then
+            reason="$(path_problem "$bun_file")" ||
+              refuse "hook-bun-version-file refused" "'${bun_file}' ${reason}"
+            case "${bun_file##*/}" in
+              package.json | .bun-version | .tool-versions | .bumrc) ;;
+              *)
+                refuse "hook-bun-version-file refused" \
+                  "'${bun_file}' is not package.json, .bun-version, .tool-versions or .bumrc"
+                ;;
+            esac
+          fi
+
+          if [[ -n "$paths" ]]; then
+            ((${#paths} <= 65536)) ||
+              refuse "hook-allowed-paths refused" "the list is longer than 65536 bytes"
+            [[ ! "$paths" =~ $control_re ]] ||
+              refuse "hook-allowed-paths refused" "the list holds a control character"
+            declare -A seen_paths=()
+            count=0
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              count=$((count + 1))
+              ((count <= 500)) || refuse "hook-allowed-paths refused" "more than 500 paths"
+              reason="$(path_problem "$line")" ||
+                refuse "hook-allowed-paths refused" "'${line}' ${reason}"
+              [[ -z "${seen_paths[$line]:-}" ]] ||
+                refuse "hook-allowed-paths refused" "'${line}' is a duplicate"
+              seen_paths[$line]=1
+            done <<< "$paths"
+            ((count > 0)) ||
+              refuse "hook-allowed-paths refused" "the list is supplied but has no entries"
+          fi
+
+          if [[ -n "$hosts" ]]; then
+            approved="${APPROVED_HOOK_ENDPOINTS:-}"
+            read -r -a approved_list <<< "$approved" || true
+            [[ "${#approved_list[@]}" -gt 0 ]] ||
+              refuse "approved hook hosts unreadable" "the workflow carries no approved hook host list"
+            for entry in "${approved_list[@]}"; do
+              [[ "$entry" =~ $host_re ]] ||
+                refuse "approved hook hosts unreadable" "'${entry}' in the approved list is malformed"
+            done
+            ((${#hosts} <= 512)) ||
+              refuse "hook-allowed-endpoints refused" "the input is longer than 512 bytes"
+            [[ ! "$hosts" =~ $control_re ]] ||
+              refuse "hook-allowed-endpoints refused" \
+                "the input holds a control character; separate entries with spaces or newlines"
+            declare -A seen_hosts=()
+            count=0
+            read -r -d '' -a requested <<< "$hosts" || true
+            [[ "${#requested[@]}" -gt 0 ]] ||
+              refuse "hook-allowed-endpoints refused" "the input is supplied but has no entries"
+            for entry in "${requested[@]}"; do
+              count=$((count + 1))
+              host="${entry%:*}"
+              if [[ "$entry" == *://* ]]; then
+                reason="has a scheme"
+              elif [[ "$entry" == *@* ]]; then
+                reason="has userinfo"
+              elif [[ "$entry" == */* ]]; then
+                reason="has a path"
+              elif [[ "$entry" == *\** ]]; then
+                reason="is a wildcard"
+              elif [[ "$entry" == \[* || "$host" =~ ^[0-9.]+$ ]]; then
+                reason="is an IP literal"
+              elif [[ "$entry" != *:443 ]]; then
+                reason="is not host:443 (only port 443 is accepted)"
+              elif [[ ! "$entry" =~ $host_re ]]; then
+                reason="is not canonical (lowercase host name, no trailing dot, then :443)"
+              elif [[ -n "${seen_hosts[$entry]:-}" ]]; then
+                reason="is a duplicate"
+              elif [[ " ${approved_list[*]} " != *" ${entry} "* ]]; then
+                reason="is not on the approved list (${approved_list[*]}); adding a host is an owner decision"
+              elif ((count > ${#approved_list[@]})); then
+                # Defence in depth: unreachable while membership and duplicates are
+                # checked above, kept so a future list edit cannot lift the bound.
+                reason="is one entry more than the approved list holds"
+              else
+                seen_hosts[$entry]=1
+                continue
+              fi
+              refuse "hook-allowed-endpoints refused" "${entry} ${reason}"
+            done
+            runner="${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}"
+            if [[ "$runner" != github-hosted/Linux ]]; then
+              line="harden-runner block mode is enforced only on GitHub-hosted Linux runners;"
+              line+=" this runner is '${runner}'. Remove hook-allowed-endpoints or use a"
+              line+=" GitHub-hosted Linux runner"
+              refuse "hook-allowed-endpoints needs enforced egress" "$line"
+            fi
+            [[ -n "$paths" ]] ||
+              refuse "hook-allowed-paths required" \
+                "hook-allowed-endpoints needs hook-allowed-paths: the exact files the hook may change"
+          fi
+          echo "version update hook inputs accepted"
+          # lgtm-ci-inline:end validate-hook-inputs
       - name: Select GitHub App credential
         id: app-cred
         shell: bash
@@ -1083,12 +1331,18 @@ jobs:
         uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
         with:
           egress-policy: ${{ inputs.egress-policy }}
+          # The job's base list (the same expression as every other job), then
+          # the caller's hook-allowed-endpoints (#1753): only this job gets
+          # them. They never select a preset. prepare validated them against
+          # the approved list before this job could start, and the next steps
+          # validate them again before the checkout.
           allowed-endpoints: >-
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
             fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'release-version-pr'],
             inputs.allowed-endpoints) }}
+            ${{ inputs.hook-allowed-endpoints }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
@@ -1427,6 +1681,187 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Validate version update hook inputs
+        # Again in this job, before its checkout, on its own runner (#1753).
+        if: >-
+          inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+          || inputs.hook-bun-version != '' || inputs.hook-bun-version-file != ''
+          || inputs.hook-node-version != ''
+          || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != ''
+        shell: bash
+        env:
+          VERSION_UPDATE_SCRIPT: ${{ inputs.version-update-script }}
+          APPROVED_HOOK_ENDPOINTS: ${{ env.LGTM_CI_EGRESS_HOOK_APPROVED }}
+          HOOK_ALLOWED_ENDPOINTS: ${{ inputs.hook-allowed-endpoints }}
+          HOOK_ALLOWED_PATHS: ${{ inputs.hook-allowed-paths }}
+          HOOK_MAX_DIFF_BYTES: ${{ inputs.hook-max-diff-bytes }}
+          HOOK_MAX_DIFF_FILES: ${{ inputs.hook-max-diff-files }}
+          HOOK_BUN_VERSION: ${{ inputs.hook-bun-version }}
+          HOOK_BUN_VERSION_FILE: ${{ inputs.hook-bun-version-file }}
+          HOOK_NODE_VERSION: ${{ inputs.hook-node-version }}
+        run: |
+          # lgtm-ci-inline:begin validate-hook-inputs
+          # Generated from scripts/ci/bootstrap/validate-hook-inputs.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before any checkout.
+          # Byte semantics for ${#x} and the character classes below.
+          LC_ALL=C
+          refuse() {
+            printf '::error title=%s::%s\n' "$1" "$2"
+            exit 1
+          }
+          hosts="${HOOK_ALLOWED_ENDPOINTS:-}"
+          paths="${HOOK_ALLOWED_PATHS:-}"
+          bun="${HOOK_BUN_VERSION:-}"
+          bun_file="${HOOK_BUN_VERSION_FILE:-}"
+          node="${HOOK_NODE_VERSION:-}"
+          max_bytes="${HOOK_MAX_DIFF_BYTES:-}"
+          max_files="${HOOK_MAX_DIFF_FILES:-}"
+          version_re='^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'
+          path_re='^[A-Za-z0-9._+@=,~-]+(/[A-Za-z0-9._+@=,~-]+)*$'
+          host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+:443$'
+          control_re=$'[^ -~\t\n]'
+          # A path check shared by the path list and the Bun version file. Prints the
+          # reason and returns 1 when the path is refused.
+          path_problem() {
+            local path="$1" lower
+            lower="${path,,}"
+            if [[ ! "$path" =~ $path_re ]]; then
+              printf '%s' "not an exact relative file path (A-Z a-z 0-9 . _ - + @ = , ~ /)"
+            elif [[ "/$path/" == */./* || "/$path/" == */../* ]]; then
+              printf '%s' "has a . or .. segment"
+            elif [[ "$lower" == .github/* || "$lower" == .git/* || "$lower" == .lgtm-ci-tooling/* ]]; then
+              printf '%s' "is under .github, .git or .lgtm-ci-tooling"
+            elif [[ "${lower##*/}" == .gitattributes || "${lower##*/}" == .gitmodules ]]; then
+              printf '%s' "is git configuration (.gitattributes, .gitmodules)"
+            else
+              return 0
+            fi
+            return 1
+          }
+
+          set_inputs=()
+          [[ -z "$hosts" ]] || set_inputs+=(hook-allowed-endpoints)
+          [[ -z "$paths" ]] || set_inputs+=(hook-allowed-paths)
+          [[ -z "$bun" ]] || set_inputs+=(hook-bun-version)
+          [[ -z "$bun_file" ]] || set_inputs+=(hook-bun-version-file)
+          [[ -z "$node" ]] || set_inputs+=(hook-node-version)
+          if [[ -z "${VERSION_UPDATE_SCRIPT:-}" && "${#set_inputs[@]}" -gt 0 ]]; then
+            refuse "hook inputs without a hook" \
+              "${set_inputs[*]} only apply to the version-update-hook job; set version-update-script or remove them"
+          fi
+
+          if [[ -n "$max_bytes" ]] && { [[ ! "$max_bytes" =~ ^[1-9][0-9]{0,7}$ ]] || ((max_bytes > 16777216)); }; then
+            refuse "hook-max-diff-bytes refused" \
+              "'${max_bytes}' is not an integer from 1 to 16777216 (16 MiB)"
+          fi
+          if [[ -n "$max_files" ]] && { [[ ! "$max_files" =~ ^[1-9][0-9]{0,2}$ ]] || ((max_files > 500)); }; then
+            refuse "hook-max-diff-files refused" "'${max_files}' is not an integer from 1 to 500"
+          fi
+
+          if [[ -n "$bun" && -n "$bun_file" ]]; then
+            refuse "hook-bun-version refused" "set hook-bun-version or hook-bun-version-file, not both"
+          fi
+          [[ -z "$bun" || "$bun" =~ $version_re ]] ||
+            refuse "hook-bun-version refused" "'${bun}' is not an exact version X.Y.Z"
+          [[ -z "$node" || "$node" =~ $version_re ]] ||
+            refuse "hook-node-version refused" "'${node}' is not an exact version X.Y.Z"
+          if [[ -n "$bun_file" ]]; then
+            reason="$(path_problem "$bun_file")" ||
+              refuse "hook-bun-version-file refused" "'${bun_file}' ${reason}"
+            case "${bun_file##*/}" in
+              package.json | .bun-version | .tool-versions | .bumrc) ;;
+              *)
+                refuse "hook-bun-version-file refused" \
+                  "'${bun_file}' is not package.json, .bun-version, .tool-versions or .bumrc"
+                ;;
+            esac
+          fi
+
+          if [[ -n "$paths" ]]; then
+            ((${#paths} <= 65536)) ||
+              refuse "hook-allowed-paths refused" "the list is longer than 65536 bytes"
+            [[ ! "$paths" =~ $control_re ]] ||
+              refuse "hook-allowed-paths refused" "the list holds a control character"
+            declare -A seen_paths=()
+            count=0
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              count=$((count + 1))
+              ((count <= 500)) || refuse "hook-allowed-paths refused" "more than 500 paths"
+              reason="$(path_problem "$line")" ||
+                refuse "hook-allowed-paths refused" "'${line}' ${reason}"
+              [[ -z "${seen_paths[$line]:-}" ]] ||
+                refuse "hook-allowed-paths refused" "'${line}' is a duplicate"
+              seen_paths[$line]=1
+            done <<< "$paths"
+            ((count > 0)) ||
+              refuse "hook-allowed-paths refused" "the list is supplied but has no entries"
+          fi
+
+          if [[ -n "$hosts" ]]; then
+            approved="${APPROVED_HOOK_ENDPOINTS:-}"
+            read -r -a approved_list <<< "$approved" || true
+            [[ "${#approved_list[@]}" -gt 0 ]] ||
+              refuse "approved hook hosts unreadable" "the workflow carries no approved hook host list"
+            for entry in "${approved_list[@]}"; do
+              [[ "$entry" =~ $host_re ]] ||
+                refuse "approved hook hosts unreadable" "'${entry}' in the approved list is malformed"
+            done
+            ((${#hosts} <= 512)) ||
+              refuse "hook-allowed-endpoints refused" "the input is longer than 512 bytes"
+            [[ ! "$hosts" =~ $control_re ]] ||
+              refuse "hook-allowed-endpoints refused" \
+                "the input holds a control character; separate entries with spaces or newlines"
+            declare -A seen_hosts=()
+            count=0
+            read -r -d '' -a requested <<< "$hosts" || true
+            [[ "${#requested[@]}" -gt 0 ]] ||
+              refuse "hook-allowed-endpoints refused" "the input is supplied but has no entries"
+            for entry in "${requested[@]}"; do
+              count=$((count + 1))
+              host="${entry%:*}"
+              if [[ "$entry" == *://* ]]; then
+                reason="has a scheme"
+              elif [[ "$entry" == *@* ]]; then
+                reason="has userinfo"
+              elif [[ "$entry" == */* ]]; then
+                reason="has a path"
+              elif [[ "$entry" == *\** ]]; then
+                reason="is a wildcard"
+              elif [[ "$entry" == \[* || "$host" =~ ^[0-9.]+$ ]]; then
+                reason="is an IP literal"
+              elif [[ "$entry" != *:443 ]]; then
+                reason="is not host:443 (only port 443 is accepted)"
+              elif [[ ! "$entry" =~ $host_re ]]; then
+                reason="is not canonical (lowercase host name, no trailing dot, then :443)"
+              elif [[ -n "${seen_hosts[$entry]:-}" ]]; then
+                reason="is a duplicate"
+              elif [[ " ${approved_list[*]} " != *" ${entry} "* ]]; then
+                reason="is not on the approved list (${approved_list[*]}); adding a host is an owner decision"
+              elif ((count > ${#approved_list[@]})); then
+                # Defence in depth: unreachable while membership and duplicates are
+                # checked above, kept so a future list edit cannot lift the bound.
+                reason="is one entry more than the approved list holds"
+              else
+                seen_hosts[$entry]=1
+                continue
+              fi
+              refuse "hook-allowed-endpoints refused" "${entry} ${reason}"
+            done
+            runner="${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}"
+            if [[ "$runner" != github-hosted/Linux ]]; then
+              line="harden-runner block mode is enforced only on GitHub-hosted Linux runners;"
+              line+=" this runner is '${runner}'. Remove hook-allowed-endpoints or use a"
+              line+=" GitHub-hosted Linux runner"
+              refuse "hook-allowed-endpoints needs enforced egress" "$line"
+            fi
+            [[ -n "$paths" ]] ||
+              refuse "hook-allowed-paths required" \
+                "hook-allowed-endpoints needs hook-allowed-paths: the exact files the hook may change"
+          fi
+          echo "version update hook inputs accepted"
+          # lgtm-ci-inline:end validate-hook-inputs
       - name: Checkout repository
         # The base prepare computed on (#910), not the event commit; a
         # missing base fails the checkout instead of building on another.
@@ -1539,6 +1974,38 @@ jobs:
           MANIFESTS: ${{ inputs.manifests }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/ecosystems/_manifests_runner.sh
+      # The hook's toolchain (#1753), right before the hook: the pinned setup
+      # actions of reusable-test-node.yml, with their cache off and an empty
+      # token. Neither needs a token for a public download of an exact
+      # version; with none set they send no Authorization header.
+      - name: Check hook Bun version file
+        # The file must yield an exact X.Y.Z; setup-bun gets that version, not
+        # the file, so it never falls back to a range, latest or another file.
+        if: inputs.hook-bun-version-file != ''
+        id: bun-version-file
+        shell: bash
+        env:
+          VERSION_FILE: ${{ inputs.hook-bun-version-file }}
+        run: .lgtm-ci-tooling/scripts/ci/release/check-hook-version-file.sh
+      - name: Setup Bun for the version update hook
+        if: inputs.hook-bun-version != '' || inputs.hook-bun-version-file != ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # A missing output cannot happen (the check step fails the job
+          # first); were it empty, no version would mean "latest", so the
+          # fallback is a value setup-bun cannot resolve.
+          bun-version: >-
+            ${{ inputs.hook-bun-version || steps.bun-version-file.outputs.version
+            || 'unresolved-version' }}
+          no-cache: true
+          token: ""
+      - name: Setup Node.js for the version update hook
+        if: inputs.hook-node-version != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.hook-node-version }}
+          package-manager-cache: false
+          token: ""
       - name: Validate version update script
         id: validate-script
         shell: bash
@@ -1552,6 +2019,19 @@ jobs:
           SCRIPT_PATH: ${{ steps.validate-script.outputs.resolved }}
           RELEASE_METADATA_PATH: ${{ runner.temp }}/release-metadata/release-metadata.json
           OUTPUT_DIR: ${{ runner.temp }}/version-update-changes
+          # The early, readable copy of the version-pr check (#1753); the
+          # hook can alter this job, so version-pr stays the authority. A cap
+          # is enforced only when hook hosts, a path list or a cap is set;
+          # otherwise both are empty and nothing changes from before #1753.
+          HOOK_ALLOWED_PATHS: ${{ inputs.hook-allowed-paths }}
+          HOOK_MAX_DIFF_BYTES: >-
+            ${{ (inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+            || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != '')
+            && (inputs.hook-max-diff-bytes || '4194304') || '' }}
+          HOOK_MAX_DIFF_FILES: >-
+            ${{ (inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+            || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != '')
+            && (inputs.hook-max-diff-files || '50') || '' }}
         run: .lgtm-ci-tooling/scripts/ci/release/run-version-update-hook.sh
       - name: Upload version update changes
         # yamllint disable-line rule:line-length
@@ -2042,6 +2522,19 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Refuse version update hook inputs without a hook
+        # The hook inputs apply to the version-update-hook job only; without
+        # a version-update-script there is none (#1753). Before the token.
+        if: >-
+          inputs.version-update-script == ''
+          && (inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+          || inputs.hook-bun-version != '' || inputs.hook-bun-version-file != ''
+          || inputs.hook-node-version != ''
+          || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != '')
+        shell: bash
+        run: |
+          echo "::error title=hook inputs without a hook::set version-update-script or remove the hook-* inputs"
+          exit 1
       - name: Checkout repository
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2406,6 +2899,18 @@ jobs:
           # Only a diff the hook built in this run attempt (#910): a skipped
           # hook (prepare deferred a conflict that has since gone) is red.
           HOOK_RESULT: ${{ needs.version-update-hook.result }}
+          # The caller's path list and caps (#1753). A cap is enforced only when
+          # hook hosts, a path list or a cap is set; otherwise both are empty
+          # and the diff is checked exactly as before #1753.
+          HOOK_ALLOWED_PATHS: ${{ inputs.hook-allowed-paths }}
+          HOOK_MAX_DIFF_BYTES: >-
+            ${{ (inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+            || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != '')
+            && (inputs.hook-max-diff-bytes || '4194304') || '' }}
+          HOOK_MAX_DIFF_FILES: >-
+            ${{ (inputs.hook-allowed-endpoints != '' || inputs.hook-allowed-paths != ''
+            || inputs.hook-max-diff-bytes != '' || inputs.hook-max-diff-files != '')
+            && (inputs.hook-max-diff-files || '50') || '' }}
         run: .lgtm-ci-tooling/scripts/ci/release/apply-version-update-changes.sh
       - name: Refuse workflow file changes
         # Without workflows: write the push would be rejected late and

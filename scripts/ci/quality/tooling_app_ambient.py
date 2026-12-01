@@ -73,7 +73,8 @@ from typing import Protocol
 
 from tooling_token_yaml import MAPPING, SCALAR, Node, descend, fields, parse
 
-# The generated blocks live in scripts/ci/bootstrap/sync_inline_blocks.py.
+# The generated blocks are registered in scripts/ci/bootstrap/inline_block_registry.py
+# and read through sync_inline_blocks.py.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bootstrap"))
 import sync_inline_blocks  # noqa: E402  # pylint: disable=wrong-import-position
 
@@ -120,6 +121,7 @@ ENV_KEYS = {
     "LGTM_CI_EGRESS_PRESETS": "generated egress preset map read by harden-runner",
     "LGTM_CI_EGRESS_RESULTS_STORAGE": "generated results storage hosts (harden-runner)",
     "LGTM_CI_EGRESS_RESULTS_STORAGE_PRESETS": "generated: presets using that storage",
+    "LGTM_CI_EGRESS_HOOK_APPROVED": "generated: hosts a version hook may add (#1753)",
     "LGTM_CI_TOOLING_APP_ID_SET": "tooling App flag: is the client ID set",
     "LGTM_CI_TOOLING_APP_KEY_SET": "tooling App flag: is the private key set",
     "LGTM_CI_TOOLING_APP_NEEDED": "tooling App: will a tooling consumer run",
@@ -152,6 +154,21 @@ PRE_MINT_BLOCKS = {
     ),
     "fail-unknown-egress-preset": frozenset({"EGRESS_PRESET"}),
     "select-app-credential": frozenset({"APP_ID", "APP_CLIENT_ID"}),
+    # reusable-release-version-pr.yml (#1753): checks the hook inputs and
+    # fails, before the App token; reads no token.
+    "validate-hook-inputs": frozenset(
+        {
+            "VERSION_UPDATE_SCRIPT",
+            "APPROVED_HOOK_ENDPOINTS",
+            "HOOK_ALLOWED_ENDPOINTS",
+            "HOOK_ALLOWED_PATHS",
+            "HOOK_MAX_DIFF_BYTES",
+            "HOOK_MAX_DIFF_FILES",
+            "HOOK_BUN_VERSION",
+            "HOOK_BUN_VERSION_FILE",
+            "HOOK_NODE_VERSION",
+        },
+    ),
     # reusable-vuln-suppression-check.yml (#1687, #1691): which token opens
     # the cleanup PR. Four booleans in; mode=app or mode=github-token out.
     "select-cleanup-token": frozenset(
@@ -188,6 +205,11 @@ PRE_MINT_SCRIPTS = {
         "exit 1\n"
     ): frozenset(),
     _pipeline_skip(): frozenset(),
+    # reusable-release-version-pr.yml version-pr (#1753): hook inputs, no hook.
+    (
+        'echo "::error title=hook inputs without a hook::set version-update-script '
+        'or remove the hook-* inputs"\nexit 1\n'
+    ): frozenset(),
 }
 USES_KEYS = frozenset({"name", "id", "if", "uses", "with"})
 RUN_KEYS = frozenset({"name", "id", "if", "shell", "env", "run"})

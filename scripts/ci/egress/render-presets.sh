@@ -6,6 +6,7 @@
 #   bash scripts/ci/egress/render-presets.sh                      # YAML env block, every preset
 #   bash scripts/ci/egress/render-presets.sh --presets a,b        # YAML env block, presets a and b
 #   bash scripts/ci/egress/render-presets.sh --json [--presets a,b]  # effective map, compact JSON
+#   bash scripts/ci/egress/render-presets.sh --presets a,b --with-hook-approved  # plus hook hosts
 #
 # step-security/harden-runner installs its agent in the action pre hook, before
 # any step runs, so a reusable workflow cannot read presets.sh at run time: the
@@ -38,6 +39,15 @@
 # own, such as a wrapper that only forwards egress-preset to the reusables it
 # calls. --json ignores it.
 #
+# --with-hook-approved appends a third kind of key, for a workflow that reads
+# it (#1753): the hosts a caller may add to the version-update-hook job of
+# reusable-release-version-pr.yml (egress_hook_approved_endpoints), which its
+# input validator compares hook-allowed-endpoints with:
+#
+#   LGTM_CI_EGRESS_HOOK_APPROVED: >-              <host> <host> ...
+#
+# --json ignores it.
+#
 # Map and storage values are YAML `>-` folded scalars, one line per entry,
 # long entries wrapped at host boundaries. YAML folding joins the lines with
 # single spaces, which land either between two hosts (harden-runner splits on
@@ -64,15 +74,18 @@ WRAP_WIDTH="${EGRESS_RENDER_WRAP_WIDTH:-100}"
 MAP_KEY="LGTM_CI_EGRESS_PRESETS"
 STORAGE_PRESETS_KEY="LGTM_CI_EGRESS_RESULTS_STORAGE_PRESETS"
 STORAGE_KEY="LGTM_CI_EGRESS_RESULTS_STORAGE"
+HOOK_APPROVED_KEY="LGTM_CI_EGRESS_HOOK_APPROVED"
 
 usage() {
-	echo "usage: $0 [--json] [--presets NAME[,NAME...]] [--without-results-storage]" >&2
+	echo "usage: $0 [--json] [--presets NAME[,NAME...]] [--without-results-storage]" \
+		"[--with-hook-approved]" >&2
 	exit 2
 }
 
 mode="folded"
 selected=""
 with_storage=1
+with_hook_approved=0
 while (($#)); do
 	case "$1" in
 	--json) mode="json" ;;
@@ -82,6 +95,7 @@ while (($#)); do
 		shift
 		;;
 	--without-results-storage) with_storage=0 ;;
+	--with-hook-approved) with_hook_approved=1 ;;
 	*) usage ;;
 	esac
 	shift
@@ -189,19 +203,30 @@ for i in "${!names[@]}"; do
 	emit_entry "$prefix" "$value" "$suffix"
 done
 
-((${#storage_names[@]})) || exit 0
+if ((${#storage_names[@]})); then
+	list=""
+	for name in "${storage_names[@]}"; do
+		list+="${list:+,}\"${name}\""
+	done
+	printf '%s: >-\n' "$STORAGE_PRESETS_KEY"
+	printf '  [%s]\n' "$list"
 
-list=""
-for name in "${storage_names[@]}"; do
-	list+="${list:+,}\"${name}\""
-done
-printf '%s: >-\n' "$STORAGE_PRESETS_KEY"
-printf '  [%s]\n' "$list"
+	storage="$(egress_github_results_storage_endpoints)" || exit 1
+	[[ -n "$storage" ]] || {
+		echo "render-presets.sh: results storage rendered empty" >&2
+		exit 1
+	}
+	printf '%s: >-\n' "$STORAGE_KEY"
+	emit_entry "" "$(printf '%s' "$storage" | tr '\n' ' ' | sed 's/ $//')" ""
+fi
 
-storage="$(egress_github_results_storage_endpoints)" || exit 1
-[[ -n "$storage" ]] || {
-	echo "render-presets.sh: results storage rendered empty" >&2
+((with_hook_approved)) || exit 0
+# Fails loudly rather than rendering an empty list, which the validator
+# would report as unreadable at run time.
+approved="$(egress_hook_approved_endpoints)" || exit 1
+[[ -n "$approved" ]] || {
+	echo "render-presets.sh: approved hook hosts rendered empty" >&2
 	exit 1
 }
-printf '%s: >-\n' "$STORAGE_KEY"
-emit_entry "" "$(printf '%s' "$storage" | tr '\n' ' ' | sed 's/ $//')" ""
+printf '%s: >-\n' "$HOOK_APPROVED_KEY"
+emit_entry "" "$(printf '%s' "$approved" | tr '\n' ' ' | sed 's/ $//')" ""

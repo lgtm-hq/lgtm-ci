@@ -166,6 +166,24 @@ that every attestation `bundle_url` the attestations API returns for a
 public release is still on it, and keeps a tracking issue open while it is
 not (`scripts/ci/maintenance/attestation-store-drift.sh`).
 
+**One job-scoped exception: the version-update hook (#1753).** In
+`reusable-release-version-pr.yml`, `hook-allowed-endpoints` adds hosts to the
+tokenless `version-update-hook` job only. That job's harden-runner value is
+the expression above followed by `${{ inputs.hook-allowed-endpoints }}`;
+`prepare` and `version-pr` keep exactly the expression above, in both modes
+and for every preset, `report-release-failure` keeps its fixed
+`github-minimal` selection, and the hook hosts never select or revive a
+preset. The input accepts only exact entries of a
+short approved list, `egress_hook_approved_endpoints` in `presets.sh`
+(today `registry.npmjs.org:443` and `release-assets.githubusercontent.com:443`),
+which the sync script renders as `env.LGTM_CI_EGRESS_HOOK_APPROVED` into the
+workflows that read it. **Adding a host to that list is an owner decision**:
+code fetched from it runs in the hook job and can write into the release
+pull request. `tests/python/test_release_hook_egress.py` evaluates every
+job's allow-list per mode, preset and hook value. The rules, the path list
+and the runner restriction are in
+[reusable-workflows.md](reusable-workflows.md#toolchain-extra-hosts-and-path-list-1753).
+
 Consequences of the contract:
 
 - **Add hosts to a preset, not to a workflow.** Edit `presets.sh`, run
@@ -2504,6 +2522,21 @@ an `if:` that only propagates dependency failure; its name is static, so a
 skipped job still reports `Create Version PR`. Contract:
 `tests/bats/integration/test_reusable_release_hook_isolation.bats`. See
 [reusable-workflows.md](reusable-workflows.md#version-update-hook-version-update-script).
+
+The hook job alone may get a Bun or Node toolchain (`hook-bun-version`,
+`hook-bun-version-file`, `hook-node-version`: the setup actions pinned in
+`reusable-test-node.yml`, cache off, `token: ""`) and approved extra hosts
+(`hook-allowed-endpoints`, see [Egress allowlists](#egress-allowlists)). Those
+hosts need `hook-allowed-paths`, the exact files the hook may change, which
+`version-pr` enforces with the existing scope check before `git apply`,
+together with `hook-max-diff-bytes` and `hook-max-diff-files` and a refusal
+of binary hunks and copies; a caller that sets none of these inputs keeps the uncapped
+check it had (#1753). The
+inputs are validated by a generated inline step in `prepare`, before the App
+token, and again in the hook job before its checkout; `version-pr` refuses
+them, before its token, when no `version-update-script` is set. Contract:
+`tests/python/test_release_hook_egress.py`. See
+[reusable-workflows.md](reusable-workflows.md#toolchain-extra-hosts-and-path-list-1753).
 
 **Built-in updaters run no caller code (#1545).** `version-pr` runs
 `scripts/ci/release/ecosystems/` (`ecosystems`, `manifests`) with the token

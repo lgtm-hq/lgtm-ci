@@ -841,3 +841,44 @@ unpinned_public_registration_hosts() {
 	assert_failure 1
 	assert_output ""
 }
+
+# --- #1753: hosts a caller may add to the version-update-hook job ------------
+
+@test "egress_hook_approved_endpoints: exactly the owner-approved hosts (#1753)" {
+	# shellcheck source=/dev/null
+	source "$PRESETS"
+	run egress_hook_approved_endpoints
+	assert_success
+	assert_output "$(printf '%s\n' registry.npmjs.org:443 release-assets.githubusercontent.com:443)"
+}
+
+@test "egress_hook_approved_endpoints: exact, canonical host:443 entries, no duplicates (#1753)" {
+	# shellcheck source=/dev/null
+	source "$PRESETS"
+	local hosts entry
+	hosts="$(egress_hook_approved_endpoints)"
+	while IFS= read -r entry; do
+		[[ "$entry" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+:443$ ]] || {
+			echo "not an exact canonical host:443: $entry" >&2
+			return 1
+		}
+	done <<<"$hosts"
+	[[ "$(sort -u <<<"$hosts" | wc -l)" -eq "$(wc -l <<<"$hosts")" ]]
+}
+
+@test "egress_hook_approved_endpoints: no entry under a public-registration domain (#1753)" {
+	# shellcheck source=/dev/null
+	source "$PRESETS"
+	local entry domain host hosts
+	hosts="$(egress_hook_approved_endpoints)"
+	[[ -n "$hosts" ]]
+	while IFS= read -r entry; do
+		host="${entry%:443}"
+		for domain in "${PUBLIC_REGISTRATION_DOMAINS[@]}"; do
+			[[ "$host" != "$domain" && "$host" != *".$domain" ]] || {
+				echo "$entry is under $domain" >&2
+				return 1
+			}
+		done
+	done <<<"$hosts"
+}

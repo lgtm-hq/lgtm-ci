@@ -44,6 +44,10 @@
 # name the declared set as `Accepted presets: a, b.` (whitespace and line
 # breaks aside), so the caller-facing documentation cannot drift either.
 #
+# A workflow that reads env.LGTM_CI_EGRESS_HOOK_APPROVED (the hosts a caller
+# may add to the version-update-hook job, #1753) gets that key rendered after
+# the map (render-presets.sh --with-hook-approved); no other workflow does.
+#
 # Workflows without the markers are skipped (and listed in --check so a new
 # reusable cannot ship without the map). The BATS contract test runs
 # `--check`; after editing scripts/ci/lib/egress/presets.sh, a declaration or
@@ -226,6 +230,7 @@ for workflow in "$WORKFLOWS_DIR"/*.yml; do
 	# egress-preset) gets no results storage hosts: nothing would read them.
 	storage_flag=()
 	[[ -n "$(selectors "$workflow")" ]] || storage_flag=(--without-results-storage)
+	grep -qF 'env.LGTM_CI_EGRESS_HOOK_APPROVED' "$workflow" && storage_flag+=(--with-hook-approved)
 	bash "$SCRIPT_DIR/render-presets.sh" --presets "$accepted" ${storage_flag[@]+"${storage_flag[@]}"} >"$rendered"
 
 	# Splice: everything before the begin marker, the marker, the rendered

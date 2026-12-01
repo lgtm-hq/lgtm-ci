@@ -51,7 +51,6 @@ import re
 import sys
 import textwrap
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -65,111 +64,24 @@ MARKER = re.compile(
 )
 
 
-@dataclass(frozen=True)
-class Block:
-    """One generated inline block.
+# The registry lives beside this script; importers that load this module by
+# path (tests, the inline-shell and tooling-token validators) may not have its
+# directory on sys.path yet.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 
-    Attributes:
-        script: Source script path relative to the repository root.
-        copies: Number of marker pairs the workflows must carry in total.
-        reason: Why the copy is inline instead of a call to the script file,
-            completing "Inline because ...". It goes into every copy's header
-            and into docs/inline-shell.md.
-    """
+# pylint: disable-next=wrong-import-position
+from inline_block_registry import BLOCKS, Block  # noqa: E402
 
-    script: str
-    copies: int
-    reason: str
-
-
-BLOCKS: dict[str, Block] = {
-    # The "Fail on unknown egress-preset" step right after the harden-runner
-    # agent check of every reusable that takes egress-preset (#913, #1624).
-    "fail-unknown-egress-preset": Block(
-        script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=103,
-        reason=("it runs after harden-runner, before any checkout"),
-    ),
-    "install-verified-trivy": Block(
-        script="scripts/ci/bootstrap/install-verified-trivy.sh",
-        copies=4,
-        reason=(
-            "on GHES the caller selects the tooling tree, which must not control "
-            "Trivy's checksums"
-        ),
-    ),
-    "refuse-diverging-tooling-ref": Block(
-        script=".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
-        copies=12,
-        reason="it judges the tooling checkout, which must not supply its verdict",
-    ),
-    # Three in the release reusables, one in the vuln-suppression cleanup job
-    # (#1687).
-    "select-app-credential": Block(
-        script="scripts/ci/bootstrap/select-app-credential.sh",
-        copies=4,
-        reason="it runs before the tooling checkout, which needs its token",
-    ),
-    # The "Check cleanup token credential" step of the vuln-suppression
-    # cleanup job (#1687, #1691).
-    "select-cleanup-token": Block(
-        script="scripts/ci/bootstrap/select-cleanup-token.sh",
-        copies=1,
-        reason="it runs before the repository checkout, which needs its token",
-    ),
-    # The hook tooling in the version-update-hook job, and the tooling the
-    # version-pr job moved out before PR creation (#1622), both in
-    # reusable-release-version-pr.yml.
-    "verify-extract-hook-tooling": Block(
-        script="scripts/ci/bootstrap/verify-extract-hook-tooling.sh",
-        copies=2,
-        reason=("it puts the tooling on disk and must not run code from it"),
-    ),
-    # The optional tooling App credential (#1622): the presence flags in the
-    # `env:` of each job that mints, and the check and mint steps right before
-    # that job's first tooling consumer. One pair per such job;
-    # validate_tooling_token.py pins their text and placement. 108 jobs, in
-    # every reusable with a tooling consumer: the pilot
-    # reusable-semantic-pr-title.yml (1), the test family (34; read-only
-    # variants included), the Docker, link-check, artifact-report and
-    # validate reusables (14), the quality-gate, publish, deploy, security
-    # and PR-automation reusables (36) and the build, release and package
-    # publishing reusables (23).
-    "tooling-app-flags": Block(
-        script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=108,
-        reason=("job env: entries cannot call a script"),
-    ),
-    "tooling-app-mint": Block(
-        script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=108,
-        reason=("they mint the token the tooling checkout uses"),
-    ),
-    # One after every step-security/harden-runner step except the Scorecard
-    # job's (#1203): 120 in .github/workflows and 2 in examples/.
-    # tests/python/test_harden_runner_verify_contract.py pins the placement
-    # and the exemption.
-    "verify-harden-runner-agent": Block(
-        script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=122,
-        reason=("it runs after harden-runner, before any checkout"),
-    ),
-    # The last step of every job that carries the verify step above (#1203),
-    # so the same 120 + 2, plus one right before each irreversible publish
-    # step (#1551): 36 in .github/workflows and 1 in examples/. The contract
-    # test pins their positions and if:.
-    "recheck-harden-runner-agent": Block(
-        script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=159,
-        reason="not every job checks the tooling out, and job steps can change it",
-    ),
-}
 # Blocks only the egress-profile generator writes, into an audit or none copy
 # (#1597); this script never writes or accepts them. A validator reading such
 # a copy compares each one with its source body, which names its generator.
 PROFILE_BLOCKS: dict[str, str] = {
     "egress-profile-notice": "scripts/ci/bootstrap/egress-profile-notice.sh",
 }
+
+__all__ = ["BLOCKS", "PROFILE_BLOCKS", "Block", "MarkerError", "main", "sync"]
 
 
 GENERATOR = "scripts/ci/bootstrap/sync_inline_blocks.py"
@@ -194,8 +106,9 @@ def source_body(block_id: str, root: Path = ROOT) -> list[str]:
         MarkerError: When the source lacks exactly one marker pair for the id.
     """
     block = BLOCKS.get(block_id)
-    path = root / (block.script if block else PROFILE_BLOCKS[block_id])
-    lines = path.read_text(encoding="utf-8").splitlines()
+    script: str = block.script if block else PROFILE_BLOCKS[block_id]
+    path = root / script
+    lines: list[str] = path.read_text(encoding="utf-8").splitlines()
     begins = [i for i, line in enumerate(lines) if _marker(line) == ("begin", block_id)]
     ends = [i for i, line in enumerate(lines) if _marker(line) == ("end", block_id)]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:

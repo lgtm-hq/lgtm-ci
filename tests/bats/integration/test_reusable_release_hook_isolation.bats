@@ -44,11 +44,15 @@ _assert_hook_job_isolated() {
 		return 1
 	}
 
-	# No secret, token or App-token reference of any spelling.
-	local forbidden
+	# No secret, token or App-token reference of any spelling. The one
+	# exception is an explicitly empty `token: ""` input of the hook's
+	# toolchain setup actions (#1753), which overrides their github.token
+	# default; test_release_hook_egress.py pins where it may appear.
+	local forbidden scanned
+	scanned="$(printf '%s\n' "$block" | grep -Ev '^          token: ""$')"
 	for forbidden in 'secrets\.' 'GH_TOKEN' 'GITHUB_TOKEN' 'github\.token' \
 		'app-token' 'create-github-app-token' 'token:'; do
-		if printf '%s\n' "$block" | grep -Eq "$forbidden"; then
+		if printf '%s\n' "$scanned" | grep -Eq "$forbidden"; then
 			echo "hook job references '${forbidden}'" >&2
 			return 1
 		fi

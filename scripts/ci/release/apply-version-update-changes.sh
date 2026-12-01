@@ -19,6 +19,10 @@
 #   HOOK_RESULT           - Optional; result of the version-update-hook job
 #                           in this run attempt. Anything but success is
 #                           refused before the diff is read (#910).
+#   HOOK_ALLOWED_PATHS, HOOK_MAX_DIFF_BYTES, HOOK_MAX_DIFF_FILES
+#                         - Optional; the caller's path list and caps (#1753),
+#                           enforced by check-version-update-diff-scope.sh,
+#                           which inherits them, before `git apply --check`.
 
 set -euo pipefail
 

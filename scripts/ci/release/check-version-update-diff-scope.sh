@@ -20,8 +20,35 @@
 # Rejected entries: symlinks (mode 120000) and gitlinks (160000), which
 # would let the PR point at content outside the diff.
 #
+# Caller-declared limits (#1753), each applied only when its variable is
+# non-empty; unset or empty keeps the check exactly as it was before #1753:
+#   - HOOK_ALLOWED_PATHS: every touched path (both sides of a rename or copy,
+#     deleted files included) must be one of these exact paths, compared
+#     byte for byte; a directory or a different case does not match. The
+#     rules above still apply to a listed path. A list needs both caps, and a
+#     supplied list with no entry (only blank lines) is unreadable. With a
+#     list, a touched path holding a control byte is refused (declared paths
+#     never hold one).
+#   - HOOK_MAX_DIFF_BYTES: the patch file may not be larger (checked before
+#     the patch is parsed).
+#   - HOOK_MAX_DIFF_FILES: the number of distinct touched paths may not be
+#     larger; a rename counts its source and its destination.
+#   - With either cap, a binary hunk (any line that starts with `GIT binary
+#     patch` or `Binary files `, whatever follows) and a copy (`copy from`)
+#     are refused before the patch is parsed: a binary literal is
+#     compressed and a copy carries no bytes, so either lets a small patch
+#     write far more than the byte cap. What is left (text hunks, renames,
+#     deletions, mode changes) adds only the `+` lines the patch carries, so
+#     the byte cap bounds what the hook adds. Minified bundles and source
+#     maps are text.
+# A cap that is not an integer in range (1..16777216 bytes, 1..500 files) is
+# unreadable and fails the check.
+#
 # Environment variables:
-#   DIFF_PATH - Path to the unified diff (may be empty)
+#   DIFF_PATH           - Path to the unified diff (may be empty)
+#   HOOK_ALLOWED_PATHS  - Optional; exact repository-relative paths, one per line
+#   HOOK_MAX_DIFF_BYTES - Optional; byte cap on the patch
+#   HOOK_MAX_DIFF_FILES - Optional; cap on the number of touched paths
 #
 # Exit: 0 when the diff is empty or in scope; 1 otherwise.
 
@@ -40,9 +67,68 @@ if [[ ! -f "$DIFF_PATH" ]]; then
 	exit 1
 fi
 
+# A set cap must be a plain integer within its hard maximum; anything else
+# is unreadable, never "no limit".
+read_cap() {
+	local name="$1" value="$2" max="$3"
+	if [[ ! "$value" =~ ^[1-9][0-9]{0,7}$ ]] || ((value > max)); then
+		printf '::error title=%s unreadable::%s\n' "$name" \
+			"'${value}' is not an integer from 1 to ${max}; refusing to apply" >&2
+		exit 1
+	fi
+}
+max_bytes="${HOOK_MAX_DIFF_BYTES:-}"
+max_files="${HOOK_MAX_DIFF_FILES:-}"
+[[ -z "$max_bytes" ]] || read_cap hook-max-diff-bytes "$max_bytes" 16777216
+[[ -z "$max_files" ]] || read_cap hook-max-diff-files "$max_files" 500
+
+# The path list is keyed on whether it was supplied, not on how many entries
+# it parses to: a supplied list that declares nothing is unreadable, never
+# "no list" (fix round 1).
+list_supplied=false
+declare -A allowed=()
+if [[ -n "${HOOK_ALLOWED_PATHS:-}" ]]; then
+	list_supplied=true
+	while IFS= read -r entry; do
+		[[ -n "$entry" ]] && allowed["$entry"]=1
+	done <<<"$HOOK_ALLOWED_PATHS"
+	if ((${#allowed[@]} == 0)); then
+		printf '::error title=hook-allowed-paths unreadable::%s\n' \
+			"the list is supplied but has no entries; refusing to apply" >&2
+		exit 1
+	fi
+	if [[ -z "$max_bytes" || -z "$max_files" ]]; then
+		printf '::error title=hook caps unreadable::%s\n' \
+			"a path list needs hook-max-diff-bytes and hook-max-diff-files; refusing to apply" >&2
+		exit 1
+	fi
+fi
+
 if [[ ! -s "$DIFF_PATH" ]]; then
 	log_info "version-update diff is empty; nothing to check"
 	exit 0
+fi
+
+if [[ -n "$max_bytes" ]]; then
+	size="$(wc -c <"$DIFF_PATH" | tr -d ' ')"
+	if ((size > max_bytes)); then
+		printf '::error title=version-update diff too large::%s\n' \
+			"${size} bytes, over hook-max-diff-bytes (${max_bytes}); refusing to apply" >&2
+		exit 1
+	fi
+fi
+# A prefix match: git also accepts the marker with trailing bytes (space,
+# tab, carriage return), so an exact-line match could be stepped around.
+if [[ -n "$max_bytes$max_files" ]] &&
+	grep -Eq '^(GIT binary patch|Binary files )' "$DIFF_PATH"; then
+	printf '::error title=version-update diff refused::%s\n' \
+		"binary hunks are not accepted with the hook caps: their written size is not bounded by the patch size" >&2
+	exit 1
+fi
+if [[ -n "$max_bytes$max_files" ]] && grep -q '^copy from ' "$DIFF_PATH"; then
+	printf '::error title=version-update diff refused::%s\n' \
+		"copies are not accepted with the hook caps: a copy writes a whole file the patch does not carry" >&2
+	exit 1
 fi
 
 # Collect every path the diff touches. `--numstat -z` emits raw (unquoted)
@@ -67,9 +153,13 @@ while IFS= read -r -d '' field; do
 done <"$numstat"
 
 # Decode one of git's C-quoted path names: `\"...\"` with `\\`, `\"`, the
-# C escapes a b f n r t v, and `\ooo` octal bytes (core.quotePath).
+# C escapes a b f n r t v, and `\ooo` octal bytes (core.quotePath), into the
+# global `decoded`. No command substitution: it would drop a decoded newline
+# (fix round 1), so "out\nside.txt" would be checked as "outside.txt" while
+# the real name is the one applied.
+decoded=""
 decode_c_quoted() {
-	local quoted="$1" out="" i ch next
+	local quoted="$1" out="" i ch next byte
 	quoted="${quoted#\"}"
 	quoted="${quoted%\"}"
 	for ((i = 0; i < ${#quoted}; i++)); do
@@ -82,14 +172,26 @@ decode_c_quoted() {
 		case "$next" in
 		[0-7])
 			# Three octal digits, one raw byte (UTF-8 sequences arrive as
-			# consecutive escapes and reassemble byte by byte).
+			# consecutive escapes and reassemble byte by byte). Only \001 to
+			# \377 with exactly three digits: a bash variable cannot hold the
+			# NUL of \000, so "CHANGELOG\000.md" would be checked as
+			# "CHANGELOG.md" while git cuts the name at the NUL and moves
+			# "CHANGELOG". git never writes \000 or a short or out-of-range
+			# escape, so refusing them affects no legitimate diff, for any
+			# caller.
+			if [[ ! "${quoted:i+1:3}" =~ ^[0-3][0-7][0-7]$ || "${quoted:i+1:3}" == 000 ]]; then
+				log_error "unreadable path: escape \\${quoted:i+1:3} in quoted path ${1}"
+				return 1
+			fi
 			# shellcheck disable=SC2059 # the escape is the format on purpose
-			out+="$(printf "\\${quoted:i+1:3}")"
+			printf -v byte "\\${quoted:i+1:3}"
+			out+="$byte"
 			i=$((i + 3))
 			;;
 		a | b | f | n | r | t | v)
 			# shellcheck disable=SC2059
-			out+="$(printf "\\${next}")"
+			printf -v byte "\\${next}"
+			out+="$byte"
 			i=$((i + 1))
 			;;
 		"\\" | '"')
@@ -102,7 +204,7 @@ decode_c_quoted() {
 			;;
 		esac
 	done
-	printf '%s' "$out"
+	decoded="$out"
 }
 
 # `--numstat` prints only the destination of a rename/copy, so the source
@@ -113,9 +215,8 @@ while IFS= read -r source; do
 	source="${source#rename from }"
 	source="${source#copy from }"
 	if [[ "$source" == \"* ]]; then
-		if ! source="$(decode_c_quoted "$source")"; then
-			exit 1
-		fi
+		decode_c_quoted "$source" || exit 1
+		source="$decoded"
 	fi
 	[[ -n "$source" ]] && paths+=("$source")
 done < <(grep -E '^(rename|copy) from ' "$DIFF_PATH" || true)
@@ -125,7 +226,37 @@ if [[ "${#paths[@]}" -eq 0 ]]; then
 	exit 1
 fi
 
+declare -A distinct=()
+for path in "${paths[@]}"; do
+	distinct["$path"]=1
+done
+if [[ -n "$max_files" ]] && ((${#distinct[@]} > max_files)); then
+	printf '::error title=version-update diff too large::%s\n' \
+		"${#distinct[@]} files, over hook-max-diff-files (${max_files}); refusing to apply" >&2
+	exit 1
+fi
+
+# True when the path holds an ASCII control byte.
+has_control_byte() {
+	local LC_ALL=C
+	[[ "$1" =~ [$'\001'-$'\037'$'\177'] ]]
+}
+
 violations=0
+if [[ "$list_supplied" == true ]]; then
+	for path in "${paths[@]}"; do
+		if has_control_byte "$path"; then
+			printf '::error title=version-update-script out of scope::%q - %s\n' "$path" \
+				"a path with a control character is never in hook-allowed-paths" >&2
+			violations=$((violations + 1))
+		elif [[ -z "${allowed["$path"]:-}" ]]; then
+			printf '::error title=version-update-script out of scope::%s - %s\n' "$path" \
+				"not in hook-allowed-paths" >&2
+			violations=$((violations + 1))
+		fi
+	done
+fi
+
 shopt -s nocasematch
 for path in "${paths[@]}"; do
 	reason=""

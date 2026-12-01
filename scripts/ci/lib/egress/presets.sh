@@ -59,6 +59,32 @@ egress_preset_names() {
 		runner-governor
 }
 
+# The only hosts a caller of reusable-release-version-pr.yml may add, through
+# its hook-allowed-endpoints input, to the tokenless version-update-hook job
+# (#1753). They are never added to a preset or to any other job. Exact
+# host:443 entries, one per line.
+#
+# Adding a host to this list is an OWNER DECISION (security posture): code
+# fetched from these hosts runs in the hook job and can write into the
+# release pull request. Each entry needs a measured need and a review of
+# what the host accepts besides downloads:
+#   - registry.npmjs.org:443: `npm install` / `bun install` of the caller's
+#     lockfile. The registry also accepts publishes with an attacker's own
+#     token, so it is a possible outbound channel; the job holds no secret.
+#   - release-assets.githubusercontent.com:443: the Bun and Node downloads of
+#     oven-sh/setup-bun and actions/setup-node (GitHub release assets). It is
+#     already in the release-version-pr preset (github-tooling); a caller on
+#     github-minimal or a replace-mode list needs it here.
+# scripts/ci/egress/render-presets.sh --with-hook-approved renders this list
+# into env.LGTM_CI_EGRESS_HOOK_APPROVED of the workflows that read it, and the
+# generated input validator (scripts/ci/bootstrap/validate-hook-inputs.sh)
+# refuses any other entry before a token is minted.
+egress_hook_approved_endpoints() {
+	printf '%s\n' \
+		registry.npmjs.org:443 \
+		release-assets.githubusercontent.com:443
+}
+
 # GitHub's own Actions results storage accounts: the hosts behind job logs,
 # job summaries, workflow artifacts (actions/upload-artifact and
 # download-artifact v4+) and the Actions cache. Exact hosts, never a

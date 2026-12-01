@@ -41,6 +41,7 @@ from typing import Any
 
 import pytest
 import yaml
+from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "reusable-release-version-pr.yml"
@@ -58,6 +59,19 @@ NEW_INPUTS = {
     "version": ("string", ""),
     "prerelease-tag": ("string", ""),
     "changelog": ("boolean", True),
+}
+# Optional inputs #1753 added for the version-update-hook job. Each default
+# leaves a caller's run as it was: no hook host, no path list, no toolchain,
+# no cap (empty caps are not enforced), and steps that read any of them are
+# skipped under the defaults.
+HOOK_INPUTS = {
+    "hook-allowed-endpoints": ("string", ""),
+    "hook-allowed-paths": ("string", ""),
+    "hook-max-diff-bytes": ("string", ""),
+    "hook-max-diff-files": ("string", ""),
+    "hook-bun-version": ("string", ""),
+    "hook-bun-version-file": ("string", ""),
+    "hook-node-version": ("string", ""),
 }
 # Env the version step gained: the selector (resolved into ``run``) and the
 # resolver's inputs, which calculate-version.sh never reads (checked below).
@@ -216,6 +230,8 @@ def project(
     # a fold regression, so the frozen baseline does not pin it.
     env = dict(workflow.get("env") or {})
     env.pop("LGTM_CI_EGRESS_PRESETS", None)
+    # Same for the approved hook hosts rendered beside it (#1753).
+    env.pop("LGTM_CI_EGRESS_HOOK_APPROVED", None)
     return {
         "name": workflow["name"],
         "env": env,
@@ -227,6 +243,33 @@ def project(
 
 
 HARDEN_VERIFY_STEP = "Verify harden-runner agent"
+HOOK_JOB = "version-update-hook"
+# The hook job appends the caller's hook-allowed-endpoints to its base list
+# (#1753). The allow-list renders raw here (this evaluator has no format()),
+# so the appended expression is dropped; test_release_hook_egress.py
+# evaluates the real expressions and proves every job's host set is the
+# base set when the input keeps its empty default.
+HOOK_ENDPOINTS_SUFFIX = " ${{ inputs.hook-allowed-endpoints }}"
+
+
+# The hook step also hands the path list and caps to the hook job's own scope
+# check (#1753, fix round 1). Under the defaults all three render empty, which
+# the check reads as unset; test_release_hook_egress.py evaluates them.
+HOOK_STEP = "Run repo-specific version update script"
+HOOK_STEP_ENV = ("HOOK_ALLOWED_PATHS", "HOOK_MAX_DIFF_BYTES", "HOOK_MAX_DIFF_FILES")
+
+
+def _strip_hook_endpoints(projection: dict[str, Any]) -> dict[str, Any]:
+    for step in projection["jobs"][HOOK_JOB]["steps"]:
+        if step["name"] == HOOK_STEP:
+            for name in HOOK_STEP_ENV:
+                assert_that(step["env"].pop(name)).is_equal_to("")
+        endpoints = (step.get("with") or {}).get("allowed-endpoints")
+        if isinstance(endpoints, str) and endpoints.endswith(HOOK_ENDPOINTS_SUFFIX):
+            step["with"]["allowed-endpoints"] = endpoints.removesuffix(
+                HOOK_ENDPOINTS_SUFFIX,
+            )
+    return projection
 
 
 def _strip_version_step_env(projection: dict[str, Any]) -> dict[str, Any]:
@@ -328,7 +371,7 @@ def _baseline() -> dict[str, Any]:
 def test_new_inputs_are_optional_with_neutral_defaults(current: dict[str, Any]) -> None:
     """Each folded input is optional, typed, and defaults to today's path."""
     inputs = _inputs(current)
-    for name, (kind, default) in NEW_INPUTS.items():
+    for name, (kind, default) in (NEW_INPUTS | HOOK_INPUTS).items():
         assert inputs[name]["required"] is False, name
         assert inputs[name]["type"] == kind, name
         assert inputs[name]["default"] == default, name
@@ -341,7 +384,7 @@ def test_existing_inputs_keep_type_default_and_required(
     """No pre-fold input changed or disappeared (descriptions may)."""
     before, after = _inputs(baseline), _inputs(current)
     assert set(before) <= set(after)
-    assert set(after) - set(before) == set(NEW_INPUTS)
+    assert set(after) - set(before) == set(NEW_INPUTS) | set(HOOK_INPUTS)
     for name, spec in before.items():
         for field in ("type", "default", "required"):
             assert after[name].get(field) == spec.get(field), (name, field)
@@ -354,8 +397,10 @@ def test_default_projection_matches_the_pre_fold_workflow(
 ) -> None:
     """Same runnable steps, if: tables, names, PR title/body and versioning."""
     expected = project(evaluator, baseline)
-    actual = _strip_harden_verify(
-        _strip_version_step_env(project(evaluator, _without_tooling_app(current))),
+    actual = _strip_hook_endpoints(
+        _strip_harden_verify(
+            _strip_version_step_env(project(evaluator, _without_tooling_app(current))),
+        ),
     )
     for job in expected["jobs"]:
         assert actual["jobs"][job] == expected["jobs"][job], job
