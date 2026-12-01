@@ -111,6 +111,19 @@ teardown() {
 	assert_output "1"
 }
 
+@test "gate-rerun: a gate without a valid run attempt is never re-run" {
+	cp "$FIXTURES/gate" "$FIXTURES/original"
+	for change in 'del(.run_attempt)' '.run_attempt=null' '.run_attempt="2"' '.run_attempt=0'; do
+		: >"$GH_CALLS"
+		jq "$change" "$FIXTURES/original" >"$FIXTURES/gate"
+		run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "no valid run_attempt"
+		run grep -c rerun-failed-jobs "$GH_CALLS"
+		assert_output "0"
+	done
+}
+
 @test "gate-rerun: a failed POST for one gate still refreshes the next gate" {
 	jq '.id=11' "$FIXTURES/gate" >"$FIXTURES/gate11"
 	export FAIL_POST_ID=9
