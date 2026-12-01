@@ -1286,10 +1286,15 @@ gate workflow's runs for the head SHA, deduplicates run IDs, and re-reads each
 gate immediately before posting `rerun-failed-jobs`. It re-runs only gates
 that completed with `failure` before the triggering success, then verifies that
 the attempt advanced or entered a queued or running state. Successful, queued
-and in-progress gates are left alone. Per-SHA concurrency (in the caller
-snippet and again on the job) serializes handlers without cancelling a running
-one. A failed re-run request is not retried, since an ambiguous response may
-already have applied; the job fails and names the gate.
+and in-progress gates are left alone. Concurrency per head SHA (per workflow
+in the caller snippet, and per gate file on the job) serializes handlers
+without cancelling a running one. GitHub keeps one waiting run per group, so a
+newer event for the same gate and SHA replaces a handler that is still
+waiting, and that one shows as a cancelled run. Nothing is lost: the newer
+handler re-reads every gate run for the SHA, and a gate that failed before the
+earlier success also failed before the later one. A failed re-run request is
+not retried, since an ambiguous response may already have applied; the job
+fails and names the gate.
 
 What it does not do: it does not re-run a gate after a first-attempt success,
 a new run of a workflow (as opposed to a later attempt of the same run), a
