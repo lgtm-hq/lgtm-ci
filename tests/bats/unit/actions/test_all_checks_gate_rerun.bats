@@ -29,10 +29,17 @@ case "$*" in
  args="$*"; id="${args##*runs/}"; id="${id%%/*}"
  [[ "${FAIL_POST:-}" != true && "${FAIL_POST_ID:-}" != "$id" ]] || exit 1
  touch "$FIXTURES/reran" "$FIXTURES/reran-$id" ;;
-*'actions/workflows/all-checks-gate.yml/runs?'* | *'actions/workflows/gate.yaml/runs?'*) [[ "${FAIL_LIST:-}" != true ]] || exit 1; if [[ -f "$FIXTURES/gate-listing" ]]; then cat "$FIXTURES/gate-listing"; else cat "$FIXTURES/gate"; fi; [[ ! -f "$FIXTURES/gate11" ]] || cat "$FIXTURES/gate11" ;;
+*'actions/runs?head_sha='*)
+ [[ "${FAIL_LIST:-}" != true ]] || exit 1
+ # One page of every run on the head: the trigger, the gate(s) and extras.
+ cat "$FIXTURES/trigger"
+ if [[ -f "$FIXTURES/gate-listing" ]]; then cat "$FIXTURES/gate-listing"; else cat "$FIXTURES/gate"; fi
+ [[ ! -f "$FIXTURES/gate11" ]] || cat "$FIXTURES/gate11"
+ [[ ! -f "$FIXTURES/runs" ]] || cat "$FIXTURES/runs" ;;
 *actions/runs/7*) cat "$FIXTURES/trigger" ;;
 *actions/runs/9*)
  if [[ -f "$FIXTURES/reran-9" ]]; then jq -s '.[0] | .status="queued" | .conclusion=null | .run_attempt=2' "$FIXTURES/gate"; else jq -s '.[0]' "$FIXTURES/gate"; fi ;;
+*actions/runs/12*) jq -s '.[0]' "$FIXTURES/runs" ;;
 *actions/runs/11*)
  if [[ -f "$FIXTURES/reran-11" ]]; then jq '.status="queued" | .conclusion=null | .run_attempt=2' "$FIXTURES/gate11"; else cat "$FIXTURES/gate11"; fi ;;
 *) exit 2 ;;
@@ -145,7 +152,7 @@ teardown() {
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "Re-ran gate 9 attempt 1"
-	run grep -c 'actions/workflows/gate.yaml/runs?head_sha=' "$GH_CALLS"
+	run grep -c 'actions/runs?head_sha=' "$GH_CALLS"
 	assert_output "1"
 	run grep -c 'all-checks-gate.yml' "$GH_CALLS"
 	assert_output "0"
@@ -194,15 +201,18 @@ teardown() {
 
 @test "gate-rerun: a gate workflow name at the length bound is accepted" {
 	local name
+	cp "$FIXTURES/gate" "$FIXTURES/original"
 	# 128 characters each, with either extension.
 	for name in "$(printf 'a%.0s' {1..124}).yml" "$(printf 'a%.0s' {1..123}).yaml"; do
 		: >"$GH_CALLS"
+		rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
 		export GATE_WORKFLOW="$name"
-		# The mock answers no listing for this name; reaching it proves acceptance.
+		# Re-running a gate of that file proves the name was accepted and used.
+		jq --arg path ".github/workflows/${name}" '.path=$path' "$FIXTURES/original" >"$FIXTURES/gate"
 		run bash "$SCRIPT"
+		assert_success
 		refute_output --partial "gate-workflow"
-		run grep -c "actions/workflows/${name}/runs?" "$GH_CALLS"
-		assert_output "1"
+		assert_output --partial "Re-ran gate 9 attempt 1"
 	done
 }
 
@@ -247,4 +257,93 @@ teardown() {
 		assert_failure
 		[[ ! -s "$GH_CALLS" ]]
 	done
+}
+
+# Out of order (#1762): the gate failed after this delivery's success, and a
+# later-attempt success of another workflow completed after the gate. That
+# success's own handler may have been replaced while it waited.
+out_of_order() {
+	jq '.updated_at="2026-01-03T00:00:00Z"' "$FIXTURES/gate" >"$FIXTURES/changed"
+	cp "$FIXTURES/changed" "$FIXTURES/gate"
+	other_run "$@"
+}
+
+# Append a run of another workflow on the same head: a successful attempt 2
+# completed after the gate, changed by the jq filters given.
+other_run() {
+	local run
+	run="$(jq -n '{id: 8, name: "Lint", path: ".github/workflows/lint.yml", status: "completed", conclusion: "success", run_attempt: 2, head_sha: "0123456789abcdef0123456789abcdef01234567", updated_at: "2026-01-04T00:00:00Z"}')"
+	for change in "$@"; do
+		run="$(jq "$change" <<<"$run")"
+	done
+	echo "$run" >>"$FIXTURES/runs"
+}
+
+@test "gate-rerun: a delivery older than the gate failure still refreshes it for a newer standing success" {
+	out_of_order
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Re-ran gate 9 attempt 1"
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "gate-rerun: the head's runs are read in one paginated listing of every workflow" {
+	out_of_order
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c -- '--paginate repos/lgtm-hq/example/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&exclude_pull_requests=true&per_page=100' "$GH_CALLS"
+	assert_output "1"
+	run grep -c 'actions/runs/7' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "gate-rerun: only a standing completed later-attempt success after the gate failure counts" {
+	cp "$FIXTURES/gate" "$FIXTURES/original"
+	for change in '.run_attempt=1' '.run_attempt="2"' 'del(.run_attempt)' '.conclusion="failure"' '.conclusion="cancelled"' '.status="in_progress"' '.updated_at="2026-01-02T12:00:00Z"' '.updated_at="2026-01-03T00:00:00Z"' '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' 'del(.path)'; do
+		rm -f "$FIXTURES/runs" "$FIXTURES/reran"
+		: >"$GH_CALLS"
+		cp "$FIXTURES/original" "$FIXTURES/gate"
+		out_of_order "$change"
+		run bash "$SCRIPT"
+		assert_success
+		[[ ! -f "$FIXTURES/reran" ]] || fail "re-ran for: $change"
+	done
+}
+
+@test "gate-rerun: later-attempt successes of the gate or the companion never outdate a gate" {
+	for path in ".github/workflows/all-checks-gate.yml" ".github/workflows/all-checks-gate-rerun.yml"; do
+		rm -f "$FIXTURES/runs" "$FIXTURES/reran"
+		out_of_order ".path=\"$path\" | .id=12"
+		run bash "$SCRIPT"
+		assert_success
+		[[ ! -f "$FIXTURES/reran" ]] || fail "re-ran for: $path"
+	done
+}
+
+@test "gate-rerun: a delivery whose run was retried again since still refreshes for another standing success" {
+	jq '.run_attempt=3 | .conclusion="failure" | .updated_at="2026-01-05T00:00:00Z"' "$FIXTURES/trigger" >"$FIXTURES/changed"
+	cp "$FIXTURES/changed" "$FIXTURES/trigger"
+	out_of_order
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Re-ran gate 9 attempt 1"
+}
+
+@test "gate-rerun: no standing later-attempt success on the head refreshes nothing" {
+	jq '.run_attempt=3 | .conclusion="failure"' "$FIXTURES/trigger" >"$FIXTURES/changed"
+	cp "$FIXTURES/changed" "$FIXTURES/trigger"
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "nothing to refresh"
+	run grep -c 'actions/runs/9' "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "gate-rerun: a malformed completion time in the listing fails without a write" {
+	out_of_order '.updated_at="not a time"'
+	run bash "$SCRIPT"
+	assert_failure
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "0"
 }

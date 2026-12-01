@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Refresh failed gates after a successful later workflow attempt.
 # Run only trusted default-branch code; never check out the triggering head.
-# The caller must serialize handlers per head SHA, without cancelling them.
+# The caller must serialize handlers per gate and head SHA, without
+# cancelling a running one. The delivery only wakes the handler: which gates
+# to refresh is reconciled from the head's runs when it runs, so a waiting
+# handler that a newer delivery replaces loses nothing.
 # GATE_WORKFLOW is the gate's workflow file name (for example
 # all-checks-gate.yml); GITHUB_WORKFLOW_REF names the companion itself.
 set -euo pipefail
@@ -44,18 +47,29 @@ if ! jq -e '.status == "completed" and .conclusion == "success" and .run_attempt
 	exit 0
 fi
 sha="$(jq -r .head_sha <<<"$trigger")"
-id="$(jq -r .id <<<"$trigger")"
-[[ "$sha" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ ]] || exit 1
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 
-# Reject stale deliveries: the triggering run may have been retried again.
-current="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}")"
-if ! jq -e --argjson event "$trigger" '.head_sha == $event.head_sha and .run_attempt == $event.run_attempt and .status == "completed" and .conclusion == "success"' <<<"$current" >/dev/null; then
-	echo 'Trigger no longer matches the successful attempt; skipping'
+# Reconcile from the head's current runs, not from this delivery alone. A
+# newer delivery replaces a handler still waiting in the concurrency group,
+# and GitHub does not guarantee start order, so the handler that runs must
+# refresh every gate any standing later-attempt success has outdated. Every
+# run of the head SHA, all workflows and event lanes, in one paginated read.
+runs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${sha}&exclude_pull_requests=true&per_page=100" --jq '.workflow_runs[]' | jq -s 'unique_by(.id)')"
+# The newest success that is the latest attempt of a later-attempt run, on
+# this head, from neither the gate nor this companion. A run retried again
+# since its success no longer stands; its newer attempt decides.
+# A malformed timestamp is a jq error, which fails the handler.
+latest="$(jq -r --arg sha "$sha" --arg gate "$gate_path" --arg self "$self_path" '
+	[.[] | select(.head_sha == $sha and (.path | type == "string")
+		and .path != $gate and .path != $self
+		and .status == "completed" and .conclusion == "success"
+		and (.run_attempt | type == "number") and .run_attempt > 1)
+	| .updated_at | fromdateiso8601] | max // "none"
+	' <<<"$runs")"
+if [[ "$latest" == none ]]; then
+	echo "No successful later attempt stands on ${sha}; nothing to refresh"
 	exit 0
 fi
-
-# Paginate all gate runs, including separate PR/event lanes on the same SHA.
-runs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/${GATE_WORKFLOW}/runs?head_sha=${sha}&per_page=100" --jq '.workflow_runs[]' | jq -s 'unique_by(.id)')"
 # The workflow file identifies the gate; its display name is the caller's.
 gate_ids="$(jq -r --arg sha "$sha" --arg path "$gate_path" '.[] | select(.head_sha == $sha and .path == $path) | .id | select(type == "number")' <<<"$runs")"
 
@@ -68,10 +82,12 @@ refresh_gate() {
 		echo "Could not read gate ${gate_id}" >&2
 		return 1
 	fi
-	if ! jq -e --arg sha "$sha" --arg path "$gate_path" --argjson trigger "$trigger" '
+	# Only a gate that failed before the newest standing success is outdated;
+	# one that failed after it already judged that success (replay-safe).
+	if ! jq -e --arg sha "$sha" --arg path "$gate_path" --argjson latest "$latest" '
 		.head_sha == $sha and .path == $path
 		and .status == "completed" and .conclusion == "failure"
-		and (.updated_at | fromdateiso8601) < ($trigger.updated_at | fromdateiso8601)
+		and (.updated_at | fromdateiso8601) < $latest
 		' <<<"$gate" >/dev/null; then
 		return 0
 	fi

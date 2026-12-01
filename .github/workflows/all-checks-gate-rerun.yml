@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 ---
 # Dogfoods reusable-all-checks-gate-rerun.yml: a successful later attempt of a
-# listed workflow re-runs the failed All Checks Gate run on the same head.
+# listed workflow wakes the handler, which re-runs every failed All Checks Gate
+# run on that head that a standing later-attempt success has outdated.
 # workflow_run runs only the default-branch definition, so the local reusable
 # and its handler are default-branch code; edits take effect once merged.
 name: All Checks Gate - Refresh After Retry
@@ -26,9 +27,10 @@ name: All Checks Gate - Refresh After Retry
 
 permissions: {}
 
-concurrency:
-  group: gate-refresh-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+# No workflow-level concurrency: every listed completion starts a run, and
+# most skip the job below. A workflow-level group would let such a run
+# replace a waiting run that had a gate to refresh. The reusable job
+# serializes per gate and head SHA instead (contract-tested).
 
 jobs:
   refresh:

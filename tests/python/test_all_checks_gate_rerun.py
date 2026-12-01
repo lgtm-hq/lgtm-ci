@@ -1,12 +1,15 @@
 """The privileged gate refresh must stay narrow and execute trusted code only."""
 
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 from assertpy import assert_that
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+DOCS = ROOT / "docs" / "reusable-workflows.md"
 CALLER = "all-checks-gate-rerun.yml"
 REUSABLE = "reusable-all-checks-gate-rerun.yml"
 HANDLER = "scripts/ci/actions/all-checks-gate-rerun.sh"
@@ -49,6 +52,27 @@ def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
     return triggers
 
 
+def _documented_callers() -> list[dict[str, Any]]:
+    """Parse every documented caller of the reusable re-run companion.
+
+    Returns:
+        The YAML fences in docs/reusable-workflows.md that call the reusable,
+        then the caller sketched in the reusable's header comment.
+    """
+    fences = re.findall(r"```yaml\n(.*?)```", DOCS.read_text(), flags=re.DOTALL)
+    callers = [yaml.safe_load(fence) for fence in fences if f"/{REUSABLE}@" in fence]
+    header = [
+        line.removeprefix("#   ")
+        for line in (WORKFLOWS / REUSABLE).read_text().splitlines()
+        if line.startswith("#   ")
+    ]
+    callers.append(yaml.safe_load("\n".join(header)))
+    assert_that(callers).is_length(2)
+    for caller in callers:
+        assert_that(caller["jobs"]["refresh"]["uses"]).contains(f"/{REUSABLE}@")
+    return callers
+
+
 def test_rerun_names_cover_pr_workflows_without_self_loop() -> None:
     """Explicit names must follow additions and renames of PR workflows."""
     handler = _load(CALLER)
@@ -63,8 +87,19 @@ def test_rerun_names_cover_pr_workflows_without_self_loop() -> None:
     assert_that(set(trigger["workflows"])).is_equal_to(expected)
     assert_that(trigger["types"]).is_equal_to(["completed"])
     assert_that(handler["permissions"]).is_empty()
-    assert_that(handler["concurrency"]["cancel-in-progress"]).is_false()
-    assert_that(handler["concurrency"]["group"]).contains("github.event.workflow_run.head_sha")
+
+
+def test_rerun_callers_set_no_workflow_level_concurrency() -> None:
+    """A skipped caller run must never displace a waiting handler (#1762).
+
+    Every listed completion starts a caller run and most skip the job. A
+    workflow-level group would let such a run replace a waiting run that had a
+    gate to refresh; only the reusable job's group may serialize handlers.
+    """
+    assert_that(_load(CALLER)).does_not_contain("concurrency")
+    assert_that(_load(CALLER)["jobs"]["refresh"]).does_not_contain("concurrency")
+    for snippet in _documented_callers():
+        assert_that(snippet).does_not_contain("concurrency")
 
 
 def test_rerun_trigger_list_names_neither_gate_nor_companion() -> None:
@@ -106,10 +141,17 @@ def test_reusable_rerun_is_workflow_call_only_with_minimal_permissions() -> None
     assert_that(job["if"]).contains("github.event_name == 'workflow_run'")
     assert_that(job["if"]).contains("run_attempt > 1")
     assert_that(job["if"]).contains("conclusion == 'success'")
-    assert_that(job["concurrency"]["cancel-in-progress"]).is_false()
-    assert_that(job["concurrency"]["group"]).contains("github.event.workflow_run.head_sha")
-    # Two gates must not share a group: a pending run would be replaced.
-    assert_that(job["concurrency"]["group"]).contains("inputs.gate-workflow")
+    # Exactly a group and no cancelling of a running handler; the single
+    # waiting place is enough because the handler reconciles when it starts.
+    assert_that(job["concurrency"]).is_equal_to(
+        {
+            "group": (
+                "all-checks-gate-rerun-${{ inputs.gate-workflow }}"
+                "-${{ github.event.workflow_run.head_sha }}"
+            ),
+            "cancel-in-progress": False,
+        }
+    )
 
 
 def test_reusable_rerun_executes_only_pinned_tooling() -> None:
