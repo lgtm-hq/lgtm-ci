@@ -59,6 +59,8 @@ case "$*" in
    [[ ! -f "$FIXTURES/runs" ]] || cat "$FIXTURES/runs"; } | pages "${HEAD_TOTAL:-}" ;;
 *actions/runs/7*) cat "$FIXTURES/trigger" ;;
 *actions/runs/9*)
+ # After the re-run request, gate-verify answers the verification reads.
+ [[ ! -f "$FIXTURES/reran-9" || ! -f "$FIXTURES/gate-verify" ]] || { cat "$FIXTURES/gate-verify"; exit 0; }
  [[ ! -f "$FIXTURES/gate-reread" ]] || { cat "$FIXTURES/gate-reread"; exit 0; }
  if [[ -f "$FIXTURES/reran-9" ]]; then jq -s '.[0] | .status="queued" | .conclusion=null | .run_attempt=2' "$FIXTURES/gate"; else jq -s '.[0]' "$FIXTURES/gate"; fi ;;
 *actions/runs/11*)
@@ -666,4 +668,99 @@ malformed_reason() {
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "Re-ran gate 9 attempt 1"
+}
+
+@test "gate-rerun: an event without a workflow_run object fails with the reason before any API call" {
+	for event in '{}' '{"workflow_run": null}' '{"workflow_run": 5}' '{"workflow_run": []}' 'not json'; do
+		: >"$GH_CALLS"
+		printf '%s\n' "$event" >"$GITHUB_EVENT_PATH"
+		run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "malformed event::the event is not JSON or has no workflow_run object"
+		[[ ! -s "$GH_CALLS" ]] || fail "API called for: $event"
+	done
+}
+
+# Assert the re-run request was sent once and never reported as verified.
+assert_unverified() {
+	assert_failure
+	assert_output --partial "$1"
+	refute_output --partial "Re-ran gate 9"
+	assert_output --partial "Failed to refresh gate(s): 9"
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "1"
+}
+
+@test "gate-rerun: a malformed verification read is a named failure, never a success" {
+	local change
+	for change in '.run_attempt="1"' '.run_attempt="2"' 'del(.run_attempt)' '.run_attempt=null' '.status=5' 'del(.status)' '.status="queued" | .conclusion=null | .head_sha=5'; do
+		rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
+		: >"$GH_CALLS"
+		jq "$change" "$FIXTURES/gate" >"$FIXTURES/gate-verify"
+		run bash "$SCRIPT"
+		assert_unverified "Gate 9 verification read: run 9: "
+	done
+}
+
+@test "gate-rerun: a verification read that is not a JSON run is a named failure" {
+	echo 'not json' >"$FIXTURES/gate-verify"
+	run bash "$SCRIPT"
+	assert_unverified "Gate 9 verification read is not JSON"
+	rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
+	: >"$GH_CALLS"
+	echo '[]' >"$FIXTURES/gate-verify"
+	run bash "$SCRIPT"
+	assert_unverified "Gate 9 verification read: a run is not an object"
+	local answer
+	for answer in '{"status": "queued"}' '{"run_attempt": {"x": 1}}'; do
+		rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
+		: >"$GH_CALLS"
+		echo "$answer" >"$FIXTURES/gate-verify"
+		run bash "$SCRIPT"
+		assert_unverified "Gate 9 verification read: a run has no positive integer id"
+	done
+}
+
+@test "gate-rerun: a verification read of another run never verifies" {
+	local change
+	for change in '.id=11' '.path=".github/workflows/other.yml"' '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'; do
+		rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
+		: >"$GH_CALLS"
+		# Queued and on a newer attempt: it would verify if it were gate run 9.
+		jq "$change | .status=\"queued\" | .conclusion=null | .run_attempt=2" "$FIXTURES/gate" >"$FIXTURES/gate-verify"
+		run bash "$SCRIPT"
+		assert_output --partial "is not gate run 9 of .github/workflows/all-checks-gate.yml on 0123456789abcdef0123456789abcdef01234567"
+		assert_unverified "Gate 9 verification read: run "
+	done
+}
+
+@test "gate-rerun: a re-read that answers for another run ID is not re-run" {
+	out_of_order
+	cp "$FIXTURES/gate" "$FIXTURES/gate-listing"
+	jq '.id=11' "$FIXTURES/gate" >"$FIXTURES/gate-reread"
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c rerun-failed-jobs "$GH_CALLS"
+	assert_output "0"
+}
+
+@test "gate-rerun: a valid run that never changes after the request is not verified" {
+	cp "$FIXTURES/gate" "$FIXTURES/gate-verify"
+	run bash "$SCRIPT"
+	assert_unverified "Could not verify rerun of gate 9"
+	# One read before the request and five verification reads, all read-only.
+	run grep -c 'actions/runs/9$' "$GH_CALLS"
+	assert_output "6"
+}
+
+@test "gate-rerun: a newer attempt that already completed, or the same attempt queued, verifies" {
+	local change
+	for change in '.run_attempt=2' '.status="queued" | .conclusion=null' '.status="in_progress" | .conclusion=null'; do
+		rm -f "$FIXTURES/reran" "$FIXTURES/reran-9"
+		: >"$GH_CALLS"
+		jq "$change" "$FIXTURES/gate" >"$FIXTURES/gate-verify"
+		run bash "$SCRIPT"
+		assert_success
+		assert_output --partial "Re-ran gate 9 attempt 1"
+	done
 }

@@ -11,10 +11,12 @@ name: Reusable All Checks Gate Re-run
 # handler: it lists the head's gate runs and, when one failed, the head's runs
 # of every workflow, and re-runs each failed gate that completed before the
 # newest standing later-attempt success (of any workflow but the gate and the
-# companion). Both listings must be shown complete (GitHub returns at most
-# 1,000 runs for one head) and every run well-formed, or the job fails red
-# with the reason before any write. It re-reads each gate just before the
-# re-run and acts only for the completed head. The job serializes itself per
+# companion). A malformed event, or a listing that is malformed or cannot be
+# shown complete (GitHub returns at most 1,000 runs for one head), fails the
+# job red with the reason before any write. It re-reads each gate just before
+# the re-run and acts only for the completed head; a malformed read of one
+# gate run, before or after its re-run request, fails that gate with the
+# reason while other gates are still refreshed. The job serializes itself per
 # gate and head SHA; give the caller no workflow-level `concurrency:`, or a
 # skipped run can displace the handler that had work to do.
 #

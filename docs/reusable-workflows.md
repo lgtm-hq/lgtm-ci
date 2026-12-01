@@ -1320,14 +1320,21 @@ every page's `total_count`, and counts only when every page reports the same
 total, that total is below 1,000, and the de-duplicated runs number exactly
 that total. Otherwise the job fails red with the reason before any write: a
 head with 1,000 or more runs cannot be reconciled, and needs a manual gate
-re-run. The same holds for malformed data. Every run in both listings, the
-run in the event and each freshly re-read gate run must have a positive
-integer `id`, a non-empty `path` and `status`, a 40-character `head_sha`, a
-string `conclusion` (or `null` while the run is not completed), an integer
-`run_attempt` of 1 or more and a parseable `updated_at`. Anything else, or a
-listing or re-read that is not JSON, fails the job and names the run and field,
-with no re-run posted for that gate. A problem with one gate run's re-read
-fails the job but does not stop the other gate runs from being refreshed.
+re-run. Malformed data fails too, and every failure names its reason. Every
+run the handler reads must have a positive integer `id`, a non-empty `path`
+and `status`, a 40-character `head_sha`, a string `conclusion` (or `null`
+while the run is not completed), an integer `run_attempt` of 1 or more and a
+parseable `updated_at`. That covers every run in both listings, the run in
+the event, and each read of a gate run before and after its re-run request.
+
+- An event that is not JSON, has no `workflow_run` object, or carries a
+  malformed run fails the job before any API call.
+- A listing that is not JSON or holds a malformed run fails the job before
+  any write.
+- A malformed read of one gate run, or one that is not JSON, fails that gate
+  run. Before the request it posts no re-run for it. After the request it is
+  never taken as proof that the re-run started. Other gate runs are still
+  refreshed, and the job ends red.
 
 Why a replaced handler loses nothing, while the listings are complete: GitHub
 keeps one running and one waiting job per concurrency group, a newer job

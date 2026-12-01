@@ -6,8 +6,11 @@
 # cancelling a running one. The delivery only wakes the handler: which gates
 # to refresh is reconciled from the head's runs when it runs, so a waiting
 # handler that a newer delivery replaces loses nothing, provided both run
-# listings are shown complete. When they cannot be, or a run record is
-# malformed, the handler fails red with the reason before any write.
+# listings are shown complete. A malformed event, or a listing that is
+# malformed or cannot be shown complete, fails the handler red with the
+# reason before any write. A malformed read of one gate run, before or after
+# its re-run request, fails that gate with the reason; other gates are still
+# refreshed and the handler ends red.
 # GATE_WORKFLOW is the gate's workflow file name (for example
 # all-checks-gate.yml); GITHUB_WORKFLOW_REF names the companion itself.
 set -euo pipefail
@@ -57,7 +60,12 @@ def problem:
 	) + " is missing or malformed"
 	end;'
 
-trigger="$(jq -ce '.workflow_run' "$GITHUB_EVENT_PATH")"
+# `objects` yields nothing for a missing, null or non-object workflow_run, so
+# -e fails for those as for a file that is not JSON.
+if ! trigger="$(jq -ce '.workflow_run | objects' "$GITHUB_EVENT_PATH")"; then
+	echo "::error title=malformed event::the event is not JSON or has no workflow_run object"
+	exit 1
+fi
 # No refresh loops: the gate and the companion must never trigger it.
 if ! jq -e --arg gate "$gate_path" --arg self "$self_path" '(.path | type == "string") and .path != $gate and .path != $self' <<<"$trigger" >/dev/null; then
 	echo "::error title=refresh loop refused::the completed workflow is the gate (${gate_path}), this companion (${self_path}) or has no path; remove it from the workflow_run trigger list"
@@ -147,58 +155,92 @@ if [[ "$latest" == none ]]; then
 	exit 0
 fi
 
+# The two questions asked about a gate run, as jq functions of the gate run
+# asked for (id, sha, path), the newest standing success and the attempt
+# before the re-run request.
+readonly GATE_TESTS='
+# Only a gate that failed before the newest standing success is outdated; one
+# that failed after it already judged that success (replay-safe).
+def outdated(id; sha; path; latest; attempt):
+	.id == id and .head_sha == sha and .path == path
+	and .status == "completed" and .conclusion == "failure"
+	and (.updated_at | fromdateiso8601) < latest;
+# A re-run shows as a newer attempt, or as the run waiting or running again,
+# of the very gate run that was asked for; an answer about any other run is a
+# failure, never proof.
+def rerun_started(id; sha; path; latest; attempt):
+	if .id != id or .path != path or .head_sha != sha
+	then "malformed: run \(.id) of \(.path) on \(.head_sha) is not gate run \(id) of \(path) on \(sha)"
+	else .run_attempt > attempt
+		or (.status | IN("queued", "in_progress", "requested", "pending", "waiting"))
+	end;'
+
+# Read gate run $1 and ask it the GATE_TESTS function named $2. The shape is
+# checked first, so the function only ever sees a well-formed run and "false"
+# means a valid "no". Sets `answer` to the run and `verdict` to "true", "false" or
+# "malformed: <reason>"; returns 1 when the read fails and 2 when the answer
+# is not JSON, which is never taken for "false".
+judge_gate() {
+	answer="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1")" || return 1
+	verdict="$(jq -r --argjson id "$1" --arg sha "$sha" --arg path "$gate_path" \
+		--argjson latest "$latest" --argjson attempt "${attempt:-0}" "${RUN_SHAPE}${GATE_TESTS}"'
+		([problem] | first) as $problem
+		| if $problem != null then "malformed: \($problem)"
+		else '"$2"'($id; $sha; $path; $latest; $attempt) | tostring end' <<<"$answer")" || return 2
+}
+
 # Refresh one gate: 0 when refreshed or not eligible, 1 on failure. It runs
 # inside an `if`, where set -e is suspended, so every step checks itself.
 refresh_gate() {
-	local gate_id="$1" gate verdict attempt fresh verified=false
+	local gate_id="$1" answer verdict attempt="" status=0
 	# Re-read immediately before writing, rather than trusting the listing.
-	if ! gate="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${gate_id}")"; then
+	judge_gate "$gate_id" outdated || status=$?
+	case "${status}/${verdict:-}" in
+	1/*)
 		echo "Could not read gate ${gate_id}" >&2
 		return 1
-	fi
-	# The shape is checked first, so the eligibility test below only ever sees
-	# a well-formed run and a false answer means "not eligible". Only a gate
-	# that failed before the newest standing success is outdated; one that
-	# failed after it already judged that success (replay-safe). Any jq error
-	# (the answer is not JSON) fails the gate rather than skipping it.
-	if ! verdict="$(jq -r --arg sha "$sha" --arg path "$gate_path" --argjson latest "$latest" "${RUN_SHAPE}"'
-		([problem] | first) as $problem
-		| if $problem != null then "malformed: \($problem)"
-		elif .head_sha == $sha and .path == $path
-			and .status == "completed" and .conclusion == "failure"
-			and (.updated_at | fromdateiso8601) < $latest
-		then "eligible" else "skip" end' <<<"$gate")"; then
+		;;
+	2/*)
 		echo "Gate ${gate_id} re-read is not JSON" >&2
 		return 1
-	fi
-	case "$verdict" in
-	eligible) ;;
-	skip) return 0 ;;
+		;;
+	0/true) ;;
+	0/false) return 0 ;;
 	*)
 		echo "Gate ${gate_id} re-read: ${verdict#malformed: }" >&2
 		return 1
 		;;
 	esac
-	attempt="$(jq -r .run_attempt <<<"$gate")"
+	attempt="$(jq -r .run_attempt <<<"$answer")"
 	# No automatic POST retry: an ambiguous response may already have applied.
 	if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${gate_id}/rerun-failed-jobs"; then
 		echo "Rerun request for gate ${gate_id} failed; not retrying" >&2
 		return 1
 	fi
+	# Only the read is repeated. A failed read counts as not yet verified; a
+	# malformed answer is a failure, never taken as proof of a re-run.
 	for _ in 1 2 3 4 5; do
-		# Only the read is repeated; a failed read counts as not yet verified.
-		if fresh="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${gate_id}")" &&
-			jq -e --argjson attempt "$attempt" '.run_attempt > $attempt or (.status != "completed" and (.status == "queued" or .status == "in_progress" or .status == "requested" or .status == "pending" or .status == "waiting"))' <<<"$fresh" >/dev/null; then
-			verified=true
-			break
-		fi
+		status=0 verdict=""
+		judge_gate "$gate_id" rerun_started || status=$?
+		case "${status}/${verdict}" in
+		0/true)
+			echo "Re-ran gate ${gate_id} attempt ${attempt}"
+			return 0
+			;;
+		0/false | 1/*) ;;
+		2/*)
+			echo "Gate ${gate_id} verification read is not JSON" >&2
+			return 1
+			;;
+		*)
+			echo "Gate ${gate_id} verification read: ${verdict#malformed: }" >&2
+			return 1
+			;;
+		esac
 		sleep 2
 	done
-	if [[ "$verified" != true ]]; then
-		echo "Could not verify rerun of gate ${gate_id}" >&2
-		return 1
-	fi
-	echo "Re-ran gate ${gate_id} attempt ${attempt}"
+	echo "Could not verify rerun of gate ${gate_id}" >&2
+	return 1
 }
 
 # Gates are independent: one failure must not leave the others unrefreshed.
