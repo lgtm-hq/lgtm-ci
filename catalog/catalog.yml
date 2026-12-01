@@ -844,6 +844,7 @@ entries:
       - "Prepare version update hook"
       - "Run version update hook"
       - "Create Version PR"
+      - "Hold auto-merge off after a red run"
       - "Report release automation failure"
 
   - id: reusable-required-check

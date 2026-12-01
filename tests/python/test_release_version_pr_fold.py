@@ -343,6 +343,37 @@ def _without_tooling_app(workflow: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+# The hold-auto-merge job (#910) runs only for callers with auto-merge, after
+# a red or cancelled run, and the failure report waits for it so a failed or
+# cancelled hold is reported. Under the default inputs (auto-merge false) the
+# job never starts, so the frozen baseline carries neither; the job's own
+# contract is tests/python/test_release_hold_auto_merge_job.py.
+HOLD_JOB = "hold-auto-merge"
+REPORT_JOB = "report-release-failure"
+HOLD_REPORTED = (
+    " || needs.hold-auto-merge.result == 'failure'"
+    " || needs.hold-auto-merge.result == 'cancelled'"
+)
+
+
+def _strip_hold_job(
+    evaluator: ModuleType,
+    projection: dict[str, Any],
+) -> dict[str, Any]:
+    hold = projection["jobs"].pop(HOLD_JOB)
+    red = {
+        "inputs.auto-merge": False,
+        "needs.version-pr.result": "failure",
+        "job.status": "failure",
+    }
+    assert_that(evaluator.evaluate(str(hold["if"]), red)).is_false()
+    report = projection["jobs"][REPORT_JOB]
+    assert_that(report["needs"].pop()).is_equal_to(HOLD_JOB)
+    assert_that(report["if"]).contains(HOLD_REPORTED)
+    report["if"] = report["if"].replace(HOLD_REPORTED, "")
+    return projection
+
+
 def _steps(projection: Mapping[str, Any], job: str) -> dict[str, dict[str, Any]]:
     return {step["name"]: step for step in projection["jobs"][job]["steps"]}
 
@@ -397,9 +428,14 @@ def test_default_projection_matches_the_pre_fold_workflow(
 ) -> None:
     """Same runnable steps, if: tables, names, PR title/body and versioning."""
     expected = project(evaluator, baseline)
-    actual = _strip_hook_endpoints(
-        _strip_harden_verify(
-            _strip_version_step_env(project(evaluator, _without_tooling_app(current))),
+    actual = _strip_hold_job(
+        evaluator,
+        _strip_hook_endpoints(
+            _strip_harden_verify(
+                _strip_version_step_env(
+                    project(evaluator, _without_tooling_app(current)),
+                ),
+            ),
         ),
     )
     for job in expected["jobs"]:

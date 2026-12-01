@@ -146,3 +146,68 @@ PY
 	assert_success
 	assert_output "true 42"
 }
+
+# The hold-auto-merge job (#910): after a red or cancelled run its hold step,
+# with the env the real workflow renders, holds every own version PR without
+# knowing a number or a branch, and reports a queued one red. Prints one
+# NAME=value line per env entry.
+render_job_hold_env() {
+	"$PY" - "$WORKFLOW" "${PROJECT_ROOT}/tests/helpers" <<'PY'
+import sys
+
+import yaml
+
+sys.path.insert(0, sys.argv[2])
+import gha_expr  # noqa: E402
+
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["hold-auto-merge"]["steps"]
+step = next(s for s in steps if s.get("name") == "Hold auto-merge off on every own version PR")
+context = {
+    "inputs.release-branch-prefix": "release/",
+    "inputs.tag-prefix": "v",
+    "github.repository": "acme/widget",
+    "github.event.repository.default_branch": "main",
+    "steps.app-token.outputs.token": "token",
+    "steps.app-token.outputs.app-slug": "release-app",
+}
+for name, value in step["env"].items():
+    print(f"{name}={gha_expr.render(str(value), context)}")
+PY
+}
+
+run_job_hold() {
+	local -a rendered
+	mapfile -t rendered <<<"$1"
+	run env "${rendered[@]}" bash -c '"$0" 2>&1' "$HOLD_SCRIPT"
+}
+
+@test "hold-auto-merge job: the rendered hold holds every own PR with no number known" {
+	run render_job_hold_env
+	assert_success
+	assert_line "HOLD_ALL_OWN=true"
+	assert_line "BRANCH_PREFIX=release/v"
+	assert_line "RELEASE_AUTHOR=release-app[bot]"
+	refute_line --partial "PR_NUMBER="
+	rs_set_pulls "$(rs_pr_json 44 release/v1.1.0 "$SHA1")" "$(rs_pr_json 45 release/v1.0.9 "$SHA1")"
+	rs_pr_json 44 release/v1.1.0 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-44.json"
+	rs_pr_json 45 release/v1.0.9 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-45.json"
+	run_job_hold "$output"
+	assert_success
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-44.json")" "null"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-45.json")" "null"
+}
+
+@test "hold-auto-merge job: a queued own PR is red by name and not written to" {
+	run render_job_hold_env
+	assert_success
+	rs_set_pulls "$(rs_pr_json 44 release/v1.1.0 "$SHA1")"
+	rs_pr_json 44 release/v1.1.0 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-44.json"
+	jq -n '{data: {repository: {pullRequest: {number: 44, mergeQueueEntry: {position: 1, state: "QUEUED"}}}}}' \
+		>"$RS_GH/queue-44.json"
+	run_job_hold "$output"
+	assert_failure
+	assert_output --partial "::error title=version PR queued::version PR #44"
+	assert_equal "$(jq -r '.auto_merge.merge_method' "$RS_GH/pr-44.json")" "squash"
+	run grep -c -- "--disable-auto" "$RS_GH/calls.log"
+	assert_output "0"
+}

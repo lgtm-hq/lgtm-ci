@@ -171,8 +171,8 @@ not (`scripts/ci/maintenance/attestation-store-drift.sh`).
 tokenless `version-update-hook` job only. That job's harden-runner value is
 the expression above followed by `${{ inputs.hook-allowed-endpoints }}`;
 `prepare` and `version-pr` keep exactly the expression above, in both modes
-and for every preset, `report-release-failure` keeps its fixed
-`github-minimal` selection, and the hook hosts never select or revive a
+and for every preset, `hold-auto-merge` and `report-release-failure` keep
+their fixed `github-minimal` selection, and the hook hosts never select or revive a
 preset. The input accepts only exact entries of a
 short approved list, `egress_hook_approved_endpoints` in `presets.sh`
 (today `registry.npmjs.org:443` and `release-assets.githubusercontent.com:443`),
@@ -2838,29 +2838,122 @@ run turns that PR's auto-merge off and reads it back as off:
   if publication failed without returning a number, it looks the own PR up by
   this run's release branch.
 
-Not covered:
+With `auto-merge: true`, the separate job `hold-auto-merge` ("Hold auto-merge
+off after a red run", #910) covers what `version-pr`'s own hold cannot: the
+final "Recheck harden-runner agent" failing (it must stay `version-pr`'s last
+step, #1203), a cancelled or killed `version-pr`, a failed tooling restore, a
+red or cancelled `prepare` or hook job, and a run cancelled before
+`version-pr` started. It runs on `always()` whenever `version-pr` did not
+succeed or an upstream job failed or was cancelled; a green run, the no-hook
+path and an unneeded hook never start it, and a caller without `auto-merge`
+never gets it. A `version-pr` that GitHub replaces while it waits in the
+concurrency group (a newer run queued behind a running one) counts as
+cancelled and starts the hold too, so on a busy repository the job also runs
+after such routine cancellations.
 
-- confirming "off" fails (`auto-merge-still-on`, `auto-merge state unknown`):
-  auto-merge may still be on;
-- the final "Recheck harden-runner agent" step fails: it must stay the job's
-  last step (#1203), after the hold;
-- the job is cancelled: the hold step runs on `failure()`, not on
-  cancellation, so only a cancel that reaches the pre- or post-publication
-  check while it runs is handled; a SIGKILL never is;
-- a cancellation or failure before `version-pr` has identified the PR,
-  including a red `prepare` and, in the hook path, a red "Resolve release
-  base" or "Check out release base" after `prepare` passed an own-PR
-  conflict on;
-- a failure after the tooling was moved out for publication when restoring
-  it failed: the hold runs only from the verified tooling tree;
-- a PR retargeted between the hold's read and its write.
-  `prepare` holds only a read-only token, so it does not decide an own PR for
-  another version or several own PRs; it passes the conflict on, builds no hook,
-  and `version-pr` holds and fails. If confirming that auto-merge is off itself
-  fails, the run says so (`auto-merge-still-on` or `auto-merge state unknown`)
-  and nothing more is promised; the step's `failure-reason` keeps the original
-  reason first (for example `default-branch-moved, then auto-merge-still-on`).
-  A cancellation of the whole job before `version-pr` starts holds nothing.
+It knows no PR number: it lists every open own version PR (release App
+author, head `<release-branch-prefix><tag-prefix><version>` in this
+repository, base the default branch), re-reads each one's identity right
+before turning auto-merge off and reads it back as off. An own PR is never
+merged, closed, converted to draft or dequeued: it stays open and ready with
+auto-merge off until a later eligible green run that reaches "Enable
+auto-merge" enables it again (a green run that does not reach that step, for
+example a minor or major bump of an `auto-merge-patch-only` caller, leaves
+it off), or someone merges it by hand under the repository's rules.
+
+A transient GitHub failure gets one more attempt, for the PR list and for
+each PR's read, write and read-back. gh's error output is classified line by
+line, by the form of each line, never by the caller's context or by a word
+found in a repository name, URL or local path:
+
+- a permission refusal or authentication error (`Resource not accessible`,
+  `Bad credentials`, `Requires authentication`, `Must have admin rights`) or
+  a local `permission denied` (for example an unreadable gh configuration
+  file), on any line, is terminal, whatever else the output says;
+- GitHub's primary rate limit (`API rate limit exceeded`) is terminal: GitHub
+  says not to retry before the reset, which can be an hour away;
+- GitHub's secondary rate limit, a 403 or 429 (200 or 403 for GraphQL) that
+  GitHub tells apart only by its message ("exceeded a secondary rate limit"),
+  is retried after 60 seconds, the minimum wait GitHub documents when no
+  `retry-after` header is visible. It counts only on a line in one of gh's
+  API error forms (`gh: …`, `HTTP <code>: … (<url>)`, `GraphQL: …`);
+- a 5xx in gh's own forms (`gh: HTTP 5xx`, `gh: … (HTTP 5xx)`,
+  `HTTP 5xx: … (<url>)`) is retried after 5 seconds;
+- a dropped connection or timeout is retried after 5 seconds when the line has
+  Go's transport form, `<Method> "<url>": <cause>`, and the cause ends with
+  `EOF` (also `unexpected EOF`), `i/o timeout`, `TLS handshake timeout`,
+  `context deadline exceeded` (with or without
+  `(Client.Timeout exceeded while awaiting headers)`) or
+  `connection reset by peer`, or is HTTP/2's
+  `http2: server sent GOAWAY and closed the connection`, or the line is exactly
+  `unexpected EOF` (gh's form for a response cut off after its headers);
+- anything else, a bare 403 or 429 included, cannot be told from a refusal
+  and is terminal.
+
+Every attempt re-reads queue, identity and state first, so a write whose
+reply was lost is confirmed by reading. A malformed reply or a PR that is no
+longer the workflow's own is never retried. The job tries every own PR and is
+red when any of them was not held. Its annotations name each PR:
+
+| Annotation                                                     | Meaning                                                                                                                                                                                                           |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version PR queued`                                            | the PR is in the merge queue and can still merge from it. Found before the write: nothing was written. Found by the read after the write: auto-merge is off, but the PR stayed queued. Never dequeued or requeued |
+| `auto-merge still on`                                          | GitHub refused the write or the read-back still shows auto-merge on; GitHub's message is quoted                                                                                                                   |
+| `auto-merge state unknown`                                     | GitHub failed transiently on both attempts for that PR                                                                                                                                                            |
+| `not the workflow's own PR`                                    | the fresh read no longer matches author, head repository, head branch or base; the PR was left untouched                                                                                                          |
+| `merge queue unreadable`, `version PR unreadable`              | a read failed or came back malformed; never read as "not queued" or "off"                                                                                                                                         |
+| `pull request lookup failed`, `pull request lookup unreadable` | the PR list could not be read, or an own PR's head is the prefix plus something that is not a version (left untouched, named after the valid PRs were held)                                                       |
+
+The job mints its own release App token, scoped to the calling repository,
+with `contents: write` and `pull-requests: write`, never `workflows`; its
+workflow token has `contents: read`. GitHub refuses
+`disablePullRequestAutoMerge` (as it refuses enabling) to an installation
+token without `contents: write`: live runs 46597037577 and 46597652982 on #910
+showed `Resource not accessible by integration (disablePullRequestAutoMerge)`
+with `contents: read`, and the hold working with `contents: write`. That
+grant carries branch and merge authority the job does not use; it is
+acceptable because the job runs no caller code and no artifact, checks out
+only the pinned lgtm-ci tooling behind the divergence guard, uses the fixed
+`github-minimal` egress preset, mints the token only for its one hold step,
+and `version-pr` already holds the same grant in the same run. Converting the
+PR to draft, converting and marking it ready again, or closing it would work
+with `pull-requests: write`, and were rejected: they change what callers see,
+and a push to a draft PR skips lgtm-ci's test workflows by default
+(`draft-pr-skip`), so a later green run could let an untested commit merge.
+The job ends with its own harden-runner recheck. It is outside `version-pr`'s
+concurrency group, so a newer run's pending `version-pr` cannot cancel it; it
+may therefore turn off auto-merge that a newer concurrent run just enabled,
+and the PR then waits for a later eligible green run that reaches "Enable
+auto-merge". A failed or
+cancelled hold is reported by `report-release-failure` (when
+`report-failures` is on).
+
+This is recovery, not a guarantee. Not covered:
+
+- a merge that happens before the hold runs: GitHub can merge an
+  auto-merge PR as soon as its requirements pass, and nothing undoes a merge;
+- the `hold-auto-merge` job itself failing (token mint, API, confirming
+  "off"), being cancelled or being killed; its own final recheck failing after
+  it turned auto-merge off leaves the hold in place;
+- a PR in the merge queue: it is reported red, and can still merge from the
+  queue unless someone removes it;
+- a PR retargeted between a hold's read and its write;
+- own PRs opened under an earlier `release-branch-prefix` or `tag-prefix`:
+  the job looks only for the current prefix. When several packages in one
+  repository use prefixes where one is a prefix of another, a red run of one
+  can also hold or name the other's PR (fail-safe: that package's next green
+  run enables it again).
+
+Only a merge rule on the caller's side can guarantee that a red run's PR does
+not merge, for example a required check that a red run never satisfies.
+`prepare` holds only a read-only token, so it does not decide an own PR for
+another version or several own PRs; it passes the conflict on, builds no hook,
+and `version-pr` holds and fails. If confirming that auto-merge is off itself
+fails, the run says so (`auto-merge-still-on` or `auto-merge state unknown`)
+and nothing more is promised; the step's `failure-reason` keeps the original
+reason first (for example `default-branch-moved, then auto-merge-still-on`).
+A cancellation before `version-pr` starts is left to `hold-auto-merge` (with
+`auto-merge: true`).
 
 | `failure-reason`                                                                                                                                                                                             | Meaning                                                                                                                                                                                       | Recovery                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -2898,7 +2991,9 @@ both find no issue and each open one. The comment does not carry the
 
 **Auto-merge.** Before the workflow changes its own PR's branch it turns
 auto-merge off and reads it back as off. A red run after the PR is identified
-does the same, with the exceptions listed under "Not covered" above. "Enable
+does the same, and with `auto-merge: true` the `hold-auto-merge` job holds
+every own PR after any red or cancelled run, with the exceptions listed under
+"Not covered" above. "Enable
 auto-merge" runs only after
 the post-publication check passed and passes `--match-head-commit` with the
 verified head, so GitHub refuses it if the branch changed. Each hold and each

@@ -50,7 +50,7 @@ BLOCKS: dict[str, Block] = {
     ),
     "refuse-diverging-tooling-ref": Block(
         script=".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
-        copies=12,
+        copies=13,
         reason="it judges the tooling checkout, which must not supply its verdict",
     ),
     # The "Validate version update hook inputs" step of the prepare and
@@ -60,11 +60,11 @@ BLOCKS: dict[str, Block] = {
         copies=2,
         reason="it runs before any checkout",
     ),
-    # Three in the release reusables, one in the vuln-suppression cleanup job
-    # (#1687).
+    # Four in the release reusables (the last in the hold-auto-merge job,
+    # #910), one in the vuln-suppression cleanup job (#1687).
     "select-app-credential": Block(
         script="scripts/ci/bootstrap/select-app-credential.sh",
-        copies=4,
+        copies=5,
         reason="it runs before the tooling checkout, which needs its token",
     ),
     # The "Check cleanup token credential" step of the vuln-suppression
@@ -91,33 +91,33 @@ BLOCKS: dict[str, Block] = {
     # variants included), the Docker, link-check, artifact-report and
     # validate reusables (14), the quality-gate, publish, deploy, security
     # and PR-automation reusables (37) and the build, release and package
-    # publishing reusables (23).
+    # publishing reusables (24).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=109,
+        copies=110,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=109,
+        copies=110,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
-    # job's (#1203): 120 in .github/workflows and 2 in examples/.
+    # job's (#1203): 121 in .github/workflows and 2 in examples/.
     # tests/python/test_harden_runner_verify_contract.py pins the placement
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=122,
+        copies=123,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
-    # so the same 120 + 2, plus one right before each irreversible publish
+    # so the same 121 + 2, plus one right before each irreversible publish
     # step (#1551): 36 in .github/workflows and 1 in examples/. The contract
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=159,
+        copies=160,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

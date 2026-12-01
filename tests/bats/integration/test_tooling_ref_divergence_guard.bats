@@ -329,7 +329,7 @@ _override_tree() {
 	mkdir -p "$runs" "$work"
 	run _inline_guard_runs "$runs"
 	assert_success
-	assert_output "12"
+	assert_output "13"
 	head="$(_override_tree "$work")"
 	cd "$work"
 	for script in "$runs"/*.sh; do
