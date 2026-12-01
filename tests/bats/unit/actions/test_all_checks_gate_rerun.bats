@@ -181,13 +181,16 @@ teardown() {
 
 @test "gate-rerun: a gate workflow name at the length bound is accepted" {
 	local name
-	name="$(printf 'a%.0s' {1..124}).yml"
-	export GATE_WORKFLOW="$name"
-	# The mock answers no listing for this name; reaching it proves acceptance.
-	run bash "$SCRIPT"
-	refute_output --partial "gate-workflow"
-	run grep -c "actions/workflows/${name}/runs?" "$GH_CALLS"
-	assert_output "1"
+	# 128 characters each, with either extension.
+	for name in "$(printf 'a%.0s' {1..124}).yml" "$(printf 'a%.0s' {1..123}).yaml"; do
+		: >"$GH_CALLS"
+		export GATE_WORKFLOW="$name"
+		# The mock answers no listing for this name; reaching it proves acceptance.
+		run bash "$SCRIPT"
+		refute_output --partial "gate-workflow"
+		run grep -c "actions/workflows/${name}/runs?" "$GH_CALLS"
+		assert_output "1"
+	done
 }
 
 @test "gate-rerun: completions of the gate or of the companion itself are refused (no loop)" {

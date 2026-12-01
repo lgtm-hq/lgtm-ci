@@ -45,7 +45,7 @@ name: Reusable All Checks Gate Re-run
           reusable-all-checks-gate.yml), for example all-checks-gate.yml.
           A bare file name only: letters, digits, '.', '_' and '-', ending
           in .yml or .yaml, at most 128 characters; anything else fails
-          before any API call
+          before the handler makes any API call
         required: true
         type: string
       tooling-ref:
@@ -601,7 +601,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          # Validated by the script before any API call; never interpolated
+          # Validated by the script before it makes any API call; never interpolated
           # into the command line.
           GATE_WORKFLOW: ${{ inputs.gate-workflow }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/all-checks-gate-rerun.sh
