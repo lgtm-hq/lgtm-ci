@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.119.0] - 2026-12-01
+
+### Added
+
+- **gate**: reusable re-run companion for the all-checks gate (#1769) (012b91f)
+- **catalog**: `reusable-all-checks-gate-rerun` added as `preview`
+
+### Deprecated
+
+- **catalog**: input `tooling-ref` on `reusable-all-checks-gate-rerun`
+  (#995): Delete the input; the tooling checkout follows the workflow
+  pin (`job.workflow_sha`), and a diverging value now fails unless
+  `tooling-ref-allow-divergence` is true (#1368)
+
+### Fixed
+
+- **release**: turn auto-merge off in a separate job after a red or cancelled version-PR
+  run (#1780) (e525c70)
+
 ## [0.118.0] - 2026-12-01
 
 ### Added
@@ -3898,7 +3917,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.118.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.0...HEAD
+[0.119.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.118.0...v0.119.0
 [0.118.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.1...v0.118.0
 [0.117.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.0...v0.117.1
 [0.117.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.5...v0.117.0
