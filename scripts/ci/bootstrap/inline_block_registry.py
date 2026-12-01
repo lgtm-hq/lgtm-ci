@@ -85,7 +85,7 @@ BLOCKS: dict[str, Block] = {
     # The optional tooling App credential (#1622): the presence flags in the
     # `env:` of each job that mints, and the check and mint steps right before
     # that job's first tooling consumer. One pair per such job;
-    # validate_tooling_token.py pins their text and placement. 109 jobs, in
+    # validate_tooling_token.py pins their text and placement. 110 jobs, in
     # every reusable with a tooling consumer: the pilot
     # reusable-semantic-pr-title.yml (1), the test family (34; read-only
     # variants included), the Docker, link-check, artifact-report and
