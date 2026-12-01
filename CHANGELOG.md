@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.118.0] - 2026-12-01
+
+### Added
+
+- **release**: toolchain, hook-only egress and an output path list for the
+  version-update hook (#1760) (589652d)
+
 ## [0.117.1] - 2026-11-30
 
 ### Fixed
@@ -3891,7 +3898,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.118.0...HEAD
+[0.118.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.1...v0.118.0
 [0.117.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.117.0...v0.117.1
 [0.117.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.5...v0.117.0
 [0.116.5]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.116.4...v0.116.5
