@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT
+# THROWAWAY PROBE, NEVER MERGED (#910). Answers one question with a real run:
+# can a release App installation token limited to pull-requests: write and
+# contents: read turn auto-merge off on a pull request that App authored?
+---
+name: Probe - disable auto-merge with a narrow token
+
+'on':
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/zz-probe-910.yml]
+
+permissions: {}
+
+concurrency:
+  group: probe-910
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >-
+            github.com:443 api.github.com:443
+      - name: Mint setup token (contents write, pull requests write)
+        id: wide
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Mint narrow token (contents read, pull requests write)
+        id: narrow
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Probe
+        id: probe
+        shell: bash
+        env:
+          WIDE: ${{ steps.wide.outputs.token }}
+          NARROW: ${{ steps.narrow.outputs.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          branch="probe/910-target-${RUN_ID}"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          out() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          main_sha="$(GH_TOKEN="$WIDE" gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+          GH_TOKEN="$WIDE" gh api --method POST "repos/${REPO}/git/refs" \
+            -f ref="refs/heads/${branch}" -f sha="$main_sha" --jq .ref
+          # A file that can never pass the required lint check, so this pull
+          # request cannot merge even if the cleanup below never runs.
+          content="$(printf 'def probe(:\n    this is not python\n' | base64 -w0)"
+          GH_TOKEN="$WIDE" gh api --method PUT "repos/${REPO}/contents/probe_910_never_merge.py" \
+            -f message="chore: probe target for #910 (never merge)" \
+            -f content="$content" -f branch="$branch" --jq .commit.sha
+          out "## Probe results"
+          if url="$(GH_TOKEN="$NARROW" gh pr create --repo "$REPO" --base main --head "$branch" \
+            --title "chore: probe target for #910 (never merge)" \
+            --body "Throwaway target of a permission probe for #910. Closed by the probe itself." 2>&1)"; then
+            out "- narrow token: create pull request: OK"
+          else
+            out "- narrow token: create pull request: FAILED: ${url}"
+            url="$(GH_TOKEN="$WIDE" gh pr create --repo "$REPO" --base main --head "$branch" \
+              --title "chore: probe target for #910 (never merge)" \
+              --body "Throwaway target of a permission probe for #910. Closed by the probe itself.")"
+          fi
+          number="${url##*/}"
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+          out "- target pull request: #${number}, author $(GH_TOKEN="$WIDE" gh pr view "$number" --repo "$REPO" --json author --jq .author.login)"
+          sleep 5
+          if err="$(GH_TOKEN="$NARROW" gh pr merge "$number" --repo "$REPO" --auto --squash 2>&1)"; then
+            out "- narrow token: ENABLE auto-merge: OK (unexpected)"
+          else
+            out "- narrow token: ENABLE auto-merge: refused: ${err}"
+            if err="$(GH_TOKEN="$WIDE" gh pr merge "$number" --repo "$REPO" --auto --squash 2>&1)"; then
+              out "- wide token: enable auto-merge: OK"
+            else
+              out "- wide token: enable auto-merge: FAILED: ${err}"
+            fi
+          fi
+          state() { GH_TOKEN="$WIDE" gh pr view "$number" --repo "$REPO" --json autoMergeRequest --jq 'if .autoMergeRequest == null then "off" else "on" end'; }
+          out "- auto-merge before the narrow disable: $(state)"
+          can="$(GH_TOKEN="$NARROW" gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){viewerCanDisableAutoMerge viewerCanEnableAutoMerge}}}' \
+            -f o="${REPO%%/*}" -f n="${REPO##*/}" -F p="$number" --jq '.data.repository.pullRequest | "viewerCanDisableAutoMerge=\(.viewerCanDisableAutoMerge) viewerCanEnableAutoMerge=\(.viewerCanEnableAutoMerge)"' 2>&1)"
+          out "- narrow token: ${can}"
+          if err="$(GH_TOKEN="$NARROW" gh pr merge "$number" --repo "$REPO" --disable-auto 2>&1)"; then
+            out "- narrow token: DISABLE auto-merge (gh pr merge --disable-auto): exit 0"
+          else
+            out "- narrow token: DISABLE auto-merge (gh pr merge --disable-auto): REFUSED: ${err}"
+          fi
+          out "- auto-merge after the narrow disable: $(state)"
+          if [[ "$(state)" == on ]]; then
+            node="$(GH_TOKEN="$WIDE" gh pr view "$number" --repo "$REPO" --json id --jq .id)"
+            err="$(GH_TOKEN="$NARROW" gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{number}}}' -f id="$node" 2>&1)" || true
+            out "- narrow token: direct GraphQL disable: ${err}"
+            out "- auto-merge after the direct GraphQL disable: $(state)"
+          fi
+          # Other ways to stop a merge with the narrow token.
+          if err="$(GH_TOKEN="$NARROW" gh pr ready "$number" --repo "$REPO" --undo 2>&1)"; then
+            out "- narrow token: convert to draft: OK; auto-merge now: $(state)"
+          else
+            out "- narrow token: convert to draft: REFUSED: ${err}"
+          fi
+          if err="$(GH_TOKEN="$NARROW" gh pr close "$number" --repo "$REPO" 2>&1)"; then
+            out "- narrow token: close pull request: OK; auto-merge now: $(state)"
+          else
+            out "- narrow token: close pull request: REFUSED: ${err}"
+          fi
+      - name: Cleanup (always)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.wide.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.probe.outputs.number }}
+          BRANCH: ${{ steps.probe.outputs.branch }}
+        run: |
+          set -uo pipefail
+          if [[ -n "${NUMBER:-}" ]]; then
+            gh pr merge "$NUMBER" --repo "$REPO" --disable-auto || true
+            gh pr close "$NUMBER" --repo "$REPO" || true
+            gh pr view "$NUMBER" --repo "$REPO" --json state,autoMergeRequest --jq '"target state=\(.state) auto-merge=\(.autoMergeRequest != null)"'
+          fi
+          if [[ -n "${BRANCH:-}" ]]; then
+            gh api --method DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" || true
+          fi
