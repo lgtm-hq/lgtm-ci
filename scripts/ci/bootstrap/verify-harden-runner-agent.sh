@@ -82,6 +82,25 @@
 #     1 MiB of the log, 20 lines of at most 512 bytes, every byte outside a
 #     small safe set (no "#", "[", "]" or control character) replaced by "?",
 #     so a printed line cannot be a workflow command.
+#   - disable-sudo-and-containers (#1770): a job whose harden step sets it
+#     (the version-update hook, which runs caller code) passes
+#     DISABLE_SUDO_AND_CONTAINERS "true". On GitHub-hosted Linux the step then
+#     requires "disable_sudo_and_containers":true in agent.json, a failing
+#     `sudo -n true`, a `sudo -n -l` that lists no privilege (exit 1 with one
+#     line: sudo's "sudo: a password is required" or listpw=never "Sorry,
+#     user ... may not run sudo on ...", or sudo-rs' "sudo: Sorry, user ..."
+#     or "sudo: interactive authentication is required"; any other answer
+#     fails), and no
+#     readable or writable Docker or containerd socket. No sudo binary passes.
+#     The agent only logs an error when it cannot remove sudo (v0.18.0
+#     agent.go) and the eBPF agent's source is not public, so the effect is
+#     checked, not the setting alone. These checks run last, after every
+#     agent.log read, as the agent logs the sudo calls. What they do not
+#     cover: setuid programs and other routes to root, a NOPASSWD rule hidden
+#     by a non-default listpw (always, or all with a password rule beside it),
+#     and other container endpoints. Self-hosted and non-Linux runners add
+#     that the removal is not verified either. Any other value than empty,
+#     "false" or "true" fails on every runner.
 #   - This is a startup snapshot. The generated "Recheck harden-runner agent"
 #     step (recheck-harden-runner-agent.sh) takes a second one at job end.
 #
@@ -95,6 +114,8 @@
 #   GITHUB_OUTPUT      - Step output file; gets agent=standard or agent=ebpf
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>: exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
+#   DISABLE_SUDO_AND_CONTAINERS - The harden step's disable-sudo-and-containers
+#                        (#1770): "true" requires the removal proven
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
 #   HARDEN_RUNNER_SETTLE_SECONDS - Test-only settle period (default 3)
 #
@@ -111,6 +132,20 @@ if [[ "${EGRESS_POLICY:-}" != block ]]; then
   echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
   exit 1
 fi
+# The harden step's disable-sudo-and-containers (#1770), checked last below.
+unverified=""
+case "${DISABLE_SUDO_AND_CONTAINERS:-}" in
+  "" | false) no_sudo=false ;;
+  true)
+    no_sudo=true
+    unverified="; the removal of sudo and containers is not verified either"
+    ;;
+  *)
+    printf '::error title=disable-sudo-and-containers rejected::%q is not true or false\n' \
+      "${DISABLE_SUDO_AND_CONTAINERS}"
+    exit 1
+    ;;
+esac
 case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
   github-hosted/Linux) ;;
   self-hosted/?*)
@@ -128,7 +163,7 @@ case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
     fi
     line="harden-runner egress enforcement not verified; this job may run"
     line+=" without enforcement (RUNNER_ENVIRONMENT=${RUNNER_ENVIRONMENT},"
-    line+=" RUNNER_OS=${RUNNER_OS})"
+    line+=" RUNNER_OS=${RUNNER_OS})${unverified}"
     echo "::warning title=hardening not verified::$line"
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
       echo "$line" >> "$GITHUB_STEP_SUMMARY"
@@ -137,7 +172,8 @@ case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
     ;;
   github-hosted/?*)
     echo "::notice title=hardening not verified::harden-runner is not verified on" \
-      "this runner (${RUNNER_ENVIRONMENT} ${RUNNER_OS}); no egress enforcement claimed"
+      "this runner (${RUNNER_ENVIRONMENT} ${RUNNER_OS}); no egress enforcement" \
+      "claimed${unverified}"
     exit 0
     ;;
   *)
@@ -401,6 +437,54 @@ if [[ "$agent" == standard ]] &&
   echo "${failed}resolved.conf does not use the agent's DNS proxy; egress is not enforced"
   exit 1
 fi
+# Last, after every agent.log read: the agent logs this sudo call (#1770).
+# The agent truncates /etc/sudoers.d/runner and sets both sockets to mode 0000
+# (v0.18.0 sudo.go), and only logs an error when that fails: prove the effect.
+if [[ "$no_sudo" == true ]]; then
+  if ! grep -qF '"disable_sudo_and_containers":true' "$agent_json"; then
+    echo "${failed}the agent configuration does not carry" \
+      "disable_sudo_and_containers; sudo and containers are not removed"
+    exit 1
+  fi
+  # Non-interactive sudo must grant nothing, not only `true`. `sudo -n -l`
+  # exits 0 as soon as one NOPASSWD rule is left, even for a single command:
+  # sudo (sudoers(5) listpw "any") and sudo-rs 0.2.13 (check_list_permission
+  # takes the rule that needs no password) alike. With no rule, or only
+  # password rules, it exits 1 with exactly one line from no_rule: sudo's
+  # "a password is required" (or its listpw=never "Sorry" line), sudo-rs'
+  # "Sorry" line (no rule) or "interactive authentication is required".
+  # ubuntu-24.04 (sudo 1.9.15p5) and ubuntu-26.04 (sudo-rs 0.2.13) answered
+  # the first and the third in run 46611773364. Any other answer fails
+  # closed; no sudo at all passes.
+  no_rule='^(sudo: a password is required|sudo: interactive authentication is required'
+  no_rule+='|(sudo: )?Sorry, user [^ ]+ may not run sudo on [^ ]+\.)$'
+  if command -v sudo > /dev/null; then
+    if LC_ALL=C sudo -n true > /dev/null 2>&1; then
+      echo "${failed}sudo still works although disable-sudo-and-containers is set"
+      exit 1
+    fi
+    sudo_status=0
+    sudo_list="$(LC_ALL=C sudo -n -l 2>&1)" || sudo_status=$?
+    if ((sudo_status == 0)); then
+      echo "${failed}sudo -n -l still lists privileges although" \
+        "disable-sudo-and-containers is set"
+      exit 1
+    fi
+    if ((sudo_status != 1)) || [[ "$sudo_list" == *$'\n'* ||
+      ! "$sudo_list" =~ $no_rule ]]; then
+      echo "${failed}sudo -n -l gave an unexpected answer (exit $sudo_status);" \
+        "the removal of sudo is unproven"
+      exit 1
+    fi
+  fi
+  for socket in var/run/docker.sock run/containerd/containerd.sock; do
+    if [[ -r "$root/$socket" || -w "$root/$socket" ]]; then
+      echo "${failed}/$socket is still accessible although" \
+        "disable-sudo-and-containers is set"
+      exit 1
+    fi
+  done
+fi
 # The recheck steps read which agent was verified from this step's output,
 # which no later step can change.
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
@@ -411,5 +495,10 @@ if [[ "$agent" == ebpf ]]; then
     "fallback agent was accepted because LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT" \
     "is true; it logged NetMode:ebpf and block-policy applied"
 fi
-echo "harden-runner agent is active and initialized with egress-policy block"
+if [[ "$no_sudo" == true ]]; then
+  echo "harden-runner agent is active and initialized with egress-policy block;" \
+    "sudo -n grants no privilege and the Docker and containerd sockets are closed"
+else
+  echo "harden-runner agent is active and initialized with egress-policy block"
+fi
 # lgtm-ci-inline:end verify-harden-runner-agent

@@ -260,7 +260,9 @@ the step right after each harden step, with the fixed `id`
 `verify-harden-runner`, the harden step's
 `egress-policy` expression as `EGRESS_POLICY`, exactly
 `${{ github.event.repository.private }}` as `REPOSITORY_PRIVATE`, exactly
-`${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}` under the same name, and with no
+`${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}` under the same name,
+`DISABLE_SUDO_AND_CONTAINERS: "true"` when the harden step sets
+`disable-sudo-and-containers` (#1770, below) and never otherwise, and with no
 `if:` except a
 non-platform one the harden step carries (the semantic PR title job's
 `merge_group` skip). The harden step's
@@ -681,7 +683,9 @@ step itself.
   the agent stopped) is not undone.
 - **Accidents, not attacks.** The checks detect an agent that failed by
   accident. A malicious step with root or `sudo` can stop the agent and fake
-  the service state and files both checks read; they do not resist that.
+  the service state and files both checks read; they do not resist that. The
+  version-update hook job, the one job here that runs caller code, therefore
+  gives its steps neither (next section).
 - **Scorecards exception.** The `scorecards` job of `reusable-scorecards.yml`
   has no verify or recheck step: the Scorecard API rejects published results from a job
   with any non-`uses:` step. That job's own agent startup is therefore not
@@ -696,6 +700,198 @@ check after the agent restarts Docker, while this step adds the policy,
 subscription and configuration checks the barrier lacks and covers the jobs of
 the Docker reusables that set up no Docker. Once the agent is `Initialized`,
 the barrier's own wait returns at once, so the overlap costs nothing.
+
+### No sudo and no containers in the version-update hook (#1770)
+
+The `version-update-hook` job of `reusable-release-version-pr.yml` runs the
+caller's `version-update-script` and, with the toolchain inputs, third-party
+install code. With `sudo` or the Docker socket, code there could stop the
+egress agent, rewrite its DNS and firewall setup, or forge the files and unit
+state the recheck reads, so block mode and the recheck could be defeated from
+inside the job. Its harden-runner step therefore sets
+`disable-sudo-and-containers: true`, as a literal: no input changes it, and
+the step's only `if:` is the platform gate every harden step has.
+
+What the option does, at the pinned versions:
+
+- harden-runner v2.22.3 ([`action.yml`][hr-action], [`src/setup.ts`][hr-setup])
+  writes it into `/home/agent/agent.json` as `"disable_sudo_and_containers":true`
+  and installs the agent. Its post step then skips `sudo journalctl`
+  ([`src/cleanup.ts`][hr-cleanup]); nothing else it runs needs sudo after the
+  pre step.
+- The standard agent v0.18.0 ([`agent.go`][agent-go], [`sudo.go`][agent-sudo]),
+  before it sets up DNS and the firewall: copies `/etc/sudoers.d/runner` to its
+  temporary directory and truncates it, so the runner user has no sudo rule
+  left; sets `/var/run/docker.sock` and `/run/containerd/containerd.sock` to
+  mode `0000`; then, in the background, purges `docker-ce`, `docker-ce-cli`
+  and `containerd.io` and deletes `/var/lib/docker` and `/var/lib/containerd`.
+  It skips the Docker daemon's DNS change. If the truncation fails it only logs
+  `Unable to disable sudo and docker` and goes on. A revert puts the sudoers
+  file back. For a private repository without a StepSecurity subscription it
+  turns the option off with block mode; the verify step already fails there.
+- The eBPF agent v1.9.5 has no public source. Its binary carries the same
+  sudoers path, socket paths, config key and log messages, so it most likely
+  does the same; the checks below do not rely on that.
+- The option takes effect only where the agent runs: GitHub-hosted Linux, and
+  self-hosted runners with StepSecurity's TLS agent. On hosted macOS and
+  Windows harden-runner does not run at all.
+
+The verify step and the end-of-job recheck of the hook job get
+`DISABLE_SUDO_AND_CONTAINERS: "true"` (the generated bodies are shared; every
+other job leaves it unset). On GitHub-hosted Linux the verify step then also
+requires, after all its `agent.log` reads (the agent logs the `sudo` calls):
+
+| Check                                                                       | Failure                                                                        |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `agent.json` has `"disable_sudo_and_containers":true`                       | "the agent configuration does not carry disable_sudo_and_containers"           |
+| `sudo -n true` fails                                                        | "sudo still works although disable-sudo-and-containers is set"                 |
+| `sudo -n -l` exits 0 (it lists a privilege that needs no password)          | "sudo -n -l still lists privileges although …"                                 |
+| `sudo -n -l` exits 1 with exactly one line of the table below               | any other exit status or text: "sudo -n -l gave an unexpected answer (exit N)" |
+| neither socket is readable or writable by the runner user (or it is absent) | "/var/run/docker.sock is still accessible …" (or the containerd socket)        |
+
+The `sudo -n -l` answers that mean "no privilege without a password". Both
+sudo implementations on GitHub-hosted Ubuntu are covered: `ubuntu-24.04`
+ships sudo 1.9.15p5, `ubuntu-26.04` (this repository's default runner)
+ships sudo-rs 0.2.13.
+
+| Answer (exit 1, one line)                              | From                                               |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| `sudo: a password is required`                         | sudo: no rule, or only password rules              |
+| `Sorry, user <user> may not run sudo on <host>.`       | sudo with `listpw=never`, no rule                  |
+| `sudo: Sorry, user <user> may not run sudo on <host>.` | sudo-rs: no rule (`pipeline/list.rs`, `Forbidden`) |
+| `sudo: interactive authentication is required`         | sudo-rs: only password rules (`pipeline.rs`)       |
+
+No `sudo` binary at all passes the two sudo checks. They run in the C locale,
+so the messages are the untranslated ones. Why the listing settles the
+question: `-n` never prompts and fails wherever a password would be needed,
+and `-l` without a command exits 0 only when the user may run sudo and needed
+no password for the listing. For sudo, sudoers(5) `listpw` defaults to
+`any`: the listing needs no password as soon as one rule for the user has
+`NOPASSWD`. sudo-rs 0.2.13 does the same: `check_list_permission` takes the
+matching rule that needs no password. So any such rule left, also one for a
+single command such as `runner ALL=(root) NOPASSWD: /bin/sh`, which
+`sudo -n true` does not touch, makes the listing exit 0 and the step fail,
+under either implementation. A password rule is not usable
+non-interactively: the step has no terminal and `-n` refuses to ask. A hook
+that knows a password could still pipe it to `sudo -S`; that is a matter of
+the runner image, outside this probe. A cached credential would make the
+listing succeed and fail the step. Any other answer (a parse
+error, a crash, another status) fails closed.
+
+What the probes do not cover: setuid programs other than sudo and any other
+route to root, a password rule used with a known password, a `NOPASSWD` rule
+that a non-default `listpw` (`always`, or
+`all` with a password rule beside it) hides from the listing, and container
+endpoints other than the two sockets. The success line says only what is
+proven: "sudo -n grants no privilege and the Docker and containerd sockets
+are closed".
+
+These checks find any non-interactive sudo grant, not only the one the agent
+removes. A runner image that grants the runner user sudo anywhere other than
+`/etc/sudoers.d/runner` therefore fails the verify step on every run of the
+hook job, even when the hook never uses sudo. That is intended: on such an
+image the hook could stop the egress agent.
+
+**Live evidence.** A probe workflow on GitHub-hosted runners, with
+harden-runner v2.22.3 and the option set (run 46611773364), showed:
+
+- `agent.json` carries `"disable_sudo_and_containers":true`;
+- on `ubuntu-24.04`: `sudo -n true` and `sudo -n -l` both exit 1 with
+  `sudo: a password is required`;
+- on `ubuntu-26.04` (sudo-rs): `sudo -n true` exits 1 with
+  `sudo: I'm sorry runner. I'm afraid I can't do that`, and `sudo -n -l`
+  exits 1 with `sudo: Sorry, user runner may not run sudo on <host>.` (the
+  host name varies);
+- `/var/run/docker.sock` exists with mode `s---------`, unreadable and
+  unwritable by the runner user, on both; on `ubuntu-26.04`
+  `/run/containerd/containerd.sock` exists the same way, and on
+  `ubuntu-24.04` it is absent and `docker` is not found;
+- the runner user is still in the `docker` and `adm` groups, which the
+  `0000` sockets make useless for Docker.
+
+The bats suites replay these exact answers. What remains is the full hook
+job: a consumer's first live run of `version-update-hook` with these checks
+in place (the toolchain setup, the hook, the artifact upload and
+harden-runner's post step without sudo), the acceptance criterion of #1770.
+
+The recheck repeats the sudo and socket checks for either agent, after its
+`is-active` check: a revert restores the sudoers file, and a restarted daemon
+recreates its socket. On self-hosted runners and hosted macOS and Windows the verify
+step's warning or notice adds that the removal is not verified either, and
+the recheck exits 0 as before. Any value other than empty, `false` or `true`
+fails the verify step on every runner.
+`tests/python/test_harden_runner_no_sudo_contract.py` pins the literal and
+that only the jobs listed there set it;
+`tests/python/test_harden_runner_verify_contract.py` pins the env on the
+verify and recheck steps of exactly those jobs.
+
+Nothing the hook job itself runs needs sudo or a container (checked against
+each action's source at its pinned commit): `actions/checkout`,
+`actions/download-artifact` and `actions/upload-artifact` use git and the
+artifact API; `dtolnay/rust-toolchain` installs rustup into `$HOME/.cargo`;
+`oven-sh/setup-bun` installs into `$HOME/.bun`; `actions/setup-node` uses the
+runner's tool cache, which the runner user owns; the changelog, updater,
+validation and hook scripts call no `sudo`, `apt` or `docker` (the Python
+updaters run `pip` as the runner user, as they always have).
+The verify and recheck steps read files the agent creates world-readable
+(`/home/agent`, which harden-runner gives to the runner user, and
+`/etc/systemd/resolved.conf`, mode `0644`) and call `systemctl is-active` and
+`systemctl show`, which need no privilege. What the hook must do instead is in
+[reusable-workflows.md](reusable-workflows.md#no-sudo-and-no-containers-1770).
+
+The option does not remove tools that need no root: a rootless container
+tool still runs as the runner user, without root on the host, and its traffic
+still leaves through the agent's firewall and DNS proxy.
+
+[hr-action]: https://github.com/step-security/harden-runner/blob/46b06cea07f9e64621fdf066ba77ac6915163d43/action.yml#L27-L30
+[hr-setup]: https://github.com/step-security/harden-runner/blob/46b06cea07f9e64621fdf066ba77ac6915163d43/src/setup.ts#L173-L176
+[hr-cleanup]: https://github.com/step-security/harden-runner/blob/46b06cea07f9e64621fdf066ba77ac6915163d43/src/cleanup.ts#L189-L208
+[agent-go]: https://github.com/step-security/agent/blob/7bfa6297a2bacca7a0844515ebf5a7ef90764d98/agent.go#L120-L134
+[agent-sudo]: https://github.com/step-security/agent/blob/7bfa6297a2bacca7a0844515ebf5a7ef90764d98/sudo.go
+
+#### Other reusables that run caller code
+
+No other reusable sets the option today. Each of the workflows below runs
+code the caller supplies (a command or script input, or the repository's own
+tests, build or package scripts). "Possible" means no lgtm-ci script or
+inline step of the job calls `sudo`, `apt` or Docker, so a caller whose own
+commands do would be what breaks; the third-party actions of those jobs were
+not audited for this list, and setting the option there would include that.
+Setting it is a breaking change for such callers and a security-posture
+decision for the owner, so it is not part of #1770.
+
+| Reusable                                                                                                                                                                                                             | Caller code                                                        | Option could be set                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `reusable-release-version-pr.yml` (`version-update-hook` only)                                                                                                                                                       | `version-update-script`                                            | set, always (#1770)                                                             |
+| `reusable-test-node.yml`, `reusable-test-node-run.yml`, `reusable-test-node-custom.yml`                                                                                                                              | the tests, `pre-test-command`, `post-test-command`, `test-command` | possible                                                                        |
+| `reusable-test-python.yml`                                                                                                                                                                                           | the tests                                                          | possible                                                                        |
+| `reusable-rust-test.yml`, `reusable-rust-test-run.yml`                                                                                                                                                               | `setup-script`, `test-script`, build scripts                       | possible                                                                        |
+| `reusable-rust-build.yml` and `reusable-test-rust-build.yml`, which it calls                                                                                                                                         | `build-script`                                                     | possible                                                                        |
+| `reusable-build-artifact.yml`                                                                                                                                                                                        | `build-command`, `post-build-test-command`                         | possible                                                                        |
+| `reusable-build-python-dist.yml`                                                                                                                                                                                     | the package's build backend                                        | possible                                                                        |
+| `reusable-deploy-site-with-reports.yml`, `reusable-site-quality.yml`                                                                                                                                                 | build, check and test commands                                     | possible                                                                        |
+| `reusable-validate.yml`                                                                                                                                                                                              | `script`, `setup-commands`                                         | possible                                                                        |
+| `reusable-vuln-suppression-check.yml`                                                                                                                                                                                | `check-script`, `install-script`                                   | possible                                                                        |
+| `reusable-publish-npm-set.yml`                                                                                                                                                                                       | `smoke-command`, package lifecycle scripts                         | possible                                                                        |
+| `reusable-publish-gem.yml`                                                                                                                                                                                           | the gemspec                                                        | possible                                                                        |
+| `reusable-codeql.yml`                                                                                                                                                                                                | the repository's build (`autobuild`)                               | possible                                                                        |
+| `reusable-build-rust-binaries.yml`, `reusable-publish-rust-release.yml`                                                                                                                                              | `build-script`, `package-script`                                   | no: cross-target packages are installed with `apt_helper.py`, which uses `sudo` |
+| `reusable-test-shell.yml`, `reusable-test-shell-run.yml`                                                                                                                                                             | the bats tests                                                     | no: `run-bats-tests.sh` installs bats and kcov with `sudo`                      |
+| `reusable-test-e2e.yml`, `reusable-test-e2e-matrix.yml`, `reusable-test-e2e-playwright.yml`                                                                                                                          | `test-command`, the tests                                          | no: `playwright install-deps` installs browser packages with `sudo`             |
+| `reusable-docker.yml`, `reusable-docker-build.yml`, `reusable-docker-multiplatform.yml`, `reusable-docker-multiplatform-validate.yml`, `reusable-docker-multiplatform-publish.yml`, `reusable-docker-smoke-test.yml` | the Dockerfile, `smoke-test-script`, `health-check-cmd`            | no: building and running images needs the Docker daemon                         |
+| `reusable-quality-lint.yml`, `reusable-validate-lintro-version.yml`, `reusable-security-audit.yml`                                                                                                                   | the repository, `audit-script`                                     | no: lintro runs in its container image                                          |
+
+Within `reusable-release-version-pr.yml`, `prepare`, `version-pr` and
+`report-release-failure` run no caller code, so none needs the option.
+`tests/python/test_harden_runner_no_sudo_contract.py` proves the workflow side
+of that: those jobs execute only actions pinned by commit (no local `./`
+action), the tooling checked out from the workflow's own repository,
+generated blocks, shell builtins and scripts under `.lgtm-ci-tooling/scripts/`,
+and they download the hook's diff outside the workspace. That the tooling
+scripts in turn run none of the caller's files rests on reading them, not on
+that test: the trust split (#849), `rust.sh`, which keeps a `path` toolchain
+and the caller's cargo configuration out (see the release workflows section),
+and the Python updaters, which run `pip` outside the checkout.
 
 ### Egress profiles for a copy under another namespace (#1597)
 

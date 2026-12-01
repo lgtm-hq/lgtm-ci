@@ -1972,6 +1972,47 @@ filesystem-safe key (`release-version-pr-hook-changes-<key>`, where
 run must use distinct prefixes, as the version PR title and concurrency
 group already require.
 
+#### No sudo and no containers (#1770)
+
+The hook job runs with harden-runner's `disable-sudo-and-containers: true`,
+always; no input turns it off. With `sudo` or the Docker socket, code in the
+hook could stop the egress agent or forge what the end-of-job recheck reads,
+so block mode would bound nothing. On GitHub-hosted Linux the job's
+`Verify harden-runner agent` step fails unless `sudo -n true` fails,
+`sudo -n -l` lists no privilege that needs no password, and the Docker and
+containerd sockets are unusable; its last step checks them again. Setuid
+programs and other routes to root are outside these probes.
+
+These checks find any sudo grant that works without a password, not only
+the one harden-runner removes. On a runner image that grants the runner user
+sudo by any other means (another sudoers file or rule), the verify step
+fails every run of the hook job, even when the hook never uses sudo. That is
+intended: on such an image the hook could stop the egress agent. Run the
+release workflow on a standard GitHub-hosted Ubuntu image (`runner-image` or
+the `LGTM_CI_RUNNER` variable).
+
+So a hook cannot use `sudo`, `apt-get`, `docker` or `docker compose`, a
+service container, or anything that installs system packages. A command that
+does fails (`sudo` reports that the runner user may not run it; `docker`
+cannot reach its daemon). Instead:
+
+- Bun or Node: set `hook-bun-version`, `hook-bun-version-file` or
+  `hook-node-version` (below); the job installs them before the hook.
+- Other tools: install them into the runner user's home or the workspace,
+  with no root: `pip install --user`, `uv tool install`, `cargo install`,
+  `bun add` / `npm install` into the checkout, or a release binary unpacked
+  under `$HOME` or `$RUNNER_TEMP` and put on `PATH` for the hook's own
+  commands. Each download host must be allowed (`hook-allowed-endpoints`
+  takes only the approved list; anything else is an owner decision).
+- Work that needs a container or a system package belongs in another job of
+  the caller's own workflow, not in the release hook; the hook reads its
+  result from the repository.
+
+The full analysis (what the option removes, the checks, and which other
+reusables run caller code) is in
+[workflow-contract.md](workflow-contract.md#no-sudo-and-no-containers-in-the-version-update-hook-1770).
+Upgrading from a hook that used `sudo`: [migration/v0.119.md](migration/v0.119.md).
+
 #### Toolchain, extra hosts and path list (#1753)
 
 A hook that builds release artifacts with Bun or Node can have the hook job

@@ -30,6 +30,12 @@ status function must also name the recheck's outcome. ``PRE_PUBLISH``,
 ``ALLOWED_UNGUARDED`` and the detector that keeps them complete live in
 ``tests/helpers/harden_runner_publishers.py``; its tests are in
 ``test_harden_runner_publishers.py``.
+
+A job whose harden step sets ``disable-sudo-and-containers`` (#1770) passes
+``DISABLE_SUDO_AND_CONTAINERS: "true"`` to its verify step and to every
+recheck, which then prove sudo and the container sockets are gone; no other
+job passes it. Which jobs set the option, and how, is pinned in
+``test_harden_runner_no_sudo_contract.py``.
 """
 
 from __future__ import annotations
@@ -90,6 +96,11 @@ REPOSITORY_PRIVATE = "${{ github.event.repository.private }}"
 # its caller's), never an input, so no reusable's interface changes.
 ALLOW_EBPF_NAME = "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT"
 ALLOW_EBPF = f"${{{{ vars.{ALLOW_EBPF_NAME} }}}}"
+# harden-runner's option (#1770) and the env name under which the verify step
+# and every recheck of the same job must prove it. Only a literal ``true`` is
+# accepted on a harden step (test_harden_runner_no_sudo_contract.py).
+NO_SUDO_INPUT = "disable-sudo-and-containers"
+NO_SUDO_ENV = {"DISABLE_SUDO_AND_CONTAINERS": "true"}
 
 
 # Jobs whose harden step is not followed by the check, with the reason. The
@@ -125,6 +136,22 @@ def _harden_steps() -> list[tuple[str, str, list[Step], int]]:
     ]
 
 
+def no_sudo_env(steps: list[Step]) -> dict[str, str]:
+    """Return the env a job's verify and recheck steps add for #1770.
+
+    Args:
+        steps: The job's steps.
+
+    Returns:
+        :data:`NO_SUDO_ENV` when the job's harden step sets
+        ``disable-sudo-and-containers`` at all (any value but a literal
+        ``true`` fails its own contract), else nothing.
+    """
+    harden = [step for step in steps if _is_harden(step)]
+    sets = any(NO_SUDO_INPUT in (step.get("with") or {}) for step in harden)
+    return dict(NO_SUDO_ENV) if sets else {}
+
+
 def expected_verify_step(harden: Step) -> Step:
     """Return the verify step that must follow one harden-runner step.
 
@@ -134,7 +161,8 @@ def expected_verify_step(harden: Step) -> Step:
     Returns:
         The required step, minus the generated ``run:`` body. A non-platform
         ``if:`` (e.g. a merge_group skip) is mirrored; the platform gate is
-        not, so audit is rejected on hosted macOS and Windows too.
+        not, so audit is rejected on hosted macOS and Windows too. A harden
+        step with ``disable-sudo-and-containers`` adds :data:`NO_SUDO_ENV`.
     """
     step: Step = {
         "name": NAME,
@@ -144,11 +172,25 @@ def expected_verify_step(harden: Step) -> Step:
             "EGRESS_POLICY": harden["with"]["egress-policy"],
             "REPOSITORY_PRIVATE": REPOSITORY_PRIVATE,
             ALLOW_EBPF_NAME: ALLOW_EBPF,
+            **no_sudo_env([harden]),
         },
     }
     if harden.get("if") not in (None, PLATFORM_IF):
         step["if"] = harden["if"]
     return step
+
+
+def expected_recheck_step(steps: list[Step]) -> Step:
+    """Return the end-of-job recheck one job must end with, minus ``run:``.
+
+    Args:
+        steps: The job's steps.
+
+    Returns:
+        :data:`RECHECK_STEP`, plus :data:`NO_SUDO_ENV` in a job whose harden
+        step removes sudo and containers.
+    """
+    return {**RECHECK_STEP, "env": {**RECHECK_STEP["env"], **no_sudo_env(steps)}}
 
 
 def test_harden_steps_exist() -> None:
@@ -221,7 +263,7 @@ def test_every_verified_job_ends_with_the_recheck_step() -> None:
         where = f"{workflow} {job_id}"
         last = steps[-1]
         actual = {key: value for key, value in last.items() if key != "run"}
-        if actual != RECHECK_STEP:
+        if actual != expected_recheck_step(steps):
             problems.append(f"{where}: last step is {actual!r}")
         elif not str(last.get("run", "")).startswith(RECHECK_RUN):
             problems.append(f"{where}: run is not the generated recheck body")
@@ -305,19 +347,26 @@ def pre_publish_if(publish: Step, recheck_id: str | None = None) -> str:
     return f"{status} && {verified} && ({condition})"
 
 
-def expected_pre_publish_step(publish: Step, recheck_id: str | None = None) -> Step:
+def expected_pre_publish_step(
+    publish: Step,
+    recheck_id: str | None = None,
+    recheck: Step | None = None,
+) -> Step:
     """Return the recheck that must precede one publish step, minus ``run:``.
 
     Args:
         publish: The publish step.
         recheck_id: The recheck's ``id``, if it has one.
+        recheck: The job's end-of-job recheck (:func:`expected_recheck_step`),
+            whose keys and env the pre-publish copy shares; ``RECHECK_STEP``
+            when omitted.
 
     Returns:
         The required keys, ``if:`` normalized. No continue-on-error: a stopped
         agent must fail the step and so skip the publish.
     """
     step: Step = {
-        **RECHECK_STEP,
+        **(RECHECK_STEP if recheck is None else recheck),
         "name": f"{PRE_PUBLISH_PREFIX}{publish['name']}",
         "if": pre_publish_if(publish, recheck_id),
     }
@@ -359,7 +408,12 @@ def pre_publish_problems(steps: list[Step], name: str) -> list[str]:
             "if: has a status function but does not require "
             "steps.<recheck id>.outcome == 'success' (give the recheck an id)",
         )
-    if actual != expected_pre_publish_step(publish, recheck_id):
+    expected = expected_pre_publish_step(
+        publish,
+        recheck_id,
+        recheck=expected_recheck_step(steps),
+    )
+    if actual != expected:
         problems.append(f"preceded by {actual!r}")
     elif not str(before.get("run", "")).startswith(RECHECK_RUN):
         problems.append("run is not the generated recheck body")
@@ -617,6 +671,35 @@ def test_expected_verify_step_drops_only_the_platform_if() -> None:
     assert_that(expected_verify_step(harden)).contains_entry(
         {"if": "github.event_name != 'merge_group'"},
     )
+
+
+def test_no_sudo_env_follows_the_harden_option() -> None:
+    """Verify and recheck carry the #1770 env exactly when the option is set."""
+    harden: Step = {"uses": f"{HARDEN}x", "with": {"egress-policy": "block"}}
+    other: Step = {"name": "Build", "run": "make"}
+    assert_that(expected_verify_step(harden)["env"]).does_not_contain_key(
+        "DISABLE_SUDO_AND_CONTAINERS",
+    )
+    assert_that(expected_recheck_step([harden, other])).is_equal_to(RECHECK_STEP)
+    harden["with"][NO_SUDO_INPUT] = True
+    assert_that(expected_verify_step(harden)["env"]).contains_entry(NO_SUDO_ENV)
+    recheck = expected_recheck_step([harden, other])
+    assert_that(recheck["env"]).is_equal_to({**RECHECK_STEP["env"], **NO_SUDO_ENV})
+    publish: Step = {"name": "P"}
+    pre = expected_pre_publish_step(publish, recheck=recheck)
+    assert_that(pre["env"]).contains_entry(NO_SUDO_ENV)
+
+
+def test_no_sudo_env_is_only_in_jobs_that_set_the_option() -> None:
+    """A verify or recheck step never claims the #1770 check without the option."""
+    stray = [
+        f"{workflow} {job_id} step {index}"
+        for workflow, job_id, steps in _jobs()
+        if not no_sudo_env(steps)
+        for index, step in enumerate(steps)
+        if "DISABLE_SUDO_AND_CONTAINERS" in (step.get("env") or {})
+    ]
+    assert_that(stray).is_empty()
 
 
 def test_verify_steps_pass_the_repository_visibility() -> None:

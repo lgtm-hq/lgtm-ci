@@ -248,6 +248,182 @@ EBPF_LOG="${PROJECT_ROOT}/tests/fixtures/security/harden-runner-agent/ebpf-agent
 	done
 }
 
+# --- #1770: DISABLE_SUDO_AND_CONTAINERS ----------------------------------------
+
+NO_SUDO='DISABLE_SUDO_AND_CONTAINERS=true'
+
+# A sudo for the two probes; any other call is a bug. `-n true` exits
+# SUDO_STATUS (default 1, refused). `-n -l` prints SUDO_LIST (default: sudo's
+# answer when no rule needs no password) and exits SUDO_LIST_STATUS (default 1).
+_sudo_stub() {
+	cat >"$STUBS/sudo" <<'STUB'
+#!/usr/bin/env bash
+[[ "${LC_ALL:-}" == C ]] || exit 91
+case "$*" in
+'-n true')
+	printf '%s\n' "${SUDO_TRUE-sudo: a password is required}" >&2
+	exit "${SUDO_STATUS:-1}"
+	;;
+'-n -l')
+	printf '%s\n' "${SUDO_LIST-sudo: a password is required}" >&2
+	exit "${SUDO_LIST_STATUS:-1}"
+	;;
+*) exit 90 ;;
+esac
+STUB
+	chmod +x "$STUBS/sudo"
+}
+
+UNPROVEN='::error title=sudo removal unproven::sudo -n -l gave an unexpected answer'
+
+@test "recheck-harden-runner-agent: sudo and containers still removed passes (#1770)" {
+	# No sudo binary at all.
+	_recheck "$NO_SUDO"
+	assert_success
+	assert_output "harden-runner agent is still active and enforcing DNS"
+	# sudo refuses, and lists nothing without a password (or under listpw=never).
+	_sudo_stub
+	_recheck "$NO_SUDO"
+	assert_success
+	_recheck "$NO_SUDO" SUDO_LIST='Sorry, user runner may not run sudo on runnervm.'
+	assert_success
+}
+
+@test "recheck-harden-runner-agent: a command-scoped NOPASSWD rule fails (#1770)" {
+	_sudo_stub
+	_recheck "$NO_SUDO" SUDO_LIST_STATUS=0 \
+		SUDO_LIST=$'User runner may run the following commands on runnervm:\n    (root) NOPASSWD: /bin/sh'
+	assert_failure 1
+	assert_output "$STOPPED (sudo -n -l lists privileges again although disable-sudo-and-containers is set)"
+}
+
+@test "recheck-harden-runner-agent: the live answers of both hosted images pass (#1770)" {
+	# Run 46611773364: ubuntu-24.04 (sudo 1.9.15p5), then ubuntu-26.04
+	# (sudo-rs 0.2.13) on two runner hostnames; then sudo-rs with a password rule.
+	local host
+	_sudo_stub
+	_recheck "$NO_SUDO" SUDO_TRUE='sudo: a password is required' \
+		SUDO_LIST='sudo: a password is required'
+	assert_success
+	for host in runnervm3lb7s ip-10-0-136-198; do
+		_recheck "$NO_SUDO" SUDO_TRUE="sudo: I'm sorry runner. I'm afraid I can't do that" \
+			SUDO_LIST="sudo: Sorry, user runner may not run sudo on $host."
+		assert_success
+		assert_output "harden-runner agent is still active and enforcing DNS"
+	done
+	_recheck "$NO_SUDO" SUDO_LIST='sudo: interactive authentication is required'
+	assert_success
+}
+
+@test "recheck-harden-runner-agent: sudo-rs rules and answers it cannot classify fail (#1770)" {
+	local answer
+	_sudo_stub
+	_recheck "$NO_SUDO" SUDO_LIST_STATUS=0 \
+		SUDO_LIST=$'User runner may run the following commands on runnervm3lb7s:\n    (root) NOPASSWD: /bin/sh'
+	assert_failure 1
+	assert_output "$STOPPED (sudo -n -l lists privileges again although disable-sudo-and-containers is set)"
+	for answer in 'sudo: Interaction is required' \
+		'sudo: Sorry, user runner may not run sudo on runnervm3lb7s' \
+		$'sudo: Sorry, user runner\nx may not run sudo on h.'; do
+		_recheck "$NO_SUDO" SUDO_LIST="$answer"
+		assert_failure 1
+		assert_output "$UNPROVEN (exit 1) at the recheck; the removal of sudo is unproven"
+	done
+}
+
+@test "recheck-harden-runner-agent: an existing socket at mode 0000 is closed (#1770)" {
+	[[ "$(id -u)" != 0 ]] || skip "root reads any file"
+	command -v python3 >/dev/null || skip "python3 binds the socket"
+	local socket
+	for socket in var/run/docker.sock run/containerd/containerd.sock; do
+		mkdir -p "$ROOT/${socket%/*}"
+		(cd "$ROOT/${socket%/*}" && python3 -c \
+			'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' \
+			"${socket##*/}")
+		[[ -S "$ROOT/$socket" ]]
+		chmod 000 "$ROOT/$socket"
+	done
+	_recheck "$NO_SUDO"
+	assert_success
+	chmod 600 "$ROOT/var/run/docker.sock"
+	_recheck "$NO_SUDO"
+	assert_failure 1
+	assert_output "$STOPPED (/var/run/docker.sock is accessible again although disable-sudo-and-containers is set)"
+}
+
+@test "recheck-harden-runner-agent: an unexpected sudo -n -l answer fails closed (#1770)" {
+	# bats' run sets $status, so the expected exit is kept in `code`.
+	local case code
+	_sudo_stub
+	for case in '1|sudo: unable to read /etc/sudoers' '1|' '126|sudo: a password is required'; do
+		code="${case%%|*}"
+		_recheck "$NO_SUDO" SUDO_LIST="${case#*|}" SUDO_LIST_STATUS="$code"
+		assert_failure 1
+		assert_output "$UNPROVEN (exit $code) at the recheck; the removal of sudo is unproven"
+	done
+}
+
+@test "recheck-harden-runner-agent: sudo working again fails, for either agent (#1770)" {
+	_sudo_stub
+	cp "$EBPF_LOG" "$ROOT/home/agent/agent.log"
+	_recheck "$NO_SUDO" SUDO_STATUS=0
+	assert_failure 1
+	assert_output "$STOPPED (sudo works again although disable-sudo-and-containers is set)"
+	_recheck "$NO_SUDO" SUDO_STATUS=0 HARDEN_RUNNER_AGENT=ebpf \
+		LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT=true
+	assert_failure 1
+	assert_output "$STOPPED (sudo works again although disable-sudo-and-containers is set)"
+}
+
+@test "recheck-harden-runner-agent: an accessible container socket fails (#1770)" {
+	[[ "$(id -u)" != 0 ]] || skip "root reads any file"
+	local socket mode
+	for socket in var/run/docker.sock run/containerd/containerd.sock; do
+		for mode in 660 400 200; do
+			rm -rf "$ROOT/var" "$ROOT/run"
+			mkdir -p "$ROOT/${socket%/*}"
+			: >"$ROOT/$socket"
+			chmod "$mode" "$ROOT/$socket"
+			_recheck "$NO_SUDO"
+			assert_failure 1
+			assert_output "$STOPPED (/$socket is accessible again although disable-sudo-and-containers is set)"
+		done
+		chmod 000 "$ROOT/$socket"
+		_recheck "$NO_SUDO"
+		assert_success
+	done
+}
+
+@test "recheck-harden-runner-agent: without the option sudo is not checked (#1770)" {
+	local value
+	_sudo_stub
+	mkdir -p "$ROOT/var/run"
+	: >"$ROOT/var/run/docker.sock"
+	for value in '' false; do
+		_recheck DISABLE_SUDO_AND_CONTAINERS="$value" SUDO_STATUS=0
+		assert_success
+		assert_output "harden-runner agent is still active and enforcing DNS"
+	done
+}
+
+@test "recheck-harden-runner-agent: unverified runners skip the sudo check (#1770)" {
+	local runner
+	_sudo_stub
+	for runner in self-hosted/Linux github-hosted/macOS; do
+		_recheck "$NO_SUDO" SUDO_STATUS=0 RUNNER_ENVIRONMENT="${runner%/*}" \
+			RUNNER_OS="${runner#*/}"
+		assert_success
+		assert_output ""
+	done
+}
+
+@test "recheck-harden-runner-agent: an inactive agent is reported before sudo (#1770)" {
+	_sudo_stub
+	_recheck "$NO_SUDO" SUDO_STATUS=0 SERVICE_STATE=failed SHOW_STATUS=1
+	assert_failure 1
+	assert_output "$STOPPED (agent.service is not active)"
+}
+
 @test "recheck-harden-runner-agent: unrelated tracer lines do not fail the eBPF agent" {
 	cp "$EBPF_LOG" "$ROOT/home/agent/agent.log"
 	printf '%s\n' 'Thu, 19 Nov 2026 16:40:00 GMT:[tracerManager] skipped deny-list, no denied endpoints' \

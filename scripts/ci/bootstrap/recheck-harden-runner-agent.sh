@@ -35,6 +35,13 @@
 #     this proves: the unit is still active and the agent logged no other
 #     policy and no revert. A step can write agent.log, so it can make the
 #     check fail but cannot be told apart from the agent.
+#   - with DISABLE_SUDO_AND_CONTAINERS exactly "true" (the harden step's
+#     disable-sudo-and-containers, #1770), for either agent, also fails if
+#     `sudo -n true` succeeds, `sudo -n -l` lists a privilege or gives any
+#     answer the verify step does not accept, or the Docker or containerd
+#     socket is readable or writable again: a revert restores the sudoers
+#     file. The verify step already rejected any other value. Setuid programs
+#     and other routes to root are outside these probes.
 #
 # For the standard agent the verdict never reads agent.log. The
 # agent logs root-process arguments unescaped (v0.18.0 eventhandler.go:119,
@@ -48,7 +55,9 @@
 # Limits: this is a second snapshot, not continuous monitoring. It fails the
 # job (and so blocks needs: dependents) after an accidental agent failure, but
 # it cannot undo what steps already did unhardened, and a malicious step with
-# root or sudo can stop the agent and forge every file this step reads.
+# root or sudo can stop the agent and forge every file this step reads. A job
+# whose harden step sets disable-sudo-and-containers (the version-update hook,
+# #1770) gives its steps neither.
 #
 # Environment variables:
 #   RUNNER_ENVIRONMENT - github-hosted or self-hosted (set by the runner)
@@ -57,6 +66,8 @@
 #                        or ebpf
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>; exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
+#   DISABLE_SUDO_AND_CONTAINERS - The harden step's disable-sudo-and-containers
+#                        (#1770): "true" requires the removal to hold
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
@@ -85,6 +96,44 @@ if ! systemctl is-active --quiet agent.service; then
   unit="${unit//$'\n'/ }"
   echo "$stopped (agent.service is not active${unit:+: $unit})"
   exit 1
+fi
+# disable-sudo-and-containers (#1770): sudo and both sockets must still be
+# unusable. A revert restores the sudoers file; a restarted daemon recreates
+# its socket.
+if [[ "${DISABLE_SUDO_AND_CONTAINERS:-}" == true ]]; then
+  # The verify step's sudo proof again: no non-interactive privilege at all.
+  # sudo -n -l exits 0 while any NOPASSWD rule is left (sudo and sudo-rs);
+  # with none it exits 1 with exactly one line from no_rule (see the verify
+  # step for each). No sudo passes.
+  no_rule='^(sudo: a password is required|sudo: interactive authentication is required'
+  no_rule+='|(sudo: )?Sorry, user [^ ]+ may not run sudo on [^ ]+\.)$'
+  if command -v sudo > /dev/null; then
+    if LC_ALL=C sudo -n true > /dev/null 2>&1; then
+      echo "$stopped (sudo works again although disable-sudo-and-containers is set)"
+      exit 1
+    fi
+    sudo_status=0
+    sudo_list="$(LC_ALL=C sudo -n -l 2>&1)" || sudo_status=$?
+    if ((sudo_status == 0)); then
+      echo "$stopped (sudo -n -l lists privileges again although" \
+        "disable-sudo-and-containers is set)"
+      exit 1
+    fi
+    if ((sudo_status != 1)) || [[ "$sudo_list" == *$'\n'* ||
+      ! "$sudo_list" =~ $no_rule ]]; then
+      echo "::error title=sudo removal unproven::sudo -n -l gave an unexpected" \
+        "answer (exit $sudo_status) at the recheck; the removal of sudo is unproven"
+      exit 1
+    fi
+  fi
+  for socket in var/run/docker.sock run/containerd/containerd.sock; do
+    path="${HARDEN_RUNNER_ROOT:-}/$socket"
+    if [[ -r "$path" || -w "$path" ]]; then
+      echo "$stopped (/$socket is accessible again although" \
+        "disable-sudo-and-containers is set)"
+      exit 1
+    fi
+  done
 fi
 # Which agent the verify step proved, from its step output (#1668).
 case "${HARDEN_RUNNER_AGENT:-}" in
