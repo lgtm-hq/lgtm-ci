@@ -352,11 +352,12 @@ def test_toolchain_runs_in_the_hook_job_only_before_the_hook() -> None:
     ]
     assert_that(order).is_equal_to(sorted(order))
     assert_that(_step(HOOK_JOB, CHECK_FILE)["run"]).is_equal_to(
-        ".lgtm-ci-tooling/scripts/ci/release/check-hook-version-file.sh"
+        ".lgtm-ci-tooling/scripts/ci/actions/check-bun-version-file.sh"
     )
     assert_that(_step(HOOK_JOB, CHECK_FILE)["env"]).is_equal_to(
         {
             "VERSION_FILE": "${{ inputs.hook-bun-version-file }}",
+            "INPUT_NAME": "hook-bun-version-file",
         }
     )
 

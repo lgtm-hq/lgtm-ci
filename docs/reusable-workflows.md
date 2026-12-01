@@ -2008,7 +2008,7 @@ allows, so the step fails instead; re-run it after a rate-limit failure.
 reached without a symlink, that yields an exact Bun version `X.Y.Z`, read
 the way setup-bun reads that file (`packageManager: "bun@1.3.5"` or
 `engines.bun` in `package.json`, the `bun` line of `.tool-versions`, the
-content of `.bun-version` or `.bumrc`). `scripts/ci/release/check-hook-version-file.sh`
+content of `.bun-version` or `.bumrc`). `scripts/ci/actions/check-bun-version-file.sh`
 checks this after the checkout and refuses no value, a range, an alias such
 as `latest`, a `v` prefix or a build suffix. setup-bun then gets that version
 as `bun-version` and never reads the file, so it cannot fall back to another

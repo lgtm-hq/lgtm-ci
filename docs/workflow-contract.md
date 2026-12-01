@@ -1806,16 +1806,84 @@ Playwright browsers) or add their own `actions/cache` step in front and pass
 - Test tooling (`vitest`, a coverage provider, `@playwright/test`,
   `@lhci/cli`) must be a committed devDependency; nothing is installed.
 
+### Node test cache mode (#1778)
+
+`reusable-test-node.yml` and its generated variants
+(`reusable-test-node-run.yml`, `reusable-test-node-custom.yml`) take
+`cache-mode`. Their test job has three caches that restore content an
+earlier run, possibly of another branch, wrote: the Bun install cache and
+`node_modules` (`actions/cache`, Bun only), setup-bun's cache of the Bun
+executable, and setup-node's own npm cache, which `actions/setup-node` turns
+on by itself when the root `package.json` names npm in `packageManager` or
+`devEngines.packageManager`. pnpm has none: `pnpm/action-setup` caches only
+when asked, and the facades never ask.
+
+<!-- markdownlint-disable MD013 -- mode table -->
+
+| `cache-mode`           | Bun cache and `node_modules`                        | setup-node npm cache                                          | setup-bun executable |
+| ---------------------- | --------------------------------------------------- | ------------------------------------------------------------- | -------------------- |
+| `read-write` (default) | restore (with the `restore-keys` fallback) and save | on: restores the exact key, saves on a miss                   | on                   |
+| `restore-only`         | `actions/cache/restore`, exact key, never saves     | off; its entry restored by `actions/cache/restore`, exact key | off (downloaded)     |
+| `off`                  | nothing                                             | off                                                           | off (downloaded)     |
+
+<!-- markdownlint-enable MD013 -->
+
+`read-write` runs the same steps with the same keys as before #1778.
+setup-node and setup-bun save in their post steps and have no restore-only
+mode, so `restore-only` turns both off. For npm the job then restores
+setup-node's entry itself: `scripts/ci/lib/node/setup_node_npm_cache.py`
+names the key and path setup-node at the pinned commit saves under
+(`node-cache-<os>-<arch>-npm-<lock file hash>`, the `npm config get cache`
+directory) and `actions/cache/restore` restores exactly that key. When the
+key cannot be computed (an unknown runner architecture, `npm config get
+cache` failing) the step warns and nothing is restored. The Bun executable is
+not restored in `restore-only`: setup-bun cannot restore without saving, and
+the download is an exact release asset from the GitHub release hosts the
+`quality` preset allows. The `prepare` job refuses any other value
+(`scripts/ci/actions/validate-cache-mode.sh`) before a test job starts.
+
+**Published output.** A run that uploads Pages coverage
+(`upload-pages-coverage-html`) builds the published HTML on `node_modules`
+that `read-write` may have restored from another branch's run. The facades
+do not refuse that combination. The default stays `read-write`, as in the
+other publishing workflows here (`reusable-deploy-site-with-reports.yml`
+keeps setup-node's and setup-bun's caches on; the Playwright browser cache
+documents the residual risk of a shared cache under
+[Playwright E2E](#playwright-e2e-reusable-test-e2e-playwright)), and refusing
+it would break callers that publish today. A caller whose rule is that a
+publishing job restores no shared cache sets `cache-mode: off`
+(`restore-only` still restores, by exact key).
+
+### Node test Bun version (#1779)
+
+The same facades take `bun-version` (an exact `X.Y.Z`) or `bun-version-file`
+(a path from the repository root to a `package.json`, `.bun-version`,
+`.tool-versions` or `.bumrc`), mutually exclusive and for
+`package-manager: bun` only. The `prepare` job resolves the version with
+`scripts/ci/actions/resolve-bun-version.sh` before any test job starts. The
+file is read as setup-bun reads it
+(`scripts/ci/actions/check-bun-version-file.sh` and
+`scripts/ci/lib/node/read_bun_version.py`, shared with the release hook's
+`hook-bun-version-file`), must be a regular file inside the checkout reached
+without a symlink, and must yield an exact version. A range, an alias such as
+`latest`, a `v` prefix, corepack's `+sha512.` suffix, a malformed file, both
+inputs, or either input with another package manager fails `prepare`.
+setup-bun then gets that version as `bun-version` and never reads a file
+itself. With neither input the pinned default (`DEFAULT_BUN_VERSION` in
+`prepare`, kept current by Renovate) is used, as before #1779. Every exact
+version downloads from the same GitHub release hosts as the default, so the
+`quality` preset needs no change.
+
 ### Tested runtime matrix
 
 <!-- markdownlint-disable MD013 -- matrix table -->
 
-| Runtime | Default                                                           | Tested                                           | Source of truth                                                                          |
-| ------- | ----------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| Node    | `node-version: "22"` (active LTS)                                 | 22, 24                                           | `actions/setup-node`; override per call or via `node-versions` for a compat matrix       |
-| Bun     | exact pin (`# renovate: datasource=npm depName=bun`), no `latest` | the pinned release                               | `bun-version` default in the e2e reusables and the three composites; grouped by Renovate |
-| npm     | bundled with the Node release                                     | npm 10 (Node 22), npm 11 (Node 24)               | `actions/setup-node`                                                                     |
-| pnpm    | `packageManager` field in the consumer's `package.json`           | pnpm 9 and 10 (via `pnpm/action-setup`/Corepack) | `pnpm/action-setup`                                                                      |
+| Runtime | Default                                                           | Tested                                           | Source of truth                                                                                                                                                                                        |
+| ------- | ----------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Node    | `node-version: "22"` (active LTS)                                 | 22, 24                                           | `actions/setup-node`; override per call or via `node-versions` for a compat matrix                                                                                                                     |
+| Bun     | exact pin (`# renovate: datasource=npm depName=bun`), no `latest` | the pinned release                               | `bun-version` default in the e2e reusables and the three composites, `DEFAULT_BUN_VERSION` in the Node test facades (a caller may set `bun-version` or `bun-version-file`, #1779); grouped by Renovate |
+| npm     | bundled with the Node release                                     | npm 10 (Node 22), npm 11 (Node 24)               | `actions/setup-node`                                                                                                                                                                                   |
+| pnpm    | `packageManager` field in the consumer's `package.json`           | pnpm 9 and 10 (via `pnpm/action-setup`/Corepack) | `pnpm/action-setup`                                                                                                                                                                                    |
 
 <!-- markdownlint-enable MD013 -->
 

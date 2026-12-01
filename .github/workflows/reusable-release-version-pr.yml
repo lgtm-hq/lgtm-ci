@@ -1986,7 +1986,8 @@ jobs:
         shell: bash
         env:
           VERSION_FILE: ${{ inputs.hook-bun-version-file }}
-        run: .lgtm-ci-tooling/scripts/ci/release/check-hook-version-file.sh
+          INPUT_NAME: hook-bun-version-file
+        run: .lgtm-ci-tooling/scripts/ci/actions/check-bun-version-file.sh
       - name: Setup Bun for the version update hook
         if: inputs.hook-bun-version != '' || inputs.hook-bun-version-file != ''
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

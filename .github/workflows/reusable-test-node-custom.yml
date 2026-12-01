@@ -91,6 +91,33 @@ on:
         required: false
         type: string
         default: "npm"
+      cache-mode:
+        description: >-
+          Dependency caches of the test job (#1778): read-write (default)
+          restores and saves as before; restore-only restores by the exact
+          key and never saves; off restores and saves nothing. Covers the Bun
+          cache and node_modules, setup-bun's executable cache and
+          setup-node's npm cache. Any other value fails the prepare job.
+          Rules: docs/workflow-contract.md#node-test-cache-mode-1778
+        required: false
+        type: string
+        default: "read-write"
+      bun-version:
+        description: >-
+          Exact Bun version X.Y.Z for package-manager bun (#1779). Empty (the
+          default) uses the version this workflow pins. Mutually exclusive
+          with bun-version-file
+        required: false
+        type: string
+        default: ""
+      bun-version-file:
+        description: >-
+          Path from the repository root to a package.json, .bun-version,
+          .tool-versions or .bumrc that names an exact Bun version X.Y.Z, read
+          the way setup-bun reads it (#1779); for package-manager bun only
+        required: false
+        type: string
+        default: ""
       pre-test-command:
         description: "Optional command to run after dependency install and before tests"
         required: false
@@ -282,6 +309,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
+      bun-version: ${{ steps.bun-version.outputs.version }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -739,6 +767,24 @@ jobs:
         env:
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-artifact-prefix.sh
+      # Both before any test job (#1778, #1779): an unknown cache-mode would
+      # otherwise match none of the cache steps' literals, and setup-bun gets
+      # the resolved exact version, never a range, an alias or a file.
+      - name: Validate cache-mode
+        shell: bash
+        env:
+          CACHE_MODE: ${{ inputs.cache-mode }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-cache-mode.sh
+      - name: Resolve Bun version
+        id: bun-version
+        shell: bash
+        env:
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
+          REQUESTED_VERSION: ${{ inputs.bun-version }}
+          REQUESTED_VERSION_FILE: ${{ inputs.bun-version-file }}
+          # renovate: datasource=npm depName=bun
+          DEFAULT_BUN_VERSION: "1.4.4"
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/resolve-bun-version.sh
       - name: Generate Node.js matrix
         id: matrix
         shell: bash
@@ -1301,16 +1347,39 @@ jobs:
             .github/actions/
             schemas/
             scripts/ci/
+      # cache-mode (#1778), validated in prepare. setup-node caches npm by
+      # itself when the root package.json names npm, and its post step saves
+      # on every miss; it has no restore-only mode, so only read-write keeps
+      # it on and restore-only restores its entry below instead.
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
+          package-manager-cache: ${{ inputs.cache-mode == 'read-write' }}
+      - name: Resolve setup-node npm cache
+        if: inputs.cache-mode == 'restore-only'
+        id: npm-cache
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/lib/node/setup_node_npm_cache.py
+      - name: Restore npm cache
+        if: inputs.cache-mode == 'restore-only' && steps.npm-cache.outputs.key != ''
+        # Exact key only, never saves: setup-node's own entry, no fallback.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.npm-cache.outputs.path }}
+          key: ${{ steps.npm-cache.outputs.key }}
       - name: Setup Bun
         if: inputs.package-manager == 'bun'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # renovate: datasource=npm depName=bun
-          bun-version: "1.4.4"
+          # Resolved in prepare (#1779): bun-version, bun-version-file or the
+          # pinned default, always an exact X.Y.Z. Were it empty, no version
+          # would mean "latest", so the fallback is one setup-bun cannot
+          # resolve.
+          bun-version: ${{ needs.prepare.outputs.bun-version || 'unresolved-version' }}
+          # setup-bun restores its executable from the cache and saves it in
+          # its post step; it has no restore-only mode either.
+          no-cache: ${{ inputs.cache-mode != 'read-write' }}
       - name: Setup pnpm
         if: inputs.package-manager == 'pnpm'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -1320,25 +1389,30 @@ jobs:
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.working-directory) }}
       - name: Get bun cache directory
-        if: inputs.package-manager == 'bun'
+        if: inputs.package-manager == 'bun' && inputs.cache-mode != 'off'
         id: bun-cache
         shell: bash
         env:
-          STEP: bun-cache
+          STEP: bun-cache-plan
+          NODE_VERSION: ${{ matrix.node-version }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          LOCK_HASH: ${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Cache bun dependencies
-        if: inputs.package-manager == 'bun'
+        if: inputs.package-manager == 'bun' && inputs.cache-mode == 'read-write'
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.bun-cache.outputs.dir }}
-            ${{ inputs.working-directory }}/node_modules
-          # yamllint disable-line rule:line-length
-          key: bun-${{ runner.os }}-${{ matrix.node-version }}-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
-          restore-keys: |
-            bun-${{ runner.os }}-${{ matrix.node-version }}-
-            bun-${{ runner.os }}-
+          path: ${{ steps.bun-cache.outputs.path }}
+          key: ${{ steps.bun-cache.outputs.key }}
+          restore-keys: ${{ steps.bun-cache.outputs.restore-keys }}
+      - name: Restore bun dependencies
+        if: inputs.package-manager == 'bun' && inputs.cache-mode == 'restore-only'
+        # The read-write key, exactly: no restore-keys fallback, never saves.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.bun-cache.outputs.path }}
+          key: ${{ steps.bun-cache.outputs.key }}
       - name: Install dependencies
         shell: bash
         env:

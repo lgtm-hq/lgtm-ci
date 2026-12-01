@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import subprocess  # nosec B404 - runs repository scripts as the workflows do
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -62,6 +63,42 @@ def fixtures_dir() -> Path:
 def load_script() -> Callable[[str], ModuleType]:
     """Return the script loader so test modules need no conftest import."""
     return load_script_module
+
+
+def run_isolated_script(
+    relative_path: str,
+    *arguments: str,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a script under ``scripts/ci`` as the workflows do: ``python3 -I``.
+
+    ``-I`` leaves the script's own directory off ``sys.path``, so this also
+    proves the script finds its sibling modules by itself.
+
+    Args:
+        relative_path: Script path relative to the project root.
+        *arguments: The script's arguments.
+        cwd: The working directory.
+        env: The whole environment, or None to inherit this one.
+
+    Returns:
+        The finished process with text stdout and stderr.
+    """
+    return subprocess.run(  # nosec B603 - fixed interpreter, repository script
+        [sys.executable, "-I", str(PROJECT_ROOT / relative_path), *arguments],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.fixture(scope="session")
+def run_isolated() -> Callable[..., subprocess.CompletedProcess[str]]:
+    """Return ``run_isolated_script`` so test modules need no conftest import."""
+    return run_isolated_script
 
 
 GITHUB_CI_VARIABLES = (

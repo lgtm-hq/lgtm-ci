@@ -37,7 +37,7 @@
 #     Bun inputs at once, and a hook-bun-version-file that is not a relative
 #     path to a file setup-bun reads (package.json, .bun-version,
 #     .tool-versions, .bumrc). The file itself is checked after checkout by
-#     scripts/ci/release/check-hook-version-file.sh.
+#     scripts/ci/actions/check-bun-version-file.sh.
 #
 # Environment variables (each from the step's env:, never interpolated):
 #   VERSION_UPDATE_SCRIPT   - inputs.version-update-script

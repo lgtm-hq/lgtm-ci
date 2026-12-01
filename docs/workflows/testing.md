@@ -168,7 +168,12 @@ fails the job — the fixture uses it for a clean-tree assertion),
 `<artifact-prefix>-coverage` — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
 plus the Pages coverage HTML inputs (see
-[reusable-workflows.md](../reusable-workflows.md#pages-coverage-html-inputs-reusable-test-node)).
+[reusable-workflows.md](../reusable-workflows.md#pages-coverage-html-inputs-reusable-test-node)),
+`cache-mode` (`read-write` default, `restore-only` or `off`; see
+[Node test cache mode](../workflow-contract.md#node-test-cache-mode-1778)),
+and `bun-version` or `bun-version-file` (an exact Bun version for
+`package-manager: bun`, default the pinned one; see
+[Node test Bun version](../workflow-contract.md#node-test-bun-version-1779)).
 `vitest` itself must be a devDependency; the workflow never installs it.
 
 **Outputs:** `tests-passed`, `tests-failed`, `tests-total`, `tests-xfailed`,
@@ -192,8 +197,9 @@ coverage.
 `job-name` (default `Node.js Tests`), `node-version`, `node-versions`,
 `package-manager`, `pre-test-command`, `artifact-prefix` (default
 'node_custom', so its `<artifact-prefix>-coverage` payload never collides with
-the Vitest workflow's `node-coverage`), and the same Pages coverage HTML
-inputs as the Vitest workflow.
+the Vitest workflow's `node-coverage`), and the same Pages coverage HTML,
+`cache-mode`, `bun-version` and `bun-version-file` inputs as the Vitest
+workflow.
 
 **Outputs:** `passed`, `pages-coverage-artifact-name`,
 `pages-coverage-uploaded`.
