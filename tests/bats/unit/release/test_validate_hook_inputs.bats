@@ -15,7 +15,9 @@ APPROVED="registry.npmjs.org:443 release-assets.githubusercontent.com:443"
 # Run the validator with a valid hook-hosts call, overridden by NAME=VALUE
 # arguments.
 validate() {
-	run env -i PATH="$PATH" \
+	# env -i drops kcov's trace variables; pass them on so the script is measured.
+	kcov_trace_env
+	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$PATH" \
 		VERSION_UPDATE_SCRIPT=scripts/bump.sh \
 		APPROVED_HOOK_ENDPOINTS="$APPROVED" \
 		HOOK_ALLOWED_ENDPOINTS="registry.npmjs.org:443" \
