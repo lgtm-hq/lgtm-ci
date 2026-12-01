@@ -1966,10 +1966,26 @@ again only after the post-publication check, bound to the verified head); an
 own PR for another version gets auto-merge turned off and stops the run red,
 naming it: close that PR (merging it would ship the newer commits under its
 smaller version) and re-run all jobs. Once the job has identified its own
-PR, a red run turns its auto-merge off and confirms it; the cases this does
-not cover (a failed confirmation, the final harden-runner recheck, a
-cancelled job, failures before the PR is identified) are listed in the
-contract. Release commits are recognised by subject only:
+PR, a red run turns its auto-merge off and confirms it. With `auto-merge:
+true`, a separate job, `hold-auto-merge`, also runs after any red or
+cancelled run (including a failed final harden-runner recheck, a killed or
+cancelled `version-pr`, a `version-pr` replaced while pending in its
+concurrency group, and a failure before the PR is identified) and turns
+auto-merge off on every own version PR, which stays open until a later
+eligible green run that reaches "Enable auto-merge" enables it again. It
+uses its own release App token, scoped to the calling repository, with
+`contents: write` and
+`pull-requests: write` (GitHub refuses to turn auto-merge off without contents
+write; the job runs no caller code). A 5xx, a dropped connection or timeout,
+and GitHub's secondary rate limit get one more attempt; a refusal never does
+(the classification is in the contract). A PR already in the merge queue is
+reported red, never dequeued. It stays outside `version-pr`'s concurrency
+group, so it may turn off auto-merge a newer concurrent run just enabled.
+This is recovery, not a guarantee: a merge before the hold runs, the hold job
+itself failing or being cancelled, a queued PR and a retarget between read
+and write stay open (listed in the contract), and only a merge rule on the
+caller's side can guarantee a red run's PR does not merge. Release commits
+are recognised by subject only:
 merge version PRs with squash or rebase; merge commits are not supported.
 Every outcome, its `failure-reason` and its recovery are listed in
 [workflow-contract.md](workflow-contract.md#version-pr-live-state). From the

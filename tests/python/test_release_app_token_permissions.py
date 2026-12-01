@@ -59,6 +59,14 @@ EXPECTED_PERMISSIONS: dict[str, dict[str, str]] = {
     },
     f"{VERSION_PR}:prepare:app-token": PREPARE_READ,
     f"{VERSION_PR}:version-pr:app-token": VERSION_PR_WRITE,
+    # The hold after a red or cancelled run (#910): reads the own PRs and
+    # turns auto-merge off. GitHub refuses disablePullRequestAutoMerge
+    # without contents: write (live runs 46597037577, 46597652982). Never
+    # workflows.
+    f"{VERSION_PR}:hold-auto-merge:app-token": {
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    },
     # The cleanup PR token (#1687): commit, branch, PR and labels only.
     "workflows/reusable-vuln-suppression-check.yml:vuln-suppression-check:app-token": {
         "permission-contents": "write",

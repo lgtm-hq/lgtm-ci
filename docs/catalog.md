@@ -261,7 +261,7 @@ Release Version PR
 - **Permissions:** `actions: read`, `contents: write`, `issues: write`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
-- **Check names:** `Prepare version update hook`, `Run version update hook`, `Create Version PR`, `Report release automation failure`
+- **Check names:** `Prepare version update hook`, `Run version update hook`, `Create Version PR`, `Hold auto-merge off after a red run`, `Report release automation failure`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**

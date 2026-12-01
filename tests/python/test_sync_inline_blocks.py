@@ -244,7 +244,7 @@ def test_check_fails_when_a_guard_marker_pair_is_removed(
     _edit(target, f"          # lgtm-ci-inline:end {GUARD}\n", "")
     assert_that(sync.main(argv=["--check"])).is_equal_to(1)
     err = capsys.readouterr().err
-    assert_that(err).contains(f"expected 12 copies of {GUARD}, found 11")
+    assert_that(err).contains(f"expected 13 copies of {GUARD}, found 12")
 
 
 @pytest.mark.parametrize(
@@ -275,7 +275,7 @@ def test_check_names_a_drifted_release_copy(
 
 @pytest.mark.parametrize(
     ("block_id", "copies"),
-    [(APP, 4), (EXTRACT, 2)],
+    [(APP, 5), (EXTRACT, 2)],
     ids=[APP, EXTRACT],
 )
 def test_check_fails_when_a_release_marker_pair_is_removed(

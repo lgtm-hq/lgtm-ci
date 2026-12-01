@@ -11,6 +11,16 @@
 #   pulls.json / pulls.rc - reply and exit code of the open-PR list
 #   pr-<n>.json           - reply of `gh api repos/<repo>/pulls/<n>`
 #   sticky-auto           - when present, --disable-auto leaves auto_merge on
+#   queue-<n>.json / .rc  - reply and exit code of the merge-queue GraphQL
+#                           read of PR <n> (default: not queued);
+#                           queue-<n>.next.json replaces it after --disable-auto
+#   disable.err           - --disable-auto fails with this message on stderr
+#   disable.lost-reply    - --disable-auto takes effect, then fails once with
+#                           the file's text (default: a 502)
+#   flaky                 - "<substring>|<times>[|<stderr>]" lines: the first
+#                           <times> calls containing <substring> fail, with
+#                           <stderr> as gh's message (default: a 502; \n
+#                           starts a new line)
 #   calls.log             - every gh invocation, one per line
 
 RS_REPO="acme/widget"
@@ -86,6 +96,23 @@ rs_stub_gh() {
 echo "$*" >>"$RS_GH/calls.log"
 # A gh warning on stderr must never reach the parsed JSON.
 [[ -f "$RS_GH/stderr-noise" ]] && echo "A new release of gh is available" >&2
+# Failures by call: each "<substring>|<times>[|<stderr>]" line of flaky
+# makes the first <times> calls containing <substring> fail with <stderr>
+# (default: gh's message for an HTTP 502).
+if [[ -f "$RS_GH/flaky" ]]; then
+	line_no=0
+	while IFS='|' read -r pattern times message; do
+		line_no=$((line_no + 1))
+		[[ -n "$pattern" && "$*" == *"$pattern"* ]] || continue
+		used="$(cat "$RS_GH/flaky.$line_no" 2>/dev/null || echo 0)"
+		if ((used < times)); then
+			echo $((used + 1)) >"$RS_GH/flaky.$line_no"
+			# \n in <stderr> starts a new line, as gh prints a warning first.
+			printf '%b\n' "${message:-HTTP 502: Bad Gateway (https://api.github.com/graphql)}" >&2
+			exit 1
+		fi
+	done <"$RS_GH/flaky"
+fi
 case "$*" in
 "api --paginate repos/"*"/pulls?state=open"*)
 	cat "$RS_GH/pulls.json"
@@ -108,10 +135,39 @@ case "$*" in
 		mv "$RS_GH/pr-$n.next.json" "$RS_GH/pr-$n.json"
 	fi
 	;;
+"api graphql "*)
+	# Merge-queue read of one PR: queue-<n>.json and queue-<n>.rc override
+	# the default reply (not queued).
+	n=""
+	for arg in "$@"; do [[ "$arg" == number=* ]] && n="${arg#number=}"; done
+	if [[ -f "$RS_GH/queue-$n.json" ]]; then
+		cat "$RS_GH/queue-$n.json"
+	else
+		jq -n --argjson n "$n" '{data: {repository: {pullRequest: {number: $n, mergeQueueEntry: null}}}}'
+	fi
+	exit "$(cat "$RS_GH/queue-$n.rc" 2>/dev/null || echo 0)"
+	;;
 "pr merge "*"--disable-auto"*)
 	n="$(cut -d' ' -f3 <<<"$*")"
+	# GitHub refuses the mutation: disable.err is its message.
+	if [[ -f "$RS_GH/disable.err" ]]; then
+		cat "$RS_GH/disable.err" >&2
+		exit 1
+	fi
 	if [[ ! -f "$RS_GH/sticky-auto" ]]; then
 		jq '.auto_merge = null' "$RS_GH/pr-$n.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pr-$n.json"
+	fi
+	# The PR enters the merge queue right after the write.
+	if [[ -f "$RS_GH/queue-$n.next.json" ]]; then
+		mv "$RS_GH/queue-$n.next.json" "$RS_GH/queue-$n.json"
+	fi
+	# The write took effect but its reply was lost (once), with the file's
+	# text as gh's message (default: a 502).
+	if [[ -f "$RS_GH/disable.lost-reply" ]]; then
+		lost="$(cat "$RS_GH/disable.lost-reply")"
+		rm -f "$RS_GH/disable.lost-reply"
+		echo "${lost:-HTTP 502: Bad Gateway (https://api.github.com/graphql)}" >&2
+		exit 1
 	fi
 	;;
 "pr close "*) exit "$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)" ;;

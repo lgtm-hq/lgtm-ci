@@ -138,7 +138,7 @@ _assert_hook_job_receives_packed_tooling() {
 
 	# Only the hook job consumes the artifact.
 	local job
-	for job in version-pr report-release-failure; do
+	for job in version-pr hold-auto-merge report-release-failure; do
 		if _job_block "$workflow" "$job" | grep -Eq 'release-[a-z-]+-tooling-'; then
 			echo "${job} consumes the hook tooling artifact" >&2
 			return 1
@@ -226,7 +226,9 @@ _assert_failure_report_covers_all_jobs() {
 	local workflow="$1"
 	local block
 	block="$(_job_block "$workflow" "report-release-failure")"
-	printf '%s\n' "$block" | grep -Fq 'needs: [prepare, version-update-hook, version-pr]' || return 1
+	printf '%s\n' "$block" | grep -Fq 'needs: [prepare, version-update-hook, version-pr, hold-auto-merge]' || return 1
+	printf '%s\n' "$block" | grep -Fq "needs.hold-auto-merge.result == 'failure'" || return 1
+	printf '%s\n' "$block" | grep -Fq "needs.hold-auto-merge.result == 'cancelled'" || return 1
 	printf '%s\n' "$block" | grep -Fq "needs.version-update-hook.result == 'failure'" || return 1
 	printf '%s\n' "$block" | grep -Fq "needs.prepare.result == 'failure'" || return 1
 }

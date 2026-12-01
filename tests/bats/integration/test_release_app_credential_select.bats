@@ -61,8 +61,8 @@ _run_step() {
 		bash "$script"
 }
 
-@test "credential step exists once per mint site (4 total)" {
-	[ "${#STEP_FILES[@]}" -eq 4 ]
+@test "credential step exists once per mint site (5 total)" {
+	[ "${#STEP_FILES[@]}" -eq 5 ]
 }
 
 @test "credential step: app-id only selects app-id" {
@@ -137,7 +137,7 @@ _without_tooling_mint() {
 		run grep -F 'app-id: ${{ secrets.' "$file"
 		assert_failure
 	done
-	[ "$total_mints" -eq 4 ]
+	[ "$total_mints" -eq 5 ]
 }
 
 @test "App credential reusables declare both App IDs optional" {
