@@ -19,6 +19,7 @@
 # which is now a facade or generated, fails the test until it is deleted.
 
 reusable-ai-review.yml
+reusable-all-checks-gate-rerun.yml
 reusable-all-checks-gate.yml
 reusable-auto-rerun-on-infra-failure.yml
 reusable-build-artifact.yml

@@ -37,7 +37,7 @@ BLOCKS: dict[str, Block] = {
     # agent check of every reusable that takes egress-preset (#913, #1624).
     "fail-unknown-egress-preset": Block(
         script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=103,
+        copies=104,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     "install-verified-trivy": Block(
@@ -85,21 +85,21 @@ BLOCKS: dict[str, Block] = {
     # The optional tooling App credential (#1622): the presence flags in the
     # `env:` of each job that mints, and the check and mint steps right before
     # that job's first tooling consumer. One pair per such job;
-    # validate_tooling_token.py pins their text and placement. 108 jobs, in
+    # validate_tooling_token.py pins their text and placement. 109 jobs, in
     # every reusable with a tooling consumer: the pilot
     # reusable-semantic-pr-title.yml (1), the test family (34; read-only
     # variants included), the Docker, link-check, artifact-report and
     # validate reusables (14), the quality-gate, publish, deploy, security
-    # and PR-automation reusables (36) and the build, release and package
+    # and PR-automation reusables (37) and the build, release and package
     # publishing reusables (23).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=108,
+        copies=109,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=108,
+        copies=109,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard

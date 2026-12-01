@@ -150,10 +150,10 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
         "Prepare and upload artifact",
     ): "deletes this run's own stale Pages artifact before the upload",
     (
-        "all-checks-gate-rerun.yml",
+        "reusable-all-checks-gate-rerun.yml",
         "refresh",
         "Refresh failed gates for the completed head",
-    ): "re-runs failed gate jobs of this repository; publishes nothing",
+    ): "re-runs failed gate jobs of the calling repository; publishes nothing",
     (
         "external-consumer-canary.yml",
         "canary",
