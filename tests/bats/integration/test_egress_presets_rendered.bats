@@ -52,6 +52,8 @@ expected_block() {
 	local accepted flag=()
 	accepted="$(bash "$SYNC" --accepted "$1")"
 	grep -qE 'fromJSON\(env\.LGTM_CI_EGRESS_PRESETS\)\[' "$1" || flag=(--without-results-storage)
+	# The version-PR reusable also carries the approved hook hosts (#1753).
+	grep -qF 'env.LGTM_CI_EGRESS_HOOK_APPROVED' "$1" && flag+=(--with-hook-approved)
 	bash "$RENDER" --presets "$accepted" ${flag[@]+"${flag[@]}"}
 }
 
@@ -826,4 +828,53 @@ source <(sed -n '/^_allowed_endpoints_violations()/,/^}/p' "${PROJECT_ROOT}/scri
 	assert_failure
 	[[ ! -e "${PROJECT_ROOT}/.github/actions/resolve-egress-allowlist" ]]
 	[[ ! -e "${PROJECT_ROOT}/.github/actions/harden-runner" ]]
+}
+
+# --- #1753: the approved hook hosts ------------------------------------------
+
+HOOK_APPROVED_KEY="LGTM_CI_EGRESS_HOOK_APPROVED"
+
+@test "render-presets --with-hook-approved: renders the approved hook hosts after the map (#1753)" {
+	run bash "$RENDER" --presets release-version-pr --with-hook-approved
+	assert_success
+	assert_output --partial "${HOOK_APPROVED_KEY}: >-"
+	assert_output --partial "  registry.npmjs.org:443 release-assets.githubusercontent.com:443"
+	run bash "$RENDER" --presets release-version-pr
+	assert_success
+	refute_output --partial "$HOOK_APPROVED_KEY"
+}
+
+@test "only the workflow that reads the approved hook hosts carries them (#1753)" {
+	local workflow name carriers=()
+	for workflow in "$WORKFLOWS_DIR"/*.yml; do
+		grep -qF "${HOOK_APPROVED_KEY}: >-" "$workflow" || continue
+		carriers+=("$(basename "$workflow")")
+		grep -qF "env.${HOOK_APPROVED_KEY}" "$workflow"
+	done
+	assert_equal "${carriers[*]}" "reusable-release-version-pr.yml"
+	for workflow in "$WORKFLOWS_DIR"/*.yml; do
+		name="$(basename "$workflow")"
+		[[ "$name" == reusable-release-version-pr.yml ]] && continue
+		run grep -F "env.${HOOK_APPROVED_KEY}" "$workflow"
+		assert_failure
+	done
+}
+
+@test "the embedded approved hook hosts equal egress_hook_approved_endpoints (#1753)" {
+	local embedded expected
+	embedded="$(embedded_map "$WORKFLOWS_DIR/reusable-release-version-pr.yml" "$HOOK_APPROVED_KEY" | tr -s ' \n' ' ' | sed 's/ $//')"
+	# shellcheck source=/dev/null
+	expected="$(source "$PRESETS" && egress_hook_approved_endpoints | tr '\n' ' ' | sed 's/ $//')"
+	[[ -n "$expected" ]]
+	assert_equal "$embedded" "$expected"
+}
+
+@test "no approved hook host is added to a default preset of the version-PR reusable (#1753)" {
+	# registry.npmjs.org stays out of release-version-pr and github-minimal;
+	# release-assets was already in release-version-pr (github-tooling).
+	local map
+	map="$(bash "$RENDER" --json --presets github-minimal,release-version-pr)"
+	[[ -n "$map" ]]
+	run grep -F "registry.npmjs.org:443" <<<"$map"
+	assert_failure
 }

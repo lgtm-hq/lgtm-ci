@@ -327,7 +327,8 @@ A generated copy sits between `# lgtm-ci-inline:begin <id>` and
   read as equal while bash runs one `echo` line and never exits.
 - A new generated block needs the same three things: a script file, tests, and
   a reason it cannot be called from disk. Add it to `BLOCKS` in
-  `sync_inline_blocks.py` (with `reason=`, which goes into every header) and
+  `inline_block_registry.py`, beside `sync_inline_blocks.py` (with `reason=`,
+  which goes into every header) and
   to the table below.
 
 | Block id                       | Source                                                                | Copies | Inline because                                                                        | Tests                                                                                                                                    |
@@ -340,6 +341,7 @@ A generated copy sits between `# lgtm-ci-inline:begin <id>` and
 | `select-app-credential`        | `scripts/ci/bootstrap/select-app-credential.sh`                       |      4 | it runs before the tooling checkout, which needs its token                            | `tests/bats/unit/release/test_select_app_credential.bats`, `tests/bats/integration/test_release_app_credential_select.bats`              |
 | `select-cleanup-token`         | `scripts/ci/bootstrap/select-cleanup-token.sh`                        |      1 | it runs before the repository checkout, which needs its token                         | `tests/bats/unit/security/test_select_cleanup_token.bats`, `tests/python/test_vuln_suppression_app_token.py`                             |
 | `verify-extract-hook-tooling`  | `scripts/ci/bootstrap/verify-extract-hook-tooling.sh`                 |      2 | it puts the tooling on disk and must not run code from it                             | `tests/bats/unit/release/test_verify_extract_hook_tooling.bats`                                                                          |
+| `validate-hook-inputs`         | `scripts/ci/bootstrap/validate-hook-inputs.sh`                        |      2 | it runs before any checkout                                                           | `tests/bats/unit/release/test_validate_hook_inputs.bats`, `tests/python/test_release_hook_egress.py`                                     |
 | `tooling-app-flags`            | `scripts/ci/bootstrap/tooling-app-flags.yml`                          |    108 | job `env:` entries cannot call a script                                               | `tests/python/test_tooling_app_credential.py`, `tests/python/test_sync_inline_blocks.py`                                                 |
 | `tooling-app-mint`             | `scripts/ci/bootstrap/tooling-app-mint.yml`                           |    108 | they mint the token the tooling checkout uses                                         | `tests/python/test_tooling_app_credential.py`, `tests/python/test_tooling_app_runtime.py`, `tests/python/test_validate_tooling_token.py` |
 
