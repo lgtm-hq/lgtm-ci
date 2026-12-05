@@ -319,16 +319,10 @@ case "$grep_status" in
         echo "${failed}the private agent configuration is missing or malformed"
         exit 1
       fi
-      line="Block mode was requested, but the private repository's StepSecurity"
-      line+=" subscription does not support enforcement. The agent runs in audit"
-      line+=" mode: outbound connections are logged, not blocked."
+      line="Block mode unavailable for this private subscription; egress is logged, not blocked."
       echo "::warning title=private repository egress audit::$line"
-      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-        echo "$line" >> "$GITHUB_STEP_SUMMARY"
-      fi
-      if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-        echo "agent=audit" >> "$GITHUB_OUTPUT"
-      fi
+      [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+      [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
       exit 0
     fi
     echo "::error title=StepSecurity subscription required::private-repository"

@@ -93,9 +93,7 @@ fi
 # Which agent the verify step proved, from its step output (#1668).
 case "${HARDEN_RUNNER_AGENT:-}" in
   audit)
-    echo "::warning title=private repository egress audit::the startup check"
-    echo "confirmed the private subscription limitation; the agent is active"
-    echo "in audit mode and no blocking enforcement is claimed"
+    echo "Audit logging agent is active; no blocking enforcement is claimed"
     exit 0
     ;;
   standard) ;;
