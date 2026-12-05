@@ -77,7 +77,7 @@ if [[ "${PR_AUTHOR_TYPE:-}" == "Bot" ]]; then
 	if [[ "$selected" == "$PR_AUTHOR" ]]; then
 		echo "Bot-authored PR detected, but selected CODEOWNER is the PR author ($selected); skipping review request"
 	elif [[ "${REQUEST_CODEOWNER_REVIEW:-}" != "true" ]] &&
-		gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -qx 'release-bump'; then
+		gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -x 'release-bump' >/dev/null; then
 		echo "Release-bump PR — review request handled by release workflow; skipping"
 	else
 		echo "Bot-authored PR detected, requesting review from $selected"

@@ -27,8 +27,10 @@
 #     and /home/agent/agent.status "Initialized" within 60 seconds. Runners
 #     where the agent cannot run (container jobs, ubuntu-slim, an agent that
 #     was never installed) fail, as do a private repository whose agent has
-#     no subscription and silently downgrades to audit, and an agent.json
-#     that is missing or whose egress_policy is not block.
+#     a missing or invalid configuration. A confirmed private subscription
+#     downgrade is reported as audit mode without failing the job; no
+#     blocking enforcement is claimed. Other failures remain fatal. Outside
+#     that exception, agent.json must carry the requested block policy.
 #   - The agent writes Initialized before it reads its setup error channel, so
 #     a setup error can still revert it just after. After Initialized the
 #     check waits a settle period, then requires agent.service active again
@@ -92,7 +94,7 @@
 #   REPOSITORY_PRIVATE - github.event.repository.private: true, false or empty
 #   USER               - Unset on ubuntu-slim, where harden-runner skips
 #   GITHUB_STEP_SUMMARY - Step summary file; the self-hosted warning goes there
-#   GITHUB_OUTPUT      - Step output file; gets agent=standard or agent=ebpf
+#   GITHUB_OUTPUT      - Step output file; gets agent=standard, ebpf or audit
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>: exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
@@ -189,8 +191,8 @@ agent_errors() (
     line="${line:0:512}"
     printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
     shown=$((shown + 1))
-  done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-    grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+  done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+    < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
   if ((shown == 0)); then
     echo "agent.log has no agent start-up error line"
   fi
@@ -282,6 +284,64 @@ if [[ "$builds" == *$'\n'* || "$builds" != "$first" ]]; then
     "${agent} agent; egress enforcement is unproven"
   exit 1
 fi
+grep_status=1
+if [[ -e "$agent_log" ]]; then
+  grep_status=0
+  grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+    "$agent_log" || grep_status=$?
+fi
+case "$grep_status" in
+  0)
+    agent_errors || true
+    echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
+    exit 1
+    ;;
+  1) ;;
+  *)
+    echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+    exit 1
+    ;;
+esac
+# Without a subscription the agent turns a private repository's block into
+# audit, notes it in annotation.log and still reports Initialized.
+annotations="$root/home/agent/annotation.log"
+grep_status=1
+if [[ -e "$annotations" ]]; then
+  grep_status=0
+  grep -q 'subscription is required' "$annotations" || grep_status=$?
+fi
+case "$grep_status" in
+  0)
+    if [[ "${REPOSITORY_PRIVATE:-}" == true ]]; then
+      agent_json="$root/home/agent/agent.json"
+      if [[ ! -r "$agent_json" ]] ||
+        ! grep -qE '"egress_policy":"(block|audit)"' "$agent_json"; then
+        echo "${failed}the private agent configuration is missing or malformed"
+        exit 1
+      fi
+      line="Block mode was requested, but the private repository's StepSecurity"
+      line+=" subscription does not support enforcement. The agent runs in audit"
+      line+=" mode: outbound connections are logged, not blocked."
+      echo "::warning title=private repository egress audit::$line"
+      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        echo "$line" >> "$GITHUB_STEP_SUMMARY"
+      fi
+      if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        echo "agent=audit" >> "$GITHUB_OUTPUT"
+      fi
+      exit 0
+    fi
+    echo "::error title=StepSecurity subscription required::private-repository"
+    echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+    exit 1
+    ;;
+  1) ;;
+  *)
+    echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
+    exit 1
+    ;;
+esac
+
 if [[ "$agent" == ebpf ]]; then
   # The eBPF agent's own evidence of block mode replaces resolved.conf, which
   # it never changes: every feature-flag line it logs has NetMode:ebpf, and
@@ -347,46 +407,6 @@ if [[ "$agent" == ebpf ]]; then
   # A policy logged during the wait or the is-active check counts too.
   ebpf_policy_ok "$(ebpf_policy)" || exit 1
 fi
-grep_status=1
-if [[ -e "$agent_log" ]]; then
-  grep_status=0
-  grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-    "$agent_log" || grep_status=$?
-fi
-case "$grep_status" in
-  0)
-    agent_errors || true
-    echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
-    exit 1
-    ;;
-  1) ;;
-  *)
-    echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
-    exit 1
-    ;;
-esac
-# Without a subscription the agent turns a private repository's block into
-# audit, notes it in annotation.log and still reports Initialized.
-annotations="$root/home/agent/annotation.log"
-grep_status=1
-if [[ -e "$annotations" ]]; then
-  grep_status=0
-  grep -q 'subscription is required' "$annotations" || grep_status=$?
-fi
-case "$grep_status" in
-  0)
-    echo "::error title=StepSecurity subscription required::private repository" \
-      "without a StepSecurity subscription: the agent downgraded block to audit." \
-      "Resolve the repository's StepSecurity subscription or enrollment;" \
-      "another runner will not help"
-    exit 1
-    ;;
-  1) ;;
-  *)
-    echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
-    exit 1
-    ;;
-esac
 agent_json="$root/home/agent/agent.json"
 if [[ ! -e "$agent_json" ]]; then
   echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"

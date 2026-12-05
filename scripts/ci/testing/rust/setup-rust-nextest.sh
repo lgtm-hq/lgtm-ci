@@ -116,7 +116,7 @@ _install_cargo_crate() {
 	local target
 
 	if command -v "$crate" >/dev/null 2>&1; then
-		if "$crate" --version 2>/dev/null | grep -qE "^${crate} ${version}(\$| )"; then
+		if "$crate" --version 2>/dev/null | grep -E "^${crate} ${version}(\$| )" >/dev/null; then
 			echo "${crate} ${version} already installed, skipping"
 			return 0
 		fi

@@ -54,7 +54,8 @@
 #   RUNNER_ENVIRONMENT - github-hosted or self-hosted (set by the runner)
 #   RUNNER_OS          - Linux, Windows or macOS (set by the runner)
 #   HARDEN_RUNNER_AGENT - steps.verify-harden-runner.outputs.agent: standard
-#                        or ebpf
+#                        or ebpf, or audit for a confirmed private subscription
+#                        limitation (only agent liveness is checked in audit)
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>; exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
@@ -77,6 +78,9 @@ case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
 esac
 stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
 stopped+=" enforcing mid-job; steps after it ran unhardened"
+if [[ "${HARDEN_RUNNER_AGENT:-}" == audit ]]; then
+  stopped="::error title=harden-runner agent stopped::audit logging agent stopped mid-job"
+fi
 if ! systemctl is-active --quiet agent.service; then
   # Detail only: the verdict above is is-active. systemctl show failing
   # leaves the detail empty.
@@ -88,6 +92,12 @@ if ! systemctl is-active --quiet agent.service; then
 fi
 # Which agent the verify step proved, from its step output (#1668).
 case "${HARDEN_RUNNER_AGENT:-}" in
+  audit)
+    echo "::warning title=private repository egress audit::the startup check"
+    echo "confirmed the private subscription limitation; the agent is active"
+    echo "in audit mode and no blocking enforcement is claimed"
+    exit 0
+    ;;
   standard) ;;
   ebpf)
     if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then

@@ -278,8 +278,16 @@ workflow-contract.md ["Egress presets"](workflow-contract.md#egress-presets)).
 Repositories with standard toolchains usually pass on the preset alone. If
 your build pulls from hosts outside the preset, the first run fails with
 blocked connections. Audit mode is not accepted (#1203): every reusable job
-fails at `Verify harden-runner agent` unless `egress-policy` is `block`. Build
-the allowlist in block mode instead:
+fails at `Verify harden-runner agent` unless `egress-policy` is `block`.
+
+A private repository without a StepSecurity subscription can request `block`
+and still be downgraded by the agent to audit mode. That confirmed limitation
+warns without failing the job; outbound connections are logged, not blocked.
+Install the [private subscription notice companion](workflow-contract.md#private-subscription-notice)
+to surface it as a sticky PR comment. Comments default on; `post-comment: false`
+opts out of notifications only. The companion must be on the default branch.
+
+Where blocking is supported, build the allowlist in block mode:
 
 1. **Run in block mode with the default preset.** Leave `egress-policy` unset
    (block is the default).
@@ -349,7 +357,7 @@ _Fragment: permissions omitted for brevity, not copyable as-is. See
 <!-- markdownlint-disable MD013 -- pinned uses: line exceeds line length by design -->
 
 ```yaml
-uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@fb18d735ce4d4ddee6d109af60e724503d45cd2f # v0.119.0
 ```
 
 <!-- markdownlint-enable MD013 -->

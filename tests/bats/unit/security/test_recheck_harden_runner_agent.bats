@@ -61,6 +61,19 @@ STOPPED="::error title=harden-runner agent stopped::harden-runner agent stopped 
 	assert_output "harden-runner agent is still active and enforcing DNS"
 }
 
+@test "recheck-harden-runner-agent: confirmed audit fallback does not claim blocking enforcement" {
+	rm "$ROOT/etc/systemd/resolved.conf"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_success
+	assert_output --partial "no blocking enforcement is claimed"
+}
+
+@test "recheck-harden-runner-agent: audit logging must remain active" {
+	_recheck HARDEN_RUNNER_AGENT=audit SERVICE_STATE=failed
+	assert_failure
+	assert_output --partial "audit logging agent stopped mid-job"
+}
+
 @test "recheck-harden-runner-agent: a failed agent.service fails with its Result" {
 	_recheck SERVICE_STATE=failed SHOW_OUTPUT=$'ActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainStatus=1\n'
 	assert_failure 1

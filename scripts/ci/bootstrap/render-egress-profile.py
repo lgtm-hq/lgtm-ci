@@ -4,10 +4,10 @@
 """Write a copy of the workflow tree under one egress profile, or check one (#1597).
 
 This repository's workflows run harden-runner with ``egress-policy: block``
-and fail every job whose agent cannot prove it enforces that policy. A copy of
-these workflows under another namespace that runs on private repositories
-without a StepSecurity subscription can never pass that check: the agent turns
-``block`` into audit there. Such a copy is generated once, with a profile:
+and verify the agent. A confirmed private subscription downgrade is reported
+as non-fatal audit mode; unrelated enforcement failures still fail. An adopter
+that deliberately selects one policy for an entire workflow copy can generate
+that copy once, with a profile:
 
 ``block`` (the default)
     Every file is written unchanged, byte for byte.

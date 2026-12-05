@@ -485,6 +485,26 @@ entries:
     check-names:
       - "PR Labeler"
 
+  - id: reusable-private-egress-notice
+    kind: reusable-workflow
+    tier: preview
+    reason: "Private subscription downgrade notice; no external-fixture run recorded yet"
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: write
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites: []
+    limitations:
+      - "Call from workflow_run on the default branch and exclude the notice workflow itself"
+      - "Reads API annotations only; never executes PR code or downloads its artifacts"
+      - "post-comment defaults true; false suppresses future notices without changing egress behavior"
+      - "A notice describes the observed run, and is not a continuous enforcement guarantee"
+    check-names:
+      - "Report private egress limitation"
+
   - id: reusable-prune-build-staging-tags
     kind: reusable-workflow
     tier: internal
@@ -2202,6 +2222,7 @@ deprecations:
       - reusable-link-check
       - reusable-main-failure-notifier
       - reusable-pr-auto-assign
+      - reusable-private-egress-notice
       - reusable-prune-build-staging-tags
       - reusable-publish-artifact-preview
       - reusable-publish-artifact-report

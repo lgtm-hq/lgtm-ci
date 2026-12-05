@@ -537,9 +537,9 @@ resolve_candidate_merge_base() {
 	[[ -z "$CANDIDATE_MERGE_BASE" ]] || return 0
 	base="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/compare/${LGTM_CI_MAIN_BRANCH}...${sha}" \
 		--jq .merge_base_commit.sha)" || {
-		log_error "cannot compare ${LGTM_CI_MAIN_BRANCH}...${sha} on ${GITHUB_REPOSITORY}"
-		return 1
-	}
+			log_error "cannot compare ${LGTM_CI_MAIN_BRANCH}...${sha} on ${GITHUB_REPOSITORY}"
+			return 1
+		}
 	[[ "$base" =~ ^[0-9a-f]{40}$ ]] || {
 		log_error "merge base of ${sha} is '${base}', not a full SHA"
 		return 1
