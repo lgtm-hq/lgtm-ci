@@ -41,6 +41,9 @@ dev = [
 # Separate from `dev` so CI installs only this; locally use
 # `uv sync --extra dev --extra test`.
 test = [
+  # Exercise the published review fallback in regression tests. The dev
+  # requirement above and the shared uv.lock select the exact Lintro release.
+  "lintro",
   "pytest>=8.4.0",
   # Locked so ci.yml's python-tests coverage floor is reproducible; the
   # subprocess patch in [tool.coverage.run] needs coverage>=7.10.

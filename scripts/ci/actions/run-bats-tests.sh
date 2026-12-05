@@ -1141,7 +1141,7 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 	TESTS_DURATION_MS="$(sum_bats_durations "$SHARD_ARTIFACTS_DIR")"
 	if [[ "${#TAP_FILES[@]}" -gt 0 ]]; then
 		RESULTS_ARTIFACTS="$(printf 'tap=%s\n' "${TAP_FILES[@]}")" \
-			EXIT_CODE="${EXIT_CODE:-}" TESTS_DURATION_MS="$TESTS_DURATION_MS" \
+		EXIT_CODE="${EXIT_CODE:-}" TESTS_DURATION_MS="$TESTS_DURATION_MS" \
 			write_bats_results "$RESULTS_OUTPUT" "${TAP_FILES[@]}"
 	else
 		EXIT_CODE="${EXIT_CODE:-}" write_bats_results "$RESULTS_OUTPUT"

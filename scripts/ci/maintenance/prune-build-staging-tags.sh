@@ -68,10 +68,10 @@ ghcr_fetch_versions() {
 	all_versions=$(gh api --paginate \
 		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
 		2>/dev/null | jq -s 'add // []') || {
-			all_versions=$(gh api --paginate \
-				"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
-				2>/dev/null | jq -s 'add // []') || die "Failed to fetch package versions"
-		}
+		all_versions=$(gh api --paginate \
+			"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
+			2>/dev/null | jq -s 'add // []') || die "Failed to fetch package versions"
+	}
 }
 
 ghcr_delete_version() {

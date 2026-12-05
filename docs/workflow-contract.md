@@ -6429,3 +6429,13 @@ block egress. No later resolver widens that allowlist. Empty/unsupported tuples,
 missing/competing credentials and conflicting effective bare policy fail before
 provider invocation. Credential-free installation precedes an isolated review
 invocation; PR settings/hooks/dotenv/helper/PATH additions do not enter that scope.
+
+Large PRs can exceed GitHub's diff-rendering limit. The wrapper gives Lintro a
+fresh bare Git context inside its private invocation HOME, so Lintro can fetch
+and verify the PR head and merge base and reconstruct the diff. No reviewed
+worktree or Git configuration is imported. System/global Git configuration and
+templates are disabled, hooks are disabled, and the token-free credential helper
+serves only the workflow read token for the exact HTTPS repository. Fetch/post
+tokens and all Git-context environment variables are removed before invoking a
+provider CLI; the private HOME remains denied to Codex. Provider configuration
+and the empty execution directory are unchanged.

@@ -397,6 +397,7 @@ dev = [
 test = [
     { name = "assertpy" },
     { name = "coverage" },
+    { name = "lintro" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pyyaml" },
@@ -410,6 +411,7 @@ requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=25.0.0" },
     { name = "coverage", marker = "extra == 'test'", specifier = ">=7.10" },
     { name = "lintro", marker = "extra == 'dev'", specifier = "==0.184.0" },
+    { name = "lintro", marker = "extra == 'test'" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.19.1" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.4.0" },
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=7.0.0" },
