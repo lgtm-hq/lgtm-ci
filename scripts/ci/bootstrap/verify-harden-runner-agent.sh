@@ -284,8 +284,6 @@ if [[ "$builds" == *$'\n'* || "$builds" != "$first" ]]; then
     "${agent} agent; egress enforcement is unproven"
   exit 1
 fi
-# Without a subscription the agent turns a private repository's block into
-# audit, notes it in annotation.log and still reports Initialized.
 private_audit=false
 annotations="$root/home/agent/annotation.log"
 grep_status=1
@@ -297,7 +295,7 @@ case "$grep_status" in
   0)
     if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
       echo "::error title=StepSecurity subscription required::private-repository"
-      echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+      echo "subscription annotation on a public or unknown repository"
       exit 1
     fi
     private_audit=true
@@ -400,10 +398,10 @@ with open(sys.argv[1], encoding="utf-8") as source:
     config = json.load(source)
 sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
 ' "$agent_json" 2> /dev/null; then
-    echo "${failed}the private agent configuration is missing or malformed"
+    echo "${failed}invalid private agent configuration"
     exit 1
   fi
-  line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+  line="Private subscription: audit; egress logged, not blocked."
   echo "::warning title=private repository egress audit::$line"
   [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
   [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"

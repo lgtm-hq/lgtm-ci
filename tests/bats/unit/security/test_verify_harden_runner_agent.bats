@@ -477,7 +477,7 @@ STUB
 	rm "$ROOT/home/agent/agent.json"
 	_verify REPOSITORY_PRIVATE=true
 	assert_failure
-	assert_output --partial "private agent configuration is missing or malformed"
+	assert_output --partial "invalid private agent configuration"
 }
 
 @test "verify-harden-runner-agent: private fallback rejects incomplete or nested policy evidence" {
@@ -490,7 +490,7 @@ STUB
 		printf '%s' "$config" >"$ROOT/home/agent/agent.json"
 		_verify REPOSITORY_PRIVATE=true
 		assert_failure 1
-		assert_output --partial "private agent configuration is missing or malformed"
+		assert_output --partial "invalid private agent configuration"
 	done
 }
 

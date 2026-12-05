@@ -107,6 +107,29 @@ STOPPED="::error title=harden-runner agent stopped::harden-runner agent stopped 
 	assert_output --partial "egress is not blocked"
 }
 
+@test "recheck-harden-runner-agent: audit rejects empty, truncated and unrelated logs" {
+	local text
+	for text in '' $' \n\t' 'unrelated log data' \
+		'Fri, 13 Nov 2026 10:00:00 GMT:[buildInfo] tag=v0.18.0 commit=short' \
+		'Fri, 13 Nov 2026 10:00:00 GMT:process arguments: [buildInfo] commit=7bfa6297a2bacca7a0844515ebf5a7ef90764d98'; do
+		printf '%s\n' "$text" >"$ROOT/home/agent/agent.log"
+		_recheck HARDEN_RUNNER_AGENT=audit
+		assert_failure 1
+		assert_output --partial "agent log unreadable or failed"
+	done
+	: >"$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_failure 1
+}
+
+@test "recheck-harden-runner-agent: audit accepts the initialized eBPF agent's retained build record" {
+	install_fixture security/harden-runner-agent/ebpf-agent.log \
+		"$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_success
+	assert_output --partial "egress is not blocked"
+}
+
 @test "recheck-harden-runner-agent: a failed agent.service fails with its Result" {
 	_recheck SERVICE_STATE=failed SHOW_OUTPUT=$'ActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainStatus=1\n'
 	assert_failure 1

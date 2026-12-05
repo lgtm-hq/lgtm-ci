@@ -230,8 +230,9 @@ When a private repository requests `block` but the initialized, active agent
 reports that a subscription is required, the job continues in audit mode.
 The startup check emits a `private repository egress audit` warning and writes
 the limitation to the job summary. The final check still requires the audit
-agent to remain active and rejects initialization-error/reverted-change records
-or an unreadable agent log. Missing agents, initialization errors, reverted agents,
+agent to remain active and retain a timestamped startup build record with a full
+commit ID. It rejects empty/unreadable logs and initialization-error/reverted-change
+records. Missing agents, initialization errors, reverted agents,
 unknown policy changes and public-repository enforcement failures stay fatal.
 
 To surface the limitation on a PR, install a trusted `workflow_run` companion

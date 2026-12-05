@@ -548,8 +548,6 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
           private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
@@ -561,7 +559,7 @@ jobs:
             0)
               if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
                 echo "::error title=StepSecurity subscription required::private-repository"
-                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                echo "subscription annotation on a public or unknown repository"
                 exit 1
               fi
               private_audit=true
@@ -664,10 +662,10 @@ jobs:
               config = json.load(source)
           sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
           ' "$agent_json" 2> /dev/null; then
-              echo "${failed}the private agent configuration is missing or malformed"
+              echo "${failed}invalid private agent configuration"
               exit 1
             fi
-            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            line="Private subscription: audit; egress logged, not blocked."
             echo "::warning title=private repository egress audit::$line"
             [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
             [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
@@ -1064,7 +1062,9 @@ jobs:
               grep_status=0
               grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
                 "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-              if ((grep_status != 1)); then
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
                 echo "$stopped (agent log unreadable or failed)"
                 exit 1
               fi
@@ -1358,8 +1358,6 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
           private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
@@ -1371,7 +1369,7 @@ jobs:
             0)
               if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
                 echo "::error title=StepSecurity subscription required::private-repository"
-                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                echo "subscription annotation on a public or unknown repository"
                 exit 1
               fi
               private_audit=true
@@ -1474,10 +1472,10 @@ jobs:
               config = json.load(source)
           sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
           ' "$agent_json" 2> /dev/null; then
-              echo "${failed}the private agent configuration is missing or malformed"
+              echo "${failed}invalid private agent configuration"
               exit 1
             fi
-            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            line="Private subscription: audit; egress logged, not blocked."
             echo "::warning title=private repository egress audit::$line"
             [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
             [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
@@ -1661,7 +1659,9 @@ jobs:
               grep_status=0
               grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
                 "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-              if ((grep_status != 1)); then
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
                 echo "$stopped (agent log unreadable or failed)"
                 exit 1
               fi
@@ -1957,8 +1957,6 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
           private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
@@ -1970,7 +1968,7 @@ jobs:
             0)
               if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
                 echo "::error title=StepSecurity subscription required::private-repository"
-                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                echo "subscription annotation on a public or unknown repository"
                 exit 1
               fi
               private_audit=true
@@ -2073,10 +2071,10 @@ jobs:
               config = json.load(source)
           sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
           ' "$agent_json" 2> /dev/null; then
-              echo "${failed}the private agent configuration is missing or malformed"
+              echo "${failed}invalid private agent configuration"
               exit 1
             fi
-            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            line="Private subscription: audit; egress logged, not blocked."
             echo "::warning title=private repository egress audit::$line"
             [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
             [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
@@ -2450,7 +2448,9 @@ jobs:
               grep_status=0
               grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
                 "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-              if ((grep_status != 1)); then
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
                 echo "$stopped (agent log unreadable or failed)"
                 exit 1
               fi
@@ -2768,8 +2768,6 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
           private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
@@ -2781,7 +2779,7 @@ jobs:
             0)
               if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
                 echo "::error title=StepSecurity subscription required::private-repository"
-                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                echo "subscription annotation on a public or unknown repository"
                 exit 1
               fi
               private_audit=true
@@ -2884,10 +2882,10 @@ jobs:
               config = json.load(source)
           sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
           ' "$agent_json" 2> /dev/null; then
-              echo "${failed}the private agent configuration is missing or malformed"
+              echo "${failed}invalid private agent configuration"
               exit 1
             fi
-            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            line="Private subscription: audit; egress logged, not blocked."
             echo "::warning title=private repository egress audit::$line"
             [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
             [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
@@ -3378,7 +3376,9 @@ jobs:
               grep_status=0
               grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
                 "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-              if ((grep_status != 1)); then
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
                 echo "$stopped (agent log unreadable or failed)"
                 exit 1
               fi
