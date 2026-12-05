@@ -128,13 +128,13 @@ bounded_run_resolve() {
 			echo "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
 			return 1
 		fi
-		BOUNDED_RUN_MODE=timeout
+		BOUNDED_RUN_MODE="timeout"
 		BOUNDED_RUN_TIMEOUT_BIN="$TIMEOUT_BIN"
 		return 0
 	fi
 	for candidate in timeout gtimeout; do
 		if command -v "$candidate" >/dev/null 2>&1; then
-			BOUNDED_RUN_MODE=timeout
+			BOUNDED_RUN_MODE="timeout"
 			BOUNDED_RUN_TIMEOUT_BIN="$candidate"
 			return 0
 		fi

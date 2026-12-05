@@ -224,9 +224,69 @@ Consequences of the contract:
   and the bundled `.github/actions/harden-runner/` resolver were removed
   because nothing they produced could reach the pre hook.
 
+### Private subscription notice
+
+When a private repository requests `block` but the initialized, active agent
+reports that a subscription is required, the job continues in audit mode.
+The startup check emits a `private repository egress audit` warning and writes
+the limitation to the job summary. The final check still requires the audit
+agent to remain active and retain a timestamped startup build record with a full
+commit ID. It rejects empty/unreadable logs and initialization-error/reverted-change
+records. Missing agents, initialization errors, reverted agents,
+unknown policy changes and public-repository enforcement failures stay fatal.
+
+To surface the limitation on a PR, install a trusted `workflow_run` companion
+that calls `reusable-private-egress-notice.yml` at its published SHA. It needs
+`actions: read`, `checks: read`, `contents: read` and `pull-requests: write`.
+List the consumer's CI workflows in the trigger, excluding the notice workflow
+itself. The handler reads only API metadata and annotations from the completed
+attempt, checks the PR's live head, and upserts its own marker-owned comment.
+It never checks out PR code or downloads artifacts.
+
+The PR comment reports an **unverified workflow annotation**, not an authenticated
+StepSecurity verdict. Any step in the originating workflow, including PR-controlled
+code, can emit the same warning. The comment makes audit behavior conditional on
+the reported fallback having occurred and links to the exact run attempt for
+confirmation. It cannot independently verify the warning's source, subscription
+state or continued logging health. The audit log recheck is also conservative:
+steps can forge failure records that make it reject a healthy service.
+
+For example, save this caller on the default branch and replace `<sha>` with
+the full commit SHA of a release containing the companion:
+
+```yaml
+name: Private Egress Notice
+"on":
+  workflow_run:
+    workflows: [CI] # Names of workflows that use lgtm-ci; exclude this caller.
+    types: [completed]
+permissions: {}
+jobs:
+  notice:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-private-egress-notice.yml@<sha>
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: write
+    # To suppress future notices, uncomment:
+    # with:
+    #   post-comment: false
+```
+
+The companion's **`post-comment` input defaults to `true`**. Set it to `false`
+to suppress future PR comments and updates. This opt-out affects notification
+only: the known private subscription limitation stays non-fatal and remains
+visible in the job warning/summary. Earlier comments remain historical evidence
+of their linked run; they are not statements about later runs.
+
 ### Harden-runner agent verification (#1203)
 
-**Owner decision: a job never passes without verified hardening.** The pinned
+**Default policy: jobs require verified hardening.** A known exception is a private
+repository whose running agent reports that the subscription cannot enforce
+blocking. That job continues with an explicit audit warning; agent startup,
+revert and unrelated verification failures remain fatal. See the private
+subscription notice below. The pinned
 harden-runner (v2.22.3) logs an agent startup failure, or skips the agent
 outright, and its pre hook still exits 0. Enforcement is reverted and the job
 used to pass unhardened (21 such jobs in fixture runs). So every
@@ -289,7 +349,7 @@ switches to audit.
 | Container job                                                                                            | `/.dockerenv` or `/run/.containerenv` (checked first, so a container without `USER` reports "container job")                                                                                                                                                                                                                        | `::error` "agent unavailable", fail                                                       |
 | `ubuntu-slim`                                                                                            | `USER` unset (harden-runner skips the same way)                                                                                                                                                                                                                                                                                     | `::error` "agent unavailable", fail                                                       |
 | Agent not installed: API `409` "unavailable", `skip-harden-runner` repository property, or install error | no `/etc/systemd/system/agent.service`                                                                                                                                                                                                                                                                                              | `::error` "agent unavailable", fail                                                       |
-| Private repository without a StepSecurity subscription                                                   | `annotation.log` "subscription is required": the agent downgraded block to audit and still reports `Initialized`                                                                                                                                                                                                                    | `::error` "StepSecurity subscription required", fail                                      |
+| Private repository without a StepSecurity subscription                                                   | Private event, subscription-required annotation, active initialized agent, valid top-level block/audit configuration and no startup revert                                                                                                                                                                                          | `::warning` "private repository egress audit", pass; continued agent health required      |
 | Agent configuration missing or with another policy                                                       | `/home/agent/agent.json` missing, or lacking `"egress_policy":"block"`                                                                                                                                                                                                                                                              | `::error`, fail                                                                           |
 | Self-hosted, public repository (#1552)                                                                   | `RUNNER_ENVIRONMENT = self-hosted` and `github.event.repository.private` = `false`                                                                                                                                                                                                                                                  | `::error` "public repository on self-hosted", fail                                        |
 | Self-hosted (incl. GHES, ARC, Blacksmith): private, internal, or no repository payload                   | `RUNNER_ENVIRONMENT = self-hosted`                                                                                                                                                                                                                                                                                                  | `::warning` + step summary line, skip                                                     |
@@ -298,10 +358,11 @@ switches to audit.
 <!-- markdownlint-enable MD013 -->
 
 The "agent unavailable" error ends with "use a supported GitHub-hosted Linux
-runner". The subscription error does not: another runner will not help, so it
-tells the caller to resolve the repository's StepSecurity subscription or
-enrollment. On self-hosted and non-Linux runners the step claims no
-enforcement: hardening there is the runner owner's responsibility. A
+runner". A confirmed private subscription downgrade is non-fatal and does not claim
+blocking enforcement. A public or unknown repository carrying that annotation
+still fails; another runner cannot resolve a subscription limitation. On
+self-hosted and non-Linux runners the step claims no enforcement: hardening
+there is the runner owner's responsibility. A
 self-hosted runner gets a `::warning` ("egress enforcement not verified; this
 job may run without enforcement", with `RUNNER_ENVIRONMENT` and `RUNNER_OS`)
 and the same line in the step summary; hosted macOS and Windows keep the
@@ -2411,7 +2472,7 @@ the shared `checkout-and-harden` composite (#379) to check out tooling:
     persist-credentials: false
 
 - name: Harden runner
-  uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+  uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
     egress-policy: ${{ inputs.egress-policy }}
     # Composed from inputs and the literal map in env only: harden-runner's
@@ -3095,7 +3156,7 @@ step (its `if:` gates the platforms the tier supports), then call
 
 - name: Harden runner
   if: steps.policy.outputs['enforce-egress'] == 'true'
-  uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+  uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
     egress-policy: block
     allowed-endpoints: ${{ inputs.allowed-endpoints }}
@@ -4179,7 +4240,7 @@ Canonical examples:
 
 ```yaml
 uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4
-tooling-ref: "b830ca6972f0c9cbaeb1363283de594f68d66acf" # v0.87.0
+tooling-ref: "fb18d735ce4d4ddee6d109af60e724503d45cd2f" # v0.119.0
 ```
 
 Template expressions (for example `${{ inputs.tooling-ref }}`) are ignored.
@@ -6378,3 +6439,13 @@ block egress. No later resolver widens that allowlist. Empty/unsupported tuples,
 missing/competing credentials and conflicting effective bare policy fail before
 provider invocation. Credential-free installation precedes an isolated review
 invocation; PR settings/hooks/dotenv/helper/PATH additions do not enter that scope.
+
+Large PRs can exceed GitHub's diff-rendering limit. The wrapper gives Lintro a
+fresh bare Git context inside its private invocation HOME, so Lintro can fetch
+and verify the PR head and merge base and reconstruct the diff. No reviewed
+worktree or Git configuration is imported. System/global Git configuration and
+templates are disabled, hooks are disabled, and the token-free credential helper
+serves only the workflow read token for the exact HTTPS repository. Fetch/post
+tokens and all Git-context environment variables are removed before invoking a
+provider CLI; the private HOME remains denied to Codex. Provider configuration
+and the empty execution directory are unchanged.

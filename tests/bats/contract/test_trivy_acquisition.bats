@@ -18,6 +18,7 @@ setup() {
 
 import hashlib
 import io
+import re
 import shlex
 import sys
 import tarfile
@@ -31,7 +32,7 @@ def create_archive(scratch: Path) -> str:
     payload = (
         b'#!/bin/sh\nset -eu\nif [ "$1" = --version ]; then\n'
         b'[ ! -s "$GITHUB_PATH" ] || exit 96\n'
-        b'echo execute >> "$EVENTS"\necho "Version: 0.76.2"\nelse\n'
+        b'echo execute >> "$EVENTS"\necho "Version: $EXPECTED_VERSION"\nelse\n'
         b'[ "$1" = image ] && [ "$#" = 2 ] && [ -n "$2" ]\n'
         b'[ "${TRIVY_SKIP_VERSION_CHECK:-}" = true ]\n'
         b'[ "${TRIVY_DISABLE_TELEMETRY:-}" = true ]\n'
@@ -47,9 +48,13 @@ def create_archive(scratch: Path) -> str:
 
 def prepare_fixture() -> None:
     """Validate scanner boundaries and replace release pins only in scratch."""
-    scanner_action = "aquasecurity/trivy-action@"
-    scanner_action += "ed142fd0673e97e23eac54620cfb913e5ce36c25"
     root, scratch = map(Path, sys.argv[1:])
+    source = root / "scripts/ci/bootstrap/install-verified-trivy.sh"
+    source_text = source.read_text()
+    version = re.search(r"^version=([0-9.]+)$", source_text, re.M)[1]
+    pins = re.findall(r"^    checksum=([a-f0-9]{64}) # v[0-9.]+$", source_text, re.M)
+    assert len(pins) == 2
+    (scratch / "version").write_text(version)
     digest = create_archive(scratch)
     installers = []
     scanners = []
@@ -62,7 +67,7 @@ def prepare_fixture() -> None:
             for index, step in enumerate(steps):
                 if not step.get("uses", "").startswith("aquasecurity/trivy-action@"):
                     continue
-                assert step["uses"] == scanner_action
+                assert re.fullmatch(r"aquasecurity/trivy-action@[a-f0-9]{40}", step["uses"])
                 install = steps[index - 1]
                 assert install["name"] == "Install verified Trivy"
                 assert install.get("if") == step.get("if")
@@ -70,7 +75,7 @@ def prepare_fixture() -> None:
                 assert ("if" in install) == ("if" in step)
                 assert install["shell"] == "bash"
                 assert step["with"]["skip-setup-trivy"] == "true"
-                assert step["with"]["version"] == "v0.76.2"
+                assert "version" not in step["with"], "verified installer owns the version"
                 assert step["with"]["severity"] == "CRITICAL,HIGH"
                 assert step["with"]["format"] == "sarif"
                 assert step["with"]["exit-code"] == "${{ inputs.scan-exit-code }}"
@@ -86,14 +91,10 @@ def prepare_fixture() -> None:
     assert len(installers) == 4
     assert len(set(installers)) == 1
     # The generated copies' source script runs as a fifth boundary.
-    source = root / "scripts/ci/bootstrap/install-verified-trivy.sh"
-    installers.append(source.read_text())
+    installers.append(source_text)
     scanners.append(scanners[0])
     for index, body in enumerate(installers):
-        for pin in (
-            "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf",
-            "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3",
-        ):
+        for pin in pins:
             assert body.count(pin) == 1
             body = body.replace(pin, digest)
         (scratch / "installers" / f"{index}.bash").write_text(body)
@@ -102,6 +103,8 @@ def prepare_fixture() -> None:
 
 prepare_fixture()
 PY
+	export EXPECTED_VERSION
+	EXPECTED_VERSION="$(cat "${BATS_TEST_TMPDIR}/version")"
 	cat >"${BATS_TEST_TMPDIR}/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
@@ -118,7 +121,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 printf '%s\n' "$url" >>"$EVENTS"
-[[ "$url" == "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-${EXPECTED_ARCH}.tar.gz" ]] || exit 93
+[[ "$url" == "https://github.com/aquasecurity/trivy/releases/download/v${EXPECTED_VERSION}/trivy_${EXPECTED_VERSION}_Linux-${EXPECTED_ARCH}.tar.gz" ]] || exit 93
 [[ "${FAILURE:-}" != http ]] || exit 22
 if [[ "${FAILURE:-}" == checksum ]]; then printf corrupt >"$output"
 else cp "$FIXTURE" "$output"; fi
@@ -161,7 +164,7 @@ exercise_boundaries() {
 			EXPECTED_ARCH="$archive_arch" bash "$script"
 		if [[ -z "$failure" && "$os" == Linux && "$arch" != ARM ]]; then
 			assert_success
-			assert_output --partial 'Version: 0.76.2'
+			assert_output --partial "Version: ${EXPECTED_VERSION}"
 			[ -x "$(cat "$GITHUB_PATH")/trivy" ]
 			[ "$(tail -2 "$EVENTS")" = $'extract\nexecute' ]
 			run env PATH="$(cat "$GITHUB_PATH"):$PATH" \
@@ -175,7 +178,7 @@ exercise_boundaries() {
 			if [[ "$failure" == checksum ]]; then assert_output --partial FAILED; fi
 			if [[ "$os" != Linux || "$arch" == ARM ]]; then [ ! -s "$EVENTS" ]; fi
 			[ ! -s "$GITHUB_PATH" ]
-			[ ! -e "${RUNNER_TEMP}/lgtm-ci-trivy-0.76.2" ]
+			[ ! -e "${RUNNER_TEMP}/lgtm-ci-trivy-${EXPECTED_VERSION}" ]
 			run grep -Eq '^(extract|execute)$' "$EVENTS"
 			assert_failure 1
 		fi
@@ -235,9 +238,9 @@ exercise_boundaries() {
 		run env RUNNER_OS=Linux RUNNER_ARCH="$arch" EXPECTED_ARCH="$archive_arch" bash "$source"
 		assert_failure
 		assert_output --partial FAILED
-		[ "$(cat "$EVENTS")" = "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-${archive_arch}.tar.gz" ]
+		[ "$(cat "$EVENTS")" = "https://github.com/aquasecurity/trivy/releases/download/v${EXPECTED_VERSION}/trivy_${EXPECTED_VERSION}_Linux-${archive_arch}.tar.gz" ]
 		[ ! -s "$GITHUB_PATH" ]
-		[ ! -e "${RUNNER_TEMP}/lgtm-ci-trivy-0.76.2" ]
+		[ ! -e "${RUNNER_TEMP}/lgtm-ci-trivy-${EXPECTED_VERSION}" ]
 		[ -z "$(find "$RUNNER_TEMP" -name 'trivy-download.*' -print)" ]
 	done
 	: >"$EVENTS"

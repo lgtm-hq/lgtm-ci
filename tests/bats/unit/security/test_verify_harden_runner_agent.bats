@@ -58,6 +58,7 @@ STUB
 	ln -s "$(command -v grep)" "$STUBS/grep"
 	ln -s "$(command -v cat)" "$STUBS/cat"
 	ln -s "$(command -v head)" "$STUBS/head"
+	ln -s "$(command -v python3)" "$STUBS/python3"
 }
 
 # Run the script in a clean environment: only the stubs are on PATH, and the
@@ -411,16 +412,96 @@ STUB
 	refute_output --partial "TLS"
 }
 
-@test "verify-harden-runner-agent: private repository downgraded to audit fails" {
+@test "verify-harden-runner-agent: subscription annotation without private context fails" {
 	_status Initialized
 	printf '%s\n' "StepSecurity Harden Runner is disabled. A subscription is required for private repositories. Please start a free trial at https://www.stepsecurity.io" \
 		>"$ROOT/home/agent/annotation.log"
 	_verify
 	assert_failure 1
 	assert_output --partial "::error title=StepSecurity subscription required::"
-	assert_output --partial "Resolve the repository's StepSecurity subscription or enrollment"
-	assert_output --partial "another runner will not help"
+	assert_output --partial "public or unknown repository"
 	refute_output --partial "use a supported GitHub-hosted Linux runner"
+}
+
+@test "verify-harden-runner-agent: confirmed private subscription fallback warns and succeeds" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	_verify REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
+		GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	assert_success
+	assert_output --partial "::warning title=private repository egress audit::"
+	assert_output --partial "logged, not blocked"
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == agent=audit ]]
+	grep -q 'not blocked' "$BATS_TEST_TMPDIR/summary"
+}
+
+@test "verify-harden-runner-agent: public and unknown visibility never accept the subscription fallback" {
+	local visibility
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	for visibility in false "" True; do
+		_verify REPOSITORY_PRIVATE="$visibility"
+		assert_failure
+		assert_output --partial "StepSecurity subscription required"
+	done
+}
+
+@test "verify-harden-runner-agent: the private limitation does not hide a stopped agent" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	_verify REPOSITORY_PRIVATE=true SERVICE_STATE=failed
+	assert_failure
+	assert_output --partial "agent.service is not active"
+}
+
+@test "verify-harden-runner-agent: private subscription evidence cannot hide a reverted initialization" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	printf 'Fri, 13 Nov 2026 10:00:04 GMT:Reverted changes\n' >>"$ROOT/home/agent/agent.log"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "agent.log reports a reverted initialization"
+}
+
+@test "verify-harden-runner-agent: private audit configuration needs the subscription evidence" {
+	_status Initialized
+	printf '%s' '{"egress_policy":"audit"}' >"$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "does not carry egress_policy block"
+}
+
+@test "verify-harden-runner-agent: private subscription fallback still requires valid configuration" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	rm "$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "invalid private agent configuration"
+}
+
+@test "verify-harden-runner-agent: private fallback rejects incomplete or nested policy evidence" {
+	local config
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	for config in '{"egress_policy":"audit"' '{"nested":{"egress_policy":"audit"}}' \
+		'[{"egress_policy":"audit"}]' '{"egress_policy":"allow"}' \
+		'{"egress_policy":["audit"]}' '{"egress_policy":"audit"} trailing'; do
+		printf '%s' "$config" >"$ROOT/home/agent/agent.json"
+		_verify REPOSITORY_PRIVATE=true
+		assert_failure 1
+		assert_output --partial "invalid private agent configuration"
+	done
+}
+
+@test "verify-harden-runner-agent: private fallback accepts whitespace-formatted valid audit JSON" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	printf '{\n  "egress_policy" : "audit"\n}\n' >"$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output"
+	assert_success
+	assert_output --partial "::warning title=private repository egress audit::"
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == agent=audit ]]
 }
 
 @test "verify-harden-runner-agent: unrelated annotations do not fail" {

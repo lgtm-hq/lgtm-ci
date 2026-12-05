@@ -35,6 +35,11 @@
 #     this proves: the unit is still active and the agent logged no other
 #     policy and no revert. A step can write agent.log, so it can make the
 #     check fail but cannot be told apart from the agent.
+#   - for a confirmed audit fallback, requires the service active and a readable
+#     agent.log retaining a timestamped build record with a full commit ID and
+#     no initialization-error or reverted-change record. Like the
+#     eBPF check, this is conservative: job steps can forge log records and fail
+#     a healthy job. An audit warning is not independent proof of logging.
 #
 # For the standard agent the verdict never reads agent.log. The
 # agent logs root-process arguments unescaped (v0.18.0 eventhandler.go:119,
@@ -54,7 +59,8 @@
 #   RUNNER_ENVIRONMENT - github-hosted or self-hosted (set by the runner)
 #   RUNNER_OS          - Linux, Windows or macOS (set by the runner)
 #   HARDEN_RUNNER_AGENT - steps.verify-harden-runner.outputs.agent: standard
-#                        or ebpf
+#                        or ebpf, or audit for a confirmed private subscription
+#                        limitation (liveness and failure records checked)
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>; exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
@@ -77,6 +83,9 @@ case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
 esac
 stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
 stopped+=" enforcing mid-job; steps after it ran unhardened"
+if [[ "${HARDEN_RUNNER_AGENT:-}" == audit ]]; then
+  stopped="::error title=harden-runner agent stopped::audit logging agent stopped mid-job"
+fi
 if ! systemctl is-active --quiet agent.service; then
   # Detail only: the verdict above is is-active. systemctl show failing
   # leaves the detail empty.
@@ -88,6 +97,21 @@ if ! systemctl is-active --quiet agent.service; then
 fi
 # Which agent the verify step proved, from its step output (#1668).
 case "${HARDEN_RUNNER_AGENT:-}" in
+  audit)
+    stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+    stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+    grep_status=0
+    grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+      "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+    if ((grep_status != 1)) ||
+      ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+        "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
+      echo "$stopped (agent log unreadable or failed)"
+      exit 1
+    fi
+    echo "Audit agent active; egress is not blocked"
+    exit 0
+    ;;
   standard) ;;
   ebpf)
     if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then

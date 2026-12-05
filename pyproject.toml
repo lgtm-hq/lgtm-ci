@@ -28,7 +28,7 @@ Issues = "https://github.com/lgtm-hq/lgtm-ci/issues"
 [project.optional-dependencies]
 dev = [
   # Keep in sync with LINTRO_IMAGE digest in reusable-quality-lint.yml / reusable-security-audit.yml / run-quality action
-  "lintro==0.180.14",
+  "lintro==0.184.0",
   "ruff>=0.14.0",
   "black>=25.0.0",
   "tomli-w>=1.0.0",
@@ -41,6 +41,9 @@ dev = [
 # Separate from `dev` so CI installs only this; locally use
 # `uv sync --extra dev --extra test`.
 test = [
+  # Exercise the published review fallback in regression tests. The dev
+  # requirement above and the shared uv.lock select the exact Lintro release.
+  "lintro",
   "pytest>=8.4.0",
   # Locked so ci.yml's python-tests coverage floor is reproducible; the
   # subprocess patch in [tool.coverage.run] needs coverage>=7.10.

@@ -1633,6 +1633,7 @@ DEEP_BLOCK = "".join(f"{'  ' * level}a:\n" for level in range(200))
             # reject the file.
             (
                 "callable.yml:1: [yaml] not valid YAML: nested too deeply to be parsed",
+                "callable.yml:1: [yaml] not valid YAML: exceeded maximum nesting depth",
                 "callable.yml:2: [yaml] not valid YAML:",
             ),
             id="deep-flow",

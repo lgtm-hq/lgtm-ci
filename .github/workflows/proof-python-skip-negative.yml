@@ -20,7 +20,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: github.com:443 api.github.com:443
@@ -123,8 +123,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -216,7 +216,30 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          if [[ "$agent" == ebpf ]]; then
+          private_audit=false
+          annotations="$root/home/agent/annotation.log"
+          grep_status=1
+          if [[ -e "$annotations" ]]; then
+            grep_status=0
+            grep -q 'subscription is required' "$annotations" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
+                echo "::error title=StepSecurity subscription required::private-repository"
+                echo "subscription annotation on a public or unknown repository"
+                exit 1
+              fi
+              private_audit=true
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
+              exit 1
+              ;;
+          esac
+
+          if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
             # The eBPF agent's own evidence of block mode replaces resolved.conf, which
             # it never changes: every feature-flag line it logs has NetMode:ebpf, and
             # its tracer logs "block-policy applied", which can follow Initialized by
@@ -299,29 +322,23 @@ jobs:
               exit 1
               ;;
           esac
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
-          annotations="$root/home/agent/annotation.log"
-          grep_status=1
-          if [[ -e "$annotations" ]]; then
-            grep_status=0
-            grep -q 'subscription is required' "$annotations" || grep_status=$?
-          fi
-          case "$grep_status" in
-            0)
-              echo "::error title=StepSecurity subscription required::private repository" \
-                "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
-              exit 1
-              ;;
-            1) ;;
-            *)
-              echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
-              exit 1
-              ;;
-          esac
           agent_json="$root/home/agent/agent.json"
+          if [[ "$private_audit" == true ]]; then
+            if ! python3 -I -c '
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              config = json.load(source)
+          sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
+          ' "$agent_json" 2> /dev/null; then
+              echo "${failed}invalid private agent configuration"
+              exit 1
+            fi
+            line="Private subscription: audit; egress logged, not blocked."
+            echo "::warning title=private repository egress audit::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ! -e "$agent_json" ]]; then
             echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
             exit 1
@@ -384,6 +401,9 @@ jobs:
           esac
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
+          if [[ "${HARDEN_RUNNER_AGENT:-}" == audit ]]; then
+            stopped="::error title=harden-runner agent stopped::audit logging agent stopped mid-job"
+          fi
           if ! systemctl is-active --quiet agent.service; then
             # Detail only: the verdict above is is-active. systemctl show failing
             # leaves the detail empty.
@@ -395,6 +415,21 @@ jobs:
           fi
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
+            audit)
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
+              exit 0
+              ;;
             standard) ;;
             ebpf)
               if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then
@@ -478,7 +513,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: github.com:443 api.github.com:443
@@ -581,8 +616,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -674,7 +709,30 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          if [[ "$agent" == ebpf ]]; then
+          private_audit=false
+          annotations="$root/home/agent/annotation.log"
+          grep_status=1
+          if [[ -e "$annotations" ]]; then
+            grep_status=0
+            grep -q 'subscription is required' "$annotations" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
+                echo "::error title=StepSecurity subscription required::private-repository"
+                echo "subscription annotation on a public or unknown repository"
+                exit 1
+              fi
+              private_audit=true
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
+              exit 1
+              ;;
+          esac
+
+          if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
             # The eBPF agent's own evidence of block mode replaces resolved.conf, which
             # it never changes: every feature-flag line it logs has NetMode:ebpf, and
             # its tracer logs "block-policy applied", which can follow Initialized by
@@ -757,29 +815,23 @@ jobs:
               exit 1
               ;;
           esac
-          # Without a subscription the agent turns a private repository's block into
-          # audit, notes it in annotation.log and still reports Initialized.
-          annotations="$root/home/agent/annotation.log"
-          grep_status=1
-          if [[ -e "$annotations" ]]; then
-            grep_status=0
-            grep -q 'subscription is required' "$annotations" || grep_status=$?
-          fi
-          case "$grep_status" in
-            0)
-              echo "::error title=StepSecurity subscription required::private repository" \
-                "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
-              exit 1
-              ;;
-            1) ;;
-            *)
-              echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
-              exit 1
-              ;;
-          esac
           agent_json="$root/home/agent/agent.json"
+          if [[ "$private_audit" == true ]]; then
+            if ! python3 -I -c '
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              config = json.load(source)
+          sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
+          ' "$agent_json" 2> /dev/null; then
+              echo "${failed}invalid private agent configuration"
+              exit 1
+            fi
+            line="Private subscription: audit; egress logged, not blocked."
+            echo "::warning title=private repository egress audit::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ! -e "$agent_json" ]]; then
             echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
             exit 1
@@ -855,6 +907,9 @@ jobs:
           esac
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
+          if [[ "${HARDEN_RUNNER_AGENT:-}" == audit ]]; then
+            stopped="::error title=harden-runner agent stopped::audit logging agent stopped mid-job"
+          fi
           if ! systemctl is-active --quiet agent.service; then
             # Detail only: the verdict above is is-active. systemctl show failing
             # leaves the detail empty.
@@ -866,6 +921,21 @@ jobs:
           fi
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
+            audit)
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)) ||
+                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
+                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
+              exit 0
+              ;;
             standard) ;;
             ebpf)
               if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then

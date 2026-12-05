@@ -42,6 +42,7 @@ reusable-link-check.yml
 reusable-main-failure-notifier.yml
 reusable-pr-auto-assign.yml
 reusable-pr-labeler.yml
+reusable-private-egress-notice.yml
 reusable-prune-build-staging-tags.yml
 reusable-publish-artifact-preview.yml
 reusable-publish-artifact-report.yml

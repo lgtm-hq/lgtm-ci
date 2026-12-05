@@ -148,6 +148,12 @@
   ],
   "packageRules": [
     {
+      "description": "Keep the workflow-owned Trivy version and verified supplier digests in one reviewed update.",
+      "matchPackageNames": ["aquasecurity/trivy"],
+      "groupName": "aquasecurity/trivy",
+      "automerge": false
+    },
+    {
       "matchDatasources": ["github-runners"],
       "groupName": "github runner images",
       "groupSlug": "github-runner-images"
@@ -191,7 +197,7 @@
       "enabled": false
     },
     {
-      "description": "A digest-only change in versions.env means an upstream release asset or tag was replaced in place: a tamper signal, never automerged (#1096)",
+      "description": "A digest-only supplier pin change means an upstream release asset or tag was replaced in place: a tamper signal, never automerged (#1096)",
       "matchFileNames": ["scripts/ci/versions.env"],
       "matchUpdateTypes": ["digest"],
       "automerge": false

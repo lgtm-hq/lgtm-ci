@@ -186,6 +186,11 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
         (workflow, job, name): _PR_COMMENT
         for workflow, job, names in (
             (
+                "reusable-private-egress-notice.yml",
+                "notice",
+                ("Report private egress audit warning",),
+            ),
+            (
                 "reusable-publish-artifact-preview.yml",
                 "publish-artifact-preview",
                 ("Publish artifact preview comment",),
