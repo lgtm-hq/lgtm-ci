@@ -17,17 +17,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Track the workflow-owned Trivy installer version and supplier digests together; sync_inline_blocks.py generates the workflow copies.",
-      "managerFilePatterns": [
-        "/^scripts/ci/bootstrap/install-verified-trivy\\.sh$/"
-      ],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nversion=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)",
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\n\\s*checksum=(?<currentDigest>[a-f0-9]{64}) # (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
-      ]
-    },
-    {
-      "customType": "regex",
       "description": "Track runner selection expression fallbacks, the shared Docker/contract standard and catalog labels alongside literal runs-on labels (#1230, #1231, #1241). Preserve explicit runner mappings and composite-action evidence.",
       "managerFilePatterns": [
         "/^\\.github/workflows/reusable-.*\\.yml$/",
@@ -209,10 +198,7 @@
     },
     {
       "description": "A digest-only supplier pin change means an upstream release asset or tag was replaced in place: a tamper signal, never automerged (#1096)",
-      "matchFileNames": [
-        "scripts/ci/versions.env",
-        "scripts/ci/bootstrap/install-verified-trivy.sh"
-      ],
+      "matchFileNames": ["scripts/ci/versions.env"],
       "matchUpdateTypes": ["digest"],
       "automerge": false
     },

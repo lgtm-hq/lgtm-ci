@@ -889,7 +889,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -1057,7 +1066,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -1693,7 +1711,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -2329,7 +2356,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -2986,7 +3022,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -3115,7 +3160,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -3228,7 +3282,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -3357,7 +3420,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;
@@ -3900,7 +3972,6 @@ jobs:
           # checksums.
           # Workflow-owned acquisition must work with older caller-selected tooling-ref trees.
           set -euo pipefail
-          # renovate: datasource=github-releases depName=aquasecurity/trivy
           version=0.77.0
           # Digests match this release's assets and checksums.txt.
           if [[ ${RUNNER_OS:?} != Linux ]]; then
@@ -3910,12 +3981,10 @@ jobs:
           case ${RUNNER_ARCH:?} in
             X64)
               archive_arch=64bit
-              # renovate: datasource=github-release-attachments depName=aquasecurity/trivy
               checksum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 # v0.77.0
               ;;
             ARM64)
               archive_arch=ARM64
-              # renovate: datasource=github-release-attachments depName=aquasecurity/trivy
               checksum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 # v0.77.0
               ;;
             *)
@@ -4002,7 +4071,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;

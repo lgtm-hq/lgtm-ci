@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Report a confirmed private subscription downgrade without running PR code.
+"""Surface a private audit warning without authenticating its claimed agent state.
 
 Called from a trusted workflow_run companion. Only GitHub API metadata and
 annotations are read. The existing marker-owned publisher performs writes.
@@ -77,7 +77,10 @@ def positive_id(value: Any) -> int:
 
 
 def has_fallback(repo: str, run_id: int, attempt: int) -> bool:
-    """Look for the guard's warning on the completed attempt only.
+    """Look for a workflow-reported audit warning on the completed attempt only.
+
+    Any workflow step can emit this warning; it is not authenticated evidence
+    that the guard or StepSecurity produced it. The notice states this limit.
 
     Args:
         repo: Validated destination repository.
@@ -85,7 +88,7 @@ def has_fallback(repo: str, run_id: int, attempt: int) -> bool:
         attempt: Completed run attempt.
 
     Returns:
-        Whether any job carries the subscription-fallback annotation.
+        Whether any job carries the audit-warning annotation.
     """
     pages = api(
         f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
@@ -225,11 +228,15 @@ def body(repo: str, head: str, run_id: int, attempt: int) -> str:
     head = comment_sanitize.cell_code(head)
     return (
         "## Network enforcement notice\n\n"
-        "This workflow requested **block** mode, but StepSecurity reported that "
-        "the private repository's subscription does not support enforcement. "
-        "The agent ran in **audit mode**.\n\n"
-        "**Outbound connections were logged, not blocked.** This known "
-        "limitation did not fail the job.\n\n"
+        "The completed workflow emitted a `private repository egress audit` "
+        "warning. This can indicate a StepSecurity subscription limitation "
+        "when a private repository requests **block** mode.\n\n"
+        "**If the reported fallback occurred, outbound connections were "
+        "logged, not blocked.**\n\n"
+        "This notice reports an **unverified workflow annotation**. Any workflow "
+        "step can emit it; this companion cannot independently confirm its "
+        "source, the subscription state, or whether audit logging remained "
+        "healthy. Check the linked run and StepSecurity output to confirm.\n\n"
         f"Observed on commit `{head}`: {run_link}.\n\n"
         "To suppress future PR notices, set `post-comment: false` on the "
         "private-egress-notice companion. "
@@ -271,7 +278,7 @@ def publish(repo: str, number: int, head: str, text: str) -> None:
 
 
 def main() -> int:
-    """Process the completed private run and post a deduplicated advisory.
+    """Process the completed private run and post an annotation-based advisory.
 
     Returns:
         Zero after processing, or one for malformed metadata.
@@ -285,7 +292,7 @@ def main() -> int:
         )
         numbers, head, run_id, attempt = candidates(repo, event)
         if not numbers:
-            print("No current private PR has a confirmed subscription downgrade.")
+            print("No current private PR has a matching workflow audit warning.")
             return 0
         text = body(repo, head, run_id, attempt)
         for number in numbers:

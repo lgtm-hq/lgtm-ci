@@ -188,7 +188,7 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
             (
                 "reusable-private-egress-notice.yml",
                 "notice",
-                ("Report confirmed private egress fallback",),
+                ("Report private egress audit warning",),
             ),
             (
                 "reusable-publish-artifact-preview.yml",

@@ -275,6 +275,12 @@ unknown and the path is rejected, so such a step names its script through
 
 ## Exception 1: generated copies
 
+For Trivy, `sync_inline_blocks.py` first generates the installer from
+`scripts/ci/bootstrap/install-verified-trivy.sh.in` and the central version/digests
+in `scripts/ci/versions.env`, then copies its body into workflows. `--check`
+rejects drift in either artifact. All runtime values remain fixed literals;
+the generated installer never reads caller-selected tooling for its pins.
+
 **Decided 2026-11-17.** Some steps run before this repository's scripts are
 on disk in the calling job, for example the harden-runner agent check, which
 runs before the first checkout. Such a step carries a **generated copy** of a

@@ -286,6 +286,9 @@ warns without failing the job; outbound connections are logged, not blocked.
 Install the [private subscription notice companion](workflow-contract.md#private-subscription-notice)
 to surface it as a sticky PR comment. Comments default on; `post-comment: false`
 opts out of notifications only. The companion must be on the default branch.
+Its comment describes an unverified workflow annotation; any workflow step can
+emit the warning, so confirm the fallback in the linked run and StepSecurity
+output. The companion does not independently verify agent state.
 
 Where blocking is supported, build the allowlist in block mode:
 

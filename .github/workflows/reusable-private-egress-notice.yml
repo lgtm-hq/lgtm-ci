@@ -4,15 +4,16 @@ name: Reusable Private Egress Notice
 
 # Call from a trusted workflow_run caller listing the consumer's CI workflows.
 # Reads only API metadata and annotations, never PR code or downloaded artifacts.
-# A marker-owned sticky PR comment surfaces the known private subscription
-# limitation. The comment defaults on; post-comment: false opts out. Do not list
+# A marker-owned sticky PR comment surfaces a reported private audit warning;
+# workflow annotations cannot authenticate agent state. The comment defaults
+# on; post-comment: false opts out. Do not list
 # the notice caller itself in workflow_run.workflows.
 
 "on":
   workflow_call:
     inputs:
       post-comment:
-        description: "Post the private subscription downgrade notice on the PR; false opts out"
+        description: "Post the reported private audit warning on the PR; false opts out"
         required: false
         type: boolean
         default: true
@@ -582,7 +583,7 @@ jobs:
             ${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '')
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
-      - name: Report confirmed private egress fallback
+      - name: Report private egress audit warning
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -629,7 +630,16 @@ jobs:
           # Which agent the verify step proved, from its step output (#1668).
           case "${HARDEN_RUNNER_AGENT:-}" in
             audit)
-              echo "Audit logging agent is active; no blocking enforcement is claimed"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              grep_status=0
+              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
+                echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              echo "Audit agent active; egress is not blocked"
               exit 0
               ;;
             standard) ;;

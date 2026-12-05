@@ -787,7 +787,8 @@ Private Egress Notice
 - Call from workflow_run on the default branch and exclude the notice workflow itself
 - Reads API annotations only; never executes PR code or downloads its artifacts
 - post-comment defaults true; false suppresses future notices without changing egress behavior
-- A notice describes the observed run, and is not a continuous enforcement guarantee
+- An unverified workflow annotation triggers the notice; any workflow step can forge it
+- The notice does not independently verify subscription, enforcement or logging state
 
 #### `reusable-publish-artifact-preview`
 

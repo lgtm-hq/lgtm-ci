@@ -230,7 +230,8 @@ When a private repository requests `block` but the initialized, active agent
 reports that a subscription is required, the job continues in audit mode.
 The startup check emits a `private repository egress audit` warning and writes
 the limitation to the job summary. The final check still requires the audit
-agent to remain active. Missing agents, initialization errors, reverted agents,
+agent to remain active and rejects initialization-error/reverted-change records
+or an unreadable agent log. Missing agents, initialization errors, reverted agents,
 unknown policy changes and public-repository enforcement failures stay fatal.
 
 To surface the limitation on a PR, install a trusted `workflow_run` companion
@@ -240,6 +241,14 @@ List the consumer's CI workflows in the trigger, excluding the notice workflow
 itself. The handler reads only API metadata and annotations from the completed
 attempt, checks the PR's live head, and upserts its own marker-owned comment.
 It never checks out PR code or downloads artifacts.
+
+The PR comment reports an **unverified workflow annotation**, not an authenticated
+StepSecurity verdict. Any step in the originating workflow, including PR-controlled
+code, can emit the same warning. The comment makes audit behavior conditional on
+the reported fallback having occurred and links to the exact run attempt for
+confirmation. It cannot independently verify the warning's source, subscription
+state or continued logging health. The audit log recheck is also conservative:
+steps can forge failure records that make it reject a healthy service.
 
 For example, save this caller on the default branch and replace `<sha>` with
 the full commit SHA of a release containing the companion:
@@ -339,7 +348,7 @@ switches to audit.
 | Container job                                                                                            | `/.dockerenv` or `/run/.containerenv` (checked first, so a container without `USER` reports "container job")                                                                                                                                                                                                                        | `::error` "agent unavailable", fail                                                       |
 | `ubuntu-slim`                                                                                            | `USER` unset (harden-runner skips the same way)                                                                                                                                                                                                                                                                                     | `::error` "agent unavailable", fail                                                       |
 | Agent not installed: API `409` "unavailable", `skip-harden-runner` repository property, or install error | no `/etc/systemd/system/agent.service`                                                                                                                                                                                                                                                                                              | `::error` "agent unavailable", fail                                                       |
-| Private repository without a StepSecurity subscription                                                   | `annotation.log` "subscription is required": the agent downgraded block to audit and still reports `Initialized`                                                                                                                                                                                                                    | `::error` "StepSecurity subscription required", fail                                      |
+| Private repository without a StepSecurity subscription                                                   | Private event, subscription-required annotation, active initialized agent, valid top-level block/audit configuration and no startup revert                                                                                                                                                                                          | `::warning` "private repository egress audit", pass; continued agent health required      |
 | Agent configuration missing or with another policy                                                       | `/home/agent/agent.json` missing, or lacking `"egress_policy":"block"`                                                                                                                                                                                                                                                              | `::error`, fail                                                                           |
 | Self-hosted, public repository (#1552)                                                                   | `RUNNER_ENVIRONMENT = self-hosted` and `github.event.repository.private` = `false`                                                                                                                                                                                                                                                  | `::error` "public repository on self-hosted", fail                                        |
 | Self-hosted (incl. GHES, ARC, Blacksmith): private, internal, or no repository payload                   | `RUNNER_ENVIRONMENT = self-hosted`                                                                                                                                                                                                                                                                                                  | `::warning` + step summary line, skip                                                     |

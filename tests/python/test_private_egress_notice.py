@@ -204,6 +204,34 @@ def test_other_annotations_cannot_trigger_the_notice(
     assert_that(any("/pulls" in call[0] for call in metadata["calls"])).is_false()
 
 
+def test_forged_warning_is_reported_as_unverified_workflow_evidence(
+    notice: ModuleType,
+    metadata: dict[str, Any],
+) -> None:
+    """An exact-title warning cannot become an authenticated agent-state claim."""
+    metadata["annotations"] = [
+        {
+            "title": "private repository egress audit",
+            "annotation_level": "warning",
+            "message": "anything from a PR-controlled step",
+        },
+    ]
+    numbers, head, run_id, attempt = notice.candidates(REPO, metadata["event"])
+    assert_that(numbers).is_equal_to([5])
+    text = notice.body(REPO, head, run_id, attempt)
+    assert_that(text).contains(
+        "unverified workflow annotation",
+        "Any workflow step can emit it",
+        "cannot independently confirm",
+        "If the reported fallback occurred",
+        "/actions/runs/42/attempts/2",
+    )
+    assert_that(text).does_not_contain(
+        "StepSecurity reported that",
+        "The agent ran in **audit mode**",
+    )
+
+
 def test_notice_workflow_cannot_trigger_itself(
     notice: ModuleType, metadata: dict[str, Any]
 ) -> None:
