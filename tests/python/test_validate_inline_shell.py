@@ -760,7 +760,7 @@ def test_staged_copy_source_exists(rules: ModuleType) -> None:
 def test_docs_list_every_generated_block(
     load_script: Callable[[str], ModuleType],
 ) -> None:
-    """Each generated block is in the documented list with its copies and reason."""
+    """Each generated block documents its source and reason; registry owns counts."""
     sync = load_script("scripts/ci/bootstrap/sync_inline_blocks.py")
     docs = (ROOT / "docs" / "inline-shell.md").read_text(encoding="utf-8")
     table = [line for line in docs.splitlines() if line.startswith("| `")]
@@ -770,8 +770,7 @@ def test_docs_list_every_generated_block(
         row = rows[block_id]
         cells = [cell.strip() for cell in row.split("|")]
         assert_that(cells[2]).is_equal_to(f"`{block.script}`")
-        assert_that(cells[3]).is_equal_to(str(block.copies))
-        assert_that(cells[4].replace("`", "")).is_equal_to(block.reason)
+        assert_that(cells[3].replace("`", "")).is_equal_to(block.reason)
 
 
 def test_docs_state_the_decisions(rules: ModuleType) -> None:

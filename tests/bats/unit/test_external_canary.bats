@@ -4618,6 +4618,9 @@ prepare_gate_step_inventory() {
 @test "external-canary: the step inventory fails on any dependency it cannot classify" {
 	local text gate='          echo "::error::Matrix preparation concluded'
 	text="$(aggregate_job_text "${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" | excused_step_lines)"
+	local pinned
+	pinned="$(sed -nE 's/^.*(uses: step-security\/harden-runner@[0-9a-f]{40}).*/\1/p' <<<"$text")"
+	[[ -n "$pinned" && "$pinned" != *$'\n'* ]]
 	run prepare_gate_step_inventory <<<"$text"
 	assert_success
 	# A helper outside scripts/ci, run from a gate step.
@@ -4629,12 +4632,11 @@ $gate}"
 	local action
 	for action in '"./.github/actions/new-helper"' "'./.github/actions/new-helper'" './.github/actions/new-helper' \
 		'"./tools/action"' 'actions/checkout@v4' 'docker://alpine:3'; do
-		run prepare_gate_step_inventory <<<"${text/uses: step-security\/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43/uses: ${action}}"
+		run prepare_gate_step_inventory <<<"${text/"$pinned"/uses: ${action}}"
 		assert_failure
 		assert_output --partial 'unclassified uses: '
 	done
 	# A value YAML continues on the next line, or gives as a block scalar.
-	local pinned='uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43'
 	for action in $'uses:\n          actions/checkout@v4' $'uses:\n          "./custom-actions/helper"' \
 		$'uses: >-\n          ./custom-actions/helper' $'uses: # note\n          ./custom-actions/helper'; do
 		run prepare_gate_step_inventory <<<"${text/"$pinned"/"$action"}"

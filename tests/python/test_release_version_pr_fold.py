@@ -184,10 +184,14 @@ def _project_step(
     if table == []:
         return None
     env = _render_all(evaluator, step.get("env"), context)
+    # Pin validators cover action versions; this projection covers fold behavior.
+    uses = step.get("uses")
+    if isinstance(uses, str):
+        uses = re.sub(r"@[0-9a-f]{40}$", "@<sha>", uses)
     projected = {
         "name": step.get("name") or step.get("id"),
         "id": step.get("id"),
-        "uses": step.get("uses"),
+        "uses": uses,
         "shell": step.get("shell"),
         "if": table,
         "with": _render_all(evaluator, step.get("with"), context),

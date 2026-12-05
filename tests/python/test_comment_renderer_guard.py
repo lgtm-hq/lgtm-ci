@@ -150,6 +150,7 @@ RENDERERS: dict[str, tuple[str, ...]] = {
 }
 #: Python renderers, checked by syntax tree.
 PYTHON_RENDERERS = (
+    "actions/private_egress_notice.py",
     "security/format-security-comment.py",
     "lib/comment_fields.py",
     "lib/comment_fields_history.py",

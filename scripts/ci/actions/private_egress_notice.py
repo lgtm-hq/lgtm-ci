@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+# Standalone renderer imports the shared sanitizer from pinned tooling.
+import comment_sanitize  # noqa: E402  # pylint: disable=wrong-import-position
+
 ANNOTATION_TITLE = "private repository egress audit"
 MARKER = "<!-- lgtm-ci:private-egress-audit -->"
 PUBLISHER = Path(__file__).with_name("post-pr-comment.sh")
@@ -134,7 +138,7 @@ def current_pr(repo: str, number: int, head: str) -> bool:
     )
 
 
-def candidates(repo: str, event: dict[str, Any]) -> tuple[list[int], str, int]:
+def candidates(repo: str, event: dict[str, Any]) -> tuple[list[int], str, int, int]:
     """Resolve eligible PRs from fresh API data, never from PR-controlled files.
 
     Args:
@@ -142,7 +146,7 @@ def candidates(repo: str, event: dict[str, Any]) -> tuple[list[int], str, int]:
         event: Trusted workflow_run event payload.
 
     Returns:
-        PR numbers, the observed head, and originating run identifier.
+        PR numbers, the observed head, originating run identifier and attempt.
 
     Raises:
         ValueError: When repository or workflow identity is malformed.
@@ -153,39 +157,48 @@ def candidates(repo: str, event: dict[str, Any]) -> tuple[list[int], str, int]:
     if event["repository"]["full_name"] != repo:
         raise ValueError("Event repository does not match the destination")
     if event["repository"]["private"] is not True:
-        return [], "", 0
+        return [], "", 0, 0
     run_id = positive_id(event["workflow_run"]["id"])
-    run = api(f"repos/{repo}/actions/runs/{run_id}")
+    attempt = positive_id(event["workflow_run"]["run_attempt"])
+    run = api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
     if run["id"] != run_id or run["repository"]["full_name"] != repo:
         raise ValueError("Workflow run does not belong to the destination")
+    if positive_id(run["run_attempt"]) != attempt:
+        raise ValueError("Workflow run attempt does not match the event")
     head = run["head_sha"]
     if not re.fullmatch(r"[a-f0-9]{40}", head):
         raise ValueError("Invalid workflow head")
     if run["status"] != "completed" or run["repository"]["private"] is not True:
-        return [], head, run_id
+        return [], head, run_id, attempt
     self_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
     prefix = f"{repo}/"
     if not self_ref.startswith(prefix) or "@" not in self_ref:
         raise ValueError("Cannot identify the trusted notice workflow")
     if run["path"] == self_ref[len(prefix) :].split("@", maxsplit=1)[0]:
-        return [], head, run_id
-    if not has_fallback(repo, run_id, positive_id(run["run_attempt"])):
-        return [], head, run_id
+        return [], head, run_id, attempt
+    if not has_fallback(repo, run_id, attempt):
+        return [], head, run_id, attempt
     numbers = {
         positive_id(pr["number"])
         for page in api(f"repos/{repo}/commits/{head}/pulls?per_page=100", paged=True)
         for pr in page
     }
-    return [n for n in sorted(numbers) if current_pr(repo, n, head)], head, run_id
+    return (
+        [n for n in sorted(numbers) if current_pr(repo, n, head)],
+        head,
+        run_id,
+        attempt,
+    )
 
 
-def body(repo: str, head: str, run_id: int) -> str:
+def body(repo: str, head: str, run_id: int, attempt: int) -> str:
     """Build a static notice with validated run and commit references.
 
     Args:
         repo: Validated destination repository.
         head: Validated head SHA.
         run_id: Completed run identifier.
+        attempt: Completed run attempt.
 
     Returns:
         A PR comment describing the observed limitation and opt-out.
@@ -205,7 +218,11 @@ def body(repo: str, head: str, run_id: int) -> str:
         raise ValueError("Invalid GitHub server URL")
     if any(c.isspace() or c in "<>()[ ]" for c in server):
         raise ValueError("Invalid GitHub server URL characters")
-    run_url = f"{server}/{repo}/actions/runs/{run_id}"
+    run_id = positive_id(run_id)
+    attempt = positive_id(attempt)
+    run_url = f"{server}/{repo}/actions/runs/{run_id}/attempts/{attempt}"
+    run_link = comment_sanitize.labelled_link(run_url, "workflow run")
+    head = comment_sanitize.cell_code(head)
     return (
         "## Network enforcement notice\n\n"
         "This workflow requested **block** mode, but StepSecurity reported that "
@@ -213,7 +230,7 @@ def body(repo: str, head: str, run_id: int) -> str:
         "The agent ran in **audit mode**.\n\n"
         "**Outbound connections were logged, not blocked.** This known "
         "limitation did not fail the job.\n\n"
-        f"Observed on commit `{head}`: [workflow run]({run_url}).\n\n"
+        f"Observed on commit `{head}`: {run_link}.\n\n"
         "To suppress future PR notices, set `post-comment: false` on the "
         "private-egress-notice companion. "
         "This changes notification only."
@@ -266,11 +283,11 @@ def main() -> int:
         event = json.loads(
             Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"),
         )
-        numbers, head, run_id = candidates(repo, event)
+        numbers, head, run_id, attempt = candidates(repo, event)
         if not numbers:
             print("No current private PR has a confirmed subscription downgrade.")
             return 0
-        text = body(repo, head, run_id)
+        text = body(repo, head, run_id, attempt)
         for number in numbers:
             publish(repo, number, head, text)
         return 0

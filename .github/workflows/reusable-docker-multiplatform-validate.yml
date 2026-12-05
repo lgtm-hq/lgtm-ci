@@ -507,26 +507,9 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          grep_status=1
-          if [[ -e "$agent_log" ]]; then
-            grep_status=0
-            grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-              "$agent_log" || grep_status=$?
-          fi
-          case "$grep_status" in
-            0)
-              agent_errors || true
-              echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
-              exit 1
-              ;;
-            1) ;;
-            *)
-              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
-              exit 1
-              ;;
-          esac
           # Without a subscription the agent turns a private repository's block into
           # audit, notes it in annotation.log and still reports Initialized.
+          private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
           if [[ -e "$annotations" ]]; then
@@ -535,22 +518,12 @@ jobs:
           fi
           case "$grep_status" in
             0)
-              if [[ "${REPOSITORY_PRIVATE:-}" == true ]]; then
-                agent_json="$root/home/agent/agent.json"
-                if [[ ! -r "$agent_json" ]] ||
-                  ! grep -qE '"egress_policy":"(block|audit)"' "$agent_json"; then
-                  echo "${failed}the private agent configuration is missing or malformed"
-                  exit 1
-                fi
-                line="Block mode unavailable for this private subscription; egress is logged, not blocked."
-                echo "::warning title=private repository egress audit::$line"
-                [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
-                [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
-                exit 0
+              if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
+                echo "::error title=StepSecurity subscription required::private-repository"
+                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                exit 1
               fi
-              echo "::error title=StepSecurity subscription required::private-repository"
-              echo "subscription annotation on a public or unknown repository; enforcement is unproven"
-              exit 1
+              private_audit=true
               ;;
             1) ;;
             *)
@@ -559,7 +532,7 @@ jobs:
               ;;
           esac
 
-          if [[ "$agent" == ebpf ]]; then
+          if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
             # The eBPF agent's own evidence of block mode replaces resolved.conf, which
             # it never changes: every feature-flag line it logs has NetMode:ebpf, and
             # its tracer logs "block-policy applied", which can follow Initialized by
@@ -624,7 +597,41 @@ jobs:
             # A policy logged during the wait or the is-active check counts too.
             ebpf_policy_ok "$(ebpf_policy)" || exit 1
           fi
+          grep_status=1
+          if [[ -e "$agent_log" ]]; then
+            grep_status=0
+            grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+              "$agent_log" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              agent_errors || true
+              echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+              exit 1
+              ;;
+          esac
           agent_json="$root/home/agent/agent.json"
+          if [[ "$private_audit" == true ]]; then
+            if ! python3 -I -c '
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              config = json.load(source)
+          sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
+          ' "$agent_json" 2> /dev/null; then
+              echo "${failed}the private agent configuration is missing or malformed"
+              exit 1
+            fi
+            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            echo "::warning title=private repository egress audit::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ! -e "$agent_json" ]]; then
             echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
             exit 1
@@ -896,8 +903,9 @@ jobs:
           # checksums.
           # Workflow-owned acquisition must work with older caller-selected tooling-ref trees.
           set -euo pipefail
-          version=0.76.2
-          # Digests match the v0.76.2 release assets and its checksums.txt.
+          # renovate: datasource=github-releases depName=aquasecurity/trivy
+          version=0.77.0
+          # Digests match this release's assets and checksums.txt.
           if [[ ${RUNNER_OS:?} != Linux ]]; then
             echo '::error::The Docker Trivy installer requires a Linux runner' >&2
             exit 1
@@ -905,11 +913,13 @@ jobs:
           case ${RUNNER_ARCH:?} in
             X64)
               archive_arch=64bit
-              checksum=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+              # renovate: datasource=github-release-attachments depName=aquasecurity/trivy
+              checksum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 # v0.77.0
               ;;
             ARM64)
               archive_arch=ARM64
-              checksum=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+              # renovate: datasource=github-release-attachments depName=aquasecurity/trivy
+              checksum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 # v0.77.0
               ;;
             *)
               echo '::error::Unsupported Docker Trivy runner architecture' >&2
@@ -937,12 +947,11 @@ jobs:
         if: inputs.scan
         # Pinned to SHA for supply chain security
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        # Trivy 0.76.2 requires both to avoid its optional notification request.
+        # Disable optional update and notification traffic.
         env:
           TRIVY_SKIP_VERSION_CHECK: "true"
           TRIVY_DISABLE_TELEMETRY: "true"
         with:
-          version: v0.77.0
           skip-setup-trivy: "true"
           image-ref: >-
             ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}:validate-${{
@@ -1309,26 +1318,9 @@ jobs:
               "${agent} agent; egress enforcement is unproven"
             exit 1
           fi
-          grep_status=1
-          if [[ -e "$agent_log" ]]; then
-            grep_status=0
-            grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-              "$agent_log" || grep_status=$?
-          fi
-          case "$grep_status" in
-            0)
-              agent_errors || true
-              echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
-              exit 1
-              ;;
-            1) ;;
-            *)
-              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
-              exit 1
-              ;;
-          esac
           # Without a subscription the agent turns a private repository's block into
           # audit, notes it in annotation.log and still reports Initialized.
+          private_audit=false
           annotations="$root/home/agent/annotation.log"
           grep_status=1
           if [[ -e "$annotations" ]]; then
@@ -1337,22 +1329,12 @@ jobs:
           fi
           case "$grep_status" in
             0)
-              if [[ "${REPOSITORY_PRIVATE:-}" == true ]]; then
-                agent_json="$root/home/agent/agent.json"
-                if [[ ! -r "$agent_json" ]] ||
-                  ! grep -qE '"egress_policy":"(block|audit)"' "$agent_json"; then
-                  echo "${failed}the private agent configuration is missing or malformed"
-                  exit 1
-                fi
-                line="Block mode unavailable for this private subscription; egress is logged, not blocked."
-                echo "::warning title=private repository egress audit::$line"
-                [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
-                [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
-                exit 0
+              if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
+                echo "::error title=StepSecurity subscription required::private-repository"
+                echo "subscription annotation on a public or unknown repository; enforcement is unproven"
+                exit 1
               fi
-              echo "::error title=StepSecurity subscription required::private-repository"
-              echo "subscription annotation on a public or unknown repository; enforcement is unproven"
-              exit 1
+              private_audit=true
               ;;
             1) ;;
             *)
@@ -1361,7 +1343,7 @@ jobs:
               ;;
           esac
 
-          if [[ "$agent" == ebpf ]]; then
+          if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
             # The eBPF agent's own evidence of block mode replaces resolved.conf, which
             # it never changes: every feature-flag line it logs has NetMode:ebpf, and
             # its tracer logs "block-policy applied", which can follow Initialized by
@@ -1426,7 +1408,41 @@ jobs:
             # A policy logged during the wait or the is-active check counts too.
             ebpf_policy_ok "$(ebpf_policy)" || exit 1
           fi
+          grep_status=1
+          if [[ -e "$agent_log" ]]; then
+            grep_status=0
+            grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+              "$agent_log" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              agent_errors || true
+              echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+              exit 1
+              ;;
+          esac
           agent_json="$root/home/agent/agent.json"
+          if [[ "$private_audit" == true ]]; then
+            if ! python3 -I -c '
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              config = json.load(source)
+          sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
+          ' "$agent_json" 2> /dev/null; then
+              echo "${failed}the private agent configuration is missing or malformed"
+              exit 1
+            fi
+            line="Block mode unavailable for this private subscription; egress is logged, not blocked."
+            echo "::warning title=private repository egress audit::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "agent=audit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ! -e "$agent_json" ]]; then
             echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
             exit 1

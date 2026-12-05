@@ -42,7 +42,7 @@ def notice_metadata(
     state: dict[str, Any] = {
         "event": {
             "repository": {"full_name": REPO, "private": True},
-            "workflow_run": {"id": 42},
+            "workflow_run": {"id": 42, "run_attempt": 2},
         },
         "run": {
             "id": 42,
@@ -71,6 +71,8 @@ def notice_metadata(
         """Return API-shaped responses, rejecting any unexpected request."""
         state["calls"].append((endpoint, paged))
         if endpoint == f"repos/{REPO}/actions/runs/42":
+            return state.get("latest_run", state["run"])
+        if endpoint == f"repos/{REPO}/actions/runs/42/attempts/2":
             return state["run"]
         if endpoint == f"repos/{REPO}/actions/runs/42/attempts/2/jobs?per_page=100":
             return [{"jobs": [state["job"]]}]
@@ -90,13 +92,50 @@ def test_current_private_head_receives_a_notice_candidate(
     notice: ModuleType, metadata: dict[str, Any]
 ) -> None:
     """Only the completed attempt's matching warning produces a PR candidate."""
-    assert_that(notice.candidates(REPO, metadata["event"])).is_equal_to(([5], HEAD, 42))
+    assert_that(notice.candidates(REPO, metadata["event"])).is_equal_to(
+        ([5], HEAD, 42, 2),
+    )
     assert_that(metadata["calls"]).contains(
         (f"repos/{REPO}/actions/runs/42/attempts/2/jobs?per_page=100", True)
     )
     assert_that(metadata["calls"]).contains(
         (f"repos/{REPO}/check-runs/91/annotations?per_page=100", True)
     )
+
+
+def test_rerun_cannot_replace_the_completed_event_attempt(
+    notice: ModuleType, metadata: dict[str, Any]
+) -> None:
+    """A newer in-progress attempt cannot hide the completed attempt's warning."""
+    metadata["latest_run"] = dict(metadata["run"], run_attempt=3, status="in_progress")
+    assert_that(notice.candidates(REPO, metadata["event"])).is_equal_to(
+        ([5], HEAD, 42, 2),
+    )
+    assert_that(metadata["calls"]).does_not_contain(
+        (f"repos/{REPO}/actions/runs/42", False),
+    )
+
+
+@pytest.mark.parametrize("attempt", [0, -1, True, "2", None])
+def test_invalid_event_attempt_is_rejected_before_api_reads(
+    notice: ModuleType, metadata: dict[str, Any], attempt: Any
+) -> None:
+    """Malformed attempts cannot select a different run's evidence."""
+    metadata["event"]["workflow_run"]["run_attempt"] = attempt
+    with pytest.raises(ValueError, match="positive integer"):
+        notice.candidates(REPO, metadata["event"])
+    assert_that(metadata["calls"]).is_empty()
+
+
+def test_api_attempt_must_match_the_event(
+    notice: ModuleType,
+    metadata: dict[str, Any],
+) -> None:
+    """Mismatched API metadata cannot authorize a notice for another attempt."""
+    metadata["run"]["run_attempt"] = 3
+    with pytest.raises(ValueError, match="attempt does not match"):
+        notice.candidates(REPO, metadata["event"])
+    assert_that(metadata["calls"]).is_length(1)
 
 
 @pytest.mark.parametrize(
@@ -212,7 +251,7 @@ def test_publish_rechecks_head_and_uses_existing_owned_comment_publisher(
         return subprocess.CompletedProcess(args=arguments, returncode=0)
 
     monkeypatch.setattr(notice.subprocess, "run", run)
-    text = notice.body(REPO, HEAD, 42)
+    text = notice.body(REPO, HEAD, 42, 2)
     notice.publish(REPO, 5, HEAD, text)
     assert_that(metadata["calls"][-1][0]).is_equal_to(f"repos/{REPO}/pulls/5")
     assert_that(calls[0][0]).is_equal_to(["bash", str(notice.PUBLISHER)])
@@ -222,6 +261,7 @@ def test_publish_rechecks_head_and_uses_existing_owned_comment_publisher(
         MARKER=notice.MARKER,
     )
     assert_that(text).contains("post-comment: false", "logged, not blocked", HEAD)
+    assert_that(text).contains(f"https://github.com/{REPO}/actions/runs/42/attempts/2")
 
 
 def test_publish_skips_a_head_that_moved_after_collection(
@@ -252,7 +292,7 @@ def test_notice_links_require_a_safe_github_server(
     """Invalid configured URLs cannot inject links or markup into the comment."""
     monkeypatch.setenv("GITHUB_SERVER_URL", server)
     with pytest.raises(ValueError, match="Invalid GitHub server"):
-        notice.body(REPO, HEAD, 42)
+        notice.body(REPO, HEAD, 42, 2)
 
 
 def test_api_keeps_pagination_in_fixed_arguments(
@@ -275,6 +315,12 @@ def test_api_keeps_pagination_in_fixed_arguments(
     assert_that(calls[0]).is_equal_to(
         ["gh", "api", "repos/owner/project/issues", "--paginate", "--slurp"]
     )
+
+
+def test_notice_body_cannot_emit_raw_metadata_markup(notice: ModuleType) -> None:
+    """The renderer escapes metadata even if called outside candidate validation."""
+    text = notice.body(REPO, "<script>alert(1)</script>", 42, 2)
+    assert_that(text).does_not_contain("<script>", "</script>")
 
 
 @pytest.mark.parametrize("failure", ["http", "json"])
