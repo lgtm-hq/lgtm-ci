@@ -49,10 +49,14 @@ def _scratch(root: Path, sync: ModuleType) -> Path:
     """Copy what the sync check and the validator read into ``root``."""
     shutil.copytree(ROOT / ".github", root / ".github")
     shutil.copytree(ROOT / "examples", root / "examples")
-    for block in sync.BLOCKS.values():
-        target = root / block.script
+    for source in (
+        *(block.script for block in sync.BLOCKS.values()),
+        "scripts/ci/versions.env",
+        "scripts/ci/bootstrap/install-verified-trivy.sh.in",
+    ):
+        target = root / source
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / block.script, target)
+        shutil.copy2(ROOT / source, target)
     return root
 
 
