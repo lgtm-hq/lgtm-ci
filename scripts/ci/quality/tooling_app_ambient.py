@@ -144,12 +144,16 @@ PRE_MINT_ACTIONS = {
 PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
 # Generated blocks that may run before the mint, with their env: keys.
 PRE_MINT_BLOCKS = {
-    # LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: the #1668 opt-in from vars.
+    # LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: the #1668 opt-in from vars;
+    # LGTM_CI_REQUIRE_EGRESS_BLOCK from vars and the job's literal (or
+    # secret-presence) EGRESS_BLOCK_REQUIRED decide a subscription downgrade.
     "verify-harden-runner-agent": frozenset(
         {
             "EGRESS_POLICY",
             "REPOSITORY_PRIVATE",
             "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT",
+            "LGTM_CI_REQUIRE_EGRESS_BLOCK",
+            "EGRESS_BLOCK_REQUIRED",
         },
     ),
     "fail-unknown-egress-preset": frozenset({"EGRESS_PRESET"}),

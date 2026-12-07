@@ -35,6 +35,12 @@ marker pair fails the check like a drifted body does. A begin marker without
 its end marker, a stray end marker, a nested marker or an unknown id is an
 error.
 
+The same pass writes each "Verify harden-runner agent" step's
+``EGRESS_BLOCK_REQUIRED`` from its job (``egress_block_required.py`` derives
+it, ``egress_block_writer.py`` writes it): whether
+the job fails on a private subscription downgrade. A job holding a write token
+that no verify step covers is an error.
+
 Usage:
     uv run python scripts/ci/bootstrap/sync_inline_blocks.py          # rewrite
     uv run python scripts/ci/bootstrap/sync_inline_blocks.py --check  # exit 1 on drift
@@ -70,6 +76,9 @@ MARKER = re.compile(
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+
+# pylint: disable-next=wrong-import-position
+from egress_block_writer import DerivationError, sync_text  # noqa: E402
 
 # pylint: disable-next=wrong-import-position
 from inline_block_registry import BLOCKS, Block  # noqa: E402
@@ -321,7 +330,9 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
         text = workflow.read_bytes().decode("utf-8")
         try:
             updated, counts = render(text, bodies)
-        except MarkerError as error:
+            # Each verify step's EGRESS_BLOCK_REQUIRED, derived from its job.
+            updated = sync_text(updated, workflow.name, workflow_dirs[0])
+        except (MarkerError, DerivationError) as error:
             broken.append(f"{workflow.name}: {error}")
             continue
         for block_id, count in counts.items():

@@ -140,7 +140,9 @@ _header_list() {
 }
 
 @test "external-canary workflow: two named App secrets, no PAT, no secrets: inherit, no fixture write via GITHUB_TOKEN" {
-	run grep -o 'secrets\.[A-Z_]*' "$WORKFLOW"
+	# The generated verify step also checks their presence (EGRESS_BLOCK_REQUIRED),
+	# so compare the set of secrets read, not how often each is named.
+	run bash -c "grep -o 'secrets\.[A-Za-z0-9_-]*' \"\$1\" | sort -u" _ "$WORKFLOW"
 	assert_output "$(printf 'secrets.EXTERNAL_FIXTURE_APP_ID\nsecrets.EXTERNAL_FIXTURE_APP_PRIVATE_KEY')"
 	run grep -F 'EXTERNAL_FIXTURE_TOKEN' "$WORKFLOW" "$SCRIPT"
 	refute_output

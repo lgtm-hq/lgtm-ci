@@ -224,9 +224,114 @@ Consequences of the contract:
   and the bundled `.github/actions/harden-runner/` resolver were removed
   because nothing they produced could reach the pre hook.
 
+### Private subscription downgrade
+
+When a private repository requests `block` but the initialized, active agent
+reports that a subscription is required, the agent runs in audit mode: outbound
+connections are logged, not blocked. An ordinary job continues. The startup
+check emits a `private repository egress audit` warning ending in "Job
+continued." and writes the same line to the job summary. The final check still
+requires the audit agent to remain active and retain a timestamped startup build
+record with a full commit ID. It rejects empty/unreadable logs and
+initialization-error/reverted-change records. Missing agents, initialization
+errors, reverted agents, unknown policy changes and public-repository
+enforcement failures stay fatal.
+
+Egress control is what stops a token from being sent out, so two cases fail on
+the downgrade instead, with an `::error` of the same title and the reason in its
+text and in the job summary:
+
+- **Jobs that publish or hold a write token** fail whatever the variable below
+  says ("Job failed: it publishes or holds a write token."). See
+  [Jobs that fail on the downgrade](#jobs-that-fail-on-the-downgrade).
+- **Every job** fails when the repository or organization variable
+  `LGTM_CI_REQUIRE_EGRESS_BLOCK` is exactly `true` ("Job failed:
+  LGTM_CI_REQUIRE_EGRESS_BLOCK is true."). Like
+  `LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT`, it is not an input: each verify step
+  reads `${{ vars.LGTM_CI_REQUIRE_EGRESS_BLOCK }}` in its own `env:`, which a
+  reusable workflow resolves to the caller's variables. Unset means off. Any
+  other value (`false`, `True`, `1`, surrounding spaces) fails every job at
+  the verify step, on every runner, with
+  `invalid LGTM_CI_REQUIRE_EGRESS_BLOCK`, so a typo cannot silently leave the
+  switch off.
+
+The verify step's outputs say what happened: `agent=audit`,
+`audit-outcome=continued` or `failed`, and `audit-reason=ordinary-job`,
+`write-token-job` or `require-egress-block`.
+
+#### Jobs that fail on the downgrade
+
+Each verify step carries `EGRESS_BLOCK_REQUIRED` in its `env:`. Nobody writes
+it by hand: `scripts/ci/bootstrap/sync_inline_blocks.py` derives it from the job
+with `scripts/ci/bootstrap/egress_block_required.py` and writes it, and its
+`--check` fails when a workflow carries any other value. A new job, permission,
+secret or dependency that changes the answer fails CI until the generator is
+run.
+
+- **`"true"`**: the job's token has any write permission (the job's
+  `permissions:`, or the workflow's when the job has none; `id-token: write`
+  and `write-all` included), or it reads the whole `secrets` context. This
+  covers the release, version PR and auto-tag jobs, GitHub release and
+  release-asset jobs, package, gem, npm, PyPI and image publishing, attestation
+  and signing, Pages deploys, GHCR cleanup and tag pruning, PR comment, label,
+  assignment and title jobs, issue-filing notifiers, SARIF upload and the
+  vulnerability suppression job.
+- **`"true"` for a gate**: a job that depends on this one through `needs`,
+  directly or through other jobs, holds a write token and has no verify step of
+  its own, so this job is what keeps it from running after a downgrade. The
+  Scorecard reusable's `egress-preset` job is such a gate: the `scorecards` job
+  that needs it holds `security-events: write` and `id-token: write` and can run
+  only actions, so it cannot carry the verify step.
+- **A secret-presence check**, for example
+  `${{ secrets.DOCKERHUB_TOKEN != '' || secrets.DOCKERHUB_USERNAME != '' }}`:
+  the job's token is read-only, but it reads a secret that may be a write
+  credential. It fails on the downgrade when the caller passes one of them, and
+  stays ordinary when it holds none. This covers the release-version-pr
+  `prepare` and `hold-auto-merge` jobs (the release App key is a required
+  secret, so these always fail), AI review (its provider and review App
+  credentials), the Docker smoke-test, verify and health-check jobs
+  (`DOCKERHUB_TOKEN`), action pinning validation (`gh-token`) and the Homebrew
+  re-dispatch of release recovery.
+- **`"false"`**: every other job. Only these secrets never count, because
+  their documented scope is read-only: `GITHUB_TOKEN` (judged by the job's
+  permissions), `LGTM_CI_TOOLING_TOKEN`, the tooling App pair
+  (`LGTM_CI_TOOLING_APP_CLIENT_ID`, `LGTM_CI_TOOLING_APP_PRIVATE_KEY`; each
+  job mints a `contents: read` token for the tooling repository) and
+  `GIT_DEPS_TOKEN`. Any other secret makes a job check it, so a new secret
+  fails closed.
+
+Publishing needs a credential (a write permission, `id-token: write` or a
+secret), so these rules cover every publishing step; a test also holds every
+step the pre-publish recheck detector flags to a value other than `"false"`.
+
+Every job that holds a write token must be covered: verified itself, a call to
+a reusable workflow of this repository (whose jobs are verified in turn), or
+behind a verified gate whose failure skips it (no `always()`, `failure()` or
+`cancelled()` in the `if:` of the gated jobs). The generator fails on any other
+such job, and on a verified job whose token scope cannot be judged (no
+`permissions:` on the job or the workflow, so it would inherit the caller's).
+The verify step fails closed when `EGRESS_BLOCK_REQUIRED` is anything but `true`
+or `false`.
+
+**Where the outcome is reported.** The verify step's annotation (a warning
+when the job continued, an error when it failed, both titled
+`private repository egress audit`), the same line in the job summary, and the
+step outputs `agent`, `audit-outcome` and `audit-reason` are the reporting
+path. No separate notification is posted: a PR comment would need a job
+holding `pull-requests: write`, and in an unsubscribed private repository that
+job's own agent is downgraded too, so the rule above stops it before it could
+post. The audit log recheck is conservative: steps can forge failure records
+that make it reject a healthy service.
+
 ### Harden-runner agent verification (#1203)
 
-**Owner decision: a job never passes without verified hardening.** harden-runner
+**Default policy: jobs require verified hardening.** A known exception is a private
+repository whose running agent reports that the subscription cannot enforce
+blocking. An ordinary job continues with an explicit audit warning; a job that
+publishes or holds a write token fails, and so does every job when
+`LGTM_CI_REQUIRE_EGRESS_BLOCK` is `true`. Agent startup, revert and unrelated
+verification failures remain fatal. See the
+[private subscription downgrade](#private-subscription-downgrade) above. harden-runner
 (observed from v2.22.3) logs an agent startup failure, or skips the agent
 outright, and its pre hook still exits 0. Enforcement is reverted and the job
 used to pass unhardened (21 such jobs in fixture runs). So every
@@ -245,6 +350,10 @@ caller-owned `examples/` is immediately followed by a
     REPOSITORY_PRIVATE: ${{ github.event.repository.private }} # always this (#1552)
     # Opt-in for harden-runner's eBPF fallback agent (#1668); always this.
     LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
+    # Fails every job on a private subscription downgrade; always this.
+    LGTM_CI_REQUIRE_EGRESS_BLOCK: ${{ vars.LGTM_CI_REQUIRE_EGRESS_BLOCK }}
+    # Derived per job: "true", "false" or a secret-presence check (below).
+    EGRESS_BLOCK_REQUIRED: "true"
   run: |
     # lgtm-ci-inline:begin verify-harden-runner-agent
     ...
@@ -260,7 +369,10 @@ the step right after each harden step, with the fixed `id`
 `verify-harden-runner`, the harden step's
 `egress-policy` expression as `EGRESS_POLICY`, exactly
 `${{ github.event.repository.private }}` as `REPOSITORY_PRIVATE`, exactly
-`${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}` under the same name, and with no
+`${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}` under the same name,
+exactly `${{ vars.LGTM_CI_REQUIRE_EGRESS_BLOCK }}` under the same name, the job's
+derived `EGRESS_BLOCK_REQUIRED` (see
+[Jobs that fail on the downgrade](#jobs-that-fail-on-the-downgrade)), and with no
 `if:` except a
 non-platform one the harden step carries (the semantic PR title job's
 `merge_group` skip). The harden step's
@@ -278,30 +390,31 @@ switches to audit.
 
 <!-- markdownlint-disable MD013 -->
 
-| Runner                                                                                                   | Detected by                                                                                                                                                                                                                                                                                                                         | Result                                                                                    |
-| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| GitHub-hosted Linux, agent running                                                                       | `systemctl is-active agent.service` and `/home/agent/agent.status` = `Initialized` within 60 s, still active 3 s later                                                                                                                                                                                                              | pass                                                                                      |
-| GitHub-hosted Linux, agent failed or slow                                                                | service inactive, status not `Initialized` after 60 s, or any other status                                                                                                                                                                                                                                                          | `::error`, fail                                                                           |
-| GitHub-hosted Linux, agent reverted just after `Initialized`                                             | 3 s after `Initialized`: service inactive, or the agent's own `Reverted changes` or `Error in Initialization` line in `agent.log`; an unreadable `agent.log` also fails                                                                                                                                                             | `::error`, fail                                                                           |
-| GitHub-hosted Linux, eBPF fallback agent (#1668), opt-in off (default)                                   | `agent.log` names the agent `[buildInfo] name=AgentAlpha` (installed when harden-runner's TLS-status call fails or TLS inspection is enabled) and `LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT` is not exactly `true`                                                                                                                    | `::error` "harden-runner installed its eBPF fallback agent", fail                         |
-| GitHub-hosted Linux, eBPF fallback agent, opt-in `true`                                                  | its build record is the first record and the only one, every `NetMode` it logs is `ebpf`, `[tracerManager] block-policy applied` within 30 s and no other policy line (read again after the last `is-active`), still active after that, and the revert, subscription and `agent.json` checks below; `resolved.conf` is not required | `::warning` "harden-runner eBPF agent accepted", pass; any piece missing: `::error`, fail |
-| GitHub-hosted Linux, agent not proven standard (#1668)                                                   | `agent.log` missing, or without the standard agent's own `[buildInfo] tag=<tag> commit=<sha> branch=<branch>` line, or with another build line; `/etc/systemd/resolved.conf` without `DNS=127.0.0.1`                                                                                                                                | `::error`, fail                                                                           |
-| Container job                                                                                            | `/.dockerenv` or `/run/.containerenv` (checked first, so a container without `USER` reports "container job")                                                                                                                                                                                                                        | `::error` "agent unavailable", fail                                                       |
-| `ubuntu-slim`                                                                                            | `USER` unset (harden-runner skips the same way)                                                                                                                                                                                                                                                                                     | `::error` "agent unavailable", fail                                                       |
-| Agent not installed: API `409` "unavailable", `skip-harden-runner` repository property, or install error | no `/etc/systemd/system/agent.service`                                                                                                                                                                                                                                                                                              | `::error` "agent unavailable", fail                                                       |
-| Private repository without a StepSecurity subscription                                                   | `annotation.log` "subscription is required": the agent downgraded block to audit and still reports `Initialized`                                                                                                                                                                                                                    | `::error` "StepSecurity subscription required", fail                                      |
-| Agent configuration missing or with another policy                                                       | `/home/agent/agent.json` missing, or lacking `"egress_policy":"block"`                                                                                                                                                                                                                                                              | `::error`, fail                                                                           |
-| Self-hosted, public repository (#1552)                                                                   | `RUNNER_ENVIRONMENT = self-hosted` and `github.event.repository.private` = `false`                                                                                                                                                                                                                                                  | `::error` "public repository on self-hosted", fail                                        |
-| Self-hosted (incl. GHES, ARC, Blacksmith): private, internal, or no repository payload                   | `RUNNER_ENVIRONMENT = self-hosted`                                                                                                                                                                                                                                                                                                  | `::warning` + step summary line, skip                                                     |
-| GitHub-hosted macOS/Windows                                                                              | `RUNNER_OS != Linux` (harden-runner itself is skipped there by its `if:`; the policy check still runs)                                                                                                                                                                                                                              | `::notice` "not verified", skip                                                           |
+| Runner                                                                                                   | Detected by                                                                                                                                                                                                                                                                                                                         | Result                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub-hosted Linux, agent running                                                                       | `systemctl is-active agent.service` and `/home/agent/agent.status` = `Initialized` within 60 s, still active 3 s later                                                                                                                                                                                                              | pass                                                                                                                                                                                                    |
+| GitHub-hosted Linux, agent failed or slow                                                                | service inactive, status not `Initialized` after 60 s, or any other status                                                                                                                                                                                                                                                          | `::error`, fail                                                                                                                                                                                         |
+| GitHub-hosted Linux, agent reverted just after `Initialized`                                             | 3 s after `Initialized`: service inactive, or the agent's own `Reverted changes` or `Error in Initialization` line in `agent.log`; an unreadable `agent.log` also fails                                                                                                                                                             | `::error`, fail                                                                                                                                                                                         |
+| GitHub-hosted Linux, eBPF fallback agent (#1668), opt-in off (default)                                   | `agent.log` names the agent `[buildInfo] name=AgentAlpha` (installed when harden-runner's TLS-status call fails or TLS inspection is enabled) and `LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT` is not exactly `true`                                                                                                                    | `::error` "harden-runner installed its eBPF fallback agent", fail                                                                                                                                       |
+| GitHub-hosted Linux, eBPF fallback agent, opt-in `true`                                                  | its build record is the first record and the only one, every `NetMode` it logs is `ebpf`, `[tracerManager] block-policy applied` within 30 s and no other policy line (read again after the last `is-active`), still active after that, and the revert, subscription and `agent.json` checks below; `resolved.conf` is not required | `::warning` "harden-runner eBPF agent accepted", pass; any piece missing: `::error`, fail                                                                                                               |
+| GitHub-hosted Linux, agent not proven standard (#1668)                                                   | `agent.log` missing, or without the standard agent's own `[buildInfo] tag=<tag> commit=<sha> branch=<branch>` line, or with another build line; `/etc/systemd/resolved.conf` without `DNS=127.0.0.1`                                                                                                                                | `::error`, fail                                                                                                                                                                                         |
+| Container job                                                                                            | `/.dockerenv` or `/run/.containerenv` (checked first, so a container without `USER` reports "container job")                                                                                                                                                                                                                        | `::error` "agent unavailable", fail                                                                                                                                                                     |
+| `ubuntu-slim`                                                                                            | `USER` unset (harden-runner skips the same way)                                                                                                                                                                                                                                                                                     | `::error` "agent unavailable", fail                                                                                                                                                                     |
+| Agent not installed: API `409` "unavailable", `skip-harden-runner` repository property, or install error | no `/etc/systemd/system/agent.service`                                                                                                                                                                                                                                                                                              | `::error` "agent unavailable", fail                                                                                                                                                                     |
+| Private repository without a StepSecurity subscription                                                   | Private event, subscription-required annotation, active initialized agent, valid top-level block/audit configuration and no startup revert                                                                                                                                                                                          | `::warning` "private repository egress audit", pass, continued agent health required; `::error`, fail, for a job that publishes or holds a write token or when `LGTM_CI_REQUIRE_EGRESS_BLOCK` is `true` |
+| Agent configuration missing or with another policy                                                       | `/home/agent/agent.json` missing, or lacking `"egress_policy":"block"`                                                                                                                                                                                                                                                              | `::error`, fail                                                                                                                                                                                         |
+| Self-hosted, public repository (#1552)                                                                   | `RUNNER_ENVIRONMENT = self-hosted` and `github.event.repository.private` = `false`                                                                                                                                                                                                                                                  | `::error` "public repository on self-hosted", fail                                                                                                                                                      |
+| Self-hosted (incl. GHES, ARC, Blacksmith): private, internal, or no repository payload                   | `RUNNER_ENVIRONMENT = self-hosted`                                                                                                                                                                                                                                                                                                  | `::warning` + step summary line, skip                                                                                                                                                                   |
+| GitHub-hosted macOS/Windows                                                                              | `RUNNER_OS != Linux` (harden-runner itself is skipped there by its `if:`; the policy check still runs)                                                                                                                                                                                                                              | `::notice` "not verified", skip                                                                                                                                                                         |
 
 <!-- markdownlint-enable MD013 -->
 
 The "agent unavailable" error ends with "use a supported GitHub-hosted Linux
-runner". The subscription error does not: another runner will not help, so it
-tells the caller to resolve the repository's StepSecurity subscription or
-enrollment. On self-hosted and non-Linux runners the step claims no
-enforcement: hardening there is the runner owner's responsibility. A
+runner". A confirmed private subscription downgrade is non-fatal and does not claim
+blocking enforcement. A public or unknown repository carrying that annotation
+still fails; another runner cannot resolve a subscription limitation. On
+self-hosted and non-Linux runners the step claims no enforcement: hardening
+there is the runner owner's responsibility. A
 self-hosted runner gets a `::warning` ("egress enforcement not verified; this
 job may run without enforcement", with `RUNNER_ENVIRONMENT` and `RUNNER_OS`)
 and the same line in the step summary; hosted macOS and Windows keep the

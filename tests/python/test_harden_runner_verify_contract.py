@@ -8,8 +8,12 @@ harden-runner agent" step whose ``run:`` is the marked body of
 only keeps that body in sync; this test guards the rest of the step: its
 position, ``if:``, ``shell:`` and its ``env``: the harden step's
 ``EGRESS_POLICY`` and the exact ``REPOSITORY_PRIVATE`` expression the
-public-repository check reads on self-hosted runners (#1552), and the
-``LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT`` opt-in from ``vars`` (#1668). The verify
+public-repository check reads on self-hosted runners (#1552), the
+``LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT`` opt-in from ``vars`` (#1668), the
+``LGTM_CI_REQUIRE_EGRESS_BLOCK`` switch from ``vars``, and an
+``EGRESS_BLOCK_REQUIRED`` entry. ``sync_inline_blocks.py`` writes that entry's
+value from ``scripts/ci/bootstrap/egress_block_required.py``, and its check mode
+fails on any other value, so this test only requires the entry. The verify
 step carries no platform ``if:``: harden-runner is skipped on hosted macOS and
 Windows, but the policy check must still reject audit there. It scans the
 workflows and the caller-owned ``examples/``, and pins the owner decision that
@@ -90,6 +94,12 @@ REPOSITORY_PRIVATE = "${{ github.event.repository.private }}"
 # its caller's), never an input, so no reusable's interface changes.
 ALLOW_EBPF_NAME = "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT"
 ALLOW_EBPF = f"${{{{ vars.{ALLOW_EBPF_NAME} }}}}"
+# The switch that fails every job on a private subscription downgrade: the
+# caller's repository or organization variable, like the eBPF opt-in.
+REQUIRE_BLOCK_NAME = "LGTM_CI_REQUIRE_EGRESS_BLOCK"
+REQUIRE_BLOCK = f"${{{{ vars.{REQUIRE_BLOCK_NAME} }}}}"
+# Whether the job fails on a downgrade; sync_inline_blocks.py writes its value.
+BLOCK_REQUIRED_NAME = "EGRESS_BLOCK_REQUIRED"
 
 
 # Jobs whose harden step is not followed by the check, with the reason. The
@@ -132,7 +142,8 @@ def expected_verify_step(harden: Step) -> Step:
         harden: The harden-runner step.
 
     Returns:
-        The required step, minus the generated ``run:`` body. A non-platform
+        The required step, minus the generated ``run:`` body; the generated
+        ``EGRESS_BLOCK_REQUIRED`` value is ``None`` in its ``env``. A non-platform
         ``if:`` (e.g. a merge_group skip) is mirrored; the platform gate is
         not, so audit is rejected on hosted macOS and Windows too.
     """
@@ -144,6 +155,8 @@ def expected_verify_step(harden: Step) -> Step:
             "EGRESS_POLICY": harden["with"]["egress-policy"],
             "REPOSITORY_PRIVATE": REPOSITORY_PRIVATE,
             ALLOW_EBPF_NAME: ALLOW_EBPF,
+            REQUIRE_BLOCK_NAME: REQUIRE_BLOCK,
+            BLOCK_REQUIRED_NAME: None,
         },
     }
     if harden.get("if") not in (None, PLATFORM_IF):
@@ -192,6 +205,11 @@ def test_every_harden_step_is_followed_by_the_verify_step() -> None:
         verify = steps[index + 1]
         # Any extra key (continue-on-error, a second env var...) fails too.
         actual = {key: value for key, value in verify.items() if key != "run"}
+        env = dict(actual.get("env") or {})
+        if BLOCK_REQUIRED_NAME in env:
+            # The generator owns the value; only its presence is checked here.
+            env[BLOCK_REQUIRED_NAME] = None
+        actual["env"] = env
         if actual != expected_verify_step(steps[index]):
             problems.append(f"{where}: {actual!r}")
         if not str(verify.get("run", "")).startswith(RUN):

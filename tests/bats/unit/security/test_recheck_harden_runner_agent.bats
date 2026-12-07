@@ -24,6 +24,8 @@ setup() {
 	# What a healthy agent writes before Initialized (v0.18.0 dnsconfig.go).
 	printf '[Resolve]\nDNS=127.0.0.1\nDomains=~.\n' \
 		>"$ROOT/etc/systemd/resolved.conf"
+	install_fixture security/harden-runner-agent/healthy-agent.log \
+		"$ROOT/home/agent/agent.log"
 	# is-active answers from SERVICE_STATE; show prints SHOW_OUTPUT (or exits
 	# SHOW_STATUS when set); any other call is a bug.
 	cat >"$STUBS/systemctl" <<'STUB'
@@ -59,6 +61,73 @@ STOPPED="::error title=harden-runner agent stopped::harden-runner agent stopped 
 	_recheck
 	assert_success
 	assert_output "harden-runner agent is still active and enforcing DNS"
+}
+
+@test "recheck-harden-runner-agent: confirmed audit fallback does not claim blocking enforcement" {
+	rm "$ROOT/etc/systemd/resolved.conf"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_success
+	assert_output --partial "egress is not blocked"
+}
+
+@test "recheck-harden-runner-agent: audit logging must remain active" {
+	_recheck HARDEN_RUNNER_AGENT=audit SERVICE_STATE=failed
+	assert_failure
+	assert_output --partial "audit logging agent stopped mid-job"
+}
+
+@test "recheck-harden-runner-agent: audit rejects a reverted or failed initialization while active" {
+	local record
+	for record in 'Reverted changes' 'Error in Initialization' 'Error in Initialization tracer failed'; do
+		install_fixture security/harden-runner-agent/healthy-agent.log \
+			"$ROOT/home/agent/agent.log"
+		printf 'Fri, 13 Nov 2026 10:04:16 GMT:%s\n' "$record" >>"$ROOT/home/agent/agent.log"
+		_recheck HARDEN_RUNNER_AGENT=audit
+		assert_failure 1
+		assert_output --partial "agent log unreadable or failed"
+	done
+}
+
+@test "recheck-harden-runner-agent: audit fails when the required log cannot be read" {
+	rm "$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_failure 1
+	assert_output --partial "agent log unreadable or failed"
+	mkdir "$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_failure 1
+	assert_output --partial "agent log unreadable or failed"
+}
+
+@test "recheck-harden-runner-agent: audit ignores unrelated process text" {
+	printf '%s\n' 'Reverted changes' 'Error in Initialization argument' \
+		'Fri, 13 Nov 2026 10:04:16 GMT:process arguments: Reverted changes' >>"$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_success
+	assert_output --partial "egress is not blocked"
+}
+
+@test "recheck-harden-runner-agent: audit rejects empty, truncated and unrelated logs" {
+	local text
+	for text in '' $' \n\t' 'unrelated log data' \
+		'Fri, 13 Nov 2026 10:00:00 GMT:[buildInfo] tag=v0.18.0 commit=short' \
+		'Fri, 13 Nov 2026 10:00:00 GMT:process arguments: [buildInfo] commit=7bfa6297a2bacca7a0844515ebf5a7ef90764d98'; do
+		printf '%s\n' "$text" >"$ROOT/home/agent/agent.log"
+		_recheck HARDEN_RUNNER_AGENT=audit
+		assert_failure 1
+		assert_output --partial "agent log unreadable or failed"
+	done
+	: >"$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_failure 1
+}
+
+@test "recheck-harden-runner-agent: audit accepts the initialized eBPF agent's retained build record" {
+	install_fixture security/harden-runner-agent/ebpf-agent.log \
+		"$ROOT/home/agent/agent.log"
+	_recheck HARDEN_RUNNER_AGENT=audit
+	assert_success
+	assert_output --partial "egress is not blocked"
 }
 
 @test "recheck-harden-runner-agent: a failed agent.service fails with its Result" {
@@ -133,9 +202,9 @@ LOG
 	refute_output --partial 'agent.status'
 	refute_output --partial 'agent.json'
 	refute_output --partial 'set -euo pipefail'
-	# agent.log is read only in the opt-in eBPF branch (#1668), never for the
-	# standard agent.
-	run sed -n '/lgtm-ci-inline:begin/,/lgtm-ci-inline:end/{/^  ebpf)$/,/^    ;;$/d;p;}' "$SCRIPT"
+	# Only the audit and opt-in eBPF branches read agent.log; the standard
+	# agent keeps the DNS and systemd verdict.
+	run sed -n '/lgtm-ci-inline:begin/,/lgtm-ci-inline:end/{/^  audit)$/,/^    ;;$/d; /^  ebpf)$/,/^    ;;$/d;p;}' "$SCRIPT"
 	assert_output --partial 'standard) ;;'
 	refute_output --partial 'agent.log'
 }

@@ -43,9 +43,14 @@ NOTICE_ID = "egress-profile-notice"
 NOTICE_SCRIPT = "scripts/ci/bootstrap/egress-profile-notice.sh"
 VERIFY_ID = "verify-harden-runner-agent"
 RECHECK_ID = "recheck-harden-runner-agent"
-# The verify step's opt-in for harden-runner's eBPF fallback agent (#1668).
-# The notice step does not take it over.
-EBPF_OPT_IN = "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT"
+# The verify step's agent settings: the opt-in for harden-runner's eBPF
+# fallback agent (#1668) and what a private subscription downgrade does. The
+# notice step checks no agent, so it takes none of them over.
+AGENT_SETTINGS = (
+    "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT",
+    "LGTM_CI_REQUIRE_EGRESS_BLOCK",
+    "EGRESS_BLOCK_REQUIRED",
+)
 VERIFY_NAME = "Verify harden-runner agent"
 NOTICE_NAME = "Report egress not enforced"
 GENERATOR = "render-egress-profile.py"
@@ -442,16 +447,21 @@ def _rewrite_verify(step: list[str], profile: Profile) -> list[str]:
     indent = " " * _indent(step[0])
     out = [f"{indent}- name: {NOTICE_NAME}{newline}"]
     seen = {"comment": 0, "env": 0, "begin": 0, "end": 0}
+    setting_indent: int | None = None
     for line in step[1:]:
         text = line.rstrip("\r\n")
+        if setting_indent is not None and _indent(line) > setting_indent:
+            continue  # A folded value of a dropped agent setting.
+        setting_indent = None
         comment = VERIFY_COMMENT.match(text)
         if comment:
             seen["comment"] += 1
             said = f"{NOTICE_COMMENT[profile]} this step says so."
             out.append(f"{comment['indent']}{said}{newline}")
             continue
-        if text.lstrip().startswith(f"{EBPF_OPT_IN}:"):
+        if text.lstrip().startswith(tuple(f"{key}:" for key in AGENT_SETTINGS)):
             # The notice checks no agent, and the profile drops the rechecks.
+            setting_indent = _indent(line)
             continue
         env = ENV_KEY.match(text)
         if env:

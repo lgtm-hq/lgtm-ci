@@ -27,8 +27,24 @@
 #     and /home/agent/agent.status "Initialized" within 60 seconds. Runners
 #     where the agent cannot run (container jobs, ubuntu-slim, an agent that
 #     was never installed) fail, as do a private repository whose agent has
-#     no subscription and silently downgrades to audit, and an agent.json
-#     that is missing or whose egress_policy is not block.
+#     a missing or invalid configuration. A confirmed private subscription
+#     downgrade (block requested, audit enforced) is reported as audit mode;
+#     no blocking enforcement is claimed. An ordinary job continues with a
+#     warning. It fails instead when EGRESS_BLOCK_REQUIRED is "true" (the
+#     value sync_inline_blocks.py derives with egress_block_required.py for
+#     every job that holds a write token or gates one; egress control is
+#     what stops a token being sent out) or when
+#     LGTM_CI_REQUIRE_EGRESS_BLOCK is exactly "true". Other failures remain
+#     fatal. Outside that exception, agent.json must carry the block policy.
+#   - Both settings are checked first, on every runner, and any other value
+#     fails closed naming the setting: LGTM_CI_REQUIRE_EGRESS_BLOCK must be
+#     unset or exactly "true"; EGRESS_BLOCK_REQUIRED exactly "true" or
+#     "false" (a missing value is a step that does not say which it is).
+#   - The audit outcome goes to the annotation (warning when the job
+#     continues, error when it fails, both titled "private repository egress
+#     audit"), the step summary and the step outputs agent=audit,
+#     audit-outcome=continued|failed and audit-reason=ordinary-job,
+#     write-token-job or require-egress-block.
 #   - The agent writes Initialized before it reads its setup error channel, so
 #     a setup error can still revert it just after. After Initialized the
 #     check waits a settle period, then requires agent.service active again
@@ -92,9 +108,15 @@
 #   REPOSITORY_PRIVATE - github.event.repository.private: true, false or empty
 #   USER               - Unset on ubuntu-slim, where harden-runner skips
 #   GITHUB_STEP_SUMMARY - Step summary file; the self-hosted warning goes there
-#   GITHUB_OUTPUT      - Step output file; gets agent=standard or agent=ebpf
+#   GITHUB_OUTPUT      - Step output file; gets agent=standard, ebpf or audit
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>: exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
+#   LGTM_CI_REQUIRE_EGRESS_BLOCK - vars.<same name>: exactly "true" fails
+#                        every job on a private subscription downgrade
+#   EGRESS_BLOCK_REQUIRED - Per job: "true" fails on the downgrade whatever
+#                        the variable says, "false" leaves it to the variable;
+#                        a job whose only write credentials are optional
+#                        secrets gets "true" when one of them is passed
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
 #   HARDEN_RUNNER_SETTLE_SECONDS - Test-only settle period (default 3)
 #
@@ -109,6 +131,14 @@ if [[ "${EGRESS_POLICY:-}" != block ]]; then
   printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
     "${EGRESS_POLICY:-}"
   echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+  exit 1
+fi
+if [[ ! "${LGTM_CI_REQUIRE_EGRESS_BLOCK:-}" =~ ^(true)?$ ]]; then
+  echo "::error title=invalid LGTM_CI_REQUIRE_EGRESS_BLOCK::set it to true or unset it"
+  exit 1
+fi
+if [[ ! "${EGRESS_BLOCK_REQUIRED:-}" =~ ^(true|false)$ ]]; then
+  echo "::error title=invalid EGRESS_BLOCK_REQUIRED::must be true or false"
   exit 1
 fi
 case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
@@ -282,7 +312,30 @@ if [[ "$builds" == *$'\n'* || "$builds" != "$first" ]]; then
     "${agent} agent; egress enforcement is unproven"
   exit 1
 fi
-if [[ "$agent" == ebpf ]]; then
+private_audit=false
+annotations="$root/home/agent/annotation.log"
+grep_status=1
+if [[ -e "$annotations" ]]; then
+  grep_status=0
+  grep -q 'subscription is required' "$annotations" || grep_status=$?
+fi
+case "$grep_status" in
+  0)
+    if [[ "${REPOSITORY_PRIVATE:-}" != true ]]; then
+      echo "::error title=StepSecurity subscription required::private-repository" \
+        "subscription annotation on a public or unknown repository"
+      exit 1
+    fi
+    private_audit=true
+    ;;
+  1) ;;
+  *)
+    echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
+    exit 1
+    ;;
+esac
+
+if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
   # The eBPF agent's own evidence of block mode replaces resolved.conf, which
   # it never changes: every feature-flag line it logs has NetMode:ebpf, and
   # its tracer logs "block-policy applied", which can follow Initialized by
@@ -365,29 +418,37 @@ case "$grep_status" in
     exit 1
     ;;
 esac
-# Without a subscription the agent turns a private repository's block into
-# audit, notes it in annotation.log and still reports Initialized.
-annotations="$root/home/agent/annotation.log"
-grep_status=1
-if [[ -e "$annotations" ]]; then
-  grep_status=0
-  grep -q 'subscription is required' "$annotations" || grep_status=$?
-fi
-case "$grep_status" in
-  0)
-    echo "::error title=StepSecurity subscription required::private repository" \
-      "without a StepSecurity subscription: the agent downgraded block to audit." \
-      "Resolve the repository's StepSecurity subscription or enrollment;" \
-      "another runner will not help"
-    exit 1
-    ;;
-  1) ;;
-  *)
-    echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
-    exit 1
-    ;;
-esac
 agent_json="$root/home/agent/agent.json"
+if [[ "$private_audit" == true ]]; then
+  if ! python3 -I -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    config = json.load(source)
+sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("block", "audit")))
+' "$agent_json" 2> /dev/null; then
+    echo "${failed}invalid private agent configuration"
+    exit 1
+  fi
+  line="Private subscription: audit; egress logged, not blocked."
+  level=error outcome=failed
+  if [[ "${EGRESS_BLOCK_REQUIRED:-}" == true ]]; then
+    reason=write-token-job
+    line+=" Job failed: it publishes or holds a write token."
+  elif [[ "${LGTM_CI_REQUIRE_EGRESS_BLOCK:-}" == true ]]; then
+    reason=require-egress-block
+    line+=" Job failed: LGTM_CI_REQUIRE_EGRESS_BLOCK is true."
+  else
+    level=warning outcome=continued reason=ordinary-job
+    line+=" Job continued."
+  fi
+  echo "::$level title=private repository egress audit::$line"
+  [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+  [[ -z "${GITHUB_OUTPUT:-}" ]] ||
+    printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\n' "$outcome" "$reason" \
+      >> "$GITHUB_OUTPUT"
+  [[ "$outcome" == continued ]] || exit 1
+  exit 0
+fi
 if [[ ! -e "$agent_json" ]]; then
   echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
   exit 1

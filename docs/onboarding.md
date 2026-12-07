@@ -278,8 +278,22 @@ workflow-contract.md ["Egress presets"](workflow-contract.md#egress-presets)).
 Repositories with standard toolchains usually pass on the preset alone. If
 your build pulls from hosts outside the preset, the first run fails with
 blocked connections. Audit mode is not accepted (#1203): every reusable job
-fails at `Verify harden-runner agent` unless `egress-policy` is `block`. Build
-the allowlist in block mode instead:
+fails at `Verify harden-runner agent` unless `egress-policy` is `block`.
+
+A private repository without a StepSecurity subscription can request `block`
+and still be downgraded by the agent to audit mode: outbound connections are
+logged, not blocked. An ordinary job warns and continues. A job that publishes
+or holds a write token (release, version PR, package and image publishing,
+Pages deploys, PR comments and the like) fails, because egress control is what
+stops a token from being sent out. Set the repository or organization variable
+`LGTM_CI_REQUIRE_EGRESS_BLOCK` to exactly `true` to fail every job instead; see
+[Jobs that fail on the downgrade](workflow-contract.md#jobs-that-fail-on-the-downgrade).
+Each job reports the outcome in its `private repository egress audit`
+annotation, its job summary and the verify step's `audit-outcome` and
+`audit-reason` outputs; see
+[Private subscription downgrade](workflow-contract.md#private-subscription-downgrade).
+
+Where blocking is supported, build the allowlist in block mode:
 
 1. **Run in block mode with the default preset.** Leave `egress-policy` unset
    (block is the default).

@@ -58,6 +58,7 @@ STUB
 	ln -s "$(command -v grep)" "$STUBS/grep"
 	ln -s "$(command -v cat)" "$STUBS/cat"
 	ln -s "$(command -v head)" "$STUBS/head"
+	ln -s "$(command -v python3)" "$STUBS/python3"
 }
 
 # Run the script in a clean environment: only the stubs are on PATH, and the
@@ -65,7 +66,7 @@ STUB
 # caller overrides them (VAR=value arguments come after the defaults).
 _verify() {
 	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$STUBS" CLOCK="$CLOCK" HARDEN_RUNNER_ROOT="$ROOT" \
-		SERVICE_STATE=active EGRESS_POLICY=block USER=runner \
+		SERVICE_STATE=active EGRESS_POLICY=block EGRESS_BLOCK_REQUIRED=false USER=runner \
 		RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux "$@" \
 		"$BASH" "$SCRIPT"
 }
@@ -411,16 +412,169 @@ STUB
 	refute_output --partial "TLS"
 }
 
-@test "verify-harden-runner-agent: private repository downgraded to audit fails" {
+@test "verify-harden-runner-agent: subscription annotation without private context fails" {
 	_status Initialized
 	printf '%s\n' "StepSecurity Harden Runner is disabled. A subscription is required for private repositories. Please start a free trial at https://www.stepsecurity.io" \
 		>"$ROOT/home/agent/annotation.log"
 	_verify
 	assert_failure 1
-	assert_output --partial "::error title=StepSecurity subscription required::"
-	assert_output --partial "Resolve the repository's StepSecurity subscription or enrollment"
-	assert_output --partial "another runner will not help"
+	# One annotation line carries the whole message.
+	assert_output "::error title=StepSecurity subscription required::private-repository subscription annotation on a public or unknown repository"
 	refute_output --partial "use a supported GitHub-hosted Linux runner"
+}
+
+@test "verify-harden-runner-agent: confirmed private subscription fallback warns and succeeds" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	_verify REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
+		GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	assert_success
+	assert_output "::warning title=private repository egress audit::$AUDIT Job continued."
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == "$(_audit_output continued ordinary-job)" ]]
+	[[ "$(cat "$BATS_TEST_TMPDIR/summary")" == "$AUDIT Job continued." ]]
+}
+
+# --- Private subscription downgrade: strict jobs and the switch -------------
+
+AUDIT='Private subscription: audit; egress logged, not blocked.'
+
+_audit_output() {
+	printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s' "$1" "$2"
+}
+
+_downgrade() {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	_verify REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
+		GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" "$@"
+}
+
+@test "verify-harden-runner-agent: a job that publishes or holds a write token fails on the downgrade" {
+	local switch
+	for switch in "" true; do
+		rm -f "$BATS_TEST_TMPDIR/output" "$BATS_TEST_TMPDIR/summary"
+		_downgrade EGRESS_BLOCK_REQUIRED=true LGTM_CI_REQUIRE_EGRESS_BLOCK="$switch"
+		assert_failure 1
+		assert_output "::error title=private repository egress audit::$AUDIT Job failed: it publishes or holds a write token."
+		[[ "$(cat "$BATS_TEST_TMPDIR/output")" == "$(_audit_output failed write-token-job)" ]]
+		grep -qF 'Job failed: it publishes or holds a write token.' "$BATS_TEST_TMPDIR/summary"
+	done
+}
+
+@test "verify-harden-runner-agent: LGTM_CI_REQUIRE_EGRESS_BLOCK=true fails an ordinary job on the downgrade" {
+	_downgrade LGTM_CI_REQUIRE_EGRESS_BLOCK=true
+	assert_failure 1
+	assert_output "::error title=private repository egress audit::$AUDIT Job failed: LGTM_CI_REQUIRE_EGRESS_BLOCK is true."
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == "$(_audit_output failed require-egress-block)" ]]
+	grep -qF 'LGTM_CI_REQUIRE_EGRESS_BLOCK is true' "$BATS_TEST_TMPDIR/summary"
+}
+
+@test "verify-harden-runner-agent: an ordinary job without the switch continues on the downgrade" {
+	_downgrade LGTM_CI_REQUIRE_EGRESS_BLOCK=
+	assert_success
+	assert_output "::warning title=private repository egress audit::$AUDIT Job continued."
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == "$(_audit_output continued ordinary-job)" ]]
+}
+
+@test "verify-harden-runner-agent: a malformed LGTM_CI_REQUIRE_EGRESS_BLOCK fails closed on every runner" {
+	local value runner
+	_status Initialized
+	for runner in github-hosted/Linux self-hosted/Linux github-hosted/macOS; do
+		for value in false TRUE yes 1 " true" "true " "true\n"; do
+			_verify LGTM_CI_REQUIRE_EGRESS_BLOCK="$value" \
+				RUNNER_ENVIRONMENT="${runner%/*}" RUNNER_OS="${runner#*/}" REPOSITORY_PRIVATE=true
+			assert_failure 1
+			assert_output "::error title=invalid LGTM_CI_REQUIRE_EGRESS_BLOCK::set it to true or unset it"
+		done
+	done
+}
+
+@test "verify-harden-runner-agent: a missing or malformed EGRESS_BLOCK_REQUIRED fails closed" {
+	local value
+	_status Initialized
+	for value in "" True yes 1 "true " "\${{ secrets.X != '' }}"; do
+		_verify EGRESS_BLOCK_REQUIRED="$value"
+		assert_failure 1
+		assert_output "::error title=invalid EGRESS_BLOCK_REQUIRED::must be true or false"
+	done
+}
+
+@test "verify-harden-runner-agent: without a downgrade the switch and a strict job change nothing" {
+	_status Initialized
+	_verify EGRESS_BLOCK_REQUIRED=true LGTM_CI_REQUIRE_EGRESS_BLOCK=true REPOSITORY_PRIVATE=true \
+		GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output"
+	assert_success
+	assert_output "harden-runner agent is active and initialized with egress-policy block"
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == agent=standard ]]
+}
+
+@test "verify-harden-runner-agent: public and unknown visibility never accept the subscription fallback" {
+	local visibility
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	for visibility in false "" True; do
+		_verify REPOSITORY_PRIVATE="$visibility"
+		assert_failure
+		assert_output --partial "StepSecurity subscription required"
+	done
+}
+
+@test "verify-harden-runner-agent: the private limitation does not hide a stopped agent" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	_verify REPOSITORY_PRIVATE=true SERVICE_STATE=failed
+	assert_failure
+	assert_output --partial "agent.service is not active"
+}
+
+@test "verify-harden-runner-agent: private subscription evidence cannot hide a reverted initialization" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	printf 'Fri, 13 Nov 2026 10:00:04 GMT:Reverted changes\n' >>"$ROOT/home/agent/agent.log"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "agent.log reports a reverted initialization"
+}
+
+@test "verify-harden-runner-agent: private audit configuration needs the subscription evidence" {
+	_status Initialized
+	printf '%s' '{"egress_policy":"audit"}' >"$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "does not carry egress_policy block"
+}
+
+@test "verify-harden-runner-agent: private subscription fallback still requires valid configuration" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	rm "$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true
+	assert_failure
+	assert_output --partial "invalid private agent configuration"
+}
+
+@test "verify-harden-runner-agent: private fallback rejects incomplete or nested policy evidence" {
+	local config
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	for config in '{"egress_policy":"audit"' '{"nested":{"egress_policy":"audit"}}' \
+		'[{"egress_policy":"audit"}]' '{"egress_policy":"allow"}' \
+		'{"egress_policy":["audit"]}' '{"egress_policy":"audit"} trailing'; do
+		printf '%s' "$config" >"$ROOT/home/agent/agent.json"
+		_verify REPOSITORY_PRIVATE=true
+		assert_failure 1
+		assert_output --partial "invalid private agent configuration"
+	done
+}
+
+@test "verify-harden-runner-agent: private fallback accepts whitespace-formatted valid audit JSON" {
+	_status Initialized
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	printf '{\n  "egress_policy" : "audit"\n}\n' >"$ROOT/home/agent/agent.json"
+	_verify REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output"
+	assert_success
+	assert_output --partial "::warning title=private repository egress audit::"
+	[[ "$(cat "$BATS_TEST_TMPDIR/output")" == "$(_audit_output continued ordinary-job)" ]]
 }
 
 @test "verify-harden-runner-agent: unrelated annotations do not fail" {
@@ -886,7 +1040,7 @@ STUB
 	sed 's/^agent_errors() ($/agent_errors() { return 3; }\n_unused() (/' "$SCRIPT" >"$copy"
 	grep -q '^agent_errors() { return 3; }$' "$copy"
 	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$STUBS" CLOCK="$CLOCK" HARDEN_RUNNER_ROOT="$ROOT" \
-		SERVICE_STATE=failed EGRESS_POLICY=block USER=runner \
+		SERVICE_STATE=failed EGRESS_POLICY=block EGRESS_BLOCK_REQUIRED=false USER=runner \
 		RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux "$BASH" "$copy"
 	assert_failure 1
 	assert_output "::error title=harden-runner agent failed::agent.service is not active; egress is not enforced"

@@ -120,7 +120,7 @@ _notice() {
 @test "the notice refuses exactly where the block verifier refuses (#1552)" {
 	verify="${PROJECT_ROOT}/scripts/ci/bootstrap/verify-harden-runner-agent.sh"
 	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$PATH" RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=Linux \
-		REPOSITORY_PRIVATE=false EGRESS_POLICY=block "$BASH" "$verify"
+		REPOSITORY_PRIVATE=false EGRESS_POLICY=block EGRESS_BLOCK_REQUIRED=false "$BASH" "$verify"
 	assert_failure 1
 	assert_output --partial "::error title=public repository on self-hosted runner::"
 	_notice RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=Linux REPOSITORY_PRIVATE=false \
