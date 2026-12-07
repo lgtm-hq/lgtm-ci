@@ -32,6 +32,10 @@ sys.path.insert(0, str(SCRIPT_DIR.parent / "lib"))
 # pylint: disable-next=wrong-import-position
 from ai_review_capabilities import matrix_rows  # noqa: E402
 
+# Standalone trusted helper uses the library path above.
+# pylint: disable-next=wrong-import-position
+from ai_review_git import prepare_git_context  # noqa: E402
+
 MAX_SESSION_BYTES = 65536
 EXECUTION_BASE = Path("/var/tmp")
 # Non-matrix credential forms must also be refused, never propagated.
@@ -46,6 +50,7 @@ CHILD_ENV = {
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GITHUB_REPOSITORY",
+    "GITHUB_SERVER_URL",
     "PR_NUMBER",
     "BLOCKING",
     "JOB_TIMEOUT_MINUTES",
@@ -451,6 +456,9 @@ def stage_cli_boundary(home: Path, env: dict[str, str], row: list[str]) -> None:
         "import os, sys\n"
         "env = dict(os.environ)\n"
         "env.pop('GH_TOKEN', None)\nenv.pop('GITHUB_TOKEN', None)\n"
+        "for key in list(env):\n"
+        "    if key.startswith('GIT_'):\n"
+        "        env.pop(key)\n"
         "args = sys.argv[1:]\n"
         + (
             "if args not in (['--version'], ['--help'], ['exec', '--help']):\n"
@@ -641,6 +649,7 @@ def run_review(home: Path, row: list[str], execution: Path | None) -> int:
                 + "multi_agent = false\nmulti_agent_v2 = false\ncode_mode = false\n"
                 + "apps = false\nplugins = false\n"
             )
+            prepare_git_context(home=home, env=env)
             stage_cli_boundary(home, env, row)
             if raw:
                 with (home / "codex/auth.json").open("xb") as auth_file:

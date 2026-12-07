@@ -397,7 +397,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # Composed from inputs and the literal map in env only: harden-runner's
@@ -507,8 +507,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -962,7 +962,7 @@ jobs:
       - name: Create GitHub App installation token
         id: app-token
         # yamllint disable-line rule:line-length
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ steps.app-cred.outputs.app-id }}
           client-id: ${{ steps.app-cred.outputs.client-id }}
@@ -1015,7 +1015,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
@@ -1328,7 +1328,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # The job's base list (the same expression as every other job), then
@@ -1442,8 +1442,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -2001,7 +2001,7 @@ jobs:
           token: ""
       - name: Setup Node.js for the version update hook
         if: inputs.hook-node-version != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.hook-node-version }}
           package-manager-cache: false
@@ -2170,7 +2170,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # Composed from inputs and the literal map in env only: harden-runner's
@@ -2280,8 +2280,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -2574,7 +2574,7 @@ jobs:
       - name: Create GitHub App installation token
         id: app-token
         # yamllint disable-line rule:line-length
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ steps.app-cred.outputs.app-id }}
           client-id: ${{ steps.app-cred.outputs.client-id }}
@@ -2633,7 +2633,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
@@ -3152,7 +3152,7 @@ jobs:
           && steps.revalidate.outputs.publish == 'true'
         id: create-pr
         # yamllint disable-line rule:line-length
-        uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ steps.app-token.outputs.token }}
           sign-commits: true
@@ -3617,7 +3617,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # Fixed preset from the literal map in env (not caller-selectable).
@@ -3721,8 +3721,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -4004,7 +4004,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
@@ -4092,7 +4092,7 @@ jobs:
       - name: Create GitHub App installation token
         id: app-token
         # yamllint disable-line rule:line-length
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ steps.app-cred.outputs.app-id }}
           client-id: ${{ steps.app-cred.outputs.client-id }}
@@ -4261,7 +4261,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # Fixed preset from the literal map in env (not caller-selectable).
@@ -4365,8 +4365,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -4617,7 +4617,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}

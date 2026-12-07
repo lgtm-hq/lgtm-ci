@@ -28,7 +28,7 @@ that harden-runner v2.22.3 installs for public repositories; checked
   only when a job looks one up, so they are skipped here.
   https://github.com/step-security/agent/blob/v0.18.0/agent.go#L177-L193
 - harden-runner picks that agent in ``src/install-agent.ts``:
-  https://github.com/step-security/harden-runner/blob/46b06cea07f9e64621fdf066ba77ac6915163d43/src/install-agent.ts
+  https://github.com/step-security/harden-runner/blob/a0aec960f8e7f7f2a0335a089fb53d28a4bedeab/src/install-agent.ts
 
 So Google decides the verdict here, with the same query (FQDN, type A).
 Cloudflare, the agent's fallback when Google cannot be reached, is not asked:

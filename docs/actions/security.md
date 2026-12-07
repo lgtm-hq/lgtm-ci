@@ -82,7 +82,7 @@ allowlist before checkout or other network I/O. `pre` alone is not enough.
 
 ```yaml
 - name: Harden runner
-  uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+  uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
     egress-policy: ${{ inputs.egress-policy }} # block (default) or audit
     allowed-endpoints: >-

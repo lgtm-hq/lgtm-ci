@@ -445,7 +445,7 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 			# Anything else is a real error and fails at once, and so does a
 			# diagnostic that mixes one of them with another `gh:` error line.
 			if grep -q 'HTTP 404' "$STDERR_FILE" &&
-				! grep '^gh:' "$STDERR_FILE" | grep -qv 'HTTP 404'; then
+				! grep '^gh:' "$STDERR_FILE" | grep -v 'HTTP 404' >/dev/null; then
 				answer=404
 				reason="is listed but not yet downloadable (HTTP 404)"
 			elif answer="$(transient_server_answer)"; then

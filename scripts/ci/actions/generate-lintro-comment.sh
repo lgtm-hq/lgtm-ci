@@ -88,7 +88,7 @@ TOTAL_ISSUES=""
 if [[ -f "$LINTRO_OUTPUT" ]]; then
 	# Strip ANSI colour codes first so their digits are not read as the count.
 	# comment-safe: digits only (grep -oE '[0-9]+')
-	TOTAL_ISSUES=$(sed $'s/\033\\[[0-9;]*m//g' "$LINTRO_OUTPUT" | grep -m1 'Total Issues' |
+	TOTAL_ISSUES=$(grep -m1 'Total Issues' < <(sed $'s/\033\\[[0-9;]*m//g' "$LINTRO_OUTPUT") |
 		grep -oE '[0-9]+' | tail -n1 || true)
 fi
 if [[ -n "$TOTAL_ISSUES" ]]; then

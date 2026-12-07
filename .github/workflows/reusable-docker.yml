@@ -384,7 +384,7 @@ jobs:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # Pinned to SHA for supply chain security
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ inputs.egress-policy }}
           # Composed from inputs and the literal map in env only: harden-runner's
@@ -494,8 +494,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -771,7 +771,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}

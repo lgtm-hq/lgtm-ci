@@ -181,7 +181,7 @@ def test_check_names_a_drifted_copy(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A hand-edited copy fails the check and is named."""
-    _edit(scratch / DOCKER_WORKFLOWS[2], "version=0.76.2", "version=0.76.3")
+    _edit(scratch / DOCKER_WORKFLOWS[2], "set -euo pipefail", "set -eu")
     assert_that(sync.main(argv=["--check"])).is_equal_to(1)
     err = capsys.readouterr().err
     assert_that(err).contains("differs from its source", DOCKER_WORKFLOWS[2])
@@ -363,8 +363,14 @@ def test_check_fails_on_a_crlf_line_in_a_copy(
     """A CRLF line ending inside a copy is drift, not a match."""
     target = scratch / DOCKER_WORKFLOWS[1]
     data = target.read_bytes()
-    assert_that(data.count(b"version=0.76.2\n")).is_greater_than(0)
-    target.write_bytes(data.replace(b"version=0.76.2\n", b"version=0.76.2\r\n", 1))
+    assert_that(data.count(b"set -euo pipefail\n")).is_greater_than(0)
+    target.write_bytes(
+        data.replace(
+            b"set -euo pipefail\n",
+            b"set -euo pipefail\r\n",
+            1,
+        ),
+    )
     assert_that(sync.main(argv=["--check"])).is_equal_to(1)
     assert_that(capsys.readouterr().err).contains(DOCKER_WORKFLOWS[1])
 
@@ -376,7 +382,7 @@ def test_sync_leaves_bytes_outside_the_markers_alone(
     """Syncing a CRLF file rewrites only the marked body, nothing before or after."""
     target = scratch / DOCKER_WORKFLOWS[2]
     crlf = target.read_bytes().replace(b"\n", b"\r\n")
-    drifted = crlf.replace(b"version=0.76.2", b"version=0.76.3", 1)
+    drifted = crlf.replace(b"set -euo pipefail", b"set -eu", 1)
     target.write_bytes(drifted)
     begin = b"# lgtm-ci-inline:begin install-verified-trivy"
     end = b"# lgtm-ci-inline:end install-verified-trivy"
@@ -386,7 +392,7 @@ def test_sync_leaves_bytes_outside_the_markers_alone(
     synced = target.read_bytes()
     assert_that(synced.split(begin)[0]).is_equal_to(crlf.split(begin)[0])
     assert_that(synced.split(end)[-1]).is_equal_to(crlf.split(end)[-1])
-    assert_that(synced).does_not_contain(b"version=0.76.3")
+    assert_that(synced).does_not_contain(b"set -eu\r\n")
 
 
 TOOLING_APP_FLAGS = "tooling-app-flags"

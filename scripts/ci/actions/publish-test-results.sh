@@ -58,7 +58,7 @@ _publish_test_results_build_content() {
 		if [[ -d "$RESULTS_PATH" ]]; then
 			if [[ -n "$(ls -A "$RESULTS_PATH" 2>/dev/null)" ]]; then
 				mkdir -p "$content_root/$target_dir/tests"
-				cp -r "$RESULTS_PATH"/* "$content_root/$target_dir/tests/"
+				cp -R "$RESULTS_PATH"/* "$content_root/$target_dir/tests/"
 				log_info "Copied test results from $RESULTS_PATH"
 			else
 				log_warn "Test results directory is empty: $RESULTS_PATH"
@@ -74,7 +74,7 @@ _publish_test_results_build_content() {
 		if [[ -d "$COVERAGE_PATH" ]]; then
 			if [[ -n "$(ls -A "$COVERAGE_PATH" 2>/dev/null)" ]]; then
 				mkdir -p "$content_root/$target_dir/coverage"
-				cp -r "$COVERAGE_PATH"/* "$content_root/$target_dir/coverage/"
+				cp -R "$COVERAGE_PATH"/* "$content_root/$target_dir/coverage/"
 				log_info "Copied coverage report from $COVERAGE_PATH"
 			else
 				log_warn "Coverage directory is empty: $COVERAGE_PATH"

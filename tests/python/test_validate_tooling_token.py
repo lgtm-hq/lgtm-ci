@@ -1629,8 +1629,8 @@ DEEP_BLOCK = "".join(f"{'  ' * level}a:\n" for level in range(200))
             "callable.yml",
             DEEP_FLOW.encode(),
             # Recursion limits differ by interpreter and libyaml build: the
-            # parser either gives up on depth or runs out of input. Both
-            # reject the file.
+            # parser either gives up on depth (one message for both parsers,
+            # test_tooling_token_yaml_depth.py) or runs out of input.
             (
                 "callable.yml:1: [yaml] not valid YAML: nested too deeply to be parsed",
                 "callable.yml:2: [yaml] not valid YAML:",

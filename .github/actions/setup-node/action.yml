@@ -14,7 +14,7 @@ inputs:
     description: 'Bun version to install (e.g., "1.4.2")'
     required: false
     # renovate: datasource=npm depName=bun
-    default: "1.4.4"
+    default: "1.4.5"
   cache:
     description: "Enable bun cache"
     required: false
@@ -52,7 +52,7 @@ runs:
   steps:
     - name: Setup Node.js
       # Pinned to SHA for supply chain security - line exceeds 80 but under 120 limit
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
 

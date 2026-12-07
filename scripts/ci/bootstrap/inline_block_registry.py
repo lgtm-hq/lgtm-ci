@@ -85,7 +85,7 @@ BLOCKS: dict[str, Block] = {
     # The optional tooling App credential (#1622): the presence flags in the
     # `env:` of each job that mints, and the check and mint steps right before
     # that job's first tooling consumer. One pair per such job;
-    # validate_tooling_token.py pins their text and placement. 110 jobs, in
+    # validate_tooling_token.py pins their text and placement. Jobs in
     # every reusable with a tooling consumer: the pilot
     # reusable-semantic-pr-title.yml (1), the test family (34; read-only
     # variants included), the Docker, link-check, artifact-report and
@@ -103,7 +103,7 @@ BLOCKS: dict[str, Block] = {
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
-    # job's (#1203): 121 in .github/workflows and 2 in examples/.
+    # job's (#1203), in .github/workflows and examples/.
     # tests/python/test_harden_runner_verify_contract.py pins the placement
     # and the exemption.
     "verify-harden-runner-agent": Block(
@@ -112,8 +112,8 @@ BLOCKS: dict[str, Block] = {
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
-    # so the same 121 + 2, plus one right before each irreversible publish
-    # step (#1551): 36 in .github/workflows and 1 in examples/. The contract
+    # plus one right before each irreversible publish step (#1551).
+    # The contract
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",

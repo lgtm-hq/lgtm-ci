@@ -226,8 +226,8 @@ Consequences of the contract:
 
 ### Harden-runner agent verification (#1203)
 
-**Owner decision: a job never passes without verified hardening.** The pinned
-harden-runner (v2.22.3) logs an agent startup failure, or skips the agent
+**Owner decision: a job never passes without verified hardening.** harden-runner
+(observed from v2.22.3) logs an agent startup failure, or skips the agent
 outright, and its pre hook still exits 0. Enforcement is reverted and the job
 used to pass unhardened (21 such jobs in fixture runs). So every
 `step-security/harden-runner` step in `.github/workflows` and in the
@@ -2411,7 +2411,7 @@ the shared `checkout-and-harden` composite (#379) to check out tooling:
     persist-credentials: false
 
 - name: Harden runner
-  uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+  uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
     egress-policy: ${{ inputs.egress-policy }}
     # Composed from inputs and the literal map in env only: harden-runner's
@@ -3095,7 +3095,7 @@ step (its `if:` gates the platforms the tier supports), then call
 
 - name: Harden runner
   if: steps.policy.outputs['enforce-egress'] == 'true'
-  uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+  uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
     egress-policy: block
     allowed-endpoints: ${{ inputs.allowed-endpoints }}
@@ -4179,7 +4179,7 @@ Canonical examples:
 
 ```yaml
 uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4
-tooling-ref: "b830ca6972f0c9cbaeb1363283de594f68d66acf" # v0.87.0
+tooling-ref: "fb18d735ce4d4ddee6d109af60e724503d45cd2f" # v0.119.0
 ```
 
 Template expressions (for example `${{ inputs.tooling-ref }}`) are ignored.
@@ -6378,3 +6378,13 @@ block egress. No later resolver widens that allowlist. Empty/unsupported tuples,
 missing/competing credentials and conflicting effective bare policy fail before
 provider invocation. Credential-free installation precedes an isolated review
 invocation; PR settings/hooks/dotenv/helper/PATH additions do not enter that scope.
+
+Large PRs can exceed GitHub's diff-rendering limit. The wrapper gives Lintro a
+fresh bare Git context inside its private invocation HOME, so Lintro can fetch
+and verify the PR head and merge base and reconstruct the diff. No reviewed
+worktree or Git configuration is imported. System/global Git configuration and
+templates are disabled, hooks are disabled, and the token-free credential helper
+serves only the workflow read token for the exact HTTPS repository. Fetch/post
+tokens and all Git-context environment variables are removed before invoking a
+provider CLI; the private HOME remains denied to Codex. Provider configuration
+and the empty execution directory are unchanged.

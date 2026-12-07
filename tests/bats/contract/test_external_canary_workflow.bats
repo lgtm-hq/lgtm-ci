@@ -98,10 +98,10 @@ _header_list() {
 }
 
 @test "external-canary workflow: fixture token is a pinned App mint scoped to the fixture, fed to the canary step" {
-	# One mint, at the pin the release workflows use.
+	# One immutable App mint; pinning validators cover the release version.
 	run grep -c 'uses: actions/create-github-app-token@' "$WORKFLOW"
 	assert_output "1"
-	run grep -F 'uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0' "$WORKFLOW"
+	run grep -E 'uses: actions/create-github-app-token@[0-9a-f]{40}( |$)' "$WORKFLOW"
 	assert_success
 	# Fixture repository and the three write permissions only.
 	local block

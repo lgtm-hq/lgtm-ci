@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Install the pinned, SHA-256-verified Trivy release and publish it on GITHUB_PATH
 #
-# Source of truth for the inline "Install verified Trivy" steps in the Docker
+# Generated from install-verified-trivy.sh.in and scripts/ci/versions.env.
+# Edit that template or the central pins, then run sync_inline_blocks.py.
+# Source of the inline "Install verified Trivy" steps in the Docker
 # reusables (#1450). Those steps stay inline because they are workflow-owned:
 # on GHES the tooling tree is caller-selected and must not control Trivy's
 # checksums. scripts/ci/bootstrap/sync_inline_blocks.py copies the lines
@@ -16,8 +18,8 @@
 # lgtm-ci-inline:begin install-verified-trivy
 # Workflow-owned acquisition must work with older caller-selected tooling-ref trees.
 set -euo pipefail
-version=0.76.2
-# Digests match the v0.76.2 release assets and its checksums.txt.
+version=0.77.0
+# Digests match this release's assets and checksums.txt.
 if [[ ${RUNNER_OS:?} != Linux ]]; then
   echo '::error::The Docker Trivy installer requires a Linux runner' >&2
   exit 1
@@ -25,11 +27,11 @@ fi
 case ${RUNNER_ARCH:?} in
   X64)
     archive_arch=64bit
-    checksum=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+    checksum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 # v0.77.0
     ;;
   ARM64)
     archive_arch=ARM64
-    checksum=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+    checksum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 # v0.77.0
     ;;
   *)
     echo '::error::Unsupported Docker Trivy runner architecture' >&2
