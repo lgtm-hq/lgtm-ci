@@ -137,7 +137,7 @@ def test_unknown_secrets_fail_closed_sorted(derivation: ModuleType) -> None:
         },
     )
     assert_that(_derive(derivation, {"job": job})).is_equal_to(
-        {"job": "${{ secrets.ZED_TOKEN != '' || secrets.app-key != '' }}"},
+        {"job": "${{ secrets.APP-KEY != '' || secrets.ZED_TOKEN != '' }}"},
     )
 
 
@@ -234,13 +234,21 @@ def test_a_gate_stays_ordinary_when_the_dependent_cannot_write(
 
 @pytest.mark.parametrize(
     "condition",
-    ["${{ always() }}", "failure()", "${{ !cancelled() && inputs.x }}"],
+    [
+        "${{ always() }}",
+        "failure()",
+        "${{ !cancelled() && inputs.x }}",
+        "${{ !success() }}",
+        "success() || inputs.force",
+        "${{ ALWAYS() }}",
+        "Success()",
+    ],
 )
 def test_a_status_function_breaks_the_gate(
     derivation: ModuleType,
     condition: str,
 ) -> None:
-    """A dependent that runs after its gate fails is not gated by it."""
+    """Any status function, ``success()`` and any case included, breaks the gate."""
     jobs = _scorecard_shape(
         {
             "needs": "gate",

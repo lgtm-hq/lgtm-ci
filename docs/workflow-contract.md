@@ -226,16 +226,21 @@ Consequences of the contract:
 
 ### Private subscription downgrade
 
-When a private repository requests `block` but the initialized, active agent
-reports that a subscription is required, the agent runs in audit mode: outbound
-connections are logged, not blocked. An ordinary job continues. The startup
-check emits a `private repository egress audit` warning ending in "Job
-continued." and writes the same line to the job summary. The final check still
-requires the audit agent to remain active and retain a timestamped startup build
-record with a full commit ID. It rejects empty/unreadable logs and
-initialization-error/reverted-change records. Missing agents, initialization
-errors, reverted agents, unknown policy changes and public-repository
-enforcement failures stay fatal.
+When a private repository requests `block` but the initialized, active
+standard agent reports that a subscription is required, the agent runs in audit
+mode: outbound connections are logged, not blocked. An ordinary job continues.
+The startup check emits a `private repository egress audit` warning ending in
+"Job continued." and writes the same line to the job summary. Only the standard
+agent is accepted in audit mode: the eBPF opt-in accepts harden-runner's eBPF
+fallback agent with its own proof of block mode, which audit cannot give, so the
+eBPF agent with a subscription downgrade fails. The startup check records the
+accepted build record as the step output `build`. The end-of-job and
+pre-publish rechecks require the audit agent to remain active, that record to
+remain the first and only build record in `agent.log` (an agent restart logs a
+new one), and no initialization-error or reverted-change record, with or without
+trailing diagnostics. An empty or unreadable log fails. Missing agents,
+initialization errors, reverted agents, unknown policy changes and
+public-repository enforcement failures stay fatal.
 
 Egress control is what stops a token from being sent out, so two cases fail on
 the downgrade instead, with an `::error` of the same title and the reason in its
@@ -306,12 +311,23 @@ step the pre-publish recheck detector flags to a value other than `"false"`.
 
 Every job that holds a write token must be covered: verified itself, a call to
 a reusable workflow of this repository (whose jobs are verified in turn), or
-behind a verified gate whose failure skips it (no `always()`, `failure()` or
-`cancelled()` in the `if:` of the gated jobs). The generator fails on any other
-such job, and on a verified job whose token scope cannot be judged (no
+behind a verified gate whose failure skips it. A gate counts only when its failed
+verification fails it (no job-level `continue-on-error`, no `continue-on-error`
+or `if:` on its verify step) and no gated job's `if:` calls a status function:
+`success()`, `always()`, `failure()` or `cancelled()`, in any letter case. Any
+of them replaces GitHub's implicit `success()` guard. The generator fails on any
+other such job, and on a verified job whose token scope cannot be judged (no
 `permissions:` on the job or the workflow, so it would inherit the caller's).
-The verify step fails closed when `EGRESS_BLOCK_REQUIRED` is anything but `true`
-or `false`.
+
+Expressions are read with a tokenizer (`scripts/ci/bootstrap/actions_expressions.py`)
+that follows the runner. `${{ }}` ends at the first `}}` outside a single-quoted
+string, so `format('{{"token":"{0}"}}', secrets.X)` reads `secrets.X`. Context
+names and functions are case-insensitive, so `Secrets.X` reads `secrets.X`.
+A secret named only in a comment, in shell text or inside a string literal is
+not a read. The verify step's own generated value is not read back. An
+expression the tokenizer cannot read with certainty fails the generator, and an
+`if:` it cannot read counts as calling a status function. The verify step fails
+closed when `EGRESS_BLOCK_REQUIRED` is anything but `true` or `false`.
 
 **Where the outcome is reported.** The verify step's annotation (a warning
 when the job continued, an error when it failed, both titled
@@ -600,9 +616,11 @@ generated step, from `scripts/ci/bootstrap/recheck-harden-runner-agent.sh`:
   working-directory: ${{ runner.temp }}
   shell: bash
   env:
-    # Opt-in and the agent the verify step proved (#1668); always these.
+    # Opt-in, the agent the verify step proved (#1668) and the build record
+    # it accepted (audit recheck); always these.
     LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
     HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+    HARDEN_RUNNER_BUILD: ${{ steps.verify-harden-runner.outputs.build }}
   run: |
     # lgtm-ci-inline:begin recheck-harden-runner-agent
     ...
@@ -661,9 +679,10 @@ same generated recheck body, named after the step it guards:
   timeout-minutes: 1
   working-directory: ${{ runner.temp }}
   shell: bash
-  env: # the same two variables as the end-of-job recheck
+  env: # the same three variables as the end-of-job recheck
     LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
     HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+    HARDEN_RUNNER_BUILD: ${{ steps.verify-harden-runner.outputs.build }}
   run: |
     # lgtm-ci-inline:begin recheck-harden-runner-agent
     ...

@@ -35,67 +35,58 @@ import math
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from pathlib import Path
 
 Value = str | float | bool | None
 
-_TOKEN = re.compile(
-    r"\s*(?:"
-    r"(?P<str>'(?:[^']|'')*')"
-    r"|(?P<num>-?\d+(?:\.\d+)?)"
-    r"|(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,)"
-    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)"
-    r")",
+# Tokens come from the reader the strict-job derivation uses
+# (scripts/ci/bootstrap/actions_expressions.py), so both read the same grammar.
+_BOOTSTRAP = str(Path(__file__).resolve().parents[2] / "scripts" / "ci" / "bootstrap")
+if _BOOTSTRAP not in sys.path:
+    sys.path.insert(0, _BOOTSTRAP)
+
+# pylint: disable-next=wrong-import-position
+from actions_expressions import (  # noqa: E402
+    ExpressionError,
+    Token,
 )
+
+# pylint: disable-next=wrong-import-position
+from actions_expressions import tokens as expression_tokens  # noqa: E402
+
 _STATUS_FUNCTIONS = ("always", "success", "failure", "cancelled")
 _LITERALS: dict[str, Value] = {"true": True, "false": False, "null": None}
 _USAGE = "usage: gha_expr.py [--value] EXPRESSION [KEY=STRING | KEY:=JSON]..."
-
-
-class ExpressionError(ValueError):
-    """Raised when an expression cannot be parsed."""
-
-
-@dataclass(frozen=True)
-class Token:
-    """One lexical token.
-
-    Attributes:
-        kind: Token category (`str`, `num`, `op`, or `ident`).
-        text: Raw token text.
-    """
-
-    kind: str
-    text: str
+# The reader's token kinds, as this evaluator names them.
+_KINDS = {"string": "str", "number": "num", "symbol": "op", "identifier": "ident"}
 
 
 def tokenize(expression: str) -> list[Token]:
-    """Split an expression into tokens.
+    """Split an expression into tokens, a dotted context path as one token.
 
     Args:
         expression: Expression source, without the `${{ }}` wrapper.
 
     Returns:
-        The token list.
+        The token list, with kinds `str`, `num`, `op` and `ident`.
 
     Raises:
-        ExpressionError: On an unrecognised character.
+        ExpressionError: On text outside the expression grammar.
     """
-    tokens: list[Token] = []
-    pos = 0
-    source = expression.strip()
-    while pos < len(source):
-        match = _TOKEN.match(source, pos)
-        if match is None or match.end() == pos:
-            raise ExpressionError(f"unexpected input at {source[pos:]!r}")
-        kind = match.lastgroup
-        if kind is None:
-            raise ExpressionError(f"unexpected input at {source[pos:]!r}")
-        tokens.append(Token(kind=kind, text=match.group(kind)))
-        pos = match.end()
-        while pos < len(source) and source[pos].isspace():
-            pos += 1
-    return tokens
+    found: list[Token] = []
+    for token in expression_tokens(expression.strip()):
+        kind = _KINDS[token.kind]
+        dotted = (
+            kind == "ident"
+            and len(found) >= 2
+            and found[-1] == Token("op", ".")
+            and found[-2].kind == "ident"
+        )
+        if dotted:
+            found[-2:] = [Token("ident", f"{found[-2].text}.{token.text}")]
+        else:
+            found.append(Token(kind, token.text))
+    return found
 
 
 def to_number(value: Value) -> float:

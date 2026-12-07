@@ -438,8 +438,10 @@ STUB
 
 AUDIT='Private subscription: audit; egress logged, not blocked.'
 
+# The step outputs of a downgrade: build is the accepted build record without
+# its trailing space, which the audit recheck requires to stay first and only.
 _audit_output() {
-	printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s' "$1" "$2"
+	printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\nbuild=%s' "$1" "$2" "${BUILD_STANDARD% }"
 }
 
 _downgrade() {
@@ -942,6 +944,18 @@ STUB
 	_verify "$ALLOW"
 	assert_failure 1
 	assert_output --partial "does not carry egress_policy block"
+}
+
+@test "verify-harden-runner-agent: the eBPF agent is never accepted in audit mode" {
+	# The opt-in accepts the eBPF agent with its proof of block mode; a
+	# subscription downgrade means there is none, so the job fails.
+	_ebpf_agent
+	printf '%s\n' "A subscription is required for private repositories." >"$ROOT/home/agent/annotation.log"
+	printf '{"egress_policy":"audit"}' >"$ROOT/home/agent/agent.json"
+	_verify "$ALLOW" REPOSITORY_PRIVATE=true GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
+	assert_failure 1
+	assert_output "::error title=harden-runner agent failed::the ebpf agent reports a private subscription downgrade; only the standard agent is accepted in audit mode"
+	[[ ! -s "$BATS_TEST_TMPDIR/out" ]]
 }
 
 @test "verify-harden-runner-agent: the switch on leaves the standard agent unchanged" {

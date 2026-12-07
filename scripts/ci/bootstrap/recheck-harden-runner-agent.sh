@@ -36,8 +36,10 @@
 #     policy and no revert. A step can write agent.log, so it can make the
 #     check fail but cannot be told apart from the agent.
 #   - for a confirmed audit fallback, requires the service active and a readable
-#     agent.log retaining a timestamped build record with a full commit ID and
-#     no initialization-error or reverted-change record. Like the
+#     agent.log whose first record is still the build record the verify step
+#     accepted (HARDEN_RUNNER_BUILD), as its only build record, with no
+#     initialization-error or reverted-change record (trailing diagnostics
+#     included). A restart logs a new build record and fails. Like the
 #     eBPF check, this is conservative: job steps can forge log records and fail
 #     a healthy job. An audit warning is not independent proof of logging.
 #
@@ -63,6 +65,8 @@
 #                        limitation (liveness and failure records checked)
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>; exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
+#   HARDEN_RUNNER_BUILD - steps.verify-harden-runner.outputs.build: the build
+#                        record accepted at startup (set for audit only)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
@@ -100,13 +104,26 @@ case "${HARDEN_RUNNER_AGENT:-}" in
   audit)
     stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
     stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+    log="${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log"
     grep_status=0
-    grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-      "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-    if ((grep_status != 1)) ||
-      ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
-        "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
+    # Stricter than the startup check: with nothing blocked, any agent record
+    # of a revert or initialization error fails, trailing diagnostics included.
+    failure="^${stamp}(Reverted changes|Error in Initialization)"
+    failure+="([^[:alnum:]_].*)?\$"
+    grep -qE "$failure" "$log" 2> /dev/null || grep_status=$?
+    if ((grep_status != 1)); then
       echo "$stopped (agent log unreadable or failed)"
+      exit 1
+    fi
+    # The agent verified at startup must still be the only one: its build
+    # record (steps.verify-harden-runner.outputs.build) is the log's first
+    # record and the only build record. A restart logs a new one.
+    first="$(grep -m 1 -E "^${stamp}" "$log" 2> /dev/null)" || first=""
+    first="${first%"${first##*[![:space:]]}"}" # The output has no trailing space.
+    builds="$(grep -cE "^${stamp}\[buildInfo\]" "$log" 2> /dev/null)" || builds=0
+    if [[ -z "${HARDEN_RUNNER_BUILD:-}" || "$first" != "$HARDEN_RUNNER_BUILD" ||
+      "$builds" != 1 ]]; then
+      echo "$stopped (agent.log no longer starts with the build verified at startup)"
       exit 1
     fi
     echo "Audit agent active; egress is not blocked"

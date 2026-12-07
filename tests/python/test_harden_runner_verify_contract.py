@@ -79,6 +79,8 @@ RECHECK_STEP: dict[str, Any] = {
             "${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}"
         ),
         "HARDEN_RUNNER_AGENT": f"${{{{ steps.{VERIFY_ID}.outputs.agent }}}}",
+        # The audit recheck requires the build record accepted at startup.
+        "HARDEN_RUNNER_BUILD": f"${{{{ steps.{VERIFY_ID}.outputs.build }}}}",
     },
 }
 # The harden step's platform gate. The verify step drops it so the policy

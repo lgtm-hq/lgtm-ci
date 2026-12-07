@@ -29,20 +29,37 @@ write permission, ``id-token: write`` or a secret), so these rules cover it.
 
 Every job that holds a write token must be covered: verified itself, a call
 to a reusable workflow of this repository (whose jobs are verified in turn),
-or gated by a verified prerequisite through ``needs`` with no status function
-(``always()``, ``failure()``, ``cancelled()``) in the ``if:`` of the gated
-jobs. Anything else, and a verified job whose token scope is undeclared, is a
-:class:`DerivationError`.
+or gated by a verified prerequisite through ``needs``. A gate counts only when
+its failed verification fails it (no ``continue-on-error``, no ``if:`` on its
+verify step) and no gated job's ``if:`` calls a status function (``success()``,
+``always()``, ``failure()``, ``cancelled()``, in any case), which would replace
+the implicit ``success()`` guard. Anything else is a :class:`DerivationError`:
+an uncovered write job, a verified job whose token scope is undeclared, and an
+expression ``actions_expressions.py`` cannot read with certainty.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
+# The expression reader lives beside this script; a caller that loads this
+# module by path may not have its directory on sys.path yet.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+# pylint: disable-next=wrong-import-position
+from actions_expressions import (  # noqa: E402
+    ExpressionError,
+    calls_status_function,
+    embedded,
+    secret_reads,
+    strings,
+)
 
 ENV_NAME = "EGRESS_BLOCK_REQUIRED"
 VERIFY_NAME = "Verify harden-runner agent"
@@ -68,11 +85,6 @@ READ_ONLY_SECRETS = frozenset(
     },
 )
 
-_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-_SECRET = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)")
-# ``secrets`` not followed by ``.name``: toJSON(secrets), secrets[...] and the like.
-_WHOLE_SECRETS = re.compile(r"\bsecrets\b(?!\.[A-Za-z_])")
-_STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
 # A call to a reusable workflow of this repository, from its own workflows
 # (relative) or from a caller-owned example (pinned).
 _LOCAL_REUSABLE = re.compile(
@@ -113,15 +125,49 @@ def has_write_permission(permissions: Any) -> bool:
     return isinstance(permissions, dict) and "write" in permissions.values()
 
 
-def _expressions(workflow: Mapping[str, Any], job: Mapping[str, Any]) -> list[str]:
-    """Return every ``${{ }}`` expression of a job and of the workflow's ``env:``.
+def _without_generated_value(job: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of a job without its verify step's generated value."""
+    steps = []
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and step.get("name") == VERIFY_NAME:
+            env = dict(step.get("env") or {})
+            env.pop(ENV_NAME, None)
+            step = {**step, "env": env}
+        steps.append(step)
+    return {**job, "steps": steps}
 
-    Secrets reach a job only through expressions, so comments and shell text
-    that merely name a secret do not count.
+
+def _secret_reads(
+    workflow: Mapping[str, Any],
+    job: Mapping[str, Any],
+) -> tuple[set[str], bool]:
+    """Return the secrets a job and the workflow's ``env:`` read.
+
+    Secrets reach a job only through ``${{ }}`` expressions, so comments and
+    shell text that merely name a secret do not count. Every parsed string is
+    read as it is, with no reserialization. The verify step's own generated
+    ``EGRESS_BLOCK_REQUIRED`` is output, not input: a secret it names is not
+    read by the job, so a check left over from a removed secret does not keep
+    itself alive.
+
+    Returns:
+        The named secrets, upper-cased, and whether the whole context is read.
+
+    Raises:
+        DerivationError: For an expression that cannot be read with certainty.
     """
-    scopes = [workflow.get("env") or {}, job]
-    text = yaml.safe_dump(scopes, sort_keys=True, width=1 << 20)
-    return _EXPRESSION.findall(text)
+    names: set[str] = set()
+    whole = job.get("secrets") == "inherit"
+    scopes = [workflow.get("env") or {}, _without_generated_value(job)]
+    try:
+        for text in strings(scopes):
+            for expression in embedded(text):
+                reads = secret_reads(expression)
+                names |= reads.names
+                whole = whole or reads.whole
+    except ExpressionError as error:
+        raise DerivationError(f"cannot read an expression: {error}") from error
+    return names, whole
 
 
 def write_secrets(workflow: Mapping[str, Any], job: Mapping[str, Any]) -> list[str]:
@@ -132,17 +178,13 @@ def write_secrets(workflow: Mapping[str, Any], job: Mapping[str, Any]) -> list[s
         job: One of its jobs.
 
     Returns:
-        The secret names, sorted and unique.
+        The secret names, upper-cased, sorted and unique.
+
+    Raises:
+        DerivationError: For an expression that cannot be read with certainty.
     """
-    expressions = " ".join(_expressions(workflow, job))
-    return sorted(set(_SECRET.findall(expressions)) - READ_ONLY_SECRETS)
-
-
-def _reads_all_secrets(workflow: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
-    """Tell whether a job can read any secret by name."""
-    if job.get("secrets") == "inherit":
-        return True
-    return any(_WHOLE_SECRETS.search(text) for text in _expressions(workflow, job))
+    names, _whole = _secret_reads(workflow, job)
+    return sorted(names - READ_ONLY_SECRETS)
 
 
 def is_verified(job: Mapping[str, Any]) -> bool:
@@ -165,9 +207,10 @@ def _own_value(workflow: Mapping[str, Any], job: Mapping[str, Any]) -> str:
     permissions = effective_permissions(workflow, job)
     if permissions is None or has_write_permission(permissions):
         return STRICT
-    if _reads_all_secrets(workflow, job):
+    read, whole = _secret_reads(workflow, job)
+    if whole:
         return STRICT
-    names = write_secrets(workflow, job)
+    names = sorted(read - READ_ONLY_SECRETS)
     if not names:
         return ORDINARY
     return "${{ " + " || ".join(f"secrets.{name} != ''" for name in names) + " }}"
@@ -180,8 +223,36 @@ def _needs(job: Mapping[str, Any]) -> list[str]:
 
 
 def _status_gated(job: Mapping[str, Any]) -> bool:
-    """Tell whether a job is skipped when a job it needs fails."""
-    return not _STATUS_FUNCTION.search(str(job.get("if", "")))
+    """Tell whether a job is skipped when a job it needs fails.
+
+    An ``if:`` that calls any status function, ``success()`` included and in
+    any case, replaces the implicit ``success()`` guard; one that cannot be
+    read counts as such.
+    """
+    return not calls_status_function(job.get("if"))
+
+
+def can_gate(job: Mapping[str, Any]) -> bool:
+    """Tell whether a verified job's failed verification fails the job.
+
+    A job with ``continue-on-error`` reports success when its verify step
+    fails, and a verify step with ``continue-on-error`` or its own ``if:`` can
+    fail or be skipped without failing the job. Either way the jobs that need
+    it still run, so such a job is no gate.
+
+    Args:
+        job: A verified job.
+
+    Returns:
+        True when nothing lets the job succeed past its verify step.
+    """
+    if job.get("continue-on-error", False) is not False:
+        return False
+    return all(
+        "continue-on-error" not in step and "if" not in step
+        for step in job.get("steps") or []
+        if isinstance(step, dict) and step.get("name") == VERIFY_NAME
+    )
 
 
 def gates(jobs: Mapping[str, Mapping[str, Any]], job_id: str) -> set[str]:
@@ -189,8 +260,9 @@ def gates(jobs: Mapping[str, Mapping[str, Any]], job_id: str) -> set[str]:
 
     A failed job skips each job that needs it, unless that job's ``if:`` has a
     status function. So a verified job gates ``job_id`` when it is reachable
-    through ``needs`` and every job on the way, ``job_id`` included, is skipped
-    when what it needs fails.
+    through ``needs``, every job on the way, ``job_id`` included, is skipped
+    when what it needs fails, and its verification failing fails it
+    (:func:`can_gate`).
 
     Args:
         jobs: The workflow's jobs.
@@ -209,7 +281,7 @@ def gates(jobs: Mapping[str, Mapping[str, Any]], job_id: str) -> set[str]:
             if need in seen or need not in jobs:
                 continue
             seen.add(need)
-            if is_verified(jobs[need]):
+            if is_verified(jobs[need]) and can_gate(jobs[need]):
                 found.add(need)
             pending.append(need)
     return found
@@ -239,22 +311,29 @@ def derive(
         The value per verified job id.
 
     Raises:
-        DerivationError: For a verified job without declared permissions, or a
-            job holding a write token that no verify step covers.
+        DerivationError: For a verified job without declared permissions, a job
+            holding a write token that no verify step covers, or an expression
+            that cannot be read with certainty.
     """
     jobs: dict[str, Mapping[str, Any]] = {
         str(job_id): job for job_id, job in (workflow.get("jobs") or {}).items()
     }
     values: dict[str, str] = {}
     problems: list[str] = []
+    own: dict[str, str] = {}
     for job_id, job in jobs.items():
+        try:
+            own[job_id] = _own_value(workflow, job)
+        except DerivationError as error:
+            problems.append(f"{name} {job_id}: {error}")
+            own[job_id] = STRICT
         if not is_verified(job):
             continue
         if effective_permissions(workflow, job) is None:
             problems.append(f"{name} {job_id}: no permissions declared")
-        values[job_id] = _own_value(workflow, job)
+        values[job_id] = own[job_id]
     for job_id, job in jobs.items():
-        if is_verified(job) or _own_value(workflow, job) == ORDINARY:
+        if is_verified(job) or own[job_id] == ORDINARY:
             continue
         if _local_reusable(job, reusables):
             continue
@@ -282,6 +361,7 @@ __all__ = [
     "effective_permissions",
     "gates",
     "has_write_permission",
+    "can_gate",
     "is_verified",
     "write_secrets",
 ]

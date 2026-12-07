@@ -521,6 +521,13 @@ jobs:
                   "subscription annotation on a public or unknown repository"
                 exit 1
               fi
+              # Audit is accepted for the standard agent only: the eBPF opt-in accepts
+              # that agent with its own proof of block mode, which audit cannot give.
+              if [[ "$agent" != standard ]]; then
+                echo "${failed}the ${agent} agent reports a private subscription downgrade;" \
+                  "only the standard agent is accepted in audit mode"
+                exit 1
+              fi
               private_audit=true
               ;;
             1) ;;
@@ -530,7 +537,7 @@ jobs:
               ;;
           esac
 
-          if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
+          if [[ "$agent" == ebpf ]]; then
             # The eBPF agent's own evidence of block mode replaces resolved.conf, which
             # it never changes: every feature-flag line it logs has NetMode:ebpf, and
             # its tracer logs "block-policy applied", which can follow Initialized by
@@ -639,8 +646,8 @@ jobs:
             echo "::$level title=private repository egress audit::$line"
             [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
             [[ -z "${GITHUB_OUTPUT:-}" ]] ||
-              printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\n' "$outcome" "$reason" \
-                >> "$GITHUB_OUTPUT"
+              printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\nbuild=%s\n' \
+                "$outcome" "$reason" "${builds%"${builds##*[![:space:]]}"}" >> "$GITHUB_OUTPUT"
             [[ "$outcome" == continued ]] || exit 1
             exit 0
           fi
@@ -775,6 +782,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_BUILD: ${{ steps.verify-harden-runner.outputs.build }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -810,13 +818,26 @@ jobs:
             audit)
               stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
               stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              log="${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log"
               grep_status=0
-              grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-                "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null || grep_status=$?
-              if ((grep_status != 1)) ||
-                ! grep -qE "^${stamp}\[buildInfo\] .*commit=[0-9a-f]{40}( |\$)" \
-                  "${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log" 2> /dev/null; then
+              # Stricter than the startup check: with nothing blocked, any agent record
+              # of a revert or initialization error fails, trailing diagnostics included.
+              failure="^${stamp}(Reverted changes|Error in Initialization)"
+              failure+="([^[:alnum:]_].*)?\$"
+              grep -qE "$failure" "$log" 2> /dev/null || grep_status=$?
+              if ((grep_status != 1)); then
                 echo "$stopped (agent log unreadable or failed)"
+                exit 1
+              fi
+              # The agent verified at startup must still be the only one: its build
+              # record (steps.verify-harden-runner.outputs.build) is the log's first
+              # record and the only build record. A restart logs a new one.
+              first="$(grep -m 1 -E "^${stamp}" "$log" 2> /dev/null)" || first=""
+              first="${first%"${first##*[![:space:]]}"}" # The output has no trailing space.
+              builds="$(grep -cE "^${stamp}\[buildInfo\]" "$log" 2> /dev/null)" || builds=0
+              if [[ -z "${HARDEN_RUNNER_BUILD:-}" || "$first" != "$HARDEN_RUNNER_BUILD" ||
+                "$builds" != 1 ]]; then
+                echo "$stopped (agent.log no longer starts with the build verified at startup)"
                 exit 1
               fi
               echo "Audit agent active; egress is not blocked"

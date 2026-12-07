@@ -43,7 +43,9 @@
 #   - The audit outcome goes to the annotation (warning when the job
 #     continues, error when it fails, both titled "private repository egress
 #     audit"), the step summary and the step outputs agent=audit,
-#     audit-outcome=continued|failed and audit-reason=ordinary-job,
+#     build=<the accepted build record, which the audit recheck requires to
+#     stay first and only>, audit-outcome=continued|failed and
+#     audit-reason=ordinary-job,
 #     write-token-job or require-egress-block.
 #   - The agent writes Initialized before it reads its setup error channel, so
 #     a setup error can still revert it just after. After Initialized the
@@ -326,6 +328,13 @@ case "$grep_status" in
         "subscription annotation on a public or unknown repository"
       exit 1
     fi
+    # Audit is accepted for the standard agent only: the eBPF opt-in accepts
+    # that agent with its own proof of block mode, which audit cannot give.
+    if [[ "$agent" != standard ]]; then
+      echo "${failed}the ${agent} agent reports a private subscription downgrade;" \
+        "only the standard agent is accepted in audit mode"
+      exit 1
+    fi
     private_audit=true
     ;;
   1) ;;
@@ -335,7 +344,7 @@ case "$grep_status" in
     ;;
 esac
 
-if [[ "$agent" == ebpf && "$private_audit" != true ]]; then
+if [[ "$agent" == ebpf ]]; then
   # The eBPF agent's own evidence of block mode replaces resolved.conf, which
   # it never changes: every feature-flag line it logs has NetMode:ebpf, and
   # its tracer logs "block-policy applied", which can follow Initialized by
@@ -444,8 +453,8 @@ sys.exit(not (isinstance(config, dict) and config.get("egress_policy") in ("bloc
   echo "::$level title=private repository egress audit::$line"
   [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
   [[ -z "${GITHUB_OUTPUT:-}" ]] ||
-    printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\n' "$outcome" "$reason" \
-      >> "$GITHUB_OUTPUT"
+    printf 'agent=audit\naudit-outcome=%s\naudit-reason=%s\nbuild=%s\n' \
+      "$outcome" "$reason" "${builds%"${builds##*[![:space:]]}"}" >> "$GITHUB_OUTPUT"
   [[ "$outcome" == continued ]] || exit 1
   exit 0
 fi
