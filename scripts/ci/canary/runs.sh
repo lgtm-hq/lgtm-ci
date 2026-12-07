@@ -581,7 +581,7 @@ poll_runs() {
 				fi
 				now="$(date +%s)"
 				if [[ -n "${started[$file]:-}" ]]; then
-					((now - started[$file] < CANARY_TIMEOUT_SECONDS)) || conclusion=timeout
+					((now - started[$file] < CANARY_TIMEOUT_SECONDS)) || conclusion="timeout"
 				elif [[ -z "$conclusion" ]] && ((now >= queue_deadline)); then
 					if ((row_list_ok)); then conclusion=queued-timeout; else conclusion=monitoring_failed; fi
 				elif [[ -z "$conclusion" && "$status" == queued && -n "$id" && "${CANARY_DISPATCH:-false}" == true &&

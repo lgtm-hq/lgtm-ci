@@ -4,7 +4,7 @@
 #
 # Source of truth for the inline "Verify harden-runner agent" steps that follow
 # every step-security/harden-runner step in .github/workflows (#1203, #1450).
-# The pinned harden-runner (v2.22.3) logs an agent startup failure, or skips
+# harden-runner (observed from v2.22.3) logs an agent startup failure, or skips
 # the agent outright, and still exits 0, so the job would run unhardened. The
 # step stays inline because it runs before any checkout: nothing else is on
 # disk. scripts/ci/bootstrap/sync_inline_blocks.py copies the lines between
@@ -189,8 +189,8 @@ agent_errors() (
     line="${line:0:512}"
     printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
     shown=$((shown + 1))
-  done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-    grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+  done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+    < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
   if ((shown == 0)); then
     echo "agent.log has no agent start-up error line"
   fi

@@ -248,6 +248,47 @@ def _report(
     return 1 if problems else 0
 
 
+def sync_trivy_installer(root: Path, check: bool) -> bool:
+    """Generate the self-contained installer from central pins without executing them.
+
+    Args:
+        root: Repository root containing the template and versions.env.
+        check: Detect drift without changing the generated installer.
+
+    Returns:
+        Whether the installer matches the pins, after writing when requested.
+
+    Raises:
+        MarkerError: When pins or template placeholders are malformed.
+    """
+    rules = {
+        "DEFAULT_TRIVY_VERSION": r"[0-9]+\.[0-9]+\.[0-9]+",
+        "DEFAULT_TRIVY_SHA256_LINUX_AMD64": r"[a-f0-9]{64}",
+        "DEFAULT_TRIVY_SHA256_LINUX_ARM64": r"[a-f0-9]{64}",
+    }
+    pins = re.findall(
+        r'^\s*(DEFAULT_TRIVY_\w+)="([^"]*)"(?: # [^\n]+)?$',
+        (root / "scripts/ci/versions.env").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if len(pins) != len(rules) or dict(pins).keys() != rules.keys():
+        raise MarkerError("Trivy needs exactly one version and two central digests")
+    path = root / "scripts/ci/bootstrap/install-verified-trivy.sh"
+    text = path.with_suffix(".sh.in").read_text(encoding="utf-8")
+    for key, value in pins:
+        token = f"@{key}@"
+        if not re.fullmatch(rules[key], value) or token not in text:
+            raise MarkerError(f"Invalid Trivy pin or template placeholder: {key}")
+        text = text.replace(token, value)
+    if path.exists() and path.read_bytes() == text.encode("utf-8"):
+        return True
+    if check:
+        return False
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return True
+
+
 def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     """Rewrite or check every workflow in some directories.
 
@@ -259,6 +300,12 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     Returns:
         Process exit code: 0 when in sync (or rewritten), 1 otherwise.
     """
+    if not sync_trivy_installer(root, check=check):
+        print(
+            "sync-inline-blocks: generated Trivy installer differs from central pins",
+            file=sys.stderr,
+        )
+        return 1
     bodies = {block_id: generated_body(block_id, root) for block_id in BLOCKS}
     totals = dict.fromkeys(BLOCKS, 0)
     drifted: list[str] = []

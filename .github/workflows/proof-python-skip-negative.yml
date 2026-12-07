@@ -20,7 +20,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: github.com:443 api.github.com:443
@@ -123,8 +123,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi
@@ -478,7 +478,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: github.com:443 api.github.com:443
@@ -581,8 +581,8 @@ jobs:
               line="${line:0:512}"
               printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
               shown=$((shown + 1))
-            done < <(head -c 1048576 -- "$agent_log" 2> /dev/null |
-              grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$") 2> /dev/null
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
             if ((shown == 0)); then
               echo "agent.log has no agent start-up error line"
             fi

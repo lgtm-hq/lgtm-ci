@@ -29,6 +29,12 @@ NODE_BUDGET = 200_000
 # of this file far from the interpreter's recursion limit.
 MAX_DEPTH = 64
 
+# Nesting past what the parser can hold. The pure-Python composer raises
+# RecursionError; PyYAML 6.0.4's libyaml scanner raises a ScannerError with
+# this problem text instead. Both are reported the same way.
+TOO_DEEP = "not valid YAML: nested too deeply to be parsed"
+LIBYAML_TOO_DEEP = "exceeded maximum nesting depth"
+
 SCALAR = "scalar"
 MAPPING = "mapping"
 SEQUENCE = "sequence"
@@ -197,10 +203,12 @@ def parse(text: str) -> tuple[Node | None, list[tuple[int, str]]]:
     except Unreadable as error:
         return None, [(error.line, error.message)]
     except RecursionError:
-        return None, [(1, "not valid YAML: nested too deeply to be parsed")]
+        return None, [(1, TOO_DEEP)]
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "cannot be parsed"
+        if problem == LIBYAML_TOO_DEEP:
+            return None, [(1, TOO_DEEP)]
         return None, [(mark.line + 1 if mark else 1, f"not valid YAML: {problem}")]
     problems: list[tuple[int, str]] = []
     for node, _ in walk(root) if root else []:
