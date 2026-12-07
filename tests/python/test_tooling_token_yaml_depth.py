@@ -49,7 +49,7 @@ def test_libyaml_depth_limit_is_the_stable_problem(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """libyaml's depth ScannerError gives the same message, not its own text."""
-    mark = yaml.Mark("<unicode string>", 1000, 0, 1000, None, None)
+    mark = yaml.Mark("<unicode string>", 1000, 0, 1000, None, 0)
 
     def compose(*_args: Any, **_kwargs: Any) -> None:
         """Fail as the PyYAML 6.0.4 libyaml scanner does past its depth limit."""
