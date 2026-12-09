@@ -121,3 +121,103 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/format-semantic-pr-title-failure-comm
 	assert_failure
 	assert_output --partial "SQUASH_ERROR is required"
 }
+
+@test "format-semantic-pr-title-failure-comment: a lint failure says the message does not pass and what to fix (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	run env SQUASH_STATUS=failed SQUASH_ERROR="x [type-empty]" ALLOWED_TYPES=feat \
+		COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Squash commit message check failed' "$comment_file"
+	assert_success
+	run grep -F "does not pass" "$comment_file"
+	assert_success
+	run grep -F '**Details:**' "$comment_file"
+	assert_success
+}
+
+@test "format-semantic-pr-title-failure-comment: a config error does not blame the title (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	run env SQUASH_STATUS=config-error SQUASH_ERROR="commitlint exited 1 before it could check" \
+		ALLOWED_TYPES=feat COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Squash commit message check could not run' "$comment_file"
+	assert_success
+	run grep -F "could not load this repository's config" "$comment_file"
+	assert_success
+	run grep -F "This is not a verdict on the" "$comment_file"
+	assert_success
+	run grep -F "Why the check could not run" "$comment_file"
+	assert_success
+	# The lint-failure wording and its advice to fix the title must not appear.
+	run grep -F "does not pass" "$comment_file"
+	assert_failure
+	run grep -F "check failed" "$comment_file"
+	assert_failure
+	run grep -F 'commitlint exited 1 before it could check' "$comment_file"
+	assert_success
+}
+
+@test "format-semantic-pr-title-failure-comment: an image error says the image did not pull and to re-run (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	run env SQUASH_STATUS=image-error SQUASH_ERROR="The lintro image could not be pulled" \
+		ALLOWED_TYPES=feat COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Squash commit message check could not run' "$comment_file"
+	assert_success
+	run grep -F "could not be pulled" "$comment_file"
+	assert_success
+	run grep -F "re-run the check" "$comment_file"
+	assert_success
+	run grep -F "egress-preset: github-packages" "$comment_file"
+	assert_success
+	run grep -F "does not pass" "$comment_file"
+	assert_failure
+}
+
+@test "format-semantic-pr-title-failure-comment: no status is a lint failure, as before (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	run env SQUASH_STATUS="" SQUASH_ERROR="x [type-empty]" ALLOWED_TYPES=feat \
+		COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Squash commit message check failed' "$comment_file"
+	assert_success
+}
+
+@test "format-semantic-pr-title-failure-comment: a config error beside a title error is appended as not checked (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	run env SEMANTIC_ERROR="No release type found" SQUASH_STATUS=config-error \
+		SQUASH_ERROR="commitlint exited 1 before it could check" \
+		ALLOWED_TYPES=feat COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Semantic PR title check failed' "$comment_file"
+	assert_success
+	run grep -F '**Squash commit message not checked**' "$comment_file"
+	assert_success
+	run grep -F '**Squash commit message** (what the merge will commit' "$comment_file"
+	assert_failure
+	run grep -F 'commitlint exited 1 before it could check' "$comment_file"
+	assert_success
+}
+
+@test "format-semantic-pr-title-failure-comment: the squash status text cannot be set from the report (#1797)" {
+	local comment_file="${BATS_TEST_TMPDIR}/comment.md"
+
+	# A report cannot pick the heading: only SQUASH_STATUS does, and an unknown value is a lint failure.
+	run env SQUASH_STATUS='image-error; $(touch '"${BATS_TEST_TMPDIR}"'/pwned)' SQUASH_ERROR="x" ALLOWED_TYPES=feat \
+		COMMENT_FILE="$comment_file" bash "$SCRIPT"
+
+	assert_success
+	run grep -F '### Squash commit message check failed' "$comment_file"
+	assert_success
+	[[ ! -e "${BATS_TEST_TMPDIR}/pwned" ]]
+}

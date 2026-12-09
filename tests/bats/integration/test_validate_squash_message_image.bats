@@ -160,3 +160,13 @@ EOF
 	assert_failure
 	assert_equal "$(status_of)" "config-error"
 }
+
+@test "image: a config without rules exits 9 and is skipped, even when the message says 'Please add rules'" {
+	printf 'rules: {}\n' >"$WS/.commitlintrc.yaml"
+	check 'feat: x (#1)'
+	assert_success
+	assert_equal "$(status_of)" "skipped"
+	check 'feat: Please add rules (#1)'
+	assert_success
+	assert_equal "$(status_of)" "skipped"
+}

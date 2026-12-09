@@ -105,6 +105,59 @@ def commit_entry(commit: dict[str, Any]) -> str:
     return f"* {title}\n\n{body}" if body else f"* {title}"
 
 
+def fallback_reason(title_setting: str, message_setting: str) -> str:
+    """Say why the settings were not enough, naming the one that is missing.
+
+    Args:
+        title_setting: The resolved title setting, empty when nothing gave it.
+        message_setting: The resolved message setting, empty when nothing gave it.
+
+    Returns:
+        A sentence for the log and the ``reason`` output.
+    """
+    names = {
+        "squash-merge-commit-title": title_setting,
+        "squash-merge-commit-message": message_setting,
+    }
+    missing = [name for name, value in names.items() if not value]
+    why = (
+        f"the API did not return {' and '.join(missing)} (the squash settings need "
+        f"push access) and no input gave {'it' if len(missing) == 1 else 'them'}"
+    )
+    given = [f"{name} {value}" for name, value in names.items() if value]
+    if given:
+        why += f"; the {given[0]} that was given is not used on its own"
+    return why
+
+
+def single_commit_message(
+    pr: dict[str, Any],
+    commits: list[dict[str, Any]],
+    message_setting: str = "",
+) -> str:
+    """Compose what a one-commit squash uses when the title setting is unknown.
+
+    With ``COMMIT_OR_PR_TITLE`` a pull request of exactly one commit is squashed
+    under that commit's title, not the PR title, so the title-only fallback lints
+    this message as well. The body follows ``message_setting`` when it is known,
+    else it is the commit's own body (``COMMIT_MESSAGES``).
+
+    Args:
+        pr: The pull request (``number``, ``title``, ``body``).
+        commits: Its commits; merge commits are ignored.
+        message_setting: ``PR_BODY``, ``COMMIT_MESSAGES`` or ``BLANK``; empty when
+            not known.
+
+    Returns:
+        The message, or an empty string unless the pull request has exactly one
+        commit that is not a merge commit.
+    """
+    real = [c for c in commits if len(c.get("parents") or []) < 2]
+    if len(real) != 1:
+        return ""
+    return compose(pr, real, "COMMIT_OR_PR_TITLE", message_setting or "COMMIT_MESSAGES")
+
+
 def compose(
     pr: dict[str, Any],
     commits: list[dict[str, Any]],

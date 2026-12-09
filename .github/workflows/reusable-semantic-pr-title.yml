@@ -718,6 +718,8 @@ jobs:
           TITLE_SETTING_INPUT: ${{ inputs.squash-merge-commit-title }}
           MESSAGE_SETTING_INPUT: ${{ inputs.squash-merge-commit-message }}
           MESSAGE_FILE: ${{ runner.temp }}/squash-message.txt
+          # Checked first: without a commitlint config the run is a notice and a skip.
+          WORKSPACE: ${{ github.workspace }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/compose_squash_message.py
       - name: Validate squash commit message
         id: squash
@@ -727,6 +729,8 @@ jobs:
         continue-on-error: true
         env:
           MESSAGE_FILE: ${{ runner.temp }}/squash-message.txt
+          # Set in the title-only fallback of a one-commit pull request, else empty.
+          EXTRA_MESSAGE_FILE: ${{ steps.squash-compose.outputs.extra-message-file }}
           LINTRO_IMAGE: ${{ inputs.lintro-image }}
           WORKSPACE: ${{ github.workspace }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-squash-message.sh
@@ -746,6 +750,7 @@ jobs:
           LENGTH_ERROR: ${{ steps.length.outputs.error }}
           SEMANTIC_ERROR: ${{ steps.semantic.outputs.error_message }}
           SQUASH_ERROR: ${{ steps.squash.outputs.error }}
+          SQUASH_STATUS: ${{ steps.squash.outputs.status }}
           ALLOWED_TYPES: ${{ steps.prepare.outputs.types }}
           COMMENT_FILE: semantic-pr-title-failure.md
         run: >-

@@ -422,3 +422,18 @@ squash_step_block() {
 	refute_output --partial "merge_group"
 	assert_output --partial "== 'pull_request'"
 }
+
+@test "reusable-semantic-pr-title: the compose step gets the workspace so it can look for a config first" {
+	run squash_step_block "Compose squash commit message"
+	assert_output --partial "WORKSPACE: \${{ github.workspace }}"
+}
+
+@test "reusable-semantic-pr-title: the validate step gets the extra message file the compose step wrote" {
+	run squash_step_block "Validate squash commit message"
+	assert_output --partial "EXTRA_MESSAGE_FILE: \${{ steps.squash-compose.outputs.extra-message-file }}"
+}
+
+@test "reusable-semantic-pr-title: the failure comment gets the squash status to word its text" {
+	run squash_step_block "Format semantic PR title failure comment"
+	assert_output --partial "SQUASH_STATUS: \${{ steps.squash.outputs.status }}"
+}

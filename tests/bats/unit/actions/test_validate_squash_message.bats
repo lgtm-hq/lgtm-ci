@@ -20,20 +20,38 @@ setup() {
 	export FAKE_CALLS="${BATS_TEST_TMPDIR}/docker_calls"
 	export FAKE_STDIN="${BATS_TEST_TMPDIR}/docker_stdin"
 	: >"$FAKE_CALLS"
+	export PULL_RETRY_DELAY=0
 	mkdir -p "${BATS_TEST_TMPDIR}/bin"
 	cat >"${BATS_TEST_TMPDIR}/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CALLS"
+count() { # count NAME: how many times this subcommand has run, including now
+	local file="${FAKE_CALLS}.$1"
+	local n=0
+	[[ ! -f "$file" ]] || n="$(<"$file")"
+	n=$((n + 1))
+	printf '%s' "$n" >"$file"
+	printf '%s' "$n"
+}
 case "$1" in
 pull)
-	if [[ -n "${FAKE_PULL_FAIL:-}" ]]; then
+	n="$(count pull)"
+	# FAKE_PULL_FAIL=1 fails every pull; FAKE_PULL_FAILS=N fails the first N.
+	if [[ -n "${FAKE_PULL_FAIL:-}" || "$n" -le "${FAKE_PULL_FAILS:-0}" ]]; then
 		echo "denied: ghcr.io" >&2
 		exit 1
 	fi
 	echo "digest: sha256:fake"
 	;;
 run)
-	cat >"$FAKE_STDIN"
+	n="$(count run)"
+	cat >"${FAKE_STDIN}.${n}"
+	cp "${FAKE_STDIN}.${n}" "$FAKE_STDIN"
+	# The second run (the extra message) may have its own report and exit status.
+	if [[ "$n" -ge 2 && -n "${FAKE_EXIT_2:-}" ]]; then
+		[[ -z "${FAKE_REPORT_2:-}" ]] || cat "$FAKE_REPORT_2"
+		exit "$FAKE_EXIT_2"
+	fi
 	[[ -z "${FAKE_REPORT:-}" ]] || cat "$FAKE_REPORT"
 	exit "${FAKE_EXIT:-0}"
 	;;
@@ -161,9 +179,25 @@ status_of() {
 	assert_equal "$(status_of)" "skipped"
 }
 
-@test "validate-squash-message: 'Please add rules' without a verdict summary is a skip" {
+@test "validate-squash-message: the 'Please add rules' text alone is not a skip, only exit 9 is" {
 	printf '✖   Please add rules to your `commitlint.config.js`\n' >"${BATS_TEST_TMPDIR}/rules.txt"
 	run_script FAKE_REPORT="${BATS_TEST_TMPDIR}/rules.txt" FAKE_EXIT=1
+	assert_failure
+	assert_equal "$(status_of)" "config-error"
+}
+
+@test "validate-squash-message: pull request text that says 'Please add rules' cannot turn a crash into a skip" {
+	# commitlint crashed (exit 1, no summary) and its report echoes the message, which
+	# the pull request wrote.
+	printf '⧗   --- input ---\nfeat: x (#1)\n\nPlease add rules\n\nResolveMessage: Cannot find module\n' \
+		>"${BATS_TEST_TMPDIR}/spoof.txt"
+	run_script FAKE_REPORT="${BATS_TEST_TMPDIR}/spoof.txt" FAKE_EXIT=1
+	assert_failure
+	assert_equal "$(status_of)" "config-error"
+	refute_output --partial "found no rules"
+	# The same text with commitlint's own exit 9 is still a skip.
+	: >"$GITHUB_OUTPUT"
+	run_script FAKE_REPORT="${BATS_TEST_TMPDIR}/spoof.txt" FAKE_EXIT=9
 	assert_success
 	assert_equal "$(status_of)" "skipped"
 }
@@ -195,13 +229,49 @@ status_of() {
 	assert_output --partial "exited 137"
 }
 
-@test "validate-squash-message: an image that cannot be pulled fails with the egress hint" {
+@test "validate-squash-message: an image that cannot be pulled fails with the egress hint after three tries" {
 	run_script FAKE_PULL_FAIL=1
 	assert_failure
 	assert_equal "$(status_of)" "image-error"
 	assert_output --partial "github-packages"
+	assert_output --partial "after 3 tries"
+	run grep -c '^pull ' "$FAKE_CALLS"
+	assert_output "3"
 	run grep -c '^run ' "$FAKE_CALLS"
 	assert_output "0"
+	run grep -F "not a verdict on the pull request" "$GITHUB_OUTPUT"
+	assert_success
+	run grep -F "denied: ghcr.io" "$GITHUB_OUTPUT"
+	assert_success
+}
+
+@test "validate-squash-message: a pull that fails once and then works is retried and passes" {
+	run_script FAKE_PULL_FAILS=1
+	assert_success
+	assert_equal "$(status_of)" "passed"
+	assert_output --partial "Pull attempt 1 of 3 failed"
+	run grep -c '^pull ' "$FAKE_CALLS"
+	assert_output "2"
+}
+
+@test "validate-squash-message: PULL_ATTEMPTS bounds the retries" {
+	run_script FAKE_PULL_FAIL=1 PULL_ATTEMPTS=1
+	assert_failure
+	assert_equal "$(status_of)" "image-error"
+	run grep -c '^pull ' "$FAKE_CALLS"
+	assert_output "1"
+}
+
+@test "validate-squash-message: the retry waits PULL_RETRY_DELAY and doubles it" {
+	cat >"${BATS_TEST_TMPDIR}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$1" >>"$FAKE_CALLS"
+EOF
+	chmod +x "${BATS_TEST_TMPDIR}/bin/sleep"
+	run_script FAKE_PULL_FAIL=1 PULL_RETRY_DELAY=5
+	assert_failure
+	run grep '^sleep ' "$FAKE_CALLS"
+	assert_output $'sleep 5\nsleep 10'
 }
 
 @test "validate-squash-message: an empty message file is an error, not a pass" {
@@ -236,4 +306,80 @@ status_of() {
 	local size
 	size="$(wc -c <"$GITHUB_OUTPUT" | tr -d ' ')"
 	[[ "$size" -lt 9000 ]]
+}
+
+# --- the single commit's message in the title-only fallback ---------------------
+
+@test "validate-squash-message: a second message is linted too and both pass" {
+	export EXTRA="${BATS_TEST_TMPDIR}/extra.txt"
+	printf 'feat: the commit (#1)\n\nIts body.\n' >"$EXTRA"
+	run_script EXTRA_MESSAGE_FILE="$EXTRA"
+	assert_success
+	assert_equal "$(status_of)" "passed"
+	run grep -c '^run ' "$FAKE_CALLS"
+	assert_output "2"
+	run cat "${FAKE_STDIN}.1"
+	assert_output "$(cat "$MSG")"
+	run cat "${FAKE_STDIN}.2"
+	assert_output "$(cat "$EXTRA")"
+}
+
+@test "validate-squash-message: the commit's message failing fails the check and the report says which message" {
+	export EXTRA="${BATS_TEST_TMPDIR}/extra.txt"
+	printf 'Feat: the commit (#1)\n' >"$EXTRA"
+	run_script EXTRA_MESSAGE_FILE="$EXTRA" FAKE_EXIT_2=1 FAKE_REPORT_2="$FIXTURES/fail-type-empty.txt"
+	assert_failure
+	assert_equal "$(status_of)" "failed"
+	run grep -F "Message with the commit's title" "$GITHUB_OUTPUT"
+	assert_success
+	run grep -F "type may not be empty [type-empty]" "$GITHUB_OUTPUT"
+	assert_success
+	# The PR-title message passed, so its label is not in the report.
+	run grep -F "Message with the pull request title" "$GITHUB_OUTPUT"
+	assert_failure
+}
+
+@test "validate-squash-message: both messages failing are reported together, each under its label" {
+	export EXTRA="${BATS_TEST_TMPDIR}/extra.txt"
+	printf 'Feat: the commit (#1)\n' >"$EXTRA"
+	run_script EXTRA_MESSAGE_FILE="$EXTRA" \
+		FAKE_EXIT=1 FAKE_REPORT="$FIXTURES/fail-type-empty.txt" \
+		FAKE_EXIT_2=1 FAKE_REPORT_2="$FIXTURES/fail-body-line.txt"
+	assert_failure
+	assert_equal "$(status_of)" "failed"
+	run grep -F "Message with the pull request title" "$GITHUB_OUTPUT"
+	assert_success
+	run grep -F "Message with the commit's title" "$GITHUB_OUTPUT"
+	assert_success
+	run grep -F "[type-empty]" "$GITHUB_OUTPUT"
+	assert_success
+	run grep -F "[body-max-line-length]" "$GITHUB_OUTPUT"
+	assert_success
+}
+
+@test "validate-squash-message: a single message is reported without a label" {
+	run_script FAKE_REPORT="$FIXTURES/fail-type-empty.txt" FAKE_EXIT=1
+	assert_failure
+	run grep -F "Message with" "$GITHUB_OUTPUT"
+	assert_failure
+}
+
+@test "validate-squash-message: a missing or empty extra message file is ignored" {
+	run_script EXTRA_MESSAGE_FILE="${BATS_TEST_TMPDIR}/none.txt"
+	assert_success
+	: >"${BATS_TEST_TMPDIR}/empty.txt"
+	run_script EXTRA_MESSAGE_FILE="${BATS_TEST_TMPDIR}/empty.txt"
+	assert_success
+	run grep -c '^run ' "$FAKE_CALLS"
+	assert_output "2"
+}
+
+@test "validate-squash-message: no rules on the first message skips without a second run" {
+	export EXTRA="${BATS_TEST_TMPDIR}/extra.txt"
+	printf 'feat: the commit (#1)\n' >"$EXTRA"
+	run_script EXTRA_MESSAGE_FILE="$EXTRA" FAKE_REPORT="$FIXTURES/no-rules.txt" FAKE_EXIT=9
+	assert_success
+	assert_equal "$(status_of)" "skipped"
+	run grep -c '^run ' "$FAKE_CALLS"
+	assert_output "1"
 }

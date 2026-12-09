@@ -3659,12 +3659,12 @@ job's `contents: read` and `pull-requests: write` are unchanged.
 **What is checked.** The message is composed from the repository's squash settings
 (`squash_merge_commit_title` and `squash_merge_commit_message`), read from
 `GET /repos/{owner}/{repo}` or taken from the two `squash-merge-commit-*` inputs, which win. The
-title is the title below plus ` (#N)`, as GitHub appends it. Merge commits of the pull request
-branch never count and never contribute to the body.
+title is the title below followed by a space and `(#N)`, as GitHub appends it. Merge commits of
+the pull request branch never count and never contribute to the body.
 
 <!-- markdownlint-disable MD013 -- composition reference table -->
 
-| Title setting        | Message setting   | Title (before ` (#N)`)                                  | Body                                                                                    |
+| Title setting        | Message setting   | Title (before the `(#N)` suffix)                        | Body                                                                                    |
 | -------------------- | ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `PR_TITLE`           | `BLANK`           | PR title                                                | none                                                                                    |
 | `PR_TITLE`           | `PR_BODY`         | PR title                                                | PR description, wrapped as below                                                        |
@@ -3682,20 +3682,45 @@ words longer than the column. Without that, an ordinary long Markdown line would
 
 Checked against real squash commits in this organisation: the `PR_TITLE` + `BLANK` and the
 `COMMIT_OR_PR_TITLE` + `COMMIT_MESSAGES` shapes match, and the wrapped `PR_BODY` gives the same
-line-length verdict as the commit GitHub made. Not composed, because they are not known before the
-merge: a title or body the merger edits in the merge dialog, and the `Co-authored-by` trailers (and
-the `---------` line before them) GitHub appends. Two shapes are unverified because no repository
+line-length verdict as the commit GitHub made. Two shapes are unverified because no repository
 here uses them: a single-commit `PR_TITLE` + `COMMIT_MESSAGES` squash is composed as the list (the
 commit's title becomes a bullet because the PR title replaced it), and a merge commit is assumed not
 to count toward "exactly one commit".
 
+**Known gaps of the emulation.** The composed message is what GitHub would commit for the
+description and the commits as they are now, not byte for byte. These differences are known and not
+emulated, so a verdict can differ from the real squash commit in these cases only:
+
+- **Indented fences inside list items.** GitHub re-wraps a fenced code block that is indented under
+  a list item as prose; the wrap here leaves any fenced block as written. A long line in such a
+  block can fail `body-max-line-length` here that GitHub would have wrapped. Unindent the fence or
+  shorten the line.
+- **Trailers GitHub appends.** For a pull request with more than one author GitHub adds a
+  `---------` line and `Co-authored-by:` trailers to the body. They are not known before the merge
+  and are not composed, so a rule that reads trailers or counts body lines (`footer-*`,
+  `body-max-length`) sees a shorter message than the commit.
+- **The merge dialog.** A title or body the merger edits there is not known before the merge.
+
 **Where the settings come from.** The repository API returns the two settings only to a caller with
 push access, and the job's `contents: read` token is not one: in this repository's own run the API
-answered without them. So by default the check validates the **pull request title alone** (plus
-` (#N)`), says so in the log of the `Compose squash commit message` step, and still fails on a
-title the config rejects (the `chore(vendors)!:` case). To have the body checked too, name the
-repository's settings with `squash-merge-commit-title` and `squash-merge-commit-message`; they win
-over the API, and nothing here raises the token's permissions to read them.
+answered without them. So by default the check validates the **pull request title alone** (followed
+by a space and `(#N)`), says so in the log of the `Compose squash commit message` step, and still
+fails on a title the config rejects (the `chore(vendors)!:` case). To have the body checked too,
+name the repository's settings with `squash-merge-commit-title` and
+`squash-merge-commit-message`; they win over the API, and nothing here raises the token's
+permissions to read them. If only one of the two inputs is given and the API hides the other,
+the log and the `reason` output name the missing setting, and the check stays title-only: a lone
+setting is not applied.
+
+**Single-commit pull requests in the title-only fallback.** With `COMMIT_OR_PR_TITLE` a squash of
+exactly one commit uses **that commit's** title (and, with `COMMIT_MESSAGES`, its body), not the PR
+title, and 12 repositories in this organisation use that setting. When the settings are not known
+and the pull request has exactly one commit that is not a merge commit, the check therefore lints
+two messages: the PR title as above, and the commit's message (its title followed by `(#N)`, then
+its body; with `squash-merge-commit-message: PR_BODY` the PR description instead, with `BLANK`
+none). A failure of either one fails the check, and the comment says which message it was. A
+known `squash-merge-commit-title: PR_TITLE` skips the second message, and a commit list that cannot
+be read leaves the PR title as the only message, with a warning.
 
 **Which commitlint.** The `commitlint` in the pinned `ghcr.io/lgtm-hq/py-lintro` image
 (`lintro-image`, a digest pin that Renovate keeps in step with the other lintro pins), reading the
@@ -3706,21 +3731,28 @@ pulled without a login, so there is no `packages: read`.
 
 <!-- markdownlint-disable MD013 -- outcome reference table -->
 
-| Outcome        | When                                                                         | Result                         |
-| -------------- | ---------------------------------------------------------------------------- | ------------------------------ |
-| passed         | commitlint exits 0 (warnings are printed)                                    | green                          |
-| failed         | exit 1 with its `found N problems` report                                    | red, report in the comment     |
-| skipped        | no commitlint config in the checkout, or commitlint exit 9 (no rules)        | notice, as lintro does         |
-| config error   | exit 1 or a crash **without** a report: a config or preset that did not load | red, its own error, no verdict |
-| image error    | the image could not be pulled                                                | red                            |
-| egress-skipped | the job's allow-list lacks the image hosts                                   | warning, no check              |
+| Outcome        | When                                                                         | Result                           |
+| -------------- | ---------------------------------------------------------------------------- | -------------------------------- |
+| passed         | commitlint exits 0 (warnings are printed)                                    | green                            |
+| failed         | exit 1 with its `found N problems` report                                    | red, report in the comment       |
+| skipped        | no commitlint config in the checkout (checked first), or commitlint exit 9   | notice, as lintro does           |
+| config error   | exit 1 or a crash **without** a report: a config or preset that did not load | red, its own comment, no verdict |
+| image error    | the image could not be pulled in three tries                                 | red, its own comment             |
+| egress-skipped | the job's allow-list lacks the image hosts                                   | warning, no check                |
 
 <!-- markdownlint-enable MD013 -->
 
-A config is looked for as `commitlint.config.*`, `.commitlintrc*`, or a top-level `commitlint` key
-in `package.json` or `package.yaml`. A config error is deliberately not reported as a lint failure:
-it says the check could not run. On the pinned digest, with the container's network off, a config
-that extends `@commitlint/config-conventional` loads the copy bundled in the image, and a
+A config is looked for first, before the egress gate and any API read, as `commitlint.config.*`,
+`.commitlintrc*`, or a top-level `commitlint` key in `package.json` or `package.yaml`; a repository
+without one gets a notice and no other message, so a `github-minimal` caller with no commitlint
+config sees no egress warning. Only commitlint's own exit code 9 (no rules) skips after that:
+text in its report is never read for a skip, because the report echoes the pull request's own
+title and body. A config error is deliberately not reported as a lint failure: it says the check
+could not run, and its comment says so instead of asking for a title fix. The same holds for an
+image error. The image pull is tried three times, 5 and 10 seconds apart, before it fails.
+
+On the pinned digest, with the container's network off, a config that extends
+`@commitlint/config-conventional` loads the copy bundled in the image, and a
 self-contained config or an inline `parserPreset` object loads. A `parserPreset` named by package,
 and any config that needs `node_modules` the checkout does not have, fail this way until the image
 resolves them (py-lintro is fixing the bundled-preset resolution separately; nothing here works
@@ -3730,7 +3762,9 @@ around it).
 `github-packages` preset adds to `github-minimal`. `egress-preset` keeps its default
 `github-minimal`, so a caller that has not widened its allow-list is not broken: the check is
 skipped with a warning that names the fix. To turn it on, set `egress-preset: github-packages`, or
-add the two hosts to `allowed-endpoints`. Widening egress is the caller's decision; set
+add the two hosts to `allowed-endpoints`. A leading-wildcard entry on the same port
+(`*.githubusercontent.com:443`) counts as covering the host it matches; the check only reads the
+allow-list, it never adds a host or a wildcard. Widening egress is the caller's decision; set
 `validate-squash-message: false` to drop the check.
 
 ### Security audit (lintro + osv-scanner)
