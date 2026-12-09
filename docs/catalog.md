@@ -1030,6 +1030,11 @@ Semantic PR Title
 - **Package managers:** —
 - **Check names:** `Semantic PR Title`
 
+**Limitations:**
+
+- Squash message check needs egress-preset github-packages (ghcr.io); else skipped with a warning
+- Squash settings need push access to read; without them or the squash-merge-commit-* inputs, title only
+
 #### `reusable-site-quality`
 
 Documentation Site Quality Workflow

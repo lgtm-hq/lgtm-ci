@@ -3616,13 +3616,16 @@ By default the workflow posts a marker-based PR comment on validation failure
 and clears it when the title is fixed. Set `post-failure-comment: false` for
 check-only adopters.
 
-| Input                  | Default             | Notes                              |
-| ---------------------- | ------------------- | ---------------------------------- |
-| `post-failure-comment` | `true`              | Opt out for check-only workflows   |
-| `comment-marker`       | `semantic-pr-title` | Upsert marker for failure comments |
-| `max-length`           | `0` (no limit)      | Optional title length cap          |
-| `require-scope`        | `false`             | Passed through to amannn           |
-| `types` / `scopes`     | built-in defaults   | Override only when needed          |
+| Input                                                       | Default                 | Notes                                            |
+| ----------------------------------------------------------- | ----------------------- | ------------------------------------------------ |
+| `post-failure-comment`                                      | `true`                  | Opt out for check-only workflows                 |
+| `comment-marker`                                            | `semantic-pr-title`     | Upsert marker for failure comments               |
+| `max-length`                                                | `0` (no limit)          | Optional title length cap                        |
+| `require-scope`                                             | `false`                 | Passed through to amannn                         |
+| `types` / `scopes`                                          | built-in defaults       | Override only when needed                        |
+| `validate-squash-message`                                   | `true`                  | Lint the squash message, see below               |
+| `squash-merge-commit-title` / `squash-merge-commit-message` | empty                   | Name the squash settings instead of reading them |
+| `lintro-image`                                              | pinned py-lintro digest | Image whose commitlint runs the check            |
 
 Callers must grant `pull-requests: write` when `post-failure-comment` is enabled
 (the default). With `post-failure-comment: false`, `pull-requests: read` is
@@ -3642,6 +3645,92 @@ next successful run deletes the failure comments it finds, but it lists only
 the first page of PR comments. The `max-length` check reads the title from the
 event payload, so an overlapping run for an older title can also report a
 stale length failure.
+
+#### Squash commit message check
+
+lintro's commitlint tool runs `commitlint --last`. On a `pull_request` run `HEAD` is GitHub's
+synthetic merge commit, which commitlint ignores, so a message that fails shows up only after the
+squash merge lands on the default branch. With `validate-squash-message` (default `true`) the
+`semantic-title` job also lints the message the squash merge **will** produce, with the repository's
+own commitlint config, and fails the same required check when it does not pass. It runs on
+`pull_request` only (a no-op on `merge_group`, like the title check) and adds no permission: the
+job's `contents: read` and `pull-requests: write` are unchanged.
+
+**What is checked.** The message is composed from the repository's squash settings
+(`squash_merge_commit_title` and `squash_merge_commit_message`), read from
+`GET /repos/{owner}/{repo}` or taken from the two `squash-merge-commit-*` inputs, which win. The
+title is the title below plus ` (#N)`, as GitHub appends it. Merge commits of the pull request
+branch never count and never contribute to the body.
+
+<!-- markdownlint-disable MD013 -- composition reference table -->
+
+| Title setting        | Message setting   | Title (before ` (#N)`)                                  | Body                                                                                    |
+| -------------------- | ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `PR_TITLE`           | `BLANK`           | PR title                                                | none                                                                                    |
+| `PR_TITLE`           | `PR_BODY`         | PR title                                                | PR description, wrapped as below                                                        |
+| `PR_TITLE`           | `COMMIT_MESSAGES` | PR title                                                | each commit as `* <title>`, a blank line, its body; entries separated by a blank line   |
+| `COMMIT_OR_PR_TITLE` | `BLANK`           | the commit's title if exactly one commit, else PR title | none                                                                                    |
+| `COMMIT_OR_PR_TITLE` | `PR_BODY`         | as above                                                | PR description, wrapped as below                                                        |
+| `COMMIT_OR_PR_TITLE` | `COMMIT_MESSAGES` | as above                                                | one commit: its body, no bullet. Several commits: the `* <title>` list of the third row |
+
+<!-- markdownlint-enable MD013 -->
+
+The `PR_BODY` description is wrapped the way GitHub wraps it: prose lines longer than 72 columns are
+re-flowed at spaces; fenced code and HTML lines (a Renovate debug comment) stay as written, as do
+words longer than the column. Without that, an ordinary long Markdown line would fail
+`body-max-line-length` here although GitHub never commits it. Commit messages are not wrapped.
+
+Checked against real squash commits in this organisation: the `PR_TITLE` + `BLANK` and the
+`COMMIT_OR_PR_TITLE` + `COMMIT_MESSAGES` shapes match, and the wrapped `PR_BODY` gives the same
+line-length verdict as the commit GitHub made. Not composed, because they are not known before the
+merge: a title or body the merger edits in the merge dialog, and the `Co-authored-by` trailers (and
+the `---------` line before them) GitHub appends. Two shapes are unverified because no repository
+here uses them: a single-commit `PR_TITLE` + `COMMIT_MESSAGES` squash is composed as the list (the
+commit's title becomes a bullet because the PR title replaced it), and a merge commit is assumed not
+to count toward "exactly one commit".
+
+**Where the settings come from.** The repository API returns the two settings only to a caller with
+push access. When neither the API nor the inputs give both of them, the check validates the **pull
+request title alone** (plus ` (#N)`), says so in the log of the `Compose squash commit message`
+step, and still fails on a title the config rejects. A repository that wants the body checked, and
+whose job token cannot read the settings, names them with `squash-merge-commit-title` and
+`squash-merge-commit-message`.
+
+**Which commitlint.** The `commitlint` in the pinned `ghcr.io/lgtm-hq/py-lintro` image
+(`lintro-image`, a digest pin that Renovate keeps in step with the other lintro pins), reading the
+message on stdin, so its own ignores (merge, revert, `fixup!`, `squash!`) and config discovery
+apply. The container has no network and no capabilities, mounts the checkout read-only and runs as
+the runner user: a commitlint config is code from the pull request. The image is public and is
+pulled without a login, so there is no `packages: read`.
+
+<!-- markdownlint-disable MD013 -- outcome reference table -->
+
+| Outcome        | When                                                                         | Result                         |
+| -------------- | ---------------------------------------------------------------------------- | ------------------------------ |
+| passed         | commitlint exits 0 (warnings are printed)                                    | green                          |
+| failed         | exit 1 with its `found N problems` report                                    | red, report in the comment     |
+| skipped        | no commitlint config in the checkout, or commitlint exit 9 (no rules)        | notice, as lintro does         |
+| config error   | exit 1 or a crash **without** a report: a config or preset that did not load | red, its own error, no verdict |
+| image error    | the image could not be pulled                                                | red                            |
+| egress-skipped | the job's allow-list lacks the image hosts                                   | warning, no check              |
+
+<!-- markdownlint-enable MD013 -->
+
+A config is looked for as `commitlint.config.*`, `.commitlintrc*`, or a top-level `commitlint` key
+in `package.json` or `package.yaml`. A config error is deliberately not reported as a lint failure:
+it says the check could not run. On the pinned digest, with the container's network off, a config
+that extends `@commitlint/config-conventional` loads the copy bundled in the image, and a
+self-contained config or an inline `parserPreset` object loads. A `parserPreset` named by package,
+and any config that needs `node_modules` the checkout does not have, fail this way until the image
+resolves them (py-lintro is fixing the bundled-preset resolution separately; nothing here works
+around it).
+
+**Egress.** Pulling the image needs `ghcr.io` and `pkg-containers.githubusercontent.com`, which the
+`github-packages` preset adds to `github-minimal`. `egress-preset` keeps its default
+`github-minimal`, so a caller that has not widened its allow-list is not broken: the check is
+skipped with a warning that names the fix. To turn it on, set `egress-preset: github-packages`, or
+add the two hosts to `allowed-endpoints`. Widening egress is the caller's decision; set
+`validate-squash-message: false` to drop the check.
 
 ### Security audit (lintro + osv-scanner)
 
