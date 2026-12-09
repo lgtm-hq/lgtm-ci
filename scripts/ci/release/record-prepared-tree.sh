@@ -45,8 +45,17 @@ rs_refuse_git_filters || exit 1
 index="${work}/index"
 GIT_INDEX_FILE="$index" rs_local_git read-tree HEAD ||
 	fail "could not read HEAD into a temporary index"
-GIT_INDEX_FILE="$index" rs_local_git add -A -- . ':(exclude).lgtm-ci-tooling' >/dev/null ||
+# An exclude pathspec naming a gitignored path makes `git add` exit 1 (the
+# consumer's .gitignore may list `/.lgtm-ci-tooling/`), so stage everything and
+# then drop the tooling directory from the temporary index. Dropping it after
+# the add also keeps the exclusion absolute against a `.gitignore` negation.
+# --cached touches only the temporary index; the path is literal, so a wildcard
+# in it cannot match files the caller owns. Real staging errors still fail.
+GIT_INDEX_FILE="$index" rs_local_git -c advice.addEmbeddedRepo=false add -A -- . >/dev/null ||
 	fail "could not stage the prepared files in the temporary index"
+GIT_INDEX_FILE="$index" rs_local_git --literal-pathspecs rm -r -q -f --cached --ignore-unmatch -- \
+	.lgtm-ci-tooling >/dev/null ||
+	fail "could not drop the tooling directory from the temporary index"
 tree="$(GIT_INDEX_FILE="$index" rs_local_git write-tree)" ||
 	fail "could not write the prepared tree"
 rs_valid_sha "$tree" || fail "write-tree returned '${tree}'"
