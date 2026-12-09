@@ -1,0 +1,9 @@
+⧗   --- input ---
+feat: x (#1)
+✖   Please add rules to your `commitlint.config.js`
+    - Getting started guide: https://commitlint.js.org/guides/getting-started
+    - Example config: https://github.com/conventional-changelog/commitlint/blob/master/%40commitlint/config-conventional/src/index.ts
+    - Or run commitlint with the built-in default config: commitlint --default-config [empty-rules]
+
+✖   found 1 problems, 0 warnings
+ⓘ   Get help: https://github.com/conventional-changelog/commitlint/#what-is-commitlint

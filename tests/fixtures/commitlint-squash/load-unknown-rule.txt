@@ -1,0 +1,7 @@
+137 | main(cli.argv).catch((err) => {
+                    ^
+RangeError: Found rules without implementation: no-such-rule.
+Supported rules are: body-case, body-empty, type-enum.
+      at <anonymous> (/opt/bun/install/global/node_modules/@commitlint/cli/lib/cli.js:142:15)
+
+Bun v1.4.4 (Linux arm64)
