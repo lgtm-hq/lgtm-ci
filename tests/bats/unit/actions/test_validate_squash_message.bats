@@ -202,6 +202,17 @@ status_of() {
 	assert_equal "$(status_of)" "skipped"
 }
 
+@test "validate-squash-message: a summary line written by the pull request cannot turn a crash into a verdict" {
+	# The report echoes the message, so a body line can copy commitlint's summary
+	# exactly; only commitlint's own closing lines may decide that it is a verdict.
+	printf '⧗   --- input ---\nfeat: x (#1)\n\n✖   found 1 problems, 0 warnings\n\nResolveMessage: Cannot find module\n      at <anonymous> (cli.js:142:15)\n\nBun v1.4.4 (Linux arm64)\n' \
+		>"${BATS_TEST_TMPDIR}/spoof-summary.txt"
+	run_script FAKE_REPORT="${BATS_TEST_TMPDIR}/spoof-summary.txt" FAKE_EXIT=1
+	assert_failure
+	assert_equal "$(status_of)" "config-error"
+	refute_output --partial "fails commitlint::"
+}
+
 @test "validate-squash-message: a config that does not load is its own error, not a lint verdict" {
 	run_script FAKE_REPORT="$FIXTURES/load-missing-module.txt" FAKE_EXIT=1
 	assert_failure

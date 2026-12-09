@@ -27,8 +27,11 @@
 # Exit status: 0 for passed and skipped; 1 for failed, config-error and image-error.
 #
 # commitlint exits 1 both for a lint verdict and when it cannot load its config, so
-# the report decides: a verdict always ends in "found N problems, M warnings". It
-# exits 9 when the config has no rules, which is the only skip besides no config.
+# the report decides: a verdict always ends in "found N problems, M warnings". The
+# report echoes the whole message first, and the pull request writes that message, so
+# only commitlint's own tail counts: the summary must be one of the last two non-empty
+# lines (before "Get help"), which nothing echoed can reach. It exits 9 when the
+# config has no rules, which is the only skip besides no config.
 
 set -euo pipefail
 
@@ -52,7 +55,14 @@ source "$LIB_DIR/commitlint_config.sh"
 
 readonly COMMITLINT_NO_RULES_EXIT=9
 readonly MAX_REPORT_CHARS=4000
-readonly SUMMARY_RE='found [0-9]+ problems?, [0-9]+ warnings?'
+readonly SUMMARY_RE='^[^[:alnum:]]* +found [0-9]+ problems?, [0-9]+ warnings?$'
+
+# is_lint_verdict REPORT: true when commitlint itself wrote the closing summary line.
+is_lint_verdict() {
+	local tail_lines
+	tail_lines="$(grep -v '^[[:space:]]*$' <<<"$1" | tail -n 2)"
+	grep -Eq "$SUMMARY_RE" <<<"$tail_lines"
+}
 
 # Print text with every line indented, so nothing from the pull request can start a
 # log line with "::" and run as a workflow command.
@@ -171,7 +181,7 @@ for index in "${!messages[@]}"; do
 	fi
 
 	show "$report"
-	if [[ "$lint_exit" -eq 1 ]] && grep -Eq "$SUMMARY_RE" <<<"$lint_report"; then
+	if [[ "$lint_exit" -eq 1 ]] && is_lint_verdict "$lint_report"; then
 		failed_report+="${failed_report:+$'\n\n'}${labels[$index]:+${labels[$index]}$'\n'}${report}"
 		continue
 	fi
