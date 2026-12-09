@@ -36,6 +36,9 @@ jobs:
     uses: ./.github/workflows/reusable-quality-lint.yml
     with:
       job-name: "🛠️ Lintro Code Quality"
+      # mypy:timeout=180: full-repo mypy needs ~40s locally and timed out at
+      # lintro's 60s default on hosted runners with py-lintro 0.184.1 (#1795).
+      lintro-tool-options: "mypy:timeout=180"
     permissions:
       contents: read
       packages: read

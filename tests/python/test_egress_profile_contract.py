@@ -236,7 +236,7 @@ def test_repository_tree_equals_the_block_profile(block: dict[str, bytes]) -> No
 def test_every_profile_records_itself(trees: dict[str, dict[str, bytes]]) -> None:
     """The marker names the profile and the generator, with no timestamp."""
     for profile, tree in trees.items():
-        marker = yaml.safe_load(tree[MARKER])
+        marker: dict[str, Any] = yaml.safe_load(tree[MARKER])
         assert_that(marker).contains_entry({"profile": profile})
         assert_that(marker["generator"]).ends_with("render-egress-profile.py")
         assert_that(set(marker)).is_equal_to({"generator", "profile", "source-commit"})

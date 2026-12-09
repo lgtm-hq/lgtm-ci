@@ -349,7 +349,7 @@ _Fragment: permissions omitted for brevity, not copyable as-is. See
 <!-- markdownlint-disable MD013 -- pinned uses: line exceeds line length by design -->
 
 ```yaml
-uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
+uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@800c22f2e8d8f992a0084c64db651975242425b9 # v0.119.2
 ```
 
 <!-- markdownlint-enable MD013 -->
