@@ -34,6 +34,7 @@ egress_preset_names() {
 	printf '%s\n' \
 		github-minimal \
 		github-results \
+		github-packages \
 		github-tooling \
 		github-pages \
 		docker \
@@ -199,6 +200,17 @@ egress_preset_own_endpoints() {
 		# The exact hosts, their source and what happens when GitHub adds a
 		# shard: egress_github_results_storage_endpoints above (#1495).
 		egress_preset_own_endpoints github-minimal
+		;;
+	github-packages)
+		# github-minimal plus the two hosts a pull of a public ghcr.io image
+		# needs: the registry and the blob host it redirects layers to
+		# (reusable-semantic-pr-title pulls the pinned py-lintro image to run
+		# commitlint on the squash message, #1797). Exact hosts only; the pull is
+		# anonymous (the image is public), so no registry login host is needed.
+		egress_preset_own_endpoints github-minimal
+		printf '%s\n' \
+			ghcr.io:443 \
+			pkg-containers.githubusercontent.com:443
 		;;
 	github-tooling)
 		# release-assets.githubusercontent.com: GitHub release-asset CDN — actions
