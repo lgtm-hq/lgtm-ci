@@ -146,3 +146,98 @@ SPY
 	assert_output --partial "::error title=git filter configured::"
 	assert_file_not_exists "$MARK"
 }
+
+# The tree recorded must equal HEAD plus the prepared change, with the tooling
+# directory left out, whatever the caller's .gitignore says about it.
+assert_tooling_left_out() {
+	local want tree
+	want="$(expected_tree)"
+	run_record
+	assert_success
+	assert_line "tree=${want}"
+	tree="$(get_github_output tree)"
+	assert_equal "$tree" "$want"
+	run git -C "$RS_WORK" ls-tree -r --name-only "$tree"
+	assert_success
+	refute_output --partial ".lgtm-ci-tooling"
+	assert_output --partial "CHANGELOG.md"
+}
+
+# A git that fails every call whose arguments include <subcommand>.
+# Usage: spy_failing_git <subcommand>
+spy_failing_git() {
+	mkdir -p "${BATS_TEST_TMPDIR}/spy"
+	cat >"${BATS_TEST_TMPDIR}/spy/git" <<'SPY'
+#!/usr/bin/env bash
+for arg in "$@"; do
+	if [[ "$arg" == "$FAIL_SUBCOMMAND" ]]; then
+		echo "fatal: simulated ${FAIL_SUBCOMMAND} failure" >&2
+		exit 128
+	fi
+done
+exec "$REAL_GIT" "$@"
+SPY
+	chmod +x "${BATS_TEST_TMPDIR}/spy/git"
+	run env REAL_GIT="$(command -v git)" FAIL_SUBCOMMAND="$1" PATH="${BATS_TEST_TMPDIR}/spy:$PATH" \
+		bash -c 'cd "$RS_WORK" && "$0" 2>&1' "$SCRIPT"
+}
+
+@test "tooling directory gitignored by the caller: the tree is recorded and omits it" {
+	printf '/.lgtm-ci-tooling/\n' >"${RS_WORK}/.gitignore"
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	mkdir -p "${RS_WORK}/.lgtm-ci-tooling/scripts" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/scripts/x"
+	assert_tooling_left_out
+	refute_output --partial "ignored by one of your .gitignore files"
+}
+
+@test "tooling directory gitignored by a bare name, a slash or a glob: the tree is recorded and omits it" {
+	local pattern
+	for pattern in ".lgtm-ci-tooling" ".lgtm-ci-tooling/" ".lgtm-*"; do
+		: >"$GITHUB_OUTPUT"
+		printf '%s\n' "$pattern" >"${RS_WORK}/.gitignore"
+		echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+		mkdir -p "${RS_WORK}/.lgtm-ci-tooling" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/x"
+		assert_tooling_left_out
+	done
+}
+
+@test "tooling directory not gitignored: the tree is recorded and omits it" {
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	mkdir -p "${RS_WORK}/.lgtm-ci-tooling/scripts" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/scripts/x"
+	assert_tooling_left_out
+}
+
+@test "a .gitignore negation cannot let the tooling directory back into the tree" {
+	printf '*\n!*/\n!CHANGELOG.md\n!/.lgtm-ci-tooling/**\n' >"${RS_WORK}/.gitignore"
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	mkdir -p "${RS_WORK}/.lgtm-ci-tooling" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/x"
+	assert_tooling_left_out
+}
+
+@test "no tooling directory at all: the tree is recorded" {
+	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
+	local want
+	want="$(expected_tree)"
+	run_record
+	assert_success
+	assert_line "tree=${want}"
+}
+
+@test "a genuine staging failure still fails, with the staging reason" {
+	printf '/.lgtm-ci-tooling/\n' >"${RS_WORK}/.gitignore"
+	echo "x" >"${RS_WORK}/CHANGELOG.md"
+	mkdir -p "${RS_WORK}/.lgtm-ci-tooling" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/x"
+	spy_failing_git add
+	assert_failure
+	assert_output --partial "simulated add failure"
+	assert_output --partial "could not stage the prepared files in the temporary index"
+	assert_equal "$(get_github_output tree)" ""
+}
+
+@test "a failure dropping the tooling directory from the temporary index is reported" {
+	echo "x" >"${RS_WORK}/CHANGELOG.md"
+	spy_failing_git rm
+	assert_failure
+	assert_output --partial "could not drop the tooling directory from the temporary index"
+	assert_equal "$(get_github_output tree)" ""
+}
