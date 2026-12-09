@@ -3759,13 +3759,18 @@ resolves them (py-lintro is fixing the bundled-preset resolution separately; not
 around it).
 
 **Egress.** Pulling the image needs `ghcr.io` and `pkg-containers.githubusercontent.com`, which the
-`github-packages` preset adds to `github-minimal`. `egress-preset` keeps its default
-`github-minimal`, so a caller that has not widened its allow-list is not broken: the check is
-skipped with a warning that names the fix. To turn it on, set `egress-preset: github-packages`, or
-add the two hosts to `allowed-endpoints`. A leading-wildcard entry on the same port
+`github-packages` preset adds to `github-minimal`. `github-packages` is the default
+`egress-preset` of this workflow, so a caller that passes no `egress-preset` gets both hosts and
+the check runs. That widens the default allow-list by two exact hosts, both owned by GitHub, and
+a repository without a commitlint config never reaches them: the config is looked for before any
+API read, egress check or image pull. A caller that passes `egress-preset: github-minimal`
+explicitly keeps its narrower allow-list and the previous behaviour: the check is skipped with a
+warning that names the fix. To turn the check on for such a caller, drop the `egress-preset` line
+(or set `github-packages`), or add the two hosts with `allowed-endpoints` and
+`allowed-endpoints-mode: append`. A leading-wildcard entry on the same port
 (`*.githubusercontent.com:443`) counts as covering the host it matches; the check only reads the
-allow-list, it never adds a host or a wildcard. Widening egress is the caller's decision; set
-`validate-squash-message: false` to drop the check.
+allow-list, it never adds a host or a wildcard. Set `validate-squash-message: false` to drop the
+check, and `egress-preset: github-minimal` as well to drop the two hosts from the allow-list.
 
 ### Security audit (lintro + osv-scanner)
 
@@ -4682,7 +4687,11 @@ jobs:
       contents: read
       pull-requests: write
     with:
-      egress-preset: github-minimal
+      # egress-preset defaults to github-packages (github-minimal plus ghcr.io and
+      # pkg-containers.githubusercontent.com, for the squash message check). Pass
+      # github-minimal to keep the narrower allow-list; the squash check is then
+      # skipped with a warning.
+      # egress-preset: github-minimal
       # Optional: override types (newline-delimited; CSV is normalized)
       # types: |
       #   feat

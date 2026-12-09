@@ -43,7 +43,8 @@ on:
           repository's own commitlint config, run from the pinned py-lintro
           image. pull_request only; skipped without a commitlint config, and
           skipped with a warning when the allow-list lacks the image hosts
-          (egress-preset: github-packages adds them). Rules:
+          (the default egress-preset github-packages has them, github-minimal
+          does not). Rules:
           docs/reusable-workflows.md (#1797)
         required: false
         type: boolean
@@ -136,13 +137,15 @@ on:
         description: >-
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
           Accepted presets: github-minimal, github-packages. Any other name fails (#1623)
-          (default github-minimal). github-packages adds ghcr.io for the lintro image
-          that lints the squash message; on an allow-list without those hosts that
-          check is skipped with a warning. Selected at job start inside every
-          harden-runner step, so it is enforced (#913).
+          (default github-packages). github-packages is github-minimal plus ghcr.io and
+          pkg-containers.githubusercontent.com, the hosts the lintro image that lints the
+          squash message is pulled from. Pass github-minimal to keep the allow-list
+          narrower: the squash message check is then skipped with a warning (the title
+          check still runs). Selected at job start inside every harden-runner step, so it
+          is enforced (#913).
         required: false
         type: string
-        default: "github-minimal"
+        default: "github-packages"
       job-name:
         description: "GitHub check name for the semantic title check"
         required: false
@@ -242,7 +245,7 @@ jobs:
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-minimal'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'],
             inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
@@ -574,7 +577,7 @@ jobs:
         # surface later as an opaque network error. Fail here by name (#913).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-minimal'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -708,7 +711,7 @@ jobs:
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-minimal'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'],
             inputs.allowed-endpoints) }}
           BASE_ENDPOINTS: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
           PACKAGES_ENDPOINTS: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-packages'] }}

@@ -37,7 +37,8 @@ The checks run in this order, and the first that applies ends the run with
 ``mode=skipped``: the repository has no commitlint config (a notice, as lintro does
 without one; nothing else is worth saying), then the allow-list lacks the hosts
 ``github-packages`` adds to ``github-minimal`` (the image pull would be blocked: a
-warning names the fix, so a caller that has not widened its egress is not broken).
+warning names the fix, so a caller that pins ``egress-preset: github-minimal`` keeps
+its narrower allow-list and is not broken; ``github-packages`` is the default).
 
 In the title-only fallback a pull request of exactly one commit is also composed as
 that commit's message (``extra-message-file``), because ``COMMIT_OR_PR_TITLE`` squashes
@@ -239,8 +240,9 @@ def skip_for_egress(env: dict[str, str]) -> dict[str, str]:
     hosts = " ".join(missing)
     why = (
         f"the egress allow-list lacks {hosts}, which pulling the lintro "
-        "image needs; set egress-preset: github-packages (or add the "
-        "hosts) to check the squash message"
+        "image needs; use egress-preset: github-packages (the default of "
+        "this workflow) or add the hosts with allowed-endpoints-mode: "
+        "append to check the squash message"
     )
     print(f"::warning title=squash message not checked::{why}")
     return {"mode": "skipped", "reason": why}

@@ -410,13 +410,17 @@ def test_missing_endpoints_knows_nothing_without_the_preset_lists(
 def test_run_skips_with_a_warning_when_the_egress_cannot_pull_the_image(
     csm: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A github-minimal caller is not broken: warning, skipped, no read, no file."""
+    """A caller that pins github-minimal: warning, skipped, no read, no file."""
     api = FakeApi(settings("PR_TITLE", "BLANK"), [], pr())
     assert_that(csm.run(egress_env(tmp_path, MINIMAL), api)).is_equal_to(0)
     assert_that(outputs(tmp_path)).contains_entry({"mode": "skipped"})
     out = capsys.readouterr().out
     assert_that(out).contains("::warning title=squash message not checked")
-    assert_that(out).contains("egress-preset: github-packages")
+    # The warning names the two hosts and both fixes, and says github-packages is the
+    # default, so it stays accurate for a caller that pinned github-minimal.
+    assert_that(out).contains("ghcr.io:443 pkg-containers.githubusercontent.com:443")
+    assert_that(out).contains("egress-preset: github-packages (the default")
+    assert_that(out).contains("allowed-endpoints-mode: append")
     assert_that(api.paths).is_empty()
     assert_that((tmp_path / "msg.txt").exists()).is_false()
 

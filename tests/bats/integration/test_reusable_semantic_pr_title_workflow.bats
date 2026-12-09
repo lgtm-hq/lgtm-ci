@@ -398,11 +398,37 @@ squash_step_block() {
 	assert_output --partial "PACKAGES_ENDPOINTS: \${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-packages'] }}"
 }
 
-@test "reusable-semantic-pr-title: egress-preset keeps github-minimal as its default and accepts github-packages" {
+@test "reusable-semantic-pr-title: egress-preset defaults to github-packages and still accepts github-minimal" {
 	run awk '/^      egress-preset:$/ {on=1} on && /default:/ {print $2; exit}' "$WORKFLOW"
-	assert_output '"github-minimal"'
+	assert_output '"github-packages"'
 	run grep -F 'lgtm-ci-egress-accepts: github-minimal,github-packages' "$WORKFLOW"
 	assert_success
+}
+
+@test "reusable-semantic-pr-title: every egress-preset fallback equals the github-packages default" {
+	# harden-runner, the unknown-preset guard and the compose step must agree on the
+	# preset a caller without egress-preset gets (the contract: fallback == default).
+	run grep -c "inputs.egress-preset || 'github-packages'" "$WORKFLOW"
+	assert_output "3"
+	run grep -F "inputs.egress-preset || 'github-minimal'" "$WORKFLOW"
+	assert_failure
+}
+
+@test "reusable-semantic-pr-title: the egress-preset description names the default and the github-minimal outcome" {
+	run awk '/^      egress-preset:$/ {on=1} on && /required:/ {exit} on' "$WORKFLOW"
+	assert_output --partial "(default github-packages)"
+	assert_output --partial "pkg-containers.githubusercontent.com"
+	assert_output --partial "skipped with a warning"
+}
+
+@test "reusable-semantic-pr-title: github-packages adds exactly the two image hosts to github-minimal" {
+	run bash -c "source '${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh' && \
+		diff <(egress_preset_endpoints github-minimal | sort) \
+			<(egress_preset_endpoints github-packages | sort)"
+	assert_output --partial "> ghcr.io:443"
+	assert_output --partial "> pkg-containers.githubusercontent.com:443"
+	refute_output --partial "<"
+	assert_equal "$(grep -c '^>' <<<"$output")" "2"
 }
 
 @test "reusable-semantic-pr-title: a failed squash check fails the job, comments and blocks clearing the comment" {

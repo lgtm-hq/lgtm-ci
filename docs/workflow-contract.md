@@ -3368,7 +3368,7 @@ same list without blocking.
 | -------------------- | -------------------------------------------------------------------------------- |
 | `github-minimal`     | PR summaries and reports (API, tooling checkout, workflow artifacts)             |
 | `github-results`     | `github-minimal` + results blob storage (`reusable-auto-rerun-on-infra-failure`) |
-| `github-packages`    | `github-minimal` + `ghcr.io` image pull (`reusable-semantic-pr-title`)           |
+| `github-packages`    | `github-minimal` + `ghcr.io` (default of `reusable-semantic-pr-title`)           |
 | `github-tooling`     | Validate action pinning + GitHub raw/codeload/release-assets                     |
 | `github-pages`       | GitHub Pages deploy/publish (OIDC)                                               |
 | `docker`             | Docker build/pull/push (`reusable-docker.yml`)                                   |
