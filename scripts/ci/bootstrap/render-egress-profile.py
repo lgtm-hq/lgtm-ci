@@ -44,7 +44,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import importlib.machinery
 import importlib.util
 import json
 import os
@@ -104,14 +103,13 @@ def _load(name: str) -> ModuleType:
     """
     if name in sys.modules:
         return sys.modules[name]
-    loader = importlib.machinery.SourceFileLoader(name, str(HERE / f"{name}.py"))
-    spec = importlib.util.spec_from_loader(name, loader)
-    if spec is None:  # pragma: no cover - a source loader always yields a spec
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    if spec is None or spec.loader is None:  # pragma: no cover - a .py path has both
         raise ImportError(f"no module spec for {name}")
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolves the module through sys.modules while it executes.
     sys.modules[name] = module
-    loader.exec_module(module)
+    spec.loader.exec_module(module)
     return module
 
 
