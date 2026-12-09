@@ -211,10 +211,7 @@ SPY
 	printf '*\n!*/\n!CHANGELOG.md\n!/.lgtm-ci-tooling/**\n' >"${RS_WORK}/.gitignore"
 	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
 	mkdir -p "${RS_WORK}/.lgtm-ci-tooling" && echo tool >"${RS_WORK}/.lgtm-ci-tooling/x"
-	run_record
-	assert_success
-	run git -C "$RS_WORK" ls-tree -r --name-only "$(get_github_output tree)"
-	refute_output --partial ".lgtm-ci-tooling"
+	assert_tooling_left_out
 }
 
 @test "no tooling directory at all: the tree is recorded" {
