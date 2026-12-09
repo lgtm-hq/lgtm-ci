@@ -3690,11 +3690,12 @@ commit's title becomes a bullet because the PR title replaced it), and a merge c
 to count toward "exactly one commit".
 
 **Where the settings come from.** The repository API returns the two settings only to a caller with
-push access. When neither the API nor the inputs give both of them, the check validates the **pull
-request title alone** (plus ` (#N)`), says so in the log of the `Compose squash commit message`
-step, and still fails on a title the config rejects. A repository that wants the body checked, and
-whose job token cannot read the settings, names them with `squash-merge-commit-title` and
-`squash-merge-commit-message`.
+push access, and the job's `contents: read` token is not one: in this repository's own run the API
+answered without them. So by default the check validates the **pull request title alone** (plus
+` (#N)`), says so in the log of the `Compose squash commit message` step, and still fails on a
+title the config rejects (the `chore(vendors)!:` case). To have the body checked too, name the
+repository's settings with `squash-merge-commit-title` and `squash-merge-commit-message`; they win
+over the API, and nothing here raises the token's permissions to read them.
 
 **Which commitlint.** The `commitlint` in the pinned `ghcr.io/lgtm-hq/py-lintro` image
 (`lintro-image`, a digest pin that Renovate keeps in step with the other lintro pins), reading the
