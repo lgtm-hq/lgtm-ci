@@ -19,6 +19,7 @@ name: All Checks Gate - Refresh After Retry
       - Security - Dependency Review
       - External Consumer Canary
       - Self-test - npm package-set reusable
+      - Self-test - Playwright for Python
       - PR - Auto Assign
       - PR - Auto Label
       - PR - Semantic Title

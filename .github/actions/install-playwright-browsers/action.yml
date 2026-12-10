@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+---
+name: "Install Playwright Browsers"
+description: >-
+  Install Playwright browsers and their Linux system packages through any
+  launcher (pipenv run playwright, uv run playwright, npx playwright)
+author: "lgtm-hq"
+
+inputs:
+  launcher:
+    description: >-
+      The command that runs the Playwright CLI in working-directory, such as
+      `pipenv run playwright`, `uv run playwright`, `python -m playwright` or
+      `npx playwright`. Split on spaces with no shell; a shell metacharacter,
+      quote, glob, tab or newline fails the action before anything runs
+      (#1800). Playwright must already be installed: the action installs no
+      project dependency and sets up no toolchain.
+    required: true
+  browsers:
+    description: >-
+      Browsers to install (chromium, firefox, webkit, ...), separated by
+      spaces or newlines (a YAML block scalar works), or all
+    required: false
+    default: "chromium"
+  install-mode:
+    description: >-
+      full (default) installs the full browsers; headless-shell installs
+      chromium's headless shell only (playwright install --only-shell,
+      Playwright 1.49 or newer), which headed chromium runs cannot use.
+    required: false
+    default: "full"
+  system-deps:
+    description: >-
+      When to install the browsers' Linux system packages: if-missing (only
+      when ldd reports a missing shared library of the installed browsers,
+      or cannot tell) or always (every run, the default). ldd checks
+      shared libraries only (not fonts or xvfb) and never vouches for WebKit;
+      pick always when tests need Playwright's font packages. Ignored off Linux.
+    required: false
+    default: "always"
+  cache-browsers:
+    description: >-
+      Cache the Playwright browsers (true/false). The key carries the OS and
+      its release, the architecture, the exact Playwright version the
+      launcher reports, install-mode and the browsers; there is no
+      restore-keys fallback. On an exact hit the browser download is skipped
+      (#1433). Every event restores; only a push to the default branch saves,
+      and only browsers that pass the completeness check (#1659).
+    required: false
+    default: "true"
+  working-directory:
+    description: "Directory the launcher runs in"
+    required: false
+    default: "."
+
+outputs:
+  cache-hit:
+    description: "true when the browser cache restored its exact key"
+    value: ${{ steps.browser-cache.outputs.cache-hit }}
+  deps-fell-back:
+    description: >-
+      How the Linux system packages were installed: 0 through the shared apt
+      helper, 1 by playwright install --with-deps, 2 by playwright
+      install-deps (both after an unrecognised dry run); empty when no system
+      package step ran
+    value: ${{ steps.setup.outputs.deps-fell-back }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve scripts directory
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/export-action-scripts-dir.sh"
+
+    # Refuses a launcher with a shell metacharacter before anything runs.
+    - name: Resolve Playwright browser cache key
+      id: browser-cache-key
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        STEP: cache-key
+        LAUNCHER: ${{ inputs.launcher }}
+        INSTALL_BROWSERS: ${{ inputs.browsers }}
+        BROWSER_INSTALL_MODE: ${{ inputs.install-mode }}
+        CACHE_BROWSERS: ${{ inputs.cache-browsers }}
+      run: bash "$SCRIPTS_DIR/ci/actions/install-playwright-browsers.sh"
+
+    # Restore on every event, save only from a push to the default branch
+    # (#1659), as in run-playwright. A composite step cannot carry
+    # timeout-minutes (the runner's action schema has no such key); the
+    # caller's step that uses this action (or its job) bounds both cache
+    # steps. A failed restore does not fail the job, and the save never runs
+    # after it.
+    - name: Restore Playwright browsers
+      id: browser-cache
+      if: steps.browser-cache-key.outputs.cache-key != ''
+      continue-on-error: true
+      # Pinned to SHA for supply chain security. Exact key only: a
+      # restore-keys prefix could restore another version's browsers.
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.browser-cache-key.outputs.cache-path }}
+        key: ${{ steps.browser-cache-key.outputs.cache-key }}
+
+    - name: Install Playwright browsers
+      id: setup
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        STEP: setup
+        LAUNCHER: ${{ inputs.launcher }}
+        INSTALL_BROWSERS: ${{ inputs.browsers }}
+        BROWSER_CACHE_HIT: ${{ steps.browser-cache.outputs.cache-hit }}
+        BROWSER_CACHE_PATH: ${{ steps.browser-cache-key.outputs.cache-path }}
+        BROWSER_SYSTEM_DEPS: ${{ inputs.system-deps }}
+        BROWSER_INSTALL_MODE: ${{ inputs.install-mode }}
+      run: bash "$SCRIPTS_DIR/ci/actions/install-playwright-browsers.sh"
+
+    # Case-sensitive (#1659): expression `==` ignores case, so a push to a
+    # branch `Main` would pass for a default branch `main`. The default
+    # branch (the caller's push payload) reaches the script through env only;
+    # empty or unknown gives false.
+    - name: Check for a default-branch push
+      id: default-branch-push
+      if: steps.browser-cache-key.outputs.cache-key != ''
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$SCRIPTS_DIR/ci/actions/default-branch-push.sh"
+
+    # Right after the install. Only when the restore ran cleanly and missed,
+    # and the install's completeness check passed on a directory that started
+    # clean (browsers-ready). A failed save (another job saved the same key
+    # first) must not fail the action.
+    - name: Save Playwright browsers
+      if: >-
+        steps.default-branch-push.outputs.default-branch-push == 'true'
+        && steps.browser-cache-key.outputs.cache-key != ''
+        && steps.browser-cache.outcome == 'success'
+        && steps.browser-cache.outputs.cache-hit != 'true'
+        && steps.setup.outputs.browsers-ready == 'true'
+      continue-on-error: true
+      # Pinned to SHA for supply chain security
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.browser-cache-key.outputs.cache-path }}
+        key: ${{ steps.browser-cache-key.outputs.cache-key }}
+
+branding:
+  icon: "download"
+  color: "purple"

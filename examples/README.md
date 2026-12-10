@@ -22,6 +22,7 @@ Sample caller layouts for lgtm-hq repositories. Copy and adapt into your
 | [auto-rerun-on-infra-failure.yml](auto-rerun-on-infra-failure.yml)             | Re-run failed jobs up to `max-reruns` on a transient infra outage          |
 | [publish-npm-set.yml](publish-npm-set.yml)                                     | Ordered npm package-set release (trusted publishing, idempotent, verified) |
 | [release-recover.yml](release-recover.yml)                                     | Resume a partially published release from the original attested artifacts  |
+| [playwright-pipenv.yml](playwright-pipenv.yml)                                 | Playwright browsers and system packages for a pipenv project's own tests   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -60,3 +61,17 @@ reusable), pin each action to a commit SHA, make `step-security/harden-runner`
 the first step with a literal allowlist, and check out lgtm-ci tooling before
 the composites. See
 [.github/actions/README.md](../.github/actions/README.md#usage-example).
+
+## Playwright for Python (pipenv)
+
+[playwright-pipenv.yml](playwright-pipenv.yml) is a job for a project that
+runs Playwright from Python (the `playwright` PyPI package in its `Pipfile`
+dev packages): install the project, let
+[`install-playwright-browsers`](../docs/actions/testing.md#install-playwright-browsers)
+install the browsers and their Linux system packages through the project's own
+Playwright (#1800), then run the project's own tests. Its project commands
+(`pipx install pipenv`, `pipenv sync -d`, the test command) live in
+[`scripts/examples/playwright-pipenv.sh`](../scripts/examples/playwright-pipenv.sh),
+as the [inline shell rule](../docs/inline-shell.md) asks: copy that script into
+your own repository at the same path (the workflow runs it from your
+checkout) and edit its commands to your project's.

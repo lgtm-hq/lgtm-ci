@@ -9,7 +9,8 @@ foreign directory makes the whole list unknown ("not present", "cannot
 decide"), so a recognised block can never stand in for one that was not.
 
 Fixtures: real ``install --dry-run`` stdout of Playwright 1.56.1 (the 1.57 and
-older format) and 1.60.0, 1.61.0 and 1.63.0 (the 1.58+ format) in
+older format) and 1.60.0, 1.61.0 and 1.63.0 (the 1.58+ format), and of the
+``playwright`` PyPI package 1.65.3 (#1800), in
 ``tests/fixtures/playwright-browsers`` (provenance in its README; ``@ROOT@`` is
 filled in with a temporary directory).
 """
@@ -168,6 +169,16 @@ FIXTURE_ARTIFACTS = {
         ("ffmpeg", "ffmpeg-1011"),
     ],
     "1.63.0-webkit": [("webkit", "webkit-2359"), ("ffmpeg", "ffmpeg-1011")],
+    # The playwright PyPI package, through its bundled driver (#1800).
+    "1.65.3-python-chromium": [
+        ("chromium", "chromium-1255"),
+        ("ffmpeg", "ffmpeg-1013"),
+        ("chromium-headless-shell", "chromium_headless_shell-1255"),
+    ],
+    "1.65.3-python-only-shell-chromium": [
+        ("chromium-headless-shell", "chromium_headless_shell-1255"),
+        ("ffmpeg", "ffmpeg-1013"),
+    ],
 }
 MODERN_HEADER = "Chrome for Testing 149.0 (playwright chromium v1228)\n"
 LOCATION = "  Install location:    @ROOT@"
@@ -191,7 +202,7 @@ def test_every_released_format_lists_every_artifact(
     fixtures_dir: Path,
     case: str,
 ) -> None:
-    """Real 1.56.1 (legacy) and 1.60/1.61/1.63 (1.58+) output parses in full."""
+    """Real 1.56.1 (legacy), 1.60/1.61/1.63 (1.58+) and Python 1.65.3 output parses."""
     text = _dry_run(fixtures_dir, f"install-dry-run-{case}.txt", tmp_path)
     artifacts = FIXTURE_ARTIFACTS[case]
     expected = [(name, tmp_path / directory) for name, directory in artifacts]

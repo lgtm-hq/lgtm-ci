@@ -280,7 +280,7 @@ EOF
 	mock_command_record npx "Version 1.55.0"
 	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "::error::@playwright/test 1.55.0"
+	assert_output --partial "::error::Playwright 1.55.0"
 	assert_output --partial "1.61"
 	assert_output --partial "runner-image: ubuntu-24.04"
 	run _calls npx
@@ -293,9 +293,56 @@ EOF
 	mock_command_record npx ""
 	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_success
-	assert_output --partial "::warning::Could not resolve the @playwright/test version"
+	assert_output --partial "::warning::Could not resolve the Playwright version"
 	run _calls npx
 	assert_output --partial "playwright install chromium"
+}
+
+@test "run-playwright setup: Ubuntu 26.04 with a failing playwright --version warns and still installs (#1800)" {
+	printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$OS_RELEASE_FILE"
+	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.61.0"}}}'
+	mock_command_record npx
+	# npx records every call; only `playwright --version` fails.
+	cat >"${BATS_TEST_TMPDIR}/bin/npx" <<MOCK
+#!/usr/bin/env bash
+echo "\$*" >>"${BATS_TEST_TMPDIR}/mock_calls_npx"
+[[ " \$* " == *" --version "* ]] && exit 1
+exit 0
+MOCK
+	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::error title=Playwright launcher::"
+	assert_output --partial "::warning::Could not resolve the Playwright version"
+	run _calls npx
+	assert_output --partial "playwright install chromium"
+}
+
+@test "run-playwright setup: the browser path environment is not checked, as before (#1800)" {
+	# install-playwright-browsers refuses a control character in
+	# PLAYWRIGHT_BROWSERS_PATH; run-playwright leaves the environment to
+	# Playwright, as it always has.
+	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.61.0"}}}'
+	run env STEP=setup PACKAGE_MANAGER=npm RUNNER_OS=macOS WORKING_DIRECTORY="$WORK_DIR" \
+		PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\n::warning::x' bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::error title=Playwright browsers path::"
+	run env -u PLAYWRIGHT_BROWSERS_PATH STEP=setup PACKAGE_MANAGER=npm RUNNER_OS=macOS \
+		WORKING_DIRECTORY="$WORK_DIR" XDG_CACHE_HOME=$'/c\t' bash "$SCRIPT"
+	assert_success
+	run _calls npx
+	assert_line --index 0 "--no-install playwright install --with-deps chromium"
+	assert_line --index 1 "--no-install playwright install --with-deps chromium"
+}
+
+@test "run-playwright setup: Ubuntu 26.04 takes the version from a --version that exits non-zero, as before (#1800)" {
+	printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$OS_RELEASE_FILE"
+	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.55.0"}}}'
+	mock_command_record npx "Version 1.55.0" 1
+	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "::error::Playwright 1.55.0 has no browser builds for Ubuntu 26.04"
+	run _calls npx
+	refute_output --partial "playwright install"
 }
 
 @test "run-playwright setup: Ubuntu 26.04 with @playwright/test at the minimum installs (#1313)" {
@@ -327,6 +374,16 @@ _real_browsers_py() {
 	assert_equal "$(_github_output_value cache-key)" "playwright-browsers-linux-ubuntu24.04-x64-1.56.1-full-webkit"
 	assert_equal "$(_github_output_value cache-path)" "/nonexistent/ms-playwright"
 	assert_equal "$(_calls npx)" "--no-install playwright --version"
+}
+
+@test "run-playwright cache-key: a version line then a non-zero exit keys on that version, as before (#1800)" {
+	_real_browsers_py
+	mock_command_record npx "Version 1.56.1" 1
+	run env STEP=cache-key PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" "playwright-browsers-linux-ubuntu24.04-x64-1.56.1-full-chromium"
+	assert_equal "$(_github_output_value cache-path)" "/nonexistent/ms-playwright"
+	refute_output --partial "WARN"
 }
 
 @test "run-playwright cache-key: no installed Playwright means no cache" {

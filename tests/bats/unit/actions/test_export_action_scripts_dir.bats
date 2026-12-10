@@ -61,5 +61,5 @@ teardown() {
 	assert_equal "$inline" ""
 	run grep -rlF 'scripts/ci/actions/export-action-scripts-dir.sh"' "${PROJECT_ROOT}/.github/actions"
 	assert_success
-	assert_equal "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" "35"
+	assert_equal "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" "36"
 }

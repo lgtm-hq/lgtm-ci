@@ -27,7 +27,7 @@ _os() {
 	_os ubuntu 26.04
 	run check_playwright_runner_support 1.55.0
 	assert_failure
-	assert_output --partial "::error::@playwright/test 1.55.0"
+	assert_output --partial "::error::Playwright 1.55.0"
 	assert_output --partial "1.61 or newer is required"
 	assert_output --partial "runner-image: ubuntu-24.04"
 }

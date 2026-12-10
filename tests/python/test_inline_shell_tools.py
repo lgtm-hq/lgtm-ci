@@ -124,6 +124,8 @@ COVERED: dict[str, tuple[str, ...]] = {
     "lcov_cobertura": PYTHON,
     "twine": (*PYTHON, "TWINE_*"),
     "pip": (*PYTHON, "PIP_*"),
+    # python3 -m venv: a standard-library module, so only Python's own hooks.
+    "venv": PYTHON,
     "pytest": (*PYTHON, "PYTEST_*"),
     "build": (*PYTHON, "PIP_*"),
     "uv": (*PYTHON, "UV_*"),

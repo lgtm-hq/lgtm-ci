@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Fail early when @playwright/test is too old for the runner image (#1313)
+# Purpose: Fail early when Playwright is too old for the runner image (#1313)
 #
 # Usage:
 #   source "$(dirname "${BASH_SOURCE:-$0}")/playwright_runner.sh"
@@ -20,7 +20,8 @@ if ! declare -F log_info >/dev/null 2>&1; then
 	source "$_PLAYWRIGHT_RUNNER_LIB_DIR/../log.sh"
 fi
 
-# Single source of truth for the minimum @playwright/test (major.minor) whose
+# Single source of truth for the minimum Playwright (major.minor; the Node
+# @playwright/test and the Python playwright package share versions) whose
 # browser builds support Ubuntu 26.04. Upstream: "Playwright now supports
 # Ubuntu 26.04" in the v1.61.0 release notes,
 # https://github.com/microsoft/playwright/releases/tag/v1.61.0 (v1.60.0 notes
@@ -66,7 +67,7 @@ playwright_runner_is_ubuntu_2604() {
 }
 
 # Fail (return 1) with an ::error:: when the runner is Ubuntu 26.04 and the
-# resolved @playwright/test version is below the minimum. An unresolvable
+# resolved Playwright version is below the minimum. An unresolvable
 # version warns and continues.
 # Usage: check_playwright_runner_support <version>
 check_playwright_runner_support() {
@@ -79,11 +80,11 @@ check_playwright_runner_support() {
 	playwright_version_below "$version" "$minimum" || rc=$?
 	case "$rc" in
 	0)
-		echo "::error::@playwright/test ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump @playwright/test to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
+		printf '%s\n' "::error::Playwright ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
 		return 1
 		;;
 	2)
-		echo "::warning::Could not resolve the @playwright/test version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
+		printf '%s\n' "::warning::Could not resolve the Playwright version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
 		;;
 	esac
 	return 0
@@ -289,11 +290,11 @@ playwright_install_with_retry() {
 	local seconds="${PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS:-$PLAYWRIGHT_INSTALL_TIMEOUT_DEFAULT}"
 	local grace="${PLAYWRIGHT_INSTALL_KILL_GRACE_SECONDS:-$PLAYWRIGHT_INSTALL_KILL_GRACE_DEFAULT}"
 	if [[ ! "$seconds" =~ ^[1-9][0-9]*$ ]]; then
-		log_error "PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS must be a positive integer (got '${seconds}')"
+		playwright_log ERROR "PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS must be a positive integer (got $(playwright_shown "$seconds"))"
 		return 2
 	fi
 	if [[ ! "$grace" =~ ^[1-9][0-9]*$ ]]; then
-		log_error "PLAYWRIGHT_INSTALL_KILL_GRACE_SECONDS must be a positive integer (got '${grace}')"
+		playwright_log ERROR "PLAYWRIGHT_INSTALL_KILL_GRACE_SECONDS must be a positive integer (got $(playwright_shown "$grace"))"
 		return 2
 	fi
 	local attempt rc=0 timeouts=0 fired_file
@@ -323,6 +324,33 @@ playwright_install_with_retry() {
 	return "$rc"
 }
 
+# Print caller-supplied value $1 for a log line or workflow command: in single
+# quotes when it holds no control character, quote or backslash, else as
+# printf %q shows it, on one line, so a newline in it can never start a line
+# the runner reads as a workflow command (::error::, ::add-mask::) (#1800).
+# Print such a line with printf '%s\n' or playwright_log, never echo or log_*
+# (echo -e, or echo under bash's xpg_echo, turns the \n of %q back into a
+# newline).
+# Usage: playwright_shown <value>
+playwright_shown() {
+	local value="${1-}"
+	if [[ "$value" == *[[:cntrl:]\'\\]* ]]; then
+		printf '%q' "$value"
+	else
+		printf "'%s'" "$value"
+	fi
+}
+
+# Print one log line to stderr as log_* does (<tag> is INFO, WARN or ERROR),
+# but with no escape interpretation, for a message that carries a
+# caller-supplied value (#1800).
+# Usage: playwright_log <tag> <message...>
+playwright_log() {
+	local tag="$1"
+	shift
+	printf '[%s] %s\n' "$tag" "$*" >&2
+}
+
 # Print the trimmed value of option variable $1 (default $2); fail with an
 # ::error:: when it is not one of the remaining arguments.
 # Usage: playwright_install_option <variable> <default> <allowed...>
@@ -339,7 +367,7 @@ playwright_install_option() {
 			return 0
 		fi
 	done
-	echo "::error title=Playwright install::${name} must be one of: $* (got '${value}')" >&2
+	printf '%s\n' "::error title=Playwright install::${name} must be one of: $* (got $(playwright_shown "$value"))" >&2
 	return 2
 }
 
@@ -553,18 +581,18 @@ playwright_record_cache_dir_state() {
 	[[ -n "$path" && "${BROWSER_CACHE_HIT:-}" != "true" ]] || return 0
 	resolved="$(playwright_browsers_py cache-path </dev/null)" || resolved=""
 	if [[ -z "$resolved" || "$resolved" != "$path" ]] || ! playwright_path_is_absolute "$resolved"; then
-		log_warn "The browser cache path '${path}' is not the absolute browser directory the install uses ('${resolved}'); the browser cache is not saved"
+		playwright_log WARN "The browser cache path $(playwright_shown "$path") is not the absolute browser directory the install uses ($(playwright_shown "$resolved")); the browser cache is not saved"
 		return 0
 	fi
 	if [[ -L "$resolved" ]]; then
-		log_info "The browser directory ${resolved} is a symlink; the browser cache is not saved"
+		playwright_log INFO "The browser directory $(playwright_shown "$resolved") is a symlink; the browser cache is not saved"
 		return 0
 	fi
 	if [[ -e "$resolved" ]]; then
 		if [[ ! -d "$resolved" ]] ||
 			! entry="$(find "$resolved" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ||
 			[[ -n "$entry" ]]; then
-			log_info "The browser directory ${resolved} is not empty before the install (files from a failed or partial restore, or put there earlier); the install proceeds, and the browser cache is not saved"
+			playwright_log INFO "The browser directory $(playwright_shown "$resolved") is not empty before the install (files from a failed or partial restore, or put there earlier); the install proceeds, and the browser cache is not saved"
 			return 0
 		fi
 	fi
@@ -658,7 +686,7 @@ playwright_install_browsers() {
 	PLAYWRIGHT_BROWSERS_READY=false
 	local _PLAYWRIGHT_INSTALL_BUDGET="${PLAYWRIGHT_INSTALL_BUDGET_SECONDS:-$PLAYWRIGHT_INSTALL_BUDGET_DEFAULT}"
 	if [[ ! "$_PLAYWRIGHT_INSTALL_BUDGET" =~ ^[1-9][0-9]*$ ]]; then
-		log_error "PLAYWRIGHT_INSTALL_BUDGET_SECONDS must be a positive integer (got '${_PLAYWRIGHT_INSTALL_BUDGET}')"
+		playwright_log ERROR "PLAYWRIGHT_INSTALL_BUDGET_SECONDS must be a positive integer (got $(playwright_shown "$_PLAYWRIGHT_INSTALL_BUDGET"))"
 		return 2
 	fi
 	local _PLAYWRIGHT_INSTALL_DEADLINE=$((SECONDS + _PLAYWRIGHT_INSTALL_BUDGET))

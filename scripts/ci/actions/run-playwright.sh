@@ -41,8 +41,8 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/testing.sh"
 # shellcheck source=../lib/node/pm.sh
 source "$SCRIPT_DIR/../lib/node/pm.sh"
-# shellcheck source=../lib/testing/playwright_runner.sh
-source "$SCRIPT_DIR/../lib/testing/playwright_runner.sh"
+# shellcheck source=../lib/testing/playwright_install_step.sh
+source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
 # shellcheck source=../lib/testing/playwright_reporter.sh
 source "$SCRIPT_DIR/../lib/testing/playwright_reporter.sh"
 
@@ -66,24 +66,9 @@ cache-key)
 	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
 
 	pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
-	# Fail safe: a missing or failing helper leaves both empty, so the cache
-	# is skipped and the step still succeeds. The path is resolved here, in
-	# the install's working directory, as Playwright resolves a relative
-	# PLAYWRIGHT_BROWSERS_PATH.
-	cache_key="$(playwright_browsers_py cache-key --version "${pw_version:-}" \
-		--browsers "$PLAYWRIGHT_BROWSER" --mode "$mode")" || cache_key=""
-	cache_path="$(playwright_browsers_py cache-path)" || cache_path=""
-	if [[ -z "$cache_path" || -z "$cache_key" ]]; then
-		cache_key=""
-		cache_path=""
-	fi
-	set_github_output "cache-key" "$cache_key"
-	set_github_output "cache-path" "$cache_path"
-	if [[ -n "$cache_key" ]]; then
-		log_info "Playwright browser cache key: ${cache_key} (path ${cache_path})"
-	else
-		log_info "No exact Playwright browser cache key (version '${pw_version:-}'); the browser cache is skipped"
-	fi
+	# The key and path, shared with install-playwright-browsers
+	# (playwright_step_cache_key, #1800).
+	playwright_step_cache_key "$PLAYWRIGHT_BROWSER" "$mode" "${pw_version:-}"
 	;;
 
 setup)
@@ -107,11 +92,10 @@ setup)
 	fi
 
 	# Install browser binaries; system packages go through the shared apt
-	# helper (#1432).
-	log_info "Installing Playwright browsers..."
+	# helper (#1432). Shared with install-playwright-browsers
+	# (playwright_step_setup, #1800).
 	pm_exec_argv playwright || exit $?
-	playwright_install_browsers "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
-	set_github_output "browsers-ready" "$PLAYWRIGHT_BROWSERS_READY"
+	playwright_step_setup "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
 
 	log_success "Playwright setup complete"
 	;;
