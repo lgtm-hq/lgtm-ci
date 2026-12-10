@@ -87,7 +87,9 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #   - pr list --search: no open cleanup PR
 #   - pr list --head: MOCK_PR_AFTER_FAIL (a PR that exists despite an error);
 #     exits 1 when MOCK_PR_LIST_HEAD_FAIL=true
-#   - pr create: prints the PR URL, or fails when MOCK_PR_CREATE_FAIL=true
+#   - pr create: prints the PR URL, or fails when MOCK_PR_CREATE_FAIL=true,
+#     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
+#     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
 #   - api repos/<repo> --jq .default_branch: main
 #   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); any other branch: HTTP 404
@@ -121,6 +123,10 @@ case "$args" in
 	;;
 *" pr create "*)
 	if [[ "${MOCK_PR_CREATE_FAIL:-false}" == "true" ]]; then
+		if [[ -n "${MOCK_PR_CREATE_STDERR_FILE:-}" ]]; then
+			cat "$MOCK_PR_CREATE_STDERR_FILE" >&2
+			exit 1
+		fi
 		echo "pull request create failed: GraphQL: something broke" >&2
 		exit 1
 	fi

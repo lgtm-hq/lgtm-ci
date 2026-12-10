@@ -127,8 +127,9 @@ CLASSIFIER_LOG=""
 FIRST_PASS_FILE=""
 REMOVE_IDS_FILE=""
 REMOVER_LOG=""
+PR_CREATE_LOG=""
 PROBE_CONFIG=$(mktemp)
-trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"}' EXIT
+trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"}' EXIT
 PROBE_STDERR=$(mktemp)
 printf 'ScanGoModVersion = true\n' >"$PROBE_CONFIG"
 
@@ -431,6 +432,8 @@ fi
 
 # Record the branch name and, while the branch still exists, a compare URL in
 # the job summary so a failed cleanup never leaves an untracked branch behind.
+# The stale IDs the run would have removed are listed from STALE_LIST (bounded
+# by LIST_LIMIT, printable rows only) so they can be removed by hand.
 write_cleanup_failure_summary() {
 	local reason="$1"
 	local branch_state="$2"
@@ -441,6 +444,9 @@ write_cleanup_failure_summary() {
 		printf -- "- Branch: \`%s\` (%s)\n" "$BRANCH" "$branch_state"
 		if [[ "$branch_state" != "deleted" ]]; then
 			printf -- '- Open the PR manually or delete the branch: %s\n' "$COMPARE_URL"
+		fi
+		if [[ -n "$STALE_LIST" ]]; then
+			printf '\n### Stale entries this run would have removed\n\n%s' "$STALE_LIST"
 		fi
 	} >>"$GITHUB_STEP_SUMMARY"
 }
@@ -578,30 +584,49 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 *Auto-created by [vuln-suppression-check](${WF_URL}).*"
 
 	# Labels are applied after creation so a missing label can never block the
-	# PR (creating a PR with an unknown label rejects the whole command).
+	# PR (creating a PR with an unknown label rejects the whole command). The
+	# create call's stderr is kept (the EXIT trap removes it) so a refusal can
+	# be recognised. It is still only shown through replay_untrusted, and it
+	# only chooses between the fixed messages below; none of its text is used.
 	PR_URL=""
-	if ! PR_URL=$(run_guarded gh pr create \
+	PR_CREATE_EXIT=0
+	PR_CREATE_LOG=$(mktemp)
+	PR_URL=$(gh pr create \
 		--repo "$REPO" \
 		--head "$BRANCH" \
 		--base "$DEFAULT_BRANCH" \
 		--title "$COMMIT_HEADLINE" \
-		--body "$PR_BODY"); then
+		--body "$PR_BODY" 2>"$PR_CREATE_LOG") || PR_CREATE_EXIT=$?
+	if [[ -s "$PR_CREATE_LOG" ]]; then
+		replay_untrusted <"$PR_CREATE_LOG"
+	fi
+	if [[ "$PR_CREATE_EXIT" -ne 0 ]]; then
+		# GitHub's refusal when the repository or organisation setting "Allow
+		# GitHub Actions to create and approve pull requests" is off. A re-run
+		# meets the same refusal, so no message suggests one.
+		if grep -qF 'not permitted to create or approve pull requests' "$PR_CREATE_LOG"; then
+			CREATE_CAUSE="GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository or organisation Actions settings, or set \`cleanup-app-token: true\` to open the PR with an App token. Without one of these changes every run fails the same way."
+		else
+			CREATE_CAUSE="Creating the cleanup PR failed; the job log shows gh's error. Fix the cause it names before running the workflow again."
+		fi
 		# The PR may exist even though gh reported an error; never delete its
 		# branch. If the lookup itself fails we cannot tell, so leave the branch.
 		if ! PR_URL=$(run_guarded gh pr list --repo "$REPO" --head "$BRANCH" --state open \
 			--json url --jq '.[0].url // empty'); then
+			printf '::error::%s\n' "$CREATE_CAUSE" >&2
 			log_plain "[ERROR] Creating the cleanup PR failed and checking for an existing PR on $BRANCH also failed; leaving the branch in place: $COMPARE_URL"
-			write_cleanup_failure_summary "Creating the cleanup PR failed and it could not be verified whether a PR exists; the branch was left in place." "left in place"
+			write_cleanup_failure_summary "$CREATE_CAUSE It could not be verified whether a PR exists, so the branch was left in place." "left in place"
 			exit 1
 		fi
 		if [[ -z "$PR_URL" ]]; then
+			printf '::error::%s\n' "$CREATE_CAUSE" >&2
 			log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
 			if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
 				log_plain "[INFO] Deleted branch $BRANCH"
-				write_cleanup_failure_summary "Creating the cleanup PR failed; the branch was deleted. Rerun the workflow." "deleted"
+				write_cleanup_failure_summary "$CREATE_CAUSE The branch was deleted." "deleted"
 			else
 				log_plain "[ERROR] Could not delete branch $BRANCH; open the PR or delete it manually: $COMPARE_URL"
-				write_cleanup_failure_summary "Creating the cleanup PR failed and the branch could not be deleted." "left in place"
+				write_cleanup_failure_summary "$CREATE_CAUSE The branch could not be deleted." "left in place"
 			fi
 			exit 1
 		fi
