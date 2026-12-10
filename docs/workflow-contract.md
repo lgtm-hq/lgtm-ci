@@ -4799,10 +4799,10 @@ real stall: it keeps the timeout annotation and exit 124, even when no
 budget is left. When the last install attempt is still mirror lag, or the
 budget runs out during a recovery (its update or install never started, or
 timed out only on deadlines the budget had shortened), the helper prints
-exactly one
-`::error::apt could not fetch a package that the Ubuntu archive index lists (404 Not Found, mirror lag), also after a fresh package list update`
-and exits with the last mirror-lag install's exit code. That message is not
-a canary signature.
+exactly one `::error::` with the fixed text of `MIRROR_LAG_ERROR_MESSAGE`
+(`scripts/ci/lib/apt_lag.py`; it begins `apt could not fetch a package that the
+Ubuntu archive index lists`) and exits with the last mirror-lag install's
+exit code. That message is not a canary signature.
 
 The helper also points its private copy of the Ubuntu archive sources at
 hosts egress allows (#1661, #1664; `scripts/ci/lib/apt_mirrors.py` and
