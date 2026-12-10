@@ -38,7 +38,7 @@ venv)
 
 assert)
 	if [[ "${DEPS_FELL_BACK:-}" != "0" ]]; then
-		echo "::error title=Playwright system packages::expected PLAYWRIGHT_DEPS_FELL_BACK=0 (system packages through the shared apt helper), got '${DEPS_FELL_BACK:-}'" >&2
+		printf '%s\n' "::error title=Playwright system packages::expected PLAYWRIGHT_DEPS_FELL_BACK=0 (system packages through the shared apt helper), got '${DEPS_FELL_BACK:-}'" >&2
 		exit 1
 	fi
 	log_success "Playwright system packages went through the shared apt helper (PLAYWRIGHT_DEPS_FELL_BACK=0)"

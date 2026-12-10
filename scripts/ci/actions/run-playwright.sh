@@ -55,16 +55,20 @@ REPORTER=$(playwright_effective_reporter "${REPORTER:-}")
 
 case "$STEP" in
 cache-key)
-	# Browser cache key and path (#1433), shared with
-	# install-playwright-browsers (playwright_step_cache_key, #1800). An empty
-	# key (version, OS or architecture unknown) makes the action skip the cache.
+	# Browser cache key and path (#1433): OS, architecture, the installed
+	# Playwright version, install mode and browsers. An empty key (version,
+	# OS or architecture unknown) makes the action skip the cache.
 	: "${WORKING_DIRECTORY:=.}"
 	: "${PLAYWRIGHT_BROWSER:=chromium}"
 
 	cd "$WORKING_DIRECTORY"
 	pm_require >/dev/null || exit $?
-	pm_exec_argv playwright || exit $?
-	playwright_step_cache_key "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
+	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
+
+	pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
+	# The key and path, shared with install-playwright-browsers
+	# (playwright_step_cache_key, #1800).
+	playwright_step_cache_key "$PLAYWRIGHT_BROWSER" "$mode" "${pw_version:-}"
 	;;
 
 setup)
@@ -81,9 +85,15 @@ setup)
 		die "@playwright/test is not installed in $(pwd): install @playwright/test as a devDependency and commit the ${PACKAGE_MANAGER} lockfile"
 	fi
 
-	# The Ubuntu 26.04 version check (#1313) and the install, with system
-	# packages through the shared apt helper (#1432), shared with
-	# install-playwright-browsers (playwright_step_setup, #1800).
+	# Fail before the install when the package predates the runner image (#1313).
+	if playwright_runner_is_ubuntu_2604; then
+		pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
+		check_playwright_runner_support "${pw_version:-unknown}" || exit 1
+	fi
+
+	# Install browser binaries; system packages go through the shared apt
+	# helper (#1432). Shared with install-playwright-browsers
+	# (playwright_step_setup, #1800).
 	pm_exec_argv playwright || exit $?
 	playwright_step_setup "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
 

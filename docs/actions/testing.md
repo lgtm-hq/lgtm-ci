@@ -275,6 +275,9 @@ on spaces into a command and its arguments with no shell: no quoting,
 variables, globs or command substitution. Any character outside letters,
 digits, spaces and `_ . / : = @ + , % -` (so every shell metacharacter, quote,
 glob, tab and newline) fails the action before anything runs.
+The action also fails before the launcher runs when `PLAYWRIGHT_BROWSERS_PATH`
+holds a control character; any other environment the launcher reads (such as
+`HOME` or `XDG_CACHE_HOME`) is the caller's responsibility.
 
 **Outputs:** `cache-hit`; `deps-fell-back`: `0` when the Linux system packages
 went through the shared apt helper, `1` (`playwright install --with-deps`) or
@@ -283,8 +286,9 @@ system package step ran (off Linux, or `if-missing` found every library).
 
 The install is the one [`run-playwright`](#run-playwright) uses, in the same
 script functions (`scripts/ci/lib/testing/playwright_install_step.sh`): the
-version comes from `<launcher> --version` (the PyPI package prints
-`Version X.Y.Z` as the npm package does) and feeds the browser cache key and the
+version comes from the `Version X.Y.Z` line of `<launcher> --version` (the
+PyPI package prints it as the npm package does; a launcher whose `--version`
+exits non-zero fails the install) and feeds the browser cache key and the
 Ubuntu 26.04 minimum (1.61) check; on Linux the packages
 `playwright install-deps --dry-run` reports install through
 `scripts/ci/lib/apt_helper.py`; the install budget

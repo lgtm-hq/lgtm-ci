@@ -187,14 +187,28 @@ _assert_no_injected_line() {
 	assert_equal "$(_launcher_calls)" ""
 }
 
-@test "install-playwright-browsers cache-key: a browser cache path with a newline skips the cache on one line" {
-	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
-		PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\n::warning::x' bash "$SCRIPT"
+@test "install-playwright-browsers: a browsers path with a control character fails every step before the launcher runs" {
+	local bad=$'/tmp/pw\n::warning::x' step cache
+	for step in cache-key setup; do
+		for cache in true false; do
+			run env STEP="$step" WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+				CACHE_BROWSERS="$cache" PLAYWRIGHT_BROWSERS_PATH="$bad" bash "$SCRIPT"
+			assert_failure 2
+			assert_output --partial "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(printf '%q' "$bad") holds a control character"
+			_assert_no_injected_line
+		done
+	done
+	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\t' bash "$SCRIPT"
+	assert_failure 2
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
+	assert_equal "$(cat "$GITHUB_OUTPUT")" ""
+	# Only PLAYWRIGHT_BROWSERS_PATH is checked: the rest of the environment
+	# the launcher reads is the caller's.
+	run env -u PLAYWRIGHT_BROWSERS_PATH STEP=setup WORKING_DIRECTORY="$WORK_DIR" \
+		LAUNCHER="pipenv run playwright" RUNNER_OS=macOS XDG_CACHE_HOME=$'/c\t' bash "$SCRIPT"
 	assert_success
-	assert_equal "$(_github_output_value cache-key)" ""
-	assert_equal "$(_github_output_value cache-path)" ""
-	assert_output --partial "holds a control character"
-	_assert_no_injected_line
 	# A literal backslash-n is kept, and shown so that no log helper turns it
 	# into a line break.
 	: >"$GITHUB_OUTPUT"
@@ -205,27 +219,31 @@ _assert_no_injected_line() {
 	_assert_no_injected_line
 }
 
-@test "install-playwright-browsers setup: a browser path with a control character fails before the launcher runs" {
-	local bad=$'/tmp/pw\n::warning::x'
-	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
-		CACHE_BROWSERS=false PLAYWRIGHT_BROWSERS_PATH="$bad" bash "$SCRIPT"
+@test "install-playwright-browsers: diagnostics with a caller value stay on one line under xpg_echo" {
+	source "${PROJECT_ROOT}/scripts/ci/lib/testing/playwright_install_step.sh"
+	shopt -s xpg_echo
+	export PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\n::warning::x'
+	run playwright_refuse_control_browsers_path
 	assert_failure 2
-	assert_output --partial "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(printf '%q' "$bad") holds a control character"
+	assert_equal "${#lines[@]}" "1"
 	_assert_no_injected_line
-	assert_equal "$(_launcher_calls)" ""
-	assert_equal "$(_apt_calls)" ""
-	# A relative path resolves in the working directory, so that is checked too.
-	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
-		PLAYWRIGHT_BROWSERS_PATH=browsers INIT_CWD=$'/w\n::warning::x' bash "$SCRIPT"
+	export BROWSER_INSTALL_MODE=$'tiny\n::warning::x'
+	run playwright_install_option BROWSER_INSTALL_MODE full full headless-shell
 	assert_failure 2
-	assert_output --partial "::error title=Playwright browsers path::INIT_CWD"
+	assert_equal "${#lines[@]}" "1"
 	_assert_no_injected_line
-	# With no override the per-OS default's variables are checked.
-	run env -u PLAYWRIGHT_BROWSERS_PATH STEP=setup WORKING_DIRECTORY="$WORK_DIR" \
-		LAUNCHER="pipenv run playwright" XDG_CACHE_HOME=$'/c\t' bash "$SCRIPT"
+	run playwright_parse_launcher $'pipenv\n::warning::x'
 	assert_failure 2
-	assert_output --partial "::error title=Playwright browsers path::XDG_CACHE_HOME"
-	assert_equal "$(_launcher_calls)" ""
+	assert_equal "${#lines[@]}" "1"
+	_assert_no_injected_line
+	run playwright_step_cache_key chromium full $'1.0\n::warning::x'
+	assert_success
+	_assert_no_injected_line
+	run env STEP=setup WORKING_DIRECTORY=$'/nonexistent\n::warning::x' \
+		LAUNCHER="pipenv run playwright" bash -O xpg_echo "$SCRIPT"
+	assert_failure 2
+	_assert_no_injected_line
+	shopt -u xpg_echo
 }
 
 @test "install-playwright-browsers: browsers on several lines are all installed and keyed" {
@@ -270,6 +288,8 @@ _assert_no_injected_line() {
 	assert_success
 	assert_equal "$(_github_output_value cache-key)" ""
 	assert_output --partial "--version' failed or was not found; the browser cache is skipped"
+	assert_equal "$(_launcher_calls)" "run playwright --version"
+	: >"${BATS_TEST_TMPDIR}/calls_pipenv"
 	MOCK_VERSION_EXIT=1 _run_step setup "pipenv run playwright"
 	assert_failure 1
 	assert_output --partial "::error title=Playwright launcher::'pipenv run playwright --version' failed"
@@ -277,14 +297,11 @@ _assert_no_injected_line() {
 	assert_equal "$(_apt_calls)" ""
 }
 
-@test "install-playwright-browsers and run-playwright actions: every script path is shell-quoted" {
-	local action
-	for action in "$ACTION" "${PROJECT_ROOT}/.github/actions/run-playwright/action.yml"; do
-		run grep -cE '^ +run: bash "\$SCRIPTS_DIR/ci/actions/[a-z-]+\.sh"$' "$action"
-		[[ "$output" -ge 3 ]]
-		run grep -nE '^ +run: .*SCRIPTS_DIR' "$action"
-		refute_output --regexp 'run: ("?)\$SCRIPTS_DIR'
-	done
+@test "install-playwright-browsers action: every script path is shell-quoted" {
+	run grep -cE '^ +run: bash "\$SCRIPTS_DIR/ci/actions/[a-z-]+\.sh"$' "$ACTION"
+	[[ "$output" -ge 3 ]]
+	run grep -nE '^ +run: .*SCRIPTS_DIR' "$ACTION"
+	refute_output --regexp 'run: ("?)\$SCRIPTS_DIR'
 }
 
 @test "install-playwright-browsers: a browser name outside the allowed set is refused" {

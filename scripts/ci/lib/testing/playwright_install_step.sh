@@ -4,21 +4,23 @@
 #
 # run-playwright (the Playwright CLI through a Node package manager) and
 # install-playwright-browsers (the CLI through any launcher, such as
-# `pipenv run playwright`) call these with the launcher argv, so both take one
-# install path: the launcher reports the version, playwright_browsers.py makes
-# the cache key, playwright_install_browsers installs (#1432, #1433, #1659).
+# `pipenv run playwright`) share one cache key and one install path:
+# playwright_browsers.py makes the cache key, playwright_install_browsers
+# installs (#1432, #1433, #1659). Each caller resolves the Playwright version
+# itself: run-playwright as it always has, install-playwright-browsers
+# strictly (playwright_launcher_version), and runs the Ubuntu 26.04 check.
 #
 # Usage:
 #   source "$(dirname "${BASH_SOURCE:-$0}")/playwright_install_step.sh"
 #   playwright_parse_launcher "$LAUNCHER" && launcher=("${PLAYWRIGHT_LAUNCHER_ARGV[@]}")
-#   playwright_step_cache_key <browsers|all> <launcher...>
+#   playwright_step_cache_key <browsers|all> <mode> <version>
 #   playwright_step_setup <browsers|all> <launcher...>
 #
 # The step functions write GitHub outputs (cache-key and cache-path;
-# browsers-ready) and read the variables playwright_install_browsers reads
-# (BROWSER_INSTALL_MODE, BROWSER_SYSTEM_DEPS, BROWSER_CACHE_HIT,
-# BROWSER_CACHE_PATH, PLAYWRIGHT_INSTALL_BUDGET_SECONDS), and
-# PLAYWRIGHT_VERSION_CHECK (playwright_step_setup).
+# browsers-ready); playwright_step_setup reads the variables
+# playwright_install_browsers reads (BROWSER_INSTALL_MODE,
+# BROWSER_SYSTEM_DEPS, BROWSER_CACHE_HIT, BROWSER_CACHE_PATH,
+# PLAYWRIGHT_INSTALL_BUDGET_SECONDS).
 
 # Prevent multiple sourcing
 [[ -n "${_LGTM_CI_PLAYWRIGHT_INSTALL_STEP_LOADED:-}" ]] && return 0
@@ -51,16 +53,13 @@ playwright_parse_launcher() {
 	refused="${launcher//[$_PLAYWRIGHT_LAUNCHER_ALLOWED]/}"
 	if [[ -n "$refused" ]]; then
 		# printf %q shows a newline or other control character visibly.
-		echo "::error title=Playwright launcher::launcher must be a plain command and its" \
-			"arguments separated by spaces; shell metacharacters, quotes, globs, tabs and" \
-			"newlines are refused (got $(printf '%q' "$refused"))" >&2
+		printf '%s\n' "::error title=Playwright launcher::launcher must be a plain command and its arguments separated by spaces; shell metacharacters, quotes, globs, tabs and newlines are refused (got $(printf '%q' "$refused"))" >&2
 		return 2
 	fi
 	local IFS=' '
 	read -ra PLAYWRIGHT_LAUNCHER_ARGV <<<"$launcher"
 	if [[ ${#PLAYWRIGHT_LAUNCHER_ARGV[@]} -eq 0 ]]; then
-		echo "::error title=Playwright launcher::launcher is required: the command that runs" \
-			"the Playwright CLI, such as 'pipenv run playwright' or 'npx playwright'" >&2
+		printf '%s\n' "::error title=Playwright launcher::launcher is required: the command that runs the Playwright CLI, such as 'pipenv run playwright' or 'npx playwright'" >&2
 		return 2
 	fi
 }
@@ -96,107 +95,67 @@ playwright_launcher_version() {
 
 # Print the ::error:: for a launcher whose --version exits non-zero. The
 # launcher words are already validated (playwright_parse_launcher) or come from
-# the package manager, so they print as they are.
+# the package manager, so they print as they are, with printf (#1800).
 # Usage: playwright_launcher_failed <launcher...>
 playwright_launcher_failed() {
-	echo "::error title=Playwright launcher::'$* --version' failed or was not found:" \
-		"install Playwright (the playwright PyPI package or @playwright/test) before" \
-		"this step, and check that the launcher runs in the working directory" >&2
+	printf '%s\n' "::error title=Playwright launcher::'$* --version' failed or was not found: install Playwright (the playwright PyPI package or @playwright/test) before this step, and check that the launcher runs in the working directory" >&2
 }
 
 # The cache-key step: write the cache-key and cache-path outputs for
-# <browsers> (#1433). The key carries the OS and its release, the
-# architecture, the version the launcher reports, BROWSER_INSTALL_MODE and the
-# browsers. Fail safe: an unknown version, OS or architecture, or no Python,
-# leaves both empty, so the action skips the cache and the step succeeds. The
-# path is resolved here, in the install's working directory, as Playwright
-# resolves a relative PLAYWRIGHT_BROWSERS_PATH. Returns 2 on an unknown
-# BROWSER_INSTALL_MODE.
-# Usage: playwright_step_cache_key <browsers|all> <launcher...>
+# <browsers>, install mode <mode> (BROWSER_INSTALL_MODE, validated by the
+# caller with playwright_install_option) and Playwright version <version>
+# (#1433). The caller resolves the version: run-playwright as it always has,
+# install-playwright-browsers strictly (playwright_launcher_version). The key
+# carries the OS and its release, the architecture, the version, the mode and
+# the browsers. Fail safe: an unknown version, OS or architecture, or no
+# Python, leaves both empty, so the action skips the cache and the step
+# succeeds. The path is resolved here, in the install's working directory, as
+# Playwright resolves a relative PLAYWRIGHT_BROWSERS_PATH.
+# Usage: playwright_step_cache_key <browsers|all> <mode> <version>
 playwright_step_cache_key() {
-	local browsers="$1" mode pw_version cache_key cache_path
-	shift
-	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || return 2
-	if ! pw_version="$(playwright_launcher_version "$@")"; then
-		# The setup step fails on this with an ::error::; here the cache is
-		# only skipped, as for any unknown version.
-		log_warn "'$* --version' failed or was not found; the browser cache is skipped"
-		pw_version=""
-	fi
-	cache_key="$(playwright_browsers_py cache-key --version "${pw_version:-}" \
+	local browsers="$1" mode="$2" pw_version="${3-}" cache_key cache_path
+	cache_key="$(playwright_browsers_py cache-key --version "$pw_version" \
 		--browsers "$browsers" --mode "$mode")" || cache_key=""
 	cache_path="$(playwright_browsers_py cache-path)" || cache_path=""
-	if [[ "$cache_path" == *[[:cntrl:]]* ]]; then
-		playwright_log WARN "The browser cache path $(playwright_shown "$cache_path") holds a control character; the browser cache is skipped"
-		cache_path=""
-	fi
 	if [[ -z "$cache_path" || -z "$cache_key" ]]; then
 		cache_key=""
 		cache_path=""
 	fi
 	set_github_output "cache-key" "$cache_key"
 	set_github_output "cache-path" "$cache_path"
+	# playwright_log and playwright_shown: the version and path are
+	# caller-supplied, so they print on one line with no escape interpretation.
 	if [[ -n "$cache_key" ]]; then
 		playwright_log INFO "Playwright browser cache key: ${cache_key} (path $(playwright_shown "$cache_path"))"
 	else
-		log_info "No exact Playwright browser cache key (version '${pw_version:-}'); the browser cache is skipped"
+		playwright_log INFO "No exact Playwright browser cache key (version $(playwright_shown "$pw_version")); the browser cache is skipped"
 	fi
 }
 
-# Fail with one ::error:: when a variable Playwright builds the browser
-# directory from holds a control character (#1800): Playwright prints that
-# path in its own log lines, so a newline in it would start a line the runner
-# reads as a workflow command. The variables are PLAYWRIGHT_BROWSERS_PATH and,
-# for a relative one, INIT_CWD and the working directory, else the per-OS
-# default's XDG_CACHE_HOME, LOCALAPPDATA and HOME. Such a path is never a
-# legitimate browser directory.
+# Fail with one ::error:: when PLAYWRIGHT_BROWSERS_PATH, the browser directory
+# install-playwright-browsers documents and caches, holds a control character
+# (#1800): Playwright prints that path in its own log lines, so a newline in it
+# would start a line the runner reads as a workflow command. Deliberately only
+# this variable: the rest of the environment the launcher reads is the
+# caller's responsibility. run-playwright does not call this.
 # Usage: playwright_refuse_control_browsers_path
 playwright_refuse_control_browsers_path() {
-	local override="${PLAYWRIGHT_BROWSERS_PATH-}" name names=()
-	if [[ -n "$override" ]]; then
-		names=(PLAYWRIGHT_BROWSERS_PATH)
-		if [[ "$override" != 0 ]] && ! playwright_path_is_absolute "$override"; then
-			names+=(INIT_CWD PWD)
-		fi
-	else
-		names=(XDG_CACHE_HOME LOCALAPPDATA HOME)
+	local value="${PLAYWRIGHT_BROWSERS_PATH-}"
+	if [[ "$value" == *[[:cntrl:]]* ]]; then
+		printf '%s\n' "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(playwright_shown "$value") holds a control character; set a browser directory without one" >&2
+		return 2
 	fi
-	for name in "${names[@]}"; do
-		if [[ "${!name-}" == *[[:cntrl:]]* ]]; then
-			echo "::error title=Playwright browsers path::${name} $(playwright_shown "${!name}")" \
-				"holds a control character; set a browser directory without one" >&2
-			return 2
-		fi
-	done
 }
 
-# The setup step: refuse a browser directory with a control character
-# (playwright_refuse_control_browsers_path). On every runner when
-# PLAYWRIGHT_VERSION_CHECK is always (install-playwright-browsers), fail before
-# the install when <launcher> --version exits non-zero (#1800); otherwise
-# (run-playwright) such a launcher only leaves the version unknown, which the
-# Ubuntu 26.04 check warns about. On Ubuntu 26.04 also fail when the version
-# predates the runner image (#1313). Then install the browsers and, on Linux,
+# The setup step: install <browsers> through <launcher...> and, on Linux,
 # their system packages through the shared apt helper
-# (playwright_install_browsers), and write the browsers-ready output (#1659).
+# (playwright_install_browsers, #1432), then write the browsers-ready output
+# (#1659). The caller runs the Ubuntu 26.04 version check (#1313) first.
 # Returns the install's exit code.
 # Usage: playwright_step_setup <browsers|all> <launcher...>
 playwright_step_setup() {
-	local browsers="$1" pw_version rc
+	local browsers="$1" rc
 	shift
-	playwright_refuse_control_browsers_path || return 2
-	if [[ "${PLAYWRIGHT_VERSION_CHECK:-}" == always ]] || playwright_runner_is_ubuntu_2604; then
-		if ! pw_version="$(playwright_launcher_version "$@")"; then
-			if [[ "${PLAYWRIGHT_VERSION_CHECK:-}" == always ]]; then
-				playwright_launcher_failed "$@"
-				return 1
-			fi
-			pw_version=""
-		fi
-	fi
-	if playwright_runner_is_ubuntu_2604; then
-		check_playwright_runner_support "${pw_version:-unknown}" || return 1
-	fi
 	log_info "Installing Playwright browsers..."
 	# A plain call, so a caller's errexit still stops the install at its first
 	# unchecked failure, as before this was shared.

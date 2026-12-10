@@ -80,11 +80,11 @@ check_playwright_runner_support() {
 	playwright_version_below "$version" "$minimum" || rc=$?
 	case "$rc" in
 	0)
-		echo "::error::Playwright ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
+		printf '%s\n' "::error::Playwright ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
 		return 1
 		;;
 	2)
-		echo "::warning::Could not resolve the Playwright version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
+		printf '%s\n' "::warning::Could not resolve the Playwright version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
 		;;
 	esac
 	return 0
@@ -328,8 +328,9 @@ playwright_install_with_retry() {
 # quotes when it holds no control character, quote or backslash, else as
 # printf %q shows it, on one line, so a newline in it can never start a line
 # the runner reads as a workflow command (::error::, ::add-mask::) (#1800).
-# Print such a line with echo or playwright_log, never log_* (echo -e turns
-# the \n of %q back into a newline).
+# Print such a line with printf '%s\n' or playwright_log, never echo or log_*
+# (echo -e, or echo under bash's xpg_echo, turns the \n of %q back into a
+# newline).
 # Usage: playwright_shown <value>
 playwright_shown() {
 	local value="${1-}"
@@ -366,7 +367,7 @@ playwright_install_option() {
 			return 0
 		fi
 	done
-	echo "::error title=Playwright install::${name} must be one of: $* (got $(playwright_shown "$value"))" >&2
+	printf '%s\n' "::error title=Playwright install::${name} must be one of: $* (got $(playwright_shown "$value"))" >&2
 	return 2
 }
 

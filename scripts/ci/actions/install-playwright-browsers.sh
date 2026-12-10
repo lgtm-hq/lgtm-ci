@@ -7,8 +7,11 @@
 # `python -m playwright`, `npx playwright`); it is split on spaces with no
 # shell evaluation, and one holding a shell metacharacter, quote, glob, tab or
 # newline fails every step before anything runs (playwright_parse_launcher).
-# The cache key and the install are the ones run-playwright uses
-# (lib/testing/playwright_install_step.sh).
+# PLAYWRIGHT_BROWSERS_PATH with a control character fails every step before
+# the launcher runs (playwright_refuse_control_browsers_path); the rest of the
+# environment the launcher reads is the caller's responsibility. The version
+# is taken strictly (playwright_launcher_version). The cache key and the
+# install are the ones run-playwright uses (lib/testing/playwright_install_step.sh).
 #
 # Required environment variables:
 #   STEP     - Which step to run: cache-key, setup
@@ -58,16 +61,18 @@ if [[ ${#names[@]} -eq 0 ]]; then
 fi
 for name in "${names[@]}"; do
 	if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-		echo "::error title=Playwright browsers::browsers must be browser names separated by spaces or newlines, or all (got $(printf '%q' "$name"))" >&2
+		printf '%s\n' "::error title=Playwright browsers::browsers must be browser names separated by spaces or newlines, or all (got $(printf '%q' "$name"))" >&2
 		exit 2
 	fi
 done
 browsers="${names[*]}"
 
 if ! cd -- "$WORKING_DIRECTORY" 2>/dev/null; then
-	echo "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
+	printf '%s\n' "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
 	exit 2
 fi
+# Before the launcher runs, with the cache on or off (#1800).
+playwright_refuse_control_browsers_path || exit 2
 
 case "$STEP" in
 cache-key)
@@ -78,17 +83,29 @@ cache-key)
 		log_info "cache-browsers is false; the browser cache is skipped"
 		exit 0
 	fi
-	playwright_step_cache_key "$browsers" "${launcher[@]}"
+	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
+	if ! pw_version="$(playwright_launcher_version "${launcher[@]}")"; then
+		# The setup step fails on this with an ::error::; here the cache is
+		# only skipped, as for any unknown version.
+		playwright_log WARN "'${launcher[*]} --version' failed or was not found; the browser cache is skipped"
+		pw_version=""
+	fi
+	playwright_step_cache_key "$browsers" "$mode" "$pw_version"
 	;;
 
 setup)
 	# Set only by the system package step of this install.
 	unset PLAYWRIGHT_DEPS_FELL_BACK
 	# A launcher whose --version fails stops the install with an ::error::
-	# on every runner, not only on Ubuntu 26.04 (run-playwright warns there).
-	# A browser directory with a control character fails before the launcher
-	# runs (playwright_refuse_control_browsers_path), with or without the cache.
-	PLAYWRIGHT_VERSION_CHECK=always
+	# on every runner (run-playwright only reads the version on Ubuntu 26.04).
+	if ! pw_version="$(playwright_launcher_version "${launcher[@]}")"; then
+		playwright_launcher_failed "${launcher[@]}"
+		exit 1
+	fi
+	# Fail before the install when Playwright predates the runner image (#1313).
+	if playwright_runner_is_ubuntu_2604; then
+		check_playwright_runner_support "${pw_version:-unknown}" || exit 1
+	fi
 	log_info "Installing Playwright browsers through: ${launcher[*]}"
 	playwright_step_setup "$browsers" "${launcher[@]}"
 	set_github_output "deps-fell-back" "${PLAYWRIGHT_DEPS_FELL_BACK-}"
