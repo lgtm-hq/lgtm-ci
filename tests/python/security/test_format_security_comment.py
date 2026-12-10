@@ -388,42 +388,6 @@ def test_duplicate_unclassified_id_is_expired_under_its_strictest_copy(
     assert_that(str(output).count(expired)).is_equal_to(2)
 
 
-def test_undecidable_expiry_fails_instead_of_listing_entries(
-    formatter: ModuleType,
-    install_fixture: Installer,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """When the classifier cannot run, the entries are not listed without expiry."""
-    monkeypatch.setattr(formatter, "_CLASSIFIER", Path("/nonexistent/classify.py"))
-    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
-    install_fixture("security/osv-scanner-no-ignore-until.toml", TOML)
-
-    output = formatter.format_comment(str(json_path))
-
-    assert_that(output).is_none()
-    assert_that(capsys.readouterr().err).contains(
-        "Suppression status unavailable: cannot decide expiry",
-    )
-
-
-def test_invalid_check_now_fails_instead_of_listing_entries(
-    formatter: ModuleType,
-    install_fixture: Installer,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A malformed instant is the classifier's error, never a guessed expiry."""
-    monkeypatch.setenv("CHECK_NOW", "yesterday")
-    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
-    install_fixture("security/osv-scanner-no-ignore-until.toml", TOML)
-
-    output = formatter.format_comment(str(json_path))
-
-    assert_that(output).is_none()
-    assert_that(capsys.readouterr().err).contains("CHECK_NOW must be one instant")
-
-
 @pytest.mark.parametrize(
     ("entries", "fragment"),
     [

@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: MIT
+"""Expiry the suppression check cannot decide never costs the comment (#1803).
+
+``format-security-comment.py`` asks ``classify-suppressions.py --expired``
+for the expiry of entries lintro's probe does not classify. Whatever stops
+that answer (the classifier missing, failing, timing out, printing output
+that is not JSON or not the expected shape, a malformed ``CHECK_NOW``, an
+``IgnoredVulns`` it rejects), the comment keeps everything it rendered
+before and lists the entries under a one-line notice, and the formatter
+still succeeds; the cause goes to stderr.
+
+Fixtures ``formatter`` and ``workspace`` come from
+``tests/python/conftest.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from assertpy import assert_that
+
+RESULTS = "osv-results.json"
+TOML = ".osv-scanner.toml"
+CHECK_NOW = "2026-06-15T12:00:00Z"
+UNDATED = '[[IgnoredVulns]]\nid = "GHSA-undated"\nreason = "no fix"\n'
+UNDATED_ROW = "| `GHSA-undated` | ? | Expiry unknown | no fix |"
+UNDECIDED = "_Expiry not decided: the suppression check's rules could not be applied"
+DECIDED = "_Staleness unknown: lintro's probe classifies only entries"
+SCANNER_ERROR = "### ⚠️ Scanner Error:"
+SCANNER_OUTPUT = "osv-scanner exploded"
+CLEAN = "No security vulnerabilities found in dependencies."
+SCANS: dict[str, dict[str, object]] = {
+    "clean-scan": {"issues_count": 0, "success": True},
+    "failed-scan": {"issues_count": 0, "success": False, "output": SCANNER_OUTPUT},
+}
+#: A well-shaped ``--expired`` output; each stand-in breaks one part of it.
+GOOD: dict[str, object] = {"expired": [], "expired_until": {}, "not_understood": []}
+#: Classifier stand-ins: what each prints to stdout and its exit status.
+STUBS = {
+    "non-zero-exit": (json.dumps(GOOD), 3),
+    "not-json": ("not json at all", 0),
+    "not-an-object": ("[]", 0),
+    "expired-not-strings": (json.dumps({**GOOD, "expired": [[]]}), 0),
+    "expired-missing": (json.dumps({"expired_until": {}, "not_understood": []}), 0),
+    "until-not-object": (json.dumps({**GOOD, "expired_until": []}), 0),
+    "until-missing-id": (json.dumps({**GOOD, "expired": ["X"]}), 0),
+    "until-not-string": (
+        json.dumps({**GOOD, "expired": ["X"], "expired_until": {"X": 1}}),
+        0,
+    ),
+    "not-understood-missing": (json.dumps({"expired": [], "expired_until": {}}), 0),
+    "not-understood-not-strings": (json.dumps({**GOOD, "not_understood": [1]}), 0),
+}
+#: The stderr diagnostic each stand-in must produce.
+CAUSES = {
+    "non-zero-exit": "exit status 3",
+    "not-json": "output is not valid JSON",
+    "not-an-object": "the output is not an object",
+    "expired-not-strings": "expired is not an array of strings",
+    "expired-missing": "expired is not an array of strings",
+    "until-not-object": "expired_until is not an object",
+    "until-missing-id": "an expired ID has no string timebox",
+    "until-not-string": "an expired ID has no string timebox",
+    "not-understood-missing": "not_understood is not an array of strings",
+    "not-understood-not-strings": "not_understood is not an array of strings",
+}
+
+
+def _write_result(workspace: Path, result: dict[str, object]) -> Path:
+    """Write a one-result lintro report into the workspace.
+
+    Args:
+        workspace: Directory to write ``osv-results.json`` into.
+        result: The ``osv_scanner`` result object without its ``tool`` key.
+
+    Returns:
+        The report path.
+    """
+    json_path = workspace / RESULTS
+    json_path.write_text(
+        json.dumps({"results": [{"tool": "osv_scanner", **result}]}),
+        encoding="utf-8",
+    )
+    return json_path
+
+
+def _stub_classifier(tmp_path: Path, stdout: str, status: int) -> Path:
+    """Write a classifier stand-in that prints ``stdout`` and exits ``status``.
+
+    Args:
+        tmp_path: Where to write it (outside the workspace).
+        stdout: What it prints.
+        status: Its exit status.
+
+    Returns:
+        The script path.
+    """
+    stub = tmp_path / "stub-classifier.py"
+    stub.write_text(
+        f"import sys\nsys.stdout.write({stdout!r})\nsys.exit({status})\n",
+        encoding="utf-8",
+    )
+    return stub
+
+
+def _assert_kept(output: str | None, scan: str) -> None:
+    """Assert the comment kept the scan verdict and listed the entry undecided.
+
+    Args:
+        output: The formatter's markdown.
+        scan: A key of ``SCANS``.
+    """
+    assert_that(output).is_not_none()
+    comment = str(output)
+    assert_that(comment).contains(UNDECIDED, UNDATED_ROW)
+    assert_that(comment).does_not_contain(DECIDED, "Staleness unknown", "EXPIRED")
+    if scan == "failed-scan":
+        assert_that(comment).contains(SCANNER_ERROR, SCANNER_OUTPUT)
+    else:
+        assert_that(comment).contains(CLEAN)
+
+
+@pytest.mark.parametrize("scan", list(SCANS))
+@pytest.mark.parametrize("case", list(STUBS))
+def test_unreadable_classifier_output_keeps_the_comment(
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    scan: str,
+) -> None:
+    """A failing or misshapen classifier only adds the notice; the cause is logged."""
+    stdout, status = STUBS[case]
+    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, status)
+    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
+    json_path = _write_result(workspace, SCANS[scan])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+
+    output = formatter.format_comment(str(json_path))
+
+    _assert_kept(output, scan)
+    err = capsys.readouterr().err
+    assert_that(err).contains("cannot decide expiry", CAUSES[case])
+    assert_that(err).does_not_contain("exit status 0", "Traceback")
+
+
+@pytest.mark.parametrize("scan", list(SCANS))
+@pytest.mark.parametrize(
+    "case",
+    ["missing", "unrunnable", "timeout", "bad-check-now", "mixed-array"],
+)
+def test_undecidable_expiry_keeps_the_comment(
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    scan: str,
+) -> None:
+    """A classifier that cannot run or rejects its input only adds the notice."""
+    toml = UNDATED
+    cause = {
+        "missing": "exit status 2",
+        "unrunnable": "FileNotFoundError",
+        "timeout": "TimeoutExpired",
+        "bad-check-now": "CHECK_NOW must be one instant",
+        "mixed-array": "IgnoredVulns must be an array of tables",
+    }[case]
+    gone = tmp_path_factory.mktemp("gone") / "classify.py"
+    if case == "missing":
+        monkeypatch.setattr(formatter, "_CLASSIFIER", gone)
+    elif case == "unrunnable":
+        monkeypatch.setattr(formatter.sys, "executable", str(gone))
+    elif case == "timeout":
+        stub = tmp_path_factory.mktemp("stub") / "slow.py"
+        stub.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+        monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
+        monkeypatch.setattr(formatter, "_CLASSIFIER_TIMEOUT", 0.5)
+    elif case == "bad-check-now":
+        monkeypatch.setenv("CHECK_NOW", "yesterday")
+    else:
+        toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
+    json_path = _write_result(workspace, SCANS[scan])
+    (workspace / TOML).write_text(toml, encoding="utf-8")
+
+    output = formatter.format_comment(str(json_path))
+
+    _assert_kept(output, scan)
+    assert_that(capsys.readouterr().err).contains("cannot decide expiry", cause)
+
+
+def test_undecidable_expiry_keeps_the_exit_status(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``main`` prints the comment and exits 0 as it would without the entry."""
+    monkeypatch.setenv("CHECK_NOW", "yesterday")
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+    monkeypatch.setattr(formatter.sys, "argv", ["format", str(json_path)])
+
+    formatter.main()
+
+    assert_that(capsys.readouterr().out).contains(CLEAN, UNDECIDED, UNDATED_ROW)
+
+
+def test_the_logged_cause_is_one_quoted_line(
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A cause carrying a line break cannot start a log line of its own."""
+    missing = tmp_path_factory.mktemp("gone") / "x\n::error::forged.py"
+    monkeypatch.setattr(formatter, "_CLASSIFIER", missing)
+    monkeypatch.setattr(formatter.sys, "executable", str(missing))
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+
+    formatter.format_comment(str(json_path))
+
+    lines = capsys.readouterr().err.splitlines()
+    assert_that([line for line in lines if line.startswith("::")]).is_empty()
+
+
+def test_entry_the_suppression_check_does_not_understand_is_labelled(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An entry with an unknown key and a past date never reads as a plain row."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-odd"\nignoreUntil = 2020-01-01T00:00:00Z\n'
+        'extra = "x"\nreason = "r"\n' + UNDATED,
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(
+        DECIDED,
+        "| `GHSA-odd` | 2020-01-01T00:00:00+00:00 "
+        "| :warning: Not understood by the suppression check | r |",
+        "| `GHSA-undated` | ? | Staleness unknown | no fix |",
+    )
+    assert_that(output).does_not_contain("EXPIRED")
+
+
+def test_id_in_both_tables_says_which_copy_each_status_covers(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe-classified copy and an expired fallback copy are explained once."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    probe = [
+        {
+            "id": "GHSA-mix",
+            "ignore_until": "2099-12-31",
+            "status": "active",
+            "reason": "a",
+        },
+    ]
+    json_path = _write_result(
+        workspace,
+        {**SCANS["clean-scan"], "metadata": {"suppressions": probe}},
+    )
+    (workspace / TOML).write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-mix"\nignoreUntil = 2099-12-31\nreason = "a"\n'
+        '[[IgnoredVulns]]\nid = "GHSA-mix"\nignoreUntil = 2026-01-01T00:00:00Z\n'
+        'reason = "b"\n',
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(
+        "| `GHSA-mix` | 2099-12-31 | Active | a |",
+        "| :warning: `GHSA-mix` | **EXPIRED** 2026-01-01T00:00:00+00:00 "
+        "| :warning: Expired | b |",
+        "_`GHSA-mix` is listed more than once; the status above covers only its "
+        "plain-date copy. The suppression check reads all copies together and "
+        "treats it as expired (timebox 2026-01-01T00:00:00+00:00)._",
+    )

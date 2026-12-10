@@ -21,7 +21,8 @@ id = "GHSA-naive"
 ignoreUntil = 2026-06-15T10:00:00
 reason = "naive date-time"
 
-# A plain date, which lintro's probe classifies: midnight at its start.
+# A plain date, which lintro's probe classifies itself; the comment shows the
+# probe's status for it, which can differ from the suppression check here.
 [[IgnoredVulns]]
 id = "GHSA-date-past"
 ignoreUntil = 2026-06-15
@@ -60,3 +61,15 @@ reason = "duplicate, expired copy"
 [[IgnoredVulns]]
 id = "GHSA-permanent"
 reason = "no timebox"
+
+# One ID twice: a plain date the probe classifies as active, and an expired
+# date-time it does not. The suppression check expires the ID.
+[[IgnoredVulns]]
+id = "GHSA-mixed"
+ignoreUntil = 2099-12-31
+reason = "mixed, plain-date copy"
+
+[[IgnoredVulns]]
+id = "GHSA-mixed"
+ignoreUntil = 2026-01-01T00:00:00Z
+reason = "mixed, date-time copy"

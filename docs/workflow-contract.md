@@ -4434,10 +4434,23 @@ classified by the probe. The comment lists them with their expiry decided by
 the suppression check's own classifier (`classify-suppressions.py --expired`)
 on the same file at one instant, so `effectiveUntil`, duplicate IDs and dates or
 date-times without an offset are read exactly as that check reads them. An
-expired entry is shown as expired; any other says only that its staleness is
-unknown, because only the probe can tell active from stale. If that expiry
-cannot be decided, the formatter fails as above. A plain-date `ignoreUntil` is
-the form both checks classify fully.
+expired entry is shown as expired, an entry that check does not understand is
+labelled so, and any other says only that its staleness is unknown, because
+only the probe can tell active from stale. An ID listed both with a plain date
+and without one gets a note saying the probe's status covers only its
+plain-date copy, and whether the suppression check expired the ID.
+
+If that expiry cannot be decided (the classifier is missing, fails, times out,
+prints output the formatter cannot read, rejects `CHECK_NOW` or the file), the
+comment keeps everything else it renders and lists those entries as written
+under a one-line notice; the cause goes to the job log, and the formatter's
+exit status is what it would be without them. It is never a new reason for the
+audit to fail or lose its comment.
+
+Entries with a plain-date `ignoreUntil` follow lintro's probe, not the
+suppression check, and the two can differ at the boundary: for an entry that
+expires today, lintro 0.184.2 reports `active` while the suppression check
+treats the date as expired from midnight.
 
 ## Vulnerability suppression check (osv-scanner)
 
