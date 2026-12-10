@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.119.3] - 2026-12-10
+
+### Changed
+
+- **deps**: catch up on all Renovate updates (#1799) (6249ea4)
+- **deps**: catch up on all Renovate updates (#1795) (df1986c)
+
+### Fixed
+
+- **maintenance**: stop the script-path pattern backtracking exponentially (#1805)
+  (7194c6b)
+
 ## [0.119.2] - 2026-12-09
 
 ### Changed
@@ -3934,7 +3946,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.2...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.3...HEAD
+[0.119.3]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.2...v0.119.3
 [0.119.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.1...v0.119.2
 [0.119.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.0...v0.119.1
 [0.119.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.118.0...v0.119.0
