@@ -3420,7 +3420,9 @@ class LagApt:
     Attributes:
         plan: Each verb's attempts (exit code and output), in order; an
             update past its plan is clean.
-        seconds: Each verb's duration per attempt.
+        seconds: Each verb's duration per attempt, in order; the last one
+            repeats. An attempt longer than its deadline is stopped there
+            (exit 124, no output).
         record: The update record, to see whether it exists at each update.
         clock: Advanced by ``seconds`` per call and by every sleep.
         verbs: ``update`` or ``install`` per call, in order.
@@ -3429,22 +3431,27 @@ class LagApt:
     """
 
     plan: Plan
-    seconds: dict[str, float]
+    seconds: dict[str, list[float]]
     record: Path
     clock: FakeClock
     verbs: list[str] = dataclasses.field(default_factory=list)
     record_seen: list[bool] = dataclasses.field(default_factory=list)
     sleeps: list[float] = dataclasses.field(default_factory=list)
 
-    def run(self, argv: Sequence[str], _timeout: float | None) -> tuple[int, list[str]]:
+    def run(self, argv: Sequence[str], timeout: float | None) -> tuple[int, list[str]]:
         """Answer one apt call from the plan."""
         verb = "update" if "update" in argv else "install"
         self.verbs.append(verb)
         if verb == "update":
             self.record_seen.append(self.record.exists())
-        self.clock.now += self.seconds.get(verb, 0.0)
+        times = self.seconds.get(verb) or [0.0]
+        spent = times.pop(0) if len(times) > 1 else times[0]
         attempts = self.plan.get(verb) or [OK]
         code, lines = attempts.pop(0)
+        if timeout is not None and spent > timeout:
+            self.clock.now += timeout
+            return 124, []
+        self.clock.now += spent
         return code, list(lines)
 
     def sleep(self, seconds: float) -> None:
@@ -3457,15 +3464,18 @@ def _lag_run(
     helper: ModuleType,
     settings: Any,
     plan: Plan,
-    seconds: dict[str, float] | None = None,
+    seconds: dict[str, list[float]] | None = None,
 ) -> tuple[int, LagApt]:
-    """Record a clean update, then run ``install --no-update`` against ``plan``."""
+    """Record a clean update, then run ``install --no-update`` against ``plan``.
+
+    ``seconds`` (see ``LagApt``) includes that first update's.
+    """
     clock = FakeClock()
     record = helper.apt_failover.lists_dir(settings.tmp_dir) / "update-identity"
     updates = [OK, *plan.get("update", [])]
     apt = LagApt(
         plan={"update": updates, "install": list(plan["install"])},
-        seconds=seconds or {},
+        seconds={verb: list(times) for verb, times in (seconds or {}).items()},
         record=record,
         clock=clock,
     )
@@ -3522,7 +3532,7 @@ def test_persistent_mirror_lag_ends_with_one_annotation_inside_the_budget(
         helper,
         listed,
         {"install": [LAG, LAG, LAG]},
-        {"update": 43.0, "install": 34.0},
+        {"update": [43.0], "install": [34.0]},
     )
 
     assert_that(code).is_equal_to(100)
@@ -3683,7 +3693,7 @@ def test_mirror_lag_stops_when_the_budget_has_no_room(
         helper,
         settings,
         {"install": [LAG]},
-        {"update": 10.0, "install": 50.0},
+        {"update": [10.0], "install": [50.0]},
     )
 
     assert_that(code).is_equal_to(100)
@@ -3733,3 +3743,171 @@ def test_evicted_mirror_lag_line_is_still_classified(
 
     assert_that(lines).does_not_contain("Get:0 filler")
     assert_that(helper.classify(returncode, lines).mirror_lag).is_true()
+
+
+def _lag_annotation_only(
+    helper: ModuleType,
+    capfd: pytest.CaptureFixture[str],
+) -> str:
+    """Assert the run printed only the mirror-lag annotation; return the log."""
+    errors, err = _annotations(capfd)
+    message = helper.apt_lag.MIRROR_LAG_ERROR_MESSAGE
+    assert_that(errors).is_equal_to([f"::error::{message}"])
+    return err
+
+
+@pytest.mark.parametrize(
+    ("seconds", "verbs"),
+    [
+        pytest.param(
+            {"update": [43.0], "install": [34.0, 34.0, 50.0]},
+            ["update", "install"] * 3,
+            id="last-install-cut-to-the-budget",
+        ),
+        pytest.param(
+            {"update": [43.0, 43.0, 78.0], "install": [34.0]},
+            ["update", "install"] * 2 + ["update"],
+            id="last-install-did-not-start",
+        ),
+    ],
+)
+def test_lag_that_never_clears_ends_with_mirror_lag_inside_the_budget(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+    seconds: dict[str, list[float]],
+    verbs: list[str],
+) -> None:
+    """The budget ends a recovery's install: mirror lag, not the timeout (#1801).
+
+    Default 300s budget, an update 43s and installs 34s: the second recovery
+    leaves the install 37s, so a slower install is stopped at that shortened
+    deadline, and a slower update leaves it no room to start.
+    """
+    code, apt = _lag_run(
+        helper,
+        listed,
+        {"install": [LAG, LAG, LAG]},
+        seconds,
+    )
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(verbs)
+    assert_that(apt.sleeps).is_equal_to([15.0, 30.0])
+    assert_that(apt.clock.now - 1000.0).is_less_than_or_equal_to(300.0)
+    err = _lag_annotation_only(helper, capfd)
+    assert_that(err).contains("budget ran out during the mirror-lag recovery")
+
+
+def test_mirror_lag_recovery_needs_room_for_an_update_and_an_install(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Room for one attempt after the wait is not enough: no recovery starts."""
+    settings = dataclasses.replace(listed, total_timeout_seconds=100)
+
+    # 10s update + 45s install leave 45s: after the 15s wait and the 21s stop
+    # reserve 9s remain, room for one 5s attempt but not for two.
+    code, apt = _lag_run(
+        helper,
+        settings,
+        {"install": [LAG]},
+        {"update": [10.0], "install": [45.0]},
+    )
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"])
+    assert_that(apt.sleeps).is_empty()
+    err = _lag_annotation_only(helper, capfd)
+    assert_that(err).contains("(mirror lag); no time left to update and retry")
+
+
+def test_recovery_install_timeout_with_budget_left_keeps_the_timeout_error(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A stall at the full call deadline is a timeout, not a budget cut."""
+    settings = dataclasses.replace(listed, attempts=2, total_timeout_seconds=900)
+
+    code, apt = _lag_run(
+        helper,
+        settings,
+        {"install": [LAG, OK, OK]},
+        {"update": [10.0], "install": [10.0, 150.0]},
+    )
+
+    assert_that(code).is_equal_to(124)
+    # The recovery's install stalls twice at its full 100s deadline.
+    stalls = ["install", "install"]
+    assert_that(apt.verbs).is_equal_to(["update", "install", "update", *stalls])
+    errors, err = _annotations(capfd)
+    assert_that(errors).is_equal_to(
+        ["::error::apt-get install timed out (100s per attempt, 900s per helper run)"],
+    )
+    assert_that(err).does_not_contain("budget ran out")
+
+
+def test_recovery_refresh_with_stale_indexes_ends_the_run(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A zero-exit update that left indexes stale fails the recovery (#1801).
+
+    apt exits 0 when indexes fail to fetch; installing again would read the
+    same stale lists. The run ends with that update's own network error.
+    """
+    settings = dataclasses.replace(listed, attempts=2)
+    stale = (0, (UPDATE_DNS_WARNING,))
+
+    code, apt = _lag_run(
+        helper,
+        settings,
+        {"install": [LAG, OK], "update": [stale, stale]},
+    )
+
+    assert_that(code).is_equal_to(1)
+    assert_that(apt.verbs).is_equal_to(["update", "install", "update", "update"])
+    assert_that(apt.record.exists()).is_false()
+    errors, _ = _annotations(capfd)
+    assert_that(errors).is_equal_to([f"::error::{helper.NETWORK_ERROR_MESSAGE}"])
+
+
+def test_mirror_lag_minimum_call_matches_the_helper(helper: ModuleType) -> None:
+    """``apt_lag`` checks for room with the helper's shortest attempt."""
+    minimum = helper.apt_lag.MIN_CALL_SECONDS
+
+    assert_that(minimum).is_equal_to(helper.MIN_ATTEMPT_SECONDS)
+
+
+def test_lost_capture_lines_are_never_mirror_lag(
+    helper: ModuleType,
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A 403 evicted after 16 kept 404 lines must not read as mirror lag.
+
+    The matcher keeps ``MAX_KEPT_MATCHES`` lines with a signature; the capture
+    cap then evicts the 403 line, so the output says it may have lost lines.
+    """
+    monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
+    forbidden = _fetch_404(LAG_URI, "403  Forbidden")[1][0]
+    script = tmp_path / "flood"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'i=0; while [ $i -lt 16 ]; do echo "{LAG_OUTPUT[2]}"; i=$((i+1)); done\n'
+        f'echo "{forbidden}"\n'
+        'i=0; while [ $i -lt 1000 ]; do echo "Get:$i filler"; i=$((i+1)); done\n'
+        "exit 100\n",
+    )
+    script.chmod(0o755)
+
+    returncode, lines = helper.stream([str(script)], timeout=30)
+
+    assert_that(lines).does_not_contain(forbidden)
+    assert_that(lines[0]).is_equal_to(streamer.PARTIAL_OUTPUT)
+    assert_that(helper.classify(returncode, lines).mirror_lag).is_false()
+    assert_that(helper.apt_lag.is_mirror_lag(lines[1:])).is_true()

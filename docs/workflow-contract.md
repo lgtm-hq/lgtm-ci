@@ -4775,19 +4775,27 @@ URI on an Ubuntu archive host (`archive.ubuntu.com`, `security.ubuntu.com`
 or a `*.archive.ubuntu.com` mirror) with a `/pool/` path ending in `.deb`.
 Other hosts, status codes and paths, a `mirror+file:` URI, `Hash Sum
 mismatch`, `File has unexpected size` and `Unable to locate package` stay
-final, and a DNS or network signature in the same output wins. On mirror lag
+final, and a DNS or network signature in the same output wins. This version
+does not treat `ports.ubuntu.com` (the arm64 runners' archive) or
+`mirror+file:` sources as mirror lag. Output too long for the helper to keep
+every line that matters (more than 8 MiB, after 16 lines with an apt
+warning or error) is never mirror lag either. On mirror lag
 the helper waits 15s, refreshes the package lists with a real `apt-get
 update` (the update record is forgotten first, so `install --no-update`
 cannot skip it) and installs again; a second recovery waits 30s. There are
-at most `LGTM_CI_APT_ATTEMPTS - 1` recoveries (two by default, none with
-1), and each one starts only when the run's budget still has room for an
-attempt after its wait. With the default 300s budget and the longest real
-call times the first recovery fits with room to spare and the second still
-gets a shortened install attempt. A failed update during a recovery ends the
-run with that update's own annotation. When the last install attempt is
-still mirror lag, the helper prints exactly one
+at most two recoveries (one with `LGTM_CI_APT_ATTEMPTS=2`, none with 1),
+and each one starts only when the run's budget still has room after its
+wait for both an update and an install attempt. With the default 300s
+budget and the longest real call times the first recovery fits with room
+to spare and the second still gets a shortened install attempt. An update
+that fails during a recovery, including one that exits 0 with indexes left
+stale (which also fails `apt_helper.py update`), ends the run with that
+update's own annotation. When the last install attempt is still mirror lag,
+or the budget runs out during a recovery (its update or install timed out
+with no room left, or never started), the helper prints exactly one
 `::error::apt could not fetch a package that the Ubuntu archive index lists (404 Not Found, mirror lag), also after a fresh package list update`
-and exits with apt's exit code. That message is not a canary signature.
+and exits with the last mirror-lag install's exit code. That message is not a canary signature. A recovery
+call that times out with budget left keeps the timeout annotation.
 
 The helper also points its private copy of the Ubuntu archive sources at
 hosts egress allows (#1661, #1664; `scripts/ci/lib/apt_mirrors.py` and

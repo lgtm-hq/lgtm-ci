@@ -40,10 +40,11 @@ directory off `sys.path`, but it does not bind a script to one file: a split mod
 `sys.path` fallback. `scripts/ci/lib/apt_helper.py` puts its own directory on `sys.path` when it is
 missing, then imports `apt_failover.py`, `apt_lag.py`, `apt_mirrors.py`, `apt_record.py`,
 `apt_sources.py` and `apt_stream.py` from there (the imports carry `noqa: E402` and pylint's
-`wrong-import-position` disable). `apt_lag.py` loads `apt_mirrors.py`, `apt_mirrors.py` loads
-`apt_failover.py` and `apt_sources.py`, `apt_record.py` loads `apt_failover.py`, and
-`apt_failover.py` loads `apt_sources.py`, through a `try`/`except ImportError` fallback that inserts
-the same directory. No module under `scripts/ci` is bound to a single file today.
+`wrong-import-position` disable). `apt_lag.py` loads `apt_mirrors.py` and `apt_stream.py`,
+`apt_mirrors.py` loads `apt_failover.py` and `apt_sources.py`, `apt_record.py` loads
+`apt_failover.py`, and `apt_failover.py` loads `apt_sources.py`, through a `try`/`except ImportError`
+fallback that inserts the same directory. No module under `scripts/ci` is bound to a single file
+today.
 
 `apt_helper.py` and the modules it loads (`apt_stream.py`, `apt_sources.py`, `apt_mirrors.py`,
 `apt_failover.py`, `apt_record.py`, `apt_lag.py`) run on whatever `python3` the runner has, which

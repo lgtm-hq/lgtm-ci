@@ -92,10 +92,10 @@ Retries and classification:
 - Each apt call is retried with capped exponential backoff, but only when its
   output carries a DNS or network signature (``NETWORK_SIGNATURES``) or it hit
   its deadline. Mirror lag (``apt_lag.py``, #1801: an install that failed only
-  on 404s for pool ``.deb`` files on Ubuntu archive hosts) is retried after a
-  15s, then a 30s wait and a fresh ``apt-get update``; when it persists,
-  ``::error::`` followed by ``MIRROR_LAG_ERROR_MESSAGE``. Any other failure,
-  such as ``Unable to locate package``, fails on its first attempt.
+  on pool ``.deb`` 404s on Ubuntu archive hosts) is retried after a wait and a
+  fresh ``apt-get update``, and ends with ``::error::`` followed by
+  ``MIRROR_LAG_ERROR_MESSAGE``. Any other failure, such as ``Unable to locate
+  package``, fails on its first attempt.
 - A failure is classified only from the output of its own terminal attempt;
   stale lists from an earlier ``update`` never make an ``install`` error a
   network failure, and a signal death (exit above 128) never is one (nor
@@ -173,7 +173,6 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import functools
 import os
 import platform
 import re
@@ -185,7 +184,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
@@ -218,13 +217,15 @@ source_uris = apt_sources.source_uris
 is_third_party = apt_sources.is_third_party
 filter_sources = apt_sources.filter_sources
 
-# Stable annotation text for a DNS or network failure; the canary matches it.
+# Stable annotation text for a DNS or network failure. The canary matches it
+# as the whole message, so it carries no host, count or exit code.
 NETWORK_ERROR_MESSAGE = (
     "apt could not reach a package mirror (DNS or network failure) after all retries"
 )
 
 # Stable annotation text for a call whose last attempt hit its deadline, or
-# that had no budget to start one: the call and both limits, no host or count.
+# that had no budget to start one. Filled in with the call and both limits;
+# no host, count or elapsed time, because a canary matches it.
 TIMEOUT_ERROR_MESSAGE = (
     "{label} timed out ({call}s per attempt,"  # no line break in the message
     " {total}s per helper run)"
@@ -261,7 +262,7 @@ MAX_TOTAL_TIMEOUT_SECONDS = 3600
 # An attempt starts only with at least this many seconds of budget for it.
 MIN_ATTEMPT_SECONDS = 5.0
 EXIT_USAGE = 2
-VERBS = {False: "install", True: "update"}  # the call apt_lag.recover ended on
+VERBS = {False: "apt-get install", True: "apt-get update"}  # by recover's flag
 TRUE_VALUES = ("1", "true", "yes")
 
 
@@ -706,8 +707,7 @@ def fail_outcome(label: str, outcome: Outcome, settings: Settings) -> int:
         emit(f"::error::{message}")
         return EXIT_TIMED_OUT
     if outcome.mirror_lag:
-        emit(f"::error::{apt_lag.MIRROR_LAG_ERROR_MESSAGE}")
-        return outcome.returncode or 1
+        return int(apt_lag.fail(outcome.returncode))
     return fail(label, outcome.returncode, outcome.network)
 
 
@@ -892,27 +892,22 @@ def cmd_install(
         if update.network:
             _log("apt-get update left some indexes stale; installing anyway")
         flags = ["--no-install-recommends"] if no_install_recommends else []
+        argv = apt_get(settings, parts, "install", "-y", "-q", *flags, *packages)
         updated, install = apt_lag.recover(  # mirror lag (#1801): update, retry
             settings.attempts - 1,
-            apt_lag.Steps(
-                room=functools.partial(attempt_timeout, settings, session),
+            apt_lag.Steps[Outcome](
+                room=lambda wait: attempt_timeout(settings, session, wait),
                 sleep=session.sleeper,
                 refresh=lambda: refresh(settings, parts, session, identity),
-                again=functools.partial(
-                    run_with_retries,
-                    "apt-get install",
-                    apt_get(settings, parts, "install", "-y", "-q", *flags, *packages),
-                    settings,
-                    session,
-                ),
-                log=_log,
+                again=lambda: run_with_retries(VERBS[False], argv, settings, session),
+                lagged=lambda outcome: outcome.mirror_lag,
+                failed=lambda outcome: outcome.returncode != 0 or outcome.network,
+                timed_out=lambda outcome: outcome.timed_out,
             ),
         )
-    if install.returncode != 0:
-        # A signal death is never a network failure, even after stale lists.
-        killed = install.returncode > SIGNAL_EXIT_BASE
-        terminal = replace(install, network=not killed and install.network)
-        return fail_outcome(f"apt-get {VERBS[updated]}", terminal, settings)
+    if updated or install.returncode != 0:
+        # classify: a signal death is never a network failure, even after stale lists.
+        return fail_outcome(VERBS[updated], install, settings)
     return 0
 
 

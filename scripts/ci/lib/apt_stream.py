@@ -49,10 +49,12 @@ signatures are matched on the bytes as they arrive, a line at a time with
 the partial last line carried over, so a signature split across reads is
 still found. The captured output is capped at ``MAX_CAPTURE_BYTES`` (the
 newest bytes, where apt's errors are); lines with a signature that the cap
-evicted are returned first. Output is echoed as raw bytes, so no encoding
-error is possible; an echo that fails anyway stops echoing but never stops
-capturing. Only lone ``\\r`` and ``\\r\\n`` are rewritten as ``\\n`` in the
-echo, as a text-mode stdout did, so dpkg's progress lines read as lines.
+evicted are returned first, up to ``MAX_KEPT_MATCHES``. When the cap evicted
+output after that many, ``PARTIAL_OUTPUT`` comes first. Output is echoed as
+raw bytes, so no encoding error is possible; an echo that fails anyway
+stops echoing but never stops capturing. Only lone ``\\r`` and ``\\r\\n``
+are rewritten as ``\\n`` in the echo, as a text-mode stdout did, so dpkg's
+progress lines read as lines.
 The captured bytes are decoded once at the end, as UTF-8 with replacement
 and universal newlines, so apt's ``\\r`` progress output still splits into
 lines.
@@ -132,6 +134,9 @@ MAX_LINE_BYTES = 64 * 1024
 # Bytes kept around each signature match, and matches kept per call.
 KEPT_MATCH_BYTES = 4096
 MAX_KEPT_MATCHES = 16
+# First returned line when the cap evicted output after the matcher stopped
+# keeping lines: a line with a signature may be lost (#1801).
+PARTIAL_OUTPUT = "[apt] output incomplete: a line with a signature may be lost"
 _NEWLINES = re.compile(r"\r\n|\r|\n")
 _BYTE_NEWLINES = re.compile(rb"\r\n|\r|\n")
 _LINE_ENDS = (b"\n", b"\r")
@@ -879,7 +884,8 @@ def stream(
         argv: Command and arguments.
         timeout: Wall-clock deadline in seconds; None waits forever.
         signatures: Strings matched on the output as it arrives; a line with
-            one that the capture cap evicted is still returned, first.
+            one that the capture cap evicted is still returned, first
+            (``PARTIAL_OUTPUT`` before them when some may be lost).
 
     Returns:
         Exit code and output lines. ``EXIT_TIMED_OUT`` when the deadline
@@ -936,6 +942,8 @@ def stream(
     lines = capture.lines()
     if capture.evicted and matcher.found:
         lines = [_decode(found)[0] for found in matcher.found] + lines
+    if capture.evicted and len(matcher.found) >= MAX_KEPT_MATCHES:
+        lines.insert(0, PARTIAL_OUTPUT)
     # Popen reports death by signal N as -N; use the shell's 128+N.
     if returncode < 0:
         returncode = SIGNAL_EXIT_BASE - returncode
