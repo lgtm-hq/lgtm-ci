@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 import pytest
 from assertpy import assert_that
@@ -120,6 +121,51 @@ def _stub_classifier(
     return stub
 
 
+class Scene(NamedTuple):
+    """The formatter, the workspace and the means to stand in for the classifier."""
+
+    formatter: ModuleType
+    workspace: Path
+    factory: pytest.TempPathFactory
+    monkeypatch: pytest.MonkeyPatch
+
+    def stub(self, stdout: str | bytes, status: int, stderr: bytes = b"") -> None:
+        """Point the formatter at a classifier stand-in.
+
+        Args:
+            stdout: What the stand-in prints (bytes are written as they are).
+            status: Its exit status.
+            stderr: Bytes it writes to stderr.
+        """
+        path = _stub_classifier(self.factory.mktemp("stub"), stdout, status, stderr)
+        self.monkeypatch.setattr(self.formatter, "_CLASSIFIER", path)
+
+    def report(self, scan: str, toml: str = UNDATED) -> Path:
+        """Write the scan report and the suppression file into the workspace.
+
+        Args:
+            scan: A key of ``SCANS``.
+            toml: The content of ``.osv-scanner.toml``.
+
+        Returns:
+            The report path.
+        """
+        json_path = _write_result(self.workspace, SCANS[scan])
+        (self.workspace / TOML).write_text(toml, encoding="utf-8")
+        return json_path
+
+
+@pytest.fixture(name="scene")
+def _scene(
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Scene:
+    """Bundle the fixtures every classifier-failure test needs."""
+    return Scene(formatter, workspace, tmp_path_factory, monkeypatch)
+
+
 def _assert_kept(output: str | None, scan: str) -> None:
     """Assert the comment kept the scan verdict and listed the entry undecided.
 
@@ -140,23 +186,17 @@ def _assert_kept(output: str | None, scan: str) -> None:
 @pytest.mark.parametrize("scan", list(SCANS))
 @pytest.mark.parametrize("case", list(STUBS))
 def test_unreadable_classifier_output_keeps_the_comment(
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
-    formatter: ModuleType,
-    workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
+    scene: Scene,
     capsys: pytest.CaptureFixture[str],
     case: str,
     scan: str,
 ) -> None:
     """A failing or misshapen classifier only adds the notice; the cause is logged."""
     stdout, status = STUBS[case]
-    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, status)
-    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
-    json_path = _write_result(workspace, SCANS[scan])
-    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+    scene.stub(stdout, status)
+    json_path = scene.report(scan)
 
-    output = formatter.format_comment(str(json_path))
+    output = scene.formatter.format_comment(str(json_path))
 
     _assert_kept(output, scan)
     assert_that(output).contains(RAN_BADLY if status else UNREADABLE)
@@ -178,24 +218,18 @@ INVALID_UTF8 = {
 @pytest.mark.parametrize("scan", list(SCANS))
 @pytest.mark.parametrize("stream", list(INVALID_UTF8))
 def test_invalid_utf8_from_the_classifier_keeps_the_comment(
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
-    formatter: ModuleType,
-    workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
+    scene: Scene,
     capsys: pytest.CaptureFixture[str],
     stream: str,
     scan: str,
 ) -> None:
     """Byte 0xff on stdout is unreadable output; on stderr it is replaced."""
     stdout, stderr = INVALID_UTF8[stream]
-    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, 0, stderr)
-    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
-    json_path = _write_result(workspace, SCANS[scan])
-    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
-    monkeypatch.setattr(formatter.sys, "argv", ["format", str(json_path)])
+    scene.stub(stdout, 0, stderr)
+    json_path = scene.report(scan)
+    scene.monkeypatch.setattr(scene.formatter.sys, "argv", ["format", str(json_path)])
 
-    formatter.main()
+    scene.formatter.main()
 
     captured = capsys.readouterr()
     if stream == "stdout":
@@ -257,16 +291,13 @@ def test_a_nul_byte_in_the_environment_keeps_the_comment(
     ["missing", "unrunnable", "timeout", "bad-check-now", "mixed-array"],
 )
 def test_undecidable_expiry_keeps_the_comment(
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
-    formatter: ModuleType,
-    workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
+    scene: Scene,
     capsys: pytest.CaptureFixture[str],
     case: str,
     scan: str,
 ) -> None:
     """A classifier that cannot run or rejects its input only adds the notice."""
+    formatter, monkeypatch = scene.formatter, scene.monkeypatch
     toml = UNDATED
     cause = {
         "missing": "exit status 2",
@@ -275,13 +306,13 @@ def test_undecidable_expiry_keeps_the_comment(
         "bad-check-now": "CHECK_NOW must be one instant",
         "mixed-array": "IgnoredVulns must be an array of tables",
     }[case]
-    gone = tmp_path_factory.mktemp("gone") / "classify.py"
+    gone = scene.factory.mktemp("gone") / "classify.py"
     if case == "missing":
         monkeypatch.setattr(formatter, "_CLASSIFIER", gone)
     elif case == "unrunnable":
         monkeypatch.setattr(formatter.sys, "executable", str(gone))
     elif case == "timeout":
-        stub = tmp_path_factory.mktemp("stub") / "slow.py"
+        stub = scene.factory.mktemp("stub") / "slow.py"
         stub.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
         monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
         monkeypatch.setattr(formatter, "_CLASSIFIER_TIMEOUT", 0.5)
@@ -289,8 +320,7 @@ def test_undecidable_expiry_keeps_the_comment(
         monkeypatch.setenv("CHECK_NOW", "yesterday")
     else:
         toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
-    json_path = _write_result(workspace, SCANS[scan])
-    (workspace / TOML).write_text(toml, encoding="utf-8")
+    json_path = scene.report(scan, toml)
 
     output = formatter.format_comment(str(json_path))
 
