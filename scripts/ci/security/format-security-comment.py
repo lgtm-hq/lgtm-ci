@@ -24,10 +24,11 @@ entry is shown as expired; any other is shown with "staleness unknown", since
 only the probe can tell active from stale, and one the rules do not
 understand is labelled so. When expiry cannot be decided (the module cannot
 be loaded, the file cannot be read or is malformed, ``CHECK_NOW`` is not one
-instant, or the rules fail), each entry is listed with its ``effectiveUntil``
-when that is a date, else its ``ignoreUntil``, in ISO form, under a one-line
-notice naming a fixed cause; the detail goes to stderr, and nothing else in
-the comment or the exit status changes. A plain-date ``ignoreUntil`` is the
+instant, or the rules raise anything), each entry is listed with its
+``effectiveUntil`` when that is a date, else its ``ignoreUntil``, in ISO form,
+under a one-line notice naming a fixed cause (alone, without rows, when the
+file is malformed TOML); the detail goes to stderr, and nothing else in the
+comment or the exit status changes. A plain-date ``ignoreUntil`` is the
 form both checks classify fully; for those, the probe's status is shown and
 can differ from the suppression check at the boundary.
 
@@ -58,6 +59,8 @@ import importlib
 import json
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import ModuleType
@@ -93,9 +96,15 @@ _EXPIRY_UNDECIDED = (
 )
 #: Why expiry could not be decided, as the notice names it.
 _CAUSE_UNLOADABLE = "its rules could not be loaded"
-_CAUSE_FILE = "the suppression file could not be read"
+_CAUSE_FILE = "the suppression file could not be read or is malformed"
 _CAUSE_CHECK_NOW = "`CHECK_NOW` is not one instant"
 _CAUSE_FAILED = "its rules failed"
+#: The notice when the formatter could not read the file either, so it has
+#: no entries to list.
+_FILE_UNDECIDED = (
+    "_Expiry not decided: the suppression check's rules could not be applied "
+    f"({_CAUSE_FILE}), so no entry of `.osv-scanner.toml` is listed here._"
+)
 #: Status of an entry the suppression check does not understand.
 _NOT_UNDERSTOOD = ":warning: Not understood by the suppression check"
 
@@ -196,7 +205,7 @@ class _Expiry(NamedTuple):
     not_understood: frozenset[int]
 
 
-def _read_suppressions_from_toml() -> list[_TomlEntry]:
+def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
     """Read suppression entries from .osv-scanner.toml.
 
     Returns:
@@ -204,7 +213,8 @@ def _read_suppressions_from_toml() -> list[_TomlEntry]:
         ``parse_suppressions`` accepts them) whose ``ignoreUntil`` is either
         absent or a date, each with its position among all ``IgnoredVulns``
         items as the suppression check numbers them. Returns an empty list
-        when the file is missing, unreadable, or ``tomllib`` is unavailable.
+        when the file is missing or ``tomllib`` is unavailable, and ``None``
+        when the file cannot be read or is malformed.
     """
     if tomllib is None:
         return []
@@ -231,7 +241,7 @@ def _read_suppressions_from_toml() -> list[_TomlEntry]:
         ]
     except (tomllib.TOMLDecodeError, OSError) as e:
         print(f"Warning: failed to parse {toml_path}: {e}", file=sys.stderr)
-        return []
+        return None
 
 
 def _is_probe_eligible(entry: dict[str, object]) -> bool:
@@ -496,11 +506,13 @@ def _check_now() -> str:
     """Return the one instant expiry is decided at, in ``CHECK_NOW`` form.
 
     Returns:
-        ``CHECK_NOW`` when set (the rules validate it), else the clock
-        read once as ``YYYY-MM-DDTHH:MM:SSZ``.
+        ``CHECK_NOW`` when set, even to an empty string (the rules validate
+        it), else the clock read once as ``YYYY-MM-DDTHH:MM:SSZ``.
     """
-    given = os.environ.get("CHECK_NOW", "")
-    return given or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    given = os.environ.get("CHECK_NOW")
+    if given is not None:
+        return given
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _diagnose(text: str) -> None:
@@ -522,50 +534,80 @@ def _diagnose(text: str) -> None:
         pass
 
 
-def _load_rules() -> ModuleType | _Undecided:
-    """Import the suppression check's rules, or say why they cannot be loaded.
+class _RulesUnusable(Exception):
+    """Any ordinary failure of the optional rules, under its fixed cause."""
 
-    Returns:
-        The ``suppression_rules`` module from ``scripts/ci/lib``.
+    def __init__(self, cause: str, error: Exception) -> None:
+        super().__init__(cause)
+        self.undecided = _Undecided(cause, f"{type(error).__name__}: {error}")
+
+
+@contextmanager
+def _boundary(cause: str) -> Iterator[None]:
+    """Turn any ordinary exception in the block into :class:`_RulesUnusable`.
+
+    The rules are optional: whatever they raise, the comment must keep what
+    it renders without them. ``BaseException`` (an exit or an interrupt)
+    still propagates.
+
+    Args:
+        cause: The fixed ``_CAUSE_*`` text for a failure in the block.
+
+    Yields:
+        Nothing; the block runs inside the boundary.
+
+    Raises:
+        _RulesUnusable: The block raised an ordinary exception.
     """
     try:
-        return importlib.import_module(_RULES)
-    except (ImportError, SyntaxError) as exc:
-        return _Undecided(_CAUSE_UNLOADABLE, f"{type(exc).__name__}: {exc}")
+        yield
+    except _RulesUnusable:
+        raise
+    except Exception as exc:
+        raise _RulesUnusable(cause, exc) from exc
 
 
-def _apply_rules(rules: ModuleType) -> _Expiry | _Undecided:
+def _apply_rules(rules: ModuleType) -> _Expiry:
     """Apply the rules to the suppression file at :func:`_check_now`.
 
     Args:
         rules: The ``suppression_rules`` module.
 
     Returns:
-        What the rules decided, with their warnings passed on to stderr, or
-        why they could not decide.
+        What the rules decided, with their warnings passed on to stderr.
+
+    Raises:
+        _RulesUnusable: The rules could not decide; a bad ``CHECK_NOW`` or
+            suppression file has its own cause.
     """
     try:
         now = rules.parse_check_now(_check_now())
         classified = rules.expiry_only(_SUPPRESSION_FILE, now)
     except rules.CheckNowError as exc:
-        return _Undecided(_CAUSE_CHECK_NOW, str(exc))
+        raise _RulesUnusable(_CAUSE_CHECK_NOW, exc) from exc
     except (rules.SuppressionFileError, OSError) as exc:
-        return _Undecided(_CAUSE_FILE, f"{type(exc).__name__}: {exc}")
-    except (
-        rules.SuppressionRulesError,
-        ArithmeticError,
-        LookupError,
-        MemoryError,
-        RecursionError,
-        TypeError,
-        ValueError,
-    ) as exc:
-        return _Undecided(_CAUSE_FAILED, f"{type(exc).__name__}: {exc}")
+        raise _RulesUnusable(_CAUSE_FILE, exc) from exc
     _diagnose("".join(f"WARNING: {text}\n" for text in classified.warnings))
     return _Expiry(
         expired=dict(classified.classification.expired_until),
         not_understood=frozenset(classified.not_understood_entries),
     )
+
+
+def _rules_decision() -> _Expiry | _Undecided:
+    """Load the rules and apply them, or say why that could not be done.
+
+    Returns:
+        What the rules decided, or why they could not: loading, calling and
+        reading their result all run inside :func:`_boundary`.
+    """
+    try:
+        with _boundary(_CAUSE_UNLOADABLE):
+            rules = importlib.import_module(_RULES)
+        with _boundary(_CAUSE_FAILED):
+            return _apply_rules(rules)
+    except _RulesUnusable as unusable:
+        return unusable.undecided
 
 
 def _decide_expiry() -> _Expiry | _Undecided:
@@ -580,8 +622,7 @@ def _decide_expiry() -> _Expiry | _Undecided:
         one JSON-quoted ASCII line, so nothing it carries can start a log
         line of its own).
     """
-    rules = _load_rules()
-    decided = rules if isinstance(rules, _Undecided) else _apply_rules(rules)
+    decided = _rules_decision()
     if isinstance(decided, _Undecided):
         detail = f"{_RULES}: {decided.detail}"
         _diagnose(
@@ -766,7 +807,8 @@ def _add_suppression_sections(
         suppression check cannot decide never makes it ``False``.
     """
     sections.append("### 🔇 Suppressed Vulnerabilities:")
-    toml_suppressions = _read_suppressions_from_toml()
+    read = _read_suppressions_from_toml()
+    toml_suppressions = read or []
     eligible = [i.entry for i in toml_suppressions if _is_probe_eligible(i.entry)]
     unclassified = [i for i in toml_suppressions if not _is_probe_eligible(i.entry)]
 
@@ -803,6 +845,8 @@ def _add_suppression_sections(
         _add_toml_suppression_table(sections, unclassified, probe_ids)
     elif probe_suppressions is None:
         sections.append("No suppressions configured.")
+    if read is None:
+        sections.extend(["", _FILE_UNDECIDED])
     return True
 
 

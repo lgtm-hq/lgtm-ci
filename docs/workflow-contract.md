@@ -4443,12 +4443,15 @@ the probe's status covers only its plain-date copy, and whether the suppression
 check expired the ID.
 
 If that expiry cannot be decided (the module cannot be loaded, the file cannot
-be read or holds an `IgnoredVulns` the rules reject, `CHECK_NOW` is not one
-instant, or the rules fail), the comment keeps everything else it renders and
-lists those entries under a one-line notice. The notice names one fixed cause
-for each of those four, and each row shows the entry's `effectiveUntil` if
-that is a date, else its `ignoreUntil`, in ISO form (`?` if neither is). The detail goes to the formatter's stderr, which the audit
-shows only when the formatter itself fails; the formatter's exit status is
+be read or is malformed, `CHECK_NOW` is not one instant, or the rules fail,
+whatever they raise), the comment keeps everything else it renders and lists
+those entries under a one-line notice. The notice names one fixed cause for
+each of those four, and each row shows the entry's `effectiveUntil` if that is
+a date, else its `ignoreUntil`, in ISO form (`?` if neither is). When the file
+is malformed TOML, the formatter has no entries to list, so the notice says
+so and stands alone below what the section shows without the file. The detail
+goes to the formatter's stderr, which the audit shows only when the formatter
+itself fails; the formatter's exit status is
 what it would be without these entries. It is never a new reason for the audit
 to fail or lose its comment.
 

@@ -40,7 +40,7 @@ SCANS: dict[str, dict[str, object]] = {
 }
 #: The fixed cause the notice names for each kind of failure.
 UNLOADABLE = "(its rules could not be loaded)"
-FILE = "(the suppression file could not be read)"
+FILE = "(the suppression file could not be read or is malformed)"
 BAD_CHECK_NOW = "(`CHECK_NOW` is not one instant)"
 FAILED = "(its rules failed)"
 
