@@ -33,6 +33,7 @@ want a drop-in job without wiring these composites by hand.
 | `run-pytest`                  | [testing](testing.md#run-pytest)                          | Pytest execution                                             |
 | `run-vitest`                  | [testing](testing.md#run-vitest)                          | Vitest execution                                             |
 | `run-playwright`              | [testing](testing.md#run-playwright)                      | Playwright E2E execution                                     |
+| `install-playwright-browsers` | [testing](testing.md#install-playwright-browsers)         | Playwright browsers and system packages via any launcher     |
 | `merge-playwright-reports`    | [testing](testing.md#merge-playwright-reports)            | Merge sharded Playwright reports                             |
 | `collect-coverage`            | [coverage](coverage.md#collect-coverage)                  | Aggregate coverage across formats                            |
 | `check-coverage-threshold`    | [coverage](coverage.md#check-coverage-threshold)          | Coverage threshold validation                                |

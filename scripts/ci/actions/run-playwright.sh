@@ -41,8 +41,8 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/testing.sh"
 # shellcheck source=../lib/node/pm.sh
 source "$SCRIPT_DIR/../lib/node/pm.sh"
-# shellcheck source=../lib/testing/playwright_runner.sh
-source "$SCRIPT_DIR/../lib/testing/playwright_runner.sh"
+# shellcheck source=../lib/testing/playwright_install_step.sh
+source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
 # shellcheck source=../lib/testing/playwright_reporter.sh
 source "$SCRIPT_DIR/../lib/testing/playwright_reporter.sh"
 
@@ -55,35 +55,16 @@ REPORTER=$(playwright_effective_reporter "${REPORTER:-}")
 
 case "$STEP" in
 cache-key)
-	# Browser cache key and path (#1433): OS, architecture, the installed
-	# Playwright version, install mode and browsers. An empty key (version,
-	# OS or architecture unknown) makes the action skip the cache.
+	# Browser cache key and path (#1433), shared with
+	# install-playwright-browsers (playwright_step_cache_key, #1800). An empty
+	# key (version, OS or architecture unknown) makes the action skip the cache.
 	: "${WORKING_DIRECTORY:=.}"
 	: "${PLAYWRIGHT_BROWSER:=chromium}"
 
 	cd "$WORKING_DIRECTORY"
 	pm_require >/dev/null || exit $?
-	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
-
-	pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
-	# Fail safe: a missing or failing helper leaves both empty, so the cache
-	# is skipped and the step still succeeds. The path is resolved here, in
-	# the install's working directory, as Playwright resolves a relative
-	# PLAYWRIGHT_BROWSERS_PATH.
-	cache_key="$(playwright_browsers_py cache-key --version "${pw_version:-}" \
-		--browsers "$PLAYWRIGHT_BROWSER" --mode "$mode")" || cache_key=""
-	cache_path="$(playwright_browsers_py cache-path)" || cache_path=""
-	if [[ -z "$cache_path" || -z "$cache_key" ]]; then
-		cache_key=""
-		cache_path=""
-	fi
-	set_github_output "cache-key" "$cache_key"
-	set_github_output "cache-path" "$cache_path"
-	if [[ -n "$cache_key" ]]; then
-		log_info "Playwright browser cache key: ${cache_key} (path ${cache_path})"
-	else
-		log_info "No exact Playwright browser cache key (version '${pw_version:-}'); the browser cache is skipped"
-	fi
+	pm_exec_argv playwright || exit $?
+	playwright_step_cache_key "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
 	;;
 
 setup)
@@ -100,18 +81,11 @@ setup)
 		die "@playwright/test is not installed in $(pwd): install @playwright/test as a devDependency and commit the ${PACKAGE_MANAGER} lockfile"
 	fi
 
-	# Fail before the install when the package predates the runner image (#1313).
-	if playwright_runner_is_ubuntu_2604; then
-		pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
-		check_playwright_runner_support "${pw_version:-unknown}" || exit 1
-	fi
-
-	# Install browser binaries; system packages go through the shared apt
-	# helper (#1432).
-	log_info "Installing Playwright browsers..."
+	# The Ubuntu 26.04 version check (#1313) and the install, with system
+	# packages through the shared apt helper (#1432), shared with
+	# install-playwright-browsers (playwright_step_setup, #1800).
 	pm_exec_argv playwright || exit $?
-	playwright_install_browsers "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
-	set_github_output "browsers-ready" "$PLAYWRIGHT_BROWSERS_READY"
+	playwright_step_setup "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
 
 	log_success "Playwright setup complete"
 	;;

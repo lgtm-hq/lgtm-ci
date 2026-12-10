@@ -29,6 +29,11 @@ ones; the record format does not depend on the host.
 
 The 1.56.1 `chromium` output lists FFmpeg twice, as Playwright prints it.
 
+`install-dry-run-1.65.3-python-<case>.txt` (#1800) is the same command run through the
+`playwright` PyPI package 1.65.3 (`playwright install --dry-run`, its bundled driver, Python
+3.12, macOS arm64), captured on 2026-12-10 with the same placeholder and the same two edits. It
+uses the 1.58+ header format; cases `chromium` and `only-shell-chromium`.
+
 ## Others
 
 - `ldd-resolved.txt`, `ldd-missing.txt`, `ldd-static.txt`: `ldd` output with every library

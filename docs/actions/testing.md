@@ -14,6 +14,8 @@ The Node runners `run-vitest`, `run-playwright`, and `run-lighthouse` pin
 their toolchain actions directly and take a required `package-manager`
 (`bun` / `npm` / `pnpm`) that is never inferred from lockfiles — see
 [the Node package-manager contract](../workflow-contract.md#node-package-manager-contract-1077).
+`install-playwright-browsers` sets up nothing: it installs Playwright's
+browsers through the launcher you pass, for example `pipenv run playwright`.
 
 ## detect-changes
 
@@ -246,6 +248,55 @@ unrecognised dependency dry run falls back to one bounded
 `PLAYWRIGHT_INSTALL_BUDGET_SECONDS`): each download, apt run, dry run and the
 probe is cut to what is left. The log line `Playwright install: browsers ...;
 system packages ... (Ns)` records what ran and how long it took.
+
+## install-playwright-browsers
+
+Install Playwright browsers and their Linux system packages through any
+launcher (#1800), for a project that runs Playwright from Python (the
+`playwright` PyPI package) or that sets up its own toolchain. It installs
+browsers and system packages only: no toolchain setup, no project dependency
+install and no test run. Install Playwright first, then run your own tests.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/install-playwright-browsers@<sha> # vX.Y.Z
+  timeout-minutes: 25 # bounds the cache steps too
+  with:
+    launcher: pipenv run playwright # required: the command that runs the Playwright CLI
+    browsers: "chromium" # optional: space-separated names, or 'all'
+    install-mode: "full" # optional: 'full', 'headless-shell'
+    system-deps: "always" # optional: 'always', 'if-missing'
+    cache-browsers: "true" # optional, exact-key browser cache
+    working-directory: "." # optional: where the launcher runs
+```
+
+**Launcher:** `pipenv run playwright`, `uv run playwright`,
+`python -m playwright`, `.venv/bin/playwright` or `npx playwright`. It is split
+on spaces into a command and its arguments with no shell: no quoting,
+variables, globs or command substitution. Any character outside letters,
+digits, spaces and `_ . / : = @ + , % -` (so every shell metacharacter, quote,
+glob, tab and newline) fails the action before anything runs.
+
+**Outputs:** `cache-hit`; `deps-fell-back`: `0` when the Linux system packages
+went through the shared apt helper, `1` (`playwright install --with-deps`) or
+`2` (`playwright install-deps`) after an unrecognised dry run, empty when no
+system package step ran (off Linux, or `if-missing` found every library).
+
+The install is the one [`run-playwright`](#run-playwright) uses, in the same
+script functions (`scripts/ci/lib/testing/playwright_install_step.sh`): the
+version comes from `<launcher> --version` (the PyPI package prints
+`Version X.Y.Z` as the npm package does) and feeds the browser cache key and the
+Ubuntu 26.04 minimum (1.61) check; on Linux the packages
+`playwright install-deps --dry-run` reports install through
+`scripts/ci/lib/apt_helper.py`; the install budget
+(`PLAYWRIGHT_INSTALL_BUDGET_SECONDS`, 1380s by default) and the browser cache
+rules (restore on every event, save only from a default-branch push, #1659)
+are the same as described there. `install-mode` and `system-deps` match
+`run-playwright`'s `browser-install-mode` and `system-deps`. The cache and
+system package checks need Python 3.10 or newer on `PATH`. The action carries
+no harden-runner step; set egress in the calling job (the `playwright` preset's
+hosts plus your package index).
+
+A pipenv job: [examples/README.md](../../examples/README.md#playwright-for-python-pipenv).
 
 ## merge-playwright-reports
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Fail early when @playwright/test is too old for the runner image (#1313)
+# Purpose: Fail early when Playwright is too old for the runner image (#1313)
 #
 # Usage:
 #   source "$(dirname "${BASH_SOURCE:-$0}")/playwright_runner.sh"
@@ -20,7 +20,8 @@ if ! declare -F log_info >/dev/null 2>&1; then
 	source "$_PLAYWRIGHT_RUNNER_LIB_DIR/../log.sh"
 fi
 
-# Single source of truth for the minimum @playwright/test (major.minor) whose
+# Single source of truth for the minimum Playwright (major.minor; the Node
+# @playwright/test and the Python playwright package share versions) whose
 # browser builds support Ubuntu 26.04. Upstream: "Playwright now supports
 # Ubuntu 26.04" in the v1.61.0 release notes,
 # https://github.com/microsoft/playwright/releases/tag/v1.61.0 (v1.60.0 notes
@@ -66,7 +67,7 @@ playwright_runner_is_ubuntu_2604() {
 }
 
 # Fail (return 1) with an ::error:: when the runner is Ubuntu 26.04 and the
-# resolved @playwright/test version is below the minimum. An unresolvable
+# resolved Playwright version is below the minimum. An unresolvable
 # version warns and continues.
 # Usage: check_playwright_runner_support <version>
 check_playwright_runner_support() {
@@ -79,11 +80,11 @@ check_playwright_runner_support() {
 	playwright_version_below "$version" "$minimum" || rc=$?
 	case "$rc" in
 	0)
-		echo "::error::@playwright/test ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump @playwright/test to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
+		echo "::error::Playwright ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
 		return 1
 		;;
 	2)
-		echo "::warning::Could not resolve the @playwright/test version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
+		echo "::warning::Could not resolve the Playwright version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
 		;;
 	esac
 	return 0

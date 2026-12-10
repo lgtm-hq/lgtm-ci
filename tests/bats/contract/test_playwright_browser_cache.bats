@@ -9,10 +9,13 @@
 load "../../helpers/common"
 
 COMPOSITE="${PROJECT_ROOT}/.github/actions/run-playwright/action.yml"
+# Installs only (#1800): the same cache steps, and no test run after them.
+INSTALL_COMPOSITE="${PROJECT_ROOT}/.github/actions/install-playwright-browsers/action.yml"
 REUSABLE="${PROJECT_ROOT}/.github/workflows/reusable-test-e2e-playwright.yml"
 
 # Check one file's browser cache steps. Arguments: the file, then
-# "composite" or "workflow". Prints one line per violation and fails on any.
+# "composite", "install-composite" (a composite with no test run) or
+# "workflow". Prints one line per violation and fails on any.
 _check_browser_cache() {
 	"$PY" - "$1" "$2" <<'PY'
 import re
@@ -21,6 +24,9 @@ import sys
 import yaml
 
 path, kind = sys.argv[1:3]
+has_run = kind != "install-composite"
+if kind == "install-composite":
+    kind = "composite"
 doc = yaml.safe_load(open(path, encoding="utf-8"))
 pin = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 problems = []
@@ -58,7 +64,12 @@ restore = index(lambda s: s.get("name") == "Restore Playwright browsers", "resto
 save = index(lambda s: s.get("name") == "Save Playwright browsers", "save")
 install = index(lambda s: s.get("id") == install_id, "install")
 decide = index(lambda s: s.get("id") == "default-branch-push", "default-branch-push")
-run = index(lambda s: s.get("id") == "run", "run")
+if has_run:
+    run = index(lambda s: s.get("id") == "run", "run")
+else:
+    run = len(steps)
+    if any(s.get("id") == "run" for s in steps):
+        problems.append("an install-only composite has a run step")
 if None in (restore, save, install, decide, run):
     print("\n".join(problems))
     sys.exit(1)
@@ -174,6 +185,28 @@ PY
 	assert_output "ok"
 }
 
+@test "playwright browser cache: the install-playwright-browsers composite restores always and saves only on a default-branch push" {
+	require_python_yaml
+	run _check_browser_cache "$INSTALL_COMPOSITE" install-composite
+	assert_success
+	assert_output "ok"
+}
+
+@test "playwright browser cache: the checker rejects a weakened install-playwright-browsers composite" {
+	require_python_yaml
+	local copy
+	copy="$(_mutate "$INSTALL_COMPOSITE" "&& steps.setup.outputs.browsers-ready == 'true'" \
+		"&& steps.setup.outcome == 'success'")"
+	run _check_browser_cache "$copy" install-composite
+	assert_failure
+	assert_output --partial "save if is"
+
+	copy="$(_mutate "$INSTALL_COMPOSITE" "uses: actions/cache/restore@" "uses: actions/cache@")"
+	run _check_browser_cache "$copy" install-composite
+	assert_failure
+	assert_output --partial "single actions/cache step"
+}
+
 @test "playwright browser cache: reusable-test-e2e-playwright restores always and saves only on a default-branch push" {
 	require_python_yaml
 	run _check_browser_cache "$REUSABLE" workflow
@@ -219,7 +252,7 @@ PY
 	# other cache step over the browser directory would bypass this contract.
 	run _browser_cache_files
 	assert_success
-	assert_output "$(printf '%s\n%s' "$COMPOSITE" "$REUSABLE" | sort)"
+	assert_output "$(printf '%s\n%s\n%s' "$COMPOSITE" "$INSTALL_COMPOSITE" "$REUSABLE" | sort)"
 }
 
 @test "playwright browser cache: the exclusivity check parses steps, not text" {

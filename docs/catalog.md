@@ -46,7 +46,7 @@ the deprecation and removal rules are in [docs/governance.md](governance.md).
 | Kind | `stable` | `preview` | `internal` | `deprecated` | Total |
 | ---- | ---- | ---- | ---- | ---- | ---- |
 | Reusable workflows | 16 | 44 | 9 | 0 | 69 |
-| Composite actions | 4 | 43 | 3 | 0 | 50 |
+| Composite actions | 4 | 44 | 3 | 0 | 51 |
 
 ## Reusable workflows
 
@@ -1378,6 +1378,7 @@ Validate Lintro Version
 | [`generate-lighthouse-comment`](#generate-lighthouse-comment) | `preview` | Generate Lighthouse audit summary markdown from CI results |
 | [`generate-playwright-comment`](#generate-playwright-comment) | `preview` | Generate Playwright test summary markdown from test results |
 | [`generate-sbom`](#generate-sbom) | `preview` | Generate Software Bill of Materials (SBOM) using Syft |
+| [`install-playwright-browsers`](#install-playwright-browsers) | `preview` | Install Playwright browsers and their Linux system packages through any launcher (pipenv run playwright, uv run playwright, npx playwright) |
 | [`merge-playwright-reports`](#merge-playwright-reports) | `preview` | Merge multiple Playwright reports from sharded or matrix test runs |
 | [`notify-discord`](#notify-discord) | `preview` | Send a Discord notification via webhook |
 | [`notify-slack`](#notify-slack) | `preview` | Send a Slack notification via incoming webhook |
@@ -1757,6 +1758,31 @@ Generate Software Bill of Materials (SBOM) using Syft
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
+
+#### `install-playwright-browsers`
+
+Install Playwright browsers and their Linux system packages through any launcher (pipenv run playwright, uv run playwright, npx playwright)
+
+> [!WARNING]
+> **Preview.** No external-fixture run yet; exercised in this repository by the playwright-python-self-test workflow (#1800)
+
+- **Path:** [`.github/actions/install-playwright-browsers/action.yml`](../.github/actions/install-playwright-browsers/action.yml)
+- **Tier:** preview
+- **Permissions:** `contents: read`
+- **Runners:** `ubuntu-26.04`
+- **Package managers:** —
+
+**Prerequisites:**
+
+- Check out the caller repository first; the action resolves lgtm-ci scripts from its own path (#1075)
+- Install Playwright first (the `playwright` PyPI package or `@playwright/test`) and pass the command that runs its CLI as `launcher`; the action installs no project dependency
+- Python 3.10 or newer on PATH for the browser cache and the system package step
+
+**Limitations:**
+
+- Runs without its own harden-runner step; egress policy is the calling job's responsibility
+- The launcher is split on spaces with no shell: no quoting, variables or globs (#1800)
+- macOS, Windows and GHES runners are untested
 
 #### `merge-playwright-reports`
 

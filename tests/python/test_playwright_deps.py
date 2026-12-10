@@ -15,6 +15,11 @@ in the ``playwright-core`` npm sources:
 - ``dry-run-1.56.0-command.txt``: ``installDependenciesLinux`` of 1.56.0 (the
   command format, used up to 1.59), as a non-root user with sudo, for the
   ``ubuntu24.04-x64`` lists.
+- ``dry-run-1.65.3-python-missing.txt`` and
+  ``dry-run-1.65.3-python-all-installed.txt``: the same two outputs from the
+  driver bundled in the ``playwright`` PyPI package 1.65.3 (#1800), run on
+  macOS with Node told it is ``ubuntu24.04-x64`` and a stub ``apt-get
+  install -s`` that reports every package missing, or none.
 """
 
 from __future__ import annotations
@@ -57,6 +62,27 @@ def test_all_installed_format_of_1_63(deps: ModuleType, fixtures_dir: Path) -> N
     text = _fixture(fixtures_dir, "dry-run-1.63.0-all-installed.txt")
 
     assert_that(deps.parse(text, 0)).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("name", "exit_code", "count"),
+    [
+        ("dry-run-1.65.3-python-missing.txt", 1, 33),
+        ("dry-run-1.65.3-python-all-installed.txt", 0, 0),
+    ],
+)
+def test_python_playwright_driver_output(
+    deps: ModuleType,
+    fixtures_dir: Path,
+    name: str,
+    exit_code: int,
+    count: int,
+) -> None:
+    """The PyPI package's driver prints the formats the Node package does (#1800)."""
+    packages = deps.parse(_fixture(fixtures_dir, name), exit_code)
+
+    assert_that(packages).is_length(count)
+    assert_that(packages).is_equal_to(sorted(packages))
 
 
 def test_command_format_of_1_56(deps: ModuleType, fixtures_dir: Path) -> None:
