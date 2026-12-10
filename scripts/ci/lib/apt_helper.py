@@ -184,7 +184,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 HERE = str(Path(__file__).resolve().parent)
@@ -320,6 +320,7 @@ class Outcome:
         started: False when the budget left no room for a first attempt.
         incomplete: The terminal attempt printed a ``W:``, ``E:`` or ``Err:``.
         mirror_lag: It failed only on pool ``.deb`` 404s (``apt_lag``).
+        stalled: An attempt of the call hit the full per-call deadline.
     """
 
     returncode: int
@@ -328,6 +329,7 @@ class Outcome:
     started: bool = True
     incomplete: bool = False
     mirror_lag: bool = False
+    stalled: bool = False
 
 
 # Runs a command with a deadline in seconds (None: none) and returns its
@@ -489,9 +491,9 @@ def _log(message: str) -> None:
 
 def stream(argv: Sequence[str], timeout: float | None = None) -> tuple[int, list[str]]:
     """Run an apt call (a ``Runner``), matching network signatures as it prints."""
-    marks = (*NETWORK_SIGNATURES, *apt_record.INCOMPLETE_MARKERS, *apt_lag.MARKS)
+    marks = (*NETWORK_SIGNATURES, *apt_record.INCOMPLETE_MARKERS)
     code, lines = apt_stream.stream(argv, timeout, signatures=marks)
-    return int(code), list(lines)
+    return int(code), lines  # apt_stream.Lines, with its ``complete`` flag
 
 
 def has_network_signature(lines: Sequence[str]) -> bool:
@@ -639,7 +641,10 @@ def run_with_retries(
                 f" {settings.total_timeout_seconds}s budget for attempt {attempt}",
             )
             return outcome
+        stalled = outcome.stalled  # an earlier attempt's stall still counts
         outcome = classify(*session.runner(argv, timeout))
+        stalled |= outcome.timed_out and timeout >= settings.call_timeout_seconds
+        outcome = replace(outcome, stalled=stalled)
         if not retryable(outcome, warnings_fail=warnings_fail):
             return outcome
         reason = "DNS or network failure"
@@ -902,7 +907,7 @@ def cmd_install(
                 again=lambda: run_with_retries(VERBS[False], argv, settings, session),
                 lagged=lambda outcome: outcome.mirror_lag,
                 failed=lambda outcome: outcome.returncode != 0 or outcome.network,
-                timed_out=lambda outcome: outcome.timed_out,
+                cut=lambda outcome: outcome.timed_out and not outcome.stalled,
             ),
         )
     if updated or install.returncode != 0:

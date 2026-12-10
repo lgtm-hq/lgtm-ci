@@ -3403,6 +3403,7 @@ LAG_OUTPUT = (
     UNABLE_TO_FETCH,
 )
 LAG = (100, LAG_OUTPUT)
+FORBIDDEN = f"E: Failed to fetch {LAG_URI}  403  Forbidden [IP: 192.0.2.1 80]"
 OK = (0, ())
 # Plan of one fake apt run: verb ("update" or "install") to its attempts.
 Plan = dict[str, list[tuple[int, Sequence[str]]]]
@@ -3592,6 +3593,15 @@ def test_mirror_lag_message_is_stable_and_not_a_network_failure(
             id="mixed-with-another-host",
         ),
         pytest.param((100, (NOT_FOUND,)), id="unable-to-locate"),
+        pytest.param((100, (*LAG_OUTPUT, NOT_FOUND)), id="lag-and-unable-to-locate"),
+        pytest.param(
+            _fetch_404(LAG_URI, "403  Forbidden, upstream said 404  Not Found"),
+            id="404-text-in-a-403-reason",
+        ),
+        pytest.param(
+            (100, (*LAG_OUTPUT, "E: Sub-process /usr/bin/dpkg returned an error")),
+            id="lag-and-another-error",
+        ),
     ],
 )
 def test_other_install_failures_are_not_mirror_lag(
@@ -3722,27 +3732,104 @@ def test_one_attempt_setting_disables_the_mirror_lag_recovery(
     assert_that(errors).is_equal_to([f"::error::{message}"])
 
 
-def test_evicted_mirror_lag_line_is_still_classified(
+def _flood(tmp_path: Path, head: str, lines: int = 1000) -> list[str]:
+    """Return a command that prints ``head``, then ``lines`` filler lines, exit 100."""
+    script = tmp_path / "flood"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"cat {tmp_path / 'head'}\n"
+        f'i=0; while [ $i -lt {lines} ]; do echo "Get:$i filler"; i=$((i+1)); done\n'
+        "exit 100\n",
+    )
+    (tmp_path / "head").write_text(head)
+    script.chmod(0o755)
+    return [str(script)]
+
+
+def test_whole_capture_of_a_pool_404_is_mirror_lag(
+    helper: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Output the capture kept whole is classified from its lines."""
+    returncode, lines = helper.stream(_flood(tmp_path, "\n".join(LAG_OUTPUT) + "\n"))
+
+    assert_that(lines.complete).is_true()
+    assert_that(helper.classify(returncode, lines).mirror_lag).is_true()
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        pytest.param("\n".join(LAG_OUTPUT) + "\n", id="only-a-pool-404"),
+        pytest.param(
+            f"{LAG_OUTPUT[2]}\n" * 16 + f"{FORBIDDEN}\n",
+            id="403-after-16-kept-lines",
+        ),
+    ],
+)
+def test_capture_the_cap_cut_is_never_mirror_lag(
+    helper: ModuleType,
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    head: str,
+) -> None:
+    """Dropped output could hold another error: never mirror lag (#1801).
+
+    The stream says so as metadata (``Lines.complete``), not as a line apt
+    could print itself.
+    """
+    monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
+
+    returncode, lines = helper.stream(_flood(tmp_path, head), timeout=30)
+
+    assert_that(lines).does_not_contain("Get:0 filler")
+    assert_that(lines.complete).is_false()
+    assert_that(helper.classify(returncode, lines).mirror_lag).is_false()
+
+
+def test_line_the_capture_cut_is_never_mirror_lag(
     helper: ModuleType,
     streamer: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The 404 line survives the capture cap, so the attempt is mirror lag."""
+    """The cap keeps only the end of a line, which reads like a pool 404."""
     monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
-    script = tmp_path / "flood"
-    script.write_text(
-        "#!/bin/sh\n"
-        f'echo "{LAG_OUTPUT[2]}"\n'
-        'i=0; while [ $i -lt 1000 ]; do echo "Get:$i filler"; i=$((i+1)); done\n'
-        "exit 100\n",
+    tail = f"{LAG_OUTPUT[2]}\n"
+    filler = "Get:" + "f" * (4096 - len(tail) - 5) + "\n"
+    head = f"N: not an error, but it ends with {tail}{filler}"
+
+    returncode, lines = helper.stream(_flood(tmp_path, head, lines=0), timeout=30)
+
+    # The first kept line is the cut tail of the note: whole, it would be lag.
+    assert_that(lines).contains(LAG_OUTPUT[2])
+    assert_that(helper.apt_lag.is_mirror_lag(list(lines))).is_true()
+    assert_that(helper.classify(returncode, lines).mirror_lag).is_false()
+
+
+def test_network_warning_is_kept_as_on_main_when_the_cap_evicts_it(
+    helper: ModuleType,
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Notes that name a failed fetch never crowd out a DNS warning.
+
+    The matcher keeps ``MAX_KEPT_MATCHES`` lines; only apt's markers and the
+    network signatures fill it, as before mirror lag existed.
+    """
+    monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
+    notes = "".join(f"Get:{n} Failed to fetch notes\n" for n in range(16))
+    returncode, lines = helper.stream(
+        _flood(tmp_path, f"{notes}{UPDATE_DNS_WARNING}\n"),
+        timeout=30,
     )
-    script.chmod(0o755)
 
-    returncode, lines = helper.stream([str(script)], timeout=30)
+    outcome = helper.classify(returncode, lines)
 
-    assert_that(lines).does_not_contain("Get:0 filler")
-    assert_that(helper.classify(returncode, lines).mirror_lag).is_true()
+    assert_that(outcome.network).is_true()
+    assert_that(outcome.incomplete).is_true()
 
 
 def _lag_annotation_only(
@@ -3849,6 +3936,33 @@ def test_recovery_install_timeout_with_budget_left_keeps_the_timeout_error(
     assert_that(err).does_not_contain("budget ran out")
 
 
+def test_recovery_install_stall_at_the_full_deadline_is_a_timeout(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A stall that got the whole 100s is a timeout, even with no budget left.
+
+    Default 300s budget: 43s update, 40s install (pool 404), 15s wait, 78s
+    refresh, then the install stalls for its full 100s and leaves no room.
+    The timeout annotation (a canary signature) and exit 124 stay.
+    """
+    code, apt = _lag_run(
+        helper,
+        listed,
+        {"install": [LAG, OK]},
+        {"update": [43.0, 78.0], "install": [40.0, 150.0]},
+    )
+
+    assert_that(code).is_equal_to(124)
+    assert_that(apt.verbs).is_equal_to(["update", "install"] * 2)
+    errors, err = _annotations(capfd)
+    assert_that(errors).is_equal_to(
+        ["::error::apt-get install timed out (100s per attempt, 300s per helper run)"],
+    )
+    assert_that(err).does_not_contain("budget ran out")
+
+
 def test_recovery_refresh_with_stale_indexes_ends_the_run(
     helper: ModuleType,
     listed: Any,
@@ -3880,34 +3994,3 @@ def test_mirror_lag_minimum_call_matches_the_helper(helper: ModuleType) -> None:
     minimum = helper.apt_lag.MIN_CALL_SECONDS
 
     assert_that(minimum).is_equal_to(helper.MIN_ATTEMPT_SECONDS)
-
-
-def test_lost_capture_lines_are_never_mirror_lag(
-    helper: ModuleType,
-    streamer: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """A 403 evicted after 16 kept 404 lines must not read as mirror lag.
-
-    The matcher keeps ``MAX_KEPT_MATCHES`` lines with a signature; the capture
-    cap then evicts the 403 line, so the output says it may have lost lines.
-    """
-    monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
-    forbidden = _fetch_404(LAG_URI, "403  Forbidden")[1][0]
-    script = tmp_path / "flood"
-    script.write_text(
-        "#!/bin/sh\n"
-        f'i=0; while [ $i -lt 16 ]; do echo "{LAG_OUTPUT[2]}"; i=$((i+1)); done\n'
-        f'echo "{forbidden}"\n'
-        'i=0; while [ $i -lt 1000 ]; do echo "Get:$i filler"; i=$((i+1)); done\n'
-        "exit 100\n",
-    )
-    script.chmod(0o755)
-
-    returncode, lines = helper.stream([str(script)], timeout=30)
-
-    assert_that(lines).does_not_contain(forbidden)
-    assert_that(lines[0]).is_equal_to(streamer.PARTIAL_OUTPUT)
-    assert_that(helper.classify(returncode, lines).mirror_lag).is_false()
-    assert_that(helper.apt_lag.is_mirror_lag(lines[1:])).is_true()

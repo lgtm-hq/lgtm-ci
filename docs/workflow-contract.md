@@ -4770,16 +4770,17 @@ and the same URL answers 200 a little later. apt's own `Acquire::Retries`
 never retries a 404, so the helper treats this as its own class, mirror lag
 (`scripts/ci/lib/apt_lag.py`). It counts only for a failed `apt-get install`
 attempt that was not stopped by a signal or at its deadline, whose every
-`E: Failed to fetch` line is a `404  Not Found` for an `http` or `https`
-URI on an Ubuntu archive host (`archive.ubuntu.com`, `security.ubuntu.com`
-or a `*.archive.ubuntu.com` mirror) with a `/pool/` path ending in `.deb`.
-Other hosts, status codes and paths, a `mirror+file:` URI, `Hash Sum
-mismatch`, `File has unexpected size` and `Unable to locate package` stay
-final, and a DNS or network signature in the same output wins. This version
-does not treat `ports.ubuntu.com` (the arm64 runners' archive) or
-`mirror+file:` sources as mirror lag. Output too long for the helper to keep
-every line that matters (more than 8 MiB, after 16 lines with an apt
-warning or error) is never mirror lag either. On mirror lag
+`E:` line other than apt's `E: Unable to fetch some archives, ...` trailer
+is exactly `E: Failed to fetch <URI>  404  Not Found` (with apt's optional
+`[IP: ...]`) for an `http` or `https` URI on an Ubuntu archive host
+(`archive.ubuntu.com`, `security.ubuntu.com` or a `*.archive.ubuntu.com`
+mirror) with a `/pool/` path ending in `.deb`. Any other `E:` line (other
+hosts, status codes and paths, a `mirror+file:` URI, `Hash Sum mismatch`,
+`Unable to locate package`) keeps the failure final, and a DNS or network
+signature in the same output wins. This version does not treat
+`ports.ubuntu.com` (the arm64 runners' archive) or `mirror+file:` sources
+as mirror lag. Output longer than the helper's 8 MiB capture is never
+mirror lag either. On mirror lag
 the helper waits 15s, refreshes the package lists with a real `apt-get
 update` (the update record is forgotten first, so `install --no-update`
 cannot skip it) and installs again; a second recovery waits 30s. There are
@@ -4790,12 +4791,16 @@ budget and the longest real call times the first recovery fits with room
 to spare and the second still gets a shortened install attempt. An update
 that fails during a recovery, including one that exits 0 with indexes left
 stale (which also fails `apt_helper.py update`), ends the run with that
-update's own annotation. When the last install attempt is still mirror lag,
-or the budget runs out during a recovery (its update or install timed out
-with no room left, or never started), the helper prints exactly one
+update's own annotation. A recovery call with an attempt that ran for the
+full per-call deadline (`LGTM_CI_APT_CALL_TIMEOUT_SECONDS`) and hit it is a
+real stall: it keeps the timeout annotation and exit 124, even when no
+budget is left. When the last install attempt is still mirror lag, or the
+budget runs out during a recovery (its update or install never started, or
+timed out only on deadlines the budget had shortened), the helper prints
+exactly one
 `::error::apt could not fetch a package that the Ubuntu archive index lists (404 Not Found, mirror lag), also after a fresh package list update`
-and exits with the last mirror-lag install's exit code. That message is not a canary signature. A recovery
-call that times out with budget left keeps the timeout annotation.
+and exits with the last mirror-lag install's exit code. That message is not
+a canary signature.
 
 The helper also points its private copy of the Ubuntu archive sources at
 hosts egress allows (#1661, #1664; `scripts/ci/lib/apt_mirrors.py` and

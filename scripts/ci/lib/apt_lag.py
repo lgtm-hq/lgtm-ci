@@ -16,18 +16,19 @@ reads the same lists, so the helper backs off, refreshes the package lists
 and installs again.
 
 What counts as mirror lag (``is_mirror_lag``): a failed install attempt,
-not stopped by a signal (exit above 128) or at its deadline, whose
-output has at least one ``E: Failed to fetch <URI>  404  Not Found`` line and
-where every ``E: Failed to fetch`` line is one: an ``http`` or ``https`` URI
-on an Ubuntu archive host (``apt_mirrors.is_archive_host``) whose path holds
-``/pool/`` and ends in ``.deb``. Any other host, status code or path, a
-``mirror+file:`` URI, or another fetch failure next to it stays final.
-``Hash Sum mismatch`` and ``File has unexpected size`` are not in the class.
-A DNS or network signature wins: that attempt is retried as a network
+not stopped by a signal (exit above 128) or at its deadline, whose output
+has at least one ``E:`` line other than apt's trailer (``UNABLE_TO_FETCH``)
+and where every such line is exactly ``E: Failed to fetch <URI>  404  Not
+Found``, optionally followed by apt's ``[IP: ...]``, for an ``http`` or
+``https`` URI on an Ubuntu archive host (``apt_mirrors.is_archive_host``)
+whose path holds ``/pool/`` and ends in ``.deb``. Any other ``E:`` line
+(another host, status code or path, a ``mirror+file:`` URI, ``Hash Sum
+mismatch``, ``Unable to locate package``) keeps the failure final, and a
+DNS or network signature wins: that attempt is retried as a network
 failure. Not in the class in this version: ``ports.ubuntu.com`` (the arm64
-runners' archive) and ``mirror+file:`` sources. Output whose capture may have
-lost lines (``apt_stream.PARTIAL_OUTPUT``) is never mirror lag either: a
-dropped line could be another fetch failure.
+runners' archive) and ``mirror+file:`` sources. Output the capture cap cut
+(``apt_stream.Lines.complete`` is False) is never mirror lag either: a
+dropped line could be another error, and a cut line is not a whole one.
 
 Schedule (``recover``): one wait from ``LAG_DELAYS`` (15s, then 30s, inside
 the helper's caps of 30s per delay and 60s in all) before each recovery, so
@@ -48,15 +49,17 @@ fits (43 + 34 + 15 + 43 + 34 = 169s) and the second's install still gets a
 Outcomes: an update that fails during a recovery (a non-zero exit, or a
 zero exit with indexes left stale, which also fails ``apt_helper.py
 update``) ends the run with that update's own annotation; an install that
-fails another way ends with that failure's annotation. A recovery call the
-budget cut short (it timed out and left no room for another attempt, or it
-never started) is not reported: the run ends with the last mirror-lag
+fails another way ends with that failure's annotation. A recovery call with
+an attempt that ran for the full per-call deadline
+(``LGTM_CI_APT_CALL_TIMEOUT_SECONDS``) and hit it is a real stall: it keeps
+the helper's timeout annotation and exit 124. Only a recovery call that
+never started, or whose timed-out attempts all had a deadline the budget
+had shortened, is not reported: the run ends with the last mirror-lag
 install. When the run ends on mirror lag (no recovery left, no room for
 one, or the budget ran out during one), exactly one annotation is printed:
 ``::error::`` followed by ``MIRROR_LAG_ERROR_MESSAGE``, a constant with no
 host, count or exit code. It is not a canary signature
-(``scripts/ci/lib/infra-signatures.sh``). A call that timed out with budget
-left keeps the helper's timeout annotation.
+(``scripts/ci/lib/infra-signatures.sh``).
 
 Loaded by ``apt_helper.py`` under ``python3 -I`` on any runner ``python3``
 (3.10 on ``ubuntu-22.04``): standard library only.
@@ -90,11 +93,12 @@ MIRROR_LAG_ERROR_MESSAGE = (
 LAG_DELAYS = (15.0, 30.0)
 # The shortest attempt the helper starts (apt_helper.MIN_ATTEMPT_SECONDS).
 MIN_CALL_SECONDS = 5.0
-# Matched as apt prints (``apt_stream``), so a capped capture keeps the line.
-MARKS = ("Failed to fetch",)
-
-FETCH = re.compile(r"E: Failed to fetch (\S+)(.*)")
-NOT_FOUND = re.compile(r"\s404\s+Not Found\b")
+# apt's own trailer after any failed download (split where it names the
+# command, so the guard against direct apt calls does not read it as one).
+_TRAILER_HEAD = "E: Unable to fetch some archives, maybe run apt"
+UNABLE_TO_FETCH = _TRAILER_HEAD + "-get update or try with --fix-missing?"
+# The whole line, so the 404 is apt's status field, not text in a reason.
+FETCH_404 = re.compile(r"E: Failed to fetch (\S+)  404  Not Found(?: \[IP: [^\]]*\])?")
 
 T = TypeVar("T")
 
@@ -111,8 +115,8 @@ class Steps(Generic[T]):
         again: Runs the install call (with its retries); returns it.
         lagged: Whether an install outcome is mirror lag.
         failed: Whether an update outcome failed (stale indexes included).
-        timed_out: Whether a call's last attempt hit its deadline or none
-            started.
+        cut: Whether the budget cut a call short: no attempt started, or it
+            timed out and no attempt of it hit the full per-call deadline.
     """
 
     room: Callable[[float], float | None]
@@ -121,7 +125,7 @@ class Steps(Generic[T]):
     again: Callable[[], T]
     lagged: Callable[[T], bool]
     failed: Callable[[T], bool]
-    timed_out: Callable[[T], bool]
+    cut: Callable[[T], bool]
 
 
 def _log(message: str) -> None:
@@ -135,15 +139,14 @@ def fail(code: int) -> int:
     return code or 1
 
 
-def is_lag_fetch(uri: str, rest: str) -> bool:
-    """Return whether one ``E: Failed to fetch`` line is a pool ``.deb`` 404.
+def is_lag_uri(uri: str) -> bool:
+    """Return whether a URI that answered 404 is a pool ``.deb``.
 
     Args:
         uri: The URI apt names.
-        rest: The rest of the line after the URI.
 
     Returns:
-        True for a 404 on an Ubuntu archive host's ``/pool/`` ``.deb``.
+        True for an Ubuntu archive host's ``/pool/`` ``.deb``.
     """
     try:
         parts = urlsplit(uri)
@@ -155,7 +158,6 @@ def is_lag_fetch(uri: str, rest: str) -> bool:
         and apt_mirrors.is_archive_host(host)
         and "/pool/" in parts.path
         and parts.path.endswith(".deb")
-        and NOT_FOUND.search(rest) is not None
     )
 
 
@@ -168,24 +170,20 @@ def is_mirror_lag(lines: Sequence[str]) -> bool:
         lines: The attempt's own output lines.
 
     Returns:
-        True when there is at least one ``E: Failed to fetch`` line, every
-        one is a pool ``.deb`` 404 on an Ubuntu archive host, and the
-        capture lost no line (no ``apt_stream.PARTIAL_OUTPUT``).
+        True when the capture is whole and every ``E:`` line but apt's
+        trailer is a pool ``.deb`` 404 on an Ubuntu archive host (at least
+        one).
     """
-    if apt_stream.PARTIAL_OUTPUT in lines:
+    if isinstance(lines, apt_stream.Lines) and not lines.complete:
         return False
-    fetches = [FETCH.match(line.strip()) for line in lines]
-    found = [match for match in fetches if match is not None]
-    return bool(found) and all(is_lag_fetch(m.group(1), m.group(2)) for m in found)
+    errors = [line.strip() for line in lines if line.lstrip().startswith("E:")]
+    fetches = [FETCH_404.fullmatch(e) for e in errors if e != UNABLE_TO_FETCH]
+    return bool(fetches) and all(m is not None and is_lag_uri(m[1]) for m in fetches)
 
 
 def _cut(steps: Steps[T], outcome: T) -> bool:
-    """Return whether the budget cut a recovery call short.
-
-    It timed out or never started, and the budget has no room left for
-    another attempt: the budget ran out, the call did not fail by itself.
-    """
-    if not steps.timed_out(outcome) or steps.room(0.0) is not None:
+    """Return whether the budget, not a stall, ended a recovery call."""
+    if not steps.cut(outcome):
         return False
     _log("the run's budget ran out during the mirror-lag recovery")
     return True
