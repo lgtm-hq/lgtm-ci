@@ -531,6 +531,25 @@ def _expiry_error(data: object) -> str | None:
     return None
 
 
+def _diagnose(text: str) -> None:
+    """Write a diagnostic to stderr when stderr can take it, else drop it.
+
+    A closed or absent stderr (``sys.stderr`` is ``None``) or one that
+    refuses the write must not change the comment or the exit status.
+
+    Args:
+        text: What to write, newline included where wanted.
+    """
+    if sys.stderr is None:
+        return
+    try:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        # ValueError covers a closed stream and text it cannot encode.
+        pass
+
+
 def _run_classifier() -> tuple[object, _Undecided | None]:
     """Run ``classify-suppressions.py --expired`` and decode its output.
 
@@ -559,7 +578,7 @@ def _run_classifier() -> tuple[object, _Undecided | None]:
         # string with a NUL byte; MemoryError is output too large to hold.
         detail = f"{type(exc).__name__}: {exc}"
         return None, _Undecided(_CAUSE_UNRUNNABLE, detail)
-    sys.stderr.write(run.stderr.decode("utf-8", errors="replace"))
+    _diagnose(run.stderr.decode("utf-8", errors="replace"))
     if run.returncode != 0:
         return None, _Undecided(_CAUSE_FAILED, f"exit status {run.returncode}")
     try:
@@ -590,11 +609,10 @@ def _decide_expiry() -> _Expiry | _Undecided:
     if undecided is not None or not isinstance(data, dict):
         undecided = undecided or _Undecided(_CAUSE_UNREADABLE, "no object")
         detail = f"{_CLASSIFIER.name} --expired: {undecided.detail}"
-        print(
+        _diagnose(
             "Warning: cannot decide expiry of suppressions lintro's probe does "
             f"not classify ({json.dumps(detail)}); listing each with the "
-            "timebox the file gives it.",
-            file=sys.stderr,
+            "timebox the file gives it.\n",
         )
         return undecided
     until = data["expired_until"]

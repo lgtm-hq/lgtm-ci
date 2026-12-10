@@ -11,15 +11,14 @@ Fixtures ``formatter``, ``workspace`` and ``install_fixture`` come from
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from assertpy import assert_that
+from security_comment_support import RESULTS, write_result
 
-RESULTS = "osv-results.json"
 TOML = ".osv-scanner.toml"
 METADATA_FIXTURE = "security/osv-results-metadata-suppressions.json"
 NO_META_FIXTURE = "security/osv-results-no-suppressions-meta.json"
@@ -35,24 +34,6 @@ EXPIRED = ":warning: Expired | r"
 CHECK_NOW = "2026-06-15T12:00:00Z"
 
 Installer = Callable[[str, str], Path]
-
-
-def _write_result(workspace: Path, result: dict[str, object]) -> Path:
-    """Write a one-result lintro report into the workspace.
-
-    Args:
-        workspace: Directory to write ``osv-results.json`` into.
-        result: The ``osv_scanner`` result object without its ``tool`` key.
-
-    Returns:
-        The report path.
-    """
-    json_path = workspace / RESULTS
-    json_path.write_text(
-        json.dumps({"results": [{"tool": "osv_scanner", **result}]}),
-        encoding="utf-8",
-    )
-    return json_path
 
 
 @pytest.mark.parametrize(
@@ -91,7 +72,7 @@ def test_metadata_key_wins_over_legacy_key(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """When both keys are present the current key is read and legacy ignored."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -115,7 +96,7 @@ def test_unusable_metadata_falls_back_to_legacy_with_warning(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A metadata object without a suppression list still honours legacy."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -150,7 +131,7 @@ def test_absent_probe_list_without_toml_reports_no_suppressions(
     result: dict[str, object],
 ) -> None:
     """Absent or unusable probe metadata reads as 'probe did not run'."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={"issues_count": 0, "success": True, **result},
     )
@@ -170,7 +151,7 @@ def test_empty_probe_list_reports_no_suppressions(
     lintro never emits an empty list (the key is omitted instead), so this
     only pins the behaviour for hand-written or future producers.
     """
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={"issues_count": 0, "success": True, "metadata": {"suppressions": []}},
     )
@@ -228,7 +209,7 @@ def test_scanner_error_keeps_diagnostic_when_probe_is_missing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A failed scan has no probe data; the scanner error must stay visible."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -354,7 +335,7 @@ def test_unclassified_entry_expiry_follows_the_suppression_check(
     """An entry the probe skips is expired exactly when the classifier says so."""
     monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
     monkeypatch.setenv("TZ", "UTC")
-    json_path = _write_result(workspace, {"issues_count": 0, "success": True})
+    json_path = write_result(workspace, {"issues_count": 0, "success": True})
     (workspace / TOML).write_text(
         f'[[IgnoredVulns]]\nid = "GHSA-dt-1"\n{entry}\nreason = "r"\n',
         encoding="utf-8",
@@ -406,7 +387,7 @@ def test_malformed_probe_entries_fail_loudly(
     fragment: str,
 ) -> None:
     """Probe lists that do not match lintro's entry shape are rejected."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -488,7 +469,7 @@ def test_unreadable_issues_count_is_never_clean(
     count: object,
 ) -> None:
     """An unreadable issues_count says so and never reads as clean (#1676)."""
-    json_path = _write_result(workspace, {"issues_count": count, "success": True})
+    json_path = write_result(workspace, {"issues_count": count, "success": True})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains(
         "⚠️ The report's `issues_count` value is not a number; see the job log.",
@@ -510,7 +491,7 @@ def test_issues_that_are_not_a_list_are_never_clean(
     count: int,
 ) -> None:
     """A present ``issues`` that is not a list is unreadable (#1692)."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": count, "success": True, "issues": issues},
     )
@@ -530,7 +511,7 @@ def test_absent_issues_beside_a_zero_count_stays_clean(
     workspace: Path,
 ) -> None:
     """lintro may leave ``issues`` out: with a count of 0 that is clean (#1692)."""
-    json_path = _write_result(workspace, {"issues_count": 0, "success": True})
+    json_path = write_result(workspace, {"issues_count": 0, "success": True})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains("No security vulnerabilities found").does_not_contain(
         "not a list",
@@ -543,7 +524,7 @@ def test_unreadable_issues_count_falls_back_to_the_issues_list(
 ) -> None:
     """With an issues list, an unreadable count still lists every issue (#1676)."""
     issues = [{"message": "GHSA-a in x", "file": "Cargo.lock"}, {"message": "GHSA-b"}]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": "many", "success": True, "issues": issues},
     )
@@ -557,7 +538,7 @@ def test_integral_float_issues_count_is_read(
 ) -> None:
     """An issues_count of 2.0 reads as 2 (#1676)."""
     issues = [{"message": "GHSA-a", "file": "a"}, {"message": "GHSA-b", "file": "b"}]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": 2.0, "success": True, "issues": issues},
     )
@@ -581,7 +562,7 @@ def test_listed_issues_win_over_a_zero_or_missing_count(
 ) -> None:
     """Listed issues are never reported as clean, whatever issues_count says."""
     issues = [{"message": "GHSA-a", "file": "uv.lock"}]
-    json_path = _write_result(workspace, {"success": True, "issues": issues, **extra})
+    json_path = write_result(workspace, {"success": True, "issues": issues, **extra})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains(notice, "| GHSA-a |")
     assert_that(output).does_not_contain("No security vulnerabilities")

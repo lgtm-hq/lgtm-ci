@@ -22,8 +22,8 @@ from typing import NamedTuple
 
 import pytest
 from assertpy import assert_that
+from security_comment_support import write_result
 
-RESULTS = "osv-results.json"
 TOML = ".osv-scanner.toml"
 CHECK_NOW = "2026-06-15T12:00:00Z"
 UNDATED = '[[IgnoredVulns]]\nid = "GHSA-undated"\nreason = "no fix"\n'
@@ -72,24 +72,6 @@ CAUSES = {
     "not-understood-missing": "not_understood is not an array of strings",
     "not-understood-not-strings": "not_understood is not an array of strings",
 }
-
-
-def _write_result(workspace: Path, result: dict[str, object]) -> Path:
-    """Write a one-result lintro report into the workspace.
-
-    Args:
-        workspace: Directory to write ``osv-results.json`` into.
-        result: The ``osv_scanner`` result object without its ``tool`` key.
-
-    Returns:
-        The report path.
-    """
-    json_path = workspace / RESULTS
-    json_path.write_text(
-        json.dumps({"results": [{"tool": "osv_scanner", **result}]}),
-        encoding="utf-8",
-    )
-    return json_path
 
 
 def _stub_classifier(
@@ -150,7 +132,7 @@ class Scene(NamedTuple):
         Returns:
             The report path.
         """
-        json_path = _write_result(self.workspace, SCANS[scan])
+        json_path: Path = write_result(self.workspace, SCANS[scan])
         (self.workspace / TOML).write_text(toml, encoding="utf-8")
         return json_path
 
@@ -260,7 +242,7 @@ def test_json_the_parser_cannot_hold_keeps_the_comment(
     """Nesting past the recursion limit or an endless number is unreadable."""
     stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, 0)
     monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(UNDATED, encoding="utf-8")
 
     output = formatter.format_comment(str(json_path))
@@ -276,7 +258,7 @@ def test_a_nul_byte_in_the_environment_keeps_the_comment(
 ) -> None:
     """An environment ``subprocess`` refuses is a classifier that cannot run."""
     monkeypatch.setattr(formatter, "_check_now", lambda: "2026-06-15T12:00:00Z\0")
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(UNDATED, encoding="utf-8")
 
     output = formatter.format_comment(str(json_path))
@@ -337,7 +319,7 @@ def test_undecided_rows_show_the_effective_timebox_in_iso_form(
 ) -> None:
     """The notice says which timebox each row shows; the rows match it."""
     monkeypatch.setenv("CHECK_NOW", "yesterday")
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(
         '[[IgnoredVulns]]\nid = "GHSA-eff"\nignoreUntil = 2027-01-01T00:00:00Z\n'
         'effectiveUntil = 2026-07-01\nreason = "r"\n'
@@ -366,7 +348,7 @@ def test_undecidable_expiry_keeps_the_exit_status(
 ) -> None:
     """``main`` prints the comment and exits 0 as it would without the entry."""
     monkeypatch.setenv("CHECK_NOW", "yesterday")
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(UNDATED, encoding="utf-8")
     monkeypatch.setattr(formatter.sys, "argv", ["format", str(json_path)])
 
@@ -386,7 +368,7 @@ def test_the_logged_cause_is_one_quoted_line(
     missing = tmp_path_factory.mktemp("gone") / "x\n::error::forged.py"
     monkeypatch.setattr(formatter, "_CLASSIFIER", missing)
     monkeypatch.setattr(formatter.sys, "executable", str(missing))
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(UNDATED, encoding="utf-8")
 
     formatter.format_comment(str(json_path))
@@ -402,7 +384,7 @@ def test_entry_the_suppression_check_does_not_understand_is_labelled(
 ) -> None:
     """An entry with an unknown key and a past date never reads as a plain row."""
     monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
-    json_path = _write_result(workspace, SCANS["clean-scan"])
+    json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(
         '[[IgnoredVulns]]\nid = "GHSA-odd"\nignoreUntil = 2020-01-01T00:00:00Z\n'
         'extra = "x"\nreason = "r"\n' + UNDATED,
@@ -435,7 +417,7 @@ def test_id_in_both_tables_says_which_copy_each_status_covers(
             "reason": "a",
         },
     ]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {**SCANS["clean-scan"], "metadata": {"suppressions": probe}},
     )
@@ -469,7 +451,7 @@ def test_notes_for_two_shared_ids_are_separate_list_items(
         {"id": vuln_id, "ignore_until": "2099-12-31", "status": "active", "reason": "a"}
         for vuln_id in ("GHSA-one", "GHSA-two")
     ]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {**SCANS["clean-scan"], "metadata": {"suppressions": probe}},
     )
