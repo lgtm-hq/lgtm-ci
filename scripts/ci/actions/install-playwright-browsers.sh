@@ -85,7 +85,9 @@ setup)
 	# Set only by the system package step of this install.
 	unset PLAYWRIGHT_DEPS_FELL_BACK
 	# A launcher whose --version fails stops the install with an ::error::
-	# on every runner, not only on Ubuntu 26.04 (run-playwright's default).
+	# on every runner, not only on Ubuntu 26.04 (run-playwright warns there).
+	# A browser directory with a control character fails before the launcher
+	# runs (playwright_refuse_control_browsers_path), with or without the cache.
 	PLAYWRIGHT_VERSION_CHECK=always
 	log_info "Installing Playwright browsers through: ${launcher[*]}"
 	playwright_step_setup "$browsers" "${launcher[@]}"

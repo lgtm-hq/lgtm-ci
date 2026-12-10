@@ -9,6 +9,8 @@
 # install-playwright-browsers installs the browsers and their Linux system
 # packages through the project's own Playwright (`pipenv run playwright`);
 # it installs no project dependency and runs no test.
+# Replace every @<sha> # vX.Y.Z with a full lgtm-ci commit SHA (not a branch or
+# tag) and the release it is, so runs stay reproducible.
 # Permissions per docs/workflow-contract.md "Permissions by mode".
 ---
 name: E2E

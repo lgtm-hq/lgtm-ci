@@ -8,17 +8,17 @@ page and reports a version; any failure raises.
 
 from __future__ import annotations
 
-# Installed only in the self-test's virtual environment, not with the dev extras.
-from playwright.sync_api import (  # pylint: disable=import-error
-    sync_playwright,
-)
+import importlib
 
 PAGE = "data:text/html,<title>lgtm-ci</title><p id=ok>ok</p>"
 
 
 def main() -> None:
     """Launch Chromium once and check that it rendered the page."""
-    with sync_playwright() as playwright:
+    # Installed only in the self-test's virtual environment, not with the dev
+    # extras or in the lint image, so it is imported when the fixture runs.
+    sync_api = importlib.import_module("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()

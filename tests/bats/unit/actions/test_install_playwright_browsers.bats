@@ -205,6 +205,29 @@ _assert_no_injected_line() {
 	_assert_no_injected_line
 }
 
+@test "install-playwright-browsers setup: a browser path with a control character fails before the launcher runs" {
+	local bad=$'/tmp/pw\n::warning::x'
+	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		CACHE_BROWSERS=false PLAYWRIGHT_BROWSERS_PATH="$bad" bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(printf '%q' "$bad") holds a control character"
+	_assert_no_injected_line
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
+	# A relative path resolves in the working directory, so that is checked too.
+	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		PLAYWRIGHT_BROWSERS_PATH=browsers INIT_CWD=$'/w\n::warning::x' bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright browsers path::INIT_CWD"
+	_assert_no_injected_line
+	# With no override the per-OS default's variables are checked.
+	run env -u PLAYWRIGHT_BROWSERS_PATH STEP=setup WORKING_DIRECTORY="$WORK_DIR" \
+		LAUNCHER="pipenv run playwright" XDG_CACHE_HOME=$'/c\t' bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright browsers path::XDG_CACHE_HOME"
+	assert_equal "$(_launcher_calls)" ""
+}
+
 @test "install-playwright-browsers: browsers on several lines are all installed and keyed" {
 	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
 		INSTALL_BROWSERS=$'chromium\nfirefox\n\twebkit\n' bash "$SCRIPT"

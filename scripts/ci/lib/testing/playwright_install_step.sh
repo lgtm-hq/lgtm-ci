@@ -143,22 +143,55 @@ playwright_step_cache_key() {
 	fi
 }
 
-# The setup step: on Ubuntu 26.04, or on every runner when
+# Fail with one ::error:: when a variable Playwright builds the browser
+# directory from holds a control character (#1800): Playwright prints that
+# path in its own log lines, so a newline in it would start a line the runner
+# reads as a workflow command. The variables are PLAYWRIGHT_BROWSERS_PATH and,
+# for a relative one, INIT_CWD and the working directory, else the per-OS
+# default's XDG_CACHE_HOME, LOCALAPPDATA and HOME. Such a path is never a
+# legitimate browser directory.
+# Usage: playwright_refuse_control_browsers_path
+playwright_refuse_control_browsers_path() {
+	local override="${PLAYWRIGHT_BROWSERS_PATH-}" name names=()
+	if [[ -n "$override" ]]; then
+		names=(PLAYWRIGHT_BROWSERS_PATH)
+		if [[ "$override" != 0 ]] && ! playwright_path_is_absolute "$override"; then
+			names+=(INIT_CWD PWD)
+		fi
+	else
+		names=(XDG_CACHE_HOME LOCALAPPDATA HOME)
+	fi
+	for name in "${names[@]}"; do
+		if [[ "${!name-}" == *[[:cntrl:]]* ]]; then
+			echo "::error title=Playwright browsers path::${name} $(playwright_shown "${!name}")" \
+				"holds a control character; set a browser directory without one" >&2
+			return 2
+		fi
+	done
+}
+
+# The setup step: refuse a browser directory with a control character
+# (playwright_refuse_control_browsers_path). On every runner when
 # PLAYWRIGHT_VERSION_CHECK is always (install-playwright-browsers), fail before
-# the install when <launcher> --version exits non-zero (#1800); on Ubuntu 26.04
-# also when the version it reports predates the runner image (#1313). Then
-# install the browsers and, on Linux, their system packages through the shared
-# apt helper (playwright_install_browsers), and write the browsers-ready
-# output (#1659).
+# the install when <launcher> --version exits non-zero (#1800); otherwise
+# (run-playwright) such a launcher only leaves the version unknown, which the
+# Ubuntu 26.04 check warns about. On Ubuntu 26.04 also fail when the version
+# predates the runner image (#1313). Then install the browsers and, on Linux,
+# their system packages through the shared apt helper
+# (playwright_install_browsers), and write the browsers-ready output (#1659).
 # Returns the install's exit code.
 # Usage: playwright_step_setup <browsers|all> <launcher...>
 playwright_step_setup() {
 	local browsers="$1" pw_version rc
 	shift
+	playwright_refuse_control_browsers_path || return 2
 	if [[ "${PLAYWRIGHT_VERSION_CHECK:-}" == always ]] || playwright_runner_is_ubuntu_2604; then
 		if ! pw_version="$(playwright_launcher_version "$@")"; then
-			playwright_launcher_failed "$@"
-			return 1
+			if [[ "${PLAYWRIGHT_VERSION_CHECK:-}" == always ]]; then
+				playwright_launcher_failed "$@"
+				return 1
+			fi
+			pw_version=""
 		fi
 	fi
 	if playwright_runner_is_ubuntu_2604; then

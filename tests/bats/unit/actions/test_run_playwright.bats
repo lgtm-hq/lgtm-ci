@@ -298,6 +298,38 @@ EOF
 	assert_output --partial "playwright install chromium"
 }
 
+@test "run-playwright setup: Ubuntu 26.04 with a failing playwright --version warns and still installs (#1800)" {
+	printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$OS_RELEASE_FILE"
+	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.61.0"}}}'
+	mock_command_record npx
+	# npx records every call; only `playwright --version` fails.
+	cat >"${BATS_TEST_TMPDIR}/bin/npx" <<MOCK
+#!/usr/bin/env bash
+echo "\$*" >>"${BATS_TEST_TMPDIR}/mock_calls_npx"
+[[ " \$* " == *" --version "* ]] && exit 1
+exit 0
+MOCK
+	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::error title=Playwright launcher::"
+	assert_output --partial "::warning::Could not resolve the Playwright version"
+	run _calls npx
+	assert_output --partial "playwright install chromium"
+}
+
+@test "run-playwright setup: a browser path with a control character fails before installing (#1800)" {
+	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.61.0"}}}'
+	mock_command_record npx "Version 1.61.0"
+	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" \
+		PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\n::warning::x' bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH"
+	run grep -c '^::warning::x' <<<"$output"
+	assert_output "0"
+	run _calls npx
+	refute_output --partial "playwright install"
+}
+
 @test "run-playwright setup: Ubuntu 26.04 with @playwright/test at the minimum installs (#1313)" {
 	printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$OS_RELEASE_FILE"
 	mock_command_record npm '{"name":"fixture","dependencies":{"@playwright/test":{"version":"1.61.0"}}}'
