@@ -31,6 +31,7 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 case "$STEP" in
 venv)
 	python3 -m venv .venv
+	# verified-by: pip --require-hashes checks every wheel against the hashes in the committed requirements.txt
 	.venv/bin/python -m pip install --disable-pip-version-check --no-input \
 		--require-hashes --only-binary=:all: -r "$FIXTURE_DIR/requirements.txt"
 	.venv/bin/python -m playwright --version
