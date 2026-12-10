@@ -402,6 +402,30 @@ EOF
 	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(deleted\)' "$GITHUB_STEP_SUMMARY"
 }
 
+# An unrecognised create error keeps a generic message that does not name the
+# repository setting and suggests no blind re-run (#1802).
+@test "vuln-suppressions: an unrelated PR creation error keeps a generic message and lists the stale IDs" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+
+	run_check_script
+	assert_failure
+	assert_line "::error::Creating the cleanup PR failed; the job log shows gh's error. Fix the cause it names before running the workflow again."
+	refute_output --partial "Allow GitHub Actions to create and approve pull requests"
+	refute_output --partial "cleanup-app-token"
+
+	grep -qF "Creating the cleanup PR failed; the job log shows gh's error." "$GITHUB_STEP_SUMMARY"
+	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
+	run grep -qiE 're-?run the workflow' "$GITHUB_STEP_SUMMARY"
+	assert_failure
+	run grep -qF "Allow GitHub Actions" "$GITHUB_STEP_SUMMARY"
+	assert_failure
+}
+
 @test "vuln-suppressions: PR creation failure surfaces a compare URL when the branch cannot be deleted" {
 	setup_suppression_repo
 	write_stale_only_toml
@@ -417,6 +441,8 @@ EOF
 
 	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(left in place\)' "$GITHUB_STEP_SUMMARY"
 	grep -qE 'https://github.com/test-org/test-repo/compare/main\.\.\.chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+\?expand=1' "$GITHUB_STEP_SUMMARY"
+	grep -qF "The branch could not be deleted." "$GITHUB_STEP_SUMMARY"
+	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
 }
 
 @test "vuln-suppressions: keeps the branch when the create error cannot be checked" {
@@ -435,6 +461,8 @@ EOF
 	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
 	assert_failure
 	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(left in place\)' "$GITHUB_STEP_SUMMARY"
+	grep -qF "It could not be verified whether a PR exists" "$GITHUB_STEP_SUMMARY"
+	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
 }
 
 @test "vuln-suppressions: refuses an absolute suppression path before any write" {
@@ -465,10 +493,109 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial "Cleanup PR created"
+	refute_output --partial "::error::"
 
 	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
 	assert_failure
 	grep -qF "pr edit https://github.com/test-org/test-repo/pull/58" "$MOCK_GH_LOG"
+	run grep -qF "cleanup failed" "$GITHUB_STEP_SUMMARY"
+	assert_failure
+}
+
+# What gh prints when "Allow GitHub Actions to create and approve pull
+# requests" is off for the repository or its organisation.
+write_refused_create_stderr() {
+	export MOCK_PR_CREATE_STDERR_FILE="${BATS_TEST_TMPDIR}/pr-create.stderr"
+	printf '%s\n' 'pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)' >"$MOCK_PR_CREATE_STDERR_FILE"
+}
+
+@test "vuln-suppressions: a refused PR creation names the setting and the App token, and lists the stale IDs (#1802)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	write_refused_create_stderr
+
+	run_check_script
+	assert_failure
+	assert_line --partial "::error::GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests."
+	assert_output --partial '"Allow GitHub Actions to create and approve pull requests"'
+	assert_output --partial '`cleanup-app-token: true`'
+	refute_output --partial "Fix the cause it names"
+
+	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	assert_success
+
+	grep -qF "does not allow GitHub Actions to create pull requests" "$GITHUB_STEP_SUMMARY"
+	grep -qF '"Allow GitHub Actions to create and approve pull requests"' "$GITHUB_STEP_SUMMARY"
+	grep -qF '`cleanup-app-token: true`' "$GITHUB_STEP_SUMMARY"
+	grep -qF "The branch was deleted." "$GITHUB_STEP_SUMMARY"
+	grep -qF "### Stale entries this run would have removed" "$GITHUB_STEP_SUMMARY"
+	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
+	run grep -qiE 're-?run|run the workflow again' "$GITHUB_STEP_SUMMARY"
+	assert_failure
+}
+
+@test "vuln-suppressions: a refused PR creation with a failed lookup keeps the branch and names the cause (#1802)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	export MOCK_PR_LIST_HEAD_FAIL=true
+	write_refused_create_stderr
+
+	run_check_script
+	assert_failure
+	assert_line --partial "::error::GitHub refused to create the cleanup PR"
+
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
+	assert_failure
+	grep -qF "does not allow GitHub Actions to create pull requests" "$GITHUB_STEP_SUMMARY"
+	grep -qF "the branch was left in place" "$GITHUB_STEP_SUMMARY"
+	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
+}
+
+# The create call's stderr is untrusted: it is only replayed between
+# stop-commands markers and never reaches the annotation or the job summary.
+@test "vuln-suppressions: hostile PR creation stderr injects no workflow command or markup (#1802)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	export MOCK_PR_CREATE_STDERR_FILE="${BATS_TEST_TMPDIR}/pr-create.stderr"
+	printf '%s\n' \
+		'::error::INJECTED not permitted to create or approve pull requests' \
+		'::add-mask::INJECTED' \
+		'##[warning]INJECTED' \
+		'<img src=x onerror=INJECTED> **INJECTED** [x](https://INJECTED.example)' \
+		>"$MOCK_PR_CREATE_STDERR_FILE"
+
+	run_check_script
+	assert_failure
+	# Recognised as the refusal: only the fixed message is used.
+	assert_line --partial "::error::GitHub refused to create the cleanup PR"
+
+	# Every INJECTED line sits between ::stop-commands::<token> and ::<token>::.
+	printf '%s\n' "$output" >"${BATS_TEST_TMPDIR}/out.log"
+	run awk '
+		/^::stop-commands::/ { token = substr($0, 18); inside = 1; next }
+		inside && $0 == "::" token "::" { inside = 0; next }
+		/INJECTED/ && !inside { print "outside: " $0; bad = 1 }
+		END { exit bad }
+	' "${BATS_TEST_TMPDIR}/out.log"
+	assert_success
+	grep -qF "INJECTED" "${BATS_TEST_TMPDIR}/out.log"
+
+	run grep -F "INJECTED" "$GITHUB_STEP_SUMMARY"
+	assert_failure
+	run grep -F "<img" "$GITHUB_STEP_SUMMARY"
+	assert_failure
 }
 
 @test "vuln-suppressions: script never commits or pushes with the git CLI" {

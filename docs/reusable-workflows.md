@@ -4174,7 +4174,17 @@ time; a label missing in the repository only logs a warning. An empty
 `cleanup-pr-labels` opts out of labelling. If the PR cannot be created, the new
 `chore/remove-stale-vulns-<timestamp>-<run_id>-<attempt>-<random>` branch is
 deleted (or, when deletion fails or it cannot be verified that no PR exists,
-left in place with its compare URL in the job summary) and the job fails.
+left in place with its compare URL in the job summary) and the job fails. The
+job summary then lists the stale IDs the run would have removed, so they can be
+removed by hand.
+
+With the default `cleanup-app-token: false` and `GITHUB_TOKEN` as `GH_TOKEN`,
+the cleanup PR needs the repository (or organisation) setting "Allow GitHub
+Actions to create and approve pull requests". When it is off, GitHub refuses
+the PR; the job's error and summary name the setting and `cleanup-app-token:
+true` (App mode, below). A re-run fails the same way until one of the two
+changes, and until then every run that finds a stale entry fails.
+
 Cleanup runs are serialized per repository by a job-level `concurrency` group,
 so a later run sees an earlier run's open cleanup PR instead of opening a
 duplicate. This group never cancels a running cleanup (a caller's own
