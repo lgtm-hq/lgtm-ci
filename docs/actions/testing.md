@@ -262,7 +262,7 @@ install and no test run. Install Playwright first, then run your own tests.
   timeout-minutes: 25 # bounds the cache steps too
   with:
     launcher: pipenv run playwright # required: the command that runs the Playwright CLI
-    browsers: "chromium" # optional: space-separated names, or 'all'
+    browsers: "chromium" # optional: names separated by spaces or newlines, or 'all'
     install-mode: "full" # optional: 'full', 'headless-shell'
     system-deps: "always" # optional: 'always', 'if-missing'
     cache-browsers: "true" # optional, exact-key browser cache
@@ -296,7 +296,10 @@ system package checks need Python 3.10 or newer on `PATH`. The action carries
 no harden-runner step; set egress in the calling job (the `playwright` preset's
 hosts plus your package index).
 
-A pipenv job: [examples/README.md](../../examples/README.md#playwright-for-python-pipenv).
+Proven on hosted `ubuntu-24.04` and `ubuntu-26.04` runners by
+`.github/workflows/playwright-python-self-test.yml` (pip-installed `playwright`
+launched as `python -m playwright`). A pipenv job:
+[examples/playwright-pipenv.yml](../../examples/playwright-pipenv.yml).
 
 ## merge-playwright-reports
 

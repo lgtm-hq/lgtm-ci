@@ -1764,12 +1764,12 @@ Generate Software Bill of Materials (SBOM) using Syft
 Install Playwright browsers and their Linux system packages through any launcher (pipenv run playwright, uv run playwright, npx playwright)
 
 > [!WARNING]
-> **Preview.** No external-fixture run yet; exercised in this repository by the playwright-python-self-test workflow (#1800)
+> **Preview.** No external-fixture run yet; exercised in this repository by the playwright-python-self-test workflow on ubuntu-24.04 and ubuntu-26.04 (#1800)
 
 - **Path:** [`.github/actions/install-playwright-browsers/action.yml`](../.github/actions/install-playwright-browsers/action.yml)
 - **Tier:** preview
 - **Permissions:** `contents: read`
-- **Runners:** `ubuntu-26.04`
+- **Runners:** `ubuntu-24.04`, `ubuntu-26.04`
 - **Package managers:** —
 
 **Prerequisites:**

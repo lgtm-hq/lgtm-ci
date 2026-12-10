@@ -17,7 +17,8 @@
 # The step functions write GitHub outputs (cache-key and cache-path;
 # browsers-ready) and read the variables playwright_install_browsers reads
 # (BROWSER_INSTALL_MODE, BROWSER_SYSTEM_DEPS, BROWSER_CACHE_HIT,
-# BROWSER_CACHE_PATH, PLAYWRIGHT_INSTALL_BUDGET_SECONDS).
+# BROWSER_CACHE_PATH, PLAYWRIGHT_INSTALL_BUDGET_SECONDS), and
+# PLAYWRIGHT_VERSION_CHECK (playwright_step_setup).
 
 # Prevent multiple sourcing
 [[ -n "${_LGTM_CI_PLAYWRIGHT_INSTALL_STEP_LOADED:-}" ]] && return 0
@@ -64,12 +65,43 @@ playwright_parse_launcher() {
 	fi
 }
 
-# Print the Playwright version <launcher...> --version reports: the last word
-# of its first line (`Version 1.65.3` from the Node and the Python package
-# alike). Prints nothing when the launcher fails or is missing.
+# The version forms playwright_launcher_version takes: `Version X.Y.Z`, which
+# the Node and the Python package print alike, or a bare X.Y.Z, with an
+# optional prerelease suffix (EXACT_VERSION in playwright_browsers.py).
+_PLAYWRIGHT_VERSION_RE='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'
+
+# Print the Playwright version <launcher...> --version reports: X.Y.Z from the
+# first line that reads `Version X.Y.Z`, else from the first line that is a
+# bare X.Y.Z, so a banner a wrapper prints first does not displace it (#1800).
+# Prints nothing when no line has that form. Returns 1, printing nothing, when
+# the launcher exits non-zero or is missing: its output is not trusted then.
 # Usage: playwright_launcher_version <launcher...>
 playwright_launcher_version() {
-	"$@" --version 2>/dev/null | awk '{print $NF; exit}' || true
+	local output line bare=""
+	output="$("$@" --version 2>/dev/null)" || return 1
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		line="${line%$'\r'}"
+		line="${line#"${line%%[![:space:]]*}"}"
+		line="${line%"${line##*[![:space:]]}"}"
+		if [[ "$line" =~ ^Version[[:space:]]+($_PLAYWRIGHT_VERSION_RE)$ ]]; then
+			printf '%s' "${BASH_REMATCH[1]}"
+			return 0
+		fi
+		if [[ -z "$bare" && "$line" =~ ^($_PLAYWRIGHT_VERSION_RE)$ ]]; then
+			bare="${BASH_REMATCH[1]}"
+		fi
+	done <<<"$output"
+	printf '%s' "$bare"
+}
+
+# Print the ::error:: for a launcher whose --version exits non-zero. The
+# launcher words are already validated (playwright_parse_launcher) or come from
+# the package manager, so they print as they are.
+# Usage: playwright_launcher_failed <launcher...>
+playwright_launcher_failed() {
+	echo "::error title=Playwright launcher::'$* --version' failed or was not found:" \
+		"install Playwright (the playwright PyPI package or @playwright/test) before" \
+		"this step, and check that the launcher runs in the working directory" >&2
 }
 
 # The cache-key step: write the cache-key and cache-path outputs for
@@ -85,10 +117,19 @@ playwright_step_cache_key() {
 	local browsers="$1" mode pw_version cache_key cache_path
 	shift
 	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || return 2
-	pw_version="$(playwright_launcher_version "$@")"
+	if ! pw_version="$(playwright_launcher_version "$@")"; then
+		# The setup step fails on this with an ::error::; here the cache is
+		# only skipped, as for any unknown version.
+		log_warn "'$* --version' failed or was not found; the browser cache is skipped"
+		pw_version=""
+	fi
 	cache_key="$(playwright_browsers_py cache-key --version "${pw_version:-}" \
 		--browsers "$browsers" --mode "$mode")" || cache_key=""
 	cache_path="$(playwright_browsers_py cache-path)" || cache_path=""
+	if [[ "$cache_path" == *[[:cntrl:]]* ]]; then
+		playwright_log WARN "The browser cache path $(playwright_shown "$cache_path") holds a control character; the browser cache is skipped"
+		cache_path=""
+	fi
 	if [[ -z "$cache_path" || -z "$cache_key" ]]; then
 		cache_key=""
 		cache_path=""
@@ -96,23 +137,31 @@ playwright_step_cache_key() {
 	set_github_output "cache-key" "$cache_key"
 	set_github_output "cache-path" "$cache_path"
 	if [[ -n "$cache_key" ]]; then
-		log_info "Playwright browser cache key: ${cache_key} (path ${cache_path})"
+		playwright_log INFO "Playwright browser cache key: ${cache_key} (path $(playwright_shown "$cache_path"))"
 	else
 		log_info "No exact Playwright browser cache key (version '${pw_version:-}'); the browser cache is skipped"
 	fi
 }
 
-# The setup step: on Ubuntu 26.04, fail before the install when the version
-# the launcher reports predates the runner image (#1313); then install the
-# browsers and, on Linux, their system packages through the shared apt helper
-# (playwright_install_browsers), and write the browsers-ready output (#1659).
+# The setup step: on Ubuntu 26.04, or on every runner when
+# PLAYWRIGHT_VERSION_CHECK is always (install-playwright-browsers), fail before
+# the install when <launcher> --version exits non-zero (#1800); on Ubuntu 26.04
+# also when the version it reports predates the runner image (#1313). Then
+# install the browsers and, on Linux, their system packages through the shared
+# apt helper (playwright_install_browsers), and write the browsers-ready
+# output (#1659).
 # Returns the install's exit code.
 # Usage: playwright_step_setup <browsers|all> <launcher...>
 playwright_step_setup() {
 	local browsers="$1" pw_version rc
 	shift
+	if [[ "${PLAYWRIGHT_VERSION_CHECK:-}" == always ]] || playwright_runner_is_ubuntu_2604; then
+		if ! pw_version="$(playwright_launcher_version "$@")"; then
+			playwright_launcher_failed "$@"
+			return 1
+		fi
+	fi
 	if playwright_runner_is_ubuntu_2604; then
-		pw_version="$(playwright_launcher_version "$@")"
 		check_playwright_runner_support "${pw_version:-unknown}" || return 1
 	fi
 	log_info "Installing Playwright browsers..."

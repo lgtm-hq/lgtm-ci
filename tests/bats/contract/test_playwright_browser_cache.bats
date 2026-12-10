@@ -125,7 +125,8 @@ if flat(d.get("if")) != f"steps.{key_id}.outputs.cache-key != ''":
 if (d.get("env") or {}) != {"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"}:
     problems.append(f"default-branch-push env is {d.get('env')!r}")
 run_line = str(d.get("run", ""))
-if not run_line.endswith("/ci/actions/default-branch-push.sh") or "${{" in run_line:
+# The composites quote the path for the shell (bash "$SCRIPTS_DIR/...", #1800).
+if not run_line.removesuffix('"').endswith("/ci/actions/default-branch-push.sh") or "${{" in run_line:
     problems.append(f"default-branch-push run is {run_line!r}")
 if "continue-on-error" in d:
     problems.append("default-branch-push is continue-on-error")

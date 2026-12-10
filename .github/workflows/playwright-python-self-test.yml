@@ -3,14 +3,15 @@
 ---
 name: Self-test - Playwright for Python
 
-# Proves the install-playwright-browsers action on a hosted runner with a
-# Python launcher (#1800): the playwright PyPI package is installed with pip
-# (hash-pinned) into a virtual environment, the action installs Chromium and
-# its system packages through `.venv/bin/python -m playwright`, the system
-# packages must have gone through the shared apt helper
-# (PLAYWRIGHT_DEPS_FELL_BACK=0), and Chromium is launched once. No secrets;
-# egress is blocked to hosts of the playwright and pypi presets. No push trigger, so
-# the browser cache is restored at most, never saved.
+# Proves the install-playwright-browsers action on hosted Ubuntu 24.04 and
+# 26.04 runners with a Python launcher (#1800): the playwright PyPI package is
+# installed with pip (hash-pinned) into a virtual environment, the action
+# installs Chromium and its system packages through
+# `.venv/bin/python -m playwright`, the system packages must have gone through
+# the shared apt helper (PLAYWRIGHT_DEPS_FELL_BACK=0), and Chromium is launched
+# once. No secrets; egress is blocked to hosts of the playwright and pypi
+# presets. No push trigger, so the browser cache is restored at most, never
+# saved.
 
 'on':
   pull_request:
@@ -23,8 +24,13 @@ name: Self-test - Playwright for Python
       - 'scripts/ci/lib/playwright_*.py'
       - 'scripts/ci/lib/testing/playwright_*.sh'
       - 'tests/fixtures/playwright-python/**'
-  merge_group:
-    types: [checks_requested]
+      # The other scripts the action runs.
+      - 'scripts/ci/lib/actions.sh'
+      - 'scripts/ci/actions/export-action-scripts-dir.sh'
+      - 'scripts/ci/actions/default-branch-push.sh'
+  # No merge_group: this self-test downloads browsers and apt packages, and is
+  # not a merge check (adding one is an owner decision); a run that never
+  # starts there leaves the all-checks gate nothing to wait on.
   workflow_dispatch:
 
 permissions: {}
@@ -40,8 +46,12 @@ concurrency:
 
 jobs:
   install-browsers:
-    name: Install Playwright browsers through a Python launcher
-    runs-on: ubuntu-26.04
+    name: Install Playwright browsers through a Python launcher (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-26.04]
     timeout-minutes: 30
     permissions:
       contents: read

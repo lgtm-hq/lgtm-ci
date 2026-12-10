@@ -15,8 +15,9 @@
 #   LAUNCHER - The command that runs the Playwright CLI
 #
 # Optional environment variables:
-#   INSTALL_BROWSERS - space-separated browser names, or all (default:
-#     chromium). Not BROWSER: programs run that variable as a command (#1624).
+#   INSTALL_BROWSERS - browser names separated by spaces or newlines, or all
+#     (default: chromium). Not BROWSER: programs run that variable as a
+#     command (#1624).
 #   WORKING_DIRECTORY - Directory to run the launcher in (default: .)
 #   CACHE_BROWSERS - true (default) | false (cache-key: false writes an empty
 #     key, which skips the cache)
@@ -48,19 +49,25 @@ browsers="${INSTALL_BROWSERS:-chromium}"
 # Validate before anything runs, in every step.
 playwright_parse_launcher "${LAUNCHER:-}" || exit 2
 launcher=("${PLAYWRIGHT_LAUNCHER_ARGV[@]}")
-read -ra names <<<"$browsers"
+# Spaces, tabs and newlines all separate names, so a YAML block scalar lists
+# one browser per line; every name is checked (#1800).
+names=()
+read -r -d '' -a names <<<"$browsers" || true
 if [[ ${#names[@]} -eq 0 ]]; then
 	names=(chromium)
 fi
 for name in "${names[@]}"; do
 	if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-		echo "::error title=Playwright browsers::browsers must be space-separated browser names or all (got $(printf '%q' "$name"))" >&2
+		echo "::error title=Playwright browsers::browsers must be browser names separated by spaces or newlines, or all (got $(printf '%q' "$name"))" >&2
 		exit 2
 	fi
 done
 browsers="${names[*]}"
 
-cd "$WORKING_DIRECTORY"
+if ! cd -- "$WORKING_DIRECTORY" 2>/dev/null; then
+	echo "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
+	exit 2
+fi
 
 case "$STEP" in
 cache-key)
@@ -77,6 +84,9 @@ cache-key)
 setup)
 	# Set only by the system package step of this install.
 	unset PLAYWRIGHT_DEPS_FELL_BACK
+	# A launcher whose --version fails stops the install with an ::error::
+	# on every runner, not only on Ubuntu 26.04 (run-playwright's default).
+	PLAYWRIGHT_VERSION_CHECK=always
 	log_info "Installing Playwright browsers through: ${launcher[*]}"
 	playwright_step_setup "$browsers" "${launcher[@]}"
 	set_github_output "deps-fell-back" "${PLAYWRIGHT_DEPS_FELL_BACK-}"

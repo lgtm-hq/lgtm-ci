@@ -1727,10 +1727,10 @@ entries:
     kind: composite-action
     tier: preview
     reason: "No external-fixture run yet; exercised in this repository by the
-              playwright-python-self-test workflow (#1800)"
+              playwright-python-self-test workflow on ubuntu-24.04 and ubuntu-26.04 (#1800)"
     permissions:
       contents: read
-    runners: [ubuntu-26.04]
+    runners: [ubuntu-24.04, ubuntu-26.04]
     package-managers: []
     prerequisites:
       - "Check out the caller repository first; the action resolves lgtm-ci scripts from its own

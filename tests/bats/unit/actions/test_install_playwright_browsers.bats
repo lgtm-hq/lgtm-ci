@@ -53,7 +53,14 @@ MOCK
 #!/usr/bin/env bash
 echo "$*" >>"${BATS_TEST_TMPDIR}/calls_pipenv"
 case " $* " in
-*" --version "*) echo "Version ${MOCK_PW_VERSION:-1.65.3}" ;;
+*" --version "*)
+	if [[ -n "${MOCK_VERSION_OUTPUT+set}" ]]; then
+		printf '%s' "$MOCK_VERSION_OUTPUT"
+	else
+		echo "Version ${MOCK_PW_VERSION:-1.65.3}"
+	fi
+	exit "${MOCK_VERSION_EXIT:-0}"
+	;;
 *" install-deps --dry-run "*)
 	cat "${DRY_RUN_FILE:-/dev/null}"
 	exit "${DRY_RUN_EXIT:-0}"
@@ -142,6 +149,121 @@ _run_step() {
 	assert_equal "$(_launcher_calls)" ""
 }
 
+# A caller-supplied value with a line break must never reach the log as a
+# line of its own, where the runner would read `::warning::x` as a workflow
+# command (#1800).
+_assert_no_injected_line() {
+	run grep -cE '^::warning::x' <<<"$output"
+	assert_output "0"
+}
+
+@test "install-playwright-browsers: an option value with a newline is shown on one line" {
+	local bad=$'tiny\n::warning::x'
+	for variable in BROWSER_INSTALL_MODE CACHE_BROWSERS BROWSER_SYSTEM_DEPS; do
+		for step in cache-key setup; do
+			[[ "$variable" == CACHE_BROWSERS && "$step" == setup ]] && continue
+			[[ "$variable" == BROWSER_SYSTEM_DEPS && "$step" == cache-key ]] && continue
+			run env STEP="$step" WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+				"$variable=$bad" bash "$SCRIPT"
+			assert_failure
+			assert_output --partial "${variable} must be one of:"
+			assert_output --partial "(got \$'tiny\\n::warning::x')"
+			_assert_no_injected_line
+		done
+	done
+	assert_equal "$(_apt_calls)" ""
+}
+
+@test "install-playwright-browsers: browsers and the working directory with a newline stay on one line" {
+	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		INSTALL_BROWSERS=$'chromium;\n::warning::x' bash "$SCRIPT"
+	assert_failure 2
+	_assert_no_injected_line
+	run env STEP=setup WORKING_DIRECTORY=$'/nonexistent\n::warning::x' \
+		LAUNCHER="pipenv run playwright" bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright working directory::"
+	_assert_no_injected_line
+	assert_equal "$(_launcher_calls)" ""
+}
+
+@test "install-playwright-browsers cache-key: a browser cache path with a newline skips the cache on one line" {
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		PLAYWRIGHT_BROWSERS_PATH=$'/tmp/pw\n::warning::x' bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" ""
+	assert_equal "$(_github_output_value cache-path)" ""
+	assert_output --partial "holds a control character"
+	_assert_no_injected_line
+	# A literal backslash-n is kept, and shown so that no log helper turns it
+	# into a line break.
+	: >"$GITHUB_OUTPUT"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		PLAYWRIGHT_BROWSERS_PATH='/tmp/pw\n::warning::x' bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_github_output_value cache-path)" '/tmp/pw\n::warning::x'
+	_assert_no_injected_line
+}
+
+@test "install-playwright-browsers: browsers on several lines are all installed and keyed" {
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		INSTALL_BROWSERS=$'chromium\nfirefox\n\twebkit\n' bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" \
+		"playwright-browsers-linux-ubuntu24.04-x64-1.65.3-full-chromium-firefox-webkit"
+	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		RUNNER_OS=macOS INSTALL_BROWSERS=$'chromium\nfirefox' bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_launcher_calls | tail -n 1)" "run playwright install --with-deps chromium firefox"
+}
+
+@test "install-playwright-browsers: every line of a multi-line browsers list is validated" {
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
+		INSTALL_BROWSERS=$'chromium\n--with-deps' bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "::error title=Playwright browsers::"
+	assert_output --partial "(got --with-deps)"
+	assert_equal "$(_launcher_calls)" ""
+}
+
+@test "install-playwright-browsers: the version comes from the Version line, not a banner" {
+	MOCK_VERSION_OUTPUT=$'Loading .env environment variables...\nVersion 1.65.3\n' \
+		_run_step cache-key "pipenv run playwright"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" \
+		"playwright-browsers-linux-ubuntu24.04-x64-1.65.3-full-chromium"
+	: >"$GITHUB_OUTPUT"
+	MOCK_VERSION_OUTPUT=$'1.65.3\r\n' _run_step cache-key "pipenv run playwright"
+	assert_equal "$(_github_output_value cache-key)" \
+		"playwright-browsers-linux-ubuntu24.04-x64-1.65.3-full-chromium"
+	: >"$GITHUB_OUTPUT"
+	MOCK_VERSION_OUTPUT=$'Courtesy Notice: 2.0.0 is out\n' _run_step cache-key "pipenv run playwright"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" ""
+}
+
+@test "install-playwright-browsers: a launcher whose --version fails is not trusted" {
+	MOCK_VERSION_EXIT=1 _run_step cache-key "pipenv run playwright"
+	assert_success
+	assert_equal "$(_github_output_value cache-key)" ""
+	assert_output --partial "--version' failed or was not found; the browser cache is skipped"
+	MOCK_VERSION_EXIT=1 _run_step setup "pipenv run playwright"
+	assert_failure 1
+	assert_output --partial "::error title=Playwright launcher::'pipenv run playwright --version' failed"
+	assert_equal "$(_launcher_calls | grep -c install || true)" "0"
+	assert_equal "$(_apt_calls)" ""
+}
+
+@test "install-playwright-browsers and run-playwright actions: every script path is shell-quoted" {
+	local action
+	for action in "$ACTION" "${PROJECT_ROOT}/.github/actions/run-playwright/action.yml"; do
+		run grep -cE '^ +run: bash "\$SCRIPTS_DIR/ci/actions/[a-z-]+\.sh"$' "$action"
+		[[ "$output" -ge 3 ]]
+		run grep -nE '^ +run: .*SCRIPTS_DIR' "$action"
+		refute_output --regexp 'run: ("?)\$SCRIPTS_DIR'
+	done
+}
+
 @test "install-playwright-browsers: a browser name outside the allowed set is refused" {
 	run env STEP=setup WORKING_DIRECTORY="$WORK_DIR" LAUNCHER="pipenv run playwright" \
 		INSTALL_BROWSERS='chromium --with-deps' bash "$SCRIPT"
@@ -196,8 +318,9 @@ _run_step() {
 	assert_line --index 0 "update"
 	assert_line --index 1 --regexp '^install --no-update --no-install-recommends fonts-freefont-ttf .* xvfb$'
 	run _launcher_calls
-	assert_line --index 0 "run playwright install-deps --dry-run chromium"
-	assert_line --index 1 "run playwright install chromium"
+	assert_line --index 0 "run playwright --version"
+	assert_line --index 1 "run playwright install-deps --dry-run chromium"
+	assert_line --index 2 "run playwright install chromium"
 	refute_output --partial "--with-deps"
 	assert_equal "$(_github_output_value deps-fell-back)" "0"
 	assert_equal "$(_github_output_value browsers-ready)" "false"
