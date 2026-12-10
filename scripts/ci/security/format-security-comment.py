@@ -60,7 +60,7 @@ import json
 import os
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import ModuleType
@@ -214,7 +214,8 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
         absent or a date, each with its position among all ``IgnoredVulns``
         items as the suppression check numbers them. Returns an empty list
         when the file is missing or ``tomllib`` is unavailable, and ``None``
-        when the file cannot be read or is malformed.
+        when the file cannot be read or is malformed (bytes that are not
+        UTF-8 and TOML nested too deeply included).
     """
     if tomllib is None:
         return []
@@ -239,8 +240,9 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
             and entry["id"]
             and _valid_ignore_until(entry)
         ]
-    except (tomllib.TOMLDecodeError, OSError) as e:
-        print(f"Warning: failed to parse {toml_path}: {e}", file=sys.stderr)
+    except (OSError, ValueError, RecursionError) as e:
+        # ValueError covers TOMLDecodeError and UnicodeDecodeError.
+        print(f"Warning: failed to parse {toml_path}: {_describe(e)}", file=sys.stderr)
         return None
 
 
@@ -534,12 +536,34 @@ def _diagnose(text: str) -> None:
         pass
 
 
+def _describe(error: BaseException) -> str:
+    """Describe an exception for stderr without letting the description fail.
+
+    Args:
+        error: The exception.
+
+    Returns:
+        Its type name and text; its type name alone when the text cannot be
+        made (an integer too long to convert, a ``__str__`` that raises);
+        a fixed text when not even that can.
+    """
+    with suppress(Exception):
+        return f"{type(error).__name__}: {error}"
+    with suppress(Exception):
+        return str(type(error).__name__)
+    return "an exception that cannot be described"
+
+
 class _RulesUnusable(Exception):
-    """Any ordinary failure of the optional rules, under its fixed cause."""
+    """Any ordinary failure of the optional rules, under its fixed cause.
+
+    Built from the fixed cause alone: the failure's own text, which can
+    itself fail to render, only ever reaches :func:`_describe`.
+    """
 
     def __init__(self, cause: str, error: Exception) -> None:
         super().__init__(cause)
-        self.undecided = _Undecided(cause, f"{type(error).__name__}: {error}")
+        self.undecided = _Undecided(cause, _describe(error))
 
 
 @contextmanager
@@ -587,11 +611,18 @@ def _apply_rules(rules: ModuleType) -> _Expiry:
         raise _RulesUnusable(_CAUSE_CHECK_NOW, exc) from exc
     except (rules.SuppressionFileError, OSError) as exc:
         raise _RulesUnusable(_CAUSE_FILE, exc) from exc
-    _diagnose("".join(f"WARNING: {text}\n" for text in classified.warnings))
-    return _Expiry(
-        expired=dict(classified.classification.expired_until),
-        not_understood=frozenset(classified.not_understood_entries),
-    )
+    warnings = list(classified.warnings)
+    expired = dict(classified.classification.expired_until)
+    not_understood = frozenset(classified.not_understood_entries)
+    # Rendering below the boundary touches only these, so check them here:
+    # a value of another type is the rules failing, not the comment.
+    plain = all(isinstance(text, str) for text in warnings)
+    plain &= all(isinstance(k, str) and isinstance(v, str) for k, v in expired.items())
+    plain &= all(isinstance(number, int) for number in not_understood)
+    if not plain:
+        raise TypeError("the rules returned a value of an unexpected type")
+    _diagnose("".join(f"WARNING: {text}\n" for text in warnings))
+    return _Expiry(expired=expired, not_understood=not_understood)
 
 
 def _rules_decision() -> _Expiry | _Undecided:

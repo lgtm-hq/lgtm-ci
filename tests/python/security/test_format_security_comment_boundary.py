@@ -3,8 +3,10 @@
 
 ``format-security-comment.py`` treats ``scripts/ci/lib/suppression_rules.py``
 as optional. Whatever stops it deciding expiry (any ordinary exception while
-loading the module, calling it or reading its result, an empty ``CHECK_NOW``,
-a clock its time zone cannot represent, a suppression file that is not TOML),
+loading the module, calling it or reading its result, an exception whose
+text cannot be made, a result holding values of the wrong type, an empty
+``CHECK_NOW``, a clock its time zone cannot represent, a suppression file
+that is not UTF-8 or not TOML or nested too deeply to parse),
 ``main`` prints the comment main printed plus a one-line notice with a fixed
 cause, and exits as it would without the rules.
 
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import importlib
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
@@ -78,7 +80,7 @@ class Bench(NamedTuple):
     monkeypatch: pytest.MonkeyPatch
     capsys: pytest.CaptureFixture[str]
 
-    def run(self, scan: str, toml: str = UNDATED) -> Run:
+    def run(self, scan: str, toml: str | bytes = UNDATED) -> Run:
         """Write the report and suppression file, then run ``main`` on them.
 
         Args:
@@ -89,7 +91,8 @@ class Bench(NamedTuple):
             The exit status and both streams.
         """
         json_path = write_result(self.workspace, SCANS[scan])
-        (self.workspace / ".osv-scanner.toml").write_text(toml, encoding="utf-8")
+        raw = toml if isinstance(toml, bytes) else toml.encode("utf-8")
+        (self.workspace / ".osv-scanner.toml").write_bytes(raw)
         self.monkeypatch.setattr(self.formatter.sys, "argv", ["f", str(json_path)])
         try:
             self.formatter.main()
@@ -131,6 +134,44 @@ def _raise_runtime_error(*_args: object) -> object:
     raise RuntimeError("unforeseen")
 
 
+def _raise_undescribable(*_args: object) -> object:
+    """Raise a ``KeyError`` whose text cannot be made: ``str`` of it raises."""
+    raise KeyError(10**5000)
+
+
+def _break_at_import(bench: Bench) -> None:
+    """Make importing the rules raise the undescribable ``KeyError``."""
+    (bench.workspace / "suppression_rules_boom.py").write_text(
+        "raise KeyError(10**5000)\n",
+        encoding="utf-8",
+    )
+    bench.monkeypatch.syspath_prepend(str(bench.workspace))
+    bench.monkeypatch.setattr(bench.formatter, "_RULES", "suppression_rules_boom")
+
+
+def _break_in_expiry_only(bench: Bench) -> None:
+    """Make ``expiry_only`` raise the undescribable ``KeyError``."""
+    rules = importlib.import_module("suppression_rules")
+    bench.monkeypatch.setattr(rules, "expiry_only", _raise_undescribable)
+
+
+def _break_at_result_access(bench: Bench) -> None:
+    """Make reading the result raise the undescribable ``KeyError``."""
+    rules = importlib.import_module("suppression_rules")
+    types = importlib.import_module("suppression_types")
+    classification = types.Classification([], [], [], {})
+    warnings = (_raise_undescribable() for _ in range(1))
+    result = types.Classified(classification, warnings, frozenset())
+    bench.monkeypatch.setattr(rules, "expiry_only", lambda *_: result)
+
+
+UNDESCRIBABLE: dict[str, tuple[Callable[[Bench], None], str]] = {
+    "import": (_break_at_import, UNLOADABLE),
+    "expiry_only": (_break_in_expiry_only, FAILED),
+    "result": (_break_at_result_access, FAILED),
+}
+
+
 @pytest.mark.parametrize("scan", list(SCANS))
 def test_rules_raising_at_import_keep_the_comment(bench: Bench, scan: str) -> None:
     """A ``RuntimeError`` while importing the rules only adds the notice."""
@@ -164,6 +205,44 @@ def test_rules_raising_inside_expiry_only_keep_the_comment(
     assert_that(run.err).contains("RuntimeError: unforeseen")
 
 
+@pytest.mark.parametrize("site", list(UNDESCRIBABLE))
+@pytest.mark.parametrize("scan", list(SCANS))
+def test_an_exception_whose_text_fails_keeps_the_comment(
+    bench: Bench,
+    scan: str,
+    site: str,
+) -> None:
+    """A ``KeyError`` too long to print only adds the notice, wherever raised."""
+    breaker, cause = UNDESCRIBABLE[site]
+    breaker(bench)
+
+    run = bench.run(scan)
+
+    assert_that(run.status).is_zero()
+    assert_that(run.out).is_equal_to(_undecided_comment(scan, cause))
+    assert_that(run.err).contains(': KeyError")')
+
+
+@pytest.mark.parametrize("scan", list(SCANS))
+def test_a_result_with_a_value_of_the_wrong_type_keeps_the_comment(
+    bench: Bench,
+    scan: str,
+) -> None:
+    """An expired ID whose timebox is not text is the rules failing."""
+    rules = importlib.import_module("suppression_rules")
+    types = importlib.import_module("suppression_types")
+    untimed = {"GHSA-undated": None}
+    classification = types.Classification([], [], list(untimed), untimed)
+    result = types.Classified(classification, [], frozenset())
+    bench.monkeypatch.setattr(rules, "expiry_only", lambda *_: result)
+
+    run = bench.run(scan)
+
+    assert_that(run.status).is_zero()
+    assert_that(run.out).is_equal_to(_undecided_comment(scan, FAILED))
+    assert_that(run.err).contains("TypeError")
+
+
 @pytest.mark.parametrize("scan", list(SCANS))
 def test_an_empty_check_now_is_not_the_clock(bench: Bench, scan: str) -> None:
     """``CHECK_NOW=`` is rejected, as the suppression check rejects it."""
@@ -180,13 +259,22 @@ def test_an_empty_check_now_is_not_the_clock(bench: Bench, scan: str) -> None:
     assert_that(run.out).does_not_contain("EXPIRED", "Expired")
 
 
+MALFORMED: dict[str, str | bytes] = {
+    "not-toml": "IgnoredVulns = [\n",
+    "not-utf-8": b'[[IgnoredVulns]]\nid = "GHSA-\xff"\n',
+    "nested-too-deeply": "x = " + "[" * 5000 + "]" * 5000 + "\n",
+}
+
+
+@pytest.mark.parametrize("toml", list(MALFORMED))
 @pytest.mark.parametrize("scan", list(SCANS))
 def test_a_malformed_file_keeps_the_comment_and_shows_the_notice(
     bench: Bench,
     scan: str,
+    toml: str,
 ) -> None:
-    """TOML that does not parse keeps main's section and adds the notice."""
-    run = bench.run(scan, "IgnoredVulns = [\n")
+    """A file that does not parse keeps main's section and adds the notice."""
+    run = bench.run(scan, MALFORMED[toml])
 
     notice = (
         "_Expiry not decided: the suppression check's rules could not be "
