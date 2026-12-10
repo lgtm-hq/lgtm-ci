@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.119.4] - 2026-12-10
+
+### Fixed
+
+- **vuln-suppression**: name the cause when the cleanup PR cannot be created (#1806)
+  (3abe6d7)
+
 ## [0.119.3] - 2026-12-10
 
 ### Changed
@@ -3946,7 +3953,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.3...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.4...HEAD
+[0.119.4]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.3...v0.119.4
 [0.119.3]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.2...v0.119.3
 [0.119.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.1...v0.119.2
 [0.119.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.0...v0.119.1
