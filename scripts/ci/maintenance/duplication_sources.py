@@ -38,7 +38,7 @@ from duplication_shell import (
 )
 
 SCRIPT_CALL = re.compile(
-    r"(?:\.?/?[\w.${}-]+/)*(?:scripts|\.github/scripts)/[\w./-]+"
+    r"(?:/?[\w.${}-]+/)*(?:scripts|\.github/scripts)/[\w./-]+"
     r"|(?:[\w.${}/-]+/)?[\w.-]+\.(?:sh|bash|py|js|mjs|cjs|ts|rb|pl|ps1)\b"
 )
 
