@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.119.6] - 2026-12-10
+
+### Fixed
+
+- **security-comment**: decide expiry of unclassified suppressions with the suppression
+  check's shared rules (#1807) (ff3f59a)
+
 ## [0.119.5] - 2026-12-10
 
 ### Fixed
@@ -3960,7 +3967,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.5...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.6...HEAD
+[0.119.6]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.5...v0.119.6
 [0.119.5]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.4...v0.119.5
 [0.119.4]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.3...v0.119.4
 [0.119.3]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.2...v0.119.3
