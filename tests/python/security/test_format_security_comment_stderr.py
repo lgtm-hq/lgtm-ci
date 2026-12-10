@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """An absent or unwritable stderr never changes the comment or the exit (#1803).
 
-``format-security-comment.py`` writes diagnostics (the classifier's warnings,
+``format-security-comment.py`` writes diagnostics (the suppression rules' warnings,
 the notice that expiry could not be decided) to stderr on a best-effort
 basis: with stderr closed (``sys.stderr`` is ``None``) or refusing writes it
 still renders the full comment and exits 0, as it does with stderr open.
@@ -30,7 +30,7 @@ CLEAN = "No security vulnerabilities found in dependencies."
 UNDECIDED = "_Expiry not decided: the suppression check's rules could not be applied"
 DECIDED = "_Staleness unknown: lintro's probe classifies only entries"
 ROW = "| `GHSA-undated` | ? |"
-#: ``CHECK_NOW`` per path: the classifier rejects the first, reads the second.
+#: ``CHECK_NOW`` per path: the rules reject the first, read the second.
 CHECK_NOWS = {
     "undecided": "yesterday",
     "decided": "2026-06-15T12:00:00Z",

@@ -332,7 +332,7 @@ def test_unclassified_entry_expiry_follows_the_suppression_check(
     entry: str,
     row: str,
 ) -> None:
-    """An entry the probe skips is expired exactly when the classifier says so."""
+    """An entry the probe skips is expired exactly when the rules say so."""
     monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
     monkeypatch.setenv("TZ", "UTC")
     json_path = write_result(workspace, {"issues_count": 0, "success": True})

@@ -72,7 +72,7 @@ def _run(workspace: Path, zone: str, *argv: str) -> subprocess.CompletedProcess[
         "TZ": zone,
         "CONFIG_PATH": ".osv-scanner.toml",
     }
-    return subprocess.run(  # noqa: S603  # fixed argv, no shell
+    return subprocess.run(
         [sys.executable, "-I", *argv],
         cwd=workspace,
         env=env,

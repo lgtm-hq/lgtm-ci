@@ -16,19 +16,20 @@ declares probe-eligible entries, the probe was skipped, disabled, or timed out,
 and this script fails instead of presenting static TOML entries as status.
 
 Entries the probe does not classify (no ``ignoreUntil``, or a date-time) are
-listed with their expiry decided by the suppression check's own rules:
-``classify-suppressions.py --expired`` runs on the same file at one instant
-(``CHECK_NOW`` when set, else the clock read once). An expired entry is shown
-as expired; any other is shown with "staleness unknown", since only the probe
-can tell active from stale, and one the classifier does not understand is
-labelled so. When expiry cannot be decided (the classifier cannot run, fails,
-or prints output this script cannot read), each entry is listed with its
-``effectiveUntil`` when that is a date, else its ``ignoreUntil``, in ISO form,
-under a one-line notice naming one of those three causes; the detail goes to
-stderr, and nothing else in the comment or the exit status changes. A
-plain-date ``ignoreUntil`` is the form both checks classify fully; for those,
-the probe's status is shown and can differ from the suppression check at the
-boundary.
+listed with their expiry decided by the suppression check's own rules: the
+module ``scripts/ci/lib/suppression_rules.py``, which
+``classify-suppressions.py`` also uses, is called in-process on the same file
+at one instant (``CHECK_NOW`` when set, else the clock read once). An expired
+entry is shown as expired; any other is shown with "staleness unknown", since
+only the probe can tell active from stale, and one the rules do not
+understand is labelled so. When expiry cannot be decided (the module cannot
+be loaded, the file cannot be read or is malformed, ``CHECK_NOW`` is not one
+instant, or the rules fail), each entry is listed with its ``effectiveUntil``
+when that is a date, else its ``ignoreUntil``, in ISO form, under a one-line
+notice naming a fixed cause; the detail goes to stderr, and nothing else in
+the comment or the exit status changes. A plain-date ``ignoreUntil`` is the
+form both checks classify fully; for those, the probe's status is shown and
+can differ from the suppression check at the boundary.
 
 Compatibility shim: py-lintro < 0.95.0 emitted the same payload under
 ``ai_metadata`` (dual-emitted with ``metadata`` from 0.94.x; removed in 0.95.0
@@ -53,13 +54,13 @@ Exit codes:
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
-import re
-import subprocess
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple
 
 try:
@@ -73,10 +74,10 @@ if _LIB_DIR not in sys.path:  # python3 -I leaves scripts/ci/lib off sys.path
 
 import comment_sanitize  # noqa: E402  # pylint: disable=wrong-import-position
 
-#: The suppression check's classifier; its ``--expired`` pass decides expiry.
-_CLASSIFIER = Path(__file__).resolve().parent / "classify-suppressions.py"
-#: Seconds the classifier's ``--expired`` pass may take.
-_CLASSIFIER_TIMEOUT = 60
+#: The suppression check's rules, ``scripts/ci/lib/suppression_rules.py``.
+_RULES = "suppression_rules"
+#: The suppression file, as lintro's probe and the suppression check read it.
+_SUPPRESSION_FILE = Path(".osv-scanner.toml")
 #: Heads the table of entries lintro's probe does not classify.
 _STALENESS_UNKNOWN = (
     "_Staleness unknown: lintro's probe classifies only entries with a "
@@ -91,14 +92,12 @@ _EXPIRY_UNDECIDED = (
     "is a date, else its `ignoreUntil`, in ISO form (`?` if neither is)._"
 )
 #: Why expiry could not be decided, as the notice names it.
-_CAUSE_UNRUNNABLE = "its classifier could not be run or timed out"
-_CAUSE_FAILED = "its classifier failed"
-_CAUSE_UNREADABLE = "its classifier's output could not be read"
+_CAUSE_UNLOADABLE = "its rules could not be loaded"
+_CAUSE_FILE = "the suppression file could not be read"
+_CAUSE_CHECK_NOW = "`CHECK_NOW` is not one instant"
+_CAUSE_FAILED = "its rules failed"
 #: Status of an entry the suppression check does not understand.
 _NOT_UNDERSTOOD = ":warning: Not understood by the suppression check"
-#: How the classifier names a not-understood entry: its 1-based position
-#: (bounded, so ``int`` never meets a number too long to convert).
-_ENTRY_NUMBER = re.compile(r"entry ([1-9][0-9]{0,8})[,:]")
 
 #: Largest count the report may give.
 _MAX_COUNT = 10**9
@@ -210,7 +209,7 @@ def _read_suppressions_from_toml() -> list[_TomlEntry]:
     if tomllib is None:
         return []
 
-    toml_path = Path(".osv-scanner.toml")
+    toml_path = _SUPPRESSION_FILE
     if not toml_path.exists():
         return []
     try:
@@ -497,38 +496,11 @@ def _check_now() -> str:
     """Return the one instant expiry is decided at, in ``CHECK_NOW`` form.
 
     Returns:
-        ``CHECK_NOW`` when set (the classifier validates it), else the clock
+        ``CHECK_NOW`` when set (the rules validate it), else the clock
         read once as ``YYYY-MM-DDTHH:MM:SSZ``.
     """
     given = os.environ.get("CHECK_NOW", "")
     return given or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _expiry_error(data: object) -> str | None:
-    """Check the classifier's ``--expired`` JSON for what this script reads.
-
-    Args:
-        data: The decoded JSON.
-
-    Returns:
-        A diagnostic, or ``None`` when ``expired`` lists string IDs that
-        ``expired_until`` maps to strings and ``not_understood`` lists
-        strings.
-    """
-    if not isinstance(data, dict):
-        return "the output is not an object"
-    expired = data.get("expired")
-    until = data.get("expired_until")
-    if not isinstance(expired, list) or not all(isinstance(i, str) for i in expired):
-        return "expired is not an array of strings"
-    if not isinstance(until, dict):
-        return "expired_until is not an object"
-    if not all(isinstance(until.get(vuln_id), str) for vuln_id in expired):
-        return "an expired ID has no string timebox"
-    texts = data.get("not_understood")
-    if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
-        return "not_understood is not an array of strings"
-    return None
 
 
 def _diagnose(text: str) -> None:
@@ -550,81 +522,78 @@ def _diagnose(text: str) -> None:
         pass
 
 
-def _run_classifier() -> tuple[object, _Undecided | None]:
-    """Run ``classify-suppressions.py --expired`` and decode its output.
-
-    Runs it with ``-I`` under the same interpreter on ``.osv-scanner.toml``
-    in the working directory at :func:`_check_now`, and passes its warnings
-    on to stderr (bytes that are not UTF-8 replaced).
+def _load_rules() -> ModuleType | _Undecided:
+    """Import the suppression check's rules, or say why they cannot be loaded.
 
     Returns:
-        ``(data, undecided)``: the decoded JSON, and why it is missing when
-        the classifier could not be run or timed out, failed, or printed
-        something that is not UTF-8 JSON.
+        The ``suppression_rules`` module from ``scripts/ci/lib``.
     """
     try:
-        env = {**os.environ, "CHECK_NOW": _check_now()}
-        env["CONFIG_PATH"] = ".osv-scanner.toml"
-        run = subprocess.run(  # noqa: S603  # fixed argv, no shell
-            [sys.executable, "-I", str(_CLASSIFIER), "--expired"],
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=_CLASSIFIER_TIMEOUT,
-            check=False,
-        )
-    except (OSError, ValueError, MemoryError, subprocess.SubprocessError) as exc:
-        # TimeoutExpired is a SubprocessError; ValueError is an environment
-        # string with a NUL byte; MemoryError is output too large to hold.
-        detail = f"{type(exc).__name__}: {exc}"
-        return None, _Undecided(_CAUSE_UNRUNNABLE, detail)
-    _diagnose(run.stderr.decode("utf-8", errors="replace"))
-    if run.returncode != 0:
-        return None, _Undecided(_CAUSE_FAILED, f"exit status {run.returncode}")
+        return importlib.import_module(_RULES)
+    except (ImportError, SyntaxError) as exc:
+        return _Undecided(_CAUSE_UNLOADABLE, f"{type(exc).__name__}: {exc}")
+
+
+def _apply_rules(rules: ModuleType) -> _Expiry | _Undecided:
+    """Apply the rules to the suppression file at :func:`_check_now`.
+
+    Args:
+        rules: The ``suppression_rules`` module.
+
+    Returns:
+        What the rules decided, with their warnings passed on to stderr, or
+        why they could not decide.
+    """
     try:
-        return json.loads(run.stdout.decode("utf-8")), None
-    except (ValueError, RecursionError, MemoryError) as exc:
-        # UnicodeDecodeError is a ValueError, as is a number too long to read.
-        detail = f"output is not UTF-8 JSON ({type(exc).__name__}: {exc})"
-        return None, _Undecided(_CAUSE_UNREADABLE, detail)
+        now = rules.parse_check_now(_check_now())
+        classified = rules.expiry_only(_SUPPRESSION_FILE, now)
+    except rules.CheckNowError as exc:
+        return _Undecided(_CAUSE_CHECK_NOW, str(exc))
+    except (rules.SuppressionFileError, OSError) as exc:
+        return _Undecided(_CAUSE_FILE, f"{type(exc).__name__}: {exc}")
+    except (
+        rules.SuppressionRulesError,
+        ArithmeticError,
+        LookupError,
+        MemoryError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        return _Undecided(_CAUSE_FAILED, f"{type(exc).__name__}: {exc}")
+    _diagnose("".join(f"WARNING: {text}\n" for text in classified.warnings))
+    return _Expiry(
+        expired=dict(classified.classification.expired_until),
+        not_understood=frozenset(classified.not_understood_entries),
+    )
 
 
 def _decide_expiry() -> _Expiry | _Undecided:
     """Decide expiry of ``.osv-scanner.toml`` with the suppression check's rules.
 
-    The classifier reads ``effectiveUntil``, duplicate IDs, entries it does
-    not understand and dates or date-times without an offset exactly as the
-    suppression check does.
+    ``suppression_rules`` reads ``effectiveUntil``, duplicate IDs, entries it
+    does not understand and dates or date-times without an offset exactly as
+    the suppression check does.
 
     Returns:
         What it decided, or why it could not (the detail also on stderr as
         one JSON-quoted ASCII line, so nothing it carries can start a log
         line of its own).
     """
-    data, undecided = _run_classifier()
-    if undecided is None:
-        problem = _expiry_error(data)
-        if problem is not None:
-            undecided = _Undecided(_CAUSE_UNREADABLE, problem)
-    if undecided is not None or not isinstance(data, dict):
-        undecided = undecided or _Undecided(_CAUSE_UNREADABLE, "no object")
-        detail = f"{_CLASSIFIER.name} --expired: {undecided.detail}"
+    rules = _load_rules()
+    decided = rules if isinstance(rules, _Undecided) else _apply_rules(rules)
+    if isinstance(decided, _Undecided):
+        detail = f"{_RULES}: {decided.detail}"
         _diagnose(
             "Warning: cannot decide expiry of suppressions lintro's probe does "
             f"not classify ({json.dumps(detail)}); listing each with the "
             "timebox the file gives it.\n",
         )
-        return undecided
-    until = data["expired_until"]
-    numbers = (_ENTRY_NUMBER.match(text) for text in data["not_understood"])
-    return _Expiry(
-        expired={vuln_id: until[vuln_id] for vuln_id in data["expired"]},
-        not_understood=frozenset(int(m.group(1)) for m in numbers if m),
-    )
+    return decided
 
 
 def _timebox(entry: dict[str, object]) -> str:
-    """Return the timebox shown for an entry the classifier did not expire.
+    """Return the timebox shown for an entry the rules did not expire.
 
     Args:
         entry: An entry from :func:`_read_suppressions_from_toml`.

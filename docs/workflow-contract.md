@@ -4431,23 +4431,23 @@ Malformed probe entries also fail the formatter.
 
 Entries without a plain-date `ignoreUntil` (none, or a date-time) are not
 classified by the probe. The comment lists them with their expiry decided by
-the suppression check's own classifier (`classify-suppressions.py --expired`)
-on the same file at one instant, so `effectiveUntil`, duplicate IDs and dates or
-date-times without an offset are read exactly as that check reads them. An
-expired entry is shown as expired, an entry that check does not understand is
-labelled so, and any other says only that its staleness is unknown, because
-only the probe can tell active from stale. An ID listed both with a plain date
-and without one gets a note saying the probe's status covers only its
-plain-date copy, and whether the suppression check expired the ID.
+the suppression check's own rules: `scripts/ci/lib/suppression_rules.py`, the
+module `classify-suppressions.py` is built on, is called in-process on the same
+file at one instant (`CHECK_NOW` when set, else the clock read once), so
+`effectiveUntil`, duplicate IDs and dates or date-times without an offset are
+read exactly as that check reads them. An expired entry is shown as expired, an
+entry that check does not understand is labelled so, and any other says only
+that its staleness is unknown, because only the probe can tell active from
+stale. An ID listed both with a plain date and without one gets a note saying
+the probe's status covers only its plain-date copy, and whether the suppression
+check expired the ID.
 
-If that expiry cannot be decided (the classifier is missing, cannot be run,
-times out, fails, rejects `CHECK_NOW` or the file, or prints output the
-formatter cannot read, including bytes that are not UTF-8), the comment keeps
-everything else it renders and lists those entries under a one-line notice.
-The notice names one fixed cause (the classifier could not be run or timed
-out, failed, or printed output that could not be read), and each row shows the
-entry's `effectiveUntil` if that is a date, else its `ignoreUntil`, in ISO form
-(`?` if neither is). The detail goes to the formatter's stderr, which the audit
+If that expiry cannot be decided (the module cannot be loaded, the file cannot
+be read or holds an `IgnoredVulns` the rules reject, `CHECK_NOW` is not one
+instant, or the rules fail), the comment keeps everything else it renders and
+lists those entries under a one-line notice. The notice names one fixed cause
+for each of those four, and each row shows the entry's `effectiveUntil` if
+that is a date, else its `ignoreUntil`, in ISO form (`?` if neither is). The detail goes to the formatter's stderr, which the audit
 shows only when the formatter itself fails; the formatter's exit status is
 what it would be without these entries. It is never a new reason for the audit
 to fail or lose its comment.

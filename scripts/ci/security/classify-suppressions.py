@@ -116,21 +116,29 @@ import json
 import os
 import re
 import sys
-import tomllib
 import unicodedata
-from dataclasses import asdict, dataclass, field, replace
-from datetime import date, datetime, timezone
-from datetime import time as clock
+from dataclasses import asdict, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
-_PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]*")
+try:
+    import suppression_rules as rules
+except ImportError:  # python3 -I leaves scripts/ci/lib off sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+    import suppression_rules as rules
+
+# The suppression file's rules live in scripts/ci/lib/suppression_rules.py,
+# shared with format-security-comment.py; these names stay importable here.
+Classification = rules.Classification
+SuppressionEntry = rules.SuppressionEntry
+Suppressions = rules.Suppressions
+same_name = rules.same_name
+shown = rules.shown
+_kind = rules.kind
+
 _SAFE_TEXT = re.compile(r"[ !\"$&'()*+,./0-9:;<=>?@A-Z\[\\\]^_a-z{}~-]*")
 _DISPLAY_LIMIT = 200
-_TABLE = "IgnoredVulns"
-_UNUSABLE_ID = "its id has surrounding whitespace or a character that is not printable"
-_TEXT_KEYS = ("id", "reason")
-_TIME_KEYS = ("ignoreUntil", "effectiveUntil")
 # Every stderr line a complete `osv-scanner scan --recursive --format json
 # --no-call-analysis=all --config <file> .` prints at v2.7.1 (osv-scalibr
 # c80efcc25cd9) that cannot mean a package with an identity to look up, or a
@@ -179,71 +187,11 @@ _HEALTHY_LINES = (
 )
 
 
-@dataclass(frozen=True)
-class SuppressionEntry:
-    """A single understood [[IgnoredVulns]] entry from .osv-scanner.toml."""
-
-    id: str
-    ignore_until: date | None
-    reason: str
-    effective_until: date | None = None
-
-
-@dataclass(frozen=True)
-class Classification:
-    """Result of classifying suppressions into their handling categories.
-
-    Attributes:
-        active: IDs whose vulnerability is still present and not expired.
-        stale: IDs whose vulnerability is resolved (safe to auto-remove).
-        expired: IDs past their timebox (flag for manual review).
-        expired_until: Map of expired ID to its ISO timebox.
-        not_understood: One printable description per entry left alone.
-        scan_checked: Whether a probe run was checked (``PROBE_EXIT`` and
-            ``PROBE_STDERR_FILE``); ``--stale-json`` refuses anything else.
-        held_back: IDs never reported stale because an entry that might
-            carry them is not understood.
-    """
-
-    active: list[str]
-    stale: list[str]
-    expired: list[str]
-    expired_until: dict[str, str]
-    not_understood: list[str] = field(default_factory=list)
-    scan_checked: bool = False
-    held_back: list[str] = field(default_factory=list)
-
-
-class Suppressions(NamedTuple):
-    """What the suppression file holds, as far as it is understood."""
-
-    entries: list[SuppressionEntry]
-    held_back: set[str]
-    not_understood: list[str]
-
-
 class Probe(NamedTuple):
     """The IDs a probe reports, and the exit status its output implies."""
 
     ids: set[str]
     expected_exit: int
-
-
-def shown(text: str) -> str:
-    """Return ``text`` in a form that is safe to print.
-
-    A plain ID (letters, digits, ``.``, ``_``, ``:``, ``+``, ``-``, without
-    ``::``) is printed as is. Anything else is JSON-quoted with backticks,
-    pipes, percent signs, number signs and colons escaped too, so it is one
-    ASCII line that cannot break a log line, a Markdown code span or table,
-    or act as a runner command (``::cmd::`` or ``##[cmd]``).
-    """
-    if _PLAIN_ID.fullmatch(text) and "::" not in text:
-        return text
-    quoted = json.dumps(text)
-    for char in "`|%#:":
-        quoted = quoted.replace(char, f"\\u{ord(char):04x}")
-    return quoted
 
 
 def _fail(message: str) -> NoReturn:
@@ -252,167 +200,35 @@ def _fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def _load_config(toml_path: Path) -> dict[str, Any]:
-    """Parse the suppression file, or fail with one ERROR line."""
+def read_suppressions(toml_path: Path) -> rules.Suppressions:
+    """Read [[IgnoredVulns]] entries, warning about each one left alone.
+
+    See :func:`suppression_rules.read_suppressions`; a file that cannot be
+    read, or does not hold an array of tables, fails with one ERROR line.
+    """
     try:
-        with toml_path.open("rb") as f:
-            return tomllib.load(f)
-    except (OSError, ValueError) as exc:  # TOMLDecodeError is a ValueError
-        _fail(f"cannot read suppression file {toml_path}: {exc}")
-    except RecursionError:
-        _fail(f"cannot read suppression file {toml_path}: nested too deeply")
+        suppressions = rules.read_suppressions(toml_path)
+    except rules.SuppressionFileError as exc:
+        _fail(str(exc))
+    _warn(rules.read_warnings(suppressions))
+    return suppressions
 
 
-def same_name(name: str, key: str) -> bool:
-    """Return whether osv-scanner's TOML decoder may read ``key`` as ``name``.
-
-    BurntSushi/toml matches field names with ``strings.EqualFold`` (Unicode
-    simple case folding), so ``ID``, ``ignoreuntil`` or ``IgnoredVulnſ`` (long
-    s) count. ``str.casefold`` folds every pair EqualFold does; it also folds a
-    few more (``ß`` and ``ss``, ligatures), which only changes how a key that
-    is not understood anyway is described.
-    """
-    return name.casefold() == key.casefold()
+def _warn(warnings: list[str]) -> None:
+    """Print each warning as one WARNING line on stderr."""
+    for warning in warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
 
 
-def _unusable_id_variants(vuln_id: str) -> set[str] | None:
-    """Return the IDs to hold back for an unusable ID, or None if it is usable.
-
-    An ID with surrounding whitespace or a character that is not printable (a
-    control, format or separator character other than the ASCII space) cannot
-    be matched safely. It is held back together with the IDs it would have
-    with that whitespace and those characters taken out.
-    """
-    if vuln_id == vuln_id.strip() and vuln_id.isprintable():
-        return None
-    printable = "".join(char for char in vuln_id if char.isprintable())
-    return {vuln_id, vuln_id.strip(), printable.strip()}
-
-
-def _held_ids(item: dict[str, Any]) -> set[str]:
-    """Return every ID an entry might carry for osv-scanner, and its twins."""
-    held: set[str] = set()
-    for key, value in item.items():
-        if key.casefold() == "id" and isinstance(value, str):
-            held |= _unusable_id_variants(value) or {value}
-    return held
-
-
-def _time_problem(key: str, value: object) -> str | None:
-    """Describe why a timebox value is not understood, or return None."""
-    if not isinstance(value, date):
-        return f"{key} is {_kind(value)}, not a date or date-time"
-    if value.year == 1:
-        return f"{key} is in year 1, which osv-scanner reads as unset"
-    return None
-
-
-def _key_problem(key: str, value: object) -> str | None:
-    """Describe why one key of an entry is not understood, or return None."""
-    known = _TEXT_KEYS + _TIME_KEYS
-    if key not in known:
-        twin = next((name for name in known if same_name(name, key)), None)
-        if twin is not None:
-            return f"key '{shown(key)}' differs from '{twin}' only by case"
-        return f"unknown key '{shown(key)}'"
-    if key in _TIME_KEYS:
-        return _time_problem(key, value)
-    if isinstance(value, str):
-        return None
-    return f"{key} is {_kind(value)}, not a string"
-
-
-def _entry_problems(item: dict[str, Any]) -> list[str]:
-    """List why an entry is not understood; empty when it is understood."""
-    problems = [
-        problem
-        for problem in (_key_problem(key, value) for key, value in item.items())
-        if problem is not None
-    ]
-    vuln_id = item.get("id")
-    if vuln_id is None or vuln_id == "":
-        problems.append("it has no id")
-    elif isinstance(vuln_id, str) and _unusable_id_variants(vuln_id) is not None:
-        problems.append(_UNUSABLE_ID)
-    return problems
-
-
-def _describe(number: int, item: dict[str, Any], problems: list[str]) -> str:
-    """Describe a not-understood entry by number, id and problems."""
-    vuln_id = item.get("id")
-    name = f", id '{shown(vuln_id)}'" if isinstance(vuln_id, str) else ""
-    return f"entry {number}{name}: {'; '.join(problems)}"
-
-
-def _case_twin_tables(data: dict[str, Any]) -> list[str]:
-    """Return the top-level keys that differ from the table name only in case."""
-    return [key for key in data if same_name(key, _TABLE) and key != _TABLE]
-
-
-def read_suppressions(toml_path: Path) -> Suppressions:
-    """Read [[IgnoredVulns]] entries from .osv-scanner.toml.
-
-    Returns:
-        The understood entries; the IDs that must never be reported as stale
-        because an entry that might carry them is not understood; and one
-        description per entry (or file problem) not understood.
-    """
-    if not toml_path.is_file():
-        return Suppressions([], set(), [])
-
-    data = _load_config(toml_path)
-    table = data.get(_TABLE, [])
-    if not isinstance(table, list) or not all(isinstance(i, dict) for i in table):
-        _fail(f"suppression file {toml_path}: {_TABLE} must be an array of tables")
-
-    entries: list[SuppressionEntry] = []
-    held: set[str] = set()
-    not_understood: list[str] = []
-    for number, item in enumerate(table, start=1):
-        problems = _entry_problems(item)
-        if problems:
-            not_understood.append(_describe(number, item, problems))
-            held |= _held_ids(item)
-            continue
-        entries.append(
-            SuppressionEntry(
-                id=item["id"],
-                ignore_until=item.get("ignoreUntil"),
-                reason=item.get("reason", ""),
-                effective_until=item.get("effectiveUntil"),
-            ),
-        )
-
-    for key in _case_twin_tables(data):
-        not_understood.append(
-            f"top-level key '{shown(key)}' differs from '{_TABLE}' only by case; "
-            "no entry is reported stale",
-        )
-        held |= {entry.id for entry in entries}
-        other = data[key]
-        for item in other if isinstance(other, list) else []:
-            held |= _held_ids(item) if isinstance(item, dict) else set()
-
-    for description in not_understood:
-        print(f"WARNING: left alone, not understood: {description}", file=sys.stderr)
-    return Suppressions(entries, held, not_understood)
-
-
-def parse_suppressions(toml_path: Path) -> list[SuppressionEntry]:
+def parse_suppressions(toml_path: Path) -> list[rules.SuppressionEntry]:
     """Parse the understood [[IgnoredVulns]] entries from .osv-scanner.toml."""
-    return read_suppressions(toml_path).entries
+    entries: list[rules.SuppressionEntry] = read_suppressions(toml_path).entries
+    return entries
 
 
 def _fail_parse(detail: str) -> NoReturn:
     """Fail with one ERROR line about the osv-scanner JSON output."""
     _fail(f"failed to parse osv-scanner JSON output: {detail}")
-
-
-def _kind(value: object) -> str:
-    """Name the JSON type of ``value`` for an error message."""
-    if value == "":
-        return "an empty string"
-    return "null" if value is None else type(value).__name__
 
 
 def _array(
@@ -658,131 +474,40 @@ def check_probe_run(probe: Probe) -> None:
         )
 
 
-_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-
-
 def check_now() -> datetime:
     """Return ``CHECK_NOW``, the one instant every expiry decision uses.
 
-    The caller reads the clock once and passes it to every pass as
-    ``YYYY-MM-DDTHH:MM:SSZ`` (UTC), so two passes cannot disagree. The result
-    carries the runner's UTC offset at that instant, derived here and only
-    here, which is how osv-scanner reads local dates and date-times.
+    See :func:`suppression_rules.parse_check_now`; anything else fails with
+    one ERROR line.
     """
-    text = os.environ.get("CHECK_NOW", "")
     try:
-        if not _INSTANT.fullmatch(text):
-            raise ValueError(text)
-        instant = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
-        _fail(
-            f"CHECK_NOW must be one instant as YYYY-MM-DDTHH:MM:SSZ, not "
-            f"{shown(text)}: every pass decides expiry at that instant",
-        )
-    return instant.replace(tzinfo=timezone.utc).astimezone()
-
-
-def _lapse(value: date, now: datetime) -> datetime:
-    """Return the instant a timebox ends, at the earliest reading.
-
-    A date-time with an offset is exact. A date (midnight at its start) or a
-    date-time without an offset is read three ways and the earliest instant
-    is used, so an entry can only count as expired sooner, never later: in
-    the runner's offset at ``now`` (how osv-scanner reads it), and in the
-    runner's time zone with ``fold=0`` and ``fold=1``. That covers a time the
-    zone repeats (a fall-back hour: both readings) and one it skips (a
-    spring-forward hour: the offsets before and after the change). A zone
-    reading at the very edge of the date range cannot be computed and is
-    left out; the first reading always stands.
-    """
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value
-    wall = value if isinstance(value, datetime) else datetime.combine(value, clock())
-    readings = [wall.replace(tzinfo=now.tzinfo)]
-    for fold in (0, 1):
-        try:
-            readings.append(wall.replace(fold=fold).astimezone())
-        except (ValueError, OverflowError):
-            continue
-    return min(readings)
+        instant: datetime = rules.parse_check_now(os.environ.get("CHECK_NOW", ""))
+    except rules.CheckNowError as exc:
+        _fail(str(exc))
+    return instant
 
 
 def classify(
-    entries: list[SuppressionEntry],
+    entries: list[rules.SuppressionEntry],
     probe_ids: set[str],
     now: datetime | None = None,
     *,
     unclassified: frozenset[str] | set[str] = frozenset(),
     not_understood: list[str] | None = None,
-) -> Classification:
-    """Classify suppressions as active, stale, or expired.
+) -> rules.Classification:
+    """Classify suppressions, printing each warning as one WARNING line.
 
-    Args:
-        entries: Understood [[IgnoredVulns]] entries.
-        probe_ids: Vulnerability IDs and aliases still present in the
-            unsuppressed scan.
-        now: Reference instant for expiry checks, with a UTC offset
-            (defaults to now in the machine's current offset).
-        unclassified: IDs held back while reading (see
-            :func:`read_suppressions`). Such an ID is never reported as stale
-            (a warning says why), so the cleanup cannot remove a block nobody
-            classified.
-        not_understood: Descriptions of the entries left alone.
-
-    Returns:
-        A Classification splitting IDs into active, stale, and expired, with an
-        expired_until map from each expired ID to its ISO timebox.
+    See :func:`suppression_rules.classify` for the arguments.
     """
-    if now is None:
-        now = datetime.now().astimezone()
-
-    # An ID listed more than once is reported once, in its first position,
-    # under the strictest reading: expired if any copy is expired (with the
-    # earliest lapse), so a duplicate can never hide an expired suppression
-    # or get it removed as stale. Otherwise every copy shares the same probe
-    # result, so active or stale is the same for all of them.
-    order: dict[str, None] = {}
-    lapsed: dict[str, tuple[datetime, str]] = {}
-    for entry in entries:
-        if entry.id in order:
-            print(
-                f"WARNING: '{shown(entry.id)}' is listed more than once; "
-                "reporting it once under its strictest reading",
-                file=sys.stderr,
-            )
-        else:
-            order[entry.id] = None
-        until = entry.effective_until or entry.ignore_until
-        if until is not None and now >= _lapse(until, now):
-            candidate = (_lapse(until, now), until.isoformat())
-            lapsed[entry.id] = min(lapsed.get(entry.id, candidate), candidate)
-
-    active: list[str] = []
-    stale: list[str] = []
-    expired: list[str] = []
-    expired_until: dict[str, str] = {}
-    for vuln_id in order:
-        if vuln_id in lapsed:
-            expired.append(vuln_id)
-            expired_until[vuln_id] = lapsed[vuln_id][1]
-        elif vuln_id in probe_ids:
-            active.append(vuln_id)
-        elif vuln_id in unclassified:
-            print(
-                f"WARNING: not reporting '{shown(vuln_id)}' as stale: an entry "
-                "that might carry this id is not understood",
-                file=sys.stderr,
-            )
-        else:
-            stale.append(vuln_id)
-    return Classification(
-        active=active,
-        stale=stale,
-        expired=expired,
-        expired_until=expired_until,
-        not_understood=list(not_understood or []),
-        held_back=sorted(unclassified),
+    classified = rules.classify(
+        entries,
+        probe_ids,
+        now,
+        unclassified=unclassified,
+        not_understood=not_understood,
     )
+    _warn(classified.warnings)
+    return classified.classification
 
 
 def _string_list(data: dict[str, Any], key: str) -> list[str]:
@@ -793,7 +518,7 @@ def _string_list(data: dict[str, Any], key: str) -> list[str]:
     return value
 
 
-def load_classification(text: str) -> Classification:
+def load_classification(text: str) -> rules.Classification:
     """Read a classification printed by this script, or fail."""
     try:
         data = json.loads(text)
@@ -829,7 +554,7 @@ def _display(text: str) -> str:
     return f"{safe[:_DISPLAY_LIMIT]}... ({len(safe) - _DISPLAY_LIMIT} more characters)"
 
 
-def shell_rows(result: Classification) -> list[str]:
+def shell_rows(result: rules.Classification) -> list[str]:
     """Return ``CATEGORY<TAB>text<TAB>date`` rows, every value printable."""
     rows = [f"STALE\t{_display(shown(vuln_id))}\t" for vuln_id in result.stale]
     rows += [f"ACTIVE\t{_display(shown(vuln_id))}\t" for vuln_id in result.active]
@@ -845,25 +570,21 @@ def _config_path() -> Path:
     return Path(os.environ.get("CONFIG_PATH", ".osv-scanner.toml"))
 
 
-def expiry_only(toml_path: Path, now: datetime) -> Classification:
+def expiry_only(toml_path: Path, now: datetime) -> rules.Classification:
     """Classify the file alone: expired and not-understood entries.
 
-    Expiry depends only on the file and the clock, so this needs no probe.
-    Nothing is reported active or stale, and ``scan_checked`` is false.
+    See :func:`suppression_rules.expiry_only`; the file's warnings and the
+    classification's are printed, and an unreadable file fails.
     """
-    suppressions = read_suppressions(toml_path)
-    present = {entry.id for entry in suppressions.entries}
-    result = classify(
-        suppressions.entries,
-        present,
-        now,
-        unclassified=suppressions.held_back,
-        not_understood=suppressions.not_understood,
-    )
-    return replace(result, active=[])
+    try:
+        classified = rules.expiry_only(toml_path, now)
+    except rules.SuppressionFileError as exc:
+        _fail(str(exc))
+    _warn(classified.warnings)
+    return classified.classification
 
 
-def removable(first: Classification, second: Classification) -> list[str]:
+def removable(first: rules.Classification, second: rules.Classification) -> list[str]:
     """Return the second pass's stale IDs, or fail if a pass disagrees.
 
     An ID expired or held back in either pass is never removed. If such an
@@ -879,10 +600,11 @@ def removable(first: Classification, second: Classification) -> list[str]:
             "the two passes disagree: expired or held back in one, stale in "
             f"the other ({_display(names)}), so nothing is removed",
         )
-    return second.stale
+    stale: list[str] = second.stale
+    return stale
 
 
-def _first_pass(path: str) -> Classification:
+def _first_pass(path: str) -> rules.Classification:
     """Read the first-pass classification from ``path``, or fail."""
     try:
         text = Path(path).read_text(encoding="utf-8")

@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT
 """Expiry the suppression check cannot decide never costs the comment (#1803).
 
-``format-security-comment.py`` asks ``classify-suppressions.py --expired``
-for the expiry of entries lintro's probe does not classify. Whatever stops
-that answer (the classifier missing, failing, timing out, printing output
-that is not UTF-8 JSON or not the expected shape, a malformed
-``CHECK_NOW``, an ``IgnoredVulns`` it rejects), the comment keeps everything
-it rendered before and lists the entries under a one-line notice naming a
-fixed cause, and the formatter still succeeds; the detail goes to stderr.
+``format-security-comment.py`` decides the expiry of entries lintro's probe
+does not classify by calling the suppression check's rules
+(``scripts/ci/lib/suppression_rules.py``) in-process. Whatever stops that
+decision (the module cannot be loaded, the suppression file cannot be read
+or holds an ``IgnoredVulns`` the rules reject, a malformed ``CHECK_NOW``, the
+rules failing), the comment keeps everything it rendered before and lists the
+entries under a one-line notice naming a fixed cause, and the formatter still
+succeeds; the detail goes to stderr.
 
 Fixtures ``formatter`` and ``workspace`` come from
 ``tests/python/conftest.py``.
@@ -15,9 +16,9 @@ Fixtures ``formatter`` and ``workspace`` come from
 
 from __future__ import annotations
 
-import json
+import importlib
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -37,90 +38,40 @@ SCANS: dict[str, dict[str, object]] = {
     "clean-scan": {"issues_count": 0, "success": True},
     "failed-scan": {"issues_count": 0, "success": False, "output": SCANNER_OUTPUT},
 }
-#: A well-shaped ``--expired`` output; each stand-in breaks one part of it.
-GOOD: dict[str, object] = {"expired": [], "expired_until": {}, "not_understood": []}
-#: Classifier stand-ins: what each prints to stdout and its exit status.
-STUBS = {
-    "non-zero-exit": (json.dumps(GOOD), 3),
-    "not-json": ("not json at all", 0),
-    "not-an-object": ("[]", 0),
-    "expired-not-strings": (json.dumps({**GOOD, "expired": [[]]}), 0),
-    "expired-missing": (json.dumps({"expired_until": {}, "not_understood": []}), 0),
-    "until-not-object": (json.dumps({**GOOD, "expired_until": []}), 0),
-    "until-missing-id": (json.dumps({**GOOD, "expired": ["X"]}), 0),
-    "until-not-string": (
-        json.dumps({**GOOD, "expired": ["X"], "expired_until": {"X": 1}}),
-        0,
-    ),
-    "not-understood-missing": (json.dumps({"expired": [], "expired_until": {}}), 0),
-    "not-understood-not-strings": (json.dumps({**GOOD, "not_understood": [1]}), 0),
-}
 #: The fixed cause the notice names for each kind of failure.
-RAN_BADLY = "(its classifier failed)"
-UNREADABLE = "(its classifier's output could not be read)"
-UNRUNNABLE = "(its classifier could not be run or timed out)"
-#: The stderr diagnostic each stand-in must produce.
-CAUSES = {
-    "non-zero-exit": "exit status 3",
-    "not-json": "output is not UTF-8 JSON",
-    "not-an-object": "the output is not an object",
-    "expired-not-strings": "expired is not an array of strings",
-    "expired-missing": "expired is not an array of strings",
-    "until-not-object": "expired_until is not an object",
-    "until-missing-id": "an expired ID has no string timebox",
-    "until-not-string": "an expired ID has no string timebox",
-    "not-understood-missing": "not_understood is not an array of strings",
-    "not-understood-not-strings": "not_understood is not an array of strings",
-}
+UNLOADABLE = "(its rules could not be loaded)"
+FILE = "(the suppression file could not be read)"
+BAD_CHECK_NOW = "(`CHECK_NOW` is not one instant)"
+FAILED = "(its rules failed)"
 
 
-def _stub_classifier(
-    tmp_path: Path,
-    stdout: str | bytes,
-    status: int,
-    stderr: bytes = b"",
-) -> Path:
-    """Write a classifier stand-in that prints ``stdout`` and exits ``status``.
+def _refuse_read(_file: object) -> dict[str, object]:
+    """Fail the way reading an unreadable suppression file does."""
+    raise PermissionError(13, "Permission denied")
 
-    Args:
-        tmp_path: Where to write it (outside the workspace).
-        stdout: What it prints (bytes are written as they are).
-        status: Its exit status.
-        stderr: Bytes it writes to stderr.
 
-    Returns:
-        The script path.
-    """
-    out = stdout if isinstance(stdout, bytes) else stdout.encode("utf-8")
-    stub = tmp_path / "stub-classifier.py"
-    stub.write_text(
-        "import sys\n"
-        f"sys.stdout.buffer.write({out!r})\n"
-        f"sys.stderr.buffer.write({stderr!r})\n"
-        f"sys.exit({status})\n",
-        encoding="utf-8",
-    )
-    return stub
+#: A ``tomllib`` stand-in whose reads fail like an unreadable file.
+_NO_TOML = SimpleNamespace(load=_refuse_read)
+
+
+def _raise_type_error(*_args: object) -> object:
+    """Fail the way a defect in the rules would."""
+    raise TypeError("unexpected")
 
 
 class Scene(NamedTuple):
-    """The formatter, the workspace and the means to stand in for the classifier."""
+    """The formatter, the workspace and the means to break the rules."""
 
     formatter: ModuleType
     workspace: Path
-    factory: pytest.TempPathFactory
     monkeypatch: pytest.MonkeyPatch
 
-    def stub(self, stdout: str | bytes, status: int, stderr: bytes = b"") -> None:
-        """Point the formatter at a classifier stand-in.
+    def rules(self) -> ModuleType:
+        """Return the ``suppression_rules`` module the formatter loads.
 
-        Args:
-            stdout: What the stand-in prints (bytes are written as they are).
-            status: Its exit status.
-            stderr: Bytes it writes to stderr.
+        Loading the formatter put ``scripts/ci/lib`` on ``sys.path``.
         """
-        path = _stub_classifier(self.factory.mktemp("stub"), stdout, status, stderr)
-        self.monkeypatch.setattr(self.formatter, "_CLASSIFIER", path)
+        return importlib.import_module("suppression_rules")
 
     def report(self, scan: str, toml: str = UNDATED) -> Path:
         """Write the scan report and the suppression file into the workspace.
@@ -141,11 +92,11 @@ class Scene(NamedTuple):
 def _scene(
     formatter: ModuleType,
     workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Scene:
-    """Bundle the fixtures every classifier-failure test needs."""
-    return Scene(formatter, workspace, tmp_path_factory, monkeypatch)
+    """Bundle the fixtures every undecided-expiry test needs."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    return Scene(formatter, workspace, monkeypatch)
 
 
 def _assert_kept(output: str | None, scan: str) -> None:
@@ -165,151 +116,70 @@ def _assert_kept(output: str | None, scan: str) -> None:
         assert_that(comment).contains(CLEAN)
 
 
-@pytest.mark.parametrize("scan", list(SCANS))
-@pytest.mark.parametrize("case", list(STUBS))
-def test_unreadable_classifier_output_keeps_the_comment(
-    scene: Scene,
-    capsys: pytest.CaptureFixture[str],
-    case: str,
-    scan: str,
-) -> None:
-    """A failing or misshapen classifier only adds the notice; the cause is logged."""
-    stdout, status = STUBS[case]
-    scene.stub(stdout, status)
-    json_path = scene.report(scan)
-
-    output = scene.formatter.format_comment(str(json_path))
-
-    _assert_kept(output, scan)
-    assert_that(output).contains(RAN_BADLY if status else UNREADABLE)
-    err = capsys.readouterr().err
-    assert_that(err).contains("cannot decide expiry", CAUSES[case])
-    assert_that(err).does_not_contain("exit status 0", "Traceback")
-
-
-#: Valid output, wrapped by each case in bytes that are not UTF-8.
-INVALID_UTF8 = {
-    "stdout": (
-        b'{"expired": [], "expired_until": {}, "not_understood": ["\xff"]}',
-        b"",
-    ),
-    "stderr": (json.dumps(GOOD).encode(), b"warning \xff\xfe here\n"),
+#: Each way the decision can fail: the notice's cause and the logged detail.
+CASES = {
+    "unloadable": (UNLOADABLE, "ModuleNotFoundError"),
+    "unreadable-file": (FILE, "cannot read suppression file"),
+    "mixed-array": (FILE, "IgnoredVulns must be an array of tables"),
+    "bad-check-now": (BAD_CHECK_NOW, "CHECK_NOW must be one instant"),
+    "rules-fail": (FAILED, "TypeError: unexpected"),
 }
 
 
 @pytest.mark.parametrize("scan", list(SCANS))
-@pytest.mark.parametrize("stream", list(INVALID_UTF8))
-def test_invalid_utf8_from_the_classifier_keeps_the_comment(
-    scene: Scene,
-    capsys: pytest.CaptureFixture[str],
-    stream: str,
-    scan: str,
-) -> None:
-    """Byte 0xff on stdout is unreadable output; on stderr it is replaced."""
-    stdout, stderr = INVALID_UTF8[stream]
-    scene.stub(stdout, 0, stderr)
-    json_path = scene.report(scan)
-    scene.monkeypatch.setattr(scene.formatter.sys, "argv", ["format", str(json_path)])
-
-    scene.formatter.main()
-
-    captured = capsys.readouterr()
-    if stream == "stdout":
-        _assert_kept(captured.out, scan)
-        assert_that(captured.out).contains(UNREADABLE)
-        assert_that(captured.err).contains("cannot decide expiry", "UnicodeDecodeError")
-    else:
-        assert_that(captured.out).contains(DECIDED, "| `GHSA-undated` | ? |")
-        assert_that(captured.err).contains("warning \ufffd\ufffd here")
-    verdict = SCANNER_OUTPUT if scan == "failed-scan" else CLEAN
-    assert_that(captured.out).contains(verdict)
-
-
-@pytest.mark.parametrize(
-    "stdout",
-    [
-        pytest.param("[" * 100_000 + "]" * 100_000, id="deeply-nested"),
-        pytest.param("1" * 100_000, id="number-too-long"),
-    ],
-)
-def test_json_the_parser_cannot_hold_keeps_the_comment(
-    formatter: ModuleType,
-    workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-    stdout: str,
-) -> None:
-    """Nesting past the recursion limit or an endless number is unreadable."""
-    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, 0)
-    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
-    json_path = write_result(workspace, SCANS["clean-scan"])
-    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
-
-    output = formatter.format_comment(str(json_path))
-
-    _assert_kept(output, "clean-scan")
-    assert_that(output).contains(UNREADABLE)
-
-
-def test_a_nul_byte_in_the_environment_keeps_the_comment(
-    formatter: ModuleType,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An environment ``subprocess`` refuses is a classifier that cannot run."""
-    monkeypatch.setattr(formatter, "_check_now", lambda: "2026-06-15T12:00:00Z\0")
-    json_path = write_result(workspace, SCANS["clean-scan"])
-    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
-
-    output = formatter.format_comment(str(json_path))
-
-    _assert_kept(output, "clean-scan")
-    assert_that(output).contains(UNRUNNABLE)
-
-
-@pytest.mark.parametrize("scan", list(SCANS))
-@pytest.mark.parametrize(
-    "case",
-    ["missing", "unrunnable", "timeout", "bad-check-now", "mixed-array"],
-)
+@pytest.mark.parametrize("case", list(CASES))
 def test_undecidable_expiry_keeps_the_comment(
     scene: Scene,
     capsys: pytest.CaptureFixture[str],
     case: str,
     scan: str,
 ) -> None:
-    """A classifier that cannot run or rejects its input only adds the notice."""
+    """Rules that cannot load or reject their input only add the notice."""
     formatter, monkeypatch = scene.formatter, scene.monkeypatch
+    cause, detail = CASES[case]
     toml = UNDATED
-    cause = {
-        "missing": "exit status 2",
-        "unrunnable": "FileNotFoundError",
-        "timeout": "TimeoutExpired",
-        "bad-check-now": "CHECK_NOW must be one instant",
-        "mixed-array": "IgnoredVulns must be an array of tables",
-    }[case]
-    gone = scene.factory.mktemp("gone") / "classify.py"
-    if case == "missing":
-        monkeypatch.setattr(formatter, "_CLASSIFIER", gone)
-    elif case == "unrunnable":
-        monkeypatch.setattr(formatter.sys, "executable", str(gone))
-    elif case == "timeout":
-        stub = scene.factory.mktemp("stub") / "slow.py"
-        stub.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
-        monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
-        monkeypatch.setattr(formatter, "_CLASSIFIER_TIMEOUT", 0.5)
+    if case == "unloadable":
+        monkeypatch.setattr(formatter, "_RULES", "suppression_rules_gone")
+    elif case == "unreadable-file":
+        monkeypatch.setattr(scene.rules(), "tomllib", _NO_TOML)
+    elif case == "mixed-array":
+        toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
     elif case == "bad-check-now":
         monkeypatch.setenv("CHECK_NOW", "yesterday")
     else:
-        toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
+        monkeypatch.setattr(scene.rules(), "expiry_only", _raise_type_error)
     json_path = scene.report(scan, toml)
 
     output = formatter.format_comment(str(json_path))
 
     _assert_kept(output, scan)
-    unrunnable = case in {"unrunnable", "timeout"}
-    assert_that(output).contains(UNRUNNABLE if unrunnable else RAN_BADLY)
-    assert_that(capsys.readouterr().err).contains("cannot decide expiry", cause)
+    assert_that(output).contains(cause)
+    err = capsys.readouterr().err
+    assert_that(err).contains("cannot decide expiry", detail)
+    assert_that(err).does_not_contain("Traceback")
+
+
+def test_the_rules_warnings_reach_stderr(
+    scene: Scene,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Each warning the rules return is one WARNING line, as the check prints it."""
+    json_path = scene.report(
+        "clean-scan",
+        UNDATED * 2 + '[[IgnoredVulns]]\nid = "GHSA-odd"\nextra = 1\n',
+    )
+
+    output = scene.formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(DECIDED)
+    odd = "entry 3, id 'GHSA-odd': unknown key 'extra'"
+    twice = "'GHSA-undated' is listed more than once"
+    assert_that(capsys.readouterr().err.splitlines()).is_equal_to(
+        [
+            f"WARNING: left alone, not understood: {odd}",
+            f"WARNING: {twice}; reporting it once under its strictest reading",
+        ],
+    )
 
 
 def test_undecided_rows_show_the_effective_timebox_in_iso_form(
@@ -360,20 +230,19 @@ def test_undecidable_expiry_keeps_the_exit_status(
 def test_the_logged_cause_is_one_quoted_line(
     formatter: ModuleType,
     workspace: Path,
-    tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A cause carrying a line break cannot start a log line of its own."""
-    missing = tmp_path_factory.mktemp("gone") / "x\n::error::forged.py"
-    monkeypatch.setattr(formatter, "_CLASSIFIER", missing)
-    monkeypatch.setattr(formatter.sys, "executable", str(missing))
+    monkeypatch.setenv("CHECK_NOW", "x\n::error::forged")
+    monkeypatch.setattr(formatter, "_RULES", "gone\n::error::forged")
     json_path = write_result(workspace, SCANS["clean-scan"])
     (workspace / TOML).write_text(UNDATED, encoding="utf-8")
 
     formatter.format_comment(str(json_path))
 
     lines = capsys.readouterr().err.splitlines()
+    assert_that(lines).is_length(1)
     assert_that([line for line in lines if line.startswith("::")]).is_empty()
 
 
