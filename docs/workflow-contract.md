@@ -4763,6 +4763,32 @@ pins the configured worst case of every path against both.
 A stalled `install` killed in the middle of dpkg can leave dpkg interrupted,
 so its retry may fail with a plain (non-network) error instead.
 
+An Ubuntu archive host can list a new package version in its index before
+it serves the `.deb` (#1801): the install fails with
+`E: Failed to fetch http://security.ubuntu.com/ubuntu/pool/.../<package>.deb  404  Not Found`,
+and the same URL answers 200 a little later. apt's own `Acquire::Retries`
+never retries a 404, so the helper treats this as its own class, mirror lag
+(`scripts/ci/lib/apt_lag.py`). It counts only for a failed `apt-get install`
+attempt that was not stopped by a signal or at its deadline, whose every
+`E: Failed to fetch` line is a `404  Not Found` for an `http` or `https`
+URI on an Ubuntu archive host (`archive.ubuntu.com`, `security.ubuntu.com`
+or a `*.archive.ubuntu.com` mirror) with a `/pool/` path ending in `.deb`.
+Other hosts, status codes and paths, a `mirror+file:` URI, `Hash Sum
+mismatch`, `File has unexpected size` and `Unable to locate package` stay
+final, and a DNS or network signature in the same output wins. On mirror lag
+the helper waits 15s, refreshes the package lists with a real `apt-get
+update` (the update record is forgotten first, so `install --no-update`
+cannot skip it) and installs again; a second recovery waits 30s. There are
+at most `LGTM_CI_APT_ATTEMPTS - 1` recoveries (two by default, none with
+1), and each one starts only when the run's budget still has room for an
+attempt after its wait. With the default 300s budget and the longest real
+call times the first recovery fits with room to spare and the second still
+gets a shortened install attempt. A failed update during a recovery ends the
+run with that update's own annotation. When the last install attempt is
+still mirror lag, the helper prints exactly one
+`::error::apt could not fetch a package that the Ubuntu archive index lists (404 Not Found, mirror lag), also after a fresh package list update`
+and exits with apt's exit code. That message is not a canary signature.
+
 The helper also points its private copy of the Ubuntu archive sources at
 hosts egress allows (#1661, #1664; `scripts/ci/lib/apt_mirrors.py` and
 `scripts/ci/lib/apt_failover.py`). GitHub's Ubuntu images read the archive

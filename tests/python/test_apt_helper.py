@@ -13,6 +13,7 @@ timeout it got, and the signal tests use its hang mode.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -3380,3 +3381,355 @@ def test_carriage_returns_leave_the_capture_unchanged(
     assert_that(returncode).is_equal_to(0)
     assert_that(lines).is_equal_to(["a", "b", "c"])
     assert_that(capsysbinary.readouterr().out).is_equal_to(b"a\nb\nc\n")
+
+
+# --- mirror lag: a pool .deb 404 on an Ubuntu archive host (#1801) ---------
+
+LAG_URI = (
+    "http://security.ubuntu.com/ubuntu/pool/main/c/cups/"
+    "libcups2t64_2.4.7-1.2ubuntu7.16_amd64.deb"
+)
+UNABLE_TO_FETCH = " ".join(
+    (
+        "E: Unable to fetch some archives, maybe run apt-get update",
+        "or try with --fix-missing?",
+    ),
+)
+LAG_OUTPUT = (
+    "Err:1 http://security.ubuntu.com/ubuntu noble-security/main amd64"
+    " libcups2t64 amd64 2.4.7-1.2ubuntu7.16",
+    "  404  Not Found [IP: 91.189.92.24 80]",
+    f"E: Failed to fetch {LAG_URI}  404  Not Found [IP: 91.189.92.24 80]",
+    UNABLE_TO_FETCH,
+)
+LAG = (100, LAG_OUTPUT)
+OK = (0, ())
+# Plan of one fake apt run: verb ("update" or "install") to its attempts.
+Plan = dict[str, list[tuple[int, Sequence[str]]]]
+
+
+def _fetch_404(uri: str, status: str = "404  Not Found") -> tuple[int, tuple[str, ...]]:
+    """Return an install that failed to fetch ``uri`` with ``status``."""
+    return 100, (f"E: Failed to fetch {uri}  {status} [IP: 192.0.2.1 80]",)
+
+
+@dataclass
+class LagApt:
+    """A fake apt for the mirror-lag recovery, on a simulated clock.
+
+    Attributes:
+        plan: Each verb's attempts (exit code and output), in order; an
+            update past its plan is clean.
+        seconds: Each verb's duration per attempt.
+        record: The update record, to see whether it exists at each update.
+        clock: Advanced by ``seconds`` per call and by every sleep.
+        verbs: ``update`` or ``install`` per call, in order.
+        record_seen: Whether the record existed when each update started.
+        sleeps: Every backoff delay slept.
+    """
+
+    plan: Plan
+    seconds: dict[str, float]
+    record: Path
+    clock: FakeClock
+    verbs: list[str] = dataclasses.field(default_factory=list)
+    record_seen: list[bool] = dataclasses.field(default_factory=list)
+    sleeps: list[float] = dataclasses.field(default_factory=list)
+
+    def run(self, argv: Sequence[str], _timeout: float | None) -> tuple[int, list[str]]:
+        """Answer one apt call from the plan."""
+        verb = "update" if "update" in argv else "install"
+        self.verbs.append(verb)
+        if verb == "update":
+            self.record_seen.append(self.record.exists())
+        self.clock.now += self.seconds.get(verb, 0.0)
+        attempts = self.plan.get(verb) or [OK]
+        code, lines = attempts.pop(0)
+        return code, list(lines)
+
+    def sleep(self, seconds: float) -> None:
+        """Record and simulate a backoff delay."""
+        self.sleeps.append(seconds)
+        self.clock.sleep(seconds)
+
+
+def _lag_run(
+    helper: ModuleType,
+    settings: Any,
+    plan: Plan,
+    seconds: dict[str, float] | None = None,
+) -> tuple[int, LagApt]:
+    """Record a clean update, then run ``install --no-update`` against ``plan``."""
+    clock = FakeClock()
+    record = helper.apt_failover.lists_dir(settings.tmp_dir) / "update-identity"
+    updates = [OK, *plan.get("update", [])]
+    apt = LagApt(
+        plan={"update": updates, "install": list(plan["install"])},
+        seconds=seconds or {},
+        record=record,
+        clock=clock,
+    )
+    session = helper.Session(
+        runner=apt.run,
+        sleeper=apt.sleep,
+        clock=clock,
+        deadline=clock.now + settings.total_timeout_seconds,
+    )
+    assert_that(helper.cmd_update(settings, session)).is_equal_to(0)
+    assert_that(record.is_file()).is_true()
+    code = helper.cmd_install(settings, ["cups"], session, no_update=True)
+    return code, apt
+
+
+def _annotations(capfd: pytest.CaptureFixture[str]) -> tuple[list[str], str]:
+    """Return the ``::error::`` lines on stdout and the log on stderr."""
+    out, err = capfd.readouterr()
+    return [line for line in out.splitlines() if line.startswith("::error::")], err
+
+
+def test_mirror_lag_recovers_after_a_fresh_update(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A pool ``.deb`` 404: wait 15s, update for real, install again (#1801).
+
+    The record of the first update would let ``--no-update`` skip an update;
+    the recovery forgets it and updates before the retry.
+    """
+    code, apt = _lag_run(helper, listed, {"install": [LAG, OK]})
+
+    assert_that(code).is_equal_to(0)
+    assert_that(apt.verbs).is_equal_to(["update", "install", "update", "install"])
+    assert_that(apt.sleeps).is_equal_to([15.0])
+    # The recovery forgot the first update's record before it updated.
+    assert_that(apt.record_seen).is_equal_to([False, False])
+    errors, err = _annotations(capfd)
+    assert_that(errors).is_empty()
+    assert_that(err).contains(
+        "install: package file not found on an Ubuntu archive host"
+        " (mirror lag); updating and retrying in 15s (recovery 1/2)"
+    )
+
+
+def test_persistent_mirror_lag_ends_with_one_annotation_inside_the_budget(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Two recoveries (15s, 30s) with real call times, then one stable error."""
+    code, apt = _lag_run(
+        helper,
+        listed,
+        {"install": [LAG, LAG, LAG]},
+        {"update": 43.0, "install": 34.0},
+    )
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"] * 3)
+    assert_that(apt.sleeps).is_equal_to([15.0, 30.0])
+    assert_that(apt.clock.now - 1000.0).is_less_than_or_equal_to(300.0)
+    errors, _ = _annotations(capfd)
+    message = helper.apt_lag.MIRROR_LAG_ERROR_MESSAGE
+    assert_that(errors).is_equal_to([f"::error::{message}"])
+
+
+def test_mirror_lag_message_is_stable_and_not_a_network_failure(
+    helper: ModuleType,
+) -> None:
+    """The new annotation carries no host or count and leaves the contracts alone."""
+    message = helper.apt_lag.MIRROR_LAG_ERROR_MESSAGE
+
+    assert_that(message).does_not_contain("security.ubuntu.com")
+    assert_that(re.search(r"\d{3,}", message.replace("404", ""))).is_none()
+    assert_that(message).is_not_equal_to(helper.NETWORK_ERROR_MESSAGE)
+    assert_that(helper.NETWORK_SIGNATURES).does_not_contain("404  Not Found")
+
+
+@pytest.mark.parametrize(
+    "install",
+    [
+        pytest.param(
+            _fetch_404("https://packages.microsoft.com/ubuntu/pool/main/d/dotnet.deb"),
+            id="other-host",
+        ),
+        pytest.param(
+            _fetch_404("http://archive.ubuntu.com.example.net/ubuntu/pool/a.deb"),
+            id="lookalike-host",
+        ),
+        pytest.param(
+            _fetch_404("http://archive.ubuntu.com/ubuntu/dists/noble/main/a.deb"),
+            id="not-pool",
+        ),
+        pytest.param(
+            _fetch_404("http://archive.ubuntu.com/ubuntu/pool/main/a/a.dsc"),
+            id="not-deb",
+        ),
+        pytest.param(
+            _fetch_404(LAG_URI, "403  Forbidden"),
+            id="other-status",
+        ),
+        pytest.param(
+            _fetch_404(LAG_URI, "Hash Sum mismatch"),
+            id="hash-sum-mismatch",
+        ),
+        pytest.param(
+            _fetch_404("mirror+file:/tmp/m/security-ubuntu.txt/pool/main/a/a.deb"),
+            id="mirror-list-uri",
+        ),
+        pytest.param(
+            (100, (*LAG_OUTPUT, _fetch_404("https://example.com/pool/a.deb")[1][0])),
+            id="mixed-with-another-host",
+        ),
+        pytest.param((100, (NOT_FOUND,)), id="unable-to-locate"),
+    ],
+)
+def test_other_install_failures_are_not_mirror_lag(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+    install: tuple[int, Sequence[str]],
+) -> None:
+    """Anything but a pool ``.deb`` 404 on an archive host fails at once."""
+    assert_that(helper.classify(*install).mirror_lag).is_false()
+
+    code, apt = _lag_run(helper, listed, {"install": [install]})
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"])
+    assert_that(apt.sleeps).is_empty()
+    errors, _ = _annotations(capfd)
+    assert_that(errors).is_length(1)
+    assert_that(errors[0]).contains(NOT_NETWORK)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["archive.ubuntu.com", "us-east-2.ec2.archive.ubuntu.com", "SECURITY.ubuntu.com."],
+)
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_pool_deb_404_on_any_archive_host_is_mirror_lag(
+    helper: ModuleType,
+    host: str,
+    scheme: str,
+) -> None:
+    """Every Ubuntu archive host and both schemes are in the class."""
+    uri = f"{scheme}://{host}/ubuntu/pool/main/c/cups/cups_1_amd64.deb"
+
+    outcome = helper.classify(*_fetch_404(uri))
+
+    assert_that(outcome.mirror_lag).is_true()
+    assert_that(outcome.network).is_false()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param(128 + int(signal.SIGTERM), id="signal-death"),
+        pytest.param(124, id="timed-out"),
+        pytest.param(0, id="success"),
+    ],
+)
+def test_signal_death_timeout_and_success_are_never_mirror_lag(
+    helper: ModuleType,
+    code: int,
+) -> None:
+    """Only a failed attempt that ended by itself can be mirror lag."""
+    outcome = helper.classify(code, list(LAG_OUTPUT))
+
+    assert_that(outcome.mirror_lag).is_false()
+    assert_that(outcome.network).is_false()
+
+
+def test_network_signature_wins_over_mirror_lag(helper: ModuleType) -> None:
+    """A DNS failure next to a 404 is retried in place as a network failure."""
+    outcome = helper.classify(100, [*LAG_OUTPUT, DNS_FAILURE])
+
+    assert_that(outcome.network).is_true()
+    assert_that(outcome.mirror_lag).is_false()
+
+
+def test_refresh_failure_during_recovery_ends_with_the_update_error(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The recovery's update fails: its own annotation, no install, no record."""
+    settings = dataclasses.replace(listed, attempts=2)
+    failed = (100, ("E: Some index files failed to download.",))
+
+    code, apt = _lag_run(helper, settings, {"install": [LAG], "update": [failed]})
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install", "update"])
+    assert_that(apt.sleeps).is_equal_to([15.0])
+    assert_that(apt.record.exists()).is_false()
+    errors, _ = _annotations(capfd)
+    assert_that(errors).is_equal_to(
+        [f"::error::apt-get update failed with exit code 100 {NOT_NETWORK}"],
+    )
+
+
+def test_mirror_lag_stops_when_the_budget_has_no_room(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No room for a wait and an attempt: no recovery, the mirror-lag error."""
+    settings = dataclasses.replace(listed, total_timeout_seconds=100)
+
+    # 10s update + 50s install leave 40s: 15s wait + 21s stop reserve = 4s < 5s.
+    code, apt = _lag_run(
+        helper,
+        settings,
+        {"install": [LAG]},
+        {"update": 10.0, "install": 50.0},
+    )
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"])
+    assert_that(apt.sleeps).is_empty()
+    errors, err = _annotations(capfd)
+    message = helper.apt_lag.MIRROR_LAG_ERROR_MESSAGE
+    assert_that(errors).is_equal_to([f"::error::{message}"])
+    assert_that(err).contains("(mirror lag); no time left to update and retry")
+
+
+def test_one_attempt_setting_disables_the_mirror_lag_recovery(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """``LGTM_CI_APT_ATTEMPTS=1`` means no retry of any kind."""
+    settings = dataclasses.replace(listed, attempts=1)
+
+    code, apt = _lag_run(helper, settings, {"install": [LAG]})
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"])
+    errors, _ = _annotations(capfd)
+    message = helper.apt_lag.MIRROR_LAG_ERROR_MESSAGE
+    assert_that(errors).is_equal_to([f"::error::{message}"])
+
+
+def test_evicted_mirror_lag_line_is_still_classified(
+    helper: ModuleType,
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The 404 line survives the capture cap, so the attempt is mirror lag."""
+    monkeypatch.setattr(streamer, "MAX_CAPTURE_BYTES", 4096)
+    script = tmp_path / "flood"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "{LAG_OUTPUT[2]}"\n'
+        'i=0; while [ $i -lt 1000 ]; do echo "Get:$i filler"; i=$((i+1)); done\n'
+        "exit 100\n",
+    )
+    script.chmod(0o755)
+
+    returncode, lines = helper.stream([str(script)], timeout=30)
+
+    assert_that(lines).does_not_contain("Get:0 filler")
+    assert_that(helper.classify(returncode, lines).mirror_lag).is_true()

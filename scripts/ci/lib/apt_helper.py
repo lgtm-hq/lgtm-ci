@@ -91,16 +91,18 @@ Retries and classification:
 
 - Each apt call is retried with capped exponential backoff, but only when its
   output carries a DNS or network signature (``NETWORK_SIGNATURES``) or it hit
-  its deadline. Any other failure, such as ``Unable to locate package``, fails
-  on its first attempt.
+  its deadline. Mirror lag (``apt_lag.py``, #1801: an install that failed only
+  on 404s for pool ``.deb`` files on Ubuntu archive hosts) is retried after a
+  15s, then a 30s wait and a fresh ``apt-get update``; when it persists,
+  ``::error::`` followed by ``MIRROR_LAG_ERROR_MESSAGE``. Any other failure,
+  such as ``Unable to locate package``, fails on its first attempt.
 - A failure is classified only from the output of its own terminal attempt;
   stale lists from an earlier ``update`` never make an ``install`` error a
-  network failure, and a signal death (exit above 128) never is one. For a
-  network failure exactly one annotation is printed:
-  ``::error::`` followed by ``NETWORK_ERROR_MESSAGE``. The text is a contract
-  with the external consumer canary (``infra_canary_signatures`` in
-  ``scripts/ci/lib/infra-signatures.sh``); change it only together with that
-  list.
+  network failure, and a signal death (exit above 128) never is one (nor
+  mirror lag). For a network failure exactly one annotation is printed:
+  ``::error::`` followed by ``NETWORK_ERROR_MESSAGE``, a contract with the
+  external consumer canary (``infra_canary_signatures`` in
+  ``scripts/ci/lib/infra-signatures.sh``): change them together.
 - When the terminal attempt hit its deadline, or the budget had no room for
   an attempt, exactly one annotation is printed: ``::error::`` followed by
   ``TIMEOUT_ERROR_MESSAGE`` filled in with the call (``apt-get update`` or
@@ -113,10 +115,8 @@ handled signals are blocked while the call is started and registered, so a
 signal never finds an unregistered child. On SIGTERM, SIGHUP or SIGINT the
 helper ignores further signals, sends the signal to the call's process group
 and waits up to ``apt_stream.CHILD_GRACE_SECONDS`` for the whole group to
-exit. If any
-member is left (even after the group leader exited) the group gets SIGKILL.
-It then removes the temporary directory and exits with 128 + the signal
-number.
+exit. If any member is left (even after the group leader exited) the group
+gets SIGKILL. It then removes the temporary directory and exits 128 + N.
 
 Limit: under ``sudo``, apt runs in sudo's own pty session, outside the
 helper's process group. sudo relays SIGTERM, SIGHUP and SIGINT to apt, so
@@ -173,6 +173,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import platform
 import re
@@ -193,6 +194,7 @@ if HERE not in sys.path:  # python3 -I leaves this lib/ directory off sys.path
 
 # pylint: disable=wrong-import-position
 import apt_failover  # noqa: E402
+import apt_lag  # noqa: E402
 import apt_mirrors  # noqa: E402
 import apt_record  # noqa: E402
 import apt_sources  # noqa: E402
@@ -216,16 +218,13 @@ source_uris = apt_sources.source_uris
 is_third_party = apt_sources.is_third_party
 filter_sources = apt_sources.filter_sources
 
-# Stable annotation text for a DNS or network failure. The canary matches it
-# as the whole message, so it carries no host, count or exit code.
+# Stable annotation text for a DNS or network failure; the canary matches it.
 NETWORK_ERROR_MESSAGE = (
     "apt could not reach a package mirror (DNS or network failure) after all retries"
 )
 
-# Stable annotation text for an apt call whose terminal attempt hit its
-# deadline, or that had no budget left to start one. Filled in with the call
-# ("apt-get update" or "apt-get install") and the two configured limits; no
-# host, count or elapsed time, so a canary can match it later.
+# Stable annotation text for a call whose last attempt hit its deadline, or
+# that had no budget to start one: the call and both limits, no host or count.
 TIMEOUT_ERROR_MESSAGE = (
     "{label} timed out ({call}s per attempt,"  # no line break in the message
     " {total}s per helper run)"
@@ -262,6 +261,7 @@ MAX_TOTAL_TIMEOUT_SECONDS = 3600
 # An attempt starts only with at least this many seconds of budget for it.
 MIN_ATTEMPT_SECONDS = 5.0
 EXIT_USAGE = 2
+VERBS = {False: "install", True: "update"}  # the call apt_lag.recover ended on
 TRUE_VALUES = ("1", "true", "yes")
 
 
@@ -318,6 +318,7 @@ class Outcome:
         timed_out: Whether the terminal attempt was stopped at its deadline.
         started: False when the budget left no room for a first attempt.
         incomplete: The terminal attempt printed a ``W:``, ``E:`` or ``Err:``.
+        mirror_lag: It failed only on pool ``.deb`` 404s (``apt_lag``).
     """
 
     returncode: int
@@ -325,6 +326,7 @@ class Outcome:
     timed_out: bool = False
     started: bool = True
     incomplete: bool = False
+    mirror_lag: bool = False
 
 
 # Runs a command with a deadline in seconds (None: none) and returns its
@@ -379,14 +381,7 @@ def _env_int(env: dict[str, str], name: str, default: int, low: int, high: int) 
 
 
 def is_package_name(name: str) -> bool:
-    """Return whether ``name`` may be passed to ``apt-get install``.
-
-    Args:
-        name: A candidate package name.
-
-    Returns:
-        True for a plain package name (see ``PACKAGE_NAME``).
-    """
+    """Return whether ``name`` is a plain package name (``PACKAGE_NAME``)."""
     return PACKAGE_NAME.fullmatch(name) is not None
 
 
@@ -493,20 +488,13 @@ def _log(message: str) -> None:
 
 def stream(argv: Sequence[str], timeout: float | None = None) -> tuple[int, list[str]]:
     """Run an apt call (a ``Runner``), matching network signatures as it prints."""
-    marks = (*NETWORK_SIGNATURES, *apt_record.INCOMPLETE_MARKERS)
+    marks = (*NETWORK_SIGNATURES, *apt_record.INCOMPLETE_MARKERS, *apt_lag.MARKS)
     code, lines = apt_stream.stream(argv, timeout, signatures=marks)
     return int(code), list(lines)
 
 
 def has_network_signature(lines: Sequence[str]) -> bool:
-    """Return whether any line carries a DNS or network failure signature.
-
-    Args:
-        lines: apt output lines.
-
-    Returns:
-        True when one of ``NETWORK_SIGNATURES`` occurs.
-    """
+    """Return whether any apt output line has one of ``NETWORK_SIGNATURES``."""
     return any(sig in line for line in lines for sig in NETWORK_SIGNATURES)
 
 
@@ -594,8 +582,10 @@ def classify(code: int, lines: Sequence[str]) -> Outcome:
     timed_out = code == EXIT_TIMED_OUT
     killed = code > SIGNAL_EXIT_BASE
     network = not killed and not timed_out and has_network_signature(lines)
+    clean = code == 0 or killed or timed_out or network
+    lag = not clean and apt_lag.is_mirror_lag(lines)
     partial = apt_record.incomplete(lines)
-    return Outcome(code, network, timed_out=timed_out, incomplete=partial)
+    return Outcome(code, network, timed_out, incomplete=partial, mirror_lag=lag)
 
 
 def retryable(outcome: Outcome, *, warnings_fail: bool) -> bool:
@@ -715,6 +705,9 @@ def fail_outcome(label: str, outcome: Outcome, settings: Settings) -> int:
         )
         emit(f"::error::{message}")
         return EXIT_TIMED_OUT
+    if outcome.mirror_lag:
+        emit(f"::error::{apt_lag.MIRROR_LAG_ERROR_MESSAGE}")
+        return outcome.returncode or 1
     return fail(label, outcome.returncode, outcome.network)
 
 
@@ -898,18 +891,28 @@ def cmd_install(
             return fail_outcome("apt-get update", update, settings)
         if update.network:
             _log("apt-get update left some indexes stale; installing anyway")
-        recommends = ["--no-install-recommends"] if no_install_recommends else []
-        install = run_with_retries(
-            "apt-get install",
-            apt_get(settings, parts, "install", "-y", "-q", *recommends, *packages),
-            settings,
-            session,
+        flags = ["--no-install-recommends"] if no_install_recommends else []
+        updated, install = apt_lag.recover(  # mirror lag (#1801): update, retry
+            settings.attempts - 1,
+            apt_lag.Steps(
+                room=functools.partial(attempt_timeout, settings, session),
+                sleep=session.sleeper,
+                refresh=lambda: refresh(settings, parts, session, identity),
+                again=functools.partial(
+                    run_with_retries,
+                    "apt-get install",
+                    apt_get(settings, parts, "install", "-y", "-q", *flags, *packages),
+                    settings,
+                    session,
+                ),
+                log=_log,
+            ),
         )
     if install.returncode != 0:
         # A signal death is never a network failure, even after stale lists.
         killed = install.returncode > SIGNAL_EXIT_BASE
         terminal = replace(install, network=not killed and install.network)
-        return fail_outcome("apt-get install", terminal, settings)
+        return fail_outcome(f"apt-get {VERBS[updated]}", terminal, settings)
     return 0
 
 
