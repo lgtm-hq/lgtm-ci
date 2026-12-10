@@ -4,10 +4,10 @@
 ``format-security-comment.py`` asks ``classify-suppressions.py --expired``
 for the expiry of entries lintro's probe does not classify. Whatever stops
 that answer (the classifier missing, failing, timing out, printing output
-that is not JSON or not the expected shape, a malformed ``CHECK_NOW``, an
-``IgnoredVulns`` it rejects), the comment keeps everything it rendered
-before and lists the entries under a one-line notice, and the formatter
-still succeeds; the cause goes to stderr.
+that is not UTF-8 JSON or not the expected shape, a malformed
+``CHECK_NOW``, an ``IgnoredVulns`` it rejects), the comment keeps everything
+it rendered before and lists the entries under a one-line notice naming a
+fixed cause, and the formatter still succeeds; the detail goes to stderr.
 
 Fixtures ``formatter`` and ``workspace`` come from
 ``tests/python/conftest.py``.
@@ -54,10 +54,14 @@ STUBS = {
     "not-understood-missing": (json.dumps({"expired": [], "expired_until": {}}), 0),
     "not-understood-not-strings": (json.dumps({**GOOD, "not_understood": [1]}), 0),
 }
+#: The fixed cause the notice names for each kind of failure.
+RAN_BADLY = "(its classifier failed)"
+UNREADABLE = "(its classifier's output could not be read)"
+UNRUNNABLE = "(its classifier could not be run or timed out)"
 #: The stderr diagnostic each stand-in must produce.
 CAUSES = {
     "non-zero-exit": "exit status 3",
-    "not-json": "output is not valid JSON",
+    "not-json": "output is not UTF-8 JSON",
     "not-an-object": "the output is not an object",
     "expired-not-strings": "expired is not an array of strings",
     "expired-missing": "expired is not an array of strings",
@@ -87,20 +91,30 @@ def _write_result(workspace: Path, result: dict[str, object]) -> Path:
     return json_path
 
 
-def _stub_classifier(tmp_path: Path, stdout: str, status: int) -> Path:
+def _stub_classifier(
+    tmp_path: Path,
+    stdout: str | bytes,
+    status: int,
+    stderr: bytes = b"",
+) -> Path:
     """Write a classifier stand-in that prints ``stdout`` and exits ``status``.
 
     Args:
         tmp_path: Where to write it (outside the workspace).
-        stdout: What it prints.
+        stdout: What it prints (bytes are written as they are).
         status: Its exit status.
+        stderr: Bytes it writes to stderr.
 
     Returns:
         The script path.
     """
+    out = stdout if isinstance(stdout, bytes) else stdout.encode("utf-8")
     stub = tmp_path / "stub-classifier.py"
     stub.write_text(
-        f"import sys\nsys.stdout.write({stdout!r})\nsys.exit({status})\n",
+        "import sys\n"
+        f"sys.stdout.buffer.write({out!r})\n"
+        f"sys.stderr.buffer.write({stderr!r})\n"
+        f"sys.exit({status})\n",
         encoding="utf-8",
     )
     return stub
@@ -126,6 +140,7 @@ def _assert_kept(output: str | None, scan: str) -> None:
 @pytest.mark.parametrize("scan", list(SCANS))
 @pytest.mark.parametrize("case", list(STUBS))
 def test_unreadable_classifier_output_keeps_the_comment(
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
     formatter: ModuleType,
     workspace: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -144,9 +159,96 @@ def test_unreadable_classifier_output_keeps_the_comment(
     output = formatter.format_comment(str(json_path))
 
     _assert_kept(output, scan)
+    assert_that(output).contains(RAN_BADLY if status else UNREADABLE)
     err = capsys.readouterr().err
     assert_that(err).contains("cannot decide expiry", CAUSES[case])
     assert_that(err).does_not_contain("exit status 0", "Traceback")
+
+
+#: Valid output, wrapped by each case in bytes that are not UTF-8.
+INVALID_UTF8 = {
+    "stdout": (
+        b'{"expired": [], "expired_until": {}, "not_understood": ["\xff"]}',
+        b"",
+    ),
+    "stderr": (json.dumps(GOOD).encode(), b"warning \xff\xfe here\n"),
+}
+
+
+@pytest.mark.parametrize("scan", list(SCANS))
+@pytest.mark.parametrize("stream", list(INVALID_UTF8))
+def test_invalid_utf8_from_the_classifier_keeps_the_comment(
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stream: str,
+    scan: str,
+) -> None:
+    """Byte 0xff on stdout is unreadable output; on stderr it is replaced."""
+    stdout, stderr = INVALID_UTF8[stream]
+    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, 0, stderr)
+    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
+    json_path = _write_result(workspace, SCANS[scan])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+    monkeypatch.setattr(formatter.sys, "argv", ["format", str(json_path)])
+
+    formatter.main()
+
+    captured = capsys.readouterr()
+    if stream == "stdout":
+        _assert_kept(captured.out, scan)
+        assert_that(captured.out).contains(UNREADABLE)
+        assert_that(captured.err).contains("cannot decide expiry", "UnicodeDecodeError")
+    else:
+        assert_that(captured.out).contains(DECIDED, "| `GHSA-undated` | ? |")
+        assert_that(captured.err).contains("warning \ufffd\ufffd here")
+    verdict = SCANNER_OUTPUT if scan == "failed-scan" else CLEAN
+    assert_that(captured.out).contains(verdict)
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        pytest.param("[" * 100_000 + "]" * 100_000, id="deeply-nested"),
+        pytest.param("1" * 100_000, id="number-too-long"),
+    ],
+)
+def test_json_the_parser_cannot_hold_keeps_the_comment(
+    formatter: ModuleType,
+    workspace: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: str,
+) -> None:
+    """Nesting past the recursion limit or an endless number is unreadable."""
+    stub = _stub_classifier(tmp_path_factory.mktemp("stub"), stdout, 0)
+    monkeypatch.setattr(formatter, "_CLASSIFIER", stub)
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+
+    output = formatter.format_comment(str(json_path))
+
+    _assert_kept(output, "clean-scan")
+    assert_that(output).contains(UNREADABLE)
+
+
+def test_a_nul_byte_in_the_environment_keeps_the_comment(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An environment ``subprocess`` refuses is a classifier that cannot run."""
+    monkeypatch.setattr(formatter, "_check_now", lambda: "2026-06-15T12:00:00Z\0")
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(UNDATED, encoding="utf-8")
+
+    output = formatter.format_comment(str(json_path))
+
+    _assert_kept(output, "clean-scan")
+    assert_that(output).contains(UNRUNNABLE)
 
 
 @pytest.mark.parametrize("scan", list(SCANS))
@@ -155,6 +257,7 @@ def test_unreadable_classifier_output_keeps_the_comment(
     ["missing", "unrunnable", "timeout", "bad-check-now", "mixed-array"],
 )
 def test_undecidable_expiry_keeps_the_comment(
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
     formatter: ModuleType,
     workspace: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -192,7 +295,37 @@ def test_undecidable_expiry_keeps_the_comment(
     output = formatter.format_comment(str(json_path))
 
     _assert_kept(output, scan)
+    unrunnable = case in {"unrunnable", "timeout"}
+    assert_that(output).contains(UNRUNNABLE if unrunnable else RAN_BADLY)
     assert_that(capsys.readouterr().err).contains("cannot decide expiry", cause)
+
+
+def test_undecided_rows_show_the_effective_timebox_in_iso_form(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The notice says which timebox each row shows; the rows match it."""
+    monkeypatch.setenv("CHECK_NOW", "yesterday")
+    json_path = _write_result(workspace, SCANS["clean-scan"])
+    (workspace / TOML).write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-eff"\nignoreUntil = 2027-01-01T00:00:00Z\n'
+        'effectiveUntil = 2026-07-01\nreason = "r"\n'
+        '[[IgnoredVulns]]\nid = "GHSA-dt"\nignoreUntil = 2027-01-01 00:00:00\n'
+        'reason = "s"\n' + UNDATED,
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(
+        "so each shows its `effectiveUntil` if that is a date, else its "
+        "`ignoreUntil`, in ISO form (`?` if neither is)._",
+        "| `GHSA-eff` | 2026-07-01 | Expiry unknown | r |",
+        "| `GHSA-dt` | 2027-01-01T00:00:00 | Expiry unknown | s |",
+        UNDATED_ROW,
+    )
+    assert_that(output).does_not_contain("listed as written", "job log")
 
 
 def test_undecidable_expiry_keeps_the_exit_status(
@@ -289,7 +422,42 @@ def test_id_in_both_tables_says_which_copy_each_status_covers(
         "| `GHSA-mix` | 2099-12-31 | Active | a |",
         "| :warning: `GHSA-mix` | **EXPIRED** 2026-01-01T00:00:00+00:00 "
         "| :warning: Expired | b |",
-        "_`GHSA-mix` is listed more than once; the status above covers only its "
+        "- _`GHSA-mix` is listed more than once; the status above covers only its "
         "plain-date copy. The suppression check reads all copies together and "
         "treats it as expired (timebox 2026-01-01T00:00:00+00:00)._",
+    )
+
+
+def test_notes_for_two_shared_ids_are_separate_list_items(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each shared-ID note is its own list item, so GitHub never joins them."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    probe = [
+        {"id": vuln_id, "ignore_until": "2099-12-31", "status": "active", "reason": "a"}
+        for vuln_id in ("GHSA-one", "GHSA-two")
+    ]
+    json_path = _write_result(
+        workspace,
+        {**SCANS["clean-scan"], "metadata": {"suppressions": probe}},
+    )
+    (workspace / TOML).write_text(
+        "".join(
+            f'[[IgnoredVulns]]\nid = "{vuln_id}"\nignoreUntil = 2099-12-31\n'
+            f'reason = "a"\n[[IgnoredVulns]]\nid = "{vuln_id}"\nreason = "b"\n'
+            for vuln_id in ("GHSA-one", "GHSA-two")
+        ),
+        encoding="utf-8",
+    )
+
+    output = str(formatter.format_comment(str(json_path)))
+
+    lines = output.splitlines()
+    notes = [i for i, line in enumerate(lines) if "is listed more than once" in line]
+    assert_that(notes).is_length(2)
+    assert_that(lines[notes[0] - 1]).is_empty()
+    assert_that([lines[i][:12] for i in notes]).is_equal_to(
+        ["- _`GHSA-one", "- _`GHSA-two"],
     )

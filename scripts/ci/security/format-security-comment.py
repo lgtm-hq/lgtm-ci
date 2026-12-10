@@ -22,11 +22,13 @@ listed with their expiry decided by the suppression check's own rules:
 as expired; any other is shown with "staleness unknown", since only the probe
 can tell active from stale, and one the classifier does not understand is
 labelled so. When expiry cannot be decided (the classifier cannot run, fails,
-or prints output this script cannot read), the entries are listed as written
-under a one-line notice, the cause goes to stderr, and nothing else in the
-comment or the exit status changes. A plain-date ``ignoreUntil`` is the form
-both checks classify fully; for those, the probe's status is shown and can
-differ from the suppression check at the boundary.
+or prints output this script cannot read), each entry is listed with its
+``effectiveUntil`` when that is a date, else its ``ignoreUntil``, in ISO form,
+under a one-line notice naming one of those three causes; the detail goes to
+stderr, and nothing else in the comment or the exit status changes. A
+plain-date ``ignoreUntil`` is the form both checks classify fully; for those,
+the probe's status is shown and can differ from the suppression check at the
+boundary.
 
 Compatibility shim: py-lintro < 0.95.0 emitted the same payload under
 ``ai_metadata`` (dual-emitted with ``metadata`` from 0.94.x; removed in 0.95.0
@@ -81,15 +83,22 @@ _STALENESS_UNKNOWN = (
     "plain-date `ignoreUntil`, so these were not checked against the scan. "
     "Expiry is decided with the suppression check's rules._"
 )
-#: Heads that table instead when the suppression check could not decide.
+#: Heads that table instead when the suppression check could not decide;
+#: ``{cause}`` is one of the fixed ``_CAUSE_*`` texts, never tool output.
 _EXPIRY_UNDECIDED = (
     "_Expiry not decided: the suppression check's rules could not be applied "
-    "to these entries (see the job log), so they are listed as written._"
+    "to these entries ({cause}), so each shows its `effectiveUntil` if that "
+    "is a date, else its `ignoreUntil`, in ISO form (`?` if neither is)._"
 )
+#: Why expiry could not be decided, as the notice names it.
+_CAUSE_UNRUNNABLE = "its classifier could not be run or timed out"
+_CAUSE_FAILED = "its classifier failed"
+_CAUSE_UNREADABLE = "its classifier's output could not be read"
 #: Status of an entry the suppression check does not understand.
 _NOT_UNDERSTOOD = ":warning: Not understood by the suppression check"
-#: How the classifier names a not-understood entry: its 1-based position.
-_ENTRY_NUMBER = re.compile(r"entry ([1-9][0-9]*)[,:]")
+#: How the classifier names a not-understood entry: its 1-based position
+#: (bounded, so ``int`` never meets a number too long to convert).
+_ENTRY_NUMBER = re.compile(r"entry ([1-9][0-9]{0,8})[,:]")
 
 #: Largest count the report may give.
 _MAX_COUNT = 10**9
@@ -168,6 +177,15 @@ class _TomlEntry(NamedTuple):
 
     number: int
     entry: dict[str, object]
+
+
+class _Undecided(NamedTuple):
+    """Why the suppression check could not decide expiry."""
+
+    #: One of the fixed ``_CAUSE_*`` texts, safe to show in the comment.
+    cause: str
+    #: The detail for stderr.
+    detail: str
 
 
 class _Expiry(NamedTuple):
@@ -513,40 +531,46 @@ def _expiry_error(data: object) -> str | None:
     return None
 
 
-def _run_classifier() -> tuple[object, str | None]:
+def _run_classifier() -> tuple[object, _Undecided | None]:
     """Run ``classify-suppressions.py --expired`` and decode its output.
 
     Runs it with ``-I`` under the same interpreter on ``.osv-scanner.toml``
     in the working directory at :func:`_check_now`, and passes its warnings
-    on to stderr.
+    on to stderr (bytes that are not UTF-8 replaced).
 
     Returns:
-        ``(data, problem)``: the decoded JSON, and a diagnostic when it
-        could not be run, failed, or printed something that is not JSON.
+        ``(data, undecided)``: the decoded JSON, and why it is missing when
+        the classifier could not be run or timed out, failed, or printed
+        something that is not UTF-8 JSON.
     """
-    env = {**os.environ, "CHECK_NOW": _check_now(), "CONFIG_PATH": ".osv-scanner.toml"}
     try:
+        env = {**os.environ, "CHECK_NOW": _check_now()}
+        env["CONFIG_PATH"] = ".osv-scanner.toml"
         run = subprocess.run(  # noqa: S603  # fixed argv, no shell
             [sys.executable, "-I", str(_CLASSIFIER), "--expired"],
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
             timeout=_CLASSIFIER_TIMEOUT,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"{type(exc).__name__}: {exc}"
-    sys.stderr.write(run.stderr)
+    except (OSError, ValueError, MemoryError, subprocess.SubprocessError) as exc:
+        # TimeoutExpired is a SubprocessError; ValueError is an environment
+        # string with a NUL byte; MemoryError is output too large to hold.
+        detail = f"{type(exc).__name__}: {exc}"
+        return None, _Undecided(_CAUSE_UNRUNNABLE, detail)
+    sys.stderr.write(run.stderr.decode("utf-8", errors="replace"))
     if run.returncode != 0:
-        return None, f"exit status {run.returncode}"
+        return None, _Undecided(_CAUSE_FAILED, f"exit status {run.returncode}")
     try:
-        return json.loads(run.stdout), None
-    except (ValueError, RecursionError) as exc:
-        return None, f"output is not valid JSON ({type(exc).__name__}: {exc})"
+        return json.loads(run.stdout.decode("utf-8")), None
+    except (ValueError, RecursionError, MemoryError) as exc:
+        # UnicodeDecodeError is a ValueError, as is a number too long to read.
+        detail = f"output is not UTF-8 JSON ({type(exc).__name__}: {exc})"
+        return None, _Undecided(_CAUSE_UNREADABLE, detail)
 
 
-def _decide_expiry() -> _Expiry | None:
+def _decide_expiry() -> _Expiry | _Undecided:
     """Decide expiry of ``.osv-scanner.toml`` with the suppression check's rules.
 
     The classifier reads ``effectiveUntil``, duplicate IDs, entries it does
@@ -554,21 +578,25 @@ def _decide_expiry() -> _Expiry | None:
     suppression check does.
 
     Returns:
-        What it decided, or ``None`` when it could not decide (the cause on
-        stderr as one JSON-quoted ASCII line, so nothing it carries can
-        start a log line of its own).
+        What it decided, or why it could not (the detail also on stderr as
+        one JSON-quoted ASCII line, so nothing it carries can start a log
+        line of its own).
     """
-    data, problem = _run_classifier()
-    if problem is None:
+    data, undecided = _run_classifier()
+    if undecided is None:
         problem = _expiry_error(data)
-    if problem is not None or not isinstance(data, dict):
+        if problem is not None:
+            undecided = _Undecided(_CAUSE_UNREADABLE, problem)
+    if undecided is not None or not isinstance(data, dict):
+        undecided = undecided or _Undecided(_CAUSE_UNREADABLE, "no object")
+        detail = f"{_CLASSIFIER.name} --expired: {undecided.detail}"
         print(
             "Warning: cannot decide expiry of suppressions lintro's probe does "
-            f"not classify ({json.dumps(f'{_CLASSIFIER.name} --expired: {problem}')}); "
-            "listing them as written.",
+            f"not classify ({json.dumps(detail)}); listing each with the "
+            "timebox the file gives it.",
             file=sys.stderr,
         )
-        return None
+        return undecided
     until = data["expired_until"]
     numbers = (_ENTRY_NUMBER.match(text) for text in data["not_understood"])
     return _Expiry(
@@ -637,7 +665,8 @@ def _shared_id_notes(
         expiry: What the suppression check decided, or ``None``.
 
     Returns:
-        One note per shared ID, in first-listed order.
+        One list item per shared ID, in first-listed order, so GitHub
+        renders each on its own line.
     """
     notes: list[str] = []
     shared = dict.fromkeys(str(i.entry.get("id")) for i in unclassified)
@@ -651,7 +680,7 @@ def _shared_id_notes(
                 " The suppression check reads all copies together and treats "
                 f"it as expired (timebox {until})."
             )
-        notes.append(f"{note}_")
+        notes.append(f"- {note}_")
     return notes
 
 
@@ -664,9 +693,9 @@ def _add_toml_suppression_table(
 
     An entry the suppression check expired is shown as expired, one it does
     not understand says so, and any other says only that its staleness is
-    unknown, never active or stale. When the check cannot decide, the
-    entries are listed as written under a notice, and the cause goes to
-    stderr; the formatter does not fail over it.
+    unknown, never active or stale. When the check cannot decide, each
+    entry is listed with its timebox under a notice naming a fixed cause,
+    and the detail goes to stderr; the formatter does not fail over it.
 
     Args:
         sections: Section list to append to.
@@ -674,8 +703,13 @@ def _add_toml_suppression_table(
             that lintro's probe does not classify.
         probe_ids: IDs in the probe table.
     """
-    expiry = _decide_expiry()
-    sections.append(_STALENESS_UNKNOWN if expiry is not None else _EXPIRY_UNDECIDED)
+    decided = _decide_expiry()
+    expiry = decided if isinstance(decided, _Expiry) else None
+    if isinstance(decided, _Undecided):
+        # comment-safe: cause is always one of the fixed _CAUSE_* constants
+        sections.append(_EXPIRY_UNDECIDED.format(cause=decided.cause))
+    else:
+        sections.append(_STALENESS_UNKNOWN)
     sections.append("")
     sections.append("| ID | Expires | Status | Reason |")
     sections.append("|----|---------|--------|--------|")

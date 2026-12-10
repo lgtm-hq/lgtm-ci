@@ -4440,12 +4440,17 @@ only the probe can tell active from stale. An ID listed both with a plain date
 and without one gets a note saying the probe's status covers only its
 plain-date copy, and whether the suppression check expired the ID.
 
-If that expiry cannot be decided (the classifier is missing, fails, times out,
-prints output the formatter cannot read, rejects `CHECK_NOW` or the file), the
-comment keeps everything else it renders and lists those entries as written
-under a one-line notice; the cause goes to the job log, and the formatter's
-exit status is what it would be without them. It is never a new reason for the
-audit to fail or lose its comment.
+If that expiry cannot be decided (the classifier is missing, cannot be run,
+times out, fails, rejects `CHECK_NOW` or the file, or prints output the
+formatter cannot read, including bytes that are not UTF-8), the comment keeps
+everything else it renders and lists those entries under a one-line notice.
+The notice names one fixed cause (the classifier could not be run or timed
+out, failed, or printed output that could not be read), and each row shows the
+entry's `effectiveUntil` if that is a date, else its `ignoreUntil`, in ISO form
+(`?` if neither is). The detail goes to the formatter's stderr, which the audit
+shows only when the formatter itself fails; the formatter's exit status is
+what it would be without these entries. It is never a new reason for the audit
+to fail or lose its comment.
 
 Entries with a plain-date `ignoreUntil` follow lintro's probe, not the
 suppression check, and the two can differ at the boundary: for an entry that
