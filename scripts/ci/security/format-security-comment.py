@@ -15,6 +15,14 @@ string ``id`` and a date ``ignoreUntil``). When the key is missing but the TOML
 declares probe-eligible entries, the probe was skipped, disabled, or timed out,
 and this script fails instead of presenting static TOML entries as status.
 
+Entries the probe does not classify (no ``ignoreUntil``, or a date-time) are
+listed with their expiry decided by the suppression check's own rules:
+``classify-suppressions.py --expired`` runs on the same file at one instant
+(``CHECK_NOW`` when set, else the clock read once). An expired entry is shown
+as expired; any other is shown with "staleness unknown", since only the probe
+can tell active from stale. A plain-date ``ignoreUntil`` is the form both
+checks classify fully.
+
 Compatibility shim: py-lintro < 0.95.0 emitted the same payload under
 ``ai_metadata`` (dual-emitted with ``metadata`` from 0.94.x; removed in 0.95.0
 by lgtm-hq/py-lintro#1831 / #1863). The legacy key is still read, with a
@@ -32,6 +40,7 @@ Usage:
 Exit codes:
     0 - Success (markdown printed to stdout)
     1 - Invalid arguments, missing file, or suppression status unavailable
+        (including expiry of unclassified entries that cannot be decided)
 """
 
 # pylint: disable=invalid-name  # CLI script; hyphenated filename is the invocation contract
@@ -39,8 +48,10 @@ Exit codes:
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +65,17 @@ if _LIB_DIR not in sys.path:  # python3 -I leaves scripts/ci/lib off sys.path
     sys.path.insert(0, _LIB_DIR)
 
 import comment_sanitize  # noqa: E402  # pylint: disable=wrong-import-position
+
+#: The suppression check's classifier; its ``--expired`` pass decides expiry.
+_CLASSIFIER = Path(__file__).resolve().parent / "classify-suppressions.py"
+#: Seconds the classifier's ``--expired`` pass may take.
+_CLASSIFIER_TIMEOUT = 60
+#: Heads the table of entries lintro's probe does not classify.
+_STALENESS_UNKNOWN = (
+    "_Staleness unknown: lintro's probe classifies only entries with a "
+    "plain-date `ignoreUntil`, so these were not checked against the scan. "
+    "Expiry is decided with the suppression check's rules._"
+)
 
 #: Largest count the report may give.
 _MAX_COUNT = 10**9
@@ -422,32 +444,132 @@ def _add_probe_suppression_table(
         sections.append(row)
 
 
+def _check_now() -> str:
+    """Return the one instant expiry is decided at, in ``CHECK_NOW`` form.
+
+    Returns:
+        ``CHECK_NOW`` when set (the classifier validates it), else the clock
+        read once as ``YYYY-MM-DDTHH:MM:SSZ``.
+    """
+    given = os.environ.get("CHECK_NOW", "")
+    return given or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _expiry_error(data: object) -> str | None:
+    """Check the classifier's ``--expired`` JSON for what this script reads.
+
+    Args:
+        data: The decoded JSON.
+
+    Returns:
+        A diagnostic, or ``None`` when ``expired`` lists IDs that
+        ``expired_until`` maps to strings.
+    """
+    if not isinstance(data, dict):
+        return "the output is not an object"
+    expired = data.get("expired")
+    until = data.get("expired_until")
+    if not isinstance(expired, list) or not isinstance(until, dict):
+        return "expired or expired_until is missing"
+    if not all(isinstance(until.get(vuln_id), str) for vuln_id in expired):
+        return "an expired ID has no string timebox"
+    return None
+
+
+def _expired_until() -> dict[str, str] | None:
+    """Decide expiry of ``.osv-scanner.toml`` with the suppression check's rules.
+
+    Runs ``classify-suppressions.py --expired`` (``-I``, the same interpreter)
+    on the file in the working directory at :func:`_check_now`, so
+    ``effectiveUntil``, duplicate IDs, entries it does not understand and
+    dates or date-times without an offset are read exactly as that check
+    reads them. Its warnings are passed on to stderr.
+
+    Returns:
+        Each expired ID mapped to its timebox, or ``None`` when the
+        classifier could not decide (diagnostic on stderr).
+    """
+    env = {**os.environ, "CHECK_NOW": _check_now(), "CONFIG_PATH": ".osv-scanner.toml"}
+    data: object = None
+    try:
+        run = subprocess.run(  # noqa: S603  # fixed argv, no shell
+            [sys.executable, "-I", str(_CLASSIFIER), "--expired"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_CLASSIFIER_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        problem: str | None = f"{type(exc).__name__}: {exc}"
+    else:
+        sys.stderr.write(run.stderr)
+        status = run.returncode
+        try:
+            data = json.loads(run.stdout) if status == 0 else None
+        except ValueError:
+            data = None
+        problem = f"exit status {status}" if data is None else _expiry_error(data)
+    if problem is not None or not isinstance(data, dict):
+        print(
+            "Suppression status unavailable: cannot decide expiry of entries "
+            f"lintro's probe does not classify ({_CLASSIFIER.name} --expired: "
+            f"{problem}); refusing to list them without it.",
+            file=sys.stderr,
+        )
+        return None
+    return {vuln_id: data["expired_until"][vuln_id] for vuln_id in data["expired"]}
+
+
+def _timebox(entry: dict[str, object]) -> str:
+    """Return the timebox shown for an entry the classifier did not expire.
+
+    Args:
+        entry: An entry from :func:`_read_suppressions_from_toml`.
+
+    Returns:
+        ``effectiveUntil`` when it is a date, else ``ignoreUntil`` when it is
+        one (ISO form), else ``?``.
+    """
+    for key in ("effectiveUntil", "ignoreUntil"):
+        value = entry.get(key)
+        if isinstance(value, date):
+            return value.isoformat()
+    return "?"
+
+
 def _add_toml_suppression_table(
     sections: list[str],
     toml_suppressions: list[dict[str, object]],
+    expired: dict[str, str],
 ) -> None:
-    """Append the unclassified suppression table read from .osv-scanner.toml.
+    """Append the table of entries lintro's probe does not classify.
 
-    Only reached for entries lintro's probe cannot classify (no ``ignoreUntil``
-    date), so the table is labelled as static rather than as probe status.
+    An entry whose ID the classifier expired is shown as expired; any other
+    says only that its staleness is unknown, never active or stale.
 
     Args:
         sections: Section list to append to.
         toml_suppressions: Entries from :func:`_read_suppressions_from_toml`.
+        expired: Expired ID to timebox, from :func:`_expired_until`.
     """
-    sections.append(
-        "_Status unavailable: these entries carry no plain-date `ignoreUntil` "
-        "(missing or a datetime), so lintro's probe does not classify them. "
-        "Listing `.osv-scanner.toml` as written._",
-    )
+    sections.append(_STALENESS_UNKNOWN)
     sections.append("")
-    sections.append("| ID | Expires | Reason |")
-    sections.append("|----|---------|--------|")
+    sections.append("| ID | Expires | Status | Reason |")
+    sections.append("|----|---------|--------|--------|")
     for suppression in toml_suppressions:
-        sid = comment_sanitize.cell_code(str(suppression.get("id", "?")))
-        expires = comment_sanitize.cell(str(suppression.get("ignoreUntil", "?")))
+        vuln_id = str(suppression.get("id", "?"))
+        sid = comment_sanitize.cell_code(vuln_id)
         reason = comment_sanitize.cell(str(suppression.get("reason", "")))
-        sections.append(f"| {sid} | {expires} | {reason} |")
+        if vuln_id in expired:
+            icon = ":warning:"
+            state = f"**EXPIRED** {comment_sanitize.cell(expired[vuln_id])}"
+            row = f"| {icon} {sid} | {state} | {icon} Expired | {reason} |"
+        else:
+            expires = comment_sanitize.cell(_timebox(suppression))
+            row = f"| {sid} | {expires} | Staleness unknown | {reason} |"
+        sections.append(row)
 
 
 def _report_probe_metadata_missing(eligible: list[dict[str, object]]) -> None:
@@ -505,7 +627,8 @@ def _add_suppression_sections(
     Returns:
         ``False`` when the probe metadata is malformed, or missing although
         the TOML declares probe-eligible entries and the scan itself
-        succeeded (diagnostic printed to stderr), else ``True``.
+        succeeded, or when expiry of unclassified entries cannot be decided
+        (diagnostic printed to stderr), else ``True``.
     """
     sections.append("### 🔇 Suppressed Vulnerabilities:")
     toml_suppressions = _read_suppressions_from_toml()
@@ -541,7 +664,10 @@ def _add_suppression_sections(
     # lintro's probe never sees undated entries, so list them alongside
     # whatever the probe classified rather than dropping them.
     if unclassified:
-        _add_toml_suppression_table(sections, unclassified)
+        expired = _expired_until()
+        if expired is None:
+            return False
+        _add_toml_suppression_table(sections, unclassified, expired)
     elif probe_suppressions is None:
         sections.append("No suppressions configured.")
     return True

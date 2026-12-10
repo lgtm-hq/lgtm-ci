@@ -1252,11 +1252,11 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-xxxx-yyyy-zzzz` | ? | Staleness unknown | No fix available |
 === security-osv-results-clean.json-osv-scanner-permanent.toml
 exit=0
 --- outputs
@@ -1268,12 +1268,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-permanent-stale` | ? | no expiry date |
-| `GHSA-permanent-active` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-permanent-stale` | ? | Staleness unknown | no expiry date |
+| `GHSA-permanent-active` | ? | Staleness unknown | no expiry date |
 === security-osv-results-clean.json-osv-scanner-probe-missing.toml
 exit=1
 --- outputs
@@ -1290,12 +1290,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-XXXX` | ? | resolved upstream |
-| `GHSA-active-5555` | ? | still present |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-XXXX` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-5555` | ? | Staleness unknown | still present |
 === security-osv-results-clean.json-osv-scanner-with-block-comments.toml
 exit=0
 --- outputs
@@ -1307,12 +1307,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-3333` | ? | resolved upstream |
-| `GHSA-active-4444` | ? | active |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-3333` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-4444` | ? | Staleness unknown | active |
 === security-osv-results-clean.json-osv-scanner-with-package-overrides.toml
 exit=1
 --- outputs
@@ -1383,11 +1383,11 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-undated-4444` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-undated-4444` | ? | Staleness unknown | no expiry date |
 === security-osv-results-legacy-ai-metadata.json-osv-scanner-no-ignore-until.toml
 exit=0
 --- outputs
@@ -1405,11 +1405,11 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-xxxx-yyyy-zzzz` | ? | Staleness unknown | No fix available |
 === security-osv-results-legacy-ai-metadata.json-osv-scanner-permanent.toml
 exit=0
 --- outputs
@@ -1427,12 +1427,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-permanent-stale` | ? | no expiry date |
-| `GHSA-permanent-active` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-permanent-stale` | ? | Staleness unknown | no expiry date |
+| `GHSA-permanent-active` | ? | Staleness unknown | no expiry date |
 === security-osv-results-legacy-ai-metadata.json-osv-scanner-probe-missing.toml
 exit=0
 --- outputs
@@ -1466,12 +1466,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-XXXX` | ? | resolved upstream |
-| `GHSA-active-5555` | ? | still present |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-XXXX` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-5555` | ? | Staleness unknown | still present |
 === security-osv-results-legacy-ai-metadata.json-osv-scanner-with-block-comments.toml
 exit=0
 --- outputs
@@ -1489,12 +1489,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-3333` | ? | resolved upstream |
-| `GHSA-active-4444` | ? | active |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-3333` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-4444` | ? | Staleness unknown | active |
 === security-osv-results-legacy-ai-metadata.json-osv-scanner-with-package-overrides.toml
 exit=0
 --- outputs
@@ -1576,11 +1576,11 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-undated-4444` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-undated-4444` | ? | Staleness unknown | no expiry date |
 === security-osv-results-metadata-suppressions.json-osv-scanner-no-ignore-until.toml
 exit=0
 --- outputs
@@ -1598,11 +1598,11 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-xxxx-yyyy-zzzz` | ? | Staleness unknown | No fix available |
 === security-osv-results-metadata-suppressions.json-osv-scanner-permanent.toml
 exit=0
 --- outputs
@@ -1620,12 +1620,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-permanent-stale` | ? | no expiry date |
-| `GHSA-permanent-active` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-permanent-stale` | ? | Staleness unknown | no expiry date |
+| `GHSA-permanent-active` | ? | Staleness unknown | no expiry date |
 === security-osv-results-metadata-suppressions.json-osv-scanner-probe-missing.toml
 exit=0
 --- outputs
@@ -1659,12 +1659,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-XXXX` | ? | resolved upstream |
-| `GHSA-active-5555` | ? | still present |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-XXXX` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-5555` | ? | Staleness unknown | still present |
 === security-osv-results-metadata-suppressions.json-osv-scanner-with-block-comments.toml
 exit=0
 --- outputs
@@ -1682,12 +1682,12 @@ No security vulnerabilities found in dependencies.
 | `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to remove** | resolved upstream |
 | :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 | :warning: Expired | past due |
 
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-3333` | ? | resolved upstream |
-| `GHSA-active-4444` | ? | active |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-3333` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-4444` | ? | Staleness unknown | active |
 === security-osv-results-metadata-suppressions.json-osv-scanner-with-package-overrides.toml
 exit=0
 --- outputs
@@ -1742,11 +1742,11 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-xxxx-yyyy-zzzz` | ? | Staleness unknown | No fix available |
 === security-osv-results-no-suppressions-meta.json-osv-scanner-permanent.toml
 exit=0
 --- outputs
@@ -1758,12 +1758,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-permanent-stale` | ? | no expiry date |
-| `GHSA-permanent-active` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-permanent-stale` | ? | Staleness unknown | no expiry date |
+| `GHSA-permanent-active` | ? | Staleness unknown | no expiry date |
 === security-osv-results-no-suppressions-meta.json-osv-scanner-probe-missing.toml
 exit=1
 --- outputs
@@ -1780,12 +1780,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-XXXX` | ? | resolved upstream |
-| `GHSA-active-5555` | ? | still present |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-XXXX` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-5555` | ? | Staleness unknown | still present |
 === security-osv-results-no-suppressions-meta.json-osv-scanner-with-block-comments.toml
 exit=0
 --- outputs
@@ -1797,12 +1797,12 @@ exit=0
 No security vulnerabilities found in dependencies.
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-3333` | ? | resolved upstream |
-| `GHSA-active-4444` | ? | active |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-3333` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-4444` | ? | Staleness unknown | active |
 === security-osv-results-no-suppressions-meta.json-osv-scanner-with-package-overrides.toml
 exit=1
 --- outputs
@@ -1862,11 +1862,11 @@ exit=0
 3. Suppress in .osv-scanner.toml when no fix exists
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-xxxx-yyyy-zzzz` | ? | Staleness unknown | No fix available |
 === security-osv-results-with-vuln.json-osv-scanner-permanent.toml
 exit=0
 --- outputs
@@ -1886,12 +1886,12 @@ exit=0
 3. Suppress in .osv-scanner.toml when no fix exists
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-permanent-stale` | ? | no expiry date |
-| `GHSA-permanent-active` | ? | no expiry date |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-permanent-stale` | ? | Staleness unknown | no expiry date |
+| `GHSA-permanent-active` | ? | Staleness unknown | no expiry date |
 === security-osv-results-with-vuln.json-osv-scanner-probe-missing.toml
 exit=1
 --- outputs
@@ -1916,12 +1916,12 @@ exit=0
 3. Suppress in .osv-scanner.toml when no fix exists
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-XXXX` | ? | resolved upstream |
-| `GHSA-active-5555` | ? | still present |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-XXXX` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-5555` | ? | Staleness unknown | still present |
 === security-osv-results-with-vuln.json-osv-scanner-with-block-comments.toml
 exit=0
 --- outputs
@@ -1941,12 +1941,12 @@ exit=0
 3. Suppress in .osv-scanner.toml when no fix exists
 
 ### 🔇 Suppressed Vulnerabilities:
-_Status unavailable: these entries carry no plain-date `ignoreUntil` (missing or a datetime), so lintro's probe does not classify them. Listing `.osv-scanner.toml` as written._
+_Staleness unknown: lintro's probe classifies only entries with a plain-date `ignoreUntil`, so these were not checked against the scan. Expiry is decided with the suppression check's rules._
 
-| ID | Expires | Reason |
-|----|---------|--------|
-| `GHSA-stale-3333` | ? | resolved upstream |
-| `GHSA-active-4444` | ? | active |
+| ID | Expires | Status | Reason |
+|----|---------|--------|--------|
+| `GHSA-stale-3333` | ? | Staleness unknown | resolved upstream |
+| `GHSA-active-4444` | ? | Staleness unknown | active |
 === security-osv-results-with-vuln.json-osv-scanner-with-package-overrides.toml
 exit=1
 --- outputs

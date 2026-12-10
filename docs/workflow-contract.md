@@ -4427,8 +4427,17 @@ table), reports "FORMAT FAILED" / `status=failed`, and the audit job exits 1 unt
 probe metadata appears (there is no opt-out input; the stderr diagnostic in the
 job log names the entries and next steps). When the scan failed, the
 scanner-error section is kept and the status line is marked unavailable.
-Entries without a plain-date `ignoreUntil` are listed and labelled as
-unclassified. Malformed probe entries also fail the formatter.
+Malformed probe entries also fail the formatter.
+
+Entries without a plain-date `ignoreUntil` (none, or a date-time) are not
+classified by the probe. The comment lists them with their expiry decided by
+the suppression check's own classifier (`classify-suppressions.py --expired`)
+on the same file at one instant, so `effectiveUntil`, duplicate IDs and dates or
+date-times without an offset are read exactly as that check reads them. An
+expired entry is shown as expired; any other says only that its staleness is
+unknown, because only the probe can tell active from stale. If that expiry
+cannot be decided, the formatter fails as above. A plain-date `ignoreUntil` is
+the form both checks classify fully.
 
 ## Vulnerability suppression check (osv-scanner)
 

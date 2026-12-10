@@ -29,6 +29,10 @@ STALE_ROW = "| `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to re
 EXPIRED_ROW = "| :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 |"
 ACTIVE_ROW = "| `GHSA-active-1111` | 2099-12-31 | Active | still present |"
 NO_SUPPRESSIONS = "No suppressions configured."
+STALENESS_UNKNOWN = "_Staleness unknown: lintro's probe classifies only entries"
+UNKNOWN = "Staleness unknown"
+EXPIRED = ":warning: Expired | r"
+CHECK_NOW = "2026-06-15T12:00:00Z"
 
 Installer = Callable[[str, str], Path]
 
@@ -255,10 +259,10 @@ def test_neither_key_with_unclassifiable_toml_lists_entries_as_static(
     output = formatter.format_comment(str(json_path))
 
     assert_that(output).contains(
-        "Status unavailable",
-        "| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |",
+        STALENESS_UNKNOWN,
+        f"| `GHSA-xxxx-yyyy-zzzz` | ? | {UNKNOWN} | No fix available |",
     )
-    assert_that(output).does_not_contain(NO_SUPPRESSIONS)
+    assert_that(output).does_not_contain(NO_SUPPRESSIONS, "Active", "Stale")
 
 
 def test_mixed_toml_lists_undated_entries_next_to_probe_table(
@@ -273,8 +277,8 @@ def test_mixed_toml_lists_undated_entries_next_to_probe_table(
 
     assert_that(output).contains(
         STALE_ROW,
-        "Status unavailable",
-        "| `GHSA-undated-4444` | ? | no expiry date |",
+        STALENESS_UNKNOWN,
+        f"| `GHSA-undated-4444` | ? | {UNKNOWN} | no expiry date |",
     )
 
 
@@ -294,8 +298,130 @@ def test_datetime_ignore_until_is_not_probe_eligible(
 
     output = formatter.format_comment(str(json_path))
 
-    assert_that(output).contains("Status unavailable", "`GHSA-datetime-5555`")
+    assert_that(output).contains(
+        STALENESS_UNKNOWN,
+        f"| `GHSA-datetime-5555` | 2099-12-31T00:00:00+00:00 | {UNKNOWN} | timestamp |",
+    )
     assert_that(capsys.readouterr().err).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("entry", "row"),
+    [
+        (
+            "ignoreUntil = 2026-06-15T11:59:59Z",
+            "| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-15T11:59:59+00:00 "
+            "| :warning: Expired | r |",
+        ),
+        (
+            "ignoreUntil = 2026-06-15T12:00:00",
+            "| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-15T12:00:00 "
+            "| :warning: Expired | r |",
+        ),
+        (
+            "ignoreUntil = 2026-06-15T12:00:01+00:00",
+            f"| `GHSA-dt-1` | 2026-06-15T12:00:01+00:00 | {UNKNOWN} | r |",
+        ),
+        (
+            "ignoreUntil = 2099-01-01T00:00:00Z\neffectiveUntil = 2026-06-01",
+            f"| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-01 | {EXPIRED} |",
+        ),
+        (
+            "ignoreUntil = 2020-01-01T00:00:00Z\neffectiveUntil = 2099-01-01T00:00:00Z",
+            f"| `GHSA-dt-1` | 2099-01-01T00:00:00+00:00 | {UNKNOWN} | r |",
+        ),
+        (
+            "effectiveUntil = 2026-06-14",
+            f"| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-14 | {EXPIRED} |",
+        ),
+    ],
+    ids=[
+        "offset-past",
+        "naive-now",
+        "offset-future",
+        "effective-past",
+        "effective-future",
+        "effective-only-date",
+    ],
+)
+def test_unclassified_entry_expiry_follows_the_suppression_check(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+    row: str,
+) -> None:
+    """An entry the probe skips is expired exactly when the classifier says so."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    monkeypatch.setenv("TZ", "UTC")
+    json_path = _write_result(workspace, {"issues_count": 0, "success": True})
+    (workspace / TOML).write_text(
+        f'[[IgnoredVulns]]\nid = "GHSA-dt-1"\n{entry}\nreason = "r"\n',
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(STALENESS_UNKNOWN, row)
+    assert_that(output).does_not_contain("| Active |", "Stale —")
+
+
+def test_duplicate_unclassified_id_is_expired_under_its_strictest_copy(
+    formatter: ModuleType,
+    workspace: Path,
+    install_fixture: Installer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every copy of an ID shows the earliest lapse when any copy expired."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
+    (workspace / TOML).write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-dup"\nignoreUntil = 2099-01-01T00:00:00Z\n'
+        '[[IgnoredVulns]]\nid = "GHSA-dup"\nignoreUntil = 2026-01-01T00:00:00Z\n',
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    expired = "| :warning: `GHSA-dup` | **EXPIRED** 2026-01-01T00:00:00+00:00 |"
+    assert_that(output).is_not_none()
+    assert_that(str(output).count(expired)).is_equal_to(2)
+
+
+def test_undecidable_expiry_fails_instead_of_listing_entries(
+    formatter: ModuleType,
+    install_fixture: Installer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When the classifier cannot run, the entries are not listed without expiry."""
+    monkeypatch.setattr(formatter, "_CLASSIFIER", Path("/nonexistent/classify.py"))
+    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
+    install_fixture("security/osv-scanner-no-ignore-until.toml", TOML)
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).is_none()
+    assert_that(capsys.readouterr().err).contains(
+        "Suppression status unavailable: cannot decide expiry",
+    )
+
+
+def test_invalid_check_now_fails_instead_of_listing_entries(
+    formatter: ModuleType,
+    install_fixture: Installer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A malformed instant is the classifier's error, never a guessed expiry."""
+    monkeypatch.setenv("CHECK_NOW", "yesterday")
+    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
+    install_fixture("security/osv-scanner-no-ignore-until.toml", TOML)
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).is_none()
+    assert_that(capsys.readouterr().err).contains("CHECK_NOW must be one instant")
 
 
 @pytest.mark.parametrize(
