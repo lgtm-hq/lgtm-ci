@@ -605,7 +605,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		# GitHub Actions to create and approve pull requests" is off. A re-run
 		# meets the same refusal, so no message suggests one.
 		if grep -qF 'not permitted to create or approve pull requests' "$PR_CREATE_LOG"; then
-			CREATE_CAUSE="GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository or organisation Actions settings, or set \`cleanup-app-token: true\` to open the PR with an App token. Without one of these changes every run fails the same way."
+			CREATE_CAUSE="GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository's Actions settings (and first in the organisation's, when it is off there), or set \`cleanup-app-token: true\` and pass the App secrets to open the PR with an App token. Without one of these changes every run fails the same way."
 		else
 			CREATE_CAUSE="Creating the cleanup PR failed; the job log shows gh's error. Fix the cause it names before running the workflow again."
 		fi
