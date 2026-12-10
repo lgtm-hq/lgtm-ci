@@ -1,0 +1,75 @@
+# Expiry cases the security audit comment and the suppression check must
+# decide alike at CHECK_NOW=2026-06-15T12:00:00Z (#1803). Not named
+# osv-scanner-*.toml, so the entry-point golden, which runs on the real
+# clock, leaves it out.
+
+# A date-time with an offset, just past.
+[[IgnoredVulns]]
+id = "GHSA-offset-past"
+ignoreUntil = 2026-06-15T11:59:59Z
+reason = "offset date-time, expired"
+
+# A date-time with an offset, just ahead.
+[[IgnoredVulns]]
+id = "GHSA-offset-future"
+ignoreUntil = 2026-06-15T12:00:01+00:00
+reason = "offset date-time, in effect"
+
+# A date-time without an offset: expired in UTC, in effect at UTC-5.
+[[IgnoredVulns]]
+id = "GHSA-naive"
+ignoreUntil = 2026-06-15T10:00:00
+reason = "naive date-time"
+
+# A plain date, which lintro's probe classifies itself; the comment shows the
+# probe's status for it, which can differ from the suppression check here.
+[[IgnoredVulns]]
+id = "GHSA-date-past"
+ignoreUntil = 2026-06-15
+reason = "plain date, expired"
+
+[[IgnoredVulns]]
+id = "GHSA-date-future"
+ignoreUntil = 2099-12-31
+reason = "plain date, in effect"
+
+# effectiveUntil wins over ignoreUntil, either way.
+[[IgnoredVulns]]
+id = "GHSA-effective-past"
+ignoreUntil = 2099-01-01T00:00:00Z
+effectiveUntil = 2026-06-01
+reason = "effectiveUntil expired"
+
+[[IgnoredVulns]]
+id = "GHSA-effective-future"
+ignoreUntil = 2020-01-01T00:00:00Z
+effectiveUntil = 2099-01-01T00:00:00Z
+reason = "effectiveUntil in effect"
+
+# An ID listed twice: its strictest copy decides.
+[[IgnoredVulns]]
+id = "GHSA-duplicate"
+ignoreUntil = 2099-01-01T00:00:00Z
+reason = "duplicate, later copy"
+
+[[IgnoredVulns]]
+id = "GHSA-duplicate"
+ignoreUntil = 2026-01-01T00:00:00Z
+reason = "duplicate, expired copy"
+
+# No timebox: never expires.
+[[IgnoredVulns]]
+id = "GHSA-permanent"
+reason = "no timebox"
+
+# One ID twice: a plain date the probe classifies as active, and an expired
+# date-time it does not. The suppression check expires the ID.
+[[IgnoredVulns]]
+id = "GHSA-mixed"
+ignoreUntil = 2099-12-31
+reason = "mixed, plain-date copy"
+
+[[IgnoredVulns]]
+id = "GHSA-mixed"
+ignoreUntil = 2026-01-01T00:00:00Z
+reason = "mixed, date-time copy"

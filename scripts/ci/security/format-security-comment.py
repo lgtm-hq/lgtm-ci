@@ -15,6 +15,23 @@ string ``id`` and a date ``ignoreUntil``). When the key is missing but the TOML
 declares probe-eligible entries, the probe was skipped, disabled, or timed out,
 and this script fails instead of presenting static TOML entries as status.
 
+Entries the probe does not classify (no ``ignoreUntil``, or a date-time) are
+listed with their expiry decided by the suppression check's own rules: the
+module ``scripts/ci/lib/suppression_rules.py``, which
+``classify-suppressions.py`` also uses, is called in-process on the same file
+at one instant (``CHECK_NOW`` when set, else the clock read once). An expired
+entry is shown as expired; any other is shown with "staleness unknown", since
+only the probe can tell active from stale, and one the rules do not
+understand is labelled so. When expiry cannot be decided (the module cannot
+be loaded, the file cannot be read or is malformed, ``CHECK_NOW`` is not one
+instant, or the rules raise anything), each entry is listed with its
+``effectiveUntil`` when that is a date, else its ``ignoreUntil``, in ISO form,
+under a one-line notice naming a fixed cause (alone, without rows, when the
+file is malformed TOML); the detail goes to stderr, and nothing else in the
+comment or the exit status changes. A plain-date ``ignoreUntil`` is the
+form both checks classify fully; for those, the probe's status is shown and
+can differ from the suppression check at the boundary.
+
 Compatibility shim: py-lintro < 0.95.0 emitted the same payload under
 ``ai_metadata`` (dual-emitted with ``metadata`` from 0.94.x; removed in 0.95.0
 by lgtm-hq/py-lintro#1831 / #1863). The legacy key is still read, with a
@@ -38,11 +55,16 @@ Exit codes:
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
 import sys
-from datetime import date, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, NamedTuple
 
 try:
     import tomllib
@@ -54,6 +76,37 @@ if _LIB_DIR not in sys.path:  # python3 -I leaves scripts/ci/lib off sys.path
     sys.path.insert(0, _LIB_DIR)
 
 import comment_sanitize  # noqa: E402  # pylint: disable=wrong-import-position
+
+#: The suppression check's rules, ``scripts/ci/lib/suppression_rules.py``.
+_RULES = "suppression_rules"
+#: The suppression file, as lintro's probe and the suppression check read it.
+_SUPPRESSION_FILE = Path(".osv-scanner.toml")
+#: Heads the table of entries lintro's probe does not classify.
+_STALENESS_UNKNOWN = (
+    "_Staleness unknown: lintro's probe classifies only entries with a "
+    "plain-date `ignoreUntil`, so these were not checked against the scan. "
+    "Expiry is decided with the suppression check's rules._"
+)
+#: Heads that table instead when the suppression check could not decide;
+#: ``{cause}`` is one of the fixed ``_CAUSE_*`` texts, never tool output.
+_EXPIRY_UNDECIDED = (
+    "_Expiry not decided: the suppression check's rules could not be applied "
+    "to these entries ({cause}), so each shows its `effectiveUntil` if that "
+    "is a date, else its `ignoreUntil`, in ISO form (`?` if neither is)._"
+)
+#: Why expiry could not be decided, as the notice names it.
+_CAUSE_UNLOADABLE = "its rules could not be loaded"
+_CAUSE_FILE = "the suppression file could not be read or is malformed"
+_CAUSE_CHECK_NOW = "`CHECK_NOW` is not one instant"
+_CAUSE_FAILED = "its rules failed"
+#: The notice when the formatter could not read the file either, so it has
+#: no entries to list.
+_FILE_UNDECIDED = (
+    "_Expiry not decided: the suppression check's rules could not be applied "
+    f"({_CAUSE_FILE}), so no entry of `.osv-scanner.toml` is listed here._"
+)
+#: Status of an entry the suppression check does not understand.
+_NOT_UNDERSTOOD = ":warning: Not understood by the suppression check"
 
 #: Largest count the report may give.
 _MAX_COUNT = 10**9
@@ -127,19 +180,47 @@ SUPPRESSIONS_KEY = "suppressions"
 PROBE_STATUSES = frozenset({"active", "stale", "expired"})
 
 
-def _read_suppressions_from_toml() -> list[dict[str, object]]:
+class _TomlEntry(NamedTuple):
+    """A suppression entry and its 1-based position in ``IgnoredVulns``."""
+
+    number: int
+    entry: dict[str, object]
+
+
+class _Undecided(NamedTuple):
+    """Why the suppression check could not decide expiry."""
+
+    #: One of the fixed ``_CAUSE_*`` texts, safe to show in the comment.
+    cause: str
+    #: The detail for stderr.
+    detail: str
+
+
+class _Expiry(NamedTuple):
+    """What the suppression check decided about the suppression file."""
+
+    #: Each expired ID mapped to its timebox.
+    expired: dict[str, str]
+    #: Positions of the entries it does not understand.
+    not_understood: frozenset[int]
+
+
+def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
     """Read suppression entries from .osv-scanner.toml.
 
     Returns:
         Entries with a non-empty string ``id`` (as lintro's
         ``parse_suppressions`` accepts them) whose ``ignoreUntil`` is either
-        absent or a date. Returns an empty list when the file is missing,
-        unreadable, or ``tomllib`` is unavailable.
+        absent or a date, each with its position among all ``IgnoredVulns``
+        items as the suppression check numbers them. Returns an empty list
+        when the file is missing or ``tomllib`` is unavailable, and ``None``
+        when the file cannot be read or is malformed (bytes that are not
+        UTF-8 and TOML nested too deeply included).
     """
     if tomllib is None:
         return []
 
-    toml_path = Path(".osv-scanner.toml")
+    toml_path = _SUPPRESSION_FILE
     if not toml_path.exists():
         return []
     try:
@@ -152,16 +233,17 @@ def _read_suppressions_from_toml() -> list[dict[str, object]]:
             return ignore_until is None or isinstance(ignore_until, date)
 
         return [
-            entry
-            for entry in data.get("IgnoredVulns", [])
+            _TomlEntry(number, entry)
+            for number, entry in enumerate(data.get("IgnoredVulns", []), start=1)
             if isinstance(entry, dict)
             and isinstance(entry.get("id"), str)
             and entry["id"]
             and _valid_ignore_until(entry)
         ]
-    except (tomllib.TOMLDecodeError, OSError) as e:
-        print(f"Warning: failed to parse {toml_path}: {e}", file=sys.stderr)
-        return []
+    except (OSError, ValueError, RecursionError) as e:
+        # ValueError covers TOMLDecodeError and UnicodeDecodeError.
+        print(f"Warning: failed to parse {toml_path}: {_describe(e)}", file=sys.stderr)
+        return None
 
 
 def _is_probe_eligible(entry: dict[str, object]) -> bool:
@@ -422,32 +504,279 @@ def _add_probe_suppression_table(
         sections.append(row)
 
 
+def _check_now() -> str:
+    """Return the one instant expiry is decided at, in ``CHECK_NOW`` form.
+
+    Returns:
+        ``CHECK_NOW`` when set, even to an empty string (the rules validate
+        it), else the clock read once as ``YYYY-MM-DDTHH:MM:SSZ``.
+    """
+    given = os.environ.get("CHECK_NOW")
+    if given is not None:
+        return given
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _diagnose(text: str) -> None:
+    """Write a diagnostic to stderr when stderr can take it, else drop it.
+
+    A closed or absent stderr (``sys.stderr`` is ``None``) or one that
+    refuses the write must not change the comment or the exit status.
+
+    Args:
+        text: What to write, newline included where wanted.
+    """
+    if sys.stderr is None:
+        return
+    try:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        # ValueError covers a closed stream and text it cannot encode.
+        pass
+
+
+def _describe(error: BaseException) -> str:
+    """Describe an exception for stderr without letting the description fail.
+
+    Args:
+        error: The exception.
+
+    Returns:
+        Its type name and text; its type name alone when the text cannot be
+        made (an integer too long to convert, a ``__str__`` that raises);
+        a fixed text when not even that can.
+    """
+    with suppress(Exception):
+        return f"{type(error).__name__}: {error}"
+    with suppress(Exception):
+        return str(type(error).__name__)
+    return "an exception that cannot be described"
+
+
+class _RulesUnusable(Exception):
+    """Any ordinary failure of the optional rules, under its fixed cause.
+
+    Built from the fixed cause alone: the failure's own text, which can
+    itself fail to render, only ever reaches :func:`_describe`.
+    """
+
+    def __init__(self, cause: str, error: Exception) -> None:
+        super().__init__(cause)
+        self.undecided = _Undecided(cause, _describe(error))
+
+
+@contextmanager
+def _boundary(cause: str) -> Iterator[None]:
+    """Turn any ordinary exception in the block into :class:`_RulesUnusable`.
+
+    The rules are optional: whatever they raise, the comment must keep what
+    it renders without them. ``BaseException`` (an exit or an interrupt)
+    still propagates.
+
+    Args:
+        cause: The fixed ``_CAUSE_*`` text for a failure in the block.
+
+    Yields:
+        Nothing; the block runs inside the boundary.
+
+    Raises:
+        _RulesUnusable: The block raised an ordinary exception.
+    """
+    try:
+        yield
+    except _RulesUnusable:
+        raise
+    except Exception as exc:
+        raise _RulesUnusable(cause, exc) from exc
+
+
+def _apply_rules(rules: ModuleType) -> _Expiry:
+    """Apply the rules to the suppression file at :func:`_check_now`.
+
+    Args:
+        rules: The ``suppression_rules`` module.
+
+    Returns:
+        What the rules decided, with their warnings passed on to stderr.
+
+    Raises:
+        _RulesUnusable: The rules could not decide; a bad ``CHECK_NOW`` or
+            suppression file has its own cause.
+    """
+    try:
+        now = rules.parse_check_now(_check_now())
+        classified = rules.expiry_only(_SUPPRESSION_FILE, now)
+    except rules.CheckNowError as exc:
+        raise _RulesUnusable(_CAUSE_CHECK_NOW, exc) from exc
+    except (rules.SuppressionFileError, OSError) as exc:
+        raise _RulesUnusable(_CAUSE_FILE, exc) from exc
+    warnings = list(classified.warnings)
+    expired = dict(classified.classification.expired_until)
+    not_understood = frozenset(classified.not_understood_entries)
+    # Rendering below the boundary touches only these, so check them here:
+    # a value of another type is the rules failing, not the comment.
+    plain = all(isinstance(text, str) for text in warnings)
+    plain &= all(isinstance(k, str) and isinstance(v, str) for k, v in expired.items())
+    plain &= all(isinstance(number, int) for number in not_understood)
+    if not plain:
+        raise TypeError("the rules returned a value of an unexpected type")
+    _diagnose("".join(f"WARNING: {text}\n" for text in warnings))
+    return _Expiry(expired=expired, not_understood=not_understood)
+
+
+def _rules_decision() -> _Expiry | _Undecided:
+    """Load the rules and apply them, or say why that could not be done.
+
+    Returns:
+        What the rules decided, or why they could not: loading, calling and
+        reading their result all run inside :func:`_boundary`.
+    """
+    try:
+        with _boundary(_CAUSE_UNLOADABLE):
+            rules = importlib.import_module(_RULES)
+        with _boundary(_CAUSE_FAILED):
+            return _apply_rules(rules)
+    except _RulesUnusable as unusable:
+        return unusable.undecided
+
+
+def _decide_expiry() -> _Expiry | _Undecided:
+    """Decide expiry of ``.osv-scanner.toml`` with the suppression check's rules.
+
+    ``suppression_rules`` reads ``effectiveUntil``, duplicate IDs, entries it
+    does not understand and dates or date-times without an offset exactly as
+    the suppression check does.
+
+    Returns:
+        What it decided, or why it could not (the detail also on stderr as
+        one JSON-quoted ASCII line, so nothing it carries can start a log
+        line of its own).
+    """
+    decided = _rules_decision()
+    if isinstance(decided, _Undecided):
+        detail = f"{_RULES}: {decided.detail}"
+        _diagnose(
+            "Warning: cannot decide expiry of suppressions lintro's probe does "
+            f"not classify ({json.dumps(detail)}); listing each with the "
+            "timebox the file gives it.\n",
+        )
+    return decided
+
+
+def _timebox(entry: dict[str, object]) -> str:
+    """Return the timebox shown for an entry the rules did not expire.
+
+    Args:
+        entry: An entry from :func:`_read_suppressions_from_toml`.
+
+    Returns:
+        ``effectiveUntil`` when it is a date, else ``ignoreUntil`` when it is
+        one (ISO form), else ``?``.
+    """
+    for key in ("effectiveUntil", "ignoreUntil"):
+        value = entry.get(key)
+        if isinstance(value, date):
+            return value.isoformat()
+    return "?"
+
+
+def _fallback_row(item: _TomlEntry, expiry: _Expiry | None) -> str:
+    """Return the table row of one entry lintro's probe does not classify.
+
+    Args:
+        item: The entry and its position.
+        expiry: What the suppression check decided, or ``None`` when it
+            could not decide.
+
+    Returns:
+        The row: expired, not understood, or with staleness (or, without a
+        decision, expiry) unknown.
+    """
+    vuln_id = str(item.entry.get("id", "?"))
+    sid = comment_sanitize.cell_code(vuln_id)
+    reason = comment_sanitize.cell(str(item.entry.get("reason", "")))
+    expires = comment_sanitize.cell(_timebox(item.entry))
+    if expiry is None:
+        return f"| {sid} | {expires} | Expiry unknown | {reason} |"
+    if item.number in expiry.not_understood:
+        return f"| {sid} | {expires} | {_NOT_UNDERSTOOD} | {reason} |"
+    if vuln_id in expiry.expired:
+        icon = ":warning:"
+        state = f"**EXPIRED** {comment_sanitize.cell(expiry.expired[vuln_id])}"
+        return f"| {icon} {sid} | {state} | {icon} Expired | {reason} |"
+    return f"| {sid} | {expires} | Staleness unknown | {reason} |"
+
+
+def _shared_id_notes(
+    unclassified: list[_TomlEntry],
+    probe_ids: set[str],
+    expiry: _Expiry | None,
+) -> list[str]:
+    """Explain each ID listed both in the probe table and in the fallback table.
+
+    lintro's status covers only the plain-date copy, while the suppression
+    check reads every copy of an ID together under its strictest reading.
+
+    Args:
+        unclassified: The entries lintro's probe does not classify.
+        probe_ids: IDs in the probe table.
+        expiry: What the suppression check decided, or ``None``.
+
+    Returns:
+        One list item per shared ID, in first-listed order, so GitHub
+        renders each on its own line.
+    """
+    notes: list[str] = []
+    shared = dict.fromkeys(str(i.entry.get("id")) for i in unclassified)
+    for vuln_id in (i for i in shared if i in probe_ids):
+        sid = comment_sanitize.cell_code(vuln_id)
+        note = f"_{sid} is listed more than once; the status above covers"
+        note += " only its plain-date copy."
+        if expiry is not None and vuln_id in expiry.expired:
+            until = comment_sanitize.cell(expiry.expired[vuln_id])
+            note += (
+                " The suppression check reads all copies together and treats "
+                f"it as expired (timebox {until})."
+            )
+        notes.append(f"- {note}_")
+    return notes
+
+
 def _add_toml_suppression_table(
     sections: list[str],
-    toml_suppressions: list[dict[str, object]],
+    unclassified: list[_TomlEntry],
+    probe_ids: set[str],
 ) -> None:
-    """Append the unclassified suppression table read from .osv-scanner.toml.
+    """Append the table of entries lintro's probe does not classify.
 
-    Only reached for entries lintro's probe cannot classify (no ``ignoreUntil``
-    date), so the table is labelled as static rather than as probe status.
+    An entry the suppression check expired is shown as expired, one it does
+    not understand says so, and any other says only that its staleness is
+    unknown, never active or stale. When the check cannot decide, each
+    entry is listed with its timebox under a notice naming a fixed cause,
+    and the detail goes to stderr; the formatter does not fail over it.
 
     Args:
         sections: Section list to append to.
-        toml_suppressions: Entries from :func:`_read_suppressions_from_toml`.
+        unclassified: Entries from :func:`_read_suppressions_from_toml`
+            that lintro's probe does not classify.
+        probe_ids: IDs in the probe table.
     """
-    sections.append(
-        "_Status unavailable: these entries carry no plain-date `ignoreUntil` "
-        "(missing or a datetime), so lintro's probe does not classify them. "
-        "Listing `.osv-scanner.toml` as written._",
-    )
+    decided = _decide_expiry()
+    expiry = decided if isinstance(decided, _Expiry) else None
+    if isinstance(decided, _Undecided):
+        # comment-safe: cause is always one of the fixed _CAUSE_* constants
+        sections.append(_EXPIRY_UNDECIDED.format(cause=decided.cause))
+    else:
+        sections.append(_STALENESS_UNKNOWN)
     sections.append("")
-    sections.append("| ID | Expires | Reason |")
-    sections.append("|----|---------|--------|")
-    for suppression in toml_suppressions:
-        sid = comment_sanitize.cell_code(str(suppression.get("id", "?")))
-        expires = comment_sanitize.cell(str(suppression.get("ignoreUntil", "?")))
-        reason = comment_sanitize.cell(str(suppression.get("reason", "")))
-        sections.append(f"| {sid} | {expires} | {reason} |")
+    sections.append("| ID | Expires | Status | Reason |")
+    sections.append("|----|---------|--------|--------|")
+    sections.extend(_fallback_row(item, expiry) for item in unclassified)
+    notes = _shared_id_notes(unclassified, probe_ids, expiry)
+    if notes:
+        sections.append("")
+        sections.extend(notes)
 
 
 def _report_probe_metadata_missing(eligible: list[dict[str, object]]) -> None:
@@ -505,12 +834,14 @@ def _add_suppression_sections(
     Returns:
         ``False`` when the probe metadata is malformed, or missing although
         the TOML declares probe-eligible entries and the scan itself
-        succeeded (diagnostic printed to stderr), else ``True``.
+        succeeded (diagnostic printed to stderr), else ``True``. Expiry the
+        suppression check cannot decide never makes it ``False``.
     """
     sections.append("### 🔇 Suppressed Vulnerabilities:")
-    toml_suppressions = _read_suppressions_from_toml()
-    eligible = [e for e in toml_suppressions if _is_probe_eligible(e)]
-    unclassified = [e for e in toml_suppressions if not _is_probe_eligible(e)]
+    read = _read_suppressions_from_toml()
+    toml_suppressions = read or []
+    eligible = [i.entry for i in toml_suppressions if _is_probe_eligible(i.entry)]
+    unclassified = [i for i in toml_suppressions if not _is_probe_eligible(i.entry)]
 
     if probe_suppressions is None:
         if eligible and _scan_failed(osv_result):
@@ -541,9 +872,12 @@ def _add_suppression_sections(
     # lintro's probe never sees undated entries, so list them alongside
     # whatever the probe classified rather than dropping them.
     if unclassified:
-        _add_toml_suppression_table(sections, unclassified)
+        probe_ids = {str(entry["id"]) for entry in probe_suppressions or []}
+        _add_toml_suppression_table(sections, unclassified, probe_ids)
     elif probe_suppressions is None:
         sections.append("No suppressions configured.")
+    if read is None:
+        sections.extend(["", _FILE_UNDECIDED])
     return True
 
 

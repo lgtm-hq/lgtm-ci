@@ -11,15 +11,14 @@ Fixtures ``formatter``, ``workspace`` and ``install_fixture`` come from
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from assertpy import assert_that
+from security_comment_support import RESULTS, write_result
 
-RESULTS = "osv-results.json"
 TOML = ".osv-scanner.toml"
 METADATA_FIXTURE = "security/osv-results-metadata-suppressions.json"
 NO_META_FIXTURE = "security/osv-results-no-suppressions-meta.json"
@@ -29,26 +28,12 @@ STALE_ROW = "| `GHSA-stale-2222` | 2099-12-31 | :warning: **Stale — safe to re
 EXPIRED_ROW = "| :warning: `GHSA-expired-3333` | **EXPIRED** 2020-01-01 |"
 ACTIVE_ROW = "| `GHSA-active-1111` | 2099-12-31 | Active | still present |"
 NO_SUPPRESSIONS = "No suppressions configured."
+STALENESS_UNKNOWN = "_Staleness unknown: lintro's probe classifies only entries"
+UNKNOWN = "Staleness unknown"
+EXPIRED = ":warning: Expired | r"
+CHECK_NOW = "2026-06-15T12:00:00Z"
 
 Installer = Callable[[str, str], Path]
-
-
-def _write_result(workspace: Path, result: dict[str, object]) -> Path:
-    """Write a one-result lintro report into the workspace.
-
-    Args:
-        workspace: Directory to write ``osv-results.json`` into.
-        result: The ``osv_scanner`` result object without its ``tool`` key.
-
-    Returns:
-        The report path.
-    """
-    json_path = workspace / RESULTS
-    json_path.write_text(
-        json.dumps({"results": [{"tool": "osv_scanner", **result}]}),
-        encoding="utf-8",
-    )
-    return json_path
 
 
 @pytest.mark.parametrize(
@@ -87,7 +72,7 @@ def test_metadata_key_wins_over_legacy_key(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """When both keys are present the current key is read and legacy ignored."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -111,7 +96,7 @@ def test_unusable_metadata_falls_back_to_legacy_with_warning(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A metadata object without a suppression list still honours legacy."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -146,7 +131,7 @@ def test_absent_probe_list_without_toml_reports_no_suppressions(
     result: dict[str, object],
 ) -> None:
     """Absent or unusable probe metadata reads as 'probe did not run'."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={"issues_count": 0, "success": True, **result},
     )
@@ -166,7 +151,7 @@ def test_empty_probe_list_reports_no_suppressions(
     lintro never emits an empty list (the key is omitted instead), so this
     only pins the behaviour for hand-written or future producers.
     """
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={"issues_count": 0, "success": True, "metadata": {"suppressions": []}},
     )
@@ -224,7 +209,7 @@ def test_scanner_error_keeps_diagnostic_when_probe_is_missing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A failed scan has no probe data; the scanner error must stay visible."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -255,10 +240,10 @@ def test_neither_key_with_unclassifiable_toml_lists_entries_as_static(
     output = formatter.format_comment(str(json_path))
 
     assert_that(output).contains(
-        "Status unavailable",
-        "| `GHSA-xxxx-yyyy-zzzz` | ? | No fix available |",
+        STALENESS_UNKNOWN,
+        f"| `GHSA-xxxx-yyyy-zzzz` | ? | {UNKNOWN} | No fix available |",
     )
-    assert_that(output).does_not_contain(NO_SUPPRESSIONS)
+    assert_that(output).does_not_contain(NO_SUPPRESSIONS, "Active", "Stale")
 
 
 def test_mixed_toml_lists_undated_entries_next_to_probe_table(
@@ -273,8 +258,8 @@ def test_mixed_toml_lists_undated_entries_next_to_probe_table(
 
     assert_that(output).contains(
         STALE_ROW,
-        "Status unavailable",
-        "| `GHSA-undated-4444` | ? | no expiry date |",
+        STALENESS_UNKNOWN,
+        f"| `GHSA-undated-4444` | ? | {UNKNOWN} | no expiry date |",
     )
 
 
@@ -294,8 +279,94 @@ def test_datetime_ignore_until_is_not_probe_eligible(
 
     output = formatter.format_comment(str(json_path))
 
-    assert_that(output).contains("Status unavailable", "`GHSA-datetime-5555`")
+    assert_that(output).contains(
+        STALENESS_UNKNOWN,
+        f"| `GHSA-datetime-5555` | 2099-12-31T00:00:00+00:00 | {UNKNOWN} | timestamp |",
+    )
     assert_that(capsys.readouterr().err).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("entry", "row"),
+    [
+        (
+            "ignoreUntil = 2026-06-15T11:59:59Z",
+            "| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-15T11:59:59+00:00 "
+            "| :warning: Expired | r |",
+        ),
+        (
+            "ignoreUntil = 2026-06-15T12:00:00",
+            "| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-15T12:00:00 "
+            "| :warning: Expired | r |",
+        ),
+        (
+            "ignoreUntil = 2026-06-15T12:00:01+00:00",
+            f"| `GHSA-dt-1` | 2026-06-15T12:00:01+00:00 | {UNKNOWN} | r |",
+        ),
+        (
+            "ignoreUntil = 2099-01-01T00:00:00Z\neffectiveUntil = 2026-06-01",
+            f"| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-01 | {EXPIRED} |",
+        ),
+        (
+            "ignoreUntil = 2020-01-01T00:00:00Z\neffectiveUntil = 2099-01-01T00:00:00Z",
+            f"| `GHSA-dt-1` | 2099-01-01T00:00:00+00:00 | {UNKNOWN} | r |",
+        ),
+        (
+            "effectiveUntil = 2026-06-14",
+            f"| :warning: `GHSA-dt-1` | **EXPIRED** 2026-06-14 | {EXPIRED} |",
+        ),
+    ],
+    ids=[
+        "offset-past",
+        "naive-now",
+        "offset-future",
+        "effective-past",
+        "effective-future",
+        "effective-only-date",
+    ],
+)
+def test_unclassified_entry_expiry_follows_the_suppression_check(
+    formatter: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+    row: str,
+) -> None:
+    """An entry the probe skips is expired exactly when the rules say so."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    monkeypatch.setenv("TZ", "UTC")
+    json_path = write_result(workspace, {"issues_count": 0, "success": True})
+    (workspace / TOML).write_text(
+        f'[[IgnoredVulns]]\nid = "GHSA-dt-1"\n{entry}\nreason = "r"\n',
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    assert_that(output).contains(STALENESS_UNKNOWN, row)
+    assert_that(output).does_not_contain("| Active |", "Stale —")
+
+
+def test_duplicate_unclassified_id_is_expired_under_its_strictest_copy(
+    formatter: ModuleType,
+    workspace: Path,
+    install_fixture: Installer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every copy of an ID shows the earliest lapse when any copy expired."""
+    monkeypatch.setenv("CHECK_NOW", CHECK_NOW)
+    json_path = install_fixture(NO_META_FIXTURE, RESULTS)
+    (workspace / TOML).write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-dup"\nignoreUntil = 2099-01-01T00:00:00Z\n'
+        '[[IgnoredVulns]]\nid = "GHSA-dup"\nignoreUntil = 2026-01-01T00:00:00Z\n',
+        encoding="utf-8",
+    )
+
+    output = formatter.format_comment(str(json_path))
+
+    expired = "| :warning: `GHSA-dup` | **EXPIRED** 2026-01-01T00:00:00+00:00 |"
+    assert_that(output).is_not_none()
+    assert_that(str(output).count(expired)).is_equal_to(2)
 
 
 @pytest.mark.parametrize(
@@ -316,7 +387,7 @@ def test_malformed_probe_entries_fail_loudly(
     fragment: str,
 ) -> None:
     """Probe lists that do not match lintro's entry shape are rejected."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace=workspace,
         result={
             "issues_count": 0,
@@ -398,7 +469,7 @@ def test_unreadable_issues_count_is_never_clean(
     count: object,
 ) -> None:
     """An unreadable issues_count says so and never reads as clean (#1676)."""
-    json_path = _write_result(workspace, {"issues_count": count, "success": True})
+    json_path = write_result(workspace, {"issues_count": count, "success": True})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains(
         "⚠️ The report's `issues_count` value is not a number; see the job log.",
@@ -420,7 +491,7 @@ def test_issues_that_are_not_a_list_are_never_clean(
     count: int,
 ) -> None:
     """A present ``issues`` that is not a list is unreadable (#1692)."""
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": count, "success": True, "issues": issues},
     )
@@ -440,7 +511,7 @@ def test_absent_issues_beside_a_zero_count_stays_clean(
     workspace: Path,
 ) -> None:
     """lintro may leave ``issues`` out: with a count of 0 that is clean (#1692)."""
-    json_path = _write_result(workspace, {"issues_count": 0, "success": True})
+    json_path = write_result(workspace, {"issues_count": 0, "success": True})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains("No security vulnerabilities found").does_not_contain(
         "not a list",
@@ -453,7 +524,7 @@ def test_unreadable_issues_count_falls_back_to_the_issues_list(
 ) -> None:
     """With an issues list, an unreadable count still lists every issue (#1676)."""
     issues = [{"message": "GHSA-a in x", "file": "Cargo.lock"}, {"message": "GHSA-b"}]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": "many", "success": True, "issues": issues},
     )
@@ -467,7 +538,7 @@ def test_integral_float_issues_count_is_read(
 ) -> None:
     """An issues_count of 2.0 reads as 2 (#1676)."""
     issues = [{"message": "GHSA-a", "file": "a"}, {"message": "GHSA-b", "file": "b"}]
-    json_path = _write_result(
+    json_path = write_result(
         workspace,
         {"issues_count": 2.0, "success": True, "issues": issues},
     )
@@ -491,7 +562,7 @@ def test_listed_issues_win_over_a_zero_or_missing_count(
 ) -> None:
     """Listed issues are never reported as clean, whatever issues_count says."""
     issues = [{"message": "GHSA-a", "file": "uv.lock"}]
-    json_path = _write_result(workspace, {"success": True, "issues": issues, **extra})
+    json_path = write_result(workspace, {"success": True, "issues": issues, **extra})
     output = formatter.format_comment(str(json_path))
     assert_that(output).contains(notice, "| GHSA-a |")
     assert_that(output).does_not_contain("No security vulnerabilities")

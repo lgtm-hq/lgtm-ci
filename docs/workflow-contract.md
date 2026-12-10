@@ -4427,8 +4427,38 @@ table), reports "FORMAT FAILED" / `status=failed`, and the audit job exits 1 unt
 probe metadata appears (there is no opt-out input; the stderr diagnostic in the
 job log names the entries and next steps). When the scan failed, the
 scanner-error section is kept and the status line is marked unavailable.
-Entries without a plain-date `ignoreUntil` are listed and labelled as
-unclassified. Malformed probe entries also fail the formatter.
+Malformed probe entries also fail the formatter.
+
+Entries without a plain-date `ignoreUntil` (none, or a date-time) are not
+classified by the probe. The comment lists them with their expiry decided by
+the suppression check's own rules: `scripts/ci/lib/suppression_rules.py`, the
+module `classify-suppressions.py` is built on, is called in-process on the same
+file at one instant (`CHECK_NOW` when set, else the clock read once), so
+`effectiveUntil`, duplicate IDs and dates or date-times without an offset are
+read exactly as that check reads them. An expired entry is shown as expired, an
+entry that check does not understand is labelled so, and any other says only
+that its staleness is unknown, because only the probe can tell active from
+stale. An ID listed both with a plain date and without one gets a note saying
+the probe's status covers only its plain-date copy, and whether the suppression
+check expired the ID.
+
+If that expiry cannot be decided (the module cannot be loaded, the file cannot
+be read or is malformed, `CHECK_NOW` is not one instant, or the rules fail,
+whatever they raise), the comment keeps everything else it renders and lists
+those entries under a one-line notice. The notice names one fixed cause for
+each of those four, and each row shows the entry's `effectiveUntil` if that is
+a date, else its `ignoreUntil`, in ISO form (`?` if neither is). When the file
+is malformed TOML, the formatter has no entries to list, so the notice says
+so and stands alone below what the section shows without the file. The detail
+goes to the formatter's stderr, which the audit shows only when the formatter
+itself fails; the formatter's exit status is
+what it would be without these entries. It is never a new reason for the audit
+to fail or lose its comment.
+
+Entries with a plain-date `ignoreUntil` follow lintro's probe, not the
+suppression check, and the two can differ at the boundary: for an entry that
+expires today, lintro 0.184.2 reports `active` while the suppression check
+treats the date as expired from midnight.
 
 ## Vulnerability suppression check (osv-scanner)
 
