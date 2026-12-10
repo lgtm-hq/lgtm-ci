@@ -4771,6 +4771,8 @@ never retries a 404, so the helper treats this as its own class, mirror lag
 (`scripts/ci/lib/apt_lag.py`). It counts only for a failed `apt-get install`
 attempt that was not stopped by a signal or at its deadline, whose every
 `E:` line other than apt's `E: Unable to fetch some archives, ...` trailer
+(either exact wording: `maybe run apt-get update or try with --fix-missing?`,
+or `maybe run apt update or try with --fix-missing?` from Ubuntu 26.04's apt)
 is exactly `E: Failed to fetch <URI>  404  Not Found` (with apt's optional
 `[IP: ...]`) for an `http` or `https` URI on an Ubuntu archive host
 (`archive.ubuntu.com`, `security.ubuntu.com` or a `*.archive.ubuntu.com`

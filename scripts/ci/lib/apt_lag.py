@@ -17,8 +17,10 @@ and installs again.
 
 What counts as mirror lag (``is_mirror_lag``): a failed install attempt,
 not stopped by a signal (exit above 128) or at its deadline, whose output
-has at least one ``E:`` line other than apt's trailer (``UNABLE_TO_FETCH``)
-and where every such line is exactly ``E: Failed to fetch <URI>  404  Not
+has at least one ``E:`` line other than apt's trailer (``UNABLE_TO_FETCH``:
+its older wording and the newer one Ubuntu 26.04's apt 3.2 prints, which
+names the ``apt`` command, not the older tool; each exactly) and where
+every such line is exactly ``E: Failed to fetch <URI>  404  Not
 Found``, optionally followed by apt's ``[IP: ...]``, for an ``http`` or
 ``https`` URI on an Ubuntu archive host (``apt_mirrors.is_archive_host``)
 whose path holds ``/pool/`` and ends in ``.deb``. Any other ``E:`` line
@@ -93,10 +95,16 @@ MIRROR_LAG_ERROR_MESSAGE = (
 LAG_DELAYS = (15.0, 30.0)
 # The shortest attempt the helper starts (apt_helper.MIN_ATTEMPT_SECONDS).
 MIN_CALL_SECONDS = 5.0
-# apt's own trailer after any failed download (split where it names the
-# command, so the guard against direct apt calls does not read it as one).
+# apt's own trailer after any failed download, in the two wordings apt prints
+# (the command it names is ``apt-get`` up to Ubuntu 24.04, ``apt`` from
+# 26.04's apt 3.2). Each is split where it names the command, so the guard
+# against direct apt calls does not read it as one.
 _TRAILER_HEAD = "E: Unable to fetch some archives, maybe run apt"
-UNABLE_TO_FETCH = _TRAILER_HEAD + "-get update or try with --fix-missing?"
+_TRAILER_TAIL = " update or try with --fix-missing?"
+UNABLE_TO_FETCH = (
+    _TRAILER_HEAD + "-get" + _TRAILER_TAIL,
+    _TRAILER_HEAD + _TRAILER_TAIL,
+)
 # The whole line, so the 404 is apt's status field, not text in a reason.
 FETCH_404 = re.compile(r"E: Failed to fetch (\S+)  404  Not Found(?: \[IP: [^\]]*\])?")
 
@@ -177,7 +185,7 @@ def is_mirror_lag(lines: Sequence[str]) -> bool:
     if isinstance(lines, apt_stream.Lines) and not lines.complete:
         return False
     errors = [line.strip() for line in lines if line.lstrip().startswith("E:")]
-    fetches = [FETCH_404.fullmatch(e) for e in errors if e != UNABLE_TO_FETCH]
+    fetches = [FETCH_404.fullmatch(e) for e in errors if e not in UNABLE_TO_FETCH]
     return bool(fetches) and all(m is not None and is_lag_uri(m[1]) for m in fetches)
 
 

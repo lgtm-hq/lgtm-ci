@@ -3395,6 +3395,13 @@ UNABLE_TO_FETCH = " ".join(
         "or try with --fix-missing?",
     ),
 )
+# Ubuntu 26.04's apt (3.2) words the same trailer with ``apt``, also from apt-get.
+UNABLE_TO_FETCH_NEWER = " ".join(
+    (
+        "E: Unable to fetch some archives, maybe run apt update",
+        "or try with --fix-missing?",
+    ),
+)
 LAG_OUTPUT = (
     "Err:1 http://security.ubuntu.com/ubuntu noble-security/main amd64"
     " libcups2t64 amd64 2.4.7-1.2ubuntu7.16",
@@ -3402,7 +3409,9 @@ LAG_OUTPUT = (
     f"E: Failed to fetch {LAG_URI}  404  Not Found [IP: 91.189.92.24 80]",
     UNABLE_TO_FETCH,
 )
+LAG_OUTPUT_NEWER = (*LAG_OUTPUT[:-1], UNABLE_TO_FETCH_NEWER)
 LAG = (100, LAG_OUTPUT)
+LAG_NEWER = (100, LAG_OUTPUT_NEWER)
 FORBIDDEN = f"E: Failed to fetch {LAG_URI}  403  Forbidden [IP: 192.0.2.1 80]"
 OK = (0, ())
 # Plan of one fake apt run: verb ("update" or "install") to its attempts.
@@ -3521,6 +3530,81 @@ def test_mirror_lag_recovers_after_a_fresh_update(
         "install: package file not found on an Ubuntu archive host"
         " (mirror lag); updating and retrying in 15s (recovery 1/2)"
     )
+
+
+def test_mirror_lag_with_the_newer_trailer_recovers_after_a_fresh_update(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Ubuntu 26.04's ``apt update`` trailer is the same mirror lag (#1801)."""
+    code, apt = _lag_run(helper, listed, {"install": [LAG_NEWER, OK]})
+
+    assert_that(code).is_equal_to(0)
+    assert_that(apt.verbs).is_equal_to(["update", "install", "update", "install"])
+    assert_that(apt.sleeps).is_equal_to([15.0])
+    errors, err = _annotations(capfd)
+    assert_that(errors).is_empty()
+    assert_that(err).contains("(mirror lag); updating and retrying in 15s")
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        pytest.param(UNABLE_TO_FETCH, id="apt-get-wording"),
+        pytest.param(UNABLE_TO_FETCH_NEWER, id="apt-wording"),
+    ],
+)
+def test_both_apt_trailers_are_classified_as_mirror_lag(
+    helper: ModuleType,
+    trailer: str,
+) -> None:
+    """Either exact trailer after a pool ``.deb`` 404 leaves it mirror lag."""
+    output = (*LAG_OUTPUT[:-1], trailer)
+
+    outcome = helper.classify(100, list(output))
+
+    assert_that(outcome.mirror_lag).is_true()
+    assert_that(outcome.network).is_false()
+    assert_that(helper.apt_lag.is_mirror_lag(list(output))).is_true()
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        pytest.param(
+            UNABLE_TO_FETCH_NEWER.replace("--fix-missing?", "--fix-broken?"),
+            id="other-final-clause",
+        ),
+        pytest.param(
+            UNABLE_TO_FETCH_NEWER.replace("maybe run apt", "maybe run aptitude"),
+            id="other-command",
+        ),
+        pytest.param(UNABLE_TO_FETCH_NEWER + " now", id="trailing-text"),
+        pytest.param(
+            UNABLE_TO_FETCH_NEWER.replace("E: Unable", "E: unable"),
+            id="other-case",
+        ),
+    ],
+)
+def test_a_near_miss_trailer_keeps_the_failure_final(
+    helper: ModuleType,
+    listed: Any,
+    capfd: pytest.CaptureFixture[str],
+    trailer: str,
+) -> None:
+    """Any other ``E:`` line than the two exact trailers makes the failure final."""
+    install = (100, (*LAG_OUTPUT[:-1], trailer))
+    assert_that(helper.classify(*install).mirror_lag).is_false()
+
+    code, apt = _lag_run(helper, listed, {"install": [install]})
+
+    assert_that(code).is_equal_to(100)
+    assert_that(apt.verbs).is_equal_to(["update", "install"])
+    assert_that(apt.sleeps).is_empty()
+    errors, _ = _annotations(capfd)
+    assert_that(errors).is_length(1)
+    assert_that(errors[0]).contains(NOT_NETWORK)
 
 
 def test_persistent_mirror_lag_ends_with_one_annotation_inside_the_budget(
