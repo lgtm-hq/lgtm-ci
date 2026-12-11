@@ -87,8 +87,12 @@ pytest counts an expected failure raised in teardown (`pytest.xfail()` after a f
 as one more test in `tests`, but writes it as one more `<skipped type="pytest.xfail">` inside the
 test's own `<testcase>`, as its last child. So a suite's `tests` may exceed its test cases (pytest's
 pair not merged) by at most the number of test cases whose last `<failure>`, `<error>` or
-`<skipped>` child is a `<skipped type="pytest.xfail">`. The suite holding those test cases must
-carry `tests`, and an enclosing element's `tests`, where present, must count the same extra tests.
+`<skipped>` child is a `<skipped type="pytest.xfail">`, and by at least the number of those where
+that child follows another outcome child (which only a teardown expected failure produces). The
+count cannot be exact: pytest writes a passing call's teardown expected failure exactly like a
+plain expected failure. The suite holding those test cases must carry `tests`, `failures`, `errors`
+and `skipped`, as pytest always does, and an enclosing element's `tests`, where present, must count
+the same extra tests.
 The test still counts once: a passing call with a teardown expected failure is an expected failure,
 listed with the first `pytest.xfail` element's `message` (the marker's reason when the test is
 marked), and a failed call stays failed. Any other difference is unreadable. A report that carries

@@ -101,6 +101,18 @@ class _Case:
     #: The last child is ``<skipped type="pytest.xfail">``: it may be pytest's
     #: teardown expected failure, which ``tests`` counts as one more test.
     last_xfail: bool = False
+    #: How many failure, error and skipped children the case holds.
+    elements: int = 0
+
+    @property
+    def teardown_xfail(self) -> bool:
+        """Whether the last child can only be a teardown expected failure.
+
+        pytest writes a passing call's teardown expected failure exactly like
+        a plain expected failure, so one child says nothing. After an earlier
+        outcome it can only come from teardown.
+        """
+        return self.last_xfail and self.elements > 1
 
 
 class _Suite:
@@ -140,14 +152,17 @@ class _Suite:
         if tests is not None and tests != len(merged) + nested:
             merged = self.cases
         # pytest's teardown expected failures: only on top of the unmerged
-        # cases, as pytest 9.2 writes them, and at most one per case whose
-        # last child is <skipped type="pytest.xfail"> (#1832).
+        # cases, as pytest 9.2 writes them (#1832). The extra tests are at
+        # most one per case whose last child is <skipped type="pytest.xfail">
+        # and at least one per case where that child follows another outcome.
+        # pytest always declares the three outcome totals; without them a
+        # dropped failing case could pass for an extra test.
         counted = len(merged) + nested
         extra = 0 if tests is None else tests - counted
         # A total that counts both halves of a pair a nested suite already
         # merged is refused like any other mismatch: accepting it would
         # report fewer failures than the report declares.
-        if extra < 0 or extra > sum(case.last_xfail for case in merged):
+        if extra and not self._teardown_extras(merged, extra):
             raise Unreadable(f"tests={tests} but the report holds {counted} test(s)")
         self.extra += extra
         for attr, kind in _TOTALS:
@@ -159,6 +174,22 @@ class _Suite:
                     f" with {allowed[1]} <{kind}> element(s)",
                 )
         return merged
+
+    def _teardown_extras(self, cases: list[_Case], extra: int) -> bool:
+        """Return whether ``extra`` can be pytest's teardown expected failures.
+
+        Args:
+            cases: The suite's own test cases, pairs unmerged.
+            extra: Tests the suite declares beyond the cases it holds.
+
+        Returns:
+            True when the three outcome totals are declared and ``extra`` lies
+            between the cases that must and the cases that may carry one.
+        """
+        declared = all(_count_attr(self.attrs, attr) is not None for attr, _ in _TOTALS)
+        certain = sum(case.teardown_xfail for case in cases)
+        possible = sum(case.last_xfail for case in cases)
+        return declared and certain <= extra <= possible
 
     def absorb(self, child: _Suite, tests: list[_Case]) -> None:
         """Add a closed nested suite's counts to this one."""
@@ -216,6 +247,7 @@ class _Reader:
         """Record a failure, error or skipped child of the open test case."""
         self.suites[-1].child_elements[name] += 1
         case.kinds.add(name)
+        case.elements += 1
         rank, reason = FAILED, ""
         xfail = name == "skipped" and attrs.get("type") == "pytest.xfail"
         case.last_xfail = xfail

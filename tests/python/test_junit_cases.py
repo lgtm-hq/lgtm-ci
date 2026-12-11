@@ -287,9 +287,27 @@ _TEARDOWN_PAIR = f'{_FAILED_CASE}<testcase name="t"><error/></testcase>'
             f'<testcase name="b">{_XFAIL}</testcase></testsuite></testsuites>',
             "tests=2 but the report holds 1 test(s)",
         ),
+        # Fewer extra tests than the cases that can only be teardown expected
+        # failures: pytest writes tests="4" for these two.
+        (
+            _suite(
+                f'<testcase name="a">{_XFAIL}{_XFAIL}</testcase>' * 2,
+                tests=3,
+                failures=0,
+                errors=0,
+                skipped=4,
+            ),
+            "tests=3 but the report holds 2 test(s)",
+        ),
+        # Extra tests without the outcome totals pytest always declares.
+        (
+            _suite(f'<testcase name="a">{_XFAIL}</testcase>' * 2, tests=3),
+            "tests=3 but the report holds 2 test(s)",
+        ),
         # An enclosing suite leaving out the extras its nested suite counted.
         (
-            f'{XML_HEAD}<testsuites tests="1"><testsuite tests="2">'
+            f'{XML_HEAD}<testsuites tests="1">'
+            '<testsuite tests="2" failures="0" errors="0" skipped="1">'
             f'<testcase name="b">{_XFAIL}</testcase></testsuite></testsuites>',
             "tests=1 but the report holds 2 test(s)",
         ),
