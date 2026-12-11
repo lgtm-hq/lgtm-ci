@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -91,9 +93,128 @@ def test_invalid_pins_fail_before_writing_an_installer(
     assert_that(target.exists()).is_false()
 
 
-def test_workflow_check_rejects_drifted_installer_first(
-    generator: ModuleType, root: Path, capsys: pytest.CaptureFixture[str]
+INSTALLER_MESSAGE = "generated Trivy installer differs from central pins"
+WORKFLOW_MESSAGE = "generated block differs from its source in"
+DRIFTED_WORKFLOW = "reusable-docker-build.yml"
+
+
+@pytest.fixture(name="tree")
+def checkout_tree(generator: ModuleType, tmp_path: Path) -> tuple[Path, list[Path]]:
+    """Copy the pins, every block source and the marked workflows to a scratch tree.
+
+    The scratch tree is in sync, so each test breaks exactly the parts it names.
+
+    Returns:
+        The scratch repository root and the workflow directories to scan.
+    """
+    root = tmp_path / "repo"
+    sources = [
+        "scripts/ci/versions.env",
+        "scripts/ci/bootstrap/install-verified-trivy.sh.in",
+        *(block.script for block in generator.BLOCKS.values()),
+    ]
+    for relative in sources:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(generator.ROOT / relative, target)
+    workflow_dirs = []
+    for name, source in (
+        ("workflows", generator.DEFAULT_WORKFLOWS_DIR),
+        ("examples", generator.DEFAULT_EXAMPLES_DIR),
+    ):
+        target_dir = root / name
+        target_dir.mkdir()
+        for path in source.glob("*.y*ml"):
+            if "# lgtm-ci-inline:begin " in path.read_text(encoding="utf-8"):
+                shutil.copy(path, target_dir / path.name)
+        workflow_dirs.append(target_dir)
+    assert_that(generator.sync(workflow_dirs, check=False, root=root)).is_equal_to(0)
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(0)
+    return root, workflow_dirs
+
+
+def _stale_installer(root: Path) -> None:
+    """Move the central Trivy version so the generated installer is behind it."""
+    pins = root / "scripts/ci/versions.env"
+    text = pins.read_text(encoding="utf-8")
+    stale = re.sub(
+        r'^(\s*DEFAULT_TRIVY_VERSION=")[0-9.]+(")',
+        r"\g<1>9.8.7\g<2>",
+        text,
+        flags=re.MULTILINE,
+    )
+    assert_that(stale).is_not_equal_to(text)
+    pins.write_text(stale, encoding="utf-8")
+
+
+def _drift_workflow(workflow_dirs: list[Path]) -> None:
+    """Hand-edit one generated copy in a scanned workflow."""
+    path = workflow_dirs[0] / DRIFTED_WORKFLOW
+    text = path.read_text(encoding="utf-8")
+    assert_that(text).contains("set -euo pipefail")
+    path.write_text(text.replace("set -euo pipefail", "set -eu", 1), encoding="utf-8")
+
+
+def test_check_reports_installer_and_workflow_drift_together(
+    generator: ModuleType,
+    tree: tuple[Path, list[Path]],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The normal workflow check detects missing or stale installer generation."""
-    assert_that(generator.sync([], check=True, root=root)).is_equal_to(1)
-    assert_that(capsys.readouterr().err).contains("generated Trivy installer differs")
+    """One check run names a stale installer and a drifted workflow copy."""
+    root, workflow_dirs = tree
+    _stale_installer(root)
+    _drift_workflow(workflow_dirs)
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(1)
+    err = capsys.readouterr().err
+    assert_that(err).contains(INSTALLER_MESSAGE, WORKFLOW_MESSAGE, DRIFTED_WORKFLOW)
+    assert_that(err.count(INSTALLER_MESSAGE)).is_equal_to(1)
+
+
+def test_check_reports_a_stale_installer_alone(
+    generator: ModuleType,
+    tree: tuple[Path, list[Path]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A stale installer with in-sync workflows prints only the installer message."""
+    root, workflow_dirs = tree
+    _stale_installer(root)
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(1)
+    err = capsys.readouterr().err
+    assert_that(err.splitlines()).is_equal_to(
+        [f"sync-inline-blocks: {INSTALLER_MESSAGE}"],
+    )
+
+
+def test_check_reports_a_drifted_workflow_alone(
+    generator: ModuleType,
+    tree: tuple[Path, list[Path]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A drifted workflow with a current installer never mentions the installer."""
+    root, workflow_dirs = tree
+    _drift_workflow(workflow_dirs)
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(1)
+    err = capsys.readouterr().err
+    assert_that(err).contains(WORKFLOW_MESSAGE, DRIFTED_WORKFLOW)
+    assert_that(err).does_not_contain("Trivy installer")
+
+
+def test_write_mode_regenerates_installer_and_workflows_silently(
+    generator: ModuleType,
+    tree: tuple[Path, list[Path]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Write mode fixes both kinds of drift and reports no problem."""
+    root, workflow_dirs = tree
+    _stale_installer(root)
+    _drift_workflow(workflow_dirs)
+    assert_that(generator.sync(workflow_dirs, check=False, root=root)).is_equal_to(0)
+    captured = capsys.readouterr()
+    assert_that(captured.err).is_empty()
+    # The new installer also reaches every other copy of the Trivy block.
+    lines = captured.out.splitlines()
+    assert_that(lines).contains(f"updated {DRIFTED_WORKFLOW}")
+    assert_that(all(line.startswith("updated ") for line in lines)).is_true()
+    installer = root / "scripts/ci/bootstrap/install-verified-trivy.sh"
+    assert_that(installer.read_text(encoding="utf-8")).contains("version=9.8.7")
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(0)

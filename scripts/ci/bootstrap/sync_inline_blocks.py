@@ -216,6 +216,7 @@ def _report(
     totals: dict[str, int],
     drifted: list[str],
     broken: list[str],
+    installer_stale: bool = False,
 ) -> int:
     """Print every problem found by :func:`sync` and return the exit code.
 
@@ -224,11 +225,18 @@ def _report(
         totals: Marker pairs found per block id.
         drifted: Workflows whose generated copy differs from its source.
         broken: Per-workflow marker errors.
+        installer_stale: Whether the generated Trivy installer differs from
+            the central pins; reported first, beside any workflow problems.
 
     Returns:
         0 when there is nothing to report, 1 otherwise.
     """
-    problems = [f"sync-inline-blocks: {message}" for message in broken]
+    problems = []
+    if installer_stale:
+        problems.append(
+            "sync-inline-blocks: generated Trivy installer differs from central pins",
+        )
+    problems.extend(f"sync-inline-blocks: {message}" for message in broken)
     scanned = " ".join(str(path) for path in workflow_dirs)
     if not broken:
         problems.extend(
@@ -300,12 +308,9 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     Returns:
         Process exit code: 0 when in sync (or rewritten), 1 otherwise.
     """
-    if not sync_trivy_installer(root, check=check):
-        print(
-            "sync-inline-blocks: generated Trivy installer differs from central pins",
-            file=sys.stderr,
-        )
-        return 1
+    # Record installer drift and keep scanning, so one check run names every
+    # kind of drift instead of hiding the workflow copies behind the installer.
+    installer_stale = not sync_trivy_installer(root, check=check)
     bodies = {block_id: generated_body(block_id, root) for block_id in BLOCKS}
     totals = dict.fromkeys(BLOCKS, 0)
     drifted: list[str] = []
@@ -333,7 +338,7 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
         else:
             workflow.write_bytes(updated.encode("utf-8"))
             print(f"updated {workflow.name}")
-    return _report(workflow_dirs, totals, drifted, broken)
+    return _report(workflow_dirs, totals, drifted, broken, installer_stale)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
