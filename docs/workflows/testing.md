@@ -874,6 +874,66 @@ image; pair with `reusable-publish-quality-summary.yml` for a PR comment.
 `reusable-validate-lintro-version.yml` resolves or validates the pinned
 py-lintro digest used by the quality/testing reusables.
 
+### reusable-validate-lintro-version.yml
+
+Support tier: `internal` (see [Tiers](../catalog.md#tiers)). It exists for
+lgtm-ci's own workflows and lgtm-hq infrastructure and is not supported for
+other callers, so it carries none of the compatibility promises of a `stable`
+workflow. A repository outside this organisation that calls it anyway does so
+without support and should pin it by full commit SHA.
+
+**What is compared.** `scripts/ci/quality/validate-lintro-version.sh` takes the
+first `lintro==X.Y.Z` anywhere in the file named by the `pyproject` input
+(default `pyproject.toml`) and compares it with the lintro version printed by
+the pinned `py-lintro` image. The first match wins wherever it is, so a
+comment such as `# keep in sync: lintro==0.184.2` above the real pin is the
+version compared. Only an exact `==` pin matches; `>=` does not. A mismatch
+fails the check and the message names the file, the line and the version it
+found, for example:
+
+```text
+Version mismatch! pyproject.toml (0.184.1) != Docker image (0.184.2)
+Compared: first lintro==X.Y.Z in pyproject.toml, line 31 (lintro==0.184.1)
+Update pyproject.toml line 31 to: lintro==0.184.2
+```
+
+**Recommended: a real dependency pin.** Keep an exact pin in a dependency list
+that Renovate's `pep621` manager reads, ahead of any comment that repeats it:
+
+```toml
+[project.optional-dependencies]
+dev = [
+  "lintro==0.184.2",
+]
+```
+
+A comment satisfies the check but nothing moves it, so it has to be edited by
+hand after every image bump. A real pin is moved by dependency updates.
+
+**Group the image digest and the pin.** Put both in one Renovate group so one
+pull request usually moves them together. Renovate groups them only when both
+updates are pending in the same run, so an image bump can still arrive alone;
+the check then fails until the pin follows. The
+rule matches the image (updated through a custom regex manager on the file
+that holds its digest) and the PyPI package:
+
+```json
+{
+  "description": "Group lintro Docker image and PyPI package updates",
+  "groupName": "lintro",
+  "groupSlug": "lintro",
+  "matchPackageNames": ["ghcr.io/lgtm-hq/py-lintro", "lintro"]
+}
+```
+
+In this repository the rule is not in `renovate.json`; it comes from the
+shared preset it extends, `local>lgtm-hq/.github:renovate-config`. The image
+digest is tracked by the custom regex manager in this repository's
+`renovate.json` ("Track pinned py-lintro Docker image digests"). A repository
+that does not extend that preset adds the rule above to its own
+`packageRules` and a matching regex manager for the file that holds the
+digest.
+
 ### reusable-required-check.yml
 
 Org ruleset gate: asserts an upstream reusable job succeeded (and optional

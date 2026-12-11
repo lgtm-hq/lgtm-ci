@@ -3,7 +3,8 @@
 # Purpose: Validate that the lintro Docker image version matches pyproject.toml
 #
 # Ensures version consistency between the lintro container used in CI
-# and the version pinned in pyproject.toml for local development.
+# and the version pinned in pyproject.toml for local development. The version
+# compared is the first lintro==X.Y.Z anywhere in the file (a comment counts).
 #
 # Required environment variables:
 #   LINTRO_IMAGE  - Docker image reference (e.g. ghcr.io/lgtm-hq/py-lintro@sha256:...)
@@ -30,7 +31,15 @@ if [[ ! -f "$PYPROJECT" ]]; then
 fi
 
 # Extract pinned version from pyproject.toml (matches lintro==X.Y.Z)
-PYPROJECT_VERSION=$(grep -oE 'lintro==[0-9]+\.[0-9]+\.[0-9]+' "$PYPROJECT" | head -1 | sed 's/lintro==//' || true)
+# The first match anywhere in the file wins, including one inside a comment.
+# PYPROJECT_MATCH is "<line>:lintro==X.Y.Z" so a failure can name the line.
+PYPROJECT_MATCH=$(grep -noE 'lintro==[0-9]+\.[0-9]+\.[0-9]+' "$PYPROJECT" | head -1 || true)
+PYPROJECT_VERSION=""
+PYPROJECT_LINE=""
+if [[ -n "$PYPROJECT_MATCH" ]]; then
+	PYPROJECT_VERSION="${PYPROJECT_MATCH#*:lintro==}"
+	PYPROJECT_LINE="${PYPROJECT_MATCH%%:*}"
+fi
 if [[ -z "$PYPROJECT_VERSION" ]]; then
 	log_error "Could not find pinned lintro version (lintro==X.Y.Z) in $PYPROJECT"
 	log_error "Use an exact pin (==) instead of a minimum version (>=)"
@@ -50,7 +59,8 @@ log_info "Docker image has:    lintro==$DOCKER_VERSION"
 
 if [[ "$PYPROJECT_VERSION" != "$DOCKER_VERSION" ]]; then
 	log_error "Version mismatch! pyproject.toml ($PYPROJECT_VERSION) != Docker image ($DOCKER_VERSION)"
-	log_error "Update pyproject.toml to: lintro==$DOCKER_VERSION"
+	log_error "Compared: first lintro==X.Y.Z in $PYPROJECT, line $PYPROJECT_LINE (lintro==$PYPROJECT_VERSION)"
+	log_error "Update $PYPROJECT line $PYPROJECT_LINE to: lintro==$DOCKER_VERSION"
 	exit 1
 fi
 

@@ -27,7 +27,7 @@ _os() {
 	_os ubuntu 26.04
 	run check_playwright_runner_support 1.55.0
 	assert_failure
-	assert_output --partial "::error::Playwright 1.55.0"
+	assert_output --partial "::error::Playwright '1.55.0' has no browser builds"
 	assert_output --partial "1.61 or newer is required"
 	assert_output --partial "runner-image: ubuntu-24.04"
 }
@@ -79,6 +79,31 @@ _os() {
 	run check_playwright_runner_support ""
 	assert_success
 	assert_output --partial "::warning::"
+}
+
+@test "playwright_runner: an ordinary unparsed version is shown in the warning" {
+	_os ubuntu 26.04
+	run check_playwright_runner_support "next"
+	assert_success
+	assert_output --partial "::warning::Could not resolve the Playwright version (got 'next'); skipping"
+}
+
+@test "playwright_runner: a newline in an unparsed version starts no second workflow command" {
+	_os ubuntu 26.04
+	run check_playwright_runner_support $'bad\n::error::x'
+	assert_success
+	assert_equal "${#lines[@]}" 1
+	assert_output --partial "::warning::Could not resolve the Playwright version (got "
+	refute_line --regexp '^::error::'
+}
+
+@test "playwright_runner: a newline after a parsed version starts no second workflow command" {
+	_os ubuntu 26.04
+	run check_playwright_runner_support $'1.55.0\n::add-mask::x'
+	assert_failure
+	assert_equal "${#lines[@]}" 1
+	assert_output --partial "::error::Playwright "
+	refute_line --regexp '^::add-mask::'
 }
 
 # playwright_install_browsers (#1432). On Linux the apt helper installs the

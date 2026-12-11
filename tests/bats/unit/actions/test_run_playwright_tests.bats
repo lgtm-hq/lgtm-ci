@@ -579,7 +579,7 @@ _mock_playwright_cli() {
 	_mock_playwright_cli 1.55.0
 	run env STEP=install-browsers WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "::error::Playwright 1.55.0"
+	assert_output --partial "::error::Playwright '1.55.0'"
 	assert_output --partial "1.61 or newer is required"
 	assert_output --partial "Bump Playwright (@playwright/test"
 	assert_output --partial "runner-image: ubuntu-24.04"
