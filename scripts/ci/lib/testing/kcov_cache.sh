@@ -6,9 +6,9 @@
 #
 # Usage (from scripts/ci/actions/run-bats-tests.sh):
 #   source "scripts/ci/lib/testing/kcov_cache.sh"
-#   key="$(kcov_cache_key v43 <commit> <patch-file-or-empty> <recipe-sha256>)"
-#   kcov_cache_restore <stage-dir> "$key" v43 /usr/local          # 0: installed
-#   kcov_cache_populate <stage-dir> "$key" v43 <destdir-tree>      # 0: staged
+#   key="$(kcov_cache_key v44 <commit> <patch-file-or-empty> <recipe-sha256>)"
+#   kcov_cache_restore <stage-dir> "$key" v44 /usr/local          # 0: installed
+#   kcov_cache_populate <stage-dir> "$key" v44 <destdir-tree>      # 0: staged
 #   kcov_cache_install <tree> /usr/local                           # allowlisted copy
 #
 # Stage layout (the directory the workflow restores and saves):
@@ -53,7 +53,7 @@ KCOV_CACHE_TREE="tree"
 KCOV_CACHE_VERIFY_TIMEOUT_SECONDS=10
 KCOV_CACHE_KILL_AFTER=2s
 
-# What kcov v43's `make install` puts down (CMakeLists.txt, src/ and doc/
+# What kcov v44's `make install` puts down (CMakeLists.txt, src/ and doc/
 # CMakeLists.txt at the pinned commit): "<mode> <path> <required|optional>".
 # kcov-system-daemon is built on Linux only.
 _kcov_cache_manifest() {
@@ -62,7 +62,7 @@ _kcov_cache_manifest() {
 		"0755 bin/kcov-system-daemon optional" \
 		"0644 share/doc/kcov/ChangeLog required" \
 		"0644 share/doc/kcov/COPYING required" \
-		"0644 share/doc/kcov/COPYING.externals required" \
+		"0644 share/doc/kcov/COPYING.spdx required" \
 		"0644 share/man/man1/kcov.1 required"
 }
 
@@ -71,7 +71,7 @@ _kcov_cache_dirs() {
 	printf '%s\n' bin share share/doc share/doc/kcov share/man share/man/man1
 }
 
-# Print the version without its leading "v" (v43 -> 43).
+# Print the version without its leading "v" (v44 -> 44).
 _kcov_cache_bare_version() {
 	printf '%s' "${1#v}"
 }

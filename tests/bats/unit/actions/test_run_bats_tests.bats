@@ -28,7 +28,7 @@ setup() {
 	# The run identity shard manifests record and the aggregate checks.
 	export GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=abc123
 	# install-kcov (#886): never the runner's real kcov stage or /usr/local.
-	export KCOV_STAGE_DIR="$BATS_TEST_TMPDIR/kcov-stage/v43"
+	export KCOV_STAGE_DIR="$BATS_TEST_TMPDIR/kcov-stage/v44"
 	export KCOV_INSTALL_PREFIX="$BATS_TEST_TMPDIR/kcov-prefix"
 	export KCOV_SRC_DIR="$BATS_TEST_TMPDIR/kcov-src"
 	export KCOV_CACHE_SUDO=""
@@ -1189,8 +1189,7 @@ EOF2
 _kcov_key() {
 	bash -c 'source "$1/scripts/ci/versions.env"
 		source "$1/scripts/ci/lib/testing/kcov_cache.sh"
-		kcov_cache_key "$DEFAULT_KCOV_VERSION" "$DEFAULT_KCOV_COMMIT" \
-			"$1/scripts/ci/patches/kcov-v43-ansi-c-quotes.patch" \
+		kcov_cache_key "$DEFAULT_KCOV_VERSION" "$DEFAULT_KCOV_COMMIT" "" \
 			"$(kcov_cache_recipe_digest "$1/scripts/ci/actions/run-bats-tests.sh")"' _ "$PROJECT_ROOT"
 }
 
@@ -1201,23 +1200,23 @@ _fake_kcov() {
 	chmod +x "$1"
 }
 
-# Fill <tree> with what kcov v43's make install puts down; its kcov runs
-# <body> (default: print "kcov v43").
+# Fill <tree> with what kcov v44's make install puts down; its kcov runs
+# <body> (default: print "kcov v44").
 _fill_kcov_tree() {
-	local tree="$1" body="${2:-echo kcov v43}"
+	local tree="$1" body="${2:-echo kcov v44}"
 	_fake_kcov "$tree/bin/kcov" "$body"
 	_fake_kcov "$tree/bin/kcov-system-daemon" "exit 0"
 	mkdir -p "$tree/share/doc/kcov" "$tree/share/man/man1"
 	echo changelog >"$tree/share/doc/kcov/ChangeLog"
 	echo copying >"$tree/share/doc/kcov/COPYING"
-	echo externals >"$tree/share/doc/kcov/COPYING.externals"
+	echo spdx >"$tree/share/doc/kcov/COPYING.spdx"
 	echo manpage >"$tree/share/man/man1/kcov.1"
 }
 
 # Stage a kcov tree whose kcov runs <body>, stamped with <key> (default: the
 # current key).
 _stage_kcov() {
-	local body="${1:-echo kcov v43}" key="${2-$(_kcov_key)}"
+	local body="${1:-echo kcov v44}" key="${2-$(_kcov_key)}"
 	_fill_kcov_tree "$KCOV_STAGE_DIR/tree" "$body"
 	printf '%s\n' "$key" >"$KCOV_STAGE_DIR/cache-key"
 }
@@ -1266,11 +1265,11 @@ _assert_fell_through() {
 	run cat "$BATS_TEST_TMPDIR/out"
 	assert_line "cache-key=$(_kcov_key)"
 	assert_line "stage-dir=$KCOV_STAGE_DIR"
-	assert_line --regexp '^cache-key=lgtm-kcov-v43-a39874f938ce13f7a65f253120d1ec946b349ffe-[0-9a-f]{64}-r[0-9a-f]{64}-ubuntu24-ubuntu24\.04-x64$'
+	assert_line --regexp '^cache-key=lgtm-kcov-v44-d58aaa2e4d1e7448a138fb86504f21001d9294f6-nopatch-r[0-9a-f]{64}-ubuntu24-ubuntu24\.04-x64$'
 }
 
 @test "kcov-cache-key: an unchecked version override or an unknown OS keys nothing (#886)" {
-	run run_coverage STEP=kcov-cache-key GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" KCOV_VERSION=v44
+	run run_coverage STEP=kcov-cache-key GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" KCOV_VERSION=v45
 	assert_success
 	assert_output --partial "the cache is skipped"
 	run grep -Fx "cache-key=" "$BATS_TEST_TMPDIR/out"
@@ -1323,10 +1322,10 @@ _assert_fell_through() {
 	_stage_kcov
 	run env STEP=install-kcov bash "$SCRIPT"
 	assert_success
-	assert_output --partial "::notice title=kcov cache::kcov v43 restored from cache ($(_kcov_key))"
+	assert_output --partial "::notice title=kcov cache::kcov v44 restored from cache ($(_kcov_key))"
 	refute_output --partial "::warning"
 	run "$KCOV_INSTALL_PREFIX/bin/kcov" --version
-	assert_output "kcov v43"
+	assert_output "kcov v44"
 	run ls -l "$KCOV_INSTALL_PREFIX/bin/kcov" "$KCOV_INSTALL_PREFIX/share/man/man1/kcov.1"
 	assert_line --regexp '^-rwxr-xr-x.*/bin/kcov$'
 	assert_line --regexp '^-rw-r--r--.*/share/man/man1/kcov\.1$'
@@ -1345,25 +1344,25 @@ _assert_fell_through() {
 	run env STEP=install-kcov bash "$SCRIPT"
 	_assert_fell_through
 	assert_output --partial '::warning title=kcov cache unusable::'
-	assert_output --partial '--version reported "kcov v42", expected exactly "kcov v43"; building from source'
+	assert_output --partial '--version reported "kcov v42", expected exactly "kcov v44"; building from source'
 }
 
 @test "install-kcov: extra --version output is a mismatch, not a match (#886)" {
 	_kcov_build_recorders
 	_fake_ldd
-	_stage_kcov 'echo kcov v43; echo "warning: something odd"'
+	_stage_kcov 'echo kcov v44; echo "warning: something odd"'
 	run env STEP=install-kcov bash "$SCRIPT"
 	_assert_fell_through
-	assert_output --partial '--version reported "kcov v43 (and 1 more line(s))"'
+	assert_output --partial '--version reported "kcov v44 (and 1 more line(s))"'
 }
 
 @test "install-kcov: a stage built for another key falls through to the source build (#886)" {
 	_kcov_build_recorders
 	_fake_ldd
-	_stage_kcov 'echo kcov v43' 'lgtm-kcov-v43-other'
+	_stage_kcov 'echo kcov v44' 'lgtm-kcov-v44-other'
 	run env STEP=install-kcov bash "$SCRIPT"
 	_assert_fell_through
-	assert_output --partial "was built for 'lgtm-kcov-v43-other', not '$(_kcov_key)'; building from source"
+	assert_output --partial "was built for 'lgtm-kcov-v44-other', not '$(_kcov_key)'; building from source"
 }
 
 @test "install-kcov: a broken, non-executable or missing staged binary falls through (#886)" {
@@ -1455,15 +1454,15 @@ _assert_fell_through() {
 	_kcov_build_recorders
 	run env STEP=install-kcov bash "$SCRIPT"
 	assert_failure 100
-	assert_output --partial "kcov cache: no staged build at $KCOV_STAGE_DIR; building kcov v43 from source"
+	assert_output --partial "kcov cache: no staged build at $KCOV_STAGE_DIR; building kcov v44 from source"
 	refute_output --partial "::warning"
 }
 
 # A source build that succeeds: apt, clone (at the pinned commit and tag),
-# patch, cmake and make all succeed. `make install` writes CMake's
+# cmake and make all succeed. `make install` writes CMake's
 # install_manifest.txt into the build directory (failing when it cannot) and
-# puts down kcov v43's files under DESTDIR; the kcov reports MOCK_KCOV_REPORT
-# (default "kcov v43"). sudo runs its command, then makes that manifest
+# puts down kcov v44's files under DESTDIR; the kcov reports MOCK_KCOV_REPORT
+# (default "kcov v44"). sudo runs its command, then makes that manifest
 # read-only, as a root-owned one is to the unprivileged runner. make and sudo
 # log to one ordered file.
 _kcov_build_succeeds() {
@@ -1478,8 +1477,8 @@ echo "$*" >>"${BATS_TEST_TMPDIR}/mock_calls_git"
 [[ "$1" == -C ]] && shift 2
 case "$1" in
 clone) mkdir -p "${@: -1}" ;;
-rev-parse) echo a39874f938ce13f7a65f253120d1ec946b349ffe ;;
-describe) echo v43 ;;
+rev-parse) echo d58aaa2e4d1e7448a138fb86504f21001d9294f6 ;;
+describe) echo v44 ;;
 esac
 exit 0
 EOF2
@@ -1497,10 +1496,10 @@ if [[ -e install_manifest.txt && ! -w install_manifest.txt ]]; then
 fi
 root="${destdir}${KCOV_INSTALL_PREFIX}"
 mkdir -p "$root/bin" "$root/share/doc/kcov" "$root/share/man/man1"
-printf '#!/usr/bin/env bash\necho "%s"\n' "${MOCK_KCOV_REPORT:-kcov v43}" >"$root/bin/kcov"
+printf '#!/usr/bin/env bash\necho "%s"\n' "${MOCK_KCOV_REPORT:-kcov v44}" >"$root/bin/kcov"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$root/bin/kcov-system-daemon"
 chmod +x "$root/bin/kcov" "$root/bin/kcov-system-daemon"
-for f in ChangeLog COPYING COPYING.externals; do echo "$f" >"$root/share/doc/kcov/$f"; done
+for f in ChangeLog COPYING COPYING.spdx; do echo "$f" >"$root/share/doc/kcov/$f"; done
 echo man >"$root/share/man/man1/kcov.1"
 echo "$root/bin/kcov" >install_manifest.txt
 EOF2
@@ -1528,38 +1527,39 @@ EOF2
 	_kcov_build_succeeds
 	run env STEP=install-kcov GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" bash "$SCRIPT"
 	assert_success
-	assert_output --partial "kcov cache: staged kcov v43 at $KCOV_STAGE_DIR ($(_kcov_key))"
+	assert_output --partial "kcov cache: staged kcov v44 at $KCOV_STAGE_DIR ($(_kcov_key))"
 	refute_output --partial "::warning"
 	run cat "$BATS_TEST_TMPDIR/out"
 	assert_line "stage-ready=true"
 	run cat "$KCOV_STAGE_DIR/cache-key"
 	assert_output "$(_kcov_key)"
 	run "$KCOV_STAGE_DIR/tree/bin/kcov" --version
-	assert_output "kcov v43"
+	assert_output "kcov v44"
 	run "$KCOV_INSTALL_PREFIX/bin/kcov" --version
-	assert_output "kcov v43"
+	assert_output "kcov v44"
 	assert [ ! -e "$KCOV_STAGE_DIR.partial" ]
 
 	# One make install, into the DESTDIR, before any sudo; sudo never runs make.
 	run grep -n '' "$CALL_ORDER"
-	assert_line --regexp '^2:make install DESTDIR=.*/kcov-stage/v43\.partial/destdir$'
+	assert_line --regexp '^2:make install DESTDIR=.*/kcov-stage/v44\.partial/destdir$'
 	run grep -c '^make .*install' "$CALL_ORDER"
 	assert_output "1"
 	run grep -c '^sudo make' "$CALL_ORDER"
 	assert_output "0"
-	run grep -c '^sudo install -m 0755 .*/kcov-stage/v43/tree/bin/kcov ' "$CALL_ORDER"
+	run grep -c '^sudo install -m 0755 .*/kcov-stage/v44/tree/bin/kcov ' "$CALL_ORDER"
 	assert_output "1"
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_cmake"
 	assert_output "-DCMAKE_INSTALL_PREFIX=$KCOV_INSTALL_PREFIX .."
+	# No kcov patch to apply: the pinned release carries the ANSI-C quote fix (kcov#501).
 	run grep -c '^apply ' "${BATS_TEST_TMPDIR}/mock_calls_git"
-	assert_output "1"
+	assert_output "0"
 
 	# The next run restores that stage without apt, clone or build.
 	rm -f "${BATS_TEST_TMPDIR}"/mock_calls_* "$KCOV_INSTALL_PREFIX/bin/kcov"
 	_kcov_build_recorders
 	run env STEP=install-kcov bash "$SCRIPT"
 	assert_success
-	assert_output --partial "kcov v43 restored from cache"
+	assert_output --partial "kcov v44 restored from cache"
 	assert [ ! -e "${BATS_TEST_TMPDIR}/mock_calls_python3" ]
 	assert [ ! -e "${BATS_TEST_TMPDIR}/mock_calls_git" ]
 }

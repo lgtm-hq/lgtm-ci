@@ -291,7 +291,7 @@ only and never write the cache through these steps. Both cache steps carry
 `timeout-minutes: 5` and `continue-on-error: true`.
 
 "Install kcov for coverage" installs from the stage only when it was staged
-for the same key, its `tree/` holds exactly kcov v43's install set (`bin/kcov`,
+for the same key, its `tree/` holds exactly kcov v44's install set (`bin/kcov`,
 optionally `bin/kcov-system-daemon`, the three files under
 `share/doc/kcov/` and `share/man/man1/kcov.1`) with no symlink, special file
 or other file, `ldd` (bounded by `timeout`) confirms every shared library of

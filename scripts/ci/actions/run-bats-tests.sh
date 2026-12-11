@@ -461,25 +461,21 @@ coverage_not_applicable() {
 # scripts/ci/lib/testing/kcov_cache.sh, is the kcov build recipe: its digest
 # is part of the cache key (#886), so a change here never restores a stage
 # built by the previous recipe.
-# Resolve KCOV_VERSION, the patch the build applies (empty for none) and the
-# exact cache key. Sets KCOV_VERSION, KCOV_PATCH, KCOV_KEY, KCOV_STAGE.
+# Resolve KCOV_VERSION and the exact cache key. Sets KCOV_VERSION, KCOV_KEY,
+# KCOV_STAGE. The build applies no patch, so the key's patch part is empty.
 kcov_resolve_cache() {
 	# shellcheck source=../versions.env
 	source "$SCRIPT_DIR/../versions.env"
 	# shellcheck source=../lib/testing/kcov_cache.sh
 	source "$SCRIPT_DIR/../lib/testing/kcov_cache.sh"
 	KCOV_VERSION="${KCOV_VERSION:-$DEFAULT_KCOV_VERSION}"
-	KCOV_PATCH=""
-	if [[ "$KCOV_VERSION" == "v43" ]]; then
-		KCOV_PATCH="$SCRIPT_DIR/../patches/kcov-v43-ansi-c-quotes.patch"
-	fi
 	# The commit the source build checks: an override, else the committed pin
 	# for the pinned version only. An unchecked override keys nothing.
 	local commit="${KCOV_COMMIT:-}"
 	if [[ -z "$commit" && "$KCOV_VERSION" == "$DEFAULT_KCOV_VERSION" ]]; then
 		commit="$DEFAULT_KCOV_COMMIT"
 	fi
-	KCOV_KEY="$(kcov_cache_key "$KCOV_VERSION" "$commit" "$KCOV_PATCH" \
+	KCOV_KEY="$(kcov_cache_key "$KCOV_VERSION" "$commit" "" \
 		"$(kcov_cache_recipe_digest "$SCRIPT_DIR/run-bats-tests.sh")")"
 	KCOV_STAGE="${KCOV_STAGE_DIR:-${HOME}/.cache/lgtm-kcov/${KCOV_VERSION}}"
 }
@@ -540,15 +536,6 @@ if [[ "$STEP" == "install-kcov" ]]; then
 	if [[ "$CURRENT_TAG" != "$KCOV_VERSION" ]]; then
 		echo "::error::Tag mismatch: expected $KCOV_VERSION, got $CURRENT_TAG"
 		exit 1
-	fi
-
-	# Backport kcov#501 until a release includes it. Bash 5.3 traces Bats
-	# 1.14's saved traps with ANSI-C quotes; v43 misreads escaped apostrophes
-	# as multiline strings and silently drops subsequent coverage events.
-	# Apply only to v43, after verifying its source commit; overrides of newer
-	# releases must not receive a patch they may already contain.
-	if [[ -n "$KCOV_PATCH" ]]; then
-		git apply "$KCOV_PATCH"
 	fi
 
 	# Build, then install once, unprivileged, into a DESTDIR (mkdir -p for

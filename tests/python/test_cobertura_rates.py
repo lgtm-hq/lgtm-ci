@@ -24,9 +24,16 @@ HEAD = '<?xml version="1.0" ?>\n'
 KCOV_DOCTYPE = "<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>\n"
 
 
-#: coverage.py 7.x and kcov v43 roots (kcov writes the inert DOCTYPE).
+#: coverage.py 7.x, kcov v43 and kcov v44 roots (kcov writes the inert DOCTYPE;
+#: v44 reports zero branches with branches-covered/branches-valid).
 COVERAGE_PY_DOC = f'{HEAD}<coverage line-rate="0.85" branch-rate="0.80"></coverage>'
 KCOV_DOC = f'{HEAD}{KCOV_DOCTYPE}<coverage line-rate="0.950" branch-rate="1.0"/>'
+KCOV_V44_DOC = (
+    f"{HEAD}{KCOV_DOCTYPE}"
+    '<coverage line-rate="0.950" lines-covered="19" lines-valid="20" branch-rate="1.0" '
+    'branches-covered="0" branches-valid="0" complexity="1.0" version="1.9" '
+    'timestamp="1"/>'
+)
 
 
 @pytest.fixture(name="reader", scope="module")
@@ -69,6 +76,11 @@ def _rates(tmp_path: Path, document: str | bytes) -> tuple[str, str]:
             KCOV_DOC,
             "95.00 100.00",
             id="kcov-v43-doctype",
+        ),
+        pytest.param(
+            KCOV_V44_DOC,
+            "95.00 100.00",
+            id="kcov-v44-zero-branches",
         ),
         pytest.param(
             f'{HEAD}<coverage line-rate="0.9"/>',
