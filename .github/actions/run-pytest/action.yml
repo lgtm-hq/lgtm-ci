@@ -158,6 +158,8 @@ runs:
         STEP: parse
         RESULTS_FILE: pytest-results.json
         COVERAGE_FILE: ${{ steps.run.outputs.coverage-file }}
+        # The run's JUnit report: the expected failures' marker reasons (#1833).
+        JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"
 
     - name: Generate summary

@@ -35,15 +35,18 @@ _step_block() {
 @test "uv-sync-frozen: project-scoped uv run calls in the Python test path are --frozen" {
 	# A plain `uv run` re-locks and re-syncs the project on every call, which
 	# would reintroduce the cold-cache fetch right after the frozen install.
+	# `if uv run` covers the JUnit probe (#1833) as `if ! uv run` covers the
+	# setup step's import checks.
 	run bash -c "
-		grep -nE '^[[:space:]]*(if ! )?uv run' \
+		grep -nE '^[[:space:]]*(if (! )?)?uv run' \
 			'${PROJECT_ROOT}/scripts/ci/actions/run-pytest.sh' \
 			'${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh' \
 			| grep -v 'uv run --frozen' || true
 	"
 	assert_output ""
+	# Two import checks, the JUnit probe and the test run itself.
 	run grep -c 'uv run --frozen' "${PROJECT_ROOT}/scripts/ci/actions/run-pytest.sh"
-	assert_output "3"
+	assert_output "4"
 }
 
 @test "uv-sync-frozen: setup-python.sh deps step uses --frozen in both branches" {

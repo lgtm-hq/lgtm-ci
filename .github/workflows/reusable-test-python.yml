@@ -1487,6 +1487,9 @@ jobs:
             ${{ steps.run.outputs.coverage-file != '' &&
             format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
             || '' }}
+          # The run's JUnit report, an absolute path: the expected failures'
+          # marker reasons (#1833).
+          JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           MATRIX_KEY: python-version
           MATRIX_VALUE: ${{ matrix.python-version }}

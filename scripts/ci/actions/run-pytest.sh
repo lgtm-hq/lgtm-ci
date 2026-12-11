@@ -18,7 +18,13 @@
 #   RESULTS_FILE - summary step: results.v1 document to render
 #   JUNIT_FILE - parse step (optional): pytest JUnit report of the same run;
 #                its marker reasons replace the JSON report's for expected
-#                failures (#1686). The reusable does not set it today.
+#                failures (#1686). The action and the reusable pass the run
+#                step's junit-file output (#1833).
+#
+# Outputs of the run step: exit-code, results-file, coverage-file and
+# junit-file, the JUnit report of the run: the caller's own --junitxml file
+# when the caller asked for one, else a file under RUNNER_TEMP that the run
+# adds with --junitxml.
 
 set -euo pipefail
 
@@ -30,6 +36,47 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
+
+# Decide the JUnit report of the run (#1833) from PYTEST_ARGS, the arguments
+# of the real run without a --junitxml of ours. pytest_junit_probe.py lets
+# the caller's own pytest parse them (command line, PYTEST_ADDOPTS, the
+# configuration file's addopts) and stops before collection.
+# Sets: junit_file (the report the parse step reads, empty for none) and
+#       JUNIT_ADDED (true when the run must add --junitxml="$junit_file").
+pytest_junit_choose() {
+	local probe_out state="failed" path=""
+	JUNIT_ADDED="false"
+	junit_file=""
+	probe_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-probe.XXXXXX")"
+	if uv run --frozen python -I "$SCRIPT_DIR/../lib/testing/pytest_junit_probe.py" \
+		"$probe_out" "${PYTEST_ARGS[@]}" >/dev/null 2>&1; then
+		state="$(jq -r '.state // "failed"' "$probe_out" 2>/dev/null || echo failed)"
+		path="$(jq -r '.path // ""' "$probe_out" 2>/dev/null || true)"
+	fi
+	rm -f "$probe_out"
+
+	case "$state" in
+	none)
+		junit_file="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-junit.XXXXXX")/junit.xml"
+		JUNIT_ADDED="true"
+		;;
+	caller)
+		# A path that cannot travel as a step output is left alone: the
+		# caller's report is still written, the parse step just does not read it.
+		if [[ "$path" == /* && "$path" != *$'\n'* && "$path" != *$'\r'* ]]; then
+			junit_file="$path"
+		fi
+		log_info "pytest already writes a JUnit report; the parse step reads the caller's file"
+		;;
+	unavailable)
+		log_info "pytest's junitxml plugin is disabled; expected failures keep the JSON report's reasons"
+		;;
+	*)
+		log_warn "Could not read pytest's options before the run; no JUnit report is added," \
+			"so expected failures keep the JSON report's reasons"
+		;;
+	esac
+}
 
 case "$STEP" in
 setup)
@@ -112,6 +159,15 @@ run)
 		PYTEST_ARGS+=("${EXTRA_ARRAY[@]}")
 	fi
 
+	# A JUnit report of the same run gives the parse step the expected
+	# failures' marker reasons (#1833). pytest keeps one --junitxml and the
+	# last one wins, so the run adds its own only when the caller asked for
+	# none; the caller's file is read instead.
+	pytest_junit_choose
+	if [[ "$JUNIT_ADDED" == "true" ]]; then
+		PYTEST_ARGS+=("--junitxml=$junit_file")
+	fi
+
 	log_info "Running pytest with args: ${PYTEST_ARGS[*]}"
 
 	exit_code=0
@@ -122,6 +178,10 @@ run)
 
 	if [[ -f "pytest-results.json" ]]; then
 		set_github_output "results-file" "pytest-results.json"
+	fi
+
+	if [[ -n "$junit_file" && -f "$junit_file" ]]; then
+		set_github_output "junit-file" "$junit_file"
 	fi
 
 	if [[ "$COVERAGE" == "true" ]]; then
