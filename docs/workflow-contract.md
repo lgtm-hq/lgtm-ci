@@ -252,8 +252,8 @@ How it works:
   egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
   ```
 
-  Expression `==` ignores case, so `AUDIT` opts out too; ` audit` with a space
-  does not. A reusable workflow resolves `vars` to its caller's variables.
+  Expression `==` ignores case, so `AUDIT` opts out too; `audit` with a
+  leading or trailing space does not. A reusable workflow resolves `vars` to its caller's variables.
   Every job follows it, the Rust publishing jobs, Docker builds, AI review,
   the release failure notifier and Scorecard (`publish_results: true`)
   included. There is no second switch and no exempt job.

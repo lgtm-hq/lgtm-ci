@@ -85,7 +85,7 @@ their allowlist presets and invoke `step-security/harden-runner` directly.
 > Scorecards job cannot run either step, so its own agent is not verified (its
 > `egress-preset` job still rejects audit first). See
 > [Harden-runner agent verification](docs/workflow-contract.md#harden-runner-agent-verification-1203).
-
+>
 > **Opting out of egress blocking (#1790).** Blocking stays the default. A
 > repository or organisation variable `LGTM_CI_EGRESS_POLICY` set to `audit`
 > (case ignored) runs every job of every reusable workflow with harden-runner
