@@ -131,7 +131,11 @@ env:
     {"github-tooling":"github.com:443 api.github.com:443 codeload.github.com:443
     objects.githubusercontent.com:443 raw.githubusercontent.com:443
     release-assets.githubusercontent.com:443 uploads.github.com:443
-    pipelines.actions.githubusercontent.com:443"}
+    pipelines.actions.githubusercontent.com:443",
+    "dependency-review":"github.com:443 api.github.com:443 codeload.github.com:443
+    objects.githubusercontent.com:443 raw.githubusercontent.com:443
+    release-assets.githubusercontent.com:443 uploads.github.com:443
+    pipelines.actions.githubusercontent.com:443 api.securityscorecards.dev:443 api.deps.dev:443"}
   # lgtm-ci-egress-presets:end
 
 jobs:
