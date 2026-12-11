@@ -91,7 +91,7 @@ pair not merged) by at most the number of test cases whose last `<failure>`, `<e
 that child follows another outcome child (which only a teardown expected failure produces). The
 count cannot be exact: pytest writes a passing call's teardown expected failure exactly like a
 plain expected failure. The suite holding those test cases must carry `tests`, `failures`, `errors`
-and `skipped`, as pytest always does, and an enclosing element's `tests`, where present, must count
+and `skipped`, each counting child elements, as pytest's always do, and an enclosing element's `tests`, where present, must count
 the same extra tests.
 The test still counts once: a passing call with a teardown expected failure is an expected failure,
 listed with the first `pytest.xfail` element's `message` (the marker's reason when the test is

@@ -5504,8 +5504,8 @@ what the aggregate and the publishers glob with `**/results.json`.
     suite's `tests`. The JUnit reader (`junit_cases.py`) accepts a `tests`
     that exceeds the test cases by at most the number of such test cases
     and at least the number where that child follows another outcome, in
-    a suite that declares `failures`, `errors` and `skipped`, and no other
-    mismatch (#1832). The test keeps one outcome: a passing
+    a suite whose `failures`, `errors` and `skipped` count child elements,
+    and no other mismatch (#1832). The test keeps one outcome: a passing
     call is an expected failure, a failed call stays failed. The accepted
     shape is in
     [junit-artifact.md](junit-artifact.md#totals-must-agree-with-the-test-cases).

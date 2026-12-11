@@ -155,8 +155,9 @@ class _Suite:
         # cases, as pytest 9.2 writes them (#1832). The extra tests are at
         # most one per case whose last child is <skipped type="pytest.xfail">
         # and at least one per case where that child follows another outcome.
-        # pytest always declares the three outcome totals; without them a
-        # dropped failing case could pass for an extra test.
+        # pytest always declares the three outcome totals and counts child
+        # elements in them; without that a dropped failing case could pass
+        # for an extra test.
         counted = len(merged) + nested
         extra = 0 if tests is None else tests - counted
         # A total that counts both halves of a pair a nested suite already
@@ -183,13 +184,16 @@ class _Suite:
             extra: Tests the suite declares beyond the cases it holds.
 
         Returns:
-            True when the three outcome totals are declared and ``extra`` lies
-            between the cases that must and the cases that may carry one.
+            True when the three outcome totals are declared and count child
+            elements, as pytest's do, and ``extra`` lies between the cases
+            that must and the cases that may carry one.
         """
-        declared = all(_count_attr(self.attrs, attr) is not None for attr, _ in _TOTALS)
+        elements = self.child_elements
+        totals = {kind: _count_attr(self.attrs, attr) for attr, kind in _TOTALS}
+        by_element = all(totals[kind] == elements[kind] for kind in totals)
         certain = sum(case.teardown_xfail for case in cases)
         possible = sum(case.last_xfail for case in cases)
-        return declared and certain <= extra <= possible
+        return by_element and certain <= extra <= possible
 
     def absorb(self, child: _Suite, tests: list[_Case]) -> None:
         """Add a closed nested suite's counts to this one."""

@@ -299,6 +299,18 @@ _TEARDOWN_PAIR = f'{_FAILED_CASE}<testcase name="t"><error/></testcase>'
             ),
             "tests=3 but the report holds 2 test(s)",
         ),
+        # Extra tests with an outcome total that counts cases, not elements:
+        # pytest writes skipped="2" for this case.
+        (
+            _suite(
+                f'<testcase name="a">{_XFAIL}{_XFAIL}</testcase>',
+                tests=2,
+                failures=0,
+                errors=0,
+                skipped=1,
+            ),
+            "tests=2 but the report holds 1 test(s)",
+        ),
         # Extra tests without the outcome totals pytest always declares.
         (
             _suite(f'<testcase name="a">{_XFAIL}</testcase>' * 2, tests=3),
