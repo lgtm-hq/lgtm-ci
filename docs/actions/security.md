@@ -150,7 +150,10 @@ effective policy: `audit` only when the caller opted out with the
 A requested `audit` passes the `strict` and `hardened` tiers only when the
 effective policy is `audit`, with a warning, `effective-policy: audit` and
 `enforce-egress: false`; otherwise it fails as before, and the error names the
-variable.
+variable. The action trusts the effective policy it is given: it stops an
+opt-out through `egress-policy` alone, and it neither reads the variable nor
+checks that egress is enforced. A direct caller that passes `audit` as both
+inputs has chosen audit for its own job.
 
 ## validate-action-pinning
 

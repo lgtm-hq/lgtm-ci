@@ -302,8 +302,9 @@ Before opting out:
 - **An environment can decide for one job.** A job with `environment:` also
   reads an environment-level `LGTM_CI_EGRESS_POLICY`, which outranks the
   repository and organisation values, so one environment can opt a single job
-  out or hold it at `block`. This follows GitHub's variable precedence and is
-  to be confirmed by the live fixture run of #1790.
+  out or hold it at `block`. This follows GitHub's variable precedence. The
+  live runs of #1790 showed the repository value reaching a job with
+  `environment:`; an environment-level value overriding it was not tested.
 - **An adopter who may send nothing to a third party** must not opt out with
   this variable, because the agent still runs and reports. Use a copy
   generated with the `none` profile instead
