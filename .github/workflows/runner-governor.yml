@@ -44,7 +44,7 @@ jobs:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          # Block on every run, dry-runs included: audit is rejected (#1203).
+          # Block on every run, dry-runs included, unless the variable opts out (#1790).
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['runner-governor'] }}
 
