@@ -251,7 +251,13 @@ _TEARDOWN_PAIR = f'{_FAILED_CASE}<testcase name="t"><error/></testcase>'
     [
         # One more extra test than there are candidate test cases.
         (
-            _suite(f'<testcase name="a">{_XFAIL}</testcase>', tests=3),
+            _suite(
+                f'<testcase name="a">{_XFAIL}</testcase>',
+                tests=3,
+                failures=0,
+                errors=0,
+                skipped=1,
+            ),
             "tests=3 but the report holds 1 test(s)",
         ),
         # Fewer tests than test cases.
@@ -261,17 +267,35 @@ _TEARDOWN_PAIR = f'{_FAILED_CASE}<testcase name="t"><error/></testcase>'
         ),
         # The expected failure is not the case's last child.
         (
-            _suite(f'<testcase name="a">{_XFAIL}<failure/></testcase>', tests=2),
+            _suite(
+                f'<testcase name="a">{_XFAIL}<failure/></testcase>',
+                tests=2,
+                failures=1,
+                errors=0,
+                skipped=1,
+            ),
             "tests=2 but the report holds 1 test(s)",
         ),
         # A plain skip is not an expected failure.
         (
-            _suite(f'<testcase name="a">{_SKIP}</testcase>', tests=2),
+            _suite(
+                f'<testcase name="a">{_SKIP}</testcase>',
+                tests=2,
+                failures=0,
+                errors=0,
+                skipped=1,
+            ),
             "tests=2 but the report holds 1 test(s)",
         ),
         # Extra tests on top of pytest's pair, beyond the candidates.
         (
-            _suite(f'{_TEARDOWN_PAIR}<testcase name="b">{_XFAIL}</testcase>', tests=5),
+            _suite(
+                f'{_TEARDOWN_PAIR}<testcase name="b">{_XFAIL}</testcase>',
+                tests=5,
+                failures=1,
+                errors=1,
+                skipped=1,
+            ),
             "tests=5 but the report holds 3 test(s)",
         ),
         # An enclosing suite counting both halves of a pair its nested suite
