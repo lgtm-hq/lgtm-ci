@@ -300,6 +300,22 @@ def sync_trivy_installer(root: Path, check: bool) -> bool:
     return True
 
 
+def _workflows(workflow_dirs: Sequence[Path]) -> list[Path]:
+    """Return every workflow file in some directories, sorted per directory.
+
+    Args:
+        workflow_dirs: Directories holding ``*.yml`` and ``*.yaml`` workflows.
+
+    Returns:
+        The workflow paths, in directory order.
+    """
+    return [
+        path
+        for directory in workflow_dirs
+        for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    ]
+
+
 def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     """Rewrite or check every workflow in some directories.
 
@@ -324,12 +340,7 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     totals = dict.fromkeys(BLOCKS, 0)
     drifted: list[str] = []
     broken: list[str] = []
-    workflows = [
-        path
-        for directory in workflow_dirs
-        for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
-    ]
-    for workflow in workflows:
+    for workflow in _workflows(workflow_dirs):
         # Bytes, not read_text(): newline translation would hide a CRLF in a
         # copy and rewrite every line outside the markers on sync.
         text = workflow.read_bytes().decode("utf-8")
