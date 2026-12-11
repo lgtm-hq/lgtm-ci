@@ -5661,15 +5661,11 @@ what the aggregate and the publishers glob with `**/results.json`.
   (bats prints them as `ok`); they are reported under `tests-skipped`.
 - Expected failures and unexpected passes (#1685), per parser:
   - **pytest** (pytest-json-report): `summary.xfailed` and `summary.xpassed`,
-    always written (0 included). The reasons come from the per-test
-    entries. pytest-json-report 1.5.0 does not serialise pytest's
-    `wasxfail`, so the reason is the xfailed stage's `crash.message`: for
-    `pytest.xfail("...")` and `xfail(run=False)` that is the xfail reason
-    (the `_pytest.outcomes.XFailed:` prefix removed); for a marked test that
-    raised, it is the exception it raised, because the marker's `reason=`
-    text is not in the report. A stage `wasxfail` string (added by a conftest
-    hook) is preferred when present. A summary-only report
-    (`--json-report-summary`) gives counts and no list.
+    always written (0 included). The list and its reasons come from the
+    per-test entries, with the marker reasons of a JUnit report of the same
+    run when there is one; the sources and their order are in
+    [Expected-failure reasons from pytest](#expected-failure-reasons-from-pytest).
+    A summary-only report (`--json-report-summary`) gives counts and no list.
   - **JUnit**: pytest's `<skipped type="pytest.xfail">` elements move from
     skipped to `xfailed`. Only real elements count: CDATA sections (captured
     `<system-out>`) and comments are removed before counting, so a test log
@@ -5712,6 +5708,106 @@ what the aggregate and the publishers glob with `**/results.json`.
   the rust aggregate runs with `TESTS_TOTAL_EXCLUDES_SKIPPED=true` and its
   publisher call sets `tests-total-excludes-skipped: true`, while
   `counts.total` in the document is the inclusive count.
+
+### Expected-failure reasons from pytest
+
+pytest-json-report (1.5.0) does not keep pytest's `report.wasxfail`, the
+reason of an expected failure, so the pytest parser (`pytest_results_v1` in
+`scripts/ci/lib/testing/parse/pytest.sh`, the parse step of `run-pytest.sh`)
+reads each listed test's reason from the first of these sources that has one:
+
+1. **The JUnit report of the same run** (`JUNIT_FILE`, the third argument of
+   `pytest_results_v1`): the `message` of the test's
+   `<skipped type="pytest.xfail">`, found by pytest's JUnit `classname` and
+   `name` for the JSON test id (#1686). It is used when the report is
+   readable and has an entry for the test; an unreadable report is ignored
+   as a whole.
+2. **A stage `wasxfail` string** in the JSON report, which pytest-json-report
+   writes only when the project's conftest hook below adds it.
+3. **The xfailed stage's `crash.message`**: for `pytest.xfail("...")` and
+   `xfail(run=False)` that is the xfail reason (the `_pytest.outcomes.XFailed:`
+   prefix removed); for a marked test that raised, it is the exception it
+   raised, because the marker's `reason=` text is not in the report.
+4. Otherwise the reason is empty.
+
+The ids, the counts and the order of the list always come from the JSON
+report.
+
+**`run-pytest` and `reusable-test-python.yml`** produce the JUnit report
+themselves (#1833), so the caller's repository needs no change. The run step
+adds `--junitxml=<file>` with the file in a new directory under
+`RUNNER_TEMP`, writes the file it used as its `junit-file` output, and the
+parse step reads it as `JUNIT_FILE`. The file is not uploaded. When the
+caller already asks for a JUnit report, the run adds no second option
+(pytest keeps only the last `--junitxml`, so a second one would replace the
+caller's file) and the parse step reads the caller's file instead.
+
+pytest itself decides whether the caller asked for one. Before the run,
+`scripts/ci/lib/testing/pytest_junit_probe.py` calls `pytest.main` in a
+separate process with exactly the arguments of the run and an in-memory hook
+object that stops pytest as soon as it has parsed them. It therefore sees
+`--junitxml` or `--junit-xml` in `extra-args`, in `PYTEST_ADDOPTS`, in the
+`addopts` of the configuration file pytest picks (`-c` and `-o addopts=`
+included) and from a conftest file that changes the arguments. The probe
+imports the installed plugins and the initial conftest files once more, but
+runs no `pytest_configure`, collection or test; nothing is loaded into the
+test run itself. Then:
+
+- The caller's `junit_family`, `junit_logging` and other `junit_*` settings
+  apply to the added report.
+- A caller's path that is not absolute after resolution, or holds a line
+  break, is not passed on: the caller's report is still written, and the
+  reasons come from the JSON report.
+- With `-p no:junitxml` (no `--junitxml` option) nothing is added.
+- When the probe fails (pytest refuses the arguments, a conftest does not
+  import) nothing is added and the step logs a warning; the run then reports
+  the same error itself.
+- The exit status, the outputs that existed before and the JSON report are
+  unchanged.
+
+**Projects that run pytest themselves** and call the parser directly can pass
+their own JUnit report as `JUNIT_FILE`, or add this hook to the root
+`conftest.py` so the JSON report keeps the reason (source 2 above):
+
+```python
+import pytest
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_json_runtest_stage(report):
+    stage = yield
+    reason = getattr(report, "wasxfail", None)
+    if isinstance(stage, dict) and isinstance(reason, str):
+        if reason.startswith("reason: "):
+            reason = reason[len("reason: "):]
+        stage["wasxfail"] = reason
+    return stage
+```
+
+`pytest_json_runtest_stage` is a first-result hook: pytest-json-report's own
+implementation builds the stage dictionary, and a plain implementation that
+returns a dictionary replaces it, losing the stage `outcome` the parser needs.
+The wrapper adds one field to the dictionary that implementation built. The
+prefix `reason:` and the space after it, which pytest 8.0 puts on some
+reasons, are removed as pytest's JUnit writer removes them, so both sources
+give the same text. Checked
+with pytest-json-report 1.5.0 on pytest 7.4, 8.0 and 9.0. `wrapper=True` needs
+pluggy 1.2 or newer; with an older pluggy, use the old-style wrapper:
+
+```python
+import pytest
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_json_runtest_stage(report):
+    outcome = yield
+    stage = outcome.get_result()
+    reason = getattr(report, "wasxfail", None)
+    if isinstance(stage, dict) and isinstance(reason, str):
+        if reason.startswith("reason: "):
+            reason = reason[len("reason: "):]
+        stage["wasxfail"] = reason
+```
 
 ### Who reads what
 
