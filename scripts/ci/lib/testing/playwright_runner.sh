@@ -68,7 +68,9 @@ playwright_runner_is_ubuntu_2604() {
 
 # Fail (return 1) with an ::error:: when the runner is Ubuntu 26.04 and the
 # resolved Playwright version is below the minimum. An unresolvable
-# version warns and continues.
+# version warns and continues. The version comes from the launcher, so both
+# lines print it through playwright_shown (a newline in it cannot start a
+# second workflow command).
 # Usage: check_playwright_runner_support <version>
 check_playwright_runner_support() {
 	local version="${1:-unknown}"
@@ -80,11 +82,11 @@ check_playwright_runner_support() {
 	playwright_version_below "$version" "$minimum" || rc=$?
 	case "$rc" in
 	0)
-		printf '%s\n' "::error::Playwright ${version} has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
+		printf '%s\n' "::error::Playwright $(playwright_shown "$version") has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
 		return 1
 		;;
 	2)
-		printf '%s\n' "::warning::Could not resolve the Playwright version (got '${version}'); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
+		printf '%s\n' "::warning::Could not resolve the Playwright version (got $(playwright_shown "$version")); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
 		;;
 	esac
 	return 0

@@ -389,7 +389,7 @@ _assert_no_injected_line() {
 	printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$OS_RELEASE_FILE"
 	MOCK_PW_VERSION=1.55.0 _run_step setup "pipenv run playwright"
 	assert_failure 1
-	assert_output --partial "::error::Playwright 1.55.0 has no browser builds for Ubuntu 26.04"
+	assert_output --partial "::error::Playwright '1.55.0' has no browser builds for Ubuntu 26.04"
 	assert_output --partial "the playwright Python package"
 	assert_equal "$(_launcher_calls)" "run playwright --version"
 	assert_equal "$(_apt_calls)" ""

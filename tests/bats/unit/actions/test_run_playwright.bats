@@ -280,7 +280,7 @@ EOF
 	mock_command_record npx "Version 1.55.0"
 	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "::error::Playwright 1.55.0"
+	assert_output --partial "::error::Playwright '1.55.0'"
 	assert_output --partial "1.61"
 	assert_output --partial "runner-image: ubuntu-24.04"
 	run _calls npx
@@ -340,7 +340,7 @@ MOCK
 	mock_command_record npx "Version 1.55.0" 1
 	run env STEP=setup PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_failure 1
-	assert_output --partial "::error::Playwright 1.55.0 has no browser builds for Ubuntu 26.04"
+	assert_output --partial "::error::Playwright '1.55.0' has no browser builds for Ubuntu 26.04"
 	run _calls npx
 	refute_output --partial "playwright install"
 }
