@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="1" tests="2"><testcase classname="test_tdskip" name="test_body_ok_teardown_skip"><skipped type="pytest.skip" message="teardown skip">test_tdskip.py:6: teardown skip</skipped></testcase></testsuite></testsuites>

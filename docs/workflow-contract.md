@@ -5497,7 +5497,16 @@ what the aggregate and the publishers glob with `**/results.json`.
     that quotes the tag does not turn a real skip into an expected failure
     (#1702). A non-strict unexpected pass is written as a plain passing test
     case, so JUnit gives no `xpassed`. Other producers (cargo-nextest) write
-    neither, and their documents are unchanged.
+    neither, and their documents are unchanged. pytest writes an expected
+    failure raised in teardown (`pytest.xfail()` after a fixture's `yield`)
+    as one more `<skipped type="pytest.xfail">`, the last child of the
+    test's own `<testcase>`, and counts it as a test of its own in the
+    suite's `tests`. The JUnit reader (`junit_cases.py`) accepts a `tests`
+    that exceeds the test cases by at most the number of such test cases,
+    and no other mismatch (#1832). The test keeps one outcome: a passing
+    call is an expected failure, a failed call stays failed. The accepted
+    shape is in
+    [junit-artifact.md](junit-artifact.md#totals-must-agree-with-the-test-cases).
   - **Playwright**: a `test.fail()` test that failed as declared
     (`expectedStatus: "failed"`, `status: "expected"`) moves from passed to
     `xfailed`. One that passed is `unexpected` and stays failed (Playwright

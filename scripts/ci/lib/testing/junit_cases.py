@@ -21,6 +21,16 @@ after it, with only an ``<error>``. That exact pair is one test, unless the
 suite whose ``tests`` counts both halves of a pair its nested suite merged
 makes the report unreadable. Any other repeated id is another test.
 
+pytest also counts an expected failure raised in teardown (``pytest.xfail()``
+after a fixture's ``yield``) as a test of its own in ``tests``, but writes it
+as one more ``<skipped type="pytest.xfail">`` inside the test's own case, as
+its last child (#1832). So a suite's ``tests`` may exceed the cases it holds
+(the pair above not merged) by up to the number of cases whose last child is
+such an element; the suite that holds the cases must declare ``tests``, and an
+enclosing suite's ``tests`` must count the same extras. The case keeps its
+outcome rank: a passing call becomes an expected failure, a failed call stays
+failed. Any other mismatch is unreadable.
+
 Safety, in two layers. First, before parsing: the file is read only up to a
 size limit, must be strict UTF-8 without a NUL byte (so UTF-16 and UTF-32 are
 refused, with or without a byte-order mark), may declare no other encoding,
@@ -88,6 +98,9 @@ class _Case:
     kinds: set[str] = field(default_factory=set)
     #: pytest's teardown error of the test case just before it.
     teardown: bool = False
+    #: The last child is ``<skipped type="pytest.xfail">``: it may be pytest's
+    #: teardown expected failure, which ``tests`` counts as one more test.
+    last_xfail: bool = False
 
 
 class _Suite:
@@ -100,6 +113,9 @@ class _Suite:
         self.child_cases = dict.fromkeys(_KINDS, 0)
         self.nested_tests = 0
         self.nested_outcomes = [0, 0, 0, 0]
+        #: Teardown expected failures counted in ``tests`` beyond the cases,
+        #: this suite's own and its nested suites'.
+        self.extra = 0
 
     def add_case(self, case: _Case) -> None:
         """Record a closed test case, marking pytest's teardown-error repeat."""
@@ -120,14 +136,20 @@ class _Suite:
         """Check the totals and return the tests, pytest pairs merged."""
         tests = _count_attr(self.attrs, "tests")
         merged = [case for case in self.cases if not case.teardown]
-        if tests is not None and tests != len(merged) + self.nested_tests:
+        nested = self.nested_tests + self.extra
+        if tests is not None and tests != len(merged) + nested:
             merged = self.cases
-        counted = len(merged) + self.nested_tests
+        # pytest's teardown expected failures: only on top of the unmerged
+        # cases, as pytest 9.2 writes them, and at most one per case whose
+        # last child is <skipped type="pytest.xfail"> (#1832).
+        counted = len(merged) + nested
+        extra = 0 if tests is None else tests - counted
         # A total that counts both halves of a pair a nested suite already
         # merged is refused like any other mismatch: accepting it would
         # report fewer failures than the report declares.
-        if tests is not None and tests != counted:
+        if extra < 0 or extra > sum(case.last_xfail for case in merged):
             raise Unreadable(f"tests={tests} but the report holds {counted} test(s)")
+        self.extra += extra
         for attr, kind in _TOTALS:
             value = _count_attr(self.attrs, attr)
             allowed = (self.child_cases[kind], self.child_elements[kind])
@@ -141,6 +163,7 @@ class _Suite:
     def absorb(self, child: _Suite, tests: list[_Case]) -> None:
         """Add a closed nested suite's counts to this one."""
         self.nested_tests += len(tests) + child.nested_tests
+        self.extra += child.extra
         own = [0, 0, 0, 0]
         for case in tests:
             own[case.rank] += 1
@@ -194,8 +217,9 @@ class _Reader:
         self.suites[-1].child_elements[name] += 1
         case.kinds.add(name)
         rank, reason = FAILED, ""
+        xfail = name == "skipped" and attrs.get("type") == "pytest.xfail"
+        case.last_xfail = xfail
         if name == "skipped":
-            xfail = attrs.get("type") == "pytest.xfail"
             rank = XFAILED if xfail else SKIPPED
             reason = attrs.get("message", "")[:MAX_TEXT_CHARS] if xfail else ""
         if rank > case.rank:

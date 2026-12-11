@@ -183,6 +183,132 @@ def test_enclosing_total_agreeing_with_the_nested_suite_is_counted(
 
 
 @pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        # pytest 9.2.0: a passing call and an expected failure, each followed
+        # by pytest.xfail() in teardown; tests="4" for two test cases.
+        (
+            "pytest-teardown-xfail.xml",
+            {"passed": 0, "failed": 0, "skipped": 0, "xfailed": 2, "total": 2},
+        ),
+        # pytest 9.2.0: both of those beside a pass, a failure, a skip, a plain
+        # expected failure, a failed call with a teardown expected failure and
+        # pytest's failure-then-teardown-error pair; tests="12" for nine cases.
+        (
+            "pytest-teardown-xfail-mixed.xml",
+            {"passed": 1, "failed": 4, "skipped": 1, "xfailed": 3, "total": 9},
+        ),
+    ],
+)
+def test_pytest_teardown_expected_failure_is_read(
+    reader: ModuleType,
+    name: str,
+    expected: dict[str, int],
+) -> None:
+    """tests may count pytest's teardown expected failures as extra tests (#1832)."""
+    assert_that(_counts(reader, HOSTILE, name)).is_equal_to(expected)
+
+
+def test_pytest_teardown_expected_failure_keeps_the_marker_reason(
+    reader: ModuleType,
+) -> None:
+    """A marked test's own reason wins over its teardown expected failure."""
+    result = reader.reasons(HOSTILE / "pytest-teardown-xfail-mixed.xml")
+    assert_that(result).is_equal_to(
+        {
+            "status": "ok",
+            "reasons": {
+                "test_mixed::test_xfail": "plain xfail",
+                "test_mixed::test_body_ok_teardown_xfail": "teardown known bug",
+                "test_mixed::test_body_xfail_teardown_xfail": "body bug",
+            },
+        },
+    )
+
+
+def test_enclosing_total_counting_teardown_expected_failures_is_read(
+    tmp_path: Path,
+    reader: ModuleType,
+) -> None:
+    """An enclosing tests that counts the nested suite's extra tests agrees."""
+    inner = (HOSTILE / "pytest-teardown-xfail.xml").read_text(encoding="utf-8")
+    inner = inner.split("<testsuites", 1)[1].split(">", 1)[1]
+    report = f'{XML_HEAD}<testsuites tests="4">{inner}'
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    counts = _counts(reader, tmp_path, "r.xml")
+    assert_that(counts["xfailed"]).is_equal_to(2)
+    assert_that(counts["total"]).is_equal_to(2)
+
+
+_XFAIL = '<skipped type="pytest.xfail" message="r"/>'
+_SKIP = '<skipped type="pytest.skip"/>'
+_FAILED_CASE = '<testcase name="t"><failure/></testcase>'
+_TEARDOWN_PAIR = f'{_FAILED_CASE}<testcase name="t"><error/></testcase>'
+
+
+@pytest.mark.parametrize(
+    ("report", "message"),
+    [
+        # One more extra test than there are candidate test cases.
+        (
+            _suite(f'<testcase name="a">{_XFAIL}</testcase>', tests=3),
+            "tests=3 but the report holds 1 test(s)",
+        ),
+        # Fewer tests than test cases.
+        (
+            _suite(f'<testcase name="a">{_XFAIL}</testcase>' * 2, tests=1),
+            "tests=1 but the report holds 2 test(s)",
+        ),
+        # The expected failure is not the case's last child.
+        (
+            _suite(f'<testcase name="a">{_XFAIL}<failure/></testcase>', tests=2),
+            "tests=2 but the report holds 1 test(s)",
+        ),
+        # A plain skip is not an expected failure.
+        (
+            _suite(f'<testcase name="a">{_SKIP}</testcase>', tests=2),
+            "tests=2 but the report holds 1 test(s)",
+        ),
+        # Extra tests on top of pytest's pair, beyond the candidates.
+        (
+            _suite(f'{_TEARDOWN_PAIR}<testcase name="b">{_XFAIL}</testcase>', tests=5),
+            "tests=5 but the report holds 3 test(s)",
+        ),
+        # An enclosing suite counting both halves of a pair its nested suite
+        # merged, beside a teardown expected failure.
+        (
+            f'{XML_HEAD}<testsuites tests="3"><testsuite>{_TEARDOWN_PAIR}'
+            f'<testcase name="b">{_XFAIL}</testcase></testsuite></testsuites>',
+            "tests=3 but the report holds 2 test(s)",
+        ),
+        # An enclosing suite counting extras its nested suite (no tests) did not.
+        (
+            f'{XML_HEAD}<testsuites tests="2"><testsuite>'
+            f'<testcase name="b">{_XFAIL}</testcase></testsuite></testsuites>',
+            "tests=2 but the report holds 1 test(s)",
+        ),
+        # An enclosing suite leaving out the extras its nested suite counted.
+        (
+            f'{XML_HEAD}<testsuites tests="1"><testsuite tests="2">'
+            f'<testcase name="b">{_XFAIL}</testcase></testsuite></testsuites>',
+            "tests=1 but the report holds 2 test(s)",
+        ),
+    ],
+)
+def test_other_tests_mismatch_stays_unreadable(
+    tmp_path: Path,
+    reader: ModuleType,
+    report: str,
+    message: str,
+) -> None:
+    """Only pytest's teardown expected failures may raise tests (#1832)."""
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    result = reader.leg(tmp_path, "r.xml")
+    assert_that(result["status"]).is_equal_to("unreadable")
+    assert_that(result["reason"]).ends_with(message)
+
+
+@pytest.mark.parametrize(
     ("name", "why"),
     [
         ("entity-bomb.xml", "DOCTYPE or an entity"),
@@ -196,6 +322,11 @@ def test_enclosing_total_agreeing_with_the_nested_suite_is_counted(
         ("wrong-root.xml", "is not a test suite"),
         ("case-outside-suite.xml", "outside a <testsuite>"),
         ("totals-disagree.xml", "tests=3 but the report holds 2"),
+        # pytest 9.2.0 output with tests raised past the candidates (#1832).
+        ("teardown-xfail-one-too-many.xml", "tests=5 but the report holds 2"),
+        ("teardown-xfail-mixed-too-many.xml", "tests=14 but the report holds 9"),
+        # pytest 9.2.0: pytest.skip() in teardown is not accepted (#1832).
+        ("pytest-teardown-skip.xml", "tests=2 but the report holds 1"),
         ("failures-disagree.xml", "failures=0 but the report holds 1"),
         ("count-too-long.xml", "at most nine digits"),
     ],
