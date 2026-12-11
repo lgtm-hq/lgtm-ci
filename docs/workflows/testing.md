@@ -911,7 +911,9 @@ A comment satisfies the check but nothing moves it, so it has to be edited by
 hand after every image bump. A real pin is moved by dependency updates.
 
 **Group the image digest and the pin.** Put both in one Renovate group so one
-pull request moves them together and the check never sees them apart. The
+pull request usually moves them together. Renovate groups them only when both
+updates are pending in the same run, so an image bump can still arrive alone;
+the check then fails until the pin follows. The
 rule matches the image (updated through a custom regex manager on the file
 that holds its digest) and the PyPI package:
 
