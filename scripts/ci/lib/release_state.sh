@@ -83,15 +83,25 @@ rs_git() {
 		git -c core.hooksPath=/dev/null "$@"
 }
 
-# Local git: no token, no global or system config, hooks and fsmonitor off.
-# Usage: rs_local_git <git args...>
-rs_local_git() {
+# Run a command with the environment of local git: no token, no global or
+# system config, hooks and fsmonitor off for every git it starts.
+# Usage: rs_local_env [NAME=VALUE...] <command...>
+rs_local_env() {
 	env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
-		-u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_ASKPASS -u SSH_ASKPASS \
+		-u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_ASKPASS -u SSH_ASKPASS \
 		-u GIT_EXTERNAL_DIFF -u GIT_EXEC_PATH \
 		GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
 		GIT_TERMINAL_PROMPT=0 \
-		git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+		GIT_CONFIG_COUNT=2 \
+		GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+		GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false \
+		"$@"
+}
+
+# Local git: no token, no global or system config, hooks and fsmonitor off.
+# Usage: rs_local_git <git args...>
+rs_local_git() {
+	rs_local_env git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
 
 # Fail when any filter driver is configured (repository config and its

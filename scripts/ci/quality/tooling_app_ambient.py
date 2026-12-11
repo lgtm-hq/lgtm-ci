@@ -176,6 +176,11 @@ PRE_MINT_BLOCKS = {
             "HOOK_NODE_VERSION",
         },
     ),
+    # reusable-release-version-pr.yml (#1830): lists what the checked-out
+    # commit tracks under .lgtm-ci-tooling with git ls-tree and fails by
+    # name, before the tooling checkout; reads no token and runs nothing from
+    # the checkout. COMMIT: the triggering commit SHA.
+    "refuse-reserved-tooling-path": frozenset({"COMMIT"}),
     # reusable-vuln-suppression-check.yml (#1687, #1691): which token opens
     # the cleanup PR. Four booleans in; mode=app or mode=github-token out.
     "select-cleanup-token": frozenset(

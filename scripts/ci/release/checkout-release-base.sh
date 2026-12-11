@@ -8,6 +8,11 @@
 # fsmonitor off, and the step refuses when any filter driver is configured
 # in the repository config, so no configured program runs during checkout.
 #
+# A base that tracks anything under the reserved tooling path is refused by
+# name before the checkout (#1830): it would write those files over the
+# tooling checkout. The triggering commit was checked before the tooling
+# checkout; the base can differ from it.
+#
 # Required environment variables:
 #   BASE_SHA - Commit to check out (from resolve-release-base.sh)
 #
@@ -31,6 +36,13 @@ if ! rs_valid_sha "$BASE_SHA"; then
 	exit 1
 fi
 rs_refuse_git_filters || exit 1
+if ! rs_local_env COMMIT="$BASE_SHA" bash "$SCRIPT_DIR/../../../.github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh"; then
+	# The script printed the error naming each path.
+	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+		echo "failure-reason=reserved-tooling-path" >>"$GITHUB_OUTPUT"
+	fi
+	exit 1
+fi
 if ! out="$(rs_local_git checkout --quiet --detach --no-recurse-submodules "$BASE_SHA" 2>&1)"; then
 	rs_fail "release base checkout failed" "could not check out ${BASE_SHA}: ${out}"
 	exit 1

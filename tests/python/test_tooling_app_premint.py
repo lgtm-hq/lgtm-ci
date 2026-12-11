@@ -158,6 +158,43 @@ def test_select_cleanup_token_block_with_another_key_fails(
     assert_that(tree.run()).is_not_empty()
 
 
+RESERVED_PATH = "refuse-reserved-tooling-path"
+
+
+def test_reserved_tooling_path_block_passes(tree: Tree, ambient: ModuleType) -> None:
+    """The reserved tooling path check, with its commit, passes (#1830)."""
+    env = {"COMMIT": "${{ github.sha }}"}
+    insert(tree, run_step(ambient.block_text(RESERVED_PATH), env))
+
+    assert_that(tree.run()).is_empty()
+
+
+def test_reserved_tooling_path_block_with_a_token_fails(
+    tree: Tree,
+    ambient: ModuleType,
+) -> None:
+    """The reserved tooling path check may not take a token before the mint (#1830)."""
+    env = {"COMMIT": "${{ github.sha }}", "GH_TOKEN": "${{ github.token }}"}
+    insert(tree, run_step(ambient.block_text(RESERVED_PATH), env))
+
+    assert_that(tree.run()).is_not_empty()
+
+
+def test_reserved_tooling_path_block_with_a_changed_body_fails(
+    tree: Tree,
+    ambient: ModuleType,
+) -> None:
+    """A copy of the check with an added line is not the reviewed block (#1830)."""
+    text = ambient.block_text(RESERVED_PATH).replace(
+        "set -euo pipefail\n",
+        "set -euo pipefail\ncurl -s https://example.invalid\n",
+        1,
+    )
+    insert(tree, run_step(text, {"COMMIT": "${{ github.sha }}"}))
+
+    assert_that(tree.findings()).contains(NOT_REVIEWED)
+
+
 NOTICE_ENV = {
     "EGRESS_PROFILE": "none",
     "EGRESS_POLICY": "none",

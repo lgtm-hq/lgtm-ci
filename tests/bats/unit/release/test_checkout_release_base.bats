@@ -117,3 +117,49 @@ EOF
 	assert_failure
 	assert_output --partial "::error title=release base unreadable::"
 }
+
+# Lands a commit on origin that tracks a file under the reserved tooling path.
+land_reserved_file() {
+	(
+		cd "$RS_OTHER" || exit 1
+		git pull -q --no-rebase origin main
+		mkdir -p .lgtm-ci-tooling/scripts/ci/release
+		echo caller >.lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
+		git add .lgtm-ci-tooling
+		git commit -q -m "chore: track a file under the tooling path"
+		git push -q origin main
+	)
+	git -C "$RS_WORK" fetch -q origin main
+}
+
+@test "#1830: a base that tracks files under .lgtm-ci-tooling is refused by name before checkout" {
+	local before
+	before="$(git -C "$RS_WORK" rev-parse HEAD)"
+	land_reserved_file
+	BASE="$(rs_remote_tip)"
+	run_checkout
+	assert_failure
+	assert_output --partial "::error title=reserved tooling path::commit ${BASE}"
+	assert_output --partial ".lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh"
+	assert_equal "$(get_github_output failure-reason)" "reserved-tooling-path"
+	assert_equal "$(git -C "$RS_WORK" rev-parse HEAD)" "$before"
+	assert_file_not_exists "${RS_WORK}/.lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh"
+}
+
+@test "#1830: a base that only ignores .lgtm-ci-tooling checks out" {
+	(
+		cd "$RS_OTHER" || exit 1
+		git pull -q --no-rebase origin main
+		echo "/.lgtm-ci-tooling/" >.gitignore
+		git add .gitignore
+		git commit -q -m "chore: ignore the tooling path"
+		git push -q origin main
+	)
+	git -C "$RS_WORK" fetch -q origin main
+	BASE="$(rs_remote_tip)"
+	mkdir -p "${RS_WORK}/.lgtm-ci-tooling"
+	echo tool >"${RS_WORK}/.lgtm-ci-tooling/tool.sh"
+	run_checkout
+	assert_success
+	assert_equal "$(git -C "$RS_WORK" rev-parse HEAD)" "$BASE"
+}
