@@ -1404,7 +1404,7 @@ Validate Lintro Version
 | [`wait-for-package`](#wait-for-package) | `preview` | Wait for a package to be available on a registry |
 | [`checkout-and-harden`](#checkout-and-harden) | `internal` | Shared reusable-workflow preamble: sparse-checkout lgtm-ci tooling into .lgtm-ci-tooling |
 | [`docker-auth`](#docker-auth) | `internal` | Validate the target registry and log in to GHCR or a secondary registry (Docker Hub) |
-| [`validate-runner-policy`](#validate-runner-policy) | `internal` | Enforce tiered egress policy (strict, hardened, permissive) before harden-runner |
+| [`validate-runner-policy`](#validate-runner-policy) | `internal` | Enforce tiered egress policy before harden-runner; audit needs the LGTM_CI_EGRESS_POLICY opt-out |
 
 ### Composite actions: stable
 
@@ -2119,7 +2119,7 @@ Validate the target registry and log in to GHCR or a secondary registry (Docker 
 
 #### `validate-runner-policy`
 
-Enforce tiered egress policy (strict, hardened, permissive) before harden-runner
+Enforce tiered egress policy before harden-runner; audit needs the LGTM_CI_EGRESS_POLICY opt-out
 
 > [!NOTE]
 > **Internal.** Runner/egress tier gate used by the Rust release reusables
