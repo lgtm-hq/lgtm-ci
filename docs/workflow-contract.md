@@ -3493,11 +3493,12 @@ same list without blocking.
 | `github-minimal`     | PR summaries and reports (API, tooling checkout, workflow artifacts)             |
 | `github-results`     | `github-minimal` + results blob storage (`reusable-auto-rerun-on-infra-failure`) |
 | `github-tooling`     | Validate action pinning + GitHub raw/codeload/release-assets                     |
+| `dependency-review`  | `github-tooling` + Scorecard/deps.dev APIs (`reusable-dependency-review.yml`)    |
 | `github-pages`       | GitHub Pages deploy/publish (OIDC)                                               |
 | `docker`             | Docker build/pull/push (`reusable-docker.yml`)                                   |
 | `playwright`         | Playwright E2E + browser CDN downloads (`reusable-test-e2e*.yml`)                |
 | `pypi`               | PyPI/TestPyPI publish and availability checks                                    |
-| `python-dist`        | `pypi` + Sigstore attestation (`reusable-build-python-dist.yml`)                 |
+| `python-dist`        | `pypi` + OIDC + Sigstore attestation (`reusable-build-python-dist.yml`)          |
 | `rubygems`           | RubyGems publish                                                                 |
 | `npm-publish`        | npm OIDC trusted publish + Sigstore + artifact download                          |
 | `quality`            | Docker `lintro chk` (default on quality lint, Node/Rust tests)                   |
@@ -3507,11 +3508,20 @@ same list without blocking.
 | `scorecard`          | OpenSSF Scorecard (`reusable-scorecards.yml`)                                    |
 | `osv-scanner`        | GitHub tooling + release assets + OSV APIs                                       |
 | `ai-review`          | GitHub tooling + PyPI/uv (`reusable-ai-review.yml`; provider hosts appended)     |
+| `ghcr-cleanup`       | `github-tooling` + `ghcr.io` registry API (`reusable-ghcr-cleanup.yml`)          |
 | `rust-release`       | Rust cross-compile releases (`reusable-build-rust-binaries.yml`)                 |
 | `release-recover`    | Registry probes + npm resume (`reusable-release-recover.yml`)                    |
 | `release-version-pr` | `github-tooling` + PyPI + rustup/crates.io (version-PR reusables, #1093)         |
 
 <!-- markdownlint-enable MD013 -->
+
+The presets of the workflows that attest (`docker`, `python-dist`, `sbom`,
+`rust-release`) also carry `fulcio.githubapp.com` and `timestamp.githubapp.com`,
+GitHub's own Sigstore instance, which `actions/attest` signs with when the
+repository is not public. `npm-publish` and `release-recover` carry GitHub's
+attestation store (`tmaproduction.blob.core.windows.net`), where
+`gh attestation verify` fetches each bundle. Each host's evidence is in
+`scripts/ci/lib/egress/presets.sh` (#1824).
 
 ```yaml
 egress-policy: block

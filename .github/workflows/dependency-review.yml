@@ -26,20 +26,8 @@ jobs:
     with:
       fail-on-severity: high
       egress-policy: block
-      allowed-endpoints-mode: replace
-      allowed-endpoints: >
-        github.com:443
-        api.github.com:443
-        codeload.github.com:443
-        objects.githubusercontent.com:443
-        raw.githubusercontent.com:443
-        pipelines.actions.githubusercontent.com:443
-        gcr.io:443
-        api.osv.dev:443
-        api.scorecard.dev:443
-        api.securityscorecards.dev:443
-        api.deps.dev:443
-        release-assets.githubusercontent.com:443
+      # No allowed-endpoints: the reusable's default dependency-review preset
+      # is the allowlist (#1824).
     permissions:
       # Read repository contents for dependency-review-action
       contents: read

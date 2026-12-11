@@ -140,6 +140,44 @@ unpinned_public_registration_hosts() {
 	assert_output --partial 'release-assets.githubusercontent.com:443'
 }
 
+@test "egress preset dependency-review is exactly github-tooling plus Scorecard and deps.dev (#1824)" {
+	# dependency-review-action's default OpenSSF Scorecard lookup reaches
+	# both APIs; nothing else is added to github-tooling.
+	run bash -c 'source "$1"; diff <(egress_preset_endpoints dependency-review) \
+		<(egress_preset_endpoints github-tooling; printf "%s\n" api.securityscorecards.dev:443 api.deps.dev:443)' \
+		test "$PRESETS"
+	assert_success
+	assert_output ""
+}
+
+@test "egress preset ghcr-cleanup is exactly github-tooling plus ghcr.io (#1824)" {
+	# The registry token exchange, manifests and referrers; never layer blobs.
+	run bash -c 'source "$1"; diff <(egress_preset_endpoints ghcr-cleanup) \
+		<(egress_preset_endpoints github-tooling; echo ghcr.io:443)' test "$PRESETS"
+	assert_success
+	assert_output ""
+	run bash -c 'source "$1"; egress_preset_endpoints ghcr-cleanup' test "$PRESETS"
+	refute_line 'pkg-containers.githubusercontent.com:443'
+}
+
+@test "GitHub's private Sigstore hosts: one group, in every attesting preset and no other (#1824)" {
+	run bash -c 'source "$1"; egress_github_private_sigstore_endpoints' test "$PRESETS"
+	assert_success
+	assert_output "$(printf '%s\n' fulcio.githubapp.com:443 timestamp.githubapp.com:443)"
+	local preset with=()
+	while IFS= read -r preset; do
+		run bash -c 'source "$1"; egress_preset_endpoints "$2" | grep -c "githubapp[.]com"' \
+			test "$PRESETS" "$preset"
+		case "$output" in
+		0) ;;
+		2) with+=("$preset") ;;
+		*) fail "preset $preset carries ${output} githubapp.com entries, not 0 or 2" ;;
+		esac
+	done < <(bash -c 'source "$1"; egress_preset_names' test "$PRESETS")
+	[[ "${with[*]}" == "docker python-dist sbom rust-release" ]] ||
+		fail "presets with GitHub's private Sigstore hosts: ${with[*]}"
+}
+
 @test "egress preset github-pages includes OIDC and release asset hosts" {
 	run bash -c "source '$PRESETS' && egress_preset_endpoints github-pages"
 	assert_success
@@ -550,8 +588,8 @@ unpinned_public_registration_hosts() {
 	# github-results, npm-publish and release-recover all reach the results
 	# storage; each must carry the full shard list and nothing else on the
 	# Azure blob domain, so the three cannot drift apart. The one exception is
-	# GitHub's attestation store (tmaproduction), which only release-recover
-	# reaches, for gh attestation verify.
+	# GitHub's attestation store (tmaproduction), which release-recover and
+	# npm-publish reach, for gh attestation verify (#1824).
 	local preset with_blob=() with_attest=()
 	while IFS= read -r preset; do
 		run bash -c "source '$PRESETS' && egress_preset_endpoints '$preset' | grep -Fx 'tmaproduction.blob.core.windows.net:443'"
@@ -564,7 +602,7 @@ unpinned_public_registration_hosts() {
 	done < <(bash -c "source '$PRESETS' && egress_preset_names")
 	[[ "${with_blob[*]}" == "github-results npm-publish release-recover" ]] ||
 		fail "presets with results storage: ${with_blob[*]}"
-	[[ "${with_attest[*]}" == "release-recover" ]] ||
+	[[ "${with_attest[*]}" == "npm-publish release-recover" ]] ||
 		fail "presets with the attestation store: ${with_attest[*]}"
 }
 
@@ -684,6 +722,14 @@ unpinned_public_registration_hosts() {
 	# Inherited from pypi: setup-uv download hosts.
 	assert_line 'releases.astral.sh:443'
 	assert_line 'release-assets.githubusercontent.com:443'
+	# The attest-build-provenance predicate reads the OIDC issuer (#1824).
+	assert_line 'token.actions.githubusercontent.com:443'
+}
+
+@test "egress preset npm-publish includes GitHub's attestation store for verify-artifacts (#1824)" {
+	run bash -c "source '$PRESETS' && egress_preset_endpoints npm-publish"
+	assert_success
+	assert_line 'tmaproduction.blob.core.windows.net:443'
 }
 
 @test "egress preset npm-publish includes the artifact service for the built tarball" {
