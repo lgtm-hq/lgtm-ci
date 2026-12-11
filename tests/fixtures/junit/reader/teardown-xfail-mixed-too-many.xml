@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="3" skipped="6" tests="14"><testcase classname="test_mixed" name="test_pass" /><testcase classname="test_mixed" name="test_fail"><failure message="assert False">&gt;   def test_fail(): assert False
+                     ^^^^^^^^^^^^
+E   assert False
+
+test_mixed.py:15: AssertionError</failure></testcase><testcase classname="test_mixed" name="test_skip"><skipped type="pytest.skip" message="skip me">test_mixed.py:17: skip me</skipped></testcase><testcase classname="test_mixed" name="test_xfail"><skipped type="pytest.xfail" message="plain xfail" /></testcase><testcase classname="test_mixed" name="test_body_ok_teardown_xfail"><skipped type="pytest.xfail" message="teardown known bug" /></testcase><testcase classname="test_mixed" name="test_body_xfail_teardown_xfail"><skipped type="pytest.xfail" message="body bug" /><skipped type="pytest.xfail" message="teardown known bug" /></testcase><testcase classname="test_mixed" name="test_body_fail_teardown_xfail"><failure message="assert False">trap = None
+
+&gt;   def test_body_fail_teardown_xfail(trap): assert False
+                                             ^^^^^^^^^^^^
+E   assert False
+
+test_mixed.py:28: AssertionError</failure><skipped type="pytest.xfail" message="teardown known bug" /></testcase><testcase classname="test_mixed" name="test_body_fail_teardown_error"><failure message="assert False">boom = None
+
+&gt;   def test_body_fail_teardown_error(boom): assert False
+                                             ^^^^^^^^^^^^
+E   assert False
+
+test_mixed.py:30: AssertionError</failure></testcase><testcase classname="test_mixed" name="test_body_fail_teardown_error"><error message="failed on teardown with &quot;RuntimeError: teardown boom&quot;">@pytest.fixture
+    def boom():
+        yield
+&gt;       raise RuntimeError("teardown boom")
+E       RuntimeError: teardown boom
+
+test_mixed.py:11: RuntimeError</error></testcase></testsuite></testsuites>

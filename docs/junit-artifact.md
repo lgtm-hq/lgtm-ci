@@ -81,7 +81,21 @@ merged) or of `<testcase>` elements; `failures`, `errors` and `skipped` either t
 cases with such a child or the number of those child elements. A file whose totals disagree, or
 whose total is not a whole number of at most nine digits, is unreadable. So is a file where a
 nested suite without its own `tests` holds pytest's pair and an enclosing element's `tests` counts
-both halves: the two readings disagree on the number of failures. A report that carries
+both halves: the two readings disagree on the number of failures.
+
+pytest counts an expected failure raised in teardown (`pytest.xfail()` after a fixture's `yield`)
+as one more test in `tests`, but writes it as one more `<skipped type="pytest.xfail">` inside the
+test's own `<testcase>`, as its last child. So a suite's `tests` may exceed its test cases (pytest's
+pair not merged) by at most the number of test cases whose last `<failure>`, `<error>` or
+`<skipped>` child is a `<skipped type="pytest.xfail">`, and by at least the number of those where
+that child follows another outcome child (which only a teardown expected failure produces). The
+count cannot be exact: pytest writes a passing call's teardown expected failure exactly like a
+plain expected failure. The suite holding those test cases must carry `tests`, `failures`, `errors`
+and `skipped`, each counting child elements, as pytest's always do, and an enclosing element's
+`tests`, where present, must count the same extra tests.
+The test still counts once: a passing call with a teardown expected failure is an expected failure,
+listed with the first `pytest.xfail` element's `message` (the marker's reason when the test is
+marked), and a failed call stays failed. Any other difference is unreadable. A report that carries
 totals without its test cases cannot be counted from: list the test cases in it.
 
 ## Limits and untrusted XML
