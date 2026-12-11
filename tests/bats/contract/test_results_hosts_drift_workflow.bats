@@ -54,8 +54,9 @@ print(eval(sys.argv[2]))
 @test "results-hosts-drift workflow: hardens first in block mode with its own preset" {
 	run wf "wf['jobs']['results-hosts-drift']['steps'][0]['uses'].split('@')[0]"
 	assert_output "step-security/harden-runner"
+	# Block unless the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
 	run wf "wf['jobs']['results-hosts-drift']['steps'][0]['with']['egress-policy']"
-	assert_output "block"
+	assert_output "\${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
 	run grep -F "\${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['results-hosts-drift'] }}" "$WORKFLOW"
 	assert_success
 	run wf "wf['jobs']['results-hosts-drift']['steps'][1]['name']"

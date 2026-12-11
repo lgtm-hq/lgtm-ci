@@ -6,14 +6,19 @@ start, so each harden step must be immediately followed by a "Verify
 harden-runner agent" step whose ``run:`` is the marked body of
 ``scripts/ci/bootstrap/verify-harden-runner-agent.sh``. ``sync_inline_blocks.py``
 only keeps that body in sync; this test guards the rest of the step: its
-position, ``if:``, ``shell:`` and its ``env``: the harden step's
-``EGRESS_POLICY`` and the exact ``REPOSITORY_PRIVATE`` expression the
-public-repository check reads on self-hosted runners (#1552), and the
-``LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT`` opt-in from ``vars`` (#1668). The verify
-step carries no platform ``if:``: harden-runner is skipped on hosted macOS and
-Windows, but the policy check must still reject audit there. It scans the
-workflows and the caller-owned ``examples/``, and pins the owner decision that
-audit mode is never requested.
+position, ``if:``, ``shell:`` and its ``env``: the effective policy as
+``EGRESS_POLICY``, the block-only ``egress-policy`` input (or the literal
+``block`` of a workflow without one) as ``EGRESS_POLICY_INPUT``, the raw
+``LGTM_CI_EGRESS_POLICY`` variable it prints (#1790), the exact
+``REPOSITORY_PRIVATE`` expression the public-repository check reads on
+self-hosted runners (#1552), and the ``LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT``
+opt-in from ``vars`` (#1668). The verify step carries no platform ``if:``:
+harden-runner is skipped on hosted macOS and Windows, but the policy check must
+still reject a non-block input there. It scans the workflows and the
+caller-owned ``examples/``, and pins the owner decision of 2026-12-11 (#1790):
+every harden-runner step and its verify step carry the same effective-policy
+expression, :data:`EFFECTIVE`, so they cannot disagree, and only the caller's
+``LGTM_CI_EGRESS_POLICY`` variable can make it audit.
 
 Every job with the verify step also ends with a "Recheck harden-runner agent"
 step, generated from ``scripts/ci/bootstrap/recheck-harden-runner-agent.sh``:
@@ -75,8 +80,16 @@ RECHECK_STEP: dict[str, Any] = {
             "${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}"
         ),
         "HARDEN_RUNNER_AGENT": f"${{{{ steps.{VERIFY_ID}.outputs.agent }}}}",
+        # egress=audit when the caller opted out (#1790).
+        "HARDEN_RUNNER_EGRESS": f"${{{{ steps.{VERIFY_ID}.outputs.egress }}}}",
     },
 }
+# The effective egress policy (#1790, owner decision of 2026-12-11): block
+# unless the caller's repository or organisation variable is audit (expression
+# == ignores case). A reusable workflow resolves vars to its caller's.
+EFFECTIVE = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
+INPUT_REF = "${{ inputs.egress-policy }}"
+EGRESS_VAR = "${{ vars.LGTM_CI_EGRESS_POLICY }}"
 # The harden step's platform gate. The verify step drops it so the policy
 # check runs on every runner; the script itself skips the agent check where
 # harden-runner does not run.
@@ -125,16 +138,33 @@ def _harden_steps() -> list[tuple[str, str, list[Step], int]]:
     ]
 
 
-def expected_verify_step(harden: Step) -> Step:
+def _declares_egress_input(workflow: str) -> bool:
+    """Tell whether a workflow or example declares an ``egress-policy`` input."""
+    for path in workflow_paths():
+        if path.name != workflow:
+            continue
+        # PyYAML 1.1 loads a bare `on:` key as the boolean True.
+        document: dict[Any, Any] = load(path)
+        triggers = document.get("on") or document.get(True) or {}
+        if isinstance(triggers, dict):
+            return any(
+                "egress-policy" in ((triggers.get(name) or {}).get("inputs") or {})
+                for name in ("workflow_call", "workflow_dispatch")
+            )
+    return False
+
+
+def expected_verify_step(harden: Step, has_input: bool = True) -> Step:
     """Return the verify step that must follow one harden-runner step.
 
     Args:
         harden: The harden-runner step.
+        has_input: Whether the workflow declares an ``egress-policy`` input.
 
     Returns:
         The required step, minus the generated ``run:`` body. A non-platform
         ``if:`` (e.g. a merge_group skip) is mirrored; the platform gate is
-        not, so audit is rejected on hosted macOS and Windows too.
+        not, so a non-block input is rejected on hosted macOS and Windows too.
     """
     step: Step = {
         "name": NAME,
@@ -142,6 +172,8 @@ def expected_verify_step(harden: Step) -> Step:
         "shell": "bash",
         "env": {
             "EGRESS_POLICY": harden["with"]["egress-policy"],
+            "EGRESS_POLICY_INPUT": INPUT_REF if has_input else "block",
+            "LGTM_CI_EGRESS_POLICY": EGRESS_VAR,
             "REPOSITORY_PRIVATE": REPOSITORY_PRIVATE,
             ALLOW_EBPF_NAME: ALLOW_EBPF,
         },
@@ -192,7 +224,8 @@ def test_every_harden_step_is_followed_by_the_verify_step() -> None:
         verify = steps[index + 1]
         # Any extra key (continue-on-error, a second env var...) fails too.
         actual = {key: value for key, value in verify.items() if key != "run"}
-        if actual != expected_verify_step(steps[index]):
+        expected = expected_verify_step(steps[index], _declares_egress_input(workflow))
+        if actual != expected:
             problems.append(f"{where}: {actual!r}")
         if not str(verify.get("run", "")).startswith(RUN):
             problems.append(f"{where}: run is not the generated {BLOCK} body")
@@ -567,14 +600,105 @@ def test_composite_actions_do_not_run_harden_runner() -> None:
     assert_that(offenders).is_empty()
 
 
-def test_harden_steps_never_request_audit() -> None:
-    """Every egress-policy is ``block`` or the workflow's input (#1203)."""
-    allowed = {"block", "${{ inputs.egress-policy }}"}
+def test_harden_steps_carry_the_effective_policy() -> None:
+    """Every harden step, Scorecard's included, takes :data:`EFFECTIVE` (#1790).
+
+    Neither a literal nor the input: the input alone never opts out, and a
+    literal audit would opt out without the caller's variable.
+    """
     policies = {
         f"{workflow} {job_id}": steps[index]["with"]["egress-policy"]
         for workflow, job_id, steps, index in _harden_steps()
     }
-    assert_that({k: v for k, v in policies.items() if v not in allowed}).is_empty()
+    assert_that(len(policies)).is_greater_than(100)
+    assert_that({k: v for k, v in policies.items() if v != EFFECTIVE}).is_empty()
+
+
+def test_expected_verify_step_passes_the_input_separately() -> None:
+    """The input goes to EGRESS_POLICY_INPUT, a literal block without one."""
+    harden = {"uses": f"{HARDEN}x", "with": {"egress-policy": EFFECTIVE}}
+    with_input = expected_verify_step(harden, has_input=True)["env"]
+    assert_that(with_input).contains_entry(
+        {"EGRESS_POLICY": EFFECTIVE},
+        {"EGRESS_POLICY_INPUT": INPUT_REF},
+        {"LGTM_CI_EGRESS_POLICY": EGRESS_VAR},
+    )
+    without = expected_verify_step(harden, has_input=False)["env"]
+    assert_that(without).contains_entry({"EGRESS_POLICY_INPUT": "block"})
+
+
+def test_declares_egress_input_reads_the_triggers() -> None:
+    """A reusable with the input is found; an in-repo caller without it is not."""
+    assert_that(_declares_egress_input("reusable-publish-rust-release.yml")).is_true()
+    assert_that(_declares_egress_input("duplication-scan.yml")).is_false()
+    assert_that(_declares_egress_input("no-such-workflow.yml")).is_false()
+
+
+def _effective_policy_steps() -> list[tuple[str, str, Step]]:
+    """Steps besides harden and verify that must read the effective policy."""
+    marks = (
+        "wait-for-harden-runner.sh",
+        "summarize-blocked-egress",
+        "resolve-ai-review-provider.sh",
+        "lgtm-ci-inline:begin validate-hook-inputs",
+    )
+    found: list[tuple[str, str, Step]] = []
+    for workflow, job_id, steps in _jobs():
+        for step in steps:
+            text = f"{step.get('run', '')} {step.get('env', '')}"
+            if any(mark in text for mark in marks):
+                found.append((workflow, job_id, step))
+    return found
+
+
+def test_block_only_consumers_read_the_effective_policy() -> None:
+    """Docker readiness and advice, AI review and the hook check follow #1790."""
+    found = _effective_policy_steps()
+    names = {str(step.get("name")) for _w, _j, step in found}
+    assert_that(names).contains(
+        "Wait for hardener Docker readiness",
+        "Summarize blocked egress",
+        "Validate version update hook inputs",
+    )
+    wrong = [
+        f"{workflow} {job_id} {step.get('name')}"
+        for workflow, job_id, step in found
+        if (step.get("env") or {}).get("EGRESS_POLICY") != EFFECTIVE
+    ]
+    assert_that(wrong).is_empty()
+
+
+def test_runner_policy_validator_reads_the_effective_policy() -> None:
+    """Every validate-runner-policy call passes :data:`EFFECTIVE` (#1790)."""
+    calls = [
+        (workflow, job_id, step)
+        for workflow, job_id, steps in _jobs()
+        for step in steps
+        if str(step.get("uses", "")).endswith("/validate-runner-policy")
+    ]
+    assert_that(calls).is_not_empty()
+    # Both the requested and the effective policy: the action accepts audit
+    # on strict and hardened only when the effective policy is audit.
+    wrong = [
+        f"{workflow} {job_id}"
+        for workflow, job_id, step in calls
+        for key in ("egress-policy", "effective-egress-policy")
+        if (step.get("with") or {}).get(key) != EFFECTIVE
+    ]
+    assert_that(wrong).is_empty()
+
+
+def test_notifier_refusal_skips_an_opted_out_caller() -> None:
+    """The notifier refuses block on hosted macOS/Windows only without audit."""
+    refusals = [
+        step
+        for _w, _j, steps in _jobs()
+        for step in steps
+        if step.get("name") == "Refuse block egress on runners that cannot enforce it"
+    ]
+    assert_that(refusals).is_length(1)
+    condition = _normalize(str(refusals[0]["if"]))
+    assert_that(condition).starts_with("vars.LGTM_CI_EGRESS_POLICY != 'audit' &&")
 
 
 def _egress_inputs() -> Iterator[tuple[str, dict[str, Any]]]:
@@ -609,7 +733,7 @@ def test_egress_policy_inputs_default_to_block(field: str) -> None:
 
 def test_expected_verify_step_drops_only_the_platform_if() -> None:
     """The platform gate is dropped; any other harden ``if:`` is mirrored."""
-    harden = {"uses": f"{HARDEN}x", "with": {"egress-policy": "block"}}
+    harden = {"uses": f"{HARDEN}x", "with": {"egress-policy": EFFECTIVE}}
     assert_that(expected_verify_step(harden)).does_not_contain_key("if")
     harden["if"] = PLATFORM_IF
     assert_that(expected_verify_step(harden)).does_not_contain_key("if")

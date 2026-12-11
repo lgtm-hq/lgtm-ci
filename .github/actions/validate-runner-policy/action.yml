@@ -2,9 +2,12 @@
 # For license details, see the repository root LICENSE file.
 ---
 name: "Validate runner policy"
+# Audit passes strict and hardened only when effective-egress-policy (the
+# LGTM_CI_EGRESS_POLICY opt-out, #1790) is audit.
 description: >-
-  Enforce tiered egress policy (strict, hardened, permissive) before
-  harden-runner. Outputs whether egress enforcement should run on this leg.
+  Enforce tiered egress policy before harden-runner; audit needs the
+  LGTM_CI_EGRESS_POLICY opt-out. Outputs whether egress enforcement should run
+  on this leg.
 author: "lgtm-hq"
 
 inputs:
@@ -12,8 +15,18 @@ inputs:
     description: "Policy tier: strict, hardened, or permissive"
     required: true
   egress-policy:
-    description: "Requested egress policy (block or audit; audit rejected except permissive advisory)"
+    description: >-
+      Requested egress policy (block or audit; audit is rejected on the strict
+      and hardened tiers unless effective-egress-policy is audit, and is
+      advisory on permissive)
     required: true
+  effective-egress-policy:
+    description: >-
+      The job's effective egress policy: block (default), or audit when the
+      caller opted out with the LGTM_CI_EGRESS_POLICY variable (#1790). A
+      composite action cannot read vars, so the calling workflow passes it.
+    required: false
+    default: "block"
   runner-environment:
     description: "The runner.environment context value (github-hosted or self-hosted)"
     required: true
@@ -41,6 +54,7 @@ runs:
       env:
         TIER: ${{ inputs.tier }}
         EGRESS_POLICY: ${{ inputs['egress-policy'] }}
+        EFFECTIVE_EGRESS_POLICY: ${{ inputs['effective-egress-policy'] }}
         RUNNER_ENVIRONMENT: ${{ inputs['runner-environment'] }}
         RUNNER_OS: ${{ inputs['runner-os'] }}
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/validate-runner-policy.sh"

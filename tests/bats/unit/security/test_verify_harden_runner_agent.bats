@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Unit tests for scripts/ci/bootstrap/verify-harden-runner-agent.sh (#1203, #1668, #1669)
+# Purpose: Unit tests for scripts/ci/bootstrap/verify-harden-runner-agent.sh (#1203, #1668, #1669, #1790)
 #
 # The source script of the generated "Verify harden-runner agent" steps that
 # follow every harden-runner step. sync_inline_blocks.py --check keeps every
@@ -65,7 +65,7 @@ STUB
 # caller overrides them (VAR=value arguments come after the defaults).
 _verify() {
 	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$STUBS" CLOCK="$CLOCK" HARDEN_RUNNER_ROOT="$ROOT" \
-		SERVICE_STATE=active EGRESS_POLICY=block USER=runner \
+		SERVICE_STATE=active EGRESS_POLICY=block EGRESS_POLICY_INPUT=block USER=runner \
 		RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux "$@" \
 		"$BASH" "$SCRIPT"
 }
@@ -137,16 +137,34 @@ STUB
 	done
 }
 
-@test "verify-harden-runner-agent: audit and other policies are rejected everywhere" {
-	local policy env
+@test "verify-harden-runner-agent: a non-block input is rejected everywhere, opted out or not" {
+	local policy env effective
 	_status Initialized
 	for env in github-hosted self-hosted; do
-		for policy in audit Block "" "block "; do
-			_verify EGRESS_POLICY="$policy" RUNNER_ENVIRONMENT="$env"
-			assert_failure 1
-			assert_output --partial "::error title=egress-policy rejected::"
-			assert_output --partial "Set egress-policy: block with an allow-list"
+		for effective in block audit; do
+			for policy in audit Block "" "block " none; do
+				_verify EGRESS_POLICY="$effective" EGRESS_POLICY_INPUT="$policy" \
+					RUNNER_ENVIRONMENT="$env"
+				assert_failure 1
+				assert_output --partial "::error title=egress-policy rejected::"
+				assert_output --partial "set the repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
+				refute_output --partial "egress not enforced"
+			done
 		done
+	done
+	# A workflow that does not pass the input at all.
+	_verify EGRESS_POLICY_INPUT=
+	assert_failure 1
+	assert_output --partial "::error title=egress-policy rejected::"
+}
+
+@test "verify-harden-runner-agent: an effective policy other than block or audit is rejected" {
+	local effective
+	_status Initialized
+	for effective in "" Audit AUDIT "audit " Block none true; do
+		_verify EGRESS_POLICY="$effective"
+		assert_failure 1
+		assert_output --partial "::error title=egress-policy rejected::"
 	done
 }
 
@@ -240,7 +258,7 @@ STUB
 }
 
 @test "verify-harden-runner-agent: audit is rejected before the public self-hosted check" {
-	_verify RUNNER_ENVIRONMENT=self-hosted REPOSITORY_PRIVATE=false EGRESS_POLICY=audit
+	_verify RUNNER_ENVIRONMENT=self-hosted REPOSITORY_PRIVATE=false EGRESS_POLICY_INPUT=audit
 	assert_failure 1
 	assert_output --partial "::error title=egress-policy rejected::"
 	refute_output --partial "public repository"
@@ -418,8 +436,8 @@ STUB
 	_verify
 	assert_failure 1
 	assert_output --partial "::error title=StepSecurity subscription required::"
-	assert_output --partial "Resolve the repository's StepSecurity subscription or enrollment"
-	assert_output --partial "another runner will not help"
+	assert_output --partial "Resolve the repository's StepSecurity subscription (another runner will not help)"
+	assert_output --partial "opt out of blocking with the variable LGTM_CI_EGRESS_POLICY set to audit: https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
 	refute_output --partial "use a supported GitHub-hosted Linux runner"
 }
 
@@ -886,7 +904,7 @@ STUB
 	sed 's/^agent_errors() ($/agent_errors() { return 3; }\n_unused() (/' "$SCRIPT" >"$copy"
 	grep -q '^agent_errors() { return 3; }$' "$copy"
 	run env -i "${KCOV_TRACE_ENV[@]}" PATH="$STUBS" CLOCK="$CLOCK" HARDEN_RUNNER_ROOT="$ROOT" \
-		SERVICE_STATE=failed EGRESS_POLICY=block USER=runner \
+		SERVICE_STATE=failed EGRESS_POLICY=block EGRESS_POLICY_INPUT=block USER=runner \
 		RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux "$BASH" "$copy"
 	assert_failure 1
 	assert_output "::error title=harden-runner agent failed::agent.service is not active; egress is not enforced"
@@ -895,4 +913,178 @@ STUB
 	assert_output 0
 	run grep -cE '^ *agent_errors \|\| true$' "$SCRIPT"
 	assert_output 4
+}
+
+# --- Opt-out (#1790): LGTM_CI_EGRESS_POLICY=audit -----------------------------
+
+AUDIT_LINE_TAIL=': any step can send data to any host, and where the agent runs it may report DNS names and connections to StepSecurity'
+
+# The workflow expression ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit'
+# || 'block' }}: GitHub compares strings ignoring case and without trimming.
+_effective() {
+	if [[ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" == audit ]]; then
+		echo audit
+	else
+		echo block
+	fi
+}
+
+@test "verify-harden-runner-agent: the expression model opts out only on audit, case ignored" {
+	local value
+	for value in audit AUDIT Audit aUdIt; do
+		[[ "$(_effective "$value")" == audit ]]
+	done
+	for value in "" block true "audit " " audit" "au dit" auditing; do
+		[[ "$(_effective "$value")" == block ]]
+	done
+}
+
+@test "verify-harden-runner-agent: every variable value, visibility, runner and agent state (#1790)" {
+	# Values: unset, empty, audit, AUDIT, block, true and values with spaces.
+	# Visibility: private (true), public (false), unknown (empty). Runners:
+	# hosted Linux, hosted macOS, self-hosted Linux and macOS. Agent: present
+	# and healthy, present but unhealthy (service stopped, never Initialized),
+	# missing (no agent.service).
+	local value private runner agent effective output_file summary set_var
+	output_file="$BATS_TEST_TMPDIR/output"
+	summary="$BATS_TEST_TMPDIR/summary"
+	for value in UNSET "" audit AUDIT block true "audit " " audit"; do
+		effective="$(_effective "${value/#UNSET/}")"
+		set_var=(LGTM_CI_EGRESS_POLICY="$value")
+		[[ "$value" != UNSET ]] || set_var=()
+		for private in true false ""; do
+			for runner in github-hosted/Linux github-hosted/macOS self-hosted/Linux self-hosted/macOS; do
+				for agent in healthy unhealthy missing; do
+					: >"$output_file"
+					: >"$summary"
+					: >"$ROOT/etc/systemd/system/agent.service"
+					rm -f "$ROOT/home/agent/agent.status"
+					case "$agent" in
+					healthy) _status Initialized ;;
+					missing) rm "$ROOT/etc/systemd/system/agent.service" ;;
+					esac
+					_verify EGRESS_POLICY="$effective" "${set_var[@]}" \
+						REPOSITORY_PRIVATE="$private" GITHUB_OUTPUT="$output_file" \
+						GITHUB_STEP_SUMMARY="$summary" \
+						SERVICE_STATE="$([[ "$agent" == healthy ]] && echo active || echo failed)" \
+						RUNNER_ENVIRONMENT="${runner%/*}" RUNNER_OS="${runner#*/}"
+					if [[ "$runner" == self-hosted/* && "$private" == false ]]; then
+						# #1552 holds whatever the variable says and whatever the agent.
+						assert_failure 1
+						assert_output --partial "::error title=public repository on self-hosted runner::"
+						continue
+					fi
+					if [[ "$effective" == audit ]]; then
+						assert_output --partial "::warning title=egress not enforced::egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})${AUDIT_LINE_TAIL}"
+						grep -qxF egress=audit "$output_file"
+						grep -qF "egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})" "$summary"
+					else
+						refute_output --partial "egress not enforced"
+						[[ "$(cat "$output_file")" != *egress=* ]]
+					fi
+					if [[ "$runner" != github-hosted/Linux ]]; then
+						# The agent is never checked off hosted Linux.
+						assert_success
+						continue
+					fi
+					case "$effective/$agent" in
+					block/healthy)
+						assert_success
+						assert_output --partial "active and initialized with egress-policy block"
+						grep -qxF agent=standard "$output_file"
+						;;
+					block/unhealthy)
+						assert_failure 1
+						assert_output --partial "agent.service is not active"
+						;;
+					block/missing)
+						assert_failure 1
+						assert_output --partial "::error title=harden-runner unavailable::"
+						;;
+					audit/missing)
+						assert_success
+						assert_output --partial "::warning title=harden-runner unavailable::no harden-runner agent (agent not installed"
+						;;
+					audit/*)
+						# Advisory: neither the stopped service nor the missing status fails.
+						assert_success
+						refute_output --partial "::error"
+						;;
+					esac
+				done
+			done
+		done
+	done
+}
+
+@test "verify-harden-runner-agent: opted out, an unhealthy installed agent is advisory" {
+	# No Initialized status, a stopped service, a revert, an eBPF agent, a
+	# subscription downgrade and no DNS proxy: none of it fails under audit.
+	printf '%s\n' "StepSecurity Harden Runner is disabled. A subscription is required for private repositories." \
+		>"$ROOT/home/agent/annotation.log"
+	printf 'Fri, 13 Nov 2026 10:00:00 GMT:[buildInfo] name=AgentAlpha branch=main tag=v1.9.5 commit=%s\nFri, 13 Nov 2026 10:00:01 GMT:Reverted changes\n' \
+		"$(printf 'a%.0s' {1..40})" >"$ROOT/home/agent/agent.log"
+	: >"$ROOT/etc/systemd/resolved.conf"
+	_verify EGRESS_POLICY=audit SERVICE_STATE=failed
+	assert_success
+	assert_output --partial "::warning title=egress not enforced::"
+	refute_output --partial "::error"
+	# No wait: the clock never moved.
+	[[ "$(cat "$CLOCK")" == 1000 ]]
+}
+
+@test "verify-harden-runner-agent: opted out, an installed agent must carry audit or block" {
+	local config
+	for config in '{"egress_policy":"audit"}' '{"repo":"o/r","egress_policy":"block"}'; do
+		printf '%s' "$config" >"$ROOT/home/agent/agent.json"
+		_verify EGRESS_POLICY=audit
+		assert_success
+	done
+	for config in '{"egress_policy":"none"}' '{"egress_policy":"Audit"}' '{}'; do
+		printf '%s' "$config" >"$ROOT/home/agent/agent.json"
+		_verify EGRESS_POLICY=audit
+		assert_failure 1
+		assert_output --partial "::error title=harden-runner agent failed::the agent configuration does not carry egress_policy audit or block"
+	done
+	rm "$ROOT/home/agent/agent.json"
+	_verify EGRESS_POLICY=audit
+	assert_failure 1
+	assert_output --partial "does not carry egress_policy audit or block"
+}
+
+@test "verify-harden-runner-agent: opted out, a missing agent is a warning" {
+	local marker
+	_verify EGRESS_POLICY=audit USER=
+	assert_success
+	assert_output --partial "::warning title=harden-runner unavailable::no harden-runner agent (no USER, e.g. ubuntu-slim)"
+	for marker in .dockerenv run/.containerenv; do
+		mkdir -p "$ROOT/run"
+		: >"$ROOT/$marker"
+		_verify EGRESS_POLICY=audit
+		assert_success
+		assert_output --partial "no harden-runner agent (container job)"
+		rm "$ROOT/$marker"
+	done
+	rm "$ROOT/etc/systemd/system/agent.service" "$ROOT/home/agent/agent.json"
+	_verify EGRESS_POLICY=audit
+	assert_success
+	assert_output --partial "no harden-runner agent (agent not installed"
+	refute_output --partial "::error"
+	rm "$STUBS/systemctl"
+	_verify EGRESS_POLICY=audit
+	assert_success
+	assert_output --partial "no harden-runner agent (no systemd)"
+}
+
+@test "verify-harden-runner-agent: opted out without output or summary files still warns" {
+	_verify EGRESS_POLICY=audit LGTM_CI_EGRESS_POLICY=audit
+	assert_success
+	assert_output --partial "::warning title=egress not enforced::egress is not enforced (LGTM_CI_EGRESS_POLICY=audit)"
+}
+
+@test "verify-harden-runner-agent: the printed variable cannot carry a workflow command" {
+	_verify EGRESS_POLICY=audit LGTM_CI_EGRESS_POLICY=$'audit\n::error::x %0A'
+	assert_success
+	assert_output --partial "(LGTM_CI_EGRESS_POLICY=audit???error??x???A)"
+	refute_line "::error::x %0A"
 }

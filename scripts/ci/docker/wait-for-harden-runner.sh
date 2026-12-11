@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Purpose: Serialize Docker setup after the hosted Linux hardener's initialization
+#
+# Environment variables:
+#   RUNNER_OS, RUNNER_ENVIRONMENT - set by the runner
+#   EGRESS_POLICY - the job's effective egress policy: block, or audit when the
+#                   caller opted out with LGTM_CI_EGRESS_POLICY (#1790). Under
+#                   audit the agent is advisory: when it is missing or never
+#                   initializes, the wait warns and Docker setup still proceeds
+#                   once Docker answers. Anything else keeps the block rule.
 
 set -euo pipefail
 
@@ -67,7 +75,10 @@ export -f wait_for_harden_runner
 # Bound service/status reads to 60s plus a 2s TERM-to-KILL grace.
 result=0
 "$timeout_command" --kill-after=2s 60s bash -c wait_for_harden_runner || result=$?
-if [[ "$result" == 124 || "$result" == 137 ]]; then
+if [[ "$result" != 0 && "${EGRESS_POLICY:-}" == audit ]]; then
+	# Opted out (#1790): the agent is advisory, so Docker readiness alone decides.
+	echo "::warning::harden-runner did not initialize (exit $result); egress is not enforced (LGTM_CI_EGRESS_POLICY is audit), continuing"
+elif [[ "$result" == 124 || "$result" == 137 ]]; then
 	echo "::error::Timed out waiting for harden-runner to finish Docker initialization (60s deadline + 2s kill grace)"
 	exit 1
 elif [[ "$result" != 0 ]]; then

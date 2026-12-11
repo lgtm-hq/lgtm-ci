@@ -188,3 +188,42 @@ check_ignoring_term_boundary() {
 	done
 	[[ ! -s "$READINESS_EVENTS" ]]
 }
+
+@test "hardener readiness: opted out (#1790), a stopped or missing agent warns and Docker decides" {
+	printf Initialized >"$HARDEN_RUNNER_STATUS_FILE"
+	export SERVICE_STATE=failed EGRESS_POLICY=audit
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial '::warning::harden-runner did not initialize (exit 1); egress is not enforced (LGTM_CI_EGRESS_POLICY is audit), continuing'
+	[[ "$(grep -c '^docker info' "$READINESS_EVENTS")" == 1 ]]
+}
+
+@test "hardener readiness: opted out, an unknown status warns and an unavailable Docker still fails" {
+	printf 'Error reading config' >"$HARDEN_RUNNER_STATUS_FILE"
+	export EGRESS_POLICY=audit DOCKER_STATE=failed
+	run bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial '::warning::harden-runner did not initialize'
+	assert_output --partial 'Docker is unavailable after harden-runner initialized'
+}
+
+@test "hardener readiness: opted out, a healthy agent is still waited for" {
+	export EGRESS_POLICY=audit
+	run bash "$SCRIPT"
+	assert_success
+	refute_output --partial '::warning::'
+	grep -q '^hardener Initialized$' "$READINESS_EVENTS"
+}
+
+@test "hardener readiness: any other policy keeps the block failure" {
+	local policy
+	printf Initialized >"$HARDEN_RUNNER_STATUS_FILE"
+	export SERVICE_STATE=failed
+	for policy in block Audit "" none; do
+		run env EGRESS_POLICY="$policy" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial 'harden-runner agent.service is not active'
+	done
+	run grep '^docker ' "$READINESS_EVENTS"
+	assert_failure 1
+}

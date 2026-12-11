@@ -21,6 +21,10 @@
 #               docker/build-push-action, which does not write a log file),
 #               the script falls back to `docker buildx history logs` to
 #               recover the most recent build's output.
+#   EGRESS_POLICY - The job's effective egress policy. audit (the caller opted
+#               out with LGTM_CI_EGRESS_POLICY, #1790) blocks nothing, so the
+#               scan is skipped: its advice to extend allowed-endpoints would be
+#               wrong. Anything else scans as before.
 
 set -euo pipefail
 
@@ -30,6 +34,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../../lib/actions.sh"
 
 : "${BUILD_LOG:=${RUNNER_TEMP:-/tmp}/docker-build.log}"
+
+if [[ "${EGRESS_POLICY:-}" == audit ]]; then
+	log_info "Egress is not blocked (LGTM_CI_EGRESS_POLICY is audit); blocked-egress scan skipped"
+	exit 0
+fi
 
 # Fallback: recover the latest build's log from buildx history (buildx >= 0.20)
 if [[ ! -s "$BUILD_LOG" ]] && command -v docker >/dev/null 2>&1; then

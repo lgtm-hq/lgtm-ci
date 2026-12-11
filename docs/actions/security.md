@@ -84,7 +84,8 @@ allowlist before checkout or other network I/O. `pre` alone is not enough.
 - name: Harden runner
   uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
-    egress-policy: ${{ inputs.egress-policy }} # block (default) or audit
+    # block, or audit when the caller sets LGTM_CI_EGRESS_POLICY (#1790)
+    egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
     allowed-endpoints: >-
       ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
       && inputs.allowed-endpoints
@@ -141,7 +142,18 @@ current leg.
 
 **Outputs:** `enforce-egress`, `effective-policy`, `tier-warning`. See
 [workflow-contract.md](../workflow-contract.md#runner-policy-tiers) for tier
-semantics.
+semantics. `effective-egress-policy` (default `block`) is the job's
+effective policy: `audit` only when the caller opted out with the
+`LGTM_CI_EGRESS_POLICY` variable (#1790). A composite action cannot read
+`vars`, so the calling workflow passes
+`${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}` there.
+A requested `audit` passes the `strict` and `hardened` tiers only when the
+effective policy is `audit`, with a warning, `effective-policy: audit` and
+`enforce-egress: false`; otherwise it fails as before, and the error names the
+variable. The action trusts the effective policy it is given: it stops an
+opt-out through `egress-policy` alone, and it neither reads the variable nor
+checks that egress is enforced. A direct caller that passes `audit` as both
+inputs has chosen audit for its own job.
 
 ## validate-action-pinning
 

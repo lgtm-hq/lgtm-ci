@@ -277,9 +277,14 @@ Reusable workflows default to `egress-policy: block` with a per-workflow
 workflow-contract.md ["Egress presets"](workflow-contract.md#egress-presets)).
 Repositories with standard toolchains usually pass on the preset alone. If
 your build pulls from hosts outside the preset, the first run fails with
-blocked connections. Audit mode is not accepted (#1203): every reusable job
-fails at `Verify harden-runner agent` unless `egress-policy` is `block`. Build
-the allowlist in block mode instead:
+blocked connections. The `egress-policy: audit` input is not accepted (#1203):
+every reusable job fails at `Verify harden-runner agent` unless the input is
+`block`. Build the allowlist in block mode instead. A repository that cannot
+block at all (for example a private repository without a StepSecurity
+subscription) may opt out with the `LGTM_CI_EGRESS_POLICY` variable set to
+`audit` (#1790); read
+[Egress opt-out variable](workflow-contract.md#egress-opt-out-variable) first,
+for what that sends to StepSecurity and what it means for fork pull requests:
 
 1. **Run in block mode with the default preset.** Leave `egress-policy` unset
    (block is the default).

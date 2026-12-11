@@ -324,7 +324,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
           allowed-endpoints: >-
@@ -338,7 +338,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -348,11 +350,21 @@ jobs:
           # runs after harden-runner, before any checkout.
           # harden-runner exits 0 when its agent fails to start (#1203). Source:
           # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-          if [[ "${EGRESS_POLICY:-}" != block ]]; then
-            printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-              "${EGRESS_POLICY:-}"
-            echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
             exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
           fi
           case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
             github-hosted/Linux) ;;
@@ -400,6 +412,15 @@ jobs:
           elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
             reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
             reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
           fi
           if [[ -n "$reason" ]]; then
             echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -620,8 +641,10 @@ jobs:
             0)
               echo "::error title=StepSecurity subscription required::private repository" \
                 "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
               exit 1
               ;;
             1) ;;
@@ -790,6 +813,8 @@ jobs:
       - name: Wait for hardener Docker readiness
         if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         shell: bash
+        env:
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
         run: bash .lgtm-ci-readiness/scripts/ci/docker/wait-for-harden-runner.sh
       - name: Setup QEMU
         if: ${{ matrix.qemu }}
@@ -837,6 +862,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -853,6 +879,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -964,6 +994,7 @@ jobs:
         shell: bash
         env:
           STEP: summarize-blocked-egress
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           BUILD_LOG: ${{ runner.temp }}/docker-build.log
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
       - name: Record staging digest
@@ -998,6 +1029,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -1014,6 +1046,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -1114,7 +1150,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
           allowed-endpoints: >-
@@ -1128,7 +1164,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -1138,11 +1176,21 @@ jobs:
           # runs after harden-runner, before any checkout.
           # harden-runner exits 0 when its agent fails to start (#1203). Source:
           # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-          if [[ "${EGRESS_POLICY:-}" != block ]]; then
-            printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-              "${EGRESS_POLICY:-}"
-            echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
             exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
           fi
           case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
             github-hosted/Linux) ;;
@@ -1190,6 +1238,15 @@ jobs:
           elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
             reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
             reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
           fi
           if [[ -n "$reason" ]]; then
             echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -1410,8 +1467,10 @@ jobs:
             0)
               echo "::error title=StepSecurity subscription required::private repository" \
                 "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
               exit 1
               ;;
             1) ;;
@@ -1571,6 +1630,8 @@ jobs:
       - name: Wait for hardener Docker readiness
         if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         shell: bash
+        env:
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
         run: bash .lgtm-ci-readiness/scripts/ci/docker/wait-for-harden-runner.sh
       - name: Setup QEMU
         if: ${{ matrix.qemu }}
@@ -1608,6 +1669,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -1624,6 +1686,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -1730,7 +1796,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
           allowed-endpoints: >-
@@ -1744,7 +1810,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -1754,11 +1822,21 @@ jobs:
           # runs after harden-runner, before any checkout.
           # harden-runner exits 0 when its agent fails to start (#1203). Source:
           # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-          if [[ "${EGRESS_POLICY:-}" != block ]]; then
-            printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-              "${EGRESS_POLICY:-}"
-            echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
             exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
           fi
           case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
             github-hosted/Linux) ;;
@@ -1806,6 +1884,15 @@ jobs:
           elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
             reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
             reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
           fi
           if [[ -n "$reason" ]]; then
             echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -2026,8 +2113,10 @@ jobs:
             0)
               echo "::error title=StepSecurity subscription required::private repository" \
                 "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
               exit 1
               ;;
             1) ;;
@@ -2180,6 +2269,8 @@ jobs:
       - name: Wait for hardener Docker readiness
         if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         shell: bash
+        env:
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
         run: bash .lgtm-ci-readiness/scripts/ci/docker/wait-for-harden-runner.sh
       - name: Setup QEMU
         if: ${{ matrix.qemu }}
@@ -2218,6 +2309,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -2234,6 +2326,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -2340,7 +2436,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
           allowed-endpoints: >-
@@ -2354,7 +2450,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -2364,11 +2462,21 @@ jobs:
           # runs after harden-runner, before any checkout.
           # harden-runner exits 0 when its agent fails to start (#1203). Source:
           # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-          if [[ "${EGRESS_POLICY:-}" != block ]]; then
-            printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-              "${EGRESS_POLICY:-}"
-            echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
             exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
           fi
           case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
             github-hosted/Linux) ;;
@@ -2416,6 +2524,15 @@ jobs:
           elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
             reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
             reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
           fi
           if [[ -n "$reason" ]]; then
             echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -2636,8 +2753,10 @@ jobs:
             0)
               echo "::error title=StepSecurity subscription required::private repository" \
                 "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
               exit 1
               ;;
             1) ;;
@@ -2797,6 +2916,8 @@ jobs:
       - name: Wait for hardener Docker readiness
         if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         shell: bash
+        env:
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
         run: bash .lgtm-ci-readiness/scripts/ci/docker/wait-for-harden-runner.sh
       - name: Setup Docker Buildx
         # Pinned to SHA for supply chain security
@@ -2849,6 +2970,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -2865,6 +2987,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -2971,6 +3097,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -2987,6 +3114,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -3077,6 +3208,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -3093,6 +3225,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -3199,6 +3335,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -3215,6 +3352,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then
@@ -3314,7 +3455,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
           allowed-endpoints: >-
@@ -3328,7 +3469,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -3338,11 +3481,21 @@ jobs:
           # runs after harden-runner, before any checkout.
           # harden-runner exits 0 when its agent fails to start (#1203). Source:
           # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-          if [[ "${EGRESS_POLICY:-}" != block ]]; then
-            printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-              "${EGRESS_POLICY:-}"
-            echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
             exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
           fi
           case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
             github-hosted/Linux) ;;
@@ -3390,6 +3543,15 @@ jobs:
           elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
             reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
             reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
           fi
           if [[ -n "$reason" ]]; then
             echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -3610,8 +3772,10 @@ jobs:
             0)
               echo "::error title=StepSecurity subscription required::private repository" \
                 "without a StepSecurity subscription: the agent downgraded block to audit." \
-                "Resolve the repository's StepSecurity subscription or enrollment;" \
-                "another runner will not help"
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
               exit 1
               ;;
             1) ;;
@@ -3815,6 +3979,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
@@ -3831,6 +3996,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
           stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
           stopped+=" enforcing mid-job; steps after it ran unhardened"
           if ! systemctl is-active --quiet agent.service; then

@@ -50,7 +50,8 @@ _header_list() {
 	assert_output --partial "uses: step-security/harden-runner@${harden_sha}"
 	run grep -c 'uses: step-security/harden-runner@' "$WORKFLOW"
 	assert_output "1"
-	run grep -cE '^          egress-policy: block$' "$WORKFLOW"
+	# Block unless the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
+	run grep -cxF "          egress-policy: \${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}" "$WORKFLOW"
 	assert_output "1"
 }
 
