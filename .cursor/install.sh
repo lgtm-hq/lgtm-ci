@@ -35,8 +35,8 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Pinned tool versions
 # ---------------------------------------------------------------------------
-UV_VERSION="0.11.26"
-KCOV_VERSION="v43"
+UV_VERSION="0.13.14"
+KCOV_VERSION="v44"
 BATS_SUPPORT_VERSION="v0.3.0"
 BATS_ASSERT_VERSION="v2.2.4"
 BATS_FILE_VERSION="v0.4.0"
@@ -44,7 +44,7 @@ BATS_FILE_VERSION="v0.4.0"
 # Immutable commit each tag above resolved to (the peeled commit for annotated
 # tags). Tags can be moved upstream; these cannot. Refresh with:
 #   git ls-remote <url> refs/tags/<tag> 'refs/tags/<tag>^{}'
-KCOV_COMMIT="a39874f938ce13f7a65f253120d1ec946b349ffe"
+KCOV_COMMIT="d58aaa2e4d1e7448a138fb86504f21001d9294f6"
 BATS_SUPPORT_COMMIT="24a72e14349690bcbf7c151b9d2d1cdd32d36eb1"
 BATS_ASSERT_COMMIT="f1e9280eaae8f86cbe278a687e6ba755bc802c1a"
 BATS_FILE_COMMIT="13ad5e2ffcc360281432db3d43a306f7b3667d60"

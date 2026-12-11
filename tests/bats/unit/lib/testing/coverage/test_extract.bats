@@ -701,6 +701,12 @@ cobertura_doc() {
 <coverage line-rate=\"0.950\" lines-covered=\"19\" lines-valid=\"20\" branch-rate=\"1.0\" branches-covered=\"1.0\" branches-rate=\"1.0\" complexity=\"1.0\" version=\"1.9\" timestamp=\"1\">
 </coverage>"
 	assert_output "lines=95.00 branches=100.00 percent=95.00"
+	# kcov v44 reports zero branches with branches-covered/branches-valid.
+	cobertura_doc "<?xml version=\"1.0\" ?>
+<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>
+<coverage line-rate=\"0.950\" lines-covered=\"19\" lines-valid=\"20\" branch-rate=\"1.0\" branches-covered=\"0\" branches-valid=\"0\" complexity=\"1.0\" version=\"1.9\" timestamp=\"1\">
+</coverage>"
+	assert_output "lines=95.00 branches=100.00 percent=95.00"
 }
 
 @test "extract: Cobertura scientific notation and single quotes are read correctly (#1692)" {

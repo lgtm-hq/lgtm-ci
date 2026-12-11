@@ -156,14 +156,15 @@ print(eval(sys.argv[3]))
 	local lib="${PROJECT_ROOT}/scripts/ci/lib/testing/kcov_cache.sh"
 	local release="${BATS_TEST_TMPDIR}/os-release"
 	printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n' >"$release"
-	local commit="a39874f938ce13f7a65f253120d1ec946b349ffe"
-	local patch="${PROJECT_ROOT}/scripts/ci/patches/kcov-v43-ansi-c-quotes.patch"
+	local commit="d58aaa2e4d1e7448a138fb86504f21001d9294f6"
+	local patch="${BATS_TEST_TMPDIR}/example.patch"
+	printf 'a patch the build would apply\n' >"$patch"
 	local recipe
 	recipe="$(printf 'recipe' | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 	run env OS_RELEASE_FILE="$release" ImageOS=ubuntu24 RUNNER_ARCH=X64 bash -c \
-		'source "$1"; kcov_cache_key v43 "$2" "$3" "$4"' _ "$lib" "$commit" "$patch" "$recipe"
+		'source "$1"; kcov_cache_key v44 "$2" "$3" "$4"' _ "$lib" "$commit" "$patch" "$recipe"
 	assert_success
 	local digest
 	digest="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$patch")"
-	assert_output "lgtm-kcov-v43-${commit}-${digest}-r${recipe}-ubuntu24-ubuntu24.04-x64"
+	assert_output "lgtm-kcov-v44-${commit}-${digest}-r${recipe}-ubuntu24-ubuntu24.04-x64"
 }

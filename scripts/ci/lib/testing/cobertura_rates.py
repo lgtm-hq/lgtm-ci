@@ -26,7 +26,7 @@ Safety: the text checks of ``junit_cases.py`` (strict UTF-8, no NUL byte, no
 other declared encoding) and its expat setup (parameter entities never read,
 every entity declaration, notation, external or skipped entity reference
 refused), shared through ``check_prolog`` and ``safe_parser``. The
-one difference: kcov v43, the pinned version, writes
+one difference: kcov (v43, v44 the pinned version) writes
 ``<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>``
 (src/writers/cobertura-writer.cc), and Java Cobertura and gcovr write the
 same form. Exactly that inert form is accepted: the name ``coverage``, a
