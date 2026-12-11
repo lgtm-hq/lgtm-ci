@@ -75,6 +75,19 @@ CHECKOUT_WITH_APP_TOKEN: dict[str, object] = {
     },
 }
 CHECKOUTS = (CHECKOUT_WITH_APP_TOKEN,)
+# The job's effective egress policy (#1790): block unless the caller's
+# LGTM_CI_EGRESS_POLICY variable is audit. The barrier's only accepted env: the
+# script decides as before unless it is exactly audit, and then only turns a
+# hardener that never initializes into a warning; Docker must still answer.
+# Nothing an input or a step sets can reach it.
+EFFECTIVE = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
+BARRIER = {
+    "name": "Wait for hardener Docker readiness",
+    "if": APPLICABLE,
+    "shell": "bash",
+    "env": {"EGRESS_POLICY": EFFECTIVE},
+    "run": RUN,
+}
 # The step whose output the accepted checkout reads; the job must mint it.
 MINT_ID = "tooling-app-token"
 EXPECTED = {
@@ -123,16 +136,7 @@ def check_job(steps: list[Step], setup: list[int], detail: tuple[str, str]) -> N
     barriers = [i for i, step in enumerate(steps) if step.get("run") == RUN]
     require(len(barriers) == 1, (*detail, "missing barrier"))
     barrier = barriers[0]
-    require(
-        steps[barrier]
-        == {
-            "name": "Wait for hardener Docker readiness",
-            "if": APPLICABLE,
-            "shell": "bash",
-            "run": RUN,
-        },
-        (*detail, "barrier must fail closed"),
-    )
+    require(steps[barrier] == BARRIER, (*detail, "barrier must fail closed"))
     require(barrier < min(setup), (*detail, "late barrier"))
     hardener = next(
         (

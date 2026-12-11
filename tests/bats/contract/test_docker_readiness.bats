@@ -29,7 +29,9 @@ load "../../helpers/docker_readiness"
 			checkout-cone checkout-credentials tooling-override \
 			identity-unconditional identity-linux-only identity-hosted-only identity-widened identity-env \
 			checkout-unconditional checkout-linux-only checkout-hosted-only checkout-widened checkout-env \
-			barrier-unconditional barrier-linux-only barrier-hosted-only barrier-widened barrier-env; do
+			barrier-unconditional barrier-linux-only barrier-hosted-only barrier-widened barrier-env \
+			policy-missing policy-input policy-literal policy-raw-variable policy-extra \
+			policy-skipped; do
 			"$PY" - "$PROJECT_ROOT" "$fixture_root" "$mutation" "$workflow" "$job" <<'PY'
 from pathlib import Path
 import sys
@@ -43,7 +45,7 @@ workflows.mkdir(parents=True, exist_ok=True)
 for path in (source / ".github/workflows").glob("reusable-docker*.yml"):
     (workflows / path.name).write_text(path.read_text())
 path = workflows / sys.argv[4]
-# The 301-case matrix must not repeatedly pay for pure-Python YAML parsing
+# The 343-case matrix must not repeatedly pay for pure-Python YAML parsing
 # and emission. Both compiled classes retain the safe-loader/dumper contract.
 workflow = yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 steps = workflow["jobs"][sys.argv[5]]["steps"]
@@ -70,6 +72,23 @@ if mutation.rsplit("-", 1)[-1] in (
             "widened": "${{ runner.os == 'Linux' || runner.environment == 'github-hosted' }}",
             "env": "${{ env.RUNNER_OS == 'Linux' && env.RUNNER_ENVIRONMENT == 'github-hosted' }}",
         }[condition]
+elif mutation == "policy-missing":
+    # #1790: the barrier reads only the effective-policy expression.
+    del steps[barrier]["env"]
+elif mutation == "policy-input":
+    steps[barrier]["env"]["EGRESS_POLICY"] = "${{ inputs.egress-policy }}"
+elif mutation == "policy-literal":
+    steps[barrier]["env"]["EGRESS_POLICY"] = "audit"
+elif mutation == "policy-raw-variable":
+    steps[barrier]["env"]["EGRESS_POLICY"] = "${{ vars.LGTM_CI_EGRESS_POLICY }}"
+elif mutation == "policy-extra":
+    steps[barrier]["env"]["HARDEN_RUNNER_STATUS_FILE"] = "/tmp/ready"
+elif mutation == "policy-skipped":
+    # Skipping the barrier on the variable without the exact expression.
+    steps[barrier]["if"] = (
+        "${{ runner.os == 'Linux' && runner.environment == 'github-hosted'"
+        " && vars.LGTM_CI_EGRESS_POLICY != 'audit' }}"
+    )
 elif mutation == "conditional":
     steps[barrier]["if"] = "false"
 elif mutation == "nonfatal":
