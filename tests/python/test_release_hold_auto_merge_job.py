@@ -41,9 +41,10 @@ VERSION_PR_GROUP = "reusable-release-version-pr-${{ github.repository }}"
 RESULTS = ("success", "failure", "cancelled", "skipped")
 # version-pr's step list (id|name, in order) as #910's hold job found it: the
 # job adds nothing to version-pr. A deliberate change to version-pr's steps
-# updates this pin in the same pull request.
-_DIGEST_HEAD = "d7eb21f30b438756e25ead17a84bce8a"
-_DIGEST_TAIL = "709e800faba47edaa29eb603e1b7fbda"
+# updates this pin in the same pull request: #1830 added "Refuse files under
+# the reserved tooling path" after the first checkout.
+_DIGEST_HEAD = "3abc9080a8985a55b02068443322dc34"
+_DIGEST_TAIL = "5f669c6c480c44c80aaa583ce53b8455"
 VERSION_PR_STEPS_SHA256 = _DIGEST_HEAD + _DIGEST_TAIL
 
 

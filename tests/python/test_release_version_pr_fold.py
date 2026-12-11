@@ -19,8 +19,11 @@ a successful restore, as #1622 changed it, and that its inline steps are
 script calls or generated copies with their headers, as #1624 changed every
 workflow, and that both computing jobs resolve the live base first, check the
 existing PR after the version, revalidate before publishing and verify the
-PR before review and auto-merge, as #910 changed it). Per job it holds the rendered job
-fields and the steps that can run. Each step ``if:`` becomes the truth table
+PR before review and auto-merge, as #910 changed it, and that prepare,
+version-update-hook and version-pr refuse files under the reserved tooling
+path right after their first checkout, as #1830 changed it). Per job it holds
+the rendered job fields and the steps that can run. Each step ``if:`` becomes
+the truth table
 the ``gha_expr`` evaluator gives over every step/needs output it reads and
 ``job.status``; a step whose
 table is empty can never run under the defaults and is left out. ``with``,

@@ -1014,6 +1014,78 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           token: ${{ steps.app-token.outputs.token }}
+      - name: Refuse files under the reserved tooling path
+        # The triggering commit, before the tooling checkout replaces what it
+        # tracks there (#1830); "Check out release base" checks the base.
+        shell: bash
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          # lgtm-ci-inline:begin refuse-reserved-tooling-path
+          # Generated from
+          # .github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before the tooling is on disk.
+          set -euo pipefail
+
+          reserved=".lgtm-ci-tooling"
+          title="reserved tooling path"
+          docs="https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#reserved-tooling-path"
+          commit="${COMMIT-HEAD}"
+
+          if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
+          	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
+          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+          	echo "::error title=${title}::COMMIT '${commit}' is neither HEAD nor a full commit SHA"
+          	exit 1
+          fi
+          if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
+          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
+          	echo "::error title=${title}::cannot read commit ${commit}"
+          	exit 1
+          fi
+
+          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
+          trap 'rm -f -- "${listing}"' EXIT
+          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
+          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          	exit 1
+          fi
+
+          paths=""
+          count=0
+          while IFS= read -r -d '' entry; do
+          	path="${entry#*$'\t'}"
+          	read -r _ type _ <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" == "commit" ]]; then
+          		path+=" (gitlink)"
+          	fi
+          	# A path may hold any byte; keep it on the one annotation line.
+          	path="${path//%/%25}"
+          	path="${path//$'\r'/%0D}"
+          	path="${path//$'\n'/%0A}"
+          	paths+="${paths:+, }${path}"
+          	count=$((count + 1))
+          done <"${listing}"
+
+          if ((count == 0)); then
+          	echo "commit ${sha} tracks nothing under ${reserved}"
+          	exit 0
+          fi
+          echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
+          	"which is reserved for the lgtm-ci tooling checkout: ${paths}." \
+          	"The tooling checkout replaces whatever is there, so the job stops before it." \
+          	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
+          	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
+          	"See ${docs}"
+          exit 1
+          # lgtm-ci-inline:end refuse-reserved-tooling-path
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
       # sync_inline_blocks.py: edit the source, not this copy. Inline because they
@@ -1930,6 +2002,76 @@ jobs:
           ref: ${{ needs.prepare.outputs.base-sha || 'release-base-missing' }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Refuse files under the reserved tooling path
+        # The release base checked out above (HEAD), before the tooling is
+        # extracted into the reserved path (#1830).
+        shell: bash
+        run: |
+          # lgtm-ci-inline:begin refuse-reserved-tooling-path
+          # Generated from
+          # .github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before the tooling is on disk.
+          set -euo pipefail
+
+          reserved=".lgtm-ci-tooling"
+          title="reserved tooling path"
+          docs="https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#reserved-tooling-path"
+          commit="${COMMIT-HEAD}"
+
+          if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
+          	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
+          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+          	echo "::error title=${title}::COMMIT '${commit}' is neither HEAD nor a full commit SHA"
+          	exit 1
+          fi
+          if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
+          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
+          	echo "::error title=${title}::cannot read commit ${commit}"
+          	exit 1
+          fi
+
+          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
+          trap 'rm -f -- "${listing}"' EXIT
+          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
+          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          	exit 1
+          fi
+
+          paths=""
+          count=0
+          while IFS= read -r -d '' entry; do
+          	path="${entry#*$'\t'}"
+          	read -r _ type _ <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" == "commit" ]]; then
+          		path+=" (gitlink)"
+          	fi
+          	# A path may hold any byte; keep it on the one annotation line.
+          	path="${path//%/%25}"
+          	path="${path//$'\r'/%0D}"
+          	path="${path//$'\n'/%0A}"
+          	paths+="${paths:+, }${path}"
+          	count=$((count + 1))
+          done <"${listing}"
+
+          if ((count == 0)); then
+          	echo "commit ${sha} tracks nothing under ${reserved}"
+          	exit 0
+          fi
+          echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
+          	"which is reserved for the lgtm-ci tooling checkout: ${paths}." \
+          	"The tooling checkout replaces whatever is there, so the job stops before it." \
+          	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
+          	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
+          	"See ${docs}"
+          exit 1
+          # lgtm-ci-inline:end refuse-reserved-tooling-path
       # The tooling arrives from prepare, which checked it out with the
       # tooling credential and ran the divergence guard on it: this job holds
       # no credential to fetch it (#1451). Download, verify and extract run
@@ -1941,8 +2083,8 @@ jobs:
           name: release-version-pr-tooling-${{ needs.prepare.outputs.artifact-key }}
           path: ${{ runner.temp }}/hook-tooling
       - name: Verify and extract lgtm-ci tooling
-        # Inline: the tooling does not exist yet. mkdir fails if the caller's
-        # checkout already holds the directory.
+        # Inline: the tooling does not exist yet. A commit that tracks the
+        # directory was refused above, by name; mkdir stays as a backstop.
         shell: bash
         env:
           TARBALL: ${{ runner.temp }}/hook-tooling/hook-tooling.tar.gz
@@ -2627,6 +2769,78 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Refuse files under the reserved tooling path
+        # The triggering commit, before the tooling checkout replaces what it
+        # tracks there (#1830); "Check out release base" checks the base.
+        shell: bash
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          # lgtm-ci-inline:begin refuse-reserved-tooling-path
+          # Generated from
+          # .github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before the tooling is on disk.
+          set -euo pipefail
+
+          reserved=".lgtm-ci-tooling"
+          title="reserved tooling path"
+          docs="https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#reserved-tooling-path"
+          commit="${COMMIT-HEAD}"
+
+          if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
+          	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
+          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+          	echo "::error title=${title}::COMMIT '${commit}' is neither HEAD nor a full commit SHA"
+          	exit 1
+          fi
+          if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
+          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
+          	exit 0
+          fi
+          if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
+          	echo "::error title=${title}::cannot read commit ${commit}"
+          	exit 1
+          fi
+
+          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
+          trap 'rm -f -- "${listing}"' EXIT
+          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
+          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          	exit 1
+          fi
+
+          paths=""
+          count=0
+          while IFS= read -r -d '' entry; do
+          	path="${entry#*$'\t'}"
+          	read -r _ type _ <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" == "commit" ]]; then
+          		path+=" (gitlink)"
+          	fi
+          	# A path may hold any byte; keep it on the one annotation line.
+          	path="${path//%/%25}"
+          	path="${path//$'\r'/%0D}"
+          	path="${path//$'\n'/%0A}"
+          	paths+="${paths:+, }${path}"
+          	count=$((count + 1))
+          done <"${listing}"
+
+          if ((count == 0)); then
+          	echo "commit ${sha} tracks nothing under ${reserved}"
+          	exit 0
+          fi
+          echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
+          	"which is reserved for the lgtm-ci tooling checkout: ${paths}." \
+          	"The tooling checkout replaces whatever is there, so the job stops before it." \
+          	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
+          	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
+          	"See ${docs}"
+          exit 1
+          # lgtm-ci-inline:end refuse-reserved-tooling-path
       - name: Select GitHub App credential
         id: app-cred
         shell: bash
