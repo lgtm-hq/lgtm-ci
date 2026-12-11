@@ -86,6 +86,11 @@ __all__ = ["BLOCKS", "PROFILE_BLOCKS", "Block", "MarkerError", "main", "sync"]
 
 GENERATOR = "scripts/ci/bootstrap/sync_inline_blocks.py"
 HEADER_WIDTH = 78
+TRIVY_INSTALLER = "scripts/ci/bootstrap/install-verified-trivy.sh"
+INSTALLER_STALE = (
+    "sync-inline-blocks: generated Trivy installer differs from "
+    "central pins"
+)
 
 
 class MarkerError(ValueError):
@@ -231,11 +236,9 @@ def _report(
     Returns:
         0 when there is nothing to report, 1 otherwise.
     """
-    problems = []
+    problems: list[str] = []
     if installer_stale:
-        problems.append(
-            "sync-inline-blocks: generated Trivy installer differs from central pins",
-        )
+        problems.append(INSTALLER_STALE)
     problems.extend(f"sync-inline-blocks: {message}" for message in broken)
     scanned = " ".join(str(path) for path in workflow_dirs)
     if not broken:
@@ -281,7 +284,7 @@ def sync_trivy_installer(root: Path, check: bool) -> bool:
     )
     if len(pins) != len(rules) or dict(pins).keys() != rules.keys():
         raise MarkerError("Trivy needs exactly one version and two central digests")
-    path = root / "scripts/ci/bootstrap/install-verified-trivy.sh"
+    path = root / TRIVY_INSTALLER
     text = path.with_suffix(".sh.in").read_text(encoding="utf-8")
     for key, value in pins:
         token = f"@{key}@"
@@ -311,6 +314,12 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
     # Record installer drift and keep scanning, so one check run names every
     # kind of drift instead of hiding the workflow copies behind the installer.
     installer_stale = not sync_trivy_installer(root, check=check)
+    if installer_stale and not (root / TRIVY_INSTALLER).exists():
+        # The installer is the source of its own block: with the file absent
+        # there is no body to compare any copy with, so this is the one
+        # problem that can be named.
+        print(INSTALLER_STALE, file=sys.stderr)
+        return 1
     bodies = {block_id: generated_body(block_id, root) for block_id in BLOCKS}
     totals = dict.fromkeys(BLOCKS, 0)
     drifted: list[str] = []

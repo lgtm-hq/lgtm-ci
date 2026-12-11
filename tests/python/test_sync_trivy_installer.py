@@ -168,6 +168,23 @@ def test_check_reports_installer_and_workflow_drift_together(
     err = capsys.readouterr().err
     assert_that(err).contains(INSTALLER_MESSAGE, WORKFLOW_MESSAGE, DRIFTED_WORKFLOW)
     assert_that(err.count(INSTALLER_MESSAGE)).is_equal_to(1)
+    assert_that(err.index(INSTALLER_MESSAGE)).is_less_than(err.index(WORKFLOW_MESSAGE))
+
+
+def test_check_reports_a_missing_installer_without_a_traceback(
+    generator: ModuleType,
+    tree: tuple[Path, list[Path]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An absent installer is named in one line, although its block has no source."""
+    root, workflow_dirs = tree
+    (root / "scripts/ci/bootstrap/install-verified-trivy.sh").unlink()
+    _drift_workflow(workflow_dirs)
+    assert_that(generator.sync(workflow_dirs, check=True, root=root)).is_equal_to(1)
+    err = capsys.readouterr().err
+    assert_that(err.splitlines()).is_equal_to(
+        [f"sync-inline-blocks: {INSTALLER_MESSAGE}"],
+    )
 
 
 def test_check_reports_a_stale_installer_alone(
