@@ -35,7 +35,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Pinned tool versions
 # ---------------------------------------------------------------------------
-UV_VERSION="0.11.26"
+UV_VERSION="0.13.14"
 KCOV_VERSION="v44"
 BATS_SUPPORT_VERSION="v0.3.0"
 BATS_ASSERT_VERSION="v2.2.4"
