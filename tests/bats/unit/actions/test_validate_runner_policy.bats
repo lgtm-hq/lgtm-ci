@@ -15,16 +15,21 @@ teardown() {
 	teardown_github_env
 }
 
+# Optional fifth argument: EFFECTIVE_EGRESS_POLICY (#1790); unset by default,
+# as for a direct caller that passes nothing new.
 _run_policy() {
 	local tier="$1"
 	local egress="$2"
 	local environment="$3"
 	local os="$4"
-	run env \
+	local effective=()
+	[[ $# -lt 5 ]] || effective=(EFFECTIVE_EGRESS_POLICY="$5")
+	run env -u EFFECTIVE_EGRESS_POLICY \
 		TIER="$tier" \
 		EGRESS_POLICY="$egress" \
 		RUNNER_ENVIRONMENT="$environment" \
 		RUNNER_OS="$os" \
+		"${effective[@]}" \
 		bash "$SCRIPT"
 }
 
@@ -59,16 +64,52 @@ _run_policy() {
 	assert_output "true"
 }
 
+@test "strict and hardened: an audit input alone fails as before, naming the variable (#1790)" {
+	# The input alone never opts out: without the effective policy, or with
+	# it block, a requested audit is the gate it was on main.
+	local tier effective
+	for tier in strict hardened; do
+		for effective in unset "" block; do
+			if [[ "$effective" == unset ]]; then
+				_run_policy "$tier" audit github-hosted Linux
+			else
+				_run_policy "$tier" audit github-hosted Linux "$effective"
+			fi
+			assert_failure
+			assert_output --partial "audit' is not permitted (org requires block)"
+			assert_output --partial "LGTM_CI_EGRESS_POLICY"
+		done
+	done
+}
+
+@test "an effective policy other than block or audit fails" {
+	local effective
+	for effective in Audit none true; do
+		_run_policy strict block github-hosted Linux "$effective"
+		assert_failure
+		assert_output --partial "unknown effective-egress-policy"
+	done
+}
+
+@test "an effective audit with a requested block keeps the block outputs" {
+	_run_policy strict block github-hosted Linux audit
+	assert_success
+	run get_github_output "effective-policy"
+	assert_output "block"
+	run get_github_output "enforce-egress"
+	assert_output "true"
+}
+
 @test "strict and hardened: the audit opt-out passes on every runner with a warning (#1790)" {
-	# Workflows pass the effective policy: audit only when the caller set
-	# LGTM_CI_EGRESS_POLICY=audit. Nothing is enforced, so no leg fails for
-	# being unable to enforce block either.
+	# Workflows pass the effective policy as both inputs: audit only when the
+	# caller set LGTM_CI_EGRESS_POLICY=audit. Nothing is enforced, so no leg
+	# fails for being unable to enforce block either.
 	local tier runner
 	for tier in strict hardened; do
 		for runner in github-hosted/Linux github-hosted/Windows github-hosted/macOS self-hosted/Linux; do
 			: >"$GITHUB_OUTPUT"
 			: >"$GITHUB_STEP_SUMMARY"
-			_run_policy "$tier" audit "${runner%/*}" "${runner#*/}"
+			_run_policy "$tier" audit "${runner%/*}" "${runner#*/}" audit
 			assert_success
 			assert_output "::warning::$tier tier: egress is not enforced on this leg (LGTM_CI_EGRESS_POLICY is audit)"
 			run get_github_output "enforce-egress"

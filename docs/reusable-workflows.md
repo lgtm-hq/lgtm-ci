@@ -1870,7 +1870,8 @@ Outputs: `pages-coverage-artifact-name`, `pages-coverage-uploaded` (`true`/`fals
 ### Rust release (cross-compile from Linux)
 
 Use `reusable-publish-rust-release.yml` on tag pushes for block-mode binary
-builds (a caller may opt out with `LGTM_CI_EGRESS_POLICY=audit`, #1790) and GitHub release creation. The orchestrator verifies the tag against
+builds (a caller may opt out with `LGTM_CI_EGRESS_POLICY=audit`, #1790)
+and GitHub release creation. The orchestrator verifies the tag against
 `Cargo.toml`, calls `reusable-build-rust-binaries.yml` (strict tier,
 `rust-release` egress preset), and uploads all matrix artifacts to a release.
 

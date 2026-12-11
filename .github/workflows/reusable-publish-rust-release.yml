@@ -672,6 +672,7 @@ jobs:
         with:
           tier: strict
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          effective-egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           runner-environment: ${{ runner.environment }}
           runner-os: ${{ runner.os }}
       - name: Read Cargo version
@@ -1319,6 +1320,7 @@ jobs:
         with:
           tier: strict
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          effective-egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           runner-environment: ${{ runner.environment }}
           runner-os: ${{ runner.os }}
       - name: Download binary artifacts

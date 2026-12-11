@@ -939,42 +939,79 @@ _effective() {
 	done
 }
 
-@test "verify-harden-runner-agent: every variable value on every visibility and runner (#1790)" {
-	local value private runner effective output_file summary set_var
+@test "verify-harden-runner-agent: every variable value, visibility, runner and agent state (#1790)" {
+	# Values: unset, empty, audit, AUDIT, block, true and values with spaces.
+	# Visibility: private (true), public (false), unknown (empty). Runners:
+	# hosted Linux, hosted macOS, self-hosted Linux and macOS. Agent: present
+	# and healthy, present but unhealthy (service stopped, never Initialized),
+	# missing (no agent.service).
+	local value private runner agent effective output_file summary set_var
 	output_file="$BATS_TEST_TMPDIR/output"
 	summary="$BATS_TEST_TMPDIR/summary"
-	_status Initialized
 	for value in UNSET "" audit AUDIT block true "audit " " audit"; do
 		effective="$(_effective "${value/#UNSET/}")"
 		set_var=(LGTM_CI_EGRESS_POLICY="$value")
 		[[ "$value" != UNSET ]] || set_var=()
 		for private in true false ""; do
-			for runner in github-hosted/Linux self-hosted/Linux github-hosted/macOS; do
-				: >"$output_file"
-				: >"$summary"
-				_verify EGRESS_POLICY="$effective" "${set_var[@]}" \
-					REPOSITORY_PRIVATE="$private" GITHUB_OUTPUT="$output_file" \
-					GITHUB_STEP_SUMMARY="$summary" \
-					RUNNER_ENVIRONMENT="${runner%/*}" RUNNER_OS="${runner#*/}"
-				if [[ "$runner" == self-hosted/* && "$private" == false ]]; then
-					# #1552 holds whatever the variable says.
-					assert_failure 1
-					assert_output --partial "::error title=public repository on self-hosted runner::"
-					continue
-				fi
-				assert_success
-				if [[ "$effective" == audit ]]; then
-					assert_output --partial "::warning title=egress not enforced::egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})${AUDIT_LINE_TAIL}"
-					grep -qxF egress=audit "$output_file"
-					grep -qF "egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})" "$summary"
-				else
-					refute_output --partial "egress not enforced"
-					[[ "$(cat "$output_file")" != *egress=* ]]
-				fi
-				if [[ "$runner" == github-hosted/Linux && "$effective" == block ]]; then
-					assert_output --partial "active and initialized with egress-policy block"
-					grep -qxF agent=standard "$output_file"
-				fi
+			for runner in github-hosted/Linux github-hosted/macOS self-hosted/Linux self-hosted/macOS; do
+				for agent in healthy unhealthy missing; do
+					: >"$output_file"
+					: >"$summary"
+					: >"$ROOT/etc/systemd/system/agent.service"
+					rm -f "$ROOT/home/agent/agent.status"
+					case "$agent" in
+					healthy) _status Initialized ;;
+					missing) rm "$ROOT/etc/systemd/system/agent.service" ;;
+					esac
+					_verify EGRESS_POLICY="$effective" "${set_var[@]}" \
+						REPOSITORY_PRIVATE="$private" GITHUB_OUTPUT="$output_file" \
+						GITHUB_STEP_SUMMARY="$summary" \
+						SERVICE_STATE="$([[ "$agent" == healthy ]] && echo active || echo failed)" \
+						RUNNER_ENVIRONMENT="${runner%/*}" RUNNER_OS="${runner#*/}"
+					if [[ "$runner" == self-hosted/* && "$private" == false ]]; then
+						# #1552 holds whatever the variable says and whatever the agent.
+						assert_failure 1
+						assert_output --partial "::error title=public repository on self-hosted runner::"
+						continue
+					fi
+					if [[ "$effective" == audit ]]; then
+						assert_output --partial "::warning title=egress not enforced::egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})${AUDIT_LINE_TAIL}"
+						grep -qxF egress=audit "$output_file"
+						grep -qF "egress is not enforced (LGTM_CI_EGRESS_POLICY=${value})" "$summary"
+					else
+						refute_output --partial "egress not enforced"
+						[[ "$(cat "$output_file")" != *egress=* ]]
+					fi
+					if [[ "$runner" != github-hosted/Linux ]]; then
+						# The agent is never checked off hosted Linux.
+						assert_success
+						continue
+					fi
+					case "$effective/$agent" in
+					block/healthy)
+						assert_success
+						assert_output --partial "active and initialized with egress-policy block"
+						grep -qxF agent=standard "$output_file"
+						;;
+					block/unhealthy)
+						assert_failure 1
+						assert_output --partial "agent.service is not active"
+						;;
+					block/missing)
+						assert_failure 1
+						assert_output --partial "::error title=harden-runner unavailable::"
+						;;
+					audit/missing)
+						assert_success
+						assert_output --partial "::warning title=harden-runner unavailable::no harden-runner agent (agent not installed"
+						;;
+					audit/*)
+						# Advisory: neither the stopped service nor the missing status fails.
+						assert_success
+						refute_output --partial "::error"
+						;;
+					esac
+				done
 			done
 		done
 	done

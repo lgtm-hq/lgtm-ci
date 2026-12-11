@@ -431,7 +431,8 @@ def test_no_block_request_and_no_agent_check(
             continue
         text = data.decode("utf-8")
         if re.search(
-            r"^[ \t-]*['\"]?(egress-policy|EGRESS_POLICY)['\"]?\s*:\s*['\"]?block",
+            r"^[ \t-]*['\"]?((?:effective-)?egress-policy|EGRESS_POLICY)['\"]?"
+            r"\s*:\s*['\"]?block",
             text,
             re.M,
         ):
@@ -563,7 +564,7 @@ def _expected(value: Any, profile: str) -> Any:
     if not isinstance(value, dict):
         return value
     out = {key: _expected(item, profile) for key, item in value.items()}
-    for key in ("egress-policy", "EGRESS_POLICY"):
+    for key in ("egress-policy", "effective-egress-policy", "EGRESS_POLICY"):
         fixed = out.get(key) in ("block", EFFECTIVE)
         if fixed or (profile == "none" and out.get(key) == INPUT_REF):
             out[key] = profile

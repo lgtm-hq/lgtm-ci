@@ -4,13 +4,20 @@
 #
 # Required environment variables:
 #   TIER                strict, hardened, or permissive
-#   EGRESS_POLICY       block or audit. The reusable workflows pass the job's
-#                       effective policy, ${{ vars.LGTM_CI_EGRESS_POLICY ==
-#                       'audit' && 'audit' || 'block' }}, so audit means the
-#                       caller opted out of blocking (#1790): every tier then
-#                       passes with a warning, effective-policy audit and
-#                       enforce-egress false. The permissive tier keeps its
-#                       advisory outputs (effective-policy none).
+#   EGRESS_POLICY       Requested policy: block or audit
+#
+# Optional environment variables:
+#   EFFECTIVE_EGRESS_POLICY  block (default) or audit: the job's effective
+#                       policy. The reusable workflows pass ${{
+#                       vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' ||
+#                       'block' }} as both values, so audit there means the
+#                       caller opted out of blocking (#1790). Only then does a
+#                       requested audit pass the strict and hardened tiers,
+#                       with a warning, effective-policy audit and
+#                       enforce-egress false. A requested audit with an
+#                       effective block fails as before: the input alone never
+#                       opts out. The permissive tier keeps its advisory
+#                       outputs (effective-policy none).
 #   RUNNER_ENVIRONMENT  github-hosted or self-hosted
 #   RUNNER_OS           Linux, Windows, or macOS
 
@@ -26,6 +33,7 @@ source "$LIB_DIR/github/output.sh"
 : "${EGRESS_POLICY:?EGRESS_POLICY is required}"
 : "${RUNNER_ENVIRONMENT:?RUNNER_ENVIRONMENT is required}"
 : "${RUNNER_OS:?RUNNER_OS is required}"
+EFFECTIVE_EGRESS_POLICY="${EFFECTIVE_EGRESS_POLICY:-block}"
 
 _tier_warning=""
 _effective_policy="none"
@@ -74,18 +82,27 @@ block | audit) ;;
 	;;
 esac
 
+case "$EFFECTIVE_EGRESS_POLICY" in
+block | audit) ;;
+*)
+	_fail "validate-runner-policy: unknown effective-egress-policy '$EFFECTIVE_EGRESS_POLICY' (expected block or audit)"
+	;;
+esac
+
 if [[ "$EGRESS_POLICY" == "audit" ]]; then
 	if [[ "$TIER" == "permissive" ]]; then
 		_tier_warning="permissive tier: audit-only egress is not enforced (advisory only)"
 		_effective_policy="none"
 		_enforce_egress="false"
 		echo "::warning::$_tier_warning"
-	else
+	elif [[ "$EFFECTIVE_EGRESS_POLICY" == "audit" ]]; then
 		# The caller opted out with LGTM_CI_EGRESS_POLICY=audit (#1790).
 		_tier_warning="$TIER tier: egress is not enforced on this leg (LGTM_CI_EGRESS_POLICY is audit)"
 		_effective_policy="audit"
 		_enforce_egress="false"
 		echo "::warning::$_tier_warning"
+	else
+		_fail "validate-runner-policy: egress-policy 'audit' is not permitted (org requires block). Use egress-policy: block; to opt out of blocking, set the LGTM_CI_EGRESS_POLICY variable to audit and pass it as effective-egress-policy (the reusable workflows do), or choose permissive tier only for exotic builds with documented justification."
 	fi
 elif _can_enforce_block; then
 	case "$TIER" in

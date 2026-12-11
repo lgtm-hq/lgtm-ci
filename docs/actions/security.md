@@ -142,9 +142,15 @@ current leg.
 
 **Outputs:** `enforce-egress`, `effective-policy`, `tier-warning`. See
 [workflow-contract.md](../workflow-contract.md#runner-policy-tiers) for tier
-semantics. Pass the job's effective policy as `egress-policy`; `audit` (the
-caller's `LGTM_CI_EGRESS_POLICY` opt-out, #1790) passes every tier with a
-warning, `effective-policy: audit` and `enforce-egress: false`.
+semantics. `effective-egress-policy` (default `block`) is the job's
+effective policy: `audit` only when the caller opted out with the
+`LGTM_CI_EGRESS_POLICY` variable (#1790). A composite action cannot read
+`vars`, so the calling workflow passes
+`${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}` there.
+A requested `audit` passes the `strict` and `hardened` tiers only when the
+effective policy is `audit`, with a warning, `effective-policy: audit` and
+`enforce-egress: false`; otherwise it fails as before, and the error names the
+variable.
 
 ## validate-action-pinning
 

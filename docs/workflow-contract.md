@@ -277,7 +277,7 @@ How it works:
 
   | Step                                                  | With `audit`                                                                                                         |
   | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-  | `validate-runner-policy` (Rust builds and publishing) | Passes every tier with a warning; `effective-policy: audit`, `enforce-egress: false`                                 |
+  | `validate-runner-policy` (Rust builds and publishing) | Gets it as `effective-egress-policy`; passes every tier with a warning, `effective-policy: audit`                    |
   | Wait for hardener Docker readiness                    | An agent that never initializes is a warning; Docker must still answer                                               |
   | Summarize blocked egress (Docker)                     | Skipped: nothing is blocked, so its advice to extend `allowed-endpoints` would be wrong                              |
   | AI review provider resolution                         | Its config-only tuple check runs under `block` only, as before for any non-block policy                              |
@@ -299,6 +299,11 @@ Before opting out:
 - **An organisation variable covers every repository it is shared with.**
   Each of them runs unblocked. A repository variable of the same name takes
   precedence, so one repository can set `block` back.
+- **An environment can decide for one job.** A job with `environment:` also
+  reads an environment-level `LGTM_CI_EGRESS_POLICY`, which outranks the
+  repository and organisation values, so one environment can opt a single job
+  out or hold it at `block`. This follows GitHub's variable precedence and is
+  to be confirmed by the live fixture run of #1790.
 - **An adopter who may send nothing to a third party** must not opt out with
   this variable, because the agent still runs and reports. Use a copy
   generated with the `none` profile instead
@@ -330,7 +335,8 @@ caller-owned `examples/` is immediately followed by a
   # itself is skipped (hosted macOS and Windows).
   shell: bash
   env:
-    EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }} # the harden step's egress-policy
+    # The harden step's egress-policy: the effective policy of #1790.
+    EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
     EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }} # block, or the literal block
     LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }} # printed only
     REPOSITORY_PRIVATE: ${{ github.event.repository.private }} # always this (#1552)
@@ -365,7 +371,9 @@ deliberately not mirrored.
 every runner, including hosted macOS and Windows where harden-runner does not
 run, as an owner decision; the step fails with `egress-policy rejected` and
 tells the caller to keep `block` and, to opt out, set the
-`LGTM_CI_EGRESS_POLICY` variable ([Egress opt-out variable](#egress-opt-out-variable)). This is a **breaking change** for callers that passed
+`LGTM_CI_EGRESS_POLICY` variable
+([Egress opt-out variable](#egress-opt-out-variable)). This is a **breaking
+change** for callers that passed
 `egress-policy: audit`. The release-recover reusables, which defaulted to
 `audit`, now default to `block`, and the runner governor's dry-run no longer
 switches to audit.
@@ -395,7 +403,8 @@ The "agent unavailable" error ends with "use a supported GitHub-hosted Linux
 runner". The subscription error does not: another runner will not help, so it
 tells the caller to resolve the repository's StepSecurity subscription or to
 opt out with `LGTM_CI_EGRESS_POLICY=audit`, and links the
-[Egress opt-out variable](#egress-opt-out-variable) section. On self-hosted and non-Linux runners the step claims no
+[Egress opt-out variable](#egress-opt-out-variable) section. On self-hosted
+and non-Linux runners the step claims no
 enforcement: hardening there is the runner owner's responsibility. A
 self-hosted runner gets a `::warning` ("egress enforcement not verified; this
 job may run without enforcement", with `RUNNER_ENVIRONMENT` and `RUNNER_OS`)
@@ -1343,10 +1352,15 @@ is empty. Add an entry here with justification before adding one to the script.
 #### Egress policy exceptions
 
 `reusable-publish-rust-release.yml` exposes `egress-policy` with default
-`block` and forwards it to `reusable-build-rust-binaries.yml`. The tag
-verification and GitHub release jobs use a fixed `block` policy and
-validate the runner policy at tier `strict`. Callers can
-extend the allowlist for the binary build job through `allowed-endpoints`
+`block` and forwards it to `reusable-build-rust-binaries.yml`. Every job of
+both, the tag verification and GitHub release jobs included, runs
+harden-runner with the effective policy of #1790: `block` unless the caller
+opted out with `LGTM_CI_EGRESS_POLICY=audit`
+([Egress opt-out variable](#egress-opt-out-variable)). The tag verification
+and GitHub release jobs check the block-only input in their verify steps and
+validate the runner policy at tier `strict`, passing the effective policy as
+`effective-egress-policy`; with the opt-out the tier passes with a warning.
+Callers can extend the allowlist for the binary build job through `allowed-endpoints`
 and `allowed-endpoints-mode`; the tag verification and GitHub release jobs
 keep their fixed presets (`github-minimal` and `github-tooling`) and do not
 accept caller endpoints.
@@ -3173,10 +3187,13 @@ Consumers cannot override the tier — it is baked into the reusable contract.
 The `audit` column applies to the permissive tier only: `Verify harden-runner
 agent`, right after the harden step, rejects an `audit` input on every tier and
 runner (#1203), before `validate-runner-policy` runs. The reusables pass
-`validate-runner-policy` the effective policy of #1790; with the caller's
-`LGTM_CI_EGRESS_POLICY=audit` it passes the strict and hardened tiers too, on
+`validate-runner-policy` the effective policy of #1790 as both
+`egress-policy` and `effective-egress-policy`. A requested `audit` passes the
+strict and hardened tiers only when `effective-egress-policy` is `audit`, on
 every runner, with a warning, `effective-policy: audit` and
-`enforce-egress: false`.
+`enforce-egress: false`. `effective-egress-policy` defaults to `block`, so a
+direct caller that passes only `egress-policy: audit` still fails, and the
+error names `LGTM_CI_EGRESS_POLICY`.
 
 New reusables start with the direct `step-security/harden-runner@<pinned SHA>`
 step (its `if:` gates the platforms the tier supports), then call

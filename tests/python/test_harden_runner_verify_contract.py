@@ -677,10 +677,13 @@ def test_runner_policy_validator_reads_the_effective_policy() -> None:
         if str(step.get("uses", "")).endswith("/validate-runner-policy")
     ]
     assert_that(calls).is_not_empty()
+    # Both the requested and the effective policy: the action accepts audit
+    # on strict and hardened only when the effective policy is audit.
     wrong = [
         f"{workflow} {job_id}"
         for workflow, job_id, step in calls
-        if (step.get("with") or {}).get("egress-policy") != EFFECTIVE
+        for key in ("egress-policy", "effective-egress-policy")
+        if (step.get("with") or {}).get(key) != EFFECTIVE
     ]
     assert_that(wrong).is_empty()
 

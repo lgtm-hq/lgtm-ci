@@ -71,6 +71,7 @@ jobs:
         with:
           tier: strict
           egress-policy: EFFECTIVE_EXPR
+          effective-egress-policy: EFFECTIVE_EXPR
       # Publishes the package.
       - name: Recheck harden-runner agent before Publish
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
@@ -161,7 +162,11 @@ def test_audit_rewrites_one_job(
         },
     )
     assert_that(notice["run"]).contains("\n".join(bodies["egress-profile-notice"]))
-    policy = {"tier": "permissive", "egress-policy": "audit"}
+    policy = {
+        "tier": "permissive",
+        "egress-policy": "audit",
+        "effective-egress-policy": "audit",
+    }
     assert_that(steps[3]["with"]).is_equal_to(policy)
     inputs = document[True]["workflow_call"]["inputs"]
     assert_that(inputs["egress-policy"]["default"]).is_equal_to("audit")

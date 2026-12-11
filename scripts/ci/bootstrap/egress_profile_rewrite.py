@@ -76,12 +76,14 @@ EFFECTIVE_REF = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block'
 VERIFY_ONLY_ENV = ("EGRESS_POLICY:", "LGTM_CI_EGRESS_POLICY:")
 VERIFY_INPUT_ENV = "EGRESS_POLICY_INPUT:"
 # A policy value as written: optional list dash, optional quotes on the key.
+# effective-egress-policy is validate-runner-policy's input of #1790.
 POLICY_LINE = re.compile(
-    r"^(?P<head>[ ]*(?:- +)?(?P<q>['\"]?)(?P<key>egress-policy|EGRESS_POLICY)"
+    r"^(?P<head>[ ]*(?:- +)?(?P<q>['\"]?)"
+    r"(?P<key>(?:effective-)?egress-policy|EGRESS_POLICY)"
     r"(?P=q)[ \t]*:)(?P<value>.*?)(?P<newline>\r?\n?)$",
 )
 FLOW_POLICY = re.compile(
-    r"[{,][ \t]*['\"]?(?:egress-policy|EGRESS_POLICY)['\"]?[ \t]*:",
+    r"[{,][ \t]*['\"]?(?:(?:effective-)?egress-policy|EGRESS_POLICY)['\"]?[ \t]*:",
 )
 DEFAULT_LINE = re.compile(r"^(?P<head>[ ]+default:[ \t]*)(?P<value>.*?)(?P<nl>\r?\n?)$")
 # Inputs that only configure harden-runner (egress-policy, *egress-preset,

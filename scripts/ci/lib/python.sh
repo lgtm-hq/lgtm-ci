@@ -238,8 +238,8 @@ require_python() {
 		_lgtm_ci_python_refuse "Could not read the Python version of ${path} (probe exit ${rc}, output '${out:0:60}'${err})"
 		return
 	fi
-	if ((10#${BASH_REMATCH[1]} < LGTM_CI_PYTHON_MIN_MAJOR || (
-		10#${BASH_REMATCH[1]} == LGTM_CI_PYTHON_MIN_MAJOR &&
+	if ((10#${BASH_REMATCH[1]} < LGTM_CI_PYTHON_MIN_MAJOR || (\
+		10#${BASH_REMATCH[1]} == LGTM_CI_PYTHON_MIN_MAJOR && \
 		10#${BASH_REMATCH[2]} < LGTM_CI_PYTHON_MIN_MINOR))); then
 		_lgtm_ci_python_refuse "Python ${out} at ${path} is too old"
 		return

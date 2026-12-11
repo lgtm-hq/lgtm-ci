@@ -617,8 +617,7 @@ def test_workflow_contract() -> None:
     assert job["permissions"] == {"contents": "read", "issues": "write"}
     assert job["steps"][0]["uses"].startswith("step-security/harden-runner@")
     assert "['runner-governor']" in job["steps"][0]["with"]["allowed-endpoints"]
-    # Dry-runs block too: the audit input is rejected (#1203); only the
-    # caller's LGTM_CI_EGRESS_POLICY variable can opt out (#1790).
+    # Dry-runs block too; only the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
     effective = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
     assert job["steps"][0]["with"]["egress-policy"] == effective
     verify = job["steps"][1]
