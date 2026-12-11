@@ -574,6 +574,170 @@ USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<
 	assert_output --partial "outcome=broken"
 }
 
+# --- run: no-review visibility (#1836) ---------------------------------------
+
+LINTRO_STICKY_OLD='[{"id":500,"updated_at":"2026-12-01T10:00:00Z","user":{"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review -->\n## board"}]'
+LINTRO_STICKY_NEW='[{"id":500,"updated_at":"2026-12-11T10:00:05Z","user":{"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review -->\n## error"}]'
+LINTRO_NOTICE_NEW='[{"id":500,"updated_at":"2026-12-01T10:00:00Z","user":{"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review -->\n## board"},{"id":501,"updated_at":"2026-12-11T10:00:05Z","user":{"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review-failure-notice -->\n## Latest review attempt did not complete"}]'
+USER_STICKY_NEW='[{"id":502,"updated_at":"2026-12-11T10:00:05Z","user":{"type":"User","login":"someone"},"body":"<!-- lintro-ai-review -->\nspoof"}]'
+
+# Fake lintro that exits 2 with envelope $1 and, as lintro --post does,
+# replaces the PR's comments (the _mock_gh_comment fixture) with $2 first.
+write_posting_lintro() {
+	local envelope="$1" comments_after="$2"
+	local bin="${BATS_TEST_TMPDIR}/lintro"
+	printf '%s' "$comments_after" >"${BATS_TEST_TMPDIR}/comments-after.json"
+	{
+		echo '#!/usr/bin/env bash'
+		echo "cp '${BATS_TEST_TMPDIR}/comments-after.json' '${BATS_TEST_TMPDIR}/comments.json'"
+		printf 'cat <<'\''LINTRO_OUT'\''\n%s\nLINTRO_OUT\n' "$envelope"
+		echo 'exit 2'
+	} >"$bin"
+	chmod +x "$bin"
+	echo "$bin"
+}
+
+# The write calls (POST/PATCH) the mock gh recorded, one record per call.
+_gh_writes() {
+	awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls" 2>/dev/null || true
+}
+
+@test "run: no-review is neutral and posts one comment and a summary line when non-blocking" {
+	local bin
+	bin="$(write_fake_lintro '{"error":{"kind":"context_unavailable","message":"HTTP 406"}}' "" 2)"
+	_mock_gh_comment 1900
+	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	assert_output --partial "::warning::AI review did not complete: lintro produced no review (error kind context_unavailable, exit 2) (diff: 1900 lines)"
+	assert_output --partial "This check is neutral"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "error kind context_unavailable"
+	run _gh_writes
+	assert_output --partial "POST"
+	assert_output --partial "lintro-ai-review-incomplete"
+	assert_output --partial "The job log has the cause"
+	assert_output --partial "token=app-token"
+	run bash -c "grep -c -- '--method' '${BATS_TEST_TMPDIR}/gh-calls'"
+	assert_output "1"
+}
+
+@test "run: no-review updates the workflow's existing comment instead of adding one" {
+	local bin
+	bin="$(write_fake_lintro '{"error":{"kind":"rate_limited"}}' "" 2)"
+	_mock_gh_comment 1900 "$BOT_MARKER_COMMENT"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	run _gh_writes
+	assert_output --partial "PATCH"
+	assert_output --partial "repos/x/y/issues/comments/4242"
+	refute_output --partial "POST"
+}
+
+@test "run: no-review adds no comment when lintro edited its sticky during the run" {
+	local bin
+	bin="$(write_posting_lintro '{"error":{"kind":"context_unavailable"}}' "$LINTRO_STICKY_NEW")"
+	_mock_gh_comment 1900 "$LINTRO_STICKY_OLD"
+	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	assert_output --partial "lintro posted its own comment for this run; not adding another"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "AI review did not complete: lintro produced no review"
+	run _gh_writes
+	assert_output ""
+}
+
+@test "run: no-review adds no comment when lintro created a failure notice during the run" {
+	local bin
+	bin="$(write_posting_lintro '{"error":{"kind":"timeout"}}' "$LINTRO_NOTICE_NEW")"
+	_mock_gh_comment 1900 "$LINTRO_STICKY_OLD"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	assert_output --partial "not adding another"
+	run _gh_writes
+	assert_output ""
+}
+
+@test "run: no-review still comments when lintro's sticky is unchanged from an earlier run" {
+	local bin
+	bin="$(write_posting_lintro '{"error":{"kind":"context_unavailable"}}' "$LINTRO_STICKY_OLD")"
+	_mock_gh_comment 1900 "$LINTRO_STICKY_OLD"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	refute_output --partial "not adding another"
+	run _gh_writes
+	assert_output --partial "POST"
+}
+
+@test "run: a lintro marker in a non-bot comment does not count as lintro's own" {
+	local bin
+	bin="$(write_posting_lintro '{"error":{"kind":"context_unavailable"}}' "$USER_STICKY_NEW")"
+	_mock_gh_comment 1900
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	run _gh_writes
+	assert_output --partial "POST"
+}
+
+@test "run: no-review fails when blocking and the comment says so" {
+	local bin
+	bin="$(write_fake_lintro '{"error":{"kind":"rate_limited"}}' "" 2)"
+	_mock_gh_comment 1900
+	run run_review LINTRO_BIN="$bin" BLOCKING=true GITHUB_TOKEN=app-token
+	assert_failure
+	assert_output --partial "fails because the workflow runs with blocking: true"
+	run _gh_writes
+	assert_output --partial "POST"
+	assert_output --partial "blocking: true"
+}
+
+@test "run: no-review with lintro's own comment still fails when blocking" {
+	local bin
+	bin="$(write_posting_lintro '{"error":{"kind":"rate_limited"}}' "$LINTRO_STICKY_NEW")"
+	_mock_gh_comment 1900 "$LINTRO_STICKY_OLD"
+	run run_review LINTRO_BIN="$bin" BLOCKING=true GITHUB_TOKEN=app-token
+	assert_failure
+	assert_output --partial "not adding another"
+	run _gh_writes
+	assert_output ""
+}
+
+@test "run: authentication failure fails non-blocking, comments, and names the cause" {
+	local bin
+	bin="$(write_fake_lintro "$(error_json)" "" 2)"
+	_mock_gh_comment 1900
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_failure
+	assert_output --partial "error kind auth_failed"
+	assert_output --partial "This check fails because review authentication failed."
+	refute_output --partial "This check is neutral"
+	run _gh_writes
+	assert_output --partial "POST"
+	assert_output --partial "Renew the selected session or review key"
+}
+
+@test "run: authentication failure with lintro's own comment fails and adds no comment" {
+	local bin
+	bin="$(write_posting_lintro "$(error_json)" "$LINTRO_STICKY_NEW")"
+	_mock_gh_comment 1900 "$LINTRO_STICKY_OLD"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_failure
+	assert_output --partial "Renew the selected session or review key"
+	assert_output --partial "not adding another"
+	run _gh_writes
+	assert_output ""
+}
+
+@test "run: an error kind outside the plain identifier shape is not echoed" {
+	local bin
+	bin="$(write_fake_lintro '{"error":{"kind":"Bad Kind <b>"}}' "" 2)"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false
+	assert_success
+	assert_output --partial "lintro produced no review (exit 2)"
+}
+
+
 @test "preflight: emits the started-at epoch anchor for the review budget" {
 	STEP=preflight EVENT_NAME=pull_request HEAD_REPO="x/y" BASE_REPO="x/y" \
 		PR_NUMBER=1 run bash "$SCRIPT"

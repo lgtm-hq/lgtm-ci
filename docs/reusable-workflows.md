@@ -3922,7 +3922,8 @@ the raw values and cannot fold case.
 - **Exit-code contract.** lintro exit `2` is "no review produced" (error
   envelope on stdout), not a crash. Exit `1` is a produced review with P1 /
   changes-requested. Default `blocking: false` keeps those outcomes
-  non-blocking. **INCOMPLETE** coverage-at-HEAD and reported authentication failures always
+  non-blocking; a no-review is still reported in the step summary and a PR
+  comment (see **Outcomes** below). **INCOMPLETE** coverage-at-HEAD and reported authentication failures always
   redden the check. Expired/revoked sessions require renewal; no billing fallback
   is attempted.
 - **Timed-out is neutral.** The review call runs under GNU `timeout` with
@@ -3964,6 +3965,33 @@ the raw values and cannot fold case.
   shard appears in the failed run's harden-runner summary; add it to
   `ai_review_matrix.sh`, then regenerate workflow blocks with
   `scripts/ci/workflows/sync_ai_review_matrix.py`. No wildcards.
+
+**Outcomes.** The run step writes `outcome` (and `exit-code`, `verdict`,
+`error-kind`) as step outputs. Every outcome is visible when the App token is
+present: a review on the sticky comment, or a step-summary line and a
+`<!-- lintro-ai-review-incomplete -->` comment from the workflow that says the
+review did not complete and why. That comment is updated in place on later
+rounds and stays after a later round completes.
+
+<!-- markdownlint-disable MD013 -- wide outcome table -->
+
+| `outcome`      | Cause                                             | Check                                                                      | What the user sees                                                                                                                                                                   |
+| -------------- | ------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reviewed`     | lintro exit `0`, full coverage                    | green                                                                      | lintro's sticky review.                                                                                                                                                              |
+| `findings`     | lintro exit `1`, full coverage                    | green; red with `blocking: true` and a changes-requested verdict (or none) | lintro's sticky review with the findings.                                                                                                                                            |
+| `incomplete`   | coverage-at-HEAD below 100%                       | always red                                                                 | lintro's sticky review; the next round resumes.                                                                                                                                      |
+| `no-review`    | lintro exit `2` (error envelope)                  | green; red with `blocking: true` or `error-kind=auth_failed`               | Step-summary line naming the error kind, and one comment: lintro's own sticky or failure notice when lintro created or edited one during this run, otherwise the workflow's comment. |
+| `timed-out`    | the review bound fired, or under 60 s of cap left | green; red with `blocking: true`                                           | Step-summary line and the workflow's comment.                                                                                                                                        |
+| `skipped-size` | additions+deletions above `max-diff-lines`        | green; red with `blocking: true`                                           | Step-summary line and the workflow's comment; the model never runs.                                                                                                                  |
+| `broken`       | any other lintro exit code                        | always red                                                                 | The `::error` line in the job log.                                                                                                                                                   |
+
+<!-- markdownlint-enable MD013 -->
+
+For `no-review` the step lists lintro's bot comments (the sticky and the
+`<!-- lintro-ai-review-failure-notice -->` comment) before and after the
+review and compares their ids and `updated_at` stamps. When either listing
+fails, the workflow posts its own comment: a second comment is preferred to
+none.
 
 **The sticky comment.** `lintro review --post` owns the `<!-- lintro-ai-review -->`
 marker, in-place updates, and telemetry. Author is `lintro-review[bot]`.

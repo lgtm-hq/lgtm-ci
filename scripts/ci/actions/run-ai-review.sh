@@ -24,7 +24,10 @@
 #              with under 60s of cap left, which never starts lintro and
 #              reports exit-code 0. A diff above MAX_DIFF_LINES is
 #              `skipped-size` and never runs the model. All warn and post
-#              (best-effort update in place) a PR comment.
+#              (best-effort update in place) a PR comment. So does exit 2
+#              (`no-review`, neutral unless BLOCKING or auth_failed), except
+#              that no comment is added when lintro created or edited its
+#              own sticky or failure notice during this run (#1836).
 #
 # Trusted-install invariant: this script only installs a *pinned lintro from
 # PyPI* and runs `lintro review`, which reads the PR diff via the GitHub API
@@ -94,12 +97,19 @@ readonly REVIEW_STATUS_KILLED=137
 # post hooks (~110s worst case). 240s leaves ~2 minutes for slow checkouts.
 readonly REVIEW_CAP_MARGIN_SECONDS=240
 readonly REVIEW_NOTICE_MARKER="<!-- lintro-ai-review-incomplete -->"
+# lintro's own comments: the review sticky (matched anywhere in the body, as
+# lintro itself looks it up) and the failure notice (must lead the body).
+readonly LINTRO_STICKY_MARKER="<!-- lintro-ai-review -->"
+readonly LINTRO_FAILURE_NOTICE_MARKER="<!-- lintro-ai-review-failure-notice -->"
 # GNU timeout -v writes this to its own stderr when its deadline fires — the
 # only evidence that distinguishes the wrapper's 124/137 from lintro's own.
 # The wrapper's stderr is kept apart from lintro's (see the run step) so a
 # partial lintro line cannot hide it and lintro cannot spoof it.
 readonly REVIEW_TIMEOUT_EVIDENCE='timeout: sending signal [A-Z0-9]+ to command '
 readonly REVIEW_DEFAULT_HINT="Split the PR, or re-run once it is smaller, to get a full review."
+readonly REVIEW_NO_REVIEW_HINT="The job log has the cause; re-run the job once it is resolved."
+readonly REVIEW_AUTH_FAILED_EFFECT="This check fails because review authentication failed."
+readonly REVIEW_AUTH_FAILED_HINT="Renew the selected session or review key; no credential or billing fallback was attempted."
 
 emit_output() {
 	set_github_output "$1" "$2"
@@ -129,14 +139,20 @@ pr_diff_lines() {
 
 # Warn, add a step-summary line, and post (or update in place) a best-effort
 # PR comment as the bot (App token) so the author sees why no review landed.
-# Never fails. $3 is "true" when the job is about to fail (blocking); $4
-# replaces the default "split the PR" hint when size is not the cause.
+# Never fails. $3 is "true" when the job is about to fail because of
+# blocking, "false" when the check stays neutral, or any other text to use
+# as the effect sentence verbatim; $4 replaces the default "split the PR"
+# hint when size is not the cause; $5 "false" skips the comment (lintro
+# already posted its own for this run) but keeps the warning and summary.
 notice_review_not_completed() {
 	local reason="$1" diff_lines="${2:-}" failing="${3:-false}" hint="${4:-$REVIEW_DEFAULT_HINT}"
+	local post_comment="${5:-true}"
 	local size="${diff_lines:+ (diff: ${diff_lines} lines)}"
 	local effect="This check is neutral; required checks still gate the merge."
 	if [[ "$failing" == "true" ]]; then
 		effect="This check fails because the workflow runs with blocking: true."
+	elif [[ -n "$failing" && "$failing" != "false" ]]; then
+		effect="$failing"
 	fi
 	local body="AI review did not complete: ${reason}${size}. ${effect} ${hint}"
 	echo "::warning::${body}"
@@ -144,6 +160,10 @@ notice_review_not_completed() {
 		echo "> :warning: ${body}" >>"$GITHUB_STEP_SUMMARY"
 	fi
 	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
+	if [[ "$post_comment" == "false" ]]; then
+		echo "ai-review: lintro posted its own comment for this run; not adding another"
+		return 0
+	fi
 	local comments="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
 	local comment_body="${REVIEW_NOTICE_MARKER}
 :warning: ${body}"
@@ -166,6 +186,46 @@ notice_review_not_completed() {
 	GH_TOKEN="$GITHUB_TOKEN" bounded_gh api --method POST "$comments" \
 		-f body="$comment_body" >/dev/null 2>&1 ||
 		echo "::warning::could not post the not-completed comment on PR #${PR_NUMBER}"
+}
+
+# One "<id> <updated_at>" line per bot comment carrying a lintro marker,
+# sorted, or "unknown" when the listing fails. Taken before and after the
+# review, a new line is a comment lintro created or edited during this run:
+# no clock comparison, and the per-PR concurrency group keeps other runs
+# from writing in between. Empty without the App token (nothing is posted).
+lintro_comment_fingerprint() {
+	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
+	local listing
+	if ! listing="$(
+		GH_TOKEN="$GITHUB_TOKEN" STICKY="$LINTRO_STICKY_MARKER" NOTICE="$LINTRO_FAILURE_NOTICE_MARKER" \
+			bounded_gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100" \
+			--jq '.[] | select(.user.type == "Bot" and ((.body | contains(env.STICKY)) or (.body | startswith(env.NOTICE)))) | "\(.id) \(.updated_at)"' \
+			2>/dev/null
+	)"; then
+		echo unknown
+		return 0
+	fi
+	local line
+	while IFS= read -r line; do
+		if [[ -n "$line" && ! "$line" =~ ^[0-9]+\ [0-9TZ:.+-]+$ ]]; then
+			echo unknown
+			return 0
+		fi
+	done <<<"$listing"
+	printf '%s\n' "$listing" | sed '/^$/d' | sort
+}
+
+# True when $2 (after) holds a line $1 (before) lacks. An unknown listing on
+# either side is false, so the workflow posts its own notice: a second
+# comment is better than none.
+lintro_commented_during_run() {
+	local before="$1" after="$2" line
+	[[ "$before" != unknown && "$after" != unknown ]] || return 1
+	while IFS= read -r line; do
+		[[ -n "$line" ]] || continue
+		grep -Fxq -- "$line" <<<"$before" || return 0
+	done <<<"$after"
+	return 1
 }
 
 # Record a not-completed outcome (lintro did not run, so exit-code is 0),
@@ -406,6 +466,10 @@ if [[ "$STEP" == "run" ]]; then
 		echo "::warning::GNU timeout not found; the review is bounded only by the job cap"
 	fi
 
+	# Before lintro runs, so a no-review can tell whether lintro posted its
+	# own error comment for this run.
+	comments_before="$(lintro_comment_fingerprint)"
+
 	set +e
 	# lintro's stderr goes to err_file inside the exec'd child; what reaches
 	# wrap_file is the wrapper's own stderr (the -v diagnostic). exec keeps
@@ -469,12 +533,29 @@ if [[ "$STEP" == "run" ]]; then
 		fail_job=true
 	elif [[ "$outcome" == "no-review" ]]; then
 		echo "::warning::lintro review produced no review (exit 2${error_kind:+; kind=${error_kind}})"
+		# Always visible (#1836): a summary line, and one comment unless
+		# lintro already posted its own for this run. Neutral unless
+		# blocking or an authentication failure.
+		effect="$blocking"
+		hint="$REVIEW_NO_REVIEW_HINT"
 		if [[ "$error_kind" == auth_failed ]]; then
-			echo "::error::Selected review authentication failed. Renew the selected session or review key; no credential or billing fallback was attempted."
+			echo "::error::Selected review authentication failed. ${REVIEW_AUTH_FAILED_HINT}"
 			fail_job=true
+			effect="$REVIEW_AUTH_FAILED_EFFECT"
+			hint="$REVIEW_AUTH_FAILED_HINT"
 		elif [[ "$blocking" == "true" ]]; then
 			fail_job=true
 		fi
+		shown_kind=""
+		[[ "$error_kind" =~ ^[a-z][a-z0-9_]{0,63}$ ]] && shown_kind="$error_kind"
+		post_comment=true
+		if [[ -n "${GITHUB_TOKEN:-}" ]] &&
+			lintro_commented_during_run "$comments_before" "$(lintro_comment_fingerprint)"; then
+			post_comment=false
+		fi
+		notice_review_not_completed \
+			"lintro produced no review (${shown_kind:+error kind ${shown_kind}, }exit 2)" \
+			"$(pr_diff_lines)" "$effect" "$hint" "$post_comment"
 	elif [[ "$outcome" == "timed-out" ]]; then
 		# Neutral by default: a review that ran out of time is a no-review,
 		# not a defect, and must not gate the merge (#1098).
