@@ -136,7 +136,12 @@ YAML
 	write_fixture
 	run_fixture
 	assert_success
-	assert_output "OK: tooling token contract satisfied (1 converted)"
+	# The fixture's checkout takes no tooling App token, so its tag is not held
+	# to the tooling's pin; it is a notice that does not fail (#1829).
+	local accepted
+	accepted="$(grep -oE 'actions/checkout@[0-9a-f]{40}' "${ACTION}")"
+	assert_output "::notice title=pin different from the tooling::reusable-converted.yml job \`check\` uses actions/checkout@v4, different from the tooling's ${accepted} (.github/actions/checkout-and-harden/action.yml); this job does not take the tooling App token, so it is not held to that pin
+OK: tooling token contract satisfied (1 converted)"
 }
 
 @test "validate-tooling-token: names file and line for a checkout without the token" {

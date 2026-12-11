@@ -145,10 +145,25 @@ def test_split_mint_bump_fails_both_checks(
             "[app] `tooling-app-token.uses` must be exactly",
             f"source {MINT_SOURCE}; run uv run python {SYNC}",
         )
-    # And one per App mint that runs before a tooling App mint (the
-    # version-PR prepare and version-pr jobs, #1622, and the vuln-suppression
-    # cleanup job, #1687): its pin now differs from the source's (#1829).
-    release = [f for f in findings if f not in mints]
+    # And one per other App mint in a job that takes the tooling App token
+    # (#1829): before the tooling mint (the version-PR prepare and version-pr
+    # jobs, #1622, and the vuln-suppression cleanup job, #1687) by its shape,
+    # after it (the lintro-review, auto-tag and version-PR publish mints) as a
+    # held use. Each pin now differs from the source's.
+    held = [f for f in findings if "in a job that takes the tooling App token" in f]
+    assert_that(sorted(f.split(": [")[0].rsplit(":", 1)[0] for f in held)).is_equal_to(
+        [
+            "reusable-ai-review.yml",
+            "reusable-release-auto-tag.yml",
+            "reusable-release-version-pr.yml",
+        ],
+    )
+    for finding in held:
+        assert_that(finding).contains(
+            "every use of actions/create-github-app-token in such a job must be the "
+            f"full commit the tooling pins it at in {MINT_SOURCE}",
+        )
+    release = [f for f in findings if f not in mints and f not in held]
     step = "step `Create GitHub App installation token`"
     assert_that(release).is_length(3)
     files = sorted(finding.partition(":")[0] for finding in release)

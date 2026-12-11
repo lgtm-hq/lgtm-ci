@@ -2,6 +2,7 @@
 # pylint: disable=too-many-lines  # One case per rule; split files would hide gaps.
 """Tests for the tooling token contract of the reusable workflows (#1451)."""
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -232,14 +233,20 @@ def test_main_reports_counts(
         ],
     )
 
-    assert_that(code).is_equal_to(0)
-    out = capsys.readouterr().out.splitlines()
-    assert_that(out[-1]).is_equal_to(
-        "OK: tooling token contract satisfied (1 converted)",
+    source = ".github/actions/checkout-and-harden/action.yml"
+    accepted = re.findall(
+        r"uses: (actions/checkout@[0-9a-f]{40})",
+        (ROOT / source).read_text(encoding="utf-8"),
     )
-    assert_that(out[:-1]).is_not_empty()
-    for line in out[:-1]:
-        assert_that(line).starts_with("::notice title=pin different from the tooling::")
+    assert_that(accepted).is_length(1)
+    assert_that(code).is_equal_to(0)
+    assert_that(capsys.readouterr().out).is_equal_to(
+        "::notice title=pin different from the tooling::reusable-converted.yml "
+        "job `check` uses actions/checkout@0123456789abcdef0123456789abcdef01234567, "
+        f"different from the tooling's {accepted[0]} ({source}); this job "
+        "does not take the tooling App token, so it is not held to that pin\n"
+        "OK: tooling token contract satisfied (1 converted)\n",
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""The pins a job that mints the tooling App token is held to (#1829).
+"""The pins a job that takes the tooling App token is held to (#1829).
 
-Used by ``tooling_app_ambient.py`` and ``validate_tooling_token.py``. Three
-actions may run before the tooling App mint (``PRE_MINT_ACTIONS`` there).
-Each has one accepted commit, read from the file of the tooling that already
-pins it, and from nowhere else:
+Used by ``tooling_app_ambient.py``, ``tooling_app_credential.py`` and
+``validate_tooling_token.py``. Three actions are held: those that may run
+before the tooling App mint (``PRE_MINT_ACTIONS`` there). Each has one
+accepted commit, read from the file of the tooling that already pins it, and
+from nowhere else:
 
 - ``actions/create-github-app-token``: the mint source,
   ``scripts/ci/bootstrap/tooling-app-mint.yml``;
@@ -17,13 +18,18 @@ Those files ship with the tooling and Renovate moves each of them in the same
 grouped pull request as the workflow copies, so a bump needs no edit here.
 The files are read under the tooling checkout the validator runs from, never
 under the directory it checks: a workflow, however many jobs it has, cannot
-set the pin it is held to. A source that does not yield exactly one full
-40-character commit is an error naming that file; there is no fallback.
+set the pin it is held to. In the two YAML files every ``uses:`` of the
+action is parsed as YAML and its whole value must be exactly
+``<action>@<40 hex>``; in the shell file the one ``HARDEN_SHA`` assignment
+must be exactly ``HARDEN_SHA='<40 hex>'``, optionally followed by a comment.
+Every such value must name the same commit. Anything else is an error naming
+that file; there is no fallback.
 
-A workflow with no minting job is not held to these pins. ``differences``
-lists each pin of the three actions in such a workflow that is not the
-accepted one, for a notice that never fails: a commit SHA carries no order,
-so the notice says "different", never older or newer.
+In a job that takes the tooling App token every use of the three actions is
+held to these pins. Every other use that differs is listed by
+``differences``, read from the parsed steps as the checks read them, for a
+notice that never fails: a commit SHA carries no order, so the notice says
+"different", never older or newer.
 """
 
 from __future__ import annotations
@@ -32,17 +38,19 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from tooling_token_yaml import SCALAR, SEQUENCE, Node, descend, fields, load, walk
+
 HARDEN_NAME = "step-security/harden-runner"
 CHECKOUT_NAME = "actions/checkout"
 MINT_NAME = "actions/create-github-app-token"
-COMMIT = re.compile(r"[0-9a-f]{40}")
-# Every `uses:` of an action at a full commit, as the notice counts them.
-PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
-
-
-def _ref_of(action: str) -> re.Pattern[str]:
-    """Return a pattern for every reference to ``action@<ref>`` in a file."""
-    return re.compile(rf"(?<![\w./-]){re.escape(action)}@([^\s'\"#]*)", re.I)
+COMMIT = r"[0-9a-f]{40}"
+# Every line that assigns HARDEN_SHA, in any form bash accepts at its start.
+HARDEN_ASSIGNMENT = re.compile(
+    r"^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?HARDEN_SHA=",
+    re.M,
+)
+# The one form accepted: a single-quoted commit, then at most a comment.
+HARDEN_LITERAL = re.compile(rf"HARDEN_SHA='({COMMIT})'(?:[ \t]+#[^\n]*)?")
 
 
 @dataclass(frozen=True)
@@ -51,30 +59,26 @@ class Source:
 
     Attributes:
         path: The file, relative to the tooling checkout.
-        pattern: Group 1 is the pin; every match must be the same full commit.
-        what: How the pin is written there, for the message.
+        assignment: True for the ``HARDEN_SHA`` assignment; False for a YAML
+            file whose ``uses:`` values name the action.
     """
 
     path: str
-    pattern: re.Pattern[str]
-    what: str
+    assignment: bool
 
 
 SOURCES = {
     HARDEN_NAME: Source(
         path="scripts/ci/actions/validate-harden-runner-action-ref.sh",
-        pattern=re.compile(r"^HARDEN_SHA=['\"]?([^'\"\s#]*)", re.M),
-        what="the HARDEN_SHA assignment",
+        assignment=True,
     ),
     CHECKOUT_NAME: Source(
         path=".github/actions/checkout-and-harden/action.yml",
-        pattern=_ref_of(CHECKOUT_NAME),
-        what=f"`{CHECKOUT_NAME}@<commit>`",
+        assignment=False,
     ),
     MINT_NAME: Source(
         path="scripts/ci/bootstrap/tooling-app-mint.yml",
-        pattern=_ref_of(MINT_NAME),
-        what=f"`{MINT_NAME}@<commit>`",
+        assignment=False,
     ),
 }
 
@@ -85,7 +89,7 @@ class Problem:
 
     Attributes:
         path: The source file, relative to the tooling checkout.
-        line: 1-based line of the first pin found, or 1.
+        line: 1-based line of the first value found, or 1.
         message: What was found and what is expected.
     """
 
@@ -96,16 +100,18 @@ class Problem:
 
 @dataclass(frozen=True)
 class Difference:
-    """A pin in a workflow with no minting job that is not the accepted one.
+    """A use of a listed action that is not held and is not the tooling's pin.
 
     Attributes:
         file: The workflow file name.
+        job: The job id.
         action: The action.
-        found: The commit the workflow uses.
+        found: The ref the job uses.
         accepted: The commit the tooling pins.
     """
 
     file: str
+    job: str
     action: str
     found: str
     accepted: str
@@ -114,16 +120,65 @@ class Difference:
         """Return the workflow command for the annotation."""
         return (
             f"::notice title=pin different from the tooling::{self.text()}; this "
-            "workflow mints no tooling App token, so it is not held to that pin"
+            "job does not take the tooling App token, so it is not held to that pin"
         )
 
     def text(self) -> str:
-        """Return the difference in words, both commits included."""
+        """Return the difference in words, both refs included."""
         return (
-            f"{self.file} pins {self.action}@{self.found}, different from the "
-            f"tooling's {self.action}@{self.accepted} "
+            f"{self.file} job `{self.job}` uses {self.action}@{self.found}, "
+            f"different from the tooling's {self.action}@{self.accepted} "
             f"({SOURCES[self.action].path})"
         )
+
+
+def shell_values(text: str) -> list[tuple[int, str, str]]:
+    """Return each ``HARDEN_SHA`` assignment with its line and commit.
+
+    Args:
+        text: The shell file.
+
+    Returns:
+        list[tuple[int, str, str]]: The line number, the whole line, and the
+        commit when the line is exactly the accepted literal form, else "".
+    """
+    found = []
+    for match in HARDEN_ASSIGNMENT.finditer(text):
+        start = match.start()
+        end = text.find("\n", start)
+        line = text[start : end if end >= 0 else len(text)]
+        literal = HARDEN_LITERAL.fullmatch(line)
+        number = text.count("\n", 0, start) + 1
+        found.append((number, line.strip(), literal.group(1) if literal else ""))
+    return found
+
+
+def yaml_values(path: Path, action: str) -> tuple[list[tuple[int, str, str]], str]:
+    """Return each parsed ``uses:`` of ``action`` with its line and commit.
+
+    Args:
+        path: The YAML file.
+        action: The action name, compared in any letter case.
+
+    Returns:
+        tuple[list[tuple[int, str, str]], str]: The line number, the whole
+        value, and the commit when the value is exactly ``action@<commit>``,
+        else ""; and why the file cannot be parsed, or "".
+    """
+    root, problems = load(path)
+    if problems or root is None:
+        why = problems[0][1] if problems else "the file is empty"
+        return [], f"cannot be parsed ({why})"
+    exact = re.compile(rf"{re.escape(action)}@({COMMIT})", re.I)
+    found = []
+    for node, key in walk(root):
+        if key != "uses" or node.kind != SCALAR:
+            continue
+        if node.text.partition("@")[0].strip().lower() != action:
+            continue
+        literal = exact.fullmatch(node.text)
+        found.append((node.line, node.text, literal.group(1) if literal else ""))
+    return found, ""
 
 
 def read_source(root: Path, action: str) -> tuple[str, Problem | None]:
@@ -141,24 +196,28 @@ def read_source(root: Path, action: str) -> tuple[str, Problem | None]:
     path = root / source.path
     if not path.is_file():
         return "", Problem(source.path, 1, f"{source.path} is missing")
-    text = path.read_text(encoding="utf-8", errors="replace")
-    matches = list(source.pattern.finditer(text))
-    line = text.count("\n", 0, matches[0].start()) + 1 if matches else 1
-    refs = sorted({match.group(1) for match in matches})
-    if len(refs) == 1 and COMMIT.fullmatch(refs[0]):
-        return refs[0], None
-    found = ", ".join(f"`{ref}`" for ref in refs) or "nothing"
+    if source.assignment:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        values, broken = shell_values(text), ""
+        expected = "exactly one line `HARDEN_SHA='<40 hex>'`, optionally with a comment"
+    else:
+        values, broken = yaml_values(path, action)
+        expected = f"`uses:` values that are exactly `{action}@<40 hex>`, one commit"
+    commits = {commit for _, _, commit in values}
+    single = len(values) == 1 if source.assignment else bool(values)
+    if not broken and single and len(commits) == 1 and "" not in commits:
+        return commits.pop(), None
+    shown = broken or ", ".join(f"`{text}`" for _, text, _ in values) or "nothing"
     return "", Problem(
         source.path,
-        line,
-        f"the accepted pin of {action} before the tooling App mint is read from "
-        f"{source.what} in {source.path}, which must name exactly one full "
-        f"40-character commit; found {found}",
+        values[0][0] if values else 1,
+        f"the accepted pin of {action} is read from {source.path}, which must hold "
+        f"{expected}; found {shown}",
     )
 
 
 def accepted_pins(root: Path) -> tuple[dict[str, str], list[Problem]]:
-    """Read the accepted commit of every action that may run before the mint.
+    """Read the accepted commit of every held action.
 
     Args:
         root: The tooling checkout.
@@ -179,24 +238,49 @@ def accepted_pins(root: Path) -> tuple[dict[str, str], list[Problem]]:
     return pins, problems
 
 
-def differences(name: str, text: str, pins: dict[str, str]) -> list[Difference]:
-    """List the pins of a workflow with no minting job that differ.
+def listed_uses(step: Node) -> tuple[str, str]:
+    """Return the held action a step uses and its ref, or two empty strings.
+
+    Args:
+        step: A step mapping.
+
+    Returns:
+        tuple[str, str]: The action name in lower case and the ref after
+        ``@``, or ``("", "")`` when the step uses none of ``SOURCES``.
+    """
+    uses = descend(step, "uses")
+    if uses is None or uses.kind != SCALAR:
+        return "", ""
+    name, _, ref = uses.text.strip().partition("@")
+    action = name.strip().lower()
+    return (action, ref.strip()) if action in SOURCES else ("", "")
+
+
+def differences(
+    name: str,
+    root: Node | None,
+    held: set[int],
+    pins: dict[str, str],
+) -> list[Difference]:
+    """List every use of a held action, outside held jobs, that differs.
 
     Args:
         name: The workflow file name, as printed.
-        text: The workflow's text.
+        root: The parsed workflow.
+        held: Identities of the jobs held to the pins (checked, not listed).
         pins: The accepted commit per action (``accepted_pins``).
 
     Returns:
-        list[Difference]: One per action and commit that is not the accepted
-        one, sorted.
+        list[Difference]: One per job, action and ref that is not the
+        accepted commit, sorted.
     """
-    found = {
-        (action, commit)
-        for action, commit in PINNED_USES.findall(text)
-        if action in pins and commit != pins[action]
-    }
-    return [
-        Difference(file=name, action=action, found=commit, accepted=pins[action])
-        for action, commit in sorted(found)
-    ]
+    found: set[Difference] = set()
+    for key, job in fields(descend(root, "jobs")).values():
+        steps = descend(job, "steps")
+        if id(job) in held or steps is None or steps.kind != SEQUENCE:
+            continue
+        for step in steps.items:
+            action, ref = listed_uses(step)
+            if action in pins and ref != pins[action]:
+                found.add(Difference(name, key.text, action, ref, pins[action]))
+    return sorted(found, key=lambda item: (item.job, item.action, item.found))

@@ -51,8 +51,9 @@ others, sets its own pin. Renovate updates every copy of a pin in one pull
 request (the ``github-actions`` manager for workflows, regex managers for the
 other files, grouped by package name in ``renovate.json``), so a bump passes
 this check without an edit here, and a single step pinned elsewhere does not.
-Only the steps before the mint in a job that mints are held to these pins; a
-workflow with no minting job may pin the three actions as it likes, and
+The steps before the mint are held to these pins by their shape; every
+other use in a job that takes the token by ``check_held_steps``. A job that
+does not take the token may pin the three actions as it likes, and
 ``validate_tooling_token.py`` reports the difference as a notice.
 
 What this cannot stop. A reviewed remote action runs code the check cannot
@@ -530,15 +531,50 @@ def check_steps_before_mint(
         problem = shape_problem(step, pins)
         if not problem:
             continue
-        label = descend(step, "name") or descend(step, "id")
-        shown = f"line {step.line}"
-        if label is not None and label.kind == SCALAR:
-            shown = label.text
         check.fail(
             step.line,
             "app",
-            f"step `{shown}` runs before the tooling App mint and is not a reviewed "
-            f"shape: {problem}",
+            f"step `{step_label(step)}` runs before the tooling App mint and is not "
+            f"a reviewed shape: {problem}",
+        )
+
+
+def step_label(step: Node) -> str:
+    """Return a step's name, else its id, else its line, for a message."""
+    label = descend(step, "name") or descend(step, "id")
+    shown: str = f"line {step.line}"
+    if label is not None and label.kind == SCALAR:
+        shown = label.text
+    return shown
+
+
+def check_held_steps(check: Workflow, steps: list[Node]) -> None:
+    """Hold every use of a listed action in a job that takes the token (#1829).
+
+    The steps before the mint are held by their shape and the generated mint
+    step by its exact text; these are all the other steps of such a job, the
+    tooling checkout that receives the token included.
+
+    Args:
+        check: The workflow check.
+        steps: The steps to hold.
+    """
+    pins = accepted_pins()
+    for step in steps:
+        action, ref = pin_sources.listed_uses(step)
+        if not action or (action in pins and ref == pins[action]):
+            continue
+        source = pin_sources.SOURCES[action].path
+        accepted = "none could be read"
+        if action in pins:
+            accepted = f"{action}@{pins[action]}"
+        found = (descend(step, "uses") or step).text.strip()
+        check.fail(
+            step.line,
+            "app",
+            f"step `{step_label(step)}` uses `{found}` in a job that takes the "
+            f"tooling App token; every use of {action} in such a job must be the "
+            f"full commit the tooling pins it at in {source} ({accepted})",
         )
 
 

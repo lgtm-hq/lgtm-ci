@@ -17,10 +17,10 @@ directory is parsed with PyYAML into a node tree, with aliases expanded, so a
 step is seen the same way whether it is written in block style, flow style,
 through an anchor, or with quoted or folded scalars. A file that does not
 parse is an error whatever its name. A file is checked when its name starts
-with ``reusable-``, it has ``on.workflow_call``, or a job of it mints the
-tooling App token directly (#1829; see ``tooling_app_credential.py`` for
-what such a file is spared). Every mapping with a ``uses:`` key is
-classified, wherever it sits:
+with ``reusable-``, it has ``on.workflow_call``, or it takes the tooling App
+credential other than by forwarding it (#1829; see
+``tooling_app_credential.py`` for what such a file is spared). Every mapping
+with a ``uses:`` key is classified, wherever it sits:
 
 - tooling checkout: ``actions/checkout`` (any case) whose ``with.path``
   normalises to ``.lgtm-ci-tooling``, or whose ``with.repository`` is
@@ -90,16 +90,18 @@ Each violation is printed as ``file:line: [rule] message``:
   generated mint steps, exactly, right before each job's first tooling
   consumer and only when a consumer will run; nothing in the environment that
   could add a mint input; no caller code before the mint; and no other use
-  of the minted token, the App secrets or the step ids. The three actions
-  allowed before the mint must use the commit the tooling pins each at
-  (``tooling_app_pins.py``); a pin source that does not name exactly one
-  full commit is an ``app`` error on that file.
+  of the minted token, the App secrets or the step ids. In a job that takes
+  the token, every use of the three actions allowed before the mint, before
+  and after it, must be the commit the tooling pins each at
+  (``tooling_app_pins.py``); a pin source that does not hold exactly that
+  literal is an ``app`` error on that file.
 
-Notice, never an error (#1829): a workflow with no job that mints the tooling
-App token is not held to those pins. Each of its pins of the three actions
-that is not the tooling's is printed as a ``::notice::`` and a job-summary
-line naming both commits; it says "different", because a commit carries no
-order. The exit status does not change.
+Notice, never an error (#1829): a job that does not take the tooling App
+token is not held to those pins, in any workflow. Each of its uses of the
+three actions that is not the tooling's commit, read from the parsed steps,
+is printed as a ``::notice::`` and a job-summary line naming the file, the
+job and both refs; it says "different", because a commit carries no order.
+The exit status does not change.
 
 The shared constants, classifiers and the ``Check`` base class live in
 ``tooling_token_check.py``; the YAML reader in ``tooling_token_yaml.py``.
@@ -694,12 +696,13 @@ def check_workflow(
     pins: dict[str, str],
     notes: list[pin_sources.Difference],
 ) -> tuple[list[Finding], int]:
-    """Check one workflow file, and note its pin differences if it mints nothing.
+    """Check one workflow file, and note the pin differences it is not held to.
 
     Args:
         workflow: The workflow file.
         pins: The accepted commit per action (``tooling_app_pins``).
-        notes: Where the differences of a workflow with no minting job go.
+        notes: Where each use of a listed action outside the jobs that take
+            the token goes, when it differs from the tooling's pin.
 
     Returns:
         tuple[list[Finding], int]: Its violations, and 1 when it is a
@@ -709,13 +712,13 @@ def check_workflow(
     broken = unreadable(check)
     if broken:
         return broken, 0
-    direct = not check.called and app.mints_directly(check.root)
+    direct = not check.called and app.takes_pair_directly(check.root)
     findings: list[Finding] = []
+    held: set[int] = set()
     if check.called or direct:
         findings = check.run()
-    if not direct and not check.minting:
-        text = workflow.read_text(encoding="utf-8", errors="replace")
-        notes += pin_sources.differences(check.name, text, pins)
+        held = {id(job) for job in app.held_jobs(check.root)}
+    notes += pin_sources.differences(check.name, check.root, held, pins)
     return findings, int(check.uses_tooling)
 
 
@@ -730,8 +733,9 @@ def validate(
     Args:
         workflows_dir: Directory holding the workflow files.
         actions_dir: Directory holding the composite actions.
-        notes: When given, receives each pin of a workflow with no minting job
-            that differs from the tooling's (reported, never a violation).
+        notes: When given, receives each use of a listed action, outside the
+            jobs that take the token, that differs from the tooling's pin
+            (reported, never a violation).
 
     Returns:
         tuple[list[Finding], int]: The violations and the number of converted
@@ -768,8 +772,8 @@ def report_differences(differences: list[pin_sources.Difference]) -> None:
     if not summary:
         return
     lines = [
-        "Pins different from the tooling's, in workflows that mint no tooling "
-        "App token (not held to them):",
+        "Pins different from the tooling's, in jobs that do not take the "
+        "tooling App token (not held to them):",
         "",
         *(f"- {difference.text()}" for difference in differences),
     ]

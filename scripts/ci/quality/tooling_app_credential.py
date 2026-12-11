@@ -39,13 +39,20 @@ pair, and then:
 
 In a file that does not take the pair, any of these words is a ``leak``.
 
+- ``app`` (pins, #1829): in every job that takes the token (``held_jobs``:
+  one that names the credential in any form, or every job when the workflow
+  ``env:`` does), every use of the three actions of ``tooling_app_pins.py``,
+  before and after the mint, is the commit the tooling pins.
+
 A workflow that cannot be called (no ``on.workflow_call``, not named
-``reusable-*``) is checked only when it mints the tooling App token directly
-(``mints_directly``, #1829). It is then held to every rule above, the
-ambient rule and its pins included, except the two that exist because of
-``workflow_call``: it declares no secrets, and it need not carry the presence
-flags (without them the check step never runs, so nothing is minted; when it
-carries them they are held to their exact text).
+``reusable-*``) is checked when it takes the App credential other than by
+forwarding it to a nested reusable (``takes_pair_directly``, #1829): an alias
+or a wrapper action counts, and is then refused by the ``leak`` rule. It is
+held to every rule above, the ambient rule and its pins included, except the
+two that exist because of ``workflow_call``: it declares no secrets, and it
+need not carry the presence flags (without them the check step never runs,
+so nothing is minted; when it carries them they are held to their exact
+text).
 """
 
 from __future__ import annotations
@@ -199,41 +206,104 @@ def takes_pair(scalars: Iterable[tuple[Node, str]]) -> bool:
     return any(SECRET_NAMES.search(node.text) for node, _ in scalars)
 
 
-def job_mints(job: Node) -> bool:
-    """Tell whether a job mints the tooling App token, in any shape.
+def names_app(node: Node | None, skip: frozenset[int] = frozenset()) -> bool:
+    """Tell whether a subtree names the App credential, outside ``skip``.
 
     Args:
-        job: The job mapping.
+        node: Where to start.
+        skip: Identities of value nodes not to search.
 
     Returns:
-        bool: True when a step has the id of a tooling App step, or uses the
-        minting action and names either App secret. Naming the secrets alone,
-        as a caller that forwards them does, is not minting.
+        bool: True when a key or value holds a word of ``WORDS``: an App
+        secret, an ``LGTM_CI_TOOLING_APP_*`` variable or a tooling App step id.
     """
-    sequence = descend(job, "steps")
-    for step in sequence.items if sequence and sequence.kind == SEQUENCE else []:
-        if step_id(step) in (TARGET_ID, MINT_ID):
+    if node is None or id(node) in skip:
+        return False
+    if node.kind == SCALAR:
+        return WORDS.search(node.text) is not None
+    for key, value in node.pairs:
+        if names_app(key) or names_app(value, skip):
             return True
-        uses = descend(step, "uses")
-        action = uses.text.strip().lower() if uses and uses.kind == SCALAR else ""
-        if action.startswith(f"{ambient.MINT_NAME}@") and takes_pair(
-            (node, "") for node, _ in walk(step) if node.kind == SCALAR
-        ):
-            return True
-    return False
+    return any(names_app(item, skip) for item in node.items)
 
 
-def mints_directly(root: Node | None) -> bool:
-    """Tell whether any job of a workflow mints the tooling App token.
+def step_jobs(root: Node | None) -> list[Node]:
+    """Return every job that runs steps (not a nested reusable call)."""
+    return [
+        job
+        for _, job in fields(descend(root, "jobs")).values()
+        if job.kind == MAPPING and "uses" not in fields(job)
+    ]
+
+
+def held_jobs(root: Node | None) -> list[Node]:
+    """Return the jobs that take the tooling App token (#1829).
+
+    Such a job is held to the tooling's pins for every use of the listed
+    actions. A job takes the token when it names the App credential in any
+    form this check can see: a secret, an ``env:`` alias of one at job or
+    step level, a ``with:`` that hands one to an action, a flag variable or
+    a tooling App step id. When the workflow names it outside ``on`` and
+    ``jobs`` (a workflow ``env:`` alias), every job that runs steps can read
+    it, so every one is held.
 
     Args:
         root: Root node of the workflow.
 
     Returns:
-        bool: True when a job that runs steps mints (``job_mints``).
+        list[Node]: The job mappings.
     """
-    jobs = fields(descend(root, "jobs")).values()
-    return any(job.kind == MAPPING and job_mints(job) for _, job in jobs)
+    pairs = root.pairs if root is not None and root.kind == MAPPING else []
+    outside = [(key, value) for key, value in pairs if key.text not in ("on", "jobs")]
+    everywhere = any(names_app(key) or names_app(value) for key, value in outside)
+    return [job for job in step_jobs(root) if everywhere or names_app(job)]
+
+
+def takes_pair_directly(root: Node | None) -> bool:
+    """Tell whether a workflow takes the App credential other than by forwarding.
+
+    A workflow that cannot be called is checked when this is True. Handing
+    the secrets to a nested reusable in its ``secrets:`` is forwarding, not
+    taking; any other place that names the credential is taking, whatever
+    shape it has, and the ``app`` and ``leak`` rules then decide.
+
+    Args:
+        root: Root node of the workflow.
+
+    Returns:
+        bool: True when a word of ``WORDS`` appears outside the ``secrets:``
+        of every nested call.
+    """
+    forwarded = frozenset(
+        id(entry[1])
+        for _, job in fields(descend(root, "jobs")).values()
+        if job.kind == MAPPING and "uses" in fields(job)
+        for name, entry in fields(job).items()
+        if name == "secrets"
+    )
+    return names_app(root, forwarded)
+
+
+def check_held(check: Workflow, minting: list[tuple[Node, Node, int]]) -> None:
+    """Hold every use of a listed action in each job that takes the token.
+
+    The steps before the mint keep their shape check, and the generated check
+    and mint steps their exact text; every other step is held here.
+
+    Args:
+        check: The workflow check.
+        minting: Each minting job, its steps sequence and the check step's
+            index.
+    """
+    before = {id(step) for _, steps, target in minting for step in steps.items[:target]}
+    held: list[Node] = []
+    for job in held_jobs(check.root):
+        sequence = descend(job, "steps")
+        for step in sequence.items if sequence and sequence.kind == SEQUENCE else []:
+            if id(step) not in before and step_id(step) not in (TARGET_ID, MINT_ID):
+                held.append(step)
+    if held:
+        ambient.check_held_steps(check, held)
 
 
 def differences(node: Node, expected: str | Expected, where: str) -> list[str]:
@@ -619,6 +689,7 @@ def check_structure(check: Workflow, pair: bool) -> None:
         if check.called:
             check_declaration(check)
         ambient.check_ambient(check, minting)
+    check_held(check, minting)
 
 
 def check_words(check: Workflow, pair: bool) -> None:
