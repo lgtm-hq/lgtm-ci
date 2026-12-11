@@ -194,7 +194,7 @@ jobs:
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Fixed preset from the literal map in env (not caller-selectable).
           allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
       - name: Verify harden-runner agent
@@ -202,7 +202,9 @@ jobs:
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
         run: |
@@ -526,9 +528,11 @@ jobs:
       # fails here, right after the (skipped) harden step and before the
       # tooling checkout and every tokenized step, instead of running
       # unprotected. harden-runner itself must stay the first step (validator).
+      # A caller that opted out with LGTM_CI_EGRESS_POLICY=audit (#1790)
+      # requested no block, so nothing is refused.
       - name: Refuse block egress on runners that cannot enforce it
         if: >-
-          inputs.egress-policy == 'block' &&
+          vars.LGTM_CI_EGRESS_POLICY != 'audit' &&
           runner.os != 'Linux' &&
           runner.environment != 'self-hosted'
         shell: bash
@@ -724,6 +728,7 @@ jobs:
         env:
           LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
           HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
         run: |
           # lgtm-ci-inline:begin recheck-harden-runner-agent
           # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by

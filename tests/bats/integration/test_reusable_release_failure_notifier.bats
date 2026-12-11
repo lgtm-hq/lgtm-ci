@@ -75,7 +75,7 @@ input_required_value() {
 		in_step && /^      - name:/ { exit }
 		in_step { print }
 	' "$WORKFLOW"
-	assert_output --partial "inputs.egress-policy == 'block' &&"
+	assert_output --partial "vars.LGTM_CI_EGRESS_POLICY != 'audit' &&"
 	assert_output --partial "runner.os != 'Linux' &&"
 	assert_output --partial "runner.environment != 'self-hosted'"
 }

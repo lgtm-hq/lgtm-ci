@@ -11,7 +11,33 @@
 # the markers below into each workflow and fails CI on drift. Keep the body
 # self-contained: no sourcing, no checkout, no network.
 #
-# Owner decision (#1203): a job never passes without verified hardening.
+# Opt-out (#1790, owner decision of 2026-12-11, supersedes "a job never
+# passes without verified hardening" of #1203 for a caller that opts out):
+#   - Blocking is the default. The caller's repository or organisation
+#     variable LGTM_CI_EGRESS_POLICY set to audit (case ignored) opts every job
+#     out. The harden-runner step and this step's EGRESS_POLICY carry the same
+#     expression, so they cannot disagree:
+#       ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+#     This step decides from EGRESS_POLICY only; LGTM_CI_EGRESS_POLICY (the raw
+#     variable) is only printed.
+#   - The egress-policy input stays block-only and arrives separately as
+#     EGRESS_POLICY_INPUT: any other value fails, and the error names the
+#     variable. The input alone never opts out.
+#   - With EGRESS_POLICY audit the step first writes a ::warning:: and a
+#     job-summary line saying egress is not enforced, and egress=audit to its
+#     output (the recheck steps then pass on that output alone). The runner
+#     checks below that are not about egress still apply, the public
+#     repository on a self-hosted runner included (#1552). On GitHub-hosted
+#     Linux the agent is advisory: a runner without it (container job,
+#     ubuntu-slim, the skip-harden-runner property) gets a warning, and an
+#     installed agent passes when its agent.json carries egress_policy audit
+#     or block. No other agent check runs.
+#   - Without a StepSecurity subscription the agent downgrades a private
+#     repository's block to audit; with EGRESS_POLICY block that still fails,
+#     and the error names the variable and links docs/workflow-contract.md.
+#
+# Owner decision (#1203), for EGRESS_POLICY block: a job never passes without
+# verified hardening.
 #   - The step has no platform if:, so it runs on every runner, including the
 #     hosted macOS and Windows runners where harden-runner itself is skipped.
 #   - egress-policy must be block; audit is rejected on every runner.
@@ -86,13 +112,18 @@
 #     step (recheck-harden-runner-agent.sh) takes a second one at job end.
 #
 # Environment variables:
-#   EGRESS_POLICY      - The egress-policy the step passed to harden-runner
+#   EGRESS_POLICY      - The egress-policy the step passed to harden-runner:
+#                        block, or audit when the caller opted out (#1790)
+#   EGRESS_POLICY_INPUT - inputs.egress-policy (or the literal block of a
+#                        workflow without that input); must be block
+#   LGTM_CI_EGRESS_POLICY - vars.<same name>, printed in the audit warning only
 #   RUNNER_ENVIRONMENT - github-hosted or self-hosted (set by the runner)
 #   RUNNER_OS          - Linux, Windows or macOS (set by the runner)
 #   REPOSITORY_PRIVATE - github.event.repository.private: true, false or empty
 #   USER               - Unset on ubuntu-slim, where harden-runner skips
 #   GITHUB_STEP_SUMMARY - Step summary file; the self-hosted warning goes there
-#   GITHUB_OUTPUT      - Step output file; gets agent=standard or agent=ebpf
+#   GITHUB_OUTPUT      - Step output file; gets agent=standard or agent=ebpf,
+#                        or egress=audit when the caller opted out
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>: exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
@@ -105,11 +136,21 @@ set -euo pipefail
 # lgtm-ci-inline:begin verify-harden-runner-agent
 # harden-runner exits 0 when its agent fails to start (#1203). Source:
 # scripts/ci/bootstrap/verify-harden-runner-agent.sh
-if [[ "${EGRESS_POLICY:-}" != block ]]; then
-  printf '::error title=egress-policy rejected::egress-policy %q is not accepted. ' \
-    "${EGRESS_POLICY:-}"
-  echo "Set egress-policy: block with an allow-list (egress-preset/allowed-endpoints)"
+if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+  printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+    "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+  echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+    "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
   exit 1
+fi
+if [[ "$EGRESS_POLICY" == audit ]]; then
+  line="${LGTM_CI_EGRESS_POLICY:-}"
+  line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+  line+=" any step can send data to any host, and where the agent runs it may"
+  line+=" report DNS names and connections to StepSecurity"
+  echo "::warning title=egress not enforced::$line"
+  [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+  [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
 fi
 case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
   github-hosted/Linux) ;;
@@ -157,6 +198,15 @@ elif ! command -v systemctl > /dev/null; then
 elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
   reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
   reason+=" or install error)"
+fi
+if [[ "$EGRESS_POLICY" == audit ]]; then
+  if [[ -n "$reason" ]]; then
+    echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+  elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+    echo "${failed}the agent configuration does not carry egress_policy audit or block"
+    exit 1
+  fi
+  exit 0
 fi
 if [[ -n "$reason" ]]; then
   echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
@@ -377,8 +427,10 @@ case "$grep_status" in
   0)
     echo "::error title=StepSecurity subscription required::private repository" \
       "without a StepSecurity subscription: the agent downgraded block to audit." \
-      "Resolve the repository's StepSecurity subscription or enrollment;" \
-      "another runner will not help"
+      "Resolve the repository's StepSecurity subscription (another runner will" \
+      "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+      "set to audit:" \
+      "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
     exit 1
     ;;
   1) ;;

@@ -169,3 +169,23 @@ EOF
 	assert_success
 	assert_output --partial "::error::Likely blocked egress: dl-cdn.alpinelinux.org"
 }
+
+@test "summarize-blocked-egress: opted out (#1790), nothing is blocked so no advice is given" {
+	_write_bun_hang_log
+
+	EGRESS_POLICY=audit run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Egress is not blocked (LGTM_CI_EGRESS_POLICY is audit); blocked-egress scan skipped"
+	refute_output --partial "::error::"
+	[[ -z "$(get_github_step_summary)" ]]
+}
+
+@test "summarize-blocked-egress: block or any other policy keeps the scan" {
+	local policy
+	for policy in block Audit ""; do
+		_write_bun_hang_log
+		EGRESS_POLICY="$policy" run bash "$SCRIPT"
+		assert_success
+		assert_output --partial "::error::Likely blocked egress: registry.npmjs.org"
+	done
+}

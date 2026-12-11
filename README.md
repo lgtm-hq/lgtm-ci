@@ -86,6 +86,18 @@ their allowlist presets and invoke `step-security/harden-runner` directly.
 > `egress-preset` job still rejects audit first). See
 > [Harden-runner agent verification](docs/workflow-contract.md#harden-runner-agent-verification-1203).
 
+> **Opting out of egress blocking (#1790).** Blocking stays the default. A
+> repository or organisation variable `LGTM_CI_EGRESS_POLICY` set to `audit`
+> (case ignored) runs every job of every reusable workflow with harden-runner
+> in audit mode, for example on a private repository without a StepSecurity
+> subscription. This supersedes the #1203 statement above for that caller. Each
+> opted-out job says so in a warning and its job summary. The agent may report
+> DNS names and connections to StepSecurity; a public repository that opts out
+> also runs fork pull requests unblocked; an organisation variable covers every
+> repository it is shared with; an adopter who may send nothing to a third
+> party uses a copy generated with the `none` profile instead. See
+> [Egress opt-out variable](docs/workflow-contract.md#egress-opt-out-variable).
+
 ## 📦 Components
 
 Full documentation: [docs/README.md](docs/README.md).

@@ -17,6 +17,12 @@
 #     (if: !cancelled() && steps.verify-harden-runner.outcome == 'success');
 #   - exits 0 silently on self-hosted and non-Linux runners, where the
 #     startup step already reported that hardening is not verified;
+#   - exits 0 when the verify step's egress output (HARDEN_RUNNER_EGRESS,
+#     steps.verify-harden-runner.outputs.egress) is exactly "audit": the
+#     caller opted out with LGTM_CI_EGRESS_POLICY (#1790) and the verify step
+#     already reported that egress is not enforced. That output is written
+#     only by the verify step, and no later step can change it. An empty or
+#     any other value runs the checks below unchanged;
 #   - on GitHub-hosted Linux fails if agent.service is not active, and names
 #     the unit's ActiveState, SubState, Result and ExecMainStatus in the error;
 #   - also fails if /etc/systemd/resolved.conf no longer points at the agent's
@@ -55,6 +61,8 @@
 #   RUNNER_OS          - Linux, Windows or macOS (set by the runner)
 #   HARDEN_RUNNER_AGENT - steps.verify-harden-runner.outputs.agent: standard
 #                        or ebpf
+#   HARDEN_RUNNER_EGRESS - steps.verify-harden-runner.outputs.egress: audit
+#                        when the caller opted out, otherwise empty
 #   LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT - vars.<same name>; exactly "true"
 #                        accepts the eBPF fallback agent with proof (#1668)
 #   HARDEN_RUNNER_ROOT - Test-only filesystem prefix; workflows never set it
@@ -75,6 +83,10 @@ case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
     exit 1
     ;;
 esac
+if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+  echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+  exit 0
+fi
 stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
 stopped+=" enforcing mid-job; steps after it ran unhardened"
 if ! systemctl is-active --quiet agent.service; then

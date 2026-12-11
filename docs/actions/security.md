@@ -84,7 +84,8 @@ allowlist before checkout or other network I/O. `pre` alone is not enough.
 - name: Harden runner
   uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
   with:
-    egress-policy: ${{ inputs.egress-policy }} # block (default) or audit
+    # block, or audit when the caller sets LGTM_CI_EGRESS_POLICY (#1790)
+    egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
     allowed-endpoints: >-
       ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
       && inputs.allowed-endpoints
@@ -141,7 +142,9 @@ current leg.
 
 **Outputs:** `enforce-egress`, `effective-policy`, `tier-warning`. See
 [workflow-contract.md](../workflow-contract.md#runner-policy-tiers) for tier
-semantics.
+semantics. Pass the job's effective policy as `egress-policy`; `audit` (the
+caller's `LGTM_CI_EGRESS_POLICY` opt-out, #1790) passes every tier with a
+warning, `effective-policy: audit` and `enforce-egress: false`.
 
 ## validate-action-pinning
 

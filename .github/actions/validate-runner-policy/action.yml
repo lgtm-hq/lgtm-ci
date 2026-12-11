@@ -12,7 +12,9 @@ inputs:
     description: "Policy tier: strict, hardened, or permissive"
     required: true
   egress-policy:
-    description: "Requested egress policy (block or audit; audit rejected except permissive advisory)"
+    description: >-
+      The job's effective egress policy: block, or audit when the caller opted
+      out with the LGTM_CI_EGRESS_POLICY variable (passes with a warning)
     required: true
   runner-environment:
     description: "The runner.environment context value (github-hosted or self-hosted)"

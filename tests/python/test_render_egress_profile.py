@@ -22,6 +22,8 @@ from assertpy import assert_that
 SCRIPT_PATH = "scripts/ci/bootstrap/render-egress-profile.py"
 ROOT = Path(__file__).resolve().parents[2]
 MARKER = ".lgtm-ci-egress-profile.json"
+# The effective egress policy of #1790.
+EFFECTIVE = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
 
 # One reusable workflow job as the source writes it: an input, the harden
 # step, the verify step, runner policy, a pre-publish recheck, the publish,
@@ -47,13 +49,15 @@ jobs:
       - name: Harden runner
         uses: step-security/harden-runner@0000000000000000000000000000000000000000
         with:
-          egress-policy: ${{ inputs.egress-policy }}
+          egress-policy: EFFECTIVE_EXPR
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; VERIFY_COMMENT_TAIL
         shell: bash
         env:
-          EGRESS_POLICY: ${{ inputs.egress-policy }}
+          EGRESS_POLICY: EFFECTIVE_EXPR
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
           # lgtm-ci-inline:begin verify-harden-runner-agent
@@ -66,7 +70,7 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/validate-runner-policy
         with:
           tier: strict
-          egress-policy: block
+          egress-policy: EFFECTIVE_EXPR
       # Publishes the package.
       - name: Recheck harden-runner agent before Publish
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
@@ -97,7 +101,10 @@ jobs:
     uses: ./.github/workflows/other.yml
     with:
       egress-policy: block
-""".replace("VERIFY_COMMENT_TAIL", "checks the agent on hosted Linux.")
+""".replace("VERIFY_COMMENT_TAIL", "checks the agent on hosted Linux.").replace(
+    "EFFECTIVE_EXPR",
+    EFFECTIVE,
+)
 
 
 @pytest.fixture(name="render")
@@ -236,6 +243,7 @@ def test_example_comment_points_at_the_notice_source(
         "        shell: bash\n        env:\n          EGRESS_POLICY: $",
         1,
     )
+    assert_that(text).is_not_equal_to(SOURCE)
     rendered = _run(render, bodies, text, "audit")
     assert_that(rendered).contains(
         "# Generated from scripts/ci/bootstrap/egress-profile-notice.sh",
@@ -246,12 +254,38 @@ def test_literal_block_policy_becomes_audit(
     render: ModuleType,
     bodies: dict[str, list[str]],
 ) -> None:
-    """Literal ``block`` in a harden step and in the verify env both change."""
-    text = SOURCE.replace("${{ inputs.egress-policy }}", "block")
+    """A literal ``block`` input in the verify env becomes the notice's audit."""
+    text = SOURCE.replace(
+        "EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}", "EGRESS_POLICY_INPUT: block"
+    )
     document = yaml.safe_load(_run(render, bodies, text, "audit"))
     steps = document["jobs"]["publish"]["steps"]
     assert_that(steps[0]["with"]).is_equal_to({"egress-policy": "audit"})
     assert_that(steps[1]["env"]["EGRESS_POLICY"]).is_equal_to("audit")
+
+
+@pytest.mark.parametrize("profile", ["audit", "none"])
+def test_effective_policy_becomes_the_profile_literal(
+    render: ModuleType,
+    bodies: dict[str, list[str]],
+    profile: str,
+) -> None:
+    """No copy reads the opt-out variable: its behaviour is fixed (#1790)."""
+    rendered = _run(render, bodies, SOURCE, profile)
+    assert_that(rendered).does_not_contain("LGTM_CI_EGRESS_POLICY")
+    assert_that(rendered).does_not_contain("EGRESS_POLICY_INPUT")
+
+
+def test_verify_step_without_the_separate_input_is_refused(
+    render: ModuleType,
+    bodies: dict[str, list[str]],
+) -> None:
+    """A verify step of the old shape cannot lose its policy silently."""
+    line = "          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}\n"
+    text = SOURCE.replace(line, "")
+    assert_that(text).is_not_equal_to(SOURCE)
+    with pytest.raises(render.REWRITE.ProfileError, match="input"):
+        _run(render, bodies, text, "audit")
 
 
 @pytest.mark.parametrize("profile", ["block", "audit", "none"])

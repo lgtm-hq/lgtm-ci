@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Unit tests for scripts/ci/bootstrap/recheck-harden-runner-agent.sh (#1203, #1668)
+# Purpose: Unit tests for scripts/ci/bootstrap/recheck-harden-runner-agent.sh (#1203, #1668, #1790)
 #
 # The source script of the generated "Recheck harden-runner agent" step that
 # ends every job with the startup verify step, and of the copy right before
@@ -255,4 +255,32 @@ EBPF_LOG="${PROJECT_ROOT}/tests/fixtures/security/harden-runner-agent/ebpf-agent
 		'audit-policy applied' >>"$ROOT/home/agent/agent.log"
 	_recheck HARDEN_RUNNER_AGENT=ebpf LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT=true
 	assert_success
+}
+
+@test "recheck-harden-runner-agent: the verify output audit passes without an agent (#1790)" {
+	rm "$ROOT/etc/systemd/resolved.conf"
+	_recheck HARDEN_RUNNER_EGRESS=audit SERVICE_STATE=failed HARDEN_RUNNER_AGENT=
+	assert_success
+	assert_output "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+}
+
+@test "recheck-harden-runner-agent: an empty or unknown egress output keeps today's checks" {
+	local egress
+	for egress in "" block Audit AUDIT "audit " " audit" true; do
+		_recheck HARDEN_RUNNER_EGRESS="$egress" SERVICE_STATE=failed SHOW_STATUS=1
+		assert_failure 1
+		assert_output "$STOPPED (agent.service is not active)"
+		_recheck HARDEN_RUNNER_EGRESS="$egress"
+		assert_success
+		assert_output "harden-runner agent is still active and enforcing DNS"
+	done
+}
+
+@test "recheck-harden-runner-agent: audit output still needs a known runner" {
+	_recheck HARDEN_RUNNER_EGRESS=audit RUNNER_ENVIRONMENT=
+	assert_failure 1
+	assert_output --partial "::error title=unknown runner::"
+	_recheck HARDEN_RUNNER_EGRESS=audit RUNNER_ENVIRONMENT=self-hosted
+	assert_success
+	assert_output ""
 }

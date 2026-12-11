@@ -1869,8 +1869,8 @@ Outputs: `pages-coverage-artifact-name`, `pages-coverage-uploaded` (`true`/`fals
 
 ### Rust release (cross-compile from Linux)
 
-Use `reusable-publish-rust-release.yml` on tag pushes for block-only binary
-builds and GitHub release creation. The orchestrator verifies the tag against
+Use `reusable-publish-rust-release.yml` on tag pushes for block-mode binary
+builds (a caller may opt out with `LGTM_CI_EGRESS_POLICY=audit`, #1790) and GitHub release creation. The orchestrator verifies the tag against
 `Cargo.toml`, calls `reusable-build-rust-binaries.yml` (strict tier,
 `rust-release` egress preset), and uploads all matrix artifacts to a release.
 
@@ -2193,14 +2193,19 @@ select or revive a preset. The input is refused when no
 `version-update-script` is set, without `hook-allowed-paths`, and on a
 runner where block mode is not enforced: anything but a GitHub-hosted Linux
 runner (self-hosted, macOS and Windows runners only warn about harden-runner
-today, so the hosts there would not bound anything).
+today, so the hosts there would not bound anything). A caller that opted out
+with `LGTM_CI_EGRESS_POLICY=audit` (#1790, owner decision of 2026-12-11)
+enforces no host list on any runner: the runner is not refused, a warning
+says the host list is not enforced, and the path restriction and the diff
+caps still apply.
 
 **Where the checks run.** A generated inline step validates every input in
 `prepare`, after the harden-runner checks and before the App token is minted
 or any caller-dependent step runs, and again in the hook job before its
 checkout, on the hook's own runner. Both run only when an input differs
 from its default. Without a hook neither job runs, so `version-pr` refuses
-any hook input before its token. `egress-policy: audit` stays rejected. The
+any hook input before its token. The `egress-policy: audit` input stays
+rejected. The
 path list and caps are checked twice: in the hook job right after the hook,
 as an early, readable failure, and in `version-pr`, which is the authority
 (the hook can change anything in its own job).
@@ -3960,7 +3965,9 @@ the raw values and cannot fold case.
   before harden-runner, so under the default `egress-policy: block` the
   resolve step **fails the job with guidance** when the provider comes only
   from the repo config — set the input or the variable so the matching hosts
-  are allowlisted (audit mode is not accepted, #1203). A rotated Cursor
+  are allowlisted (the `egress-policy: audit` input is not accepted, #1203;
+  with the `LGTM_CI_EGRESS_POLICY=audit` opt-out, #1790, the check is skipped).
+  A rotated Cursor
   shard appears in the failed run's harden-runner summary; add it to
   `ai_review_matrix.sh`, then regenerate workflow blocks with
   `scripts/ci/workflows/sync_ai_review_matrix.py`. No wildcards.

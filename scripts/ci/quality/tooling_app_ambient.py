@@ -145,9 +145,14 @@ PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
 # Generated blocks that may run before the mint, with their env: keys.
 PRE_MINT_BLOCKS = {
     # LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: the #1668 opt-in from vars.
+    # EGRESS_POLICY: the effective policy from vars.LGTM_CI_EGRESS_POLICY
+    # (#1790); EGRESS_POLICY_INPUT: the block-only input; LGTM_CI_EGRESS_POLICY:
+    # the raw variable, printed only.
     "verify-harden-runner-agent": frozenset(
         {
             "EGRESS_POLICY",
+            "EGRESS_POLICY_INPUT",
+            "LGTM_CI_EGRESS_POLICY",
             "REPOSITORY_PRIVATE",
             "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT",
         },
@@ -155,9 +160,11 @@ PRE_MINT_BLOCKS = {
     "fail-unknown-egress-preset": frozenset({"EGRESS_PRESET"}),
     "select-app-credential": frozenset({"APP_ID", "APP_CLIENT_ID"}),
     # reusable-release-version-pr.yml (#1753): checks the hook inputs and
-    # fails, before the App token; reads no token.
+    # fails, before the App token; reads no token. EGRESS_POLICY: the
+    # effective policy (#1790), audit turns the runner refusal into a warning.
     "validate-hook-inputs": frozenset(
         {
+            "EGRESS_POLICY",
             "VERSION_UPDATE_SCRIPT",
             "APPROVED_HOOK_ENDPOINTS",
             "HOOK_ALLOWED_ENDPOINTS",

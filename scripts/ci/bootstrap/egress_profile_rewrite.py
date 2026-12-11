@@ -15,8 +15,9 @@ Profiles:
 
 ``audit``
     harden-runner runs with ``egress-policy: audit``; the verify step becomes
-    the generated notice step; the recheck steps and the Docker blocked-egress
-    summaries are removed; ``validate-runner-policy`` gets ``tier: permissive``.
+    the generated notice step; the recheck steps, the Docker blocked-egress
+    summaries and the release notifier's block refusal are removed;
+    ``validate-runner-policy`` gets ``tier: permissive``.
 
 ``none``
     harden-runner is not run: its steps are removed with every step that only
@@ -24,6 +25,14 @@ Profiles:
     the notice step, and every egress-policy value becomes ``none``. The
     one composite action description that names harden-runner as the first
     step is rewritten too (:data:`ACTION_WORDING`).
+
+Both non-block profiles replace the effective-policy expression of #1790
+(:data:`EFFECTIVE_REF`, which reads the caller's ``LGTM_CI_EGRESS_POLICY``
+variable) with the profile's literal policy, so a generated copy keeps its
+fixed behaviour whatever the variable says. In the notice step the verify step's
+``EGRESS_POLICY`` (that expression) and ``LGTM_CI_EGRESS_POLICY`` are
+dropped and its ``EGRESS_POLICY_INPUT`` (the input or literal ``block``)
+becomes ``EGRESS_POLICY``, exactly the value the notice step read before.
 """
 
 from __future__ import annotations
@@ -60,6 +69,12 @@ STRICT_TIER = re.compile(r"^(?P<head>[ ]+tier: )(?:strict|hardened)\s*$")
 VERIFY_COMMENT = re.compile(r"^(?P<indent>[ ]*)# Every runner \(#1203\):.*$")
 ENV_KEY = re.compile(r"^(?P<indent>[ ]+)env:\s*$")
 INPUT_REF = "${{ inputs.egress-policy }}"
+# The effective policy (#1790): block unless the caller's variable opts out.
+EFFECTIVE_REF = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
+# Verify-step env keys of #1790 that the notice step does not take over, and
+# the one it takes over as its EGRESS_POLICY.
+VERIFY_ONLY_ENV = ("EGRESS_POLICY:", "LGTM_CI_EGRESS_POLICY:")
+VERIFY_INPUT_ENV = "EGRESS_POLICY_INPUT:"
 # A policy value as written: optional list dash, optional quotes on the key.
 POLICY_LINE = re.compile(
     r"^(?P<head>[ ]*(?:- +)?(?P<q>['\"]?)(?P<key>egress-policy|EGRESS_POLICY)"
@@ -101,8 +116,10 @@ REMOVED_BY_NAME: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"none"}),
         "waits for a harden-runner agent that is not installed",
     ),
+    # Its if: reads the LGTM_CI_EGRESS_POLICY variable (#1790); a copy that never
+    # blocks has nothing for it to refuse.
     "Refuse block egress on runners that cannot enforce it": (
-        frozenset({"none"}),
+        frozenset({"audit", "none"}),
         "validates egress-policy for harden-runner",
     ),
 }
@@ -441,7 +458,7 @@ def _rewrite_verify(step: list[str], profile: Profile) -> list[str]:
     newline = _newline(step[0])
     indent = " " * _indent(step[0])
     out = [f"{indent}- name: {NOTICE_NAME}{newline}"]
-    seen = {"comment": 0, "env": 0, "begin": 0, "end": 0}
+    seen = {"comment": 0, "env": 0, "input": 0, "begin": 0, "end": 0}
     for line in step[1:]:
         text = line.rstrip("\r\n")
         comment = VERIFY_COMMENT.match(text)
@@ -450,9 +467,13 @@ def _rewrite_verify(step: list[str], profile: Profile) -> list[str]:
             said = f"{NOTICE_COMMENT[profile]} this step says so."
             out.append(f"{comment['indent']}{said}{newline}")
             continue
-        if text.lstrip().startswith(f"{EBPF_OPT_IN}:"):
-            # The notice checks no agent, and the profile drops the rechecks.
+        if text.lstrip().startswith((f"{EBPF_OPT_IN}:", *VERIFY_ONLY_ENV)):
+            # The notice checks no agent, and the profile drops the rechecks;
+            # its policy is the input (#1790), renamed below.
             continue
+        if text.lstrip().startswith(VERIFY_INPUT_ENV):
+            seen["input"] += 1
+            line = line.replace(VERIFY_INPUT_ENV, "EGRESS_POLICY:", 1)
         env = ENV_KEY.match(text)
         if env:
             seen["env"] += 1
@@ -609,7 +630,8 @@ def _rewrite_lines(lines: list[str], profile: Profile) -> list[str]:
         policy = POLICY_LINE.match(line)
         if policy and index not in scalars and not line.lstrip().startswith("#"):
             value = policy["value"].strip()
-            if value == "block" or (profile is Profile.NONE and value == INPUT_REF):
+            fixed = value in ("block", EFFECTIVE_REF)
+            if fixed or (profile is Profile.NONE and value == INPUT_REF):
                 out[index] = f"{policy['head']} {profile}{policy['newline']}"
         if profile is Profile.AUDIT and _uses_policy_action(line):
             start = index
@@ -661,8 +683,9 @@ def check_policies(text: str, profile: Profile, path: str) -> None:
 
     Covers ``egress-policy`` and ``EGRESS_POLICY`` values and the default of
     every ``egress-policy`` input. Quoted values, trailing comments,
-    expressions other than ``${{ inputs.egress-policy }}`` and flow mappings
-    are rejected rather than guessed at.
+    expressions other than ``${{ inputs.egress-policy }}`` (and, in the block
+    source only, :data:`EFFECTIVE_REF`) and flow mappings are rejected rather
+    than guessed at.
 
     Args:
         text: Rendered file contents.
@@ -673,6 +696,8 @@ def check_policies(text: str, profile: Profile, path: str) -> None:
         ProfileError: Naming the file and line of the first bad value.
     """
     allowed = {str(profile)} if profile is Profile.NONE else {str(profile), INPUT_REF}
+    if profile is Profile.BLOCK:
+        allowed.add(EFFECTIVE_REF)
     lines = text.splitlines(keepends=True)
     declared = set(_declarations(lines, lambda key: key == "egress-policy"))
     scalars = scalar_lines(lines)

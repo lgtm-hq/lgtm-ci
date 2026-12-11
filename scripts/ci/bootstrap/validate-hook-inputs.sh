@@ -22,7 +22,12 @@
 #     non-canonical spellings, duplicates, control characters, more entries
 #     than the list holds and input over 512 bytes are named in the error;
 #   - hook-allowed-endpoints on a runner where block mode is not enforced
-#     (anything but GitHub-hosted Linux), and without hook-allowed-paths;
+#     (anything but GitHub-hosted Linux), and without hook-allowed-paths.
+#     When the caller opted out of blocking (EGRESS_POLICY audit, from
+#     LGTM_CI_EGRESS_POLICY, #1790, owner decision of 2026-12-11) the host
+#     list is not enforced on any runner: the runner is not refused and a
+#     warning says so. The host checks, hook-allowed-paths and the diff caps
+#     still apply;
 #   - hook-allowed-paths entries that are not exact repository-relative file
 #     paths: one per line, characters A-Z a-z 0-9 . _ - + @ = , ~ and /, no
 #     empty, `.` or `..` segment, no leading or trailing slash, nothing under
@@ -49,6 +54,7 @@
 #   HOOK_BUN_VERSION        - inputs.hook-bun-version
 #   HOOK_BUN_VERSION_FILE   - inputs.hook-bun-version-file
 #   HOOK_NODE_VERSION       - inputs.hook-node-version
+#   EGRESS_POLICY           - the job's effective egress policy (block or audit)
 #   RUNNER_ENVIRONMENT, RUNNER_OS - set by the runner
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
@@ -202,7 +208,10 @@ if [[ -n "$hosts" ]]; then
     refuse "hook-allowed-endpoints refused" "${entry} ${reason}"
   done
   runner="${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}"
-  if [[ "$runner" != github-hosted/Linux ]]; then
+  if [[ "${EGRESS_POLICY:-}" == audit ]]; then
+    echo "::warning title=hook-allowed-endpoints not enforced::egress is not blocked" \
+      "(LGTM_CI_EGRESS_POLICY is audit), so the hook can reach any host"
+  elif [[ "$runner" != github-hosted/Linux ]]; then
     line="harden-runner block mode is enforced only on GitHub-hosted Linux runners;"
     line+=" this runner is '${runner}'. Remove hook-allowed-endpoints or use a"
     line+=" GitHub-hosted Linux runner"

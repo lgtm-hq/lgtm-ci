@@ -87,8 +87,9 @@ print(eval(sys.argv[2]))
 @test "egress-dns-check workflow: hardens first in block mode with its own preset" {
 	run wf "${JOB}['steps'][0]['uses'].split('@')[0]"
 	assert_output "step-security/harden-runner"
+	# Block unless the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
 	run wf "${JOB}['steps'][0]['with']['egress-policy']"
-	assert_output "block"
+	assert_output "\${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
 	run grep -F "\${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['egress-dns-check'] }}" "$WORKFLOW"
 	assert_success
 	run wf "${JOB}['steps'][1]['name']"

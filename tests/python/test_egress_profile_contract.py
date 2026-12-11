@@ -7,7 +7,12 @@ in memory and pins:
 
 - ``block``: the repository itself is the block profile, byte for byte, over
   a file surface this test lists on its own; nothing in the repository runs
-  the generator or the notice, so no run-time switch exists;
+  the generator or the notice. The one run-time switch is the caller's
+  ``LGTM_CI_EGRESS_POLICY`` variable (#1790, owner decision of 2026-12-11,
+  superseding "nothing in a workflow can switch it at run time"), read
+  only through the effective-policy expression;
+- ``audit`` and ``none`` replace that expression with their literal policy,
+  so a generated copy keeps its fixed behaviour whatever the variable says;
 - ``audit`` and ``none``: every job that runs harden-runner in the source has
   the notice step (but the listed exceptions), no step references a removed
   step, the publish steps keep their conditions, every other step is
@@ -81,7 +86,11 @@ NO_NOTICE = {
 }
 # Steps each profile removes besides harden-runner, verify and recheck.
 REMOVED = {
-    "audit": {"Summarize blocked egress"},
+    "audit": {
+        "Summarize blocked egress",
+        # Its if: reads the opt-out variable (#1790); an audit copy never blocks.
+        "Refuse block egress on runners that cannot enforce it",
+    },
     "none": {
         "Summarize blocked egress",
         "Fail on unknown egress-preset",
@@ -108,6 +117,8 @@ STALE_CLAIM = re.compile(
     re.I,
 )
 INPUT_REF = "${{ inputs.egress-policy }}"
+# The effective policy of #1790: the only run-time switch, the caller's variable.
+EFFECTIVE = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
 PRIVATE_REF = "${{ github.event.repository.private }}"
 PROFILES = ("audit", "none")
 
@@ -313,23 +324,27 @@ def test_nothing_in_the_repository_runs_the_generator_or_the_notice() -> None:
         assert_that(text, description=relative).contains(f'"{NOTICE_BLOCK}"')
 
 
-def test_block_policies_cannot_be_switched_at_run_time(
+def test_block_policies_switch_only_on_the_opt_out_variable(
     render: ModuleType,
     block: dict[str, bytes],
 ) -> None:
-    """Every harden step asks for block or the input the verify step rejects."""
+    """Every harden step takes the effective policy; the input stays block-only.
+
+    The generator itself reads nothing at run time: its only mention of
+    ``vars.`` is the expression it replaces.
+    """
     policies = {
         str(step["with"]["egress-policy"])
         for _path, _job, steps in _jobs(_workflows(block))
         for step in steps
         if _is_harden(step)
     }
-    assert_that(policies).is_subset_of({"block", INPUT_REF})
+    assert_that(policies).is_equal_to({EFFECTIVE})
     bodies = render.REWRITE.inline_bodies()
     verify_body = "\n".join(bodies["verify-harden-runner-agent"])
-    assert_that(verify_body).contains('if [[ "${EGRESS_POLICY:-}" != block ]]; then')
+    assert_that(verify_body).contains('if [[ "${EGRESS_POLICY_INPUT:-}" != block ||')
     for path in GENERATOR_FILES[:2]:
-        source = (ROOT / path).read_text(encoding="utf-8")
+        source = (ROOT / path).read_text(encoding="utf-8").replace(EFFECTIVE, "")
         for runtime_input in ("environ", "getenv", "vars.", "secrets."):
             assert_that(source).does_not_contain(runtime_input)
 
@@ -549,7 +564,8 @@ def _expected(value: Any, profile: str) -> Any:
         return value
     out = {key: _expected(item, profile) for key, item in value.items()}
     for key in ("egress-policy", "EGRESS_POLICY"):
-        if out.get(key) == "block" or (profile == "none" and out.get(key) == INPUT_REF):
+        fixed = out.get(key) in ("block", EFFECTIVE)
+        if fixed or (profile == "none" and out.get(key) == INPUT_REF):
             out[key] = profile
     if str(out.get("uses", "")).endswith("/validate-runner-policy") and (
         (out.get("with") or {}).get("tier") in ("strict", "hardened")

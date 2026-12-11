@@ -299,9 +299,13 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-ai-review.yml"
     assert_output --partial 'CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}'
 }
 
-@test "reusable-ai-review: resolve step receives the egress policy for the visibility guard" {
-	run grep -F 'EGRESS_POLICY: ${{ inputs.egress-policy }}' "$WORKFLOW"
-	assert_success
+@test "reusable-ai-review: resolve step receives the effective egress policy for the visibility guard" {
+	# The effective policy (#1790): block unless the caller opted out.
+	run awk '
+		/resolve-ai-review-provider\.sh/ { print prev; exit }
+		/EGRESS_POLICY:/ { prev = $0 }
+	' "$WORKFLOW"
+	assert_output --partial "EGRESS_POLICY: \${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
 }
 
 @test "reusable-ai-review: never installs or runs PR code (no uv sync / pip install .)" {

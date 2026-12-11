@@ -446,3 +446,34 @@ refused() {
 		assert_output --partial "git configuration"
 	done
 }
+
+# --- Opt-out (#1790): LGTM_CI_EGRESS_POLICY=audit -----------------------------
+
+@test "validate-hook-inputs: opted out, hook hosts run on any runner with a warning" {
+	local runner
+	for runner in self-hosted/Linux github-hosted/macOS github-hosted/Windows github-hosted/Linux; do
+		validate EGRESS_POLICY=audit RUNNER_ENVIRONMENT="${runner%/*}" RUNNER_OS="${runner#*/}"
+		assert_success
+		assert_output --partial "::warning title=hook-allowed-endpoints not enforced::egress is not blocked (LGTM_CI_EGRESS_POLICY is audit), so the hook can reach any host"
+		assert_output --partial "version update hook inputs accepted"
+	done
+}
+
+@test "validate-hook-inputs: opted out, the host checks, paths and caps still apply" {
+	validate EGRESS_POLICY=audit RUNNER_ENVIRONMENT=self-hosted HOOK_ALLOWED_ENDPOINTS="evil.example:443"
+	refused "hook-allowed-endpoints refused"
+	validate EGRESS_POLICY=audit RUNNER_ENVIRONMENT=self-hosted HOOK_ALLOWED_PATHS=""
+	refused "hook-allowed-paths required"
+	validate EGRESS_POLICY=audit HOOK_ALLOWED_PATHS=".github/workflows/x.yml"
+	refused "hook-allowed-paths refused"
+	validate EGRESS_POLICY=audit HOOK_MAX_DIFF_FILES=501
+	refused "hook-max-diff-files refused"
+}
+
+@test "validate-hook-inputs: any other policy keeps the runner refusal" {
+	local policy
+	for policy in block Audit "" none; do
+		validate EGRESS_POLICY="$policy" RUNNER_ENVIRONMENT=self-hosted
+		refused "hook-allowed-endpoints needs enforced egress"
+	done
+}

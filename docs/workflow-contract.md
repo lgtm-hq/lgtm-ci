@@ -17,7 +17,7 @@ Where applicable, workflows accept:
 | Input                              | Purpose                                                                |
 | ---------------------------------- | ---------------------------------------------------------------------- |
 | `tooling-ref`                      | Optional tooling override (default: the called workflow's commit)      |
-| `egress-policy`                    | `block` only (default); `audit` is rejected (#1203)                    |
+| `egress-policy`                    | `block` only (default); opt out with a variable instead (#1790)        |
 | `egress-preset`                    | Named baseline allowlist (see [Egress allowlists](#egress-allowlists)) |
 | `allowed-endpoints`                | `host:port` list, default empty (see `allowed-endpoints-mode`)         |
 | `allowed-endpoints-mode`           | `replace` (default): non-empty list replaces the preset; `append`      |
@@ -75,7 +75,7 @@ step from job-start values only:
 | `egress-preset: <name>`                                        | that preset, if the workflow embeds it (below)  |
 | `allowed-endpoints: <list>` (mode `replace`, the default)      | that list **alone** — the preset is not applied |
 | `allowed-endpoints: <list>` + `allowed-endpoints-mode: append` | the preset **plus** the list                    |
-| `egress-policy: audit`                                         | rejected: the job fails (#1203, see below)      |
+| `egress-policy: audit`                                         | rejected: use the opt-out variable (#1790)      |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -224,9 +224,98 @@ Consequences of the contract:
   and the bundled `.github/actions/harden-runner/` resolver were removed
   because nothing they produced could reach the pre hook.
 
+### Egress opt-out variable
+
+**Owner decision of 2026-12-11 (#1790).** Blocking stays the default. A caller
+turns it off for its own runs with one repository or organisation variable:
+
+<!-- markdownlint-disable MD013 -->
+
+| Variable                | Value                           | Effect                                                                                           |
+| ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `LGTM_CI_EGRESS_POLICY` | `audit` (case ignored)          | Every job runs harden-runner with `egress-policy: audit` and does not fail for unenforced egress |
+| `LGTM_CI_EGRESS_POLICY` | unset, empty or any other value | `block`, exactly as before                                                                       |
+
+<!-- markdownlint-enable MD013 -->
+
+For a caller that sets the variable, this supersedes the #1203 decision "a job
+never passes without verified hardening" and the #1597 statement that nothing
+in a workflow can switch egress at run time. Without the variable nothing
+changes.
+
+How it works:
+
+- Every harden-runner step and the verify step's `EGRESS_POLICY` carry the
+  same expression, so they cannot disagree:
+
+  ```yaml
+  egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+  ```
+
+  Expression `==` ignores case, so `AUDIT` opts out too; ` audit` with a space
+  does not. A reusable workflow resolves `vars` to its caller's variables.
+  Every job follows it, the Rust publishing jobs, Docker builds, AI review,
+  the release failure notifier and Scorecard (`publish_results: true`)
+  included. There is no second switch and no exempt job.
+
+- The `egress-policy` input stays block-only. The verify step receives it
+  separately as `EGRESS_POLICY_INPUT`; any other value fails with
+  `egress-policy rejected`, and the error names the variable. The input alone
+  never opts out.
+- An opted-out verify step writes a `::warning` "egress not enforced", the
+  same line in the job summary, and `egress=audit` to its step output. It
+  still identifies the runner and still fails a public repository on a
+  self-hosted runner (#1552). On GitHub-hosted Linux the agent is advisory: a
+  runner without it (container job, `ubuntu-slim`, the `skip-harden-runner`
+  property) gets a warning, and an installed agent passes when its
+  `agent.json` carries `"egress_policy":"audit"` or `"block"`. The recheck
+  steps pass when that output is exactly `audit`; an empty or unknown output
+  keeps the block checks.
+- The other steps that assumed block-only read the same expression:
+
+  <!-- markdownlint-disable MD013 -->
+
+  | Step                                                  | With `audit`                                                                                                         |
+  | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+  | `validate-runner-policy` (Rust builds and publishing) | Passes every tier with a warning; `effective-policy: audit`, `enforce-egress: false`                                 |
+  | Wait for hardener Docker readiness                    | An agent that never initializes is a warning; Docker must still answer                                               |
+  | Summarize blocked egress (Docker)                     | Skipped: nothing is blocked, so its advice to extend `allowed-endpoints` would be wrong                              |
+  | AI review provider resolution                         | Its config-only tuple check runs under `block` only, as before for any non-block policy                              |
+  | Release failure notifier                              | No longer refuses hosted macOS and Windows for lacking block mode                                                    |
+  | Release `hook-allowed-endpoints`                      | Warns that the host list is not enforced instead of refusing the runner; the path restriction and the diff caps stay |
+  | apt mirror rewrite (`scripts/ci/lib/apt_mirrors.py`)  | Unchanged code: it rewrites only when `agent.json` carries `block`, so apt keeps the runner's own sources            |
+
+  <!-- markdownlint-enable MD013 -->
+
+Before opting out:
+
+- **What audit sends to StepSecurity.** Where the agent runs (GitHub-hosted
+  Linux), it runs in audit mode and may report resolved DNS names,
+  connections and run metadata to StepSecurity; see
+  [What audit mode sends to StepSecurity](#what-audit-mode-sends-to-stepsecurity).
+- **A public repository that opts out also runs fork pull requests without
+  blocking.** Code from a fork's pull request can then send whatever the job
+  can read to any host.
+- **An organisation variable covers every repository it is shared with.**
+  Each of them runs unblocked. A repository variable of the same name takes
+  precedence, so one repository can set `block` back.
+- **An adopter who may send nothing to a third party** must not opt out with
+  this variable, because the agent still runs and reports. Use a copy
+  generated with the `none` profile instead
+  ([Egress profiles](#egress-profiles-for-a-copy-under-another-namespace-1597)).
+- **GitHub Enterprise Server.** On github.com a called workflow resolves
+  `vars` to the caller's variables. On GitHub Enterprise Server this is
+  unverified; where it resolves empty, jobs keep blocking.
+
+Generated `audit` and `none` copies replace the expression with their literal
+policy, so the variable has no effect on them.
+
 ### Harden-runner agent verification (#1203)
 
-**Owner decision: a job never passes without verified hardening.** harden-runner
+**Owner decision: a job never passes without verified hardening.** For a caller
+that sets `LGTM_CI_EGRESS_POLICY=audit` this is superseded by the owner
+decision of 2026-12-11 ([Egress opt-out variable](#egress-opt-out-variable));
+everything below describes the default, `block`. harden-runner
 (observed from v2.22.3) logs an agent startup failure, or skips the agent
 outright, and its pre hook still exits 0. Enforcement is reverted and the job
 used to pass unhardened (21 such jobs in fixture runs). So every
@@ -241,7 +330,9 @@ caller-owned `examples/` is immediately followed by a
   # itself is skipped (hosted macOS and Windows).
   shell: bash
   env:
-    EGRESS_POLICY: ${{ inputs.egress-policy }} # the harden step's egress-policy
+    EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }} # the harden step's egress-policy
+    EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }} # block, or the literal block
+    LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }} # printed only
     REPOSITORY_PRIVATE: ${{ github.event.repository.private }} # always this (#1552)
     # Opt-in for harden-runner's eBPF fallback agent (#1668); always this.
     LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
@@ -258,7 +349,10 @@ network). The same sync covers `examples/`, so a copied example carries the
 current body. `tests/python/test_harden_runner_verify_contract.py` requires
 the step right after each harden step, with the fixed `id`
 `verify-harden-runner`, the harden step's
-`egress-policy` expression as `EGRESS_POLICY`, exactly
+`egress-policy` expression as `EGRESS_POLICY` (the effective-policy
+expression of #1790 in every step), the `egress-policy` input as
+`EGRESS_POLICY_INPUT` (a literal `block` in a workflow without the input),
+exactly `${{ vars.LGTM_CI_EGRESS_POLICY }}` under that name, exactly
 `${{ github.event.repository.private }}` as `REPOSITORY_PRIVATE`, exactly
 `${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}` under the same name, and with no
 `if:` except a
@@ -267,11 +361,11 @@ non-platform one the harden step carries (the semantic PR title job's
 `runner.os == 'Linux' || runner.environment == 'self-hosted'` gate is
 deliberately not mirrored.
 
-**`egress-policy` must be `block`.** Audit mode is rejected on every runner,
-including hosted macOS and Windows where harden-runner does not run, as
-an owner decision; the step fails with `egress-policy rejected` and tells the
-caller to set `egress-policy: block` with an allow-list (`egress-preset`,
-`allowed-endpoints`). This is a **breaking change** for callers that passed
+**The `egress-policy` input must be `block`.** Any other value is rejected on
+every runner, including hosted macOS and Windows where harden-runner does not
+run, as an owner decision; the step fails with `egress-policy rejected` and
+tells the caller to keep `block` and, to opt out, set the
+`LGTM_CI_EGRESS_POLICY` variable ([Egress opt-out variable](#egress-opt-out-variable)). This is a **breaking change** for callers that passed
 `egress-policy: audit`. The release-recover reusables, which defaulted to
 `audit`, now default to `block`, and the runner governor's dry-run no longer
 switches to audit.
@@ -299,8 +393,9 @@ switches to audit.
 
 The "agent unavailable" error ends with "use a supported GitHub-hosted Linux
 runner". The subscription error does not: another runner will not help, so it
-tells the caller to resolve the repository's StepSecurity subscription or
-enrollment. On self-hosted and non-Linux runners the step claims no
+tells the caller to resolve the repository's StepSecurity subscription or to
+opt out with `LGTM_CI_EGRESS_POLICY=audit`, and links the
+[Egress opt-out variable](#egress-opt-out-variable) section. On self-hosted and non-Linux runners the step claims no
 enforcement: hardening there is the runner owner's responsibility. A
 self-hosted runner gets a `::warning` ("egress enforcement not verified; this
 job may run without enforcement", with `RUNNER_ENVIRONMENT` and `RUNNER_OS`)
@@ -490,6 +585,8 @@ generated step, from `scripts/ci/bootstrap/recheck-harden-runner-agent.sh`:
     # Opt-in and the agent the verify step proved (#1668); always these.
     LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
     HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+    # egress=audit when the caller opted out (#1790); then nothing is rechecked.
+    HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
   run: |
     # lgtm-ci-inline:begin recheck-harden-runner-agent
     ...
@@ -699,7 +796,10 @@ the barrier's own wait returns at once, so the overlap costs nothing.
 
 ### Egress profiles for a copy under another namespace (#1597)
 
-This repository, and everything released from it, is block-only. Some
+This repository, and everything released from it, blocks by default; a caller
+may opt out at run time with the `LGTM_CI_EGRESS_POLICY` variable
+([Egress opt-out variable](#egress-opt-out-variable), owner decision of
+2026-12-11, which supersedes the block-only statement here). Some
 adopters copy these workflows and actions into their own namespace and run
 them on private repositories without a StepSecurity subscription. There the
 agent turns `block` into audit, so the verify step above fails every job, as
@@ -707,9 +807,10 @@ intended. For that case a copy can be generated with another **egress
 profile**.
 
 The profile is chosen once, when the copy is generated. It is not a workflow
-input, variable, secret or environment value, and nothing in a workflow can
-switch it at run time: no workflow, action or script of this repository runs
-the generator or the notice script.
+input, variable, secret or environment value: no workflow, action or script of
+this repository runs the generator or the notice script. A generated `audit`
+or `none` copy replaces the effective-policy expression of #1790 with its
+literal policy, so `LGTM_CI_EGRESS_POLICY` has no effect on it.
 `tests/python/test_egress_profile_contract.py` pins that, and that this
 repository's own tree is the `block` profile, byte for byte.
 
@@ -915,8 +1016,8 @@ the notice. The contract test holds this as the only exception.
 **Not covered.** Text outside the workflows (this page, `examples/README.md`,
 `.github/actions/README.md`, comments) still describes block mode. Scripts
 copied verbatim that only `block` workflows run, such as
-`scripts/ci/actions/docker/summarize-blocked-egress.sh` (it has no policy
-guard; no generated non-block workflow calls it) and
+`scripts/ci/actions/docker/summarize-blocked-egress.sh` (it skips its scan
+under `audit`; no generated non-block workflow calls it) and
 `scripts/ci/actions/validate-harden-runner-action-ref.sh` (a repository lint
 that expects harden-runner steps), are in the copy but are not run by it.
 `scripts/ci/actions/resolve-ai-review-provider.sh` skips its block-only
@@ -1039,8 +1140,9 @@ contract requires every `runner-image` default to be empty and fixed Docker
 coordinators to match `STANDARD_RUNNER`.
 
 Before enabling Blacksmith for a consumer, run a small reusable pinned to the
-candidate lgtm-ci commit, such as `reusable-test-shell-run.yml`, in block mode:
-audit mode is rejected (#1203). The pinned harden-runner supports Blacksmith
+candidate lgtm-ci commit, such as `reusable-test-shell-run.yml`, in block mode
+(the `egress-policy: audit` input is rejected, #1203; leave
+`LGTM_CI_EGRESS_POLICY` unset). The pinned harden-runner supports Blacksmith
 (supported since v2.19.0), but Blacksmith runners are self-hosted, so
 `Verify harden-runner agent` only warns that hardening is not verified there.
 Read blocked endpoints from the harden-runner summary; add any required hosts
@@ -3068,9 +3170,13 @@ Consumers cannot override the tier — it is baked into the reusable contract.
 
 <!-- markdownlint-enable MD013 MD060 -->
 
-The `audit` column is moot in practice: `Verify harden-runner agent`, right
-after the harden step, rejects audit on every tier and runner (#1203), before
-`validate-runner-policy` runs.
+The `audit` column applies to the permissive tier only: `Verify harden-runner
+agent`, right after the harden step, rejects an `audit` input on every tier and
+runner (#1203), before `validate-runner-policy` runs. The reusables pass
+`validate-runner-policy` the effective policy of #1790; with the caller's
+`LGTM_CI_EGRESS_POLICY=audit` it passes the strict and hardened tiers too, on
+every runner, with a warning, `effective-policy: audit` and
+`enforce-egress: false`.
 
 New reusables start with the direct `step-security/harden-runner@<pinned SHA>`
 step (its `if:` gates the platforms the tier supports), then call

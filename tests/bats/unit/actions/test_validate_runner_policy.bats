@@ -59,10 +59,27 @@ _run_policy() {
 	assert_output "true"
 }
 
-@test "strict: audit rejected on all runners" {
-	_run_policy strict audit github-hosted Linux
-	assert_failure
-	assert_output --partial "audit' is not permitted"
+@test "strict and hardened: the audit opt-out passes on every runner with a warning (#1790)" {
+	# Workflows pass the effective policy: audit only when the caller set
+	# LGTM_CI_EGRESS_POLICY=audit. Nothing is enforced, so no leg fails for
+	# being unable to enforce block either.
+	local tier runner
+	for tier in strict hardened; do
+		for runner in github-hosted/Linux github-hosted/Windows github-hosted/macOS self-hosted/Linux; do
+			: >"$GITHUB_OUTPUT"
+			: >"$GITHUB_STEP_SUMMARY"
+			_run_policy "$tier" audit "${runner%/*}" "${runner#*/}"
+			assert_success
+			assert_output "::warning::$tier tier: egress is not enforced on this leg (LGTM_CI_EGRESS_POLICY is audit)"
+			run get_github_output "enforce-egress"
+			assert_output "false"
+			run get_github_output "effective-policy"
+			assert_output "audit"
+			run get_github_output "tier-warning"
+			assert_output --partial "LGTM_CI_EGRESS_POLICY is audit"
+			grep -qF -- '- **Effective policy:** `audit`' "$GITHUB_STEP_SUMMARY"
+		done
+	done
 }
 
 @test "hardened: block on GitHub-hosted Windows skips with warning" {
@@ -83,10 +100,12 @@ _run_policy() {
 	assert_output "true"
 }
 
-@test "hardened: audit rejected" {
-	_run_policy hardened audit github-hosted Linux
-	assert_failure
-	assert_output --partial "audit' is not permitted"
+@test "strict: a policy that is neither block nor audit still fails" {
+	local policy
+	for policy in Audit none ""; do
+		_run_policy strict "$policy" github-hosted Linux
+		assert_failure
+	done
 }
 
 @test "permissive: audit skips enforcement with advisory" {
