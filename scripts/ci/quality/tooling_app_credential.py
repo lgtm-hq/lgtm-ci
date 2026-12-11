@@ -38,6 +38,14 @@ pair, and then:
   by another route.
 
 In a file that does not take the pair, any of these words is a ``leak``.
+
+A workflow that cannot be called (no ``on.workflow_call``, not named
+``reusable-*``) is checked only when it mints the tooling App token directly
+(``mints_directly``, #1829). It is then held to every rule above, the
+ambient rule and its pins included, except the two that exist because of
+``workflow_call``: it declares no secrets, and it need not carry the presence
+flags (without them the check step never runs, so nothing is minted; when it
+carries them they are held to their exact text).
 """
 
 from __future__ import annotations
@@ -165,6 +173,12 @@ class Workflow(Protocol):  # pylint: disable=too-few-public-methods
     settled: set[int]
     tooling_uses: set[int]
     composite_uses: set[int]
+    # Each minting job, its steps and the check step's index; set here.
+    minting: list[tuple[Node, Node, int]]
+
+    @property
+    def called(self) -> bool:
+        """Whether the file can be called (``on.workflow_call``)."""
 
     def fail(self, line: int, rule: str, message: str) -> None:
         """Record a violation."""
@@ -183,6 +197,43 @@ def takes_pair(scalars: Iterable[tuple[Node, str]]) -> bool:
         bool: True when the file takes the App credential.
     """
     return any(SECRET_NAMES.search(node.text) for node, _ in scalars)
+
+
+def job_mints(job: Node) -> bool:
+    """Tell whether a job mints the tooling App token, in any shape.
+
+    Args:
+        job: The job mapping.
+
+    Returns:
+        bool: True when a step has the id of a tooling App step, or uses the
+        minting action and names either App secret. Naming the secrets alone,
+        as a caller that forwards them does, is not minting.
+    """
+    sequence = descend(job, "steps")
+    for step in sequence.items if sequence and sequence.kind == SEQUENCE else []:
+        if step_id(step) in (TARGET_ID, MINT_ID):
+            return True
+        uses = descend(step, "uses")
+        action = uses.text.strip().lower() if uses and uses.kind == SCALAR else ""
+        if action.startswith(f"{ambient.MINT_NAME}@") and takes_pair(
+            (node, "") for node, _ in walk(step) if node.kind == SCALAR
+        ):
+            return True
+    return False
+
+
+def mints_directly(root: Node | None) -> bool:
+    """Tell whether any job of a workflow mints the tooling App token.
+
+    Args:
+        root: Root node of the workflow.
+
+    Returns:
+        bool: True when a job that runs steps mints (``job_mints``).
+    """
+    jobs = fields(descend(root, "jobs")).values()
+    return any(job.kind == MAPPING and job_mints(job) for _, job in jobs)
 
 
 def differences(node: Node, expected: str | Expected, where: str) -> list[str]:
@@ -472,7 +523,9 @@ def check_job(check: Workflow, anchor: Node, job: Node) -> int | None:
                 "token may only be minted right before one",
             )
         return None
-    check_flags(check, job, anchor)
+    # A workflow that cannot be called need not carry the flags (#1829).
+    if check.called or set(fields(descend(job, "env"))) & set(FLAGS):
+        check_flags(check, job, anchor)
     check_needed(check, job, steps, consumers)
     if len(targets) != 1 or len(mints) != 1:
         check.fail(
@@ -561,8 +614,10 @@ def check_structure(check: Workflow, pair: bool) -> None:
         target = check_job(check, key, job) if pair else None
         if target is not None:
             minting.append((job, fields(job)["steps"][1], target))
+    check.minting = minting
     if pair:
-        check_declaration(check)
+        if check.called:
+            check_declaration(check)
         ambient.check_ambient(check, minting)
 
 

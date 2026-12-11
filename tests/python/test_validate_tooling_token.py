@@ -209,8 +209,17 @@ def test_converted_tree_passes(tree: Tree) -> None:
     assert_that(tree.run()).is_empty()
 
 
-def test_main_reports_counts(tree: Tree, capsys: pytest.CaptureFixture[str]) -> None:
-    """The command line prints how many reusables are converted."""
+def test_main_reports_counts(
+    tree: Tree,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command line prints how many reusables are converted.
+
+    Neither file mints the tooling App token, so their other checkout pin is
+    a notice (#1829), never a violation.
+    """
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     tree.workflow("reusable-converted.yml", CONVERTED)
     tree.workflow("reusable-no-tooling.yml", NO_TOOLING)
 
@@ -224,9 +233,13 @@ def test_main_reports_counts(tree: Tree, capsys: pytest.CaptureFixture[str]) -> 
     )
 
     assert_that(code).is_equal_to(0)
-    assert_that(capsys.readouterr().out).is_equal_to(
-        "OK: tooling token contract satisfied (1 converted)\n",
+    out = capsys.readouterr().out.splitlines()
+    assert_that(out[-1]).is_equal_to(
+        "OK: tooling token contract satisfied (1 converted)",
     )
+    assert_that(out[:-1]).is_not_empty()
+    for line in out[:-1]:
+        assert_that(line).starts_with("::notice title=pin different from the tooling::")
 
 
 @pytest.mark.parametrize(

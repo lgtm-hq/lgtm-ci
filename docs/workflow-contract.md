@@ -2238,9 +2238,11 @@ jobs:
     containerised job cannot take the App pair until its environment has a
     contract. Services are allowed.
   - Every step before the mint is a reviewed shape: an action on a short list,
-    at its exact pin, with no `env:` (harden-runner, the caller checkout, the
-    release App mint); a generated block on a short list with its reviewed
-    body (the harden-runner verification, the release App credential
+    at the pin the tooling ships for it (see
+    [Pins before the mint](#pins-before-the-mint-1829)), with no `env:`
+    (harden-runner, the caller checkout, the release App mint); a generated
+    block on a short list with its reviewed body (the harden-runner
+    verification, the release App credential
     selection); or one of four hand-written scripts that only print a message
     and exit, exactly as written. Only `shell: bash` or no `shell:`, and no
     `working-directory`, `continue-on-error` or other key. Anything else is
@@ -2271,6 +2273,57 @@ jobs:
   `false`, never the value). Rewriting those variables, or
   `LGTM_CI_TOOLING_APP_NEEDED`, through `$GITHUB_ENV` can only skip the mint,
   and the consumers then get the sentinel.
+
+#### Pins before the mint (#1829)
+
+Owner decision of 2026-12-11. The one-commit rule holds every job that mints
+the tooling App token, and only those jobs. In such a job, each step before
+the mint that uses one of the three listed actions must use the one commit
+the tooling pins that action at. The validator reads that commit from the
+file of the tooling that already pins it, under the tooling checkout it runs
+from, never from the workflows it checks:
+
+| Action                            | Accepted commit read from                                                 |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `actions/create-github-app-token` | `scripts/ci/bootstrap/tooling-app-mint.yml` (the mint source)             |
+| `actions/checkout`                | `.github/actions/checkout-and-harden/action.yml`                          |
+| `step-security/harden-runner`     | `HARDEN_SHA` in `scripts/ci/actions/validate-harden-runner-action-ref.sh` |
+
+- **What it still protects.** No step before the mint can move to a commit
+  that has not come through the tooling's own reviewed pin, in a generated
+  copy or in a hand-written workflow. A minting job cannot make its own pin
+  the accepted one, even when it is the only one in the directory. A source
+  that does not name exactly one full 40-character commit fails the check,
+  with an error on that file; there is no fallback. Renovate moves each
+  source in the same grouped pull request as the workflow copies.
+- **Who mints.** A job mints when it has a step with the id
+  `tooling-app-target` or `tooling-app-token`, or a step that uses
+  `actions/create-github-app-token` and names either tooling App secret.
+  Naming or forwarding the secrets, as a caller does, is not minting.
+- **A workflow that cannot be called and mints directly** (no
+  `on.workflow_call`, not named `reusable-*`) is checked as well: every rule
+  of the App credential applies, the pre-mint checks included (pins,
+  environment allow-list, no `defaults.run`, no `container:`, reviewed step
+  shapes). It is spared only what exists because of `workflow_call`: it
+  declares no secrets, and the presence flags are optional (without them
+  the check step never runs, so nothing is minted). Before #1829 such a
+  workflow was not checked at all.
+- **What it no longer cross-checks.** A workflow with no minting job is not
+  held to these pins, so a repository's own workflows can follow its own
+  dependency updates without waiting for the tooling's. The pins of
+  non-minting workflows no longer count toward a "one commit across the
+  directory" rule; before #1829 one such workflow on another commit failed
+  every minting job beside it.
+- **The notice.** For each workflow with no minting job, the validator
+  prints every pin of the three actions that is not the tooling's as a
+  `::notice::` and a job-summary line, naming the file and both commits. It
+  says "different" and never "older" or "newer": a commit SHA carries no
+  order. The notice never fails the check. There is no ignore list and no
+  input that switches the rule off.
+
+Migration: nothing that passed before fails now. A repository that kept its
+own workflows on the tooling's pins only to satisfy this check may let them
+follow its own updates, and reads the notice instead.
 
 #### Registering the tooling App, step by step
 
@@ -2326,7 +2379,9 @@ scalar is compared, or searched, as a whole.
   aliases expanded, so block style, flow style, anchors, quoted and folded
   scalars all read the same. A workflow that does not parse is an error
   whatever its name. The rules below apply to a workflow named `reusable-*`
-  or with `on.workflow_call`; an empty file named `reusable-*` is an error.
+  or with `on.workflow_call`, and to any other workflow with a job that mints
+  the tooling App token ([Pins before the mint](#pins-before-the-mint-1829));
+  an empty file named `reusable-*` is an error.
   Every `action.yml` and `action.yaml` under `.github/actions` is read too.
 - **Every reusable.** Each tooling checkout
   carries the exact `token:` expression and `persist-credentials: false`. Each
@@ -2396,7 +2451,8 @@ scalar is compared, or searched, as a whole.
   on every consumer, a status-overriding one included. The workflow `env:`
   and every minting job's `env:` set only names on the reviewed list, there
   is no `defaults.run` and no container in a minting job, and every step before
-  the mint is one of the reviewed shapes listed above. A mint step that
+  the mint is one of the reviewed shapes listed above, at the commit the
+  tooling pins (#1829). A mint step that
   differs in any way fails: another action or pin, other permissions,
   another owner or repository,
   `skip-token-revoke`, `github-api-url`, or another `if:`. So does a mint in

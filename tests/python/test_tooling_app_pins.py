@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Pins, Renovate and error messages for the tooling App credential (#1622).
 
-The validator writes no pin of its own: the minting action's pin is read from
-the block source, and the other actions allowed before the mint must use the
-one pin the workflows use. These tests apply a Renovate-style bump of each
-action to a scratch copy of the repository (every occurrence in workflows,
-actions, examples and block sources, as the grouped pull request would) and
-check that the sync check and the validator pass with no other edit.
+The validator writes no pin of its own: each action allowed before the mint
+is read from the file of the tooling that pins it (#1829). These tests apply
+a Renovate-style bump of each action to a scratch copy of the repository
+(every occurrence in workflows, actions, examples, block sources and the
+harden-runner ref check, as the grouped pull request would) and check that
+the sync check and the validator pass with no other edit.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ ACTIONS = (
 MINT_SOURCE = "scripts/ci/bootstrap/tooling-app-mint.yml"
 SYNC = "scripts/ci/bootstrap/sync_inline_blocks.py"
 REPOSITORY_STEP = "      - name: Checkout repository\n"
+HARDEN_SOURCE = "scripts/ci/actions/validate-harden-runner-action-ref.sh"
 
 
 @pytest.fixture(name="validator")
@@ -53,6 +54,7 @@ def _scratch(root: Path, sync: ModuleType) -> Path:
         *(block.script for block in sync.BLOCKS.values()),
         "scripts/ci/versions.env",
         "scripts/ci/bootstrap/install-verified-trivy.sh.in",
+        HARDEN_SOURCE,
     ):
         target = root / source
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -63,12 +65,17 @@ def _scratch(root: Path, sync: ModuleType) -> Path:
 def _bump(root: Path, action: str, pin: str) -> int:
     """Replace every pin of ``action`` with ``pin`` and its version comment."""
     pattern = re.compile(rf"{re.escape(action)}@[0-9a-f]{{40}} # v[\d.]+")
+    # The second form Renovate's harden-runner regex manager matches.
+    assignment = re.compile(r"HARDEN_SHA='[0-9a-f]{40}' # v[\d.]+")
     changed = 0
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix not in (".yml", ".yaml", ".sh"):
             continue
         text = path.read_text(encoding="utf-8")
         new, count = pattern.subn(f"{action}@{pin} # v99.0.0", text)
+        if action == "step-security/harden-runner":
+            new, more = assignment.subn(f"HARDEN_SHA='{pin}' # v99.0.0", new)
+            count += more
         if count:
             path.write_text(new, encoding="utf-8")
             changed += count
@@ -140,8 +147,7 @@ def test_split_mint_bump_fails_both_checks(
         )
     # And one per App mint that runs before a tooling App mint (the
     # version-PR prepare and version-pr jobs, #1622, and the vuln-suppression
-    # cleanup job, #1687): its pin now differs from the source's, so it is no
-    # longer the repository's one pin.
+    # cleanup job, #1687): its pin now differs from the source's (#1829).
     release = [f for f in findings if f not in mints]
     step = "step `Create GitHub App installation token`"
     assert_that(release).is_length(3)
@@ -156,8 +162,8 @@ def test_split_mint_bump_fails_both_checks(
     for finding in release:
         assert_that(finding).contains(
             f"{step} runs before the tooling App mint",
-            "pins `actions/create-github-app-token` at more than one commit",
-            f"the source is {MINT_SOURCE}",
+            "before the mint actions/create-github-app-token must be pinned at the "
+            f"full commit the tooling pins it at in {MINT_SOURCE}",
         )
 
 
@@ -204,24 +210,12 @@ def test_unlisted_action_message_names_the_list(tree: Tree) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("ref", "reason"),
-    [
-        ("main", "must be pinned at the full commit the repository uses for it"),
-        ("v4", "must be pinned at the full commit the repository uses for it"),
-        ("v4.2.2", "must be pinned at the full commit the repository uses for it"),
-        (NEW_PIN, "at more than one commit"),
-    ],
-)
-def test_listed_action_at_another_ref_is_refused(
-    tree: Tree,
-    ref: str,
-    reason: str,
-) -> None:
-    """A listed action before the mint must use the repository's one commit.
+@pytest.mark.parametrize("ref", ["main", "v4", "v4.2.2", NEW_PIN])
+def test_listed_action_at_another_ref_is_refused(tree: Tree, ref: str) -> None:
+    """A listed action before the mint must use the tooling's commit.
 
-    A branch or a tag adds nothing to the counted pins, so the step's own ref
-    is compared; another full commit makes a second pin and is refused too.
+    A branch, a tag or any other full commit is refused, with the accepted
+    commit and the file it is read from.
     """
     step = f"      - name: Early\n        uses: actions/checkout@{ref}\n"
     tree.edit(REPOSITORY_STEP, step + REPOSITORY_STEP)
@@ -229,7 +223,12 @@ def test_listed_action_at_another_ref_is_refused(
     early = [line for line in tree.findings().splitlines() if "`Early`" in line]
 
     assert_that(early).is_length(1)
-    assert_that(early[0]).contains(f"it uses `actions/checkout@{ref}`", reason)
+    assert_that(early[0]).contains(
+        f"it uses `actions/checkout@{ref}`",
+        "must be pinned at the full commit the tooling pins it at in "
+        ".github/actions/checkout-and-harden/action.yml "
+        f"({pinned('actions/checkout')})",
+    )
 
 
 def test_env_message_names_the_list(tree: Tree) -> None:
