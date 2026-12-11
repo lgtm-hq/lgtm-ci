@@ -19,6 +19,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.121.0] - 2026-12-11
+
+### Added
+
+- **egress**: opt out of egress blocking with the LGTM_CI_EGRESS_POLICY variable (#1842)
+  (decc25e)
+
+### Changed
+
+- **deps**: catch up on all Renovate updates (#1822) (d9aaeed)
+
+### Fixed
+
+- **junit**: accept pytest's report for an expected failure raised in teardown (#1839)
+  (3e5ecc1)
+- **lintro-version**: name the file and line the version check compared (#1843)
+  (f402891)
+- **inline-blocks**: report installer drift and workflow drift in one check run (#1838)
+  (aba8e92)
+- **playwright**: print the launcher's version through the safe-display helper in the
+  runner check (#1840) (826085f)
+
 ## [0.120.0] - 2026-12-10
 
 ### Added
@@ -3979,7 +4001,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...HEAD
+[0.121.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...v0.121.0
 [0.120.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.6...v0.120.0
 [0.119.6]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.5...v0.119.6
 [0.119.5]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.4...v0.119.5
