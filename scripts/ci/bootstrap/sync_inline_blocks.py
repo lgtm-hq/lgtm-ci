@@ -87,10 +87,7 @@ __all__ = ["BLOCKS", "PROFILE_BLOCKS", "Block", "MarkerError", "main", "sync"]
 GENERATOR = "scripts/ci/bootstrap/sync_inline_blocks.py"
 HEADER_WIDTH = 78
 TRIVY_INSTALLER = "scripts/ci/bootstrap/install-verified-trivy.sh"
-INSTALLER_STALE = (
-    "sync-inline-blocks: generated Trivy installer differs from "
-    "central pins"
-)
+INSTALLER_STALE = "generated Trivy installer differs from central pins"
 
 
 class MarkerError(ValueError):
@@ -238,7 +235,7 @@ def _report(
     """
     problems: list[str] = []
     if installer_stale:
-        problems.append(INSTALLER_STALE)
+        problems.append(f"sync-inline-blocks: {INSTALLER_STALE}")
     problems.extend(f"sync-inline-blocks: {message}" for message in broken)
     scanned = " ".join(str(path) for path in workflow_dirs)
     if not broken:
@@ -334,7 +331,7 @@ def sync(workflow_dirs: Sequence[Path], check: bool, root: Path = ROOT) -> int:
         # The installer is the source of its own block: with the file absent
         # there is no body to compare any copy with, so this is the one
         # problem that can be named.
-        print(INSTALLER_STALE, file=sys.stderr)
+        print(f"sync-inline-blocks: {INSTALLER_STALE}", file=sys.stderr)
         return 1
     bodies = {block_id: generated_body(block_id, root) for block_id in BLOCKS}
     totals = dict.fromkeys(BLOCKS, 0)
