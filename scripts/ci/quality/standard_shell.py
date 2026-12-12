@@ -13,13 +13,13 @@ _TOKEN = re.compile(
     r"|(?P<here>(?:\d+)?(?<!<)<<(?!<)-?[ \t]*(?:'[^'\n]+'|\"[^\"\n]+\"|\\?[\w.-]+))"
     r"|(?P<redirect>&>>?|(?:\d+|\{[A-Za-z_]\w*\})?"
     r"(?:<<<|>>|<>|>&|<&|>\||[<>])(?!\())"
-    r"|(?P<process>[<>]\()"
-    r"|(?P<end>[\n;|&()\x60<>])"
+    r"|(?P<process>[<>]\(|\x60)"
+    r"|(?P<end>[\n;|&()<>])"
     r"|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;|&()\x60<>\\'\"])+)"
 )
 _PREFIX = re.compile(
-    r"(?:run:|if|then|else|elif|do|while|until|!|\{|command|builtin|env|exec|"
-    r"sudo|time|[A-Za-z_]\w*=.*)"
+    r"(?:run:|if|then|else|elif|do|while|until|!|\{|command|builtin|exec|"
+    r"time|[A-Za-z_]\w*=.*)"
 )
 _CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
 _EXPANSION = re.compile(r"\$[\w@*#?$!{(-]")
@@ -55,19 +55,11 @@ def _backtick_end(text: str, cursor: int) -> int:
 
 
 def _record_substitution(
-    substitutions: list[tuple[int, int]], body: int, end: int, nested: bool
+    substitutions: list[tuple[int, int, str]], body: int, end: int, nested: bool
 ) -> None:
     """Record only outer substitutions; their bodies are scanned recursively."""
     if body >= 0 and not nested:
-        substitutions.append((body, end))
-
-
-def _backtick_quote(quote: str, quotes: list[tuple[str, str]]) -> str:
-    """Suspend or restore the quote context surrounding a backtick body."""
-    if quotes and quotes[-1][1] == "`":
-        return quotes.pop()[0]
-    quotes.append((quote, "`"))
-    return ""
+        substitutions.append((body, end, ""))
 
 
 def _parenthesis_quote(char: str, quote: str, quotes: list[tuple[str, str]]) -> str:
@@ -79,13 +71,13 @@ def _parenthesis_quote(char: str, quote: str, quotes: list[tuple[str, str]]) -> 
     return quote
 
 
-def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
+def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
     """Scan a word, retaining executable substitutions inside double quotes."""
     cursor = start
     quote = ""
     boundary = False
     stack: list[tuple[str, int, list[str]]] = []
-    substitutions: list[tuple[int, int]] = []
+    substitutions: list[tuple[int, int, str]] = []
     while cursor < len(text):
         char = text[cursor]
         end = (
@@ -103,7 +95,9 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
             continue
         if char == "`" and quote != "'":
             end = _backtick_end(text, cursor)
-            _record_substitution(substitutions, cursor + 1, end, bool(stack))
+            if not stack:
+                escapes = "$`\\" + ('"' if quote == '"' else "")
+                substitutions.append((cursor + 1, end, escapes))
             cursor = min(end + 1, len(text))
             continue
         if char == quote:
@@ -132,23 +126,35 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
 
 
 def _nested_commands(
-    text: str, substitutions: list[tuple[int, int]]
+    text: str, substitutions: list[tuple[int, int, str]]
 ) -> Iterator[tuple[int, list[str]]]:
     """Restore offsets for commands executed inside word substitutions."""
-    for body, end in substitutions:
-        for offset, nested_words in _commands(text[body:end]):
-            yield body + offset, nested_words
+    for body, end, escapes in substitutions:
+        offsets: list[int] = []
+        cursor = body
+        while cursor < end:
+            if (
+                text[cursor] == "\\"
+                and cursor + 1 < end
+                and text[cursor + 1] in escapes
+            ):
+                cursor += 1
+            offsets.append(cursor)
+            cursor += 1
+        decoded = "".join(text[index] for index in offsets)
+        for offset, nested_words in _commands(decoded):
+            yield offsets[offset], nested_words
 
 
 def _command_prefix(words: list[str], lexeme: str) -> bool:
     """Recognize command prefixes and an unquoted function NAME brace header."""
     return bool(
-        (not words and _PREFIX.fullmatch(_static_word(lexeme)))
+        (not words and _PREFIX.fullmatch(lexeme))
         or (
             lexeme == "{"
             and len(words) == 2
             and words[0] == "function"
-            and re.fullmatch(r"[A-Za-z_]\w*", words[1])
+            and not any(char in words[1] for char in "'\"\\")
         )
     )
 
@@ -205,7 +211,7 @@ def _expands(value: str) -> bool:
             quote = ""
         elif not quote and char in "'\"":
             quote = char
-        elif quote != "'" and _EXPANSION.match(value, cursor):
+        elif quote != "'" and (char == "`" or _EXPANSION.match(value, cursor)):
             return True
         cursor += 1
     return False
@@ -256,6 +262,9 @@ def _printf_expands(args: list[str]) -> bool:
 
 def _interprets_escapes(words: list[str]) -> bool:
     """Check the literal command name and its options."""
+    words = _wrapped_command(words)
+    if not words:
+        return False
     command = _static_word(words[0]).rsplit("/", 1)[-1]
     if command == "printf":
         return _printf_expands(words[1:])
@@ -270,6 +279,33 @@ def _interprets_escapes(words: list[str]) -> bool:
             if "e" in option:
                 return True
     return False
+
+
+def _wrapped_command(words: list[str]) -> list[str]:
+    """Skip env and sudo options, their operands and unquoted assignments."""
+    while words and _static_word(words[0]).rsplit("/", 1)[-1] in ("env", "sudo"):
+        wrapper = _static_word(words[0]).rsplit("/", 1)[-1]
+        operands = (
+            "-u --unset -C --chdir"
+            if wrapper == "env"
+            else "-u --user -g --group -h --host -p --prompt -C --close-from "
+            "-T --command-timeout -r --role -t --type -D --chdir -R --chroot"
+        ).split()
+        words = words[1:]
+        while words:
+            option = _static_word(words[0])
+            if option == "--":
+                words = words[1:]
+                break
+            if re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+                words = words[1:]
+            elif option.startswith("-"):
+                words = words[2 if option in operands else 1 :]
+            else:
+                break
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+            words = words[1:]
+    return words
 
 
 def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> int:
@@ -290,6 +326,19 @@ def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> 
         openers.clear()
         return end
     return cursor
+
+
+def _backtick_offsets(text: str, cursor: int, end: int) -> Iterator[int]:
+    """Copy a backtick body without letting its quotes affect the outer scan."""
+    while cursor < end:
+        if text[cursor : cursor + 2] == "\\\n":
+            cursor += 2
+            continue
+        yield cursor
+        if text[cursor] == "\\" and cursor + 1 < end:
+            cursor += 1
+            yield cursor
+        cursor += 1
 
 
 def escape_lines(text: str) -> Iterator[int]:
@@ -323,8 +372,12 @@ def escape_lines(text: str) -> Iterator[int]:
             cursor += 2
             continue
         if char == "`" and quote != "'":
-            quote = _backtick_quote(quote, quotes)
-        elif char == quote:
+            end = min(_backtick_end(text, cursor) + 1, len(text))
+            offsets.extend(_backtick_offsets(text=text, cursor=cursor, end=end))
+            cursor = end
+            boundary = False
+            continue
+        if char == quote:
             quote = ""
         elif quote != "'" and text.startswith("$(", cursor):
             quotes.append((quote, ")"))

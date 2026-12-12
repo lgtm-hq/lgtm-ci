@@ -587,6 +587,17 @@ def test_nested_escape_commands_and_continuations(
     ("command", "lines"),
     [
         ('>log echo -e "$message"', [1]),
+        ('env -i /bin/echo -e "$message"', [1]),
+        ('sudo -n /bin/echo -e "$message"', [1]),
+        ('sudo -u user -- /bin/echo -e "$message"', [1]),
+        ('sudo --user user -n /bin/echo -e "$message"', [1]),
+        ('env -u FOO -- FOO="1" /bin/echo -e "$message"', [1]),
+        ('FOO=1 env -i sudo -u user -- /bin/echo -e "$message"', [1]),
+        ('env -i FOO=1 /bin/echo -E "$message"', []),
+        ('log_info env -i /bin/echo -e "$message"', []),
+        ('env -u echo /bin/echo -E "$message"', []),
+        ('sudo -u echo /bin/echo -E "$message"', []),
+        ('env -- "FOO=1" echo -e text', []),
         ('echo >&2 -e "$message"', [1]),
         ("echo 2>/dev/null -e test", [1]),
         ("echo 2>>log -ne test", [1]),
@@ -665,15 +676,24 @@ def test_substitution_comments_and_parentheses(
     )
 
 
-def test_external_canary_escape_sentinel(check: ModuleType, repo: Path) -> None:
-    """Detect forbidden output after the real canary's nested shell constructs."""
-    canary = (ROOT / "scripts/ci/actions/external-canary.sh").read_text(
-        encoding="utf-8"
-    )
-    script = canary + "\necho -e sentinel\n"
+@pytest.mark.parametrize(
+    "source",
+    [
+        "scripts/ci/actions/external-canary.sh",
+        "scripts/ci/actions/run-bats-tests.sh",
+        "scripts/ci/actions/ghcr-cleanup.sh",
+        "scripts/ci/lib/python.sh",
+        "scripts/ci/maintenance/prune-build-staging-tags.sh",
+    ],
+)
+def test_real_script_escape_sentinel(
+    check: ModuleType, repo: Path, source: str
+) -> None:
+    """Detect forbidden output after real scripts' nested shell constructs."""
+    script = (ROOT / source).read_text(encoding="utf-8") + "\nec\\\nho -e sentinel\n"
     write(repo, "canary.sh", script)
     assert_that([item.line for item in check.shell_offences(repo, [])]).contains(
-        script.count("\n")
+        script.count("\n") - 1
     )
 
 
@@ -688,6 +708,22 @@ def test_external_canary_escape_sentinel(check: ModuleType, repo: Path) -> None:
         ('printf "-""v" result "-""-" "%""b" "$message"', [1]),
         ('sh""opt -"s" xpg_"echo"', [1]),
         ('result="`echo -e "$message"`"', [1]),
+        ("printf '%b' \"`cat message.txt`\"", [1]),
+        ("printf '%b' '`cat message.txt`'", []),
+        (r'printf "%b" "\`cat message.txt\`"', []),
+        ('echo `date`\nresult="`echo -e "$message"`"', [2]),
+        ("echo `date`\n# see `foo`; echo -e fake", []),
+        (r'result="`echo \"-e\" \"$message\"`"', [1]),
+        ('result="`echo \\"don\'t\\"`"\nec\\\nho -e msg', [2]),
+        ("result=\"`printf '%b' \\$message`\"", [1]),
+        (r'result="`printf \"%b\" \"\\\$message\"`"', []),
+        (r"result=`echo \"-e\" msg`", []),
+        (r'result="`echo \`echo -e msg\``"', [1]),
+        ('true\nresult="`\necho \\"-e\\" msg\n`"', [3]),
+        ('"if" echo -e text', []),
+        ('"FOO=1" echo -e text', []),
+        ('FOO""=1 echo -e text', []),
+        ('FOO="1" echo -e text', [1]),
         ('result="$(echo `echo -e text`)"', [1]),
         ('result="`# echo -e ignored\necho -e text`"', [2]),
         ("result=\"`printf '%b' '$message'`\"", []),
@@ -722,6 +758,9 @@ def test_shell_quote_fragments_and_backticks(
     ("command", "lines"),
     [
         ('function log { echo -e "$*"; }', [1]),
+        ('function log-info { echo -e "$*"; }', [1]),
+        ('function log.info { echo -e "$*"; }', [1]),
+        ('function log::info { echo -e "$*"; }', [1]),
         ('function log { printf "%b" "$*"; }', [1]),
         ("function log { shopt -s xpg_echo; }", [1]),
         ('function log() { echo -e "$*"; }', [1]),
@@ -735,6 +774,13 @@ def test_shell_quote_fragments_and_backticks(
         ('log_info function log { echo -e "$*"; }', []),
         ('"function" log { echo -e "$*"; }', []),
         ('function "log" { echo -e "$*"; }', []),
+        ('function "log-info" { echo -e "$*"; }', []),
+        ("function 'log.info' { echo -e text; }", []),
+        ('function log::"info" { echo -e "$*"; }', []),
+        ('function log\\-info { echo -e "$*"; }', []),
+        ('log_info function log-info { echo -e "$*"; }', []),
+        ('function log.info extra { echo -e "$*"; }', []),
+        ('log_info "function log::info { echo -e text; }"', []),
         ('function log "{" echo -e "$*"; }', []),
         ('function log extra { echo -e "$*"; }', []),
         ('log_info "function log { echo -e text; }"', []),
