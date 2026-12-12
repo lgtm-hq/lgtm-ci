@@ -4487,16 +4487,18 @@ prepare_gate_pin_text() {
 	# step's condition or body, the job's needs/if lines or the step order
 	# changes it: update the hash only together with prepare-gate.sh. At run
 	# time any change to a workflow withholds the excuse until it is on main
-	# (prepare_gate_unchanged).
+	# (prepare_gate_unchanged). #1830 added "Refuse files under the reserved
+	# tooling path" after the checkout: after a failed gate it is skipped like
+	# the checkout, so prepare-gate.sh's rule is unchanged.
 	declare -A expected=(
-		[reusable-test-python]=e383fd4a6ab496d3f2445d6eb0c981bcd9fa075e
-		[reusable-rust-test]=3db7334a2b677b1c49c8906489865884418e293c
-		[reusable-rust-test-run]=3db7334a2b677b1c49c8906489865884418e293c
-		[reusable-test-node]=866e4bce981ecaccb56cd2e6a878e686486d08d5
-		[reusable-test-node-run]=d78353d207e1a06192a5a7ca04db86e3a85ddcdc
-		[reusable-test-node-custom]=5f13b7a3bd527447b9b5318a7df8890cf3bdc26d
+		[reusable-test-python]=bbff8ccf188ed9a297a62f2d5836eccb506f1341
+		[reusable-rust-test]=53bb0891de456337f516f6a4d8019338a7724938
+		[reusable-rust-test-run]=53bb0891de456337f516f6a4d8019338a7724938
+		[reusable-test-node]=1eb9e05cffc330daa8a8ab99a5a82dfd4e480d78
+		[reusable-test-node-run]=a1ae5b6de60128b03d156ef202160cab2381da5f
+		[reusable-test-node-custom]=327b57ba56e35884beed8a0b835798aab4dfeb71
 	)
-	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download matrix results|Aggregate matrix results|Fail if any matrix leg failed|Recheck harden-runner agent'
+	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Refuse files under the reserved tooling path|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download matrix results|Aggregate matrix results|Fail if any matrix leg failed|Recheck harden-runner agent'
 	for wf in $PREPARE_GATE_REUSABLES; do
 		text="$(prepare_gate_pin_text "$wf")"
 		run git hash-object --stdin <<<"$text"

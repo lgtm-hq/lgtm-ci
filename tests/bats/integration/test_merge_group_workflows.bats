@@ -24,10 +24,11 @@ load "../../helpers/common"
 
 	# Exact count: a new PR-dependent step must add its guard (count goes up,
 	# bump this deliberately); a dropped guard lowers it. Both directions fail.
-	# The harden-runner agent check (#1203) mirrors the harden step's guard.
+	# The harden-runner agent check (#1203) mirrors the harden step's guard,
+	# and the reserved tooling path check (#1830) the checkout's.
 	run grep -cE "if: github.event_name != 'merge_group'" "$workflow"
 	assert_success
-	[[ "$output" -eq 7 ]]
+	[[ "$output" -eq 8 ]]
 }
 
 @test "reusable-semantic-pr-title: job itself must not skip on merge_group" {

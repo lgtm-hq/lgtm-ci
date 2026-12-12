@@ -665,11 +665,10 @@ jobs:
           persist-credentials: false
           token: ${{ steps.app-token.outputs.token }}
       - name: Refuse files under the reserved tooling path
-        # The triggering commit, before the tooling checkout replaces what it
-        # tracks there (#1830); "Check out release base" checks the base.
+        # The triggering commit (HEAD), right after the caller checkout and
+        # before anything writes to .lgtm-ci-tooling (#1830); "Check out
+        # release base" checks the base.
         shell: bash
-        env:
-          COMMIT: ${{ github.sha }}
         run: |
           # lgtm-ci-inline:begin refuse-reserved-tooling-path
           # Generated from
@@ -700,20 +699,17 @@ jobs:
           	echo "::error title=${title}::cannot read commit ${commit}"
           	exit 1
           fi
-
-          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
-          trap 'rm -f -- "${listing}"' EXIT
-          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
-          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          # Listed once to check that it can be, then read; no temporary file.
+          if ! git ls-tree -z "${sha}" >/dev/null; then
+          	echo "::error title=${title}::cannot list commit ${sha}"
           	exit 1
           fi
 
           paths=""
           count=0
-          while IFS= read -r -d '' entry; do
-          	path="${entry#*$'\t'}"
-          	read -r _ type _ <<<"${entry%%$'\t'*}"
-          	if [[ "${type}" == "commit" ]]; then
+          add_path() {
+          	local path="$1"
+          	if [[ "$2" == "commit" ]]; then
           		path+=" (gitlink)"
           	fi
           	# A path may hold any byte; keep it on the one annotation line.
@@ -722,7 +718,30 @@ jobs:
           	path="${path//$'\n'/%0A}"
           	paths+="${paths:+, }${path}"
           	count=$((count + 1))
-          done <"${listing}"
+          }
+
+          while IFS= read -r -d '' entry; do
+          	name="${entry#*$'\t'}"
+          	if ((${#name} != ${#reserved})); then
+          		continue
+          	fi
+          	if [[ "$(printf '%s' "${name}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" != "${reserved}" ]]; then
+          		continue
+          	fi
+          	read -r _ type object <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" != "tree" ]]; then
+          		add_path "${name}" "${type}"
+          		continue
+          	fi
+          	if ! git ls-tree -r -z "${object}" >/dev/null; then
+          		echo "::error title=${title}::cannot list ${name} in commit ${sha}"
+          		exit 1
+          	fi
+          	while IFS= read -r -d '' inner; do
+          		read -r _ type _ <<<"${inner%%$'\t'*}"
+          		add_path "${name}/${inner#*$'\t'}" "${type}"
+          	done < <(git ls-tree -r -z "${object}")
+          done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
           	echo "commit ${sha} tracks nothing under ${reserved}"
@@ -734,7 +753,7 @@ jobs:
           	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
           	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
           	"See ${docs}"
-          exit 1
+          exit 2
           # lgtm-ci-inline:end refuse-reserved-tooling-path
       - name: Checkout lgtm-ci tooling
         # yamllint disable-line rule:line-length
@@ -994,20 +1013,17 @@ jobs:
           	echo "::error title=${title}::cannot read commit ${commit}"
           	exit 1
           fi
-
-          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
-          trap 'rm -f -- "${listing}"' EXIT
-          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
-          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          # Listed once to check that it can be, then read; no temporary file.
+          if ! git ls-tree -z "${sha}" >/dev/null; then
+          	echo "::error title=${title}::cannot list commit ${sha}"
           	exit 1
           fi
 
           paths=""
           count=0
-          while IFS= read -r -d '' entry; do
-          	path="${entry#*$'\t'}"
-          	read -r _ type _ <<<"${entry%%$'\t'*}"
-          	if [[ "${type}" == "commit" ]]; then
+          add_path() {
+          	local path="$1"
+          	if [[ "$2" == "commit" ]]; then
           		path+=" (gitlink)"
           	fi
           	# A path may hold any byte; keep it on the one annotation line.
@@ -1016,7 +1032,30 @@ jobs:
           	path="${path//$'\n'/%0A}"
           	paths+="${paths:+, }${path}"
           	count=$((count + 1))
-          done <"${listing}"
+          }
+
+          while IFS= read -r -d '' entry; do
+          	name="${entry#*$'\t'}"
+          	if ((${#name} != ${#reserved})); then
+          		continue
+          	fi
+          	if [[ "$(printf '%s' "${name}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" != "${reserved}" ]]; then
+          		continue
+          	fi
+          	read -r _ type object <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" != "tree" ]]; then
+          		add_path "${name}" "${type}"
+          		continue
+          	fi
+          	if ! git ls-tree -r -z "${object}" >/dev/null; then
+          		echo "::error title=${title}::cannot list ${name} in commit ${sha}"
+          		exit 1
+          	fi
+          	while IFS= read -r -d '' inner; do
+          		read -r _ type _ <<<"${inner%%$'\t'*}"
+          		add_path "${name}/${inner#*$'\t'}" "${type}"
+          	done < <(git ls-tree -r -z "${object}")
+          done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
           	echo "commit ${sha} tracks nothing under ${reserved}"
@@ -1028,7 +1067,7 @@ jobs:
           	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
           	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
           	"See ${docs}"
-          exit 1
+          exit 2
           # lgtm-ci-inline:end refuse-reserved-tooling-path
       # The tooling arrives from prepare, which checked it out with the
       # tooling credential and ran the divergence guard on it: this job holds
@@ -1041,8 +1080,8 @@ jobs:
           name: release-version-pr-tooling-${{ needs.prepare.outputs.artifact-key }}
           path: ${{ runner.temp }}/hook-tooling
       - name: Verify and extract lgtm-ci tooling
-        # Inline: the tooling does not exist yet. mkdir fails if the caller's
-        # checkout already holds the directory.
+        # Inline: the tooling does not exist yet. A commit that tracks the
+        # directory was refused above, by name; mkdir stays as a backstop.
         shell: bash
         env:
           TARBALL: ${{ runner.temp }}/hook-tooling/hook-tooling.tar.gz
@@ -1207,11 +1246,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Refuse files under the reserved tooling path
-        # The triggering commit, before the tooling checkout replaces what it
-        # tracks there (#1830); "Check out release base" checks the base.
+        # The triggering commit (HEAD), right after the caller checkout and
+        # before anything writes to .lgtm-ci-tooling (#1830); "Check out
+        # release base" checks the base.
         shell: bash
-        env:
-          COMMIT: ${{ github.sha }}
         run: |
           # lgtm-ci-inline:begin refuse-reserved-tooling-path
           # Generated from
@@ -1242,20 +1280,17 @@ jobs:
           	echo "::error title=${title}::cannot read commit ${commit}"
           	exit 1
           fi
-
-          listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
-          trap 'rm -f -- "${listing}"' EXIT
-          if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
-          	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+          # Listed once to check that it can be, then read; no temporary file.
+          if ! git ls-tree -z "${sha}" >/dev/null; then
+          	echo "::error title=${title}::cannot list commit ${sha}"
           	exit 1
           fi
 
           paths=""
           count=0
-          while IFS= read -r -d '' entry; do
-          	path="${entry#*$'\t'}"
-          	read -r _ type _ <<<"${entry%%$'\t'*}"
-          	if [[ "${type}" == "commit" ]]; then
+          add_path() {
+          	local path="$1"
+          	if [[ "$2" == "commit" ]]; then
           		path+=" (gitlink)"
           	fi
           	# A path may hold any byte; keep it on the one annotation line.
@@ -1264,7 +1299,30 @@ jobs:
           	path="${path//$'\n'/%0A}"
           	paths+="${paths:+, }${path}"
           	count=$((count + 1))
-          done <"${listing}"
+          }
+
+          while IFS= read -r -d '' entry; do
+          	name="${entry#*$'\t'}"
+          	if ((${#name} != ${#reserved})); then
+          		continue
+          	fi
+          	if [[ "$(printf '%s' "${name}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" != "${reserved}" ]]; then
+          		continue
+          	fi
+          	read -r _ type object <<<"${entry%%$'\t'*}"
+          	if [[ "${type}" != "tree" ]]; then
+          		add_path "${name}" "${type}"
+          		continue
+          	fi
+          	if ! git ls-tree -r -z "${object}" >/dev/null; then
+          		echo "::error title=${title}::cannot list ${name} in commit ${sha}"
+          		exit 1
+          	fi
+          	while IFS= read -r -d '' inner; do
+          		read -r _ type _ <<<"${inner%%$'\t'*}"
+          		add_path "${name}/${inner#*$'\t'}" "${type}"
+          	done < <(git ls-tree -r -z "${object}")
+          done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
           	echo "commit ${sha} tracks nothing under ${reserved}"
@@ -1276,7 +1334,7 @@ jobs:
           	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
           	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
           	"See ${docs}"
-          exit 1
+          exit 2
           # lgtm-ci-inline:end refuse-reserved-tooling-path
       - name: Select GitHub App credential
         id: app-cred

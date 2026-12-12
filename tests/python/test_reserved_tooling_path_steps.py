@@ -2,17 +2,22 @@
 """Contract tests for the reserved tooling path check (#1830).
 
 A repository that tracks anything under ``.lgtm-ci-tooling`` fails, by name,
-before the tooling checkout would replace those files. These tests pin where
-``refuse-reserved-tooling-path.sh`` runs and run each step's real text:
+before anything writes to that path. A tooling checkout empties the
+directory first; through a tracked symbolic link that is the directory the
+link points at (``-> docs``), or the repository itself (``-> .``). So the
+check has to run before the first write, not after it. These tests pin:
 
-- ``prepare`` and ``version-pr`` of ``reusable-release-version-pr.yml`` check
-  the triggering commit right after their first repository checkout, before
-  the tooling checkout; ``checkout-release-base.sh`` checks the release base
-  before it checks it out (its own bats file runs that);
-- ``version-update-hook`` checks its checkout (the release base) before the
-  tooling is downloaded and extracted;
-- ``checkout-and-harden`` checks the caller's commit with the script next to
-  it, from its bootstrap checkout, before its own tooling checkout.
+- every job of every workflow that checks the caller out and later writes to
+  ``.lgtm-ci-tooling`` (a tooling checkout, a download, the hook extraction)
+  runs the generated check right after that caller checkout, with no ``env:``
+  and the checkout's own ``if:`` (none, or the same condition);
+- ``checkout-and-harden`` does not carry the check: it is loaded from the
+  bootstrap tooling checkout, which has already written the path;
+- ``checkout-release-base.sh`` checks the release base before it checks it
+  out (its own bats file runs that);
+- the step text fails on a tracked file and on a tracked symbolic link to a
+  directory or to ``.``, without touching the caller's tree, and passes a
+  clean commit.
 """
 
 from __future__ import annotations
@@ -28,106 +33,246 @@ import yaml
 from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "reusable-release-version-pr.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+RELEASE = WORKFLOWS / "reusable-release-version-pr.yml"
 ACTION = ROOT / ".github" / "actions" / "checkout-and-harden" / "action.yml"
 BASE_SCRIPT = ROOT / "scripts" / "ci" / "release" / "checkout-release-base.sh"
 CHECK_SCRIPT = ".github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh"
 CHECK = "Refuse files under the reserved tooling path"
-CHECKOUT = "actions/checkout@"
-TOOLING_CHECKOUT = "Checkout lgtm-ci tooling"
 RESOLVE = "Resolve release base"
 BASE_CHECKOUT = "Check out release base"
-HOOK_DOWNLOAD = "Download lgtm-ci tooling"
-HOOK_EXTRACT = "Verify and extract lgtm-ci tooling"
 MARKER = "# lgtm-ci-inline:begin refuse-reserved-tooling-path"
-TRIGGER = "${{ github.sha }}"
+EXTRACT = "lgtm-ci-inline:begin verify-extract-hook-tooling"
 BASE = "${{ steps.base.outputs.base-sha }}"
+Step = dict[str, Any]
 
 
-@cache
-def _steps(job: str) -> list[dict[str, Any]]:
-    """Return the steps of one job of the version-PR reusable."""
-    data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    steps: list[dict[str, Any]] = data["jobs"][job]["steps"]
-    return steps
+def _path(step: Step) -> str:
+    """Return a step's ``with.path``, or an empty string."""
+    with_ = step.get("with")
+    return str(with_.get("path", "")).strip() if isinstance(with_, dict) else ""
 
 
-@cache
-def _action_steps() -> list[dict[str, Any]]:
-    """Return the steps of the checkout-and-harden composite."""
-    data = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
-    steps: list[dict[str, Any]] = data["runs"]["steps"]
-    return steps
+def _is_checkout(step: Step) -> bool:
+    """Tell whether a step runs actions/checkout."""
+    return str(step.get("uses", "")).startswith("actions/checkout@")
 
 
-def _index(steps: list[dict[str, Any]], name: str) -> int:
-    """Return the position of the one step with this name."""
-    found = [i for i, step in enumerate(steps) if step.get("name") == name]
-    assert_that(found).described_as(name).is_length(1)
-    return found[0]
+def _writes_tooling(step: Step) -> bool:
+    """Tell whether a step writes to .lgtm-ci-tooling."""
+    if _is_checkout(step) and _path(step) == ".lgtm-ci-tooling":
+        return True
+    if EXTRACT in str(step.get("run", "")):
+        return True
+    uses = str(step.get("uses", ""))
+    return "download-artifact" in uses and ".lgtm-ci-tooling" in _path(step)
 
 
-def _first_checkout(steps: list[dict[str, Any]]) -> int:
-    """Return the position of the job's first repository checkout."""
-    return next(
+def placement_problem(steps: list[Step]) -> str:
+    """Say why a job's check is missing or misplaced, or return ``""``.
+
+    Args:
+        steps: The job's steps.
+
+    Returns:
+        An empty string when the job writes nothing to the path, checks no
+        caller out before its first write, or runs the check right after its
+        first caller checkout; otherwise what is wrong.
+    """
+    first_write = next((i for i, s in enumerate(steps) if _writes_tooling(s)), None)
+    if first_write is None:
+        return ""
+    callers = [
         i
-        for i, step in enumerate(steps)
-        if str(step.get("uses", "")).startswith(CHECKOUT)
-        if step.get("name") != TOOLING_CHECKOUT
+        for i in range(first_write)
+        if _is_checkout(steps[i]) and not _path(steps[i]).startswith(".lgtm-ci-")
+    ]
+    if not callers:
+        return ""
+    after = callers[0] + 1
+    step = steps[after] if after < len(steps) else {}
+    if step.get("name") != CHECK:
+        return f"step {after} is not {CHECK!r}"
+    if MARKER not in str(step.get("run", "")):
+        return "the check is not the generated block"
+    extra = sorted(set(step) - {"name", "shell", "run", "if"})
+    if extra:
+        return f"the check also sets {extra}"
+    if step.get("if") != steps[callers[0]].get("if"):
+        return "the check's if: is not the caller checkout's"
+    return ""
+
+
+@cache
+def _workflows() -> dict[str, dict[str, Any]]:
+    """Return every workflow, parsed, by file name."""
+    return {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+    }
+
+
+def _jobs() -> list[tuple[str, list[Step]]]:
+    """Return every job that writes to .lgtm-ci-tooling, labelled."""
+    return [
+        (f"{name}:{job}", spec.get("steps") or [])
+        for name, data in _workflows().items()
+        for job, spec in (data.get("jobs") or {}).items()
+        if any(_writes_tooling(s) for s in (spec or {}).get("steps") or [])
+    ]
+
+
+def _is_check(step: Step) -> bool:
+    """Tell whether a step is the check."""
+    return step.get("name") == CHECK
+
+
+def _has_check(steps: list[Step]) -> bool:
+    """Tell whether a job carries the check."""
+    return any(_is_check(step) for step in steps)
+
+
+@pytest.mark.parametrize(("label", "steps"), _jobs())
+def test_every_job_checks_right_after_the_caller_checkout(
+    label: str,
+    steps: list[Step],
+) -> None:
+    """Each job runs the check before its first write to the reserved path."""
+    assert_that(placement_problem(steps)).described_as(label).is_empty()
+
+
+def test_the_jobs_that_need_the_check_carry_it() -> None:
+    """The jobs that check the caller out before a tooling write are many."""
+    checked = [label for label, steps in _jobs() if _has_check(steps)]
+    assert_that(len(checked)).is_greater_than_or_equal_to(80)
+    assert_that(checked).contains(
+        "reusable-release-version-pr.yml:prepare",
+        "reusable-release-version-pr.yml:version-update-hook",
+        "reusable-release-version-pr.yml:version-pr",
+        "reusable-semantic-pr-title.yml:semantic-title",
     )
 
 
-def _repo(tmp_path: Path, tracked: bool) -> tuple[Path, str]:
-    """Return a git repository and its HEAD, with or without a reserved file."""
-    repo = tmp_path / "repo"
-    (repo / ".lgtm-ci-tooling").mkdir(parents=True)
-    (repo / "README.md").write_text("x\n", encoding="utf-8")
-    if tracked:
-        (repo / ".lgtm-ci-tooling" / "kept.txt").write_text("x\n", encoding="utf-8")
-    git = ["git", "-C", str(repo)]
-    subprocess.run([*git, "init", "-q"], check=True)
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run(
+CALLER = {"name": "Checkout repository", "uses": "actions/checkout@x"}
+TOOLING = {
+    "name": "Checkout lgtm-ci tooling",
+    "uses": "actions/checkout@x",
+    "with": {"path": ".lgtm-ci-tooling"},
+}
+GUARD = {"name": CHECK, "shell": "bash", "run": MARKER + "\n"}
+
+
+@pytest.mark.parametrize(
+    ("steps", "problem"),
+    [
+        ([CALLER, TOOLING], "is not"),
+        ([CALLER, {"name": "Other", "run": "true"}, GUARD, TOOLING], "is not"),
+        ([CALLER, {**GUARD, "run": "bash x.sh"}, TOOLING], "generated block"),
+        ([CALLER, {**GUARD, "if": "false"}, TOOLING], "not the caller checkout's"),
+        ([{**CALLER, "if": "a"}, GUARD, TOOLING], "not the caller checkout's"),
+        ([{**CALLER, "if": "a"}, {**GUARD, "if": "b"}, TOOLING], "not the caller"),
+        ([CALLER, {**GUARD, "env": {"COMMIT": "x"}}, TOOLING], "also sets"),
+    ],
+)
+def test_placement_problem_names_a_missing_or_moved_check(
+    steps: list[Step],
+    problem: str,
+) -> None:
+    """The placement rule refuses a job without the check right after checkout."""
+    assert_that(placement_problem(steps)).contains(problem)
+
+
+def test_placement_problem_passes_a_job_without_a_caller_checkout() -> None:
+    """A job that only checks the tooling out needs no check."""
+    assert_that(placement_problem([TOOLING])).is_empty()
+    assert_that(placement_problem([CALLER, GUARD, TOOLING])).is_empty()
+    gated: list[Step] = [{**CALLER, "if": "a"}, {**GUARD, "if": "a"}, TOOLING]
+    assert_that(placement_problem(gated)).is_empty()
+
+
+def test_action_does_not_carry_the_late_check() -> None:
+    """checkout-and-harden runs after the bootstrap write, too late to check."""
+    data = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    names = [step.get("name") for step in data["runs"]["steps"]]
+    assert_that(names).does_not_contain(CHECK)
+
+
+def test_base_checkout_runs_the_check_before_it_checks_out() -> None:
+    """checkout-release-base.sh refuses the base before its git checkout."""
+    text = BASE_SCRIPT.read_text(encoding="utf-8")
+    path = f'RESERVED_CHECK="$SCRIPT_DIR/../../../{CHECK_SCRIPT}"'
+    call = 'rs_local_env COMMIT="$BASE_SHA" bash "$RESERVED_CHECK" || rc=$?'
+    assert_that(text).contains(path, call)
+    assert_that(text.index(call)).is_less_than(text.index("checkout --quiet --detach"))
+    release = _workflows()[RELEASE.name]["jobs"]
+    for job in ("prepare", "version-pr"):
+        steps = release[job]["steps"]
+        names = [step.get("name") for step in steps]
+        check = names.index(BASE_CHECKOUT)
+        assert_that(check).is_equal_to(names.index(RESOLVE) + 1)
+        assert_that(steps[check]["env"]).is_equal_to({"BASE_SHA": BASE})
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run git in the repository and return its output."""
+    return subprocess.run(
         [
-            *git,
+            "git",
+            "-C",
+            str(repo),
             "-c",
             "user.name=t",
             "-c",
             "user.email=t@example.com",
             "-c",
             "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "-m",
-            "one",
+            *args,
         ],
-        check=True,
-    )
-    head = subprocess.run(
-        [*git, "rev-parse", "HEAD"],
         check=True,
         capture_output=True,
         text=True,
-    ).stdout.strip()
-    return repo, head
+    ).stdout
 
 
-def _run(
-    step: dict[str, Any],
-    repo: Path,
-    commit: str,
-) -> subprocess.CompletedProcess[str]:
-    """Run a step's run: text in the repository, as the runner would."""
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(repo.parent),
-        "RUNNER_TEMP": str(repo.parent),
+def _repo(tmp_path: Path, kind: str) -> Path:
+    """Return a checked-out repository; ``kind`` says what it tracks there."""
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "guide.md").write_text("guide\n", encoding="utf-8")
+    tooling = repo / ".lgtm-ci-tooling"
+    if kind == "file":
+        tooling.mkdir()
+        (tooling / "kept.txt").write_text("x\n", encoding="utf-8")
+    elif kind == "link-to-dir":
+        tooling.symlink_to("docs")
+    elif kind == "link-to-root":
+        tooling.symlink_to(".")
+    _git(repo.parent, "init", "-q", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "one")
+    return repo
+
+
+def _snapshot(repo: Path) -> dict[str, bytes]:
+    """Return every file under the repository, .git included, by path."""
+    return {
+        str(path.relative_to(repo)): path.read_bytes()
+        for path in sorted(repo.rglob("*"))
+        if path.is_file() and not path.is_symlink()
     }
-    if "COMMIT" in step.get("env", {}):
-        env["COMMIT"] = commit
-    env["GITHUB_ACTION_PATH"] = str(ACTION.parent)
+
+
+def _texts() -> list[str]:
+    """Return each distinct check text the workflows carry."""
+    runs = {str(s["run"]) for _, steps in _jobs() for s in steps if _is_check(s)}
+    return sorted(runs)
+
+
+def _run(text: str, repo: Path) -> subprocess.CompletedProcess[str]:
+    """Run a step's text in the repository, as the runner would."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(repo.parent)}
     return subprocess.run(
-        ["bash", "-e", "-c", step["run"]],
+        ["bash", "-e", "-c", text],
         cwd=repo,
         env=env,
         check=False,
@@ -136,94 +281,39 @@ def _run(
     )
 
 
-@pytest.mark.parametrize("job", ["prepare", "version-pr"])
-def test_trigger_check_runs_before_the_tooling_checkout(job: str) -> None:
-    """The triggering commit is checked after the first checkout, before the tooling."""
-    steps = _steps(job)
-    check = _index(steps, CHECK)
-    assert_that(check).is_equal_to(_first_checkout(steps) + 1)
-    assert_that(check).is_less_than(_index(steps, TOOLING_CHECKOUT))
-    assert_that(steps[check]["env"]).is_equal_to({"COMMIT": TRIGGER})
-    assert_that(steps[check]["run"]).contains(MARKER)
-    assert_that(steps[check]).does_not_contain_key("if")
+def test_the_copies_are_one_text() -> None:
+    """Every job carries the same generated text, so one run covers them."""
+    assert_that(_texts()).is_length(1)
 
 
-def test_base_checkout_runs_the_check_before_it_checks_out() -> None:
-    """checkout-release-base.sh refuses the base before its git checkout."""
-    text = BASE_SCRIPT.read_text(encoding="utf-8")
-    call = f'rs_local_env COMMIT="$BASE_SHA" bash "$SCRIPT_DIR/../../../{CHECK_SCRIPT}"'
-    assert_that(text).contains(call)
-    assert_that(text.index(call)).is_less_than(text.index("checkout --quiet --detach"))
-    for job in ("prepare", "version-pr"):
-        steps = _steps(job)
-        check = _index(steps, BASE_CHECKOUT)
-        assert_that(check).is_equal_to(_index(steps, RESOLVE) + 1)
-        assert_that(steps[check]["run"]).is_equal_to(
-            ".lgtm-ci-tooling/scripts/ci/release/checkout-release-base.sh",
-        )
-        assert_that(steps[check]["env"]).is_equal_to({"BASE_SHA": BASE})
-
-
-def test_hook_check_runs_before_the_tooling_is_extracted() -> None:
-    """The hook job checks its checkout before the tooling reaches the path."""
-    steps = _steps("version-update-hook")
-    check = _index(steps, CHECK)
-    assert_that(check).is_equal_to(_first_checkout(steps) + 1)
-    assert_that(check).is_less_than(_index(steps, HOOK_DOWNLOAD))
-    assert_that(check).is_less_than(_index(steps, HOOK_EXTRACT))
-    assert_that(steps[check]).does_not_contain_key("env")
-    assert_that(steps[check]["run"]).contains(MARKER)
-
-
-def test_action_check_runs_from_the_bootstrap_checkout() -> None:
-    """checkout-and-harden checks the caller's commit before its tooling checkout."""
-    steps = _action_steps()
-    check = _index(steps, CHECK)
-    assert_that(check).is_less_than(_index(steps, TOOLING_CHECKOUT))
-    assert_that(steps[check]["run"].strip()).is_equal_to(
-        'bash "${GITHUB_ACTION_PATH}/refuse-reserved-tooling-path.sh"',
-    )
-    assert_that(steps[check]).does_not_contain_key("if")
-    assert_that(steps[check]).does_not_contain_key("env")
-
-
-def _all_checks() -> list[tuple[str, dict[str, Any]]]:
-    """Return every check step, labelled by job."""
-    checks = [
-        (job, step)
-        for job in ("prepare", "version-update-hook", "version-pr")
-        for step in _steps(job)
-        if step.get("name") == CHECK
-    ]
-    action = [step for step in _action_steps() if step.get("name") == CHECK]
-    checks += [("checkout-and-harden", step) for step in action]
-    return checks
-
-
-@pytest.mark.parametrize(("label", "step"), _all_checks())
-def test_each_step_fails_on_a_tracked_file(
-    label: str,
-    step: dict[str, Any],
+@pytest.mark.parametrize(
+    ("kind", "named"),
+    [
+        ("file", ".lgtm-ci-tooling/kept.txt"),
+        ("link-to-dir", ".lgtm-ci-tooling."),
+        ("link-to-root", ".lgtm-ci-tooling."),
+    ],
+)
+def test_the_step_fails_by_name_and_touches_nothing(
+    kind: str,
+    named: str,
     tmp_path: Path,
 ) -> None:
-    """Every step's real text names a tracked file and fails."""
-    repo, head = _repo(tmp_path, tracked=True)
-    result = _run(step, repo, head)
-    assert_that(result.returncode).described_as(label).is_equal_to(1)
-    assert_that(result.stdout).contains(
-        "::error title=reserved tooling path::",
-        ".lgtm-ci-tooling/kept.txt",
-    )
+    """A tracked file or symbolic link fails the step; the tree is unchanged."""
+    repo = _repo(tmp_path, kind)
+    before = _snapshot(repo)
+
+    result = _run(_texts()[0], repo)
+
+    assert_that(result.returncode).described_as(kind).is_equal_to(2)
+    assert_that(result.stdout).contains("::error title=reserved tooling path::", named)
+    assert_that(_snapshot(repo)).is_equal_to(before)
+    assert_that(_git(repo, "status", "--porcelain")).is_empty()
 
 
-@pytest.mark.parametrize(("label", "step"), _all_checks())
-def test_each_step_passes_a_clean_commit(
-    label: str,
-    step: dict[str, Any],
-    tmp_path: Path,
-) -> None:
-    """Every step's real text passes a commit that tracks nothing there."""
-    repo, head = _repo(tmp_path, tracked=False)
-    result = _run(step, repo, head)
-    assert_that(result.returncode).described_as(label).is_equal_to(0)
+def test_the_step_passes_a_clean_commit(tmp_path: Path) -> None:
+    """A commit that tracks nothing there passes."""
+    repo = _repo(tmp_path, "none")
+    result = _run(_texts()[0], repo)
+    assert_that(result.returncode).is_equal_to(0)
     assert_that(result.stdout).contains("tracks nothing under .lgtm-ci-tooling")
