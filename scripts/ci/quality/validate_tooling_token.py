@@ -17,8 +17,10 @@ directory is parsed with PyYAML into a node tree, with aliases expanded, so a
 step is seen the same way whether it is written in block style, flow style,
 through an anchor, or with quoted or folded scalars. A file that does not
 parse is an error whatever its name. A file is checked when its name starts
-with ``reusable-`` or it has ``on.workflow_call``. Every mapping with a
-``uses:`` key is classified, wherever it sits:
+with ``reusable-`` or it has ``on.workflow_call``; in the tooling pin scope
+(below), also when it takes the tooling App credential other than by
+forwarding it (see ``tooling_app_credential.py`` for what such a file is
+spared). Every mapping with a ``uses:`` key is classified, wherever it sits:
 
 - tooling checkout: ``actions/checkout`` (any case) whose ``with.path``
   normalises to ``.lgtm-ci-tooling``, or whose ``with.repository`` is
@@ -88,7 +90,22 @@ Each violation is printed as ``file:line: [rule] message``:
   generated mint steps, exactly, right before each job's first tooling
   consumer and only when a consumer will run; nothing in the environment that
   could add a mint input; no caller code before the mint; and no other use
-  of the minted token, the App secrets or the step ids.
+  of the minted token, the App secrets or the step ids. A step before the
+  mint uses the one commit the directory uses for each listed action. In the
+  tooling pin scope instead, in a held job (see
+  ``tooling_app_credential.held_jobs``), steps that call one of the three
+  actions directly must use the tooling's pin before and after the mint
+  (``tooling_app_pins.py``); a pin source that does not hold exactly that
+  literal is an ``app`` error on that file.
+
+Pin scope (#1829): ``LGTM_CI_TOOLING_PIN_SCOPE`` is ``global`` (the default,
+also when unset or empty) or ``tooling``; any other value exits 2. With
+``tooling`` the run prints one ``::notice::`` saying so and, never an error,
+for each job that is not held each use of the three actions that is not the
+tooling's commit, as a ``::notice::`` and a job-summary line naming the file,
+the job and both refs, escaped (``tooling_app_pins.escape_data``). It says
+"different", because a commit carries no order. The command line refuses
+``tooling`` when checking this checkout's own workflows or actions.
 
 The shared constants, classifiers and the ``Check`` base class live in
 ``tooling_token_check.py``; the YAML reader in ``tooling_token_yaml.py``.
@@ -103,6 +120,7 @@ hand; and what a called action does with the values it is given.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -117,6 +135,7 @@ except ImportError:  # pragma: no cover - only on an interpreter without PyYAML
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # pylint: disable=wrong-import-position
 import tooling_app_credential as app  # noqa: E402
+import tooling_app_pins as pin_sources  # noqa: E402
 from tooling_token_check import (  # noqa: E402
     ANYTHING,
     CHECKOUT,
@@ -167,26 +186,52 @@ from tooling_token_yaml import (  # noqa: E402
 
 # pylint: enable=wrong-import-position
 
+# The pin scope (#1829): GLOBAL unless the variable says TOOLING.
+SCOPE_VARIABLE = "LGTM_CI_TOOLING_PIN_SCOPE"
+GLOBAL = app.ambient.GLOBAL
+TOOLING = app.ambient.TOOLING
+SCOPES = (GLOBAL, TOOLING)
+SCOPE_NOTICE = (
+    f"::notice title=tooling pin scope::{SCOPE_VARIABLE} is {TOOLING}: only the "
+    "jobs that may hold the tooling App token are held to the tooling's pins; "
+    "every other pin difference is reported as a notice and does not fail. "
+    f"The default, {GLOBAL}, holds every workflow in the directory to one "
+    "commit per action."
+)
+# A value naming either credential is settled where it is checked.
+GUARDED = re.compile(f"{SECRET_NAME.pattern}|{app.WORDS.pattern}", re.I)
+
 
 class WorkflowCheck(Check):
     """Collects the violations of one reusable workflow.
 
     Args:
         path: The reusable workflow file, read and parsed on construction.
+        scope: The pin rule for this workflow.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, scope: str = GLOBAL) -> None:
         super().__init__(path)
         self.first_use: int | None = None
         self.inherits: list[tuple[Node, str, bool | None]] = []
         self.tooling_uses: set[int] = set()
         self.composite_uses: set[int] = set()
+        self.scope = scope
         # Takes the tooling App credential (#1622): see tooling_app_credential.
         self.pair = app.takes_pair(self.scalars())
         names_token = any(SECRET_NAME.search(node.text) for node, _ in self.scalars())
         self.named = self.pair or names_token
-        # A value naming either credential is settled where it is checked.
-        self.guarded = re.compile(f"{SECRET_NAME.pattern}|{app.WORDS.pattern}", re.I)
+
+    @property
+    def called(self) -> bool:
+        """Whether the file can be called.
+
+        True when it is named ``reusable-*`` or has ``on.workflow_call``. A
+        workflow checked only because it mints the tooling App token is not
+        (#1829).
+        """
+        reusable: bool = self.name.startswith("reusable-") or is_reusable(self.root)
+        return reusable
 
     def check_forwarded(
         self,
@@ -302,7 +347,7 @@ class WorkflowCheck(Check):
             expected=app.APP_TOKEN_EXPR if self.pair else TOKEN_EXPR,
             anchor=uses,
             rule="token",
-            guard=self.guarded,
+            guard=GUARDED,
         )
         self.expect(
             keys=inputs,
@@ -363,7 +408,7 @@ class WorkflowCheck(Check):
                 expected=app.APP_FORWARD_EXPR if self.pair else FORWARD_EXPR,
                 anchor=uses,
                 rule="composite-call",
-                guard=self.guarded,
+                guard=GUARDED,
             )
             return True
         if kind == OTHER:
@@ -467,7 +512,8 @@ class WorkflowCheck(Check):
         for keys, uses, kind, target in self.steps():
             if self.check_step(keys, uses, kind, target) and self.first_use is None:
                 self.first_use = uses.line
-        self.check_declaration()
+        if self.called:
+            self.check_declaration()
         app.check_structure(self, self.pair)
         self.check_leaks()
         app.check_words(self, self.pair)
@@ -648,8 +694,61 @@ def unreadable(check: WorkflowCheck) -> list[Finding]:
     ]
 
 
-def validate(*, workflows_dir: Path, actions_dir: Path) -> tuple[list[Finding], int]:
-    """Check every reusable workflow and every composite.
+def source_findings() -> list[Finding]:
+    """Report each pin source of the tooling that does not name one commit.
+
+    Returns:
+        list[Finding]: One ``app`` violation per unreadable source, on that
+        file (``tooling_app_pins.read_source``).
+    """
+    _, problems = pin_sources.accepted_pins(app.ambient.SOURCE_ROOT)
+    return [
+        Finding(file=item.path, line=item.line, rule="app", message=item.message)
+        for item in problems
+    ]
+
+
+def check_workflow(
+    workflow: Path,
+    pins: dict[str, str],
+    notes: list[pin_sources.Difference],
+) -> tuple[list[Finding], int]:
+    """Check one workflow file, and note the pin differences it is not held to.
+
+    Args:
+        workflow: The workflow file.
+        pins: The accepted commit per action (``tooling_app_pins``).
+        notes: Where each use of a listed action outside the jobs that take
+            the token goes, when it differs from the tooling's pin.
+
+    Returns:
+        tuple[list[Finding], int]: Its violations, and 1 when it is a
+        converted reusable.
+    """
+    check = WorkflowCheck(workflow, scope=TOOLING)
+    broken = unreadable(check)
+    if broken:
+        return broken, 0
+    direct = not check.called and app.takes_pair_directly(check.root)
+    findings: list[Finding] = []
+    if check.called or direct:
+        findings = check.run()
+    else:
+        # Not otherwise checked: only its jobs that may take the token, by
+        # a read of the secrets context no name resolves, are held (#1829).
+        app.check_held(check, [])
+        findings = list(check.findings)
+    held = {id(job) for job in app.held_jobs(check.root, called=check.called)}
+    notes += pin_sources.differences(check.name, check.root, held, pins)
+    return findings, int(check.uses_tooling)
+
+
+def validate_global(
+    *,
+    workflows_dir: Path,
+    actions_dir: Path,
+) -> tuple[list[Finding], int]:
+    """Check every reusable workflow and every composite (the global scope).
 
     Args:
         workflows_dir: Directory holding the workflow files.
@@ -676,6 +775,119 @@ def validate(*, workflows_dir: Path, actions_dir: Path) -> tuple[list[Finding], 
     return sorted(set(findings)), converted
 
 
+def validate_tooling(
+    *,
+    workflows_dir: Path,
+    actions_dir: Path,
+    notes: list[pin_sources.Difference],
+) -> tuple[list[Finding], int]:
+    """Check the directory in the tooling scope (#1829).
+
+    Args:
+        workflows_dir: Directory holding the workflow files.
+        actions_dir: Directory holding the composite actions.
+        notes: Receives each use of a listed action, outside the held jobs,
+            that differs from the tooling's pin (reported, never a violation).
+
+    Returns:
+        tuple[list[Finding], int]: The violations and the number of converted
+        reusables.
+    """
+    findings = check_composites(actions_dir) + source_findings()
+    pins = app.ambient.tooling_pins()
+    converted = 0
+    files = [*workflows_dir.glob("*.yml"), *workflows_dir.glob("*.yaml")]
+    for workflow in sorted(path for path in files if path.is_file()):
+        violations, counted = check_workflow(workflow, pins, notes)
+        findings += violations
+        converted += counted
+    return sorted(set(findings)), converted
+
+
+def validate(
+    *,
+    workflows_dir: Path,
+    actions_dir: Path,
+    notes: list[pin_sources.Difference] | None = None,
+    scope: str = GLOBAL,
+) -> tuple[list[Finding], int]:
+    """Check every reusable workflow and every composite.
+
+    Args:
+        workflows_dir: Directory holding the workflow files.
+        actions_dir: Directory holding the composite actions.
+        notes: In the tooling scope, receives each use of a listed action
+            outside the held jobs that differs from the tooling's pin.
+        scope: ``GLOBAL`` (the default: one commit per action across the
+            directory) or ``TOOLING`` (#1829).
+
+    Returns:
+        tuple[list[Finding], int]: The violations and the number of converted
+        reusables.
+
+    Raises:
+        ValueError: For any other scope.
+    """
+    if scope not in SCOPES:
+        raise ValueError(f"unknown pin scope {scope!r}")
+    if scope == GLOBAL:
+        return validate_global(workflows_dir=workflows_dir, actions_dir=actions_dir)
+    return validate_tooling(
+        workflows_dir=workflows_dir,
+        actions_dir=actions_dir,
+        notes=notes if notes is not None else [],
+    )
+
+
+def read_scope(value: str) -> tuple[str, str]:
+    """Read ``LGTM_CI_TOOLING_PIN_SCOPE``.
+
+    Args:
+        value: The variable's value; empty when unset.
+
+    Returns:
+        tuple[str, str]: The scope, or an empty string and the error to print.
+    """
+    if value in ("", GLOBAL):
+        return GLOBAL, ""
+    if value == TOOLING:
+        return TOOLING, ""
+    shown = pin_sources.escape_data(value)
+    return "", (
+        f"ERROR: {SCOPE_VARIABLE} must be `{GLOBAL}` or `{TOOLING}` (unset or "
+        f"empty means `{GLOBAL}`), found `{shown}`"
+    )
+
+
+def report_differences(differences: list[pin_sources.Difference]) -> None:
+    """Print each pin difference as a notice and add it to the job summary.
+
+    Never changes the outcome: a summary that cannot be written is a warning
+    on stderr.
+
+    Args:
+        differences: From :func:`validate`.
+    """
+    if not differences:
+        return
+    for difference in differences:
+        print(difference.notice())
+    summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if not summary:
+        return
+    lines = [
+        "Pins different from the tooling's, in jobs that do not take the "
+        "tooling App token (not held to them):",
+        "",
+        *(f"- {difference.text()}" for difference in differences),
+    ]
+    try:
+        with Path(summary).open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+    except OSError as error:
+        print(f"WARNING: job summary not written: {error}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the check from the command line.
 
@@ -683,12 +895,17 @@ def main(argv: list[str] | None = None) -> int:
         argv: Arguments after the program name; ``sys.argv`` when None.
 
     Returns:
-        int: 0 when the contract holds, 1 on a violation, 2 on a bad path.
+        int: 0 when the contract holds, 1 on a violation, 2 on a bad path or
+        an unknown ``LGTM_CI_TOOLING_PIN_SCOPE``.
     """
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--workflows-dir", type=Path, required=True)
     parser.add_argument("--actions-dir", type=Path, required=True)
     args = parser.parse_args(argv)
+    scope, problem = read_scope(os.environ.get(SCOPE_VARIABLE, ""))
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     for label, directory in (
         ("workflows", args.workflows_dir),
         ("actions", args.actions_dir),
@@ -696,10 +913,25 @@ def main(argv: list[str] | None = None) -> int:
         if not directory.is_dir():
             print(f"ERROR: {label} directory not found: {directory}", file=sys.stderr)
             return 2
+    if scope == TOOLING:
+        own = Path(__file__).resolve().parents[3] / ".github"
+        if (
+            args.workflows_dir.resolve() == (own / "workflows").resolve()
+            or args.actions_dir.resolve() == (own / "actions").resolve()
+        ):
+            print(
+                f"ERROR: {SCOPE_VARIABLE}=tooling is refused when the tooling checks "
+                "its own repository; its own pins are always held by the global rule",
+                file=sys.stderr,
+            )
+            return 2
+    notes: list[pin_sources.Difference] = []
     try:
         findings, converted = validate(
             workflows_dir=args.workflows_dir,
             actions_dir=args.actions_dir,
+            notes=notes,
+            scope=scope,
         )
     except RecursionError:
         print(
@@ -708,10 +940,19 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if scope == TOOLING:
+        print(SCOPE_NOTICE)
+        report_differences(notes)
     if findings:
         print("ERROR: tooling token contract violations:", file=sys.stderr)
         for finding in findings:
-            print(f"  - {finding.render()}", file=sys.stderr)
+            shown = finding.render()
+            if scope == TOOLING:
+                # This scope also reads files the global one skips, so a
+                # file name is escaped like the other values it prints.
+                name = pin_sources.escape_data(finding.file)
+                shown = name + shown[len(finding.file) :]
+            print(f"  - {shown}", file=sys.stderr)
         return 1
     print(f"OK: tooling token contract satisfied ({converted} converted)")
     return 0

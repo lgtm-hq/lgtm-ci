@@ -11,6 +11,11 @@
 #   PYTHON (optional) interpreter with PyYAML; default python3, or this
 #          checkout's .venv when python3 lacks PyYAML;
 #          3.11 or newer (lib/python.sh; exit 69 without one)
+#   LGTM_CI_TOOLING_PIN_SCOPE (optional) `global` (default, also when unset or
+#          empty) or `tooling`, the narrowed pin rule for a repository that
+#          keeps its own workflows beside generated copies (#1829). Refused
+#          (exit 2) when the tooling checks its own workflows or actions,
+#          even through directory overrides or symlinks.
 
 set -euo pipefail
 

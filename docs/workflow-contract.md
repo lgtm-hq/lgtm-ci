@@ -2272,6 +2272,105 @@ jobs:
   `LGTM_CI_TOOLING_APP_NEEDED`, through `$GITHUB_ENV` can only skip the mint,
   and the consumers then get the sentinel.
 
+#### Pin scope (#1829)
+
+**The default is unchanged.** Every workflow in the checked directory must use
+one commit per action for `actions/create-github-app-token`,
+`actions/checkout` and `step-security/harden-runner`, and a step before the
+tooling App mint must use that commit. That is the `global` scope: it applies
+when `LGTM_CI_TOOLING_PIN_SCOPE` is unset, empty or `global`, with the same
+messages and exit codes as before.
+
+**The `tooling` scope is an opt-in** for a repository that keeps its own
+workflows beside generated copies of these reusables, so that its own
+workflows can follow its own dependency updates. No reusable workflow or
+action runs this validator. To opt in, set the repository or organisation
+variable `LGTM_CI_TOOLING_PIN_SCOPE` to `tooling` and call the script directly.
+This step assumes the repository to check is in the workspace, the tooling
+is checked out at `.lgtm-ci-tooling`, and Python 3.11 or newer has PyYAML.
+
+```yaml
+- name: Check tooling token and action pins
+  env:
+    REPO_ROOT: ${{ github.workspace }}
+    LGTM_CI_TOOLING_PIN_SCOPE: ${{ vars.LGTM_CI_TOOLING_PIN_SCOPE || 'global' }}
+  run: bash .lgtm-ci-tooling/scripts/ci/quality/validate-tooling-token.sh
+```
+
+Any value other than `global`, `tooling` or empty fails with exit 2. The
+validator also exits 2 if either directory in the `tooling` scope resolves
+to the tooling checkout's own workflows or actions, even through a symlink.
+There is no command-line flag and no setting in the checked tree.
+While it is on, the check prints one `::notice::` per run saying so.
+
+In the `tooling` scope:
+
+- **The accepted commits come from the tooling's own files**, never from the
+  workflows being checked:
+
+  | Action                            | Accepted commit read from                                                 |
+  | --------------------------------- | ------------------------------------------------------------------------- |
+  | `actions/create-github-app-token` | `scripts/ci/bootstrap/tooling-app-mint.yml` (the mint source)             |
+  | `actions/checkout`                | `.github/actions/checkout-and-harden/action.yml`                          |
+  | `step-security/harden-runner`     | `HARDEN_SHA` in `scripts/ci/actions/validate-harden-runner-action-ref.sh` |
+
+  In the YAML sources every parsed `uses:` value that names the action must
+  be exactly `<action>@<40 hex>`, all the same commit; in the shell source
+  exactly one line `HARDEN_SHA='<40 hex>'`, optionally with a comment.
+  Anything else, or a missing file, is an error naming that file.
+
+- **Held jobs.** When a workflow step in a held job calls one of the three
+  actions directly, its `uses:` must pin the accepted commit, before or
+  after the mint. Steps before the tooling App mint keep their reviewed
+  shapes and the generated mint step keeps its exact text.
+  A file is tainted, and every job in it held, when it
+  is callable (`on.workflow_call`) and reads the `secrets` context in any way
+  or passes `secrets: inherit`, or when it is not callable and names either
+  tooling App secret or reads the `secrets` context in a way no name
+  resolves (a computed index, `toJSON(secrets)`, the bare context). In an
+  untainted file a job is held when it contains a mint (a step using
+  `actions/create-github-app-token`, or any action other than checkout and
+  harden-runner whose inputs or environment receive anything from
+  `secrets`), unless every mint takes `client-id` or `app-id` and
+  `private-key` each as exactly one literal `${{ secrets.NAME }}` naming
+  another App's secret.
+- **Free, and only reported.** A workflow that cannot be called and does
+  not touch the tooling App secrets, and a callable workflow that uses no
+  secrets. Each of their uses of the three actions that is not the accepted
+  commit is printed as a `::notice::` and a job-summary line naming the
+  file, the job and both refs, escaped so a value cannot start another
+  workflow command. It says "different", never "older" or "newer", and never
+  fails the check.
+- **A hand-written workflow that cannot be called** and takes the App
+  credential other than by forwarding it is checked by every rule of the App
+  credential, except the secret declarations and the presence flags, which
+  exist because of `workflow_call`.
+
+**What it does not cover.** The following cases pass the pin check in
+both scopes, including the `global` default.
+
+- A local composite action such as `./.github/actions/wrap` can run
+  `actions/checkout` or lgtm-ci code at another commit.
+- After the mint, a step can call another lgtm-ci action such as
+  `post-pr-comment` at another commit.
+- The tooling checkout can set its `ref:` input to a different literal
+  commit even when the checkout action itself uses the accepted pin.
+- A remote wrapper action can run code at another commit because the
+  validator does not inspect its steps.
+
+The check also cannot follow a key that a workflow author deliberately
+encodes in a job output and passes to another workflow, carries through an
+artifact, or stores under another secret name.
+
+Migration: nothing changes unless a maintainer sets the variable to
+`tooling`. With it set, a held job whose `actions/checkout` or harden-runner
+is pinned by tag (for example `@v4`) fails, because the `global` count reads
+only full commits; and a hand-written workflow that names the tooling App
+secrets outside the generated block fails the `leak` rule even at the
+accepted commits. In the `tooling` scope the workflows that stay free can
+follow the repository's own updates, and the notice reports their
+differences.
+
 #### Registering the tooling App, step by step
 
 Do this as an owner of the account that owns the tooling repository.
@@ -2326,7 +2425,10 @@ scalar is compared, or searched, as a whole.
   aliases expanded, so block style, flow style, anchors, quoted and folded
   scalars all read the same. A workflow that does not parse is an error
   whatever its name. The rules below apply to a workflow named `reusable-*`
-  or with `on.workflow_call`; an empty file named `reusable-*` is an error.
+  or with `on.workflow_call` (in the opt-in `tooling` [pin
+  scope](#pin-scope-1829), also any other workflow that takes the tooling App
+  credential other than by forwarding it); an empty file named `reusable-*`
+  is an error.
   Every `action.yml` and `action.yaml` under `.github/actions` is read too.
 - **Every reusable.** Each tooling checkout
   carries the exact `token:` expression and `persist-credentials: false`. Each

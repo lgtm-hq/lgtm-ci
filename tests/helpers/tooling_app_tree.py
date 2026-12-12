@@ -12,6 +12,7 @@ import re
 import shutil
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from assertpy import assert_that
 
@@ -49,6 +50,30 @@ def source_uses_line() -> str:
         if "uses: actions/create-github-app-token@" in line:
             return line.strip()
     raise AssertionError(f"no mint uses: line in {MINT_SOURCE}")
+
+
+def scratch_tooling(root: Path, sync: ModuleType) -> None:
+    """Copy every block source and pin source the validator reads (#1829).
+
+    Args:
+        root: The scratch tooling checkout to fill.
+        sync: The loaded ``sync_inline_blocks`` module.
+    """
+    sources = {block.script for block in sync.BLOCKS.values()}
+    sources |= set(sync.PROFILE_BLOCKS.values())
+    sources |= {
+        "scripts/ci/actions/validate-harden-runner-action-ref.sh",
+        ".github/actions/checkout-and-harden/action.yml",
+    }
+    for source in sorted(sources):
+        (root / source).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / source, root / source)
+
+
+def accepted(action: str) -> str:
+    """Return the commit the real tooling pins ``action`` at (#1829)."""
+    commit = pinned(action).partition("@")[2]
+    return commit
 
 
 def pinned(action: str) -> str:
@@ -98,6 +123,17 @@ class Tree:
             "actions_dir": self.github / "actions",
         }
         return [item.render() for item in self.validator.validate(**directories)[0]]
+
+    def validated(self, scope: str = "tooling") -> tuple[list[str], list[Any]]:
+        """Return the violations and noted pin differences in ``scope`` (#1829)."""
+        notes: list[Any] = []
+        found, _ = self.validator.validate(
+            workflows_dir=self.github / "workflows",
+            actions_dir=self.github / "actions",
+            notes=notes,
+            scope=scope,
+        )
+        return [item.render() for item in found], notes
 
     def findings(self) -> str:
         """Return the rendered violations as one text, for ``contains``."""
