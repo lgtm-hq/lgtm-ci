@@ -94,6 +94,17 @@ see [Calling a language test reusable twice in one run](../reusable-workflows.md
 `extras`, `git-deps-host` (default 'github.com'), `git-deps-username`
 (default 'x-access-token').
 
+The Python workflow caches only `~/.cache/uv`. The new keys cause a one-time cache
+miss and isolate wheels by runner OS, architecture and image. Each run builds a fresh
+virtual environment. By default, `uv cache prune --ci` keeps wheels built from source
+for reuse and removes pre-built wheels, so each run downloads those wheels again.
+With `UV_LINK_MODE=symlink`, pruning would break the environment's links and is skipped.
+
+In five local restores to a renamed workspace with uv 0.13.14 and pytest 9.2.0, median
+install time rose from 69.9 ms to 616.5 ms including downloads. The old cached launcher
+failed to start pytest after the rename. The new environment passed. Larger dependency
+sets cost more to download and install, and network speed affects the difference.
+
 This repo's `ci.yml` measures `scripts/ci` (its `[tool.coverage]` config in
 `pyproject.toml`, including scripts the tests run as subprocesses) and gates
 it at `coverage-threshold: 80`, the minimum set for the Python lane. With

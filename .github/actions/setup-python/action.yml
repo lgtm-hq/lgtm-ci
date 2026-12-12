@@ -68,10 +68,13 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Setup Python
+      id: py
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: python-install
+        CACHE_OS: ${{ runner.os }}
+        CACHE_ARCH: ${{ runner.arch }}
         PYTHON_VERSION: ${{ inputs.python-version }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
@@ -84,18 +87,18 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Cache uv dependencies
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && steps.py.outputs.platform != ''
       id: cache
       # Pinned to SHA for supply chain security
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/uv
         # Cache key includes version for proper invalidation
-        key: uv-v2-${{ runner.os }}-${{ inputs.python-version }}-${{
-          hashFiles(inputs.cache-dependency-path) }}
+        key: uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{
+          inputs.python-version }}-${{ hashFiles(inputs.cache-dependency-path) }}
         restore-keys: |
-          uv-v2-${{ runner.os }}-${{ inputs.python-version }}-
-          uv-v2-${{ runner.os }}-
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ inputs.python-version }}-
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
 
     - name: Install dependencies
       if: inputs.install-dependencies == 'true'
@@ -107,7 +110,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Prune uv cache
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && inputs.install-dependencies == 'true' && steps.py.outputs.platform != ''
       shell: bash
       env:
         STEP: prune

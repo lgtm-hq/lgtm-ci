@@ -617,7 +617,7 @@ path.write_text(text.replace(old, new))
 PY
 }
 
-# The cache and prune steps share a guard. Mutate only the cache step.
+# The cache and prune steps both check inputs.cache. Mutate only the cache step.
 _rewrite_cache_condition() {
 	local anchor="    - name: Cache uv dependencies"$'\n'"      if: "
 	_rewrite_once "$SETUP" "${anchor}inputs.cache == 'true'" "${anchor}$1"
@@ -649,8 +649,8 @@ PY
 		"if: inputs.install-dependencies == 'false'"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "(Install dependencies): env: expected {'STEP': 'prune'"
-	assert_output --partial "(Prune uv cache): setup-equivalent step after the 6-step block"
+	assert_output --partial "(Install dependencies): env: expected {'STEP': 'setup'"
+	assert_output --partial "(Prune uv cache): setup-equivalent step after the 7-step block"
 }
 
 @test "composite actions: inlined-setup check fails closed on a dynamic hashFiles argument" {
@@ -671,12 +671,21 @@ PY
 	assert_output --partial "(Cache uv dependencies): id: expected 'cache', got 'uv-cache'"
 }
 
+@test "composite actions: inlined-setup check requires plugin setup before pruning" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$PYTEST" "        STEP: setup" "        STEP: deps"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "(Setup pytest): env: expected {'STEP': 'setup'"
+}
+
 @test "composite actions: inlined-setup check evaluates equivalent if: rewrites" {
 	require_python_yaml
 	_copy_setup_actions
-	_rewrite_cache_condition "\${{ inputs.cache == 'true' }}"
+	_rewrite_cache_condition "inputs.cache != 'false'"
 	_rewrite_once "$SETUP" "if: inputs.install-dependencies == 'true'" \
-		"if: inputs.install-dependencies != 'false'"
+		"if: \${{ inputs.install-dependencies != 'false' }}"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_success
 	refute_output
