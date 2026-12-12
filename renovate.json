@@ -40,6 +40,7 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/reusable-quality-lint\\.yml$/",
         "/^\\.github/workflows/reusable-security-audit\\.yml$/",
+        "/^\\.github/workflows/reusable-semantic-pr-title\\.yml$/",
         "/^scripts/ci/quality/resolve-lintro-image\\.sh$/",
         "/^\\.github/actions/run-quality/action\\.yml$/",
         "/^README\\.md$/",

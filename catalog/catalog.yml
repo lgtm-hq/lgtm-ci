@@ -1054,7 +1054,9 @@ entries:
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
-    limitations: []
+    limitations:
+      - "Default egress-preset github-packages adds ghcr.io; github-minimal skips the squash check with a warning"
+      - "Squash settings need push access to read; without them or the squash-merge-commit-* inputs, title only"
     check-names:
       - "Semantic PR Title"
 

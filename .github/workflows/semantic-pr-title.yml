@@ -27,7 +27,9 @@ jobs:
     uses: ./.github/workflows/reusable-semantic-pr-title.yml
     with:
       job-name: "📝 Validate PR Title"
-      egress-preset: github-minimal
+      # No egress-preset: the reusable's default github-packages (github-minimal plus
+      # ghcr.io for the lintro image that lints the squash message, #1797) is what
+      # this repository runs, so its own check exercises the default.
     secrets:
       # Self-test of the optional tooling token (#1451): the job's own token
       # travels the same path a private mirror's read token would.

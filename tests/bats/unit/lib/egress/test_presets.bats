@@ -185,6 +185,18 @@ unpinned_public_registration_hosts() {
 	assert_output --partial 'release-assets.githubusercontent.com:443'
 }
 
+@test "egress preset github-packages is github-minimal plus exactly the ghcr.io pull hosts (#1797)" {
+	run bash -c "source '$PRESETS' && egress_preset_endpoints github-packages"
+	assert_success
+	assert_output "$(
+		bash -c "source '$PRESETS' && egress_preset_endpoints github-minimal"
+		printf '%s\n' ghcr.io:443 pkg-containers.githubusercontent.com:443
+	)"
+	# Exact hosts: no wildcard, no Docker Hub, no registry login host.
+	refute_output --partial '*'
+	refute_output --partial 'docker.io'
+}
+
 @test "egress preset quality includes Docker and GHCR for lintro chk" {
 	run bash -c "source '$PRESETS' && egress_preset_endpoints quality"
 	assert_success

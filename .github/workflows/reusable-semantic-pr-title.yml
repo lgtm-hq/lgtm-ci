@@ -36,6 +36,44 @@ on:
         required: false
         type: string
         default: "0"
+      validate-squash-message:
+        description: >-
+          Also lint the commit message the squash merge will produce (the PR
+          title plus " (#N)", and a body per the squash settings) with the
+          repository's own commitlint config, run from the pinned py-lintro
+          image. pull_request only; skipped without a commitlint config, and
+          skipped with a warning when the allow-list lacks the image hosts
+          (the default egress-preset github-packages has them, github-minimal
+          does not). Rules:
+          docs/reusable-workflows.md (#1797)
+        required: false
+        type: boolean
+        default: true
+      squash-merge-commit-title:
+        description: >-
+          The repository's squash_merge_commit_title: PR_TITLE or
+          COMMIT_OR_PR_TITLE. Empty (default) reads it from the repository API,
+          which only returns it to a token with push access; when it cannot be
+          read the check validates the PR title alone (#1797)
+        required: false
+        type: string
+        default: ""
+      squash-merge-commit-message:
+        description: >-
+          The repository's squash_merge_commit_message: PR_BODY,
+          COMMIT_MESSAGES or BLANK. Empty (default) reads it from the repository
+          API, with the same limit as squash-merge-commit-title (#1797)
+        required: false
+        type: string
+        default: ""
+      lintro-image:
+        description: >-
+          Pinned ghcr.io/lgtm-hq/py-lintro image whose commitlint lints the
+          squash message (public image, pulled without a login)
+        required: false
+        type: string
+        # yamllint disable-line rule:line-length
+        default: "ghcr.io/lgtm-hq/py-lintro@sha256:2e6ac13a21326a959081717a8e81542d806c2c92eaf51755c09930804c7a4f76"
       post-failure-comment:
         description: "Post or clear a PR comment on validation failure"
         required: false
@@ -98,12 +136,16 @@ on:
       egress-preset:
         description: >-
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
-          Accepted presets: github-minimal. Any other name fails (#1623)
-          (default github-minimal). Selected at job start inside every harden-runner
-          step, so it is enforced (#913).
+          Accepted presets: github-minimal, github-packages. Any other name fails (#1623)
+          (default github-packages). github-packages is github-minimal plus ghcr.io and
+          pkg-containers.githubusercontent.com, the hosts the lintro image that lints the
+          squash message is pulled from. Pass github-minimal to keep the allow-list
+          narrower: the squash message check is then skipped with a warning (the title
+          check still runs). Selected at job start inside every harden-runner step, so it
+          is enforced (#913).
         required: false
         type: string
-        default: "github-minimal"
+        default: "github-packages"
       job-name:
         description: "GitHub check name for the semantic title check"
         required: false
@@ -151,11 +193,14 @@ env:
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).
-  # lgtm-ci-egress-accepts: github-minimal
+  # lgtm-ci-egress-accepts: github-minimal,github-packages
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-
     {"github-minimal":"github.com:443 api.github.com:443 codeload.github.com:443
-    objects.githubusercontent.com:443 pipelines.actions.githubusercontent.com:443"}
+    objects.githubusercontent.com:443 pipelines.actions.githubusercontent.com:443",
+    "github-packages":"github.com:443 api.github.com:443 codeload.github.com:443
+    objects.githubusercontent.com:443 pipelines.actions.githubusercontent.com:443 ghcr.io:443
+    pkg-containers.githubusercontent.com:443"}
   # lgtm-ci-egress-presets:end
 
 jobs:
@@ -200,7 +245,7 @@ jobs:
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-minimal'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'],
             inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
@@ -555,7 +600,7 @@ jobs:
         # surface later as an opaque network error. Fail here by name (#913).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-minimal'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -673,6 +718,48 @@ jobs:
           types: ${{ steps.prepare.outputs.types }}
           scopes: ${{ steps.prepare.outputs.scopes }}
           requireScope: ${{ inputs.require-scope }}
+      # Squash message (#1797): what the merge button will commit, linted with the
+      # repository's own commitlint config. lintro's commitlint runs --last, which
+      # on a pull_request run is GitHub's synthetic merge commit and checks nothing.
+      - name: Compose squash commit message
+        id: squash-compose
+        if: >-
+          github.event_name == 'pull_request'
+          && inputs.validate-squash-message
+        env:
+          # The allow-list harden-runner was given (same expression as its step) and
+          # the two presets that name the hosts the image pull needs: without them
+          # the check is skipped with a warning instead of failing on a blocked pull.
+          EFFECTIVE_ENDPOINTS: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-packages'],
+            inputs.allowed-endpoints) }}
+          BASE_ENDPOINTS: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
+          PACKAGES_ENDPOINTS: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-packages'] }}
+          # Reads the pull request, its commits and the repository settings only.
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TITLE_SETTING_INPUT: ${{ inputs.squash-merge-commit-title }}
+          MESSAGE_SETTING_INPUT: ${{ inputs.squash-merge-commit-message }}
+          MESSAGE_FILE: ${{ runner.temp }}/squash-message.txt
+          # Checked first: without a commitlint config the run is a notice and a skip.
+          WORKSPACE: ${{ github.workspace }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/compose_squash_message.py
+      - name: Validate squash commit message
+        id: squash
+        if: >-
+          steps.squash-compose.outcome == 'success'
+          && steps.squash-compose.outputs.mode != 'skipped'
+        continue-on-error: true
+        env:
+          MESSAGE_FILE: ${{ runner.temp }}/squash-message.txt
+          # Set in the title-only fallback of a one-commit pull request, else empty.
+          EXTRA_MESSAGE_FILE: ${{ steps.squash-compose.outputs.extra-message-file }}
+          LINTRO_IMAGE: ${{ inputs.lintro-image }}
+          WORKSPACE: ${{ github.workspace }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-squash-message.sh
       - name: Format semantic PR title failure comment
         id: failure-comment
         if: >-
@@ -683,10 +770,13 @@ jobs:
           && (
             steps.length.outputs.error != ''
             || steps.semantic.outputs.error_message != ''
+            || steps.squash.outputs.error != ''
           )
         env:
           LENGTH_ERROR: ${{ steps.length.outputs.error }}
           SEMANTIC_ERROR: ${{ steps.semantic.outputs.error_message }}
+          SQUASH_ERROR: ${{ steps.squash.outputs.error }}
+          SQUASH_STATUS: ${{ steps.squash.outputs.status }}
           ALLOWED_TYPES: ${{ steps.prepare.outputs.types }}
           COMMENT_FILE: semantic-pr-title-failure.md
         run: >-
@@ -701,6 +791,7 @@ jobs:
           && (
             steps.length.outputs.error != ''
             || steps.semantic.outputs.error_message != ''
+            || steps.squash.outputs.error != ''
           )
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
@@ -716,6 +807,9 @@ jobs:
           && steps.length.outputs.error == ''
           && steps.semantic.outputs.error_message == ''
           && steps.semantic.outcome == 'success'
+          && steps.squash.outputs.error == ''
+          && steps.squash-compose.outcome != 'failure'
+          && steps.squash.outcome != 'failure'
           && (
             steps.length.outcome == 'success'
             || steps.length.outcome == 'skipped'
@@ -731,6 +825,7 @@ jobs:
           && (
             steps.semantic.outcome == 'failure'
             || steps.length.outcome == 'failure'
+            || steps.squash.outcome == 'failure'
           )
         env:
           EXIT_CODE: "1"
