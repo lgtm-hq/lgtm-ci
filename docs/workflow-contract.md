@@ -5737,7 +5737,13 @@ report.
 themselves (#1833), so the caller's repository needs no change. The run step
 adds `--junitxml=<file> -o junit_family=xunit1`, with the file in a new
 directory under `RUNNER_TEMP`, writes the file as its `junit-file` output,
-and the parse step reads it as `JUNIT_FILE`. The file is not uploaded.
+and the parse step reads it as `JUNIT_FILE`. The file is not uploaded. It
+logs one line when it does: `run-pytest: added --junitxml=<path> to show
+expected-failure reasons (set junit-reasons: false to turn this off)`. The
+`junit-reasons` input (action and reusable, default on) turns the added
+report off: no `--junitxml` and no `junit_family` of the run's own, and the
+reasons come from the JSON report. A caller's own plain `--junitxml` is read
+either way.
 
 The added report uses the `xunit1` family because, under pytest's default
 `xunit2`, `record_property` and `record_xml_attribute` emit a warning as soon
@@ -5774,11 +5780,17 @@ Then:
   cannot be read. The run adds nothing, logs one line saying why, and the
   reasons come from the JSON report.
 
-The check deliberately does not see an option that a plugin or a conftest
-file adds while pytest runs. A caller that adds `--junitxml` that way gets
-the run's option as well, and pytest keeps the run's; set it in the
-arguments or a configuration file instead. The exit status, the outputs that
-existed before and the JSON report are unchanged in every case.
+The check cannot see an option that a project's plugin adds while pytest
+starts (`pytest_load_initial_conftests`); nothing in the files shows it.
+pytest keeps the last `--junitxml`. A plugin that appends its option comes
+after the run's and wins: the project's report is written, the run's is not,
+and the step logs `run-pytest: no report at <path>; the project's own JUnit
+setting took over or pytest stopped early, ...`. A plugin that inserts its
+option first loses to the run's, and the project's report is not written:
+set `junit-reasons: false` for such a project. Moving the run's option to
+the front of `PYTEST_ADDOPTS` was tested and gives the same two results, so
+it stays on the command line. The exit status, the outputs that existed
+before and the JSON report are unchanged in every case.
 
 **Projects that run pytest themselves** and call the parser directly can pass
 their own JUnit report as `JUNIT_FILE`, or add this hook to the root

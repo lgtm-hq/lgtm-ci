@@ -130,12 +130,22 @@ Run Python tests with pytest and optional coverage.
     coverage: "true" # optional
     coverage-format: "json" # 'xml', 'json', 'lcov'
     markers: "not slow" # optional
+    junit-reasons: "true" # optional, default "true"
 ```
 
 **Outputs:** `exit-code`, `tests-passed`, `tests-failed`, `tests-skipped`,
 `tests-total`, `tests-xfailed`, `tests-xpassed`, `coverage-file`,
 `coverage-percent`. pytest's `xfailed` and `xpassed` are their own outputs
 (#1702), not part of `tests-passed`.
+
+**Expected-failure reasons (`junit-reasons`, #1833).** By default the action
+adds `--junitxml=<file under RUNNER_TEMP> -o junit_family=xunit1` so expected
+failures show the `reason=` of their marker, and logs one line saying so. It
+adds nothing when the pytest arguments, `PYTEST_ADDOPTS`, an argfile or a
+pytest configuration file mention JUnit settings; a plain `--junitxml` of your
+own is read instead. The one case it cannot see is a plugin of yours that adds
+`--junitxml` while pytest starts: set `junit-reasons: "false"` there. Details in
+[the workflow contract](../workflow-contract.md#expected-failure-reasons-from-pytest).
 
 ## run-vitest
 
