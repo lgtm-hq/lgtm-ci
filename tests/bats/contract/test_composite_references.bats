@@ -617,6 +617,12 @@ path.write_text(text.replace(old, new))
 PY
 }
 
+# The cache and prune steps share a guard. Mutate only the cache step.
+_rewrite_cache_condition() {
+	local anchor="    - name: Cache uv dependencies"$'\n'"      if: "
+	_rewrite_once "$SETUP" "${anchor}inputs.cache == 'true'" "${anchor}$1"
+}
+
 @test "composite actions: inlined-setup check flags a step removed from setup-python" {
 	require_python_yaml
 	_copy_setup_actions
@@ -643,7 +649,8 @@ PY
 		"if: inputs.install-dependencies == 'false'"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "(Install dependencies): setup-equivalent step after the 5-step block"
+	assert_output --partial "(Install dependencies): env: expected {'STEP': 'prune'"
+	assert_output --partial "(Prune uv cache): setup-equivalent step after the 6-step block"
 }
 
 @test "composite actions: inlined-setup check fails closed on a dynamic hashFiles argument" {
@@ -667,7 +674,7 @@ PY
 @test "composite actions: inlined-setup check evaluates equivalent if: rewrites" {
 	require_python_yaml
 	_copy_setup_actions
-	_rewrite_once "$SETUP" "if: inputs.cache == 'true'" "if: \${{ inputs.cache == 'true' }}"
+	_rewrite_cache_condition "\${{ inputs.cache == 'true' }}"
 	_rewrite_once "$SETUP" "if: inputs.install-dependencies == 'true'" \
 		"if: inputs.install-dependencies != 'false'"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
@@ -678,8 +685,7 @@ PY
 @test "composite actions: inlined-setup check fails closed on an if: beyond inputs" {
 	require_python_yaml
 	_copy_setup_actions
-	_rewrite_once "$SETUP" "if: inputs.cache == 'true'" \
-		"if: inputs.cache == 'true' && steps.uv-version.outputs.version != ''"
+	_rewrite_cache_condition "inputs.cache == 'true' && steps.uv-version.outputs.version != ''"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
 	assert_output --partial "unsupported: if:"
@@ -1172,7 +1178,7 @@ PY
 @test "composite actions: inlined-setup check fails closed on a relational if:" {
 	require_python_yaml
 	_copy_setup_actions
-	_rewrite_once "$SETUP" "if: inputs.cache == 'true'" "if: inputs.cache > 'false'"
+	_rewrite_cache_condition "inputs.cache > 'false'"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
 	assert_output --partial "only == and != are supported"

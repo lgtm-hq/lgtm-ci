@@ -118,16 +118,13 @@ runs:
       # Pinned to SHA for supply chain security
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ~/.cache/uv
-          ${{ inputs.working-directory }}/.venv
+        path: ~/.cache/uv
         # Same key as setup-python with its default cache-dependency-path
-        # yamllint disable-line rule:line-length
-        key: uv-${{ runner.os }}-${{ inputs.python-version }}-${{
+        key: uv-v2-${{ runner.os }}-${{ inputs.python-version }}-${{
           hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}
         restore-keys: |
-          uv-${{ runner.os }}-${{ inputs.python-version }}-
-          uv-${{ runner.os }}-
+          uv-v2-${{ runner.os }}-${{ inputs.python-version }}-
+          uv-v2-${{ runner.os }}-
 
     - name: Install dependencies
       shell: bash
@@ -135,6 +132,13 @@ runs:
       env:
         STEP: deps
         EXTRAS: ""
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
+
+    - name: Prune uv cache
+      shell: bash
+      env:
+        STEP: prune
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Setup pytest

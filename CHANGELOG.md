@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **cache**: uv caches rebuild once after this update. They now store only
+  `~/.cache/uv`, so each workspace creates its own virtual environment.
+
 ### Security
 
 ## [0.121.1] - 2026-12-12

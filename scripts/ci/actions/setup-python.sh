@@ -3,11 +3,12 @@
 # Purpose: Setup Python environment with uv
 #
 # Required environment variables:
-#   STEP - Which step to run: uv-version, python-install, python-version, or deps
+#   STEP - Which step to run: uv-version, python-install, python-version, deps, or prune
 #   PYTHON_VERSION - Python version to install (required for python-install step)
 #
-# Optional environment variables (deps step):
-#   EXTRAS - Comma-separated uv extras to install (e.g. "dev,full")
+# Optional environment variables:
+#   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full")
+#   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
 #
 # The deps step always installs with `uv sync --frozen` (#1021). A plain
 # `uv sync` validates the lockfile against pyproject.toml first and, when it
@@ -90,6 +91,13 @@ deps)
 		uv pip install -r requirements.txt
 	else
 		echo "No dependency file found, skipping install"
+	fi
+	;;
+
+prune)
+	# actions/cache saves at job end only on a miss or a fallback restore.
+	if [[ "${CACHE_HIT:-}" != "true" ]]; then
+		uv cache prune --ci || echo "::warning::uv cache prune --ci failed"
 	fi
 	;;
 
