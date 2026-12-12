@@ -114,3 +114,27 @@ _run_deps() {
 	run _uv_calls
 	assert_output ""
 }
+
+@test "setup-python prune: prune the uv cache for CI on a miss or fallback restore" {
+	for hit in '' false; do
+		mock_command_record uv
+		run env STEP=prune CACHE_HIT="$hit" bash "$SCRIPT"
+		assert_success
+		run _uv_calls
+		assert_output "cache prune --ci"
+	done
+}
+
+@test "setup-python prune: an exact hit has no post-job save" {
+	run env STEP=prune CACHE_HIT=true bash "$SCRIPT"
+	assert_success
+	run _uv_calls
+	assert_output ""
+}
+
+@test "setup-python prune: warn if cache maintenance fails" {
+	mock_command_record uv "" 1
+	run env STEP=prune CACHE_HIT=false bash "$SCRIPT"
+	assert_success
+	assert_output --partial "::warning::uv cache prune --ci failed"
+}

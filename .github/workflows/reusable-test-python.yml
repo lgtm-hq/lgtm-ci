@@ -1423,14 +1423,12 @@ jobs:
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/uv
-            ${{ inputs.working-directory }}/.venv
-          # yamllint disable-line rule:line-length
-          key: uv-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}
+          path: ~/.cache/uv
+          key: uv-v2-${{ runner.os }}-${{ matrix.python-version }}-${{
+            hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}
           restore-keys: |
-            uv-${{ runner.os }}-${{ matrix.python-version }}-
-            uv-${{ runner.os }}-
+            uv-v2-${{ runner.os }}-${{ matrix.python-version }}-
+            uv-v2-${{ runner.os }}-
       - name: Configure git auth for private dependencies
         # Opt-in (#1021): runs only when the caller passed GIT_DEPS_TOKEN.
         # Host-scoped insteadOf rewrite so uv's git fetches of locked private
@@ -1485,6 +1483,13 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
         continue-on-error: true
+      - name: Prune uv cache
+        if: needs.prepare.outputs.pipeline-skip != 'true'
+        shell: bash
+        env:
+          STEP: prune
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
       # Native report -> results/pytest/<version>/results.json (results.v1,
       # #1080); every tests-* / coverage-percent output is read back from it.
       - name: Parse results
