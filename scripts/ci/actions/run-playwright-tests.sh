@@ -386,7 +386,7 @@ parse)
 	if [[ -f "$json_file" ]]; then
 		artifacts+="report=${json_file}"$'\n'
 	else
-		log_warn "Results file not found: $json_file"
+		playwright_log WARN "Results file not found: $(playwright_shown "$json_file")"
 	fi
 	report_dir="$(dirname "$json_file")"
 	if [[ -f "${report_dir}/playwright-results.xml" ]]; then
@@ -403,7 +403,7 @@ parse)
 	set_github_output "results-json" "$RESULTS_OUTPUT"
 
 	if [[ "$(jq -r .status "$RESULTS_OUTPUT")" == "error" && -f "$json_file" ]]; then
-		log_warn "Results file is not valid JSON; reporting zero tests: $json_file"
+		playwright_log WARN "Results file is not valid JSON; reporting zero tests: $(playwright_shown "$json_file")"
 	else
 		log_info "Test results: $(format_test_summary)"
 	fi

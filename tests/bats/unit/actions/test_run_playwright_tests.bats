@@ -619,6 +619,17 @@ EOF
 	assert_equal "1" "$(_github_output_value tests-total)"
 }
 
+@test "run-playwright-tests parse: a missing report path is printed on one line" {
+	run env \
+		STEP=parse \
+		WORKING_DIRECTORY="$WORK_DIR" \
+		REPORT_PATH='missing\n::error::x.json' \
+		bash -O xpg_echo "$SCRIPT"
+
+	assert_output --partial 'Results file not found: missing\\n::error::x.json'
+	refute_line --regexp '^::error::x'
+}
+
 @test "run-playwright-tests parse: malformed report warns and reports zero tests" {
 	run env \
 		STEP=parse \
