@@ -19,6 +19,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.122.0] - 2026-12-12
+
+### Added
+
+- **run-pytest**: write a JUnit report so expected failures show their marker reasons,
+  with a junit-reasons input to turn it off (#1850) (bf8be85)
+- **quality**: add an opt-in tooling pin scope that holds only jobs that may carry the
+  tooling App token (#1849) (fefcebe)
+
+### Changed
+
+- **release**: fail when a repository tracks files under the reserved tooling path
+  (#1851) (1a18ead)
+- **deps**: update dependency uv to 0.13.15 (patch) (#1865) (cfd38d4)
+- **lint**: align Python formatting and checks at 88 columns (#1861) (cb5cfbf)
+
+### Fixed
+
+- **cache**: rotate uv keys once, recreate environments and fetch pre-built wheels each
+  run (#1864) (b605ae6)
+- **playwright**: print the version and cache path safely in run-playwright-tests
+  (#1862) (8ccfe68)
+
 ## [0.121.1] - 2026-12-12
 
 ### Fixed
@@ -4008,7 +4031,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...HEAD
+[0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
 [0.121.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...v0.121.1
 [0.121.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...v0.121.0
 [0.120.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.6...v0.120.0
