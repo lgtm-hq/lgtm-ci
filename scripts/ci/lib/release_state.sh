@@ -46,7 +46,7 @@ rs_fail() {
 	local title="$1" reason
 	shift
 	# stderr: callers capture stdout, and the runner reads commands on both.
-	github_annotation "::error title=${title}::$*" >&2
+	github_annotation --title "${title}" error "$*" >&2
 	reason="$(printf '%s' "$title" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-')"
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		set_github_output failure-reason "${reason}"

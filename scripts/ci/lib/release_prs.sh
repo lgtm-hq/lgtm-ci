@@ -117,11 +117,11 @@ rs_gh_read() {
 		if [[ "${RS_RETRY_TRANSIENT:-}" == "1" ]]; then
 			kind="$(rs_gh_failure_kind "$reason")"
 			if [[ "$kind" == "transient" ]]; then
-				github_annotation "::warning title=${title} (transient)::${message}" >&2
+				github_annotation --title "${title} (transient)" warning "${message}" >&2
 				return 2
 			fi
 			if [[ "$kind" == "rate-limited" ]]; then
-				github_annotation "::warning title=${title} (rate limited)::${message}" >&2
+				github_annotation --title "${title} (rate limited)" warning "${message}" >&2
 				return 3
 			fi
 		fi

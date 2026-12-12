@@ -75,7 +75,7 @@ fi
 read_cap() {
 	local name="$1" value="$2" max="$3"
 	if [[ ! "$value" =~ ^[1-9][0-9]{0,7}$ ]] || ((value > max)); then
-		github_annotation "::error title=$name unreadable::'${value}' is not an integer from 1 to ${max}; refusing to apply" >&2
+		github_annotation --title "$name unreadable" error "'${value}' is not an integer from 1 to ${max}; refusing to apply" >&2
 		exit 1
 	fi
 }

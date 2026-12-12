@@ -471,3 +471,26 @@ line2"'
 	[[ "$delimiter" == ghadelimiter_* ]]
 	assert_equal "KEY<<${delimiter}"$'\nok\rOTHER=1\n'"$delimiter" "$(cat "$GITHUB_ENV")"
 }
+
+@test "set_github_output: strips terminal carriage returns left by Windows tools" {
+	run bash -c '
+		source "$LIB_DIR/github/output.sh"
+		set_github_output version "$1" && set_github_output other "$2"
+	' _ $'3.12.1\r' $'3.12.2\r\r'
+	assert_success
+	assert_equal $'version=3.12.1\nother=3.12.2' "$(cat "$GITHUB_OUTPUT")"
+}
+
+@test "set_github_output: names interior carriage returns without writing" {
+	run bash -c 'source "$LIB_DIR/github/output.sh"; set_github_output key "$1"' _ $'a\rb\r'
+	assert_failure
+	assert_output --partial "contains carriage return"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}
+
+@test "set_github_output: refuses a line feed even before terminal carriage returns" {
+	run bash -c 'source "$LIB_DIR/github/output.sh"; set_github_output key "$1"' _ $'a\nOTHER=1\r'
+	assert_failure
+	assert_output --partial "contains newline"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}

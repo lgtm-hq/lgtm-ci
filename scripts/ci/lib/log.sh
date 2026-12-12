@@ -13,11 +13,11 @@ readonly _LGTM_CI_LOG_LOADED=1
 # =============================================================================
 # Color codes for terminal output
 # =============================================================================
-readonly LGTM_CI_RED='\033[0;31m'
-readonly LGTM_CI_GREEN='\033[0;32m'
-readonly LGTM_CI_YELLOW='\033[1;33m'
-readonly LGTM_CI_BLUE='\033[0;34m'
-readonly LGTM_CI_NC='\033[0m' # No Color
+readonly LGTM_CI_RED=$'\033[0;31m'
+readonly LGTM_CI_GREEN=$'\033[0;32m'
+readonly LGTM_CI_YELLOW=$'\033[1;33m'
+readonly LGTM_CI_BLUE=$'\033[0;34m'
+readonly LGTM_CI_NC=$'\033[0m' # No Color
 
 # =============================================================================
 # Logging functions
@@ -26,22 +26,25 @@ readonly LGTM_CI_NC='\033[0m' # No Color
 # Only the colour constants contain intentional escapes. Exported functions
 # also run in child shells without those constants, where the prefix is plain.
 _log_line() {
-	local colour="$1" level="$2" message="$3"
+	local IFS=' '
+	local colour="$1" level="$2"
+	shift 2
+	local message="$*"
 	message="${message//$'\r'/\\r}"
 	message="${message//$'\n'/\\n}"
-	printf '%b[%s]%b %s\n' "$colour" "$level" "${colour:+${LGTM_CI_NC-}}" "$message" >&2
+	printf '%s[%s]%s %s\n' "$colour" "$level" "${colour:+${LGTM_CI_NC-}}" "$message" >&2
 }
 
 log_info() {
-	_log_line "${LGTM_CI_BLUE-}" INFO "$*"
+	_log_line "${LGTM_CI_BLUE-}" INFO "$@"
 }
 
 log_success() {
-	_log_line "${LGTM_CI_GREEN-}" SUCCESS "$*"
+	_log_line "${LGTM_CI_GREEN-}" SUCCESS "$@"
 }
 
 log_warn() {
-	_log_line "${LGTM_CI_YELLOW-}" WARN "$*"
+	_log_line "${LGTM_CI_YELLOW-}" WARN "$@"
 }
 
 # Alias for backwards compatibility
@@ -50,7 +53,7 @@ log_warning() {
 }
 
 log_error() {
-	_log_line "${LGTM_CI_RED-}" ERROR "$*"
+	_log_line "${LGTM_CI_RED-}" ERROR "$@"
 }
 
 log_verbose() {
@@ -59,7 +62,7 @@ log_verbose() {
 	local verbose_val="${VERBOSE:-}"
 	local verbose_lower
 	verbose_lower=$(printf '%s' "$verbose_val" | tr '[:upper:]' '[:lower:]')
-	[[ "$verbose_val" == "1" || "$verbose_lower" == "true" ]] && _log_line "${LGTM_CI_BLUE-}" VERBOSE "$*" || true
+	[[ "$verbose_val" == "1" || "$verbose_lower" == "true" ]] && _log_line "${LGTM_CI_BLUE-}" VERBOSE "$@" || true
 }
 
 # Exit with error message

@@ -8,7 +8,7 @@ Usage: validate_source_standard.py [--repo-root DIR] [--exceptions FILE]
 Checks CI scripts and sources of generated inline blocks.
 
 ``echo-escapes``
-    Use a fixed printf format instead of enabling echo escape processing.
+    Reject echo -e, shopt -s xpg_echo and printf %b with variable data.
 
 ``missing-docstring``
     A module, class or function without a docstring. Private and nested
@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-import re
+import importlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -60,11 +60,7 @@ EXCEPTIONS = HERE / "module-length-exceptions.txt"
 EXCEPTIONS_PATH = "scripts/ci/quality/module-length-exceptions.txt"
 SCRIPT_PATH = "scripts/ci/quality/validate_source_standard.py"
 RULES = ("missing-docstring", "module-length", "echo-escapes")
-ECHO_ESCAPES = re.compile(
-    r"""(?:^|[ \t;|&(`])echo[ \t]+(?:-[nE]+[ \t]+)*["']?-[neE]*e[neE]*["']?"""
-    r"(?=$|[ \t;|&)<>`])",
-    re.MULTILINE,
-)
+standard_shell = importlib.import_module("standard_shell")
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 DOCUMENTED_BY_CLASS = "__init__"
 
@@ -136,12 +132,8 @@ def shell_offences(repo: Path, errors: list[str]) -> list[Offence]:
         except (OSError, UnicodeDecodeError) as error:
             errors.append(f"{relative}:1: does not read: {error}")
             continue
-        for match in ECHO_ESCAPES.finditer(text.replace("\\\n", "  ")):
-            line = text.count("\n", 0, match.start()) + 1
-            start = text.rfind("\n", 0, match.start()) + 1
-            if text[start:].lstrip(" \t").startswith("#"):
-                continue
-            what = "use printf with a fixed format or one log call per line"
+        for line in standard_shell.escape_lines(text):
+            what = "use printf with a fixed %s format or one log call per line"
             found.append(Offence(relative, line, RULES[2], what))
     return found
 

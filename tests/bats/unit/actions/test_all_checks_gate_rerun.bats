@@ -764,3 +764,11 @@ assert_unverified() {
 		assert_output --partial "Re-ran gate 9 attempt 1"
 	done
 }
+
+@test "all-checks-gate-rerun: an actions-only checkout encodes the repository in a diagnostic" {
+	cp "$SCRIPT" "$BATS_TEST_TMPDIR/refresh.sh"
+	run env GITHUB_REPOSITORY=$'a%0A\r\nb' bash -O xpg_echo "$BATS_TEST_TMPDIR/refresh.sh"
+	assert_failure
+	assert_output --partial "::error title=unknown companion workflow::"
+	assert_output --partial "a%250A%0D%0Ab"
+}

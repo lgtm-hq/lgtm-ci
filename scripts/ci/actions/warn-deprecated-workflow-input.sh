@@ -64,7 +64,7 @@ if [[ "$INPUT_VALUE" == "$DEFAULT_VALUE" ]]; then
 	exit 0
 fi
 
-github_annotation "::warning title=${title}::${lede} ${REPLACEMENT}"
+github_annotation --title "${title}" warning "${lede} ${REPLACEMENT}"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 	{

@@ -11,9 +11,6 @@
 
 set -euo pipefail
 
-# shellcheck source=../lib/annotation.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
-
 override="${TOOLING_REF_OVERRIDE:-}"
 if [[ -z "${override}" ]]; then
 	exit 0
@@ -24,4 +21,8 @@ msg="tooling-ref is no longer required; remove it to track the workflow pin auto
 if [[ -n "${resolved}" && "${override}" != "${resolved}" ]]; then
 	msg="${msg} (override ${override} differs from workflow pin ${resolved})"
 fi
-github_annotation "::warning title=tooling-ref override::${msg}"
+# The sparse tooling checkout includes scripts/ci/actions but no lib/ (#1855).
+pct='%'
+msg="${msg//"$pct"/%25}"
+msg="${msg//$'\r'/%0D}"
+printf '::warning title=tooling-ref override::%s\n' "${msg//$'\n'/%0A}"

@@ -340,3 +340,22 @@ LEVELS
 	assert_success
 	assert_output $'\033[0;34m[INFO]\033[0m first second\n\033[0;32m[SUCCESS]\033[0m done\n\033[1;33m[WARN]\033[0m careful\n\033[0;31m[ERROR]\033[0m failed\n\033[0;34m[VERBOSE]\033[0m details\nend'
 }
+
+@test "log helpers join arguments with spaces even when the caller splits on newlines" {
+	run bash -O xpg_echo -c '
+		source "$LIB_DIR/log.sh"
+		IFS="$1"
+		VERBOSE=1
+		for level in info success warn warning error verbose; do
+			"log_$level" a b
+		done
+		source "$LIB_DIR/installer/version.sh"
+		log_info a b
+		log_success a b
+		[[ $IFS == "$1" ]]
+	' _ $'\n'
+	assert_success
+	for index in {0..7}; do
+		assert_line --index "$index" --partial " a b"
+	done
+}
