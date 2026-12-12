@@ -46,22 +46,26 @@ source "$SCRIPT_DIR/../lib/testing.sh"
 # and runs none of the caller's code; on any doubt nothing is added.
 # Sets: junit_file (the report the parse step may read, empty for none),
 #       JUNIT_ADDED (true when the run adds --junitxml="$junit_file") and
-#       junit_since (a file created before the run; a caller's report must
-#       be newer to be read, so a file left by an earlier run is not).
+#       junit_since (set only when the caller's report already exists: a file
+#       carrying that report's old timestamp, so the report is read only
+#       when this run rewrote it).
 pytest_junit_choose() {
-	local answer plan="" path="" why=""
+	local answer plan="" path="" why="" reasons="${JUNIT_REASONS:-true}"
 	JUNIT_ADDED="false"
 	junit_file=""
 	junit_since=""
+	# Validated once, whatever the plan turns out to be.
+	if [[ "$reasons" != "true" && "$reasons" != "false" ]]; then
+		log_warn "junit-reasons must be true or false; any other value turns the added report off"
+		reasons="false"
+	fi
 	if answer="$(python3 -I "$SCRIPT_DIR/../lib/testing/pytest_junit_plan.py" "${PYTEST_ARGS[@]}" 2>/dev/null)"; then
 		plan="$(jq -r '.plan // ""' <<<"$answer" 2>/dev/null || true)"
 		path="$(jq -r '.path // ""' <<<"$answer" 2>/dev/null || true)"
 		why="$(jq -r '.why // ""' <<<"$answer" 2>/dev/null || true)"
 	fi
 
-	if [[ "$plan" == "add" && "${JUNIT_REASONS:-true}" != "true" ]]; then
-		[[ "$JUNIT_REASONS" == "false" ]] ||
-			log_warn "junit-reasons must be true or false; any other value turns the added report off"
+	if [[ "$plan" == "add" && "$reasons" == "false" ]]; then
 		plan="none"
 		why="junit-reasons: false"
 	fi
@@ -76,7 +80,15 @@ pytest_junit_choose() {
 		;;
 	caller)
 		junit_file="$path"
-		junit_since="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-start.XXXXXX")"
+		# Freshness without a race on coarse timestamps: a report that does
+		# not exist yet is this run's whenever it appears, however fast the
+		# suite. Only an existing report needs a comparison, and it is made
+		# against that report's own old timestamp (touch -r), never against
+		# the clock, so a rewrite is newer while an untouched leftover is not.
+		if [[ -e "$path" ]]; then
+			junit_since="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-start.XXXXXX")"
+			touch -r "$path" "$junit_since"
+		fi
 		log_info "pytest already writes a JUnit report; the parse step reads the caller's file"
 		;;
 	none)
@@ -91,7 +103,8 @@ pytest_junit_choose() {
 }
 
 # Print the JUnit report this run wrote, or nothing: the added report when
-# it exists, the caller's only when it is newer than the start of the run.
+# it exists; the caller's when it did not exist before the run, or when it
+# is newer than its own timestamp from before the run.
 pytest_junit_written() {
 	[[ -n "$junit_file" && -f "$junit_file" ]] || return 0
 	if [[ -n "$junit_since" ]]; then
@@ -192,9 +205,11 @@ run)
 	# record_xml_attribute warn once a report is on, which would change the
 	# JSON report and fail a run under -W error. The plan adds nothing when
 	# the caller sets junit_family anywhere, so no choice of theirs is overridden.
+	# The options go first: after a caller's "--" pytest would read them as
+	# file paths.
 	pytest_junit_choose
 	if [[ "$JUNIT_ADDED" == "true" ]]; then
-		PYTEST_ARGS+=("--junitxml=$junit_file" "-o" "junit_family=xunit1")
+		PYTEST_ARGS=("--junitxml=$junit_file" "-o" "junit_family=xunit1" "${PYTEST_ARGS[@]}")
 	fi
 
 	log_info "Running pytest with args: ${PYTEST_ARGS[*]}"

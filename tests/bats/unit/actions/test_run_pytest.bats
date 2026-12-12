@@ -78,7 +78,8 @@ EOF
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_success
 	run _uv_calls
-	assert_line --index 0 --partial "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
+	# The run's own JUnit options (#1833) come first, then the caller's.
+	assert_line --index 0 --regexp "^run --frozen pytest --junitxml=[^ ]+ -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results\.json$"
 	run grep "^exit-code=" "$GITHUB_OUTPUT"
 	assert_output "exit-code=0"
 }
@@ -87,7 +88,7 @@ EOF
 	run bash -c "STEP=run TEST_PATH=tests COVERAGE=true COVERAGE_FORMAT=xml MARKERS='not slow' bash '$SCRIPT'"
 	assert_success
 	run _uv_calls
-	assert_line --index 0 --partial "run --frozen pytest tests"
+	assert_line --index 0 --regexp "^run --frozen pytest --junitxml=[^ ]+ -o junit_family=xunit1 tests "
 	assert_line --index 0 --partial "--cov --cov-report=term --cov-report=xml:coverage.xml -m not slow"
 }
 
@@ -123,6 +124,8 @@ if [[ "$1 $2 $3" == "run --frozen pytest" ]]; then
 		if [[ "$arg" == --junitxml=* && -n "${MOCK_JUNIT:-}" ]]; then
 			mkdir -p "$(dirname "${arg#--junitxml=}")"
 			cp "$MOCK_JUNIT" "${arg#--junitxml=}"
+			# A coarse-timestamp filesystem: the fresh report carries an old time.
+			[[ -z "${MOCK_JUNIT_TOUCH:-}" ]] || touch -t "$MOCK_JUNIT_TOUCH" "${arg#--junitxml=}"
 		fi
 	done
 	exit "${MOCK_PYTEST_EXIT:-0}"
@@ -154,8 +157,8 @@ _no_junit_output() {
 	run grep -c '' "$MOCK_CALLS"
 	assert_output "1"
 	run _pytest_call
-	assert_output --regexp " --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml -o junit_family=xunit1$"
-	local added="${output##*--junitxml=}"
+	assert_output --regexp "^run --frozen pytest --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results\.json$"
+	local added="${output#*--junitxml=}"
 	added="${added%% *}"
 	run _output junit-file
 	assert_output "$added"
@@ -208,6 +211,50 @@ _no_junit_output() {
 	run _pytest_call
 	refute_output --partial "--junitxml"
 	_no_junit_output
+}
+
+@test "run-pytest run: a junit-reasons value other than true or false warns whatever the plan" {
+	_mock_uv_pytest
+	# The caller's own report: the plan is not "add", the value is still checked.
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS=off EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "junit-reasons must be true or false"
+	run _output junit-file
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/reports/mine.xml"
+}
+
+@test "run-pytest run: the added options come before a caller's -- so pytest reads them as options" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='-- tests/odd-path' bash '$SCRIPT'"
+	assert_success
+	run _pytest_call
+	assert_output --regexp "^run --frozen pytest --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results\.json -- tests/odd-path$"
+	run _output junit-file
+	assert_output --regexp "^${RUNNER_TEMP}/lgtm-ci-pytest-junit\."
+}
+
+@test "run-pytest run: a caller's report that did not exist before is read whatever its timestamp" {
+	_mock_uv_pytest
+	# The fresh report's time is not newer than the start of the run (coarse
+	# timestamps, a fast suite); it did not exist before, so it is this run's.
+	export MOCK_JUNIT_TOUCH=202001010000
+	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_success
+	run _output junit-file
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/reports/mine.xml"
+}
+
+@test "run-pytest run: a caller's existing report rewritten by the run is read" {
+	_mock_uv_pytest
+	mkdir -p "${WORK_DIR}/reports"
+	: >"${WORK_DIR}/reports/mine.xml"
+	touch -t 202001010000 "${WORK_DIR}/reports/mine.xml"
+	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_success
+	run _output junit-file
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/reports/mine.xml"
+	run compgen -G "${RUNNER_TEMP}/lgtm-ci-pytest-start.*"
+	assert_failure
 }
 
 @test "run-pytest run: the caller's own --junitxml is kept, never repeated, and read when this run wrote it" {

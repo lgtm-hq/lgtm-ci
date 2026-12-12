@@ -178,11 +178,14 @@ def caller_path(args: list[str], cwd: Path) -> str | None:
     Returns:
         The path of the last ``--junitxml`` option, or None when a mention
         is not such an option (``-o addopts=...``, a value-less option).
+        Nothing after ``--`` is an option: pytest reads it as a path.
     """
     path: str | None = None
     index = 0
     while index < len(args):
         arg = args[index]
+        if arg == "--":
+            break
         name, has_value, value = arg.partition("=")
         if name in JUNIT_OPTIONS and has_value:
             path = log_xml_path(value, cwd)

@@ -290,3 +290,40 @@ def test_command_line_reason_is_printable(tmp_path: Path) -> None:
         check=True,
     )
     assert_that(json.loads(completed.stdout)["why"]).contains("a?b")
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (("--", "--junitxml=x.xml"), IN_ARGUMENTS),
+        (("--junitxml=a.xml", "--", "--junitxml=x.xml"), "a.xml"),
+        (("tests", "--", "odd-path"), ADD),
+    ],
+    ids=["only-after", "before-and-after", "no-mention"],
+)
+def test_nothing_after_double_dash_is_an_option(
+    module: ModuleType,
+    project: Path,
+    args: tuple[str, ...],
+    expected: dict[str, str] | str,
+) -> None:
+    """After ``--`` pytest reads ``--junitxml=x`` as a path, never as the report."""
+    if isinstance(expected, str):
+        expected = _caller(project / expected)
+    assert_that(_plan(module, project, *args)).is_equal_to(expected)
+
+
+def test_rootdir_is_not_a_configuration_search_start(
+    module: ModuleType,
+    project: Path,
+) -> None:
+    """pytest does not read --rootdir's ini file, so neither does the check.
+
+    ``test_pytest_junit_family.py`` pins that pytest behaviour with a real run.
+    """
+    (project / "sub").mkdir()
+    (project / "sub/pytest.ini").write_text(
+        "[pytest]\naddopts = --junitxml=from-sub.xml\n",
+        encoding="utf-8",
+    )
+    assert_that(_plan(module, project, "--rootdir=sub", "tests")).is_equal_to(ADD)

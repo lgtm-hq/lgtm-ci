@@ -33,8 +33,13 @@ RECORD_PROPERTY = ("-k", "test_passes or test_marker")
 def _pytest(
     *args: str,
     extra_env: dict[str, str] | None = None,
+    leading: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
-    """Run pytest on the fixture suite with ``args``, isolated from the repo."""
+    """Run pytest on the fixture suite with ``args``, isolated from the repo.
+
+    ``leading`` goes first on the command line, where run-pytest puts its own
+    JUnit options; ``args`` come after the suite path, as a caller's do.
+    """
     env = {k: v for k, v in os.environ.items() if k not in {"PYTEST_ADDOPTS"}}
     env.update(extra_env or {})
     return subprocess.run(
@@ -42,6 +47,7 @@ def _pytest(
             sys.executable,
             "-m",
             "pytest",
+            *leading,
             "-p",
             "no:cacheprovider",
             "--rootdir",
@@ -182,11 +188,12 @@ def test_plugin_adding_junitxml_at_start_up(
 
     The text check cannot see an option a plugin adds in
     ``pytest_load_initial_conftests``. pytest keeps the last ``--junitxml``:
-    a plugin that appends its option comes after run-pytest's command-line
-    option and wins (the project's report is written, run-pytest logs that
-    its own is missing); one that prepends loses, which is what
-    ``junit-reasons: false`` is for. Putting run-pytest's option at the front
-    of ``PYTEST_ADDOPTS`` instead gives the same result in both cases.
+    a plugin that appends its option comes after run-pytest's options, which
+    lead the command line, and wins (the project's report is written,
+    run-pytest logs that its own is missing); one that prepends loses, which
+    is what ``junit-reasons: false`` is for. Putting run-pytest's option at
+    the front of ``PYTEST_ADDOPTS`` instead gives the same result in both
+    cases.
     """
     theirs, ours = tmp_path / "theirs.xml", tmp_path / "ours.xml"
     env = _start_up_plugin(tmp_path, method, theirs)
@@ -195,12 +202,64 @@ def test_plugin_adding_junitxml_at_start_up(
         "command line": (ours_args, env),
         "PYTEST_ADDOPTS": ((), {**env, "PYTEST_ADDOPTS": " ".join(ours_args)}),
     }
-    for place, (args, run_env) in placements.items():
+    for place, (leading, run_env) in placements.items():
         theirs.unlink(missing_ok=True)
         ours.unlink(missing_ok=True)
-        completed = _pytest("-k", "test_passes", *args, extra_env=run_env)
+        completed = _pytest(
+            "-k",
+            "test_passes",
+            extra_env=run_env,
+            leading=leading,
+        )
         assert_that(completed.returncode).described_as(place).is_equal_to(0)
         files = {"theirs": theirs.exists(), "ours": ours.exists()}
         assert_that(files).described_as(place).is_equal_to(
             {"theirs": written == "theirs", "ours": written == "ours"},
         )
+
+
+def test_added_options_lead_so_a_callers_double_dash_cannot_swallow_them(
+    tmp_path: Path,
+) -> None:
+    """After a caller's ``--`` pytest reads options as paths; first, they parse."""
+    ours = tmp_path / "ours.xml"
+    ours_args = (f"--junitxml={ours}", *ADDED_FAMILY)
+    caller = ("-k", "test_passes", "--", "pkg/test_family.py")
+    first = _pytest(*caller, leading=ours_args)
+    assert_that(first.returncode).is_equal_to(0)
+    assert_that(ours.exists()).is_true()
+    ours.unlink()
+    last = _pytest(*caller, *ours_args)
+    assert_that(last.returncode).is_equal_to(4)
+    assert_that(ours.exists()).is_false()
+
+
+@pytest.mark.parametrize("form", [("--rootdir=sub",), ("--rootdir", "sub")])
+def test_rootdir_alone_does_not_read_the_ini_file_there(
+    tmp_path: Path,
+    form: tuple[str, ...],
+) -> None:
+    """pytest finds its configuration from the arguments, not from --rootdir.
+
+    So the text check does not search the --rootdir directory: a
+    ``sub/pytest.ini`` there is never read, and its ``--junitxml`` is never
+    the caller's.
+    """
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_a.py").write_text("def test_a():\n    pass\n", "utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub/pytest.ini").write_text(
+        "[pytest]\naddopts = --junitxml=from-sub.xml\n",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *form, "tests"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert_that(completed.returncode).is_equal_to(0)
+    assert_that(list(tmp_path.rglob("from-sub.xml"))).is_empty()
