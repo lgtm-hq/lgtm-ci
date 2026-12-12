@@ -11,6 +11,10 @@ def _ansi_quote(value: str, cursor: int) -> tuple[str, int]:
     """Decode a Bash ANSI-C quote without evaluating shell source."""
     result: list[str] = []
     cursor += 2
+    end = cursor
+    while end < len(value) and value[end] != "'":
+        end += 2 if value[end] == "\\" else 1
+    end = min(end, len(value))
     escapes = {
         "a": "\a",
         "b": "\b",
@@ -25,16 +29,16 @@ def _ansi_quote(value: str, cursor: int) -> tuple[str, int]:
         "'": "'",
         '"': '"',
     }
-    while cursor < len(value) and value[cursor] != "'":
+    while cursor < end:
         char = value[cursor]
-        if char == "\\" and cursor + 1 < len(value):
+        if char == "\\" and cursor + 1 < end:
             following = value[cursor + 1]
-            match = re.match(r"[0-7]{1,3}", value[cursor + 1 :])
+            match = re.match(r"[0-7]{1,3}", value[cursor + 1 : end])
             base = 8
             prefix = 1
             if following in "xuU":
                 limit = {"x": 2, "u": 4, "U": 8}[following]
-                match = re.match(rf"[0-9a-fA-F]{{1,{limit}}}", value[cursor + 2 :])
+                match = re.match(rf"[0-9a-fA-F]{{1,{limit}}}", value[cursor + 2 : end])
                 base = 16
                 prefix = 2
             if match:
@@ -47,21 +51,21 @@ def _ansi_quote(value: str, cursor: int) -> tuple[str, int]:
                 cursor += prefix + len(match.group())
                 result.append(char)
                 continue
-            if following == "c" and cursor + 2 < len(value):
+            if following == "c" and cursor + 2 < end:
                 # Bash controls only the first byte, leaving UTF-8 suffix bytes intact.
                 encoded = value[cursor + 2].encode("utf-8", errors="surrogateescape")
                 control = 127 if encoded[0] == ord("?") else encoded[0] & 31
                 char = (bytes([control]) + encoded[1:]).decode(
                     "utf-8", errors="surrogateescape"
                 )
-                cursor += 3
+                cursor += 4 if value[cursor + 2 : cursor + 4] == "\\\\" else 3
                 result.append(char)
                 continue
             char = escapes.get(following, "\\" + following)
             cursor += 1
         result.append(char)
         cursor += 1
-    return "".join(result).split("\0", 1)[0], min(cursor + 1, len(value))
+    return "".join(result).split("\0", 1)[0], min(end + 1, len(value))
 
 
 def _static_word(value: str) -> str:
@@ -193,3 +197,26 @@ def _backtick_offsets(text: str, cursor: int, end: int) -> Iterator[int]:
             cursor += 1
             yield cursor
         cursor += 1
+
+
+_CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
+
+
+def _printf_expands(args: list[str]) -> bool:
+    """Pair each argument with its conversion, including repeated formats."""
+    while args and _static_word(args[0]).startswith("-v"):
+        args = args[2 if _static_word(args[0]) == "-v" else 1 :]
+    if args and _static_word(args[0]) == "--":
+        args = args[1:]
+    if not args or "%" not in _static_word(args[0]):
+        return False
+    conversions: list[str] = []
+    for flags, kind in _CONVERSION.findall(_static_word(args[0])):
+        if kind != "%":
+            conversions.extend("*" * flags.count("*") + kind)
+    if "b" not in conversions:
+        return False
+    for index, value in enumerate(args[1:]):
+        if conversions[index % len(conversions)] == "b" and _expands(value):
+            return True
+    return False

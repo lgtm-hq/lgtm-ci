@@ -108,7 +108,7 @@ def test_ansi_unicode_control_keeps_following_lines(
         ('coproc echo -E "$message"', []),
         ('log_info coproc worker { echo -e "$message"; }', []),
         ('"coproc" echo -e "$message"', []),
-        ('coproc "worker" { echo -e "$message"; }', []),
+        ('coproc "worker" { echo -e "$message"; }', [1]),
         ('printf -vresult "%b" "$message"', [1]),
         ('printf -v result "%b" "$message"', [1]),
         ('printf -vresult -- "%b" "$message"', [1]),

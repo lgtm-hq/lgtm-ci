@@ -13,7 +13,7 @@ try:
         _ansi_quote,
         _backtick_end,
         _backtick_offsets,
-        _expands,
+        _printf_expands,
         _static_word,
         _wrapped_command,
     )
@@ -23,7 +23,7 @@ except ImportError:
         _ansi_quote,
         _backtick_end,
         _backtick_offsets,
-        _expands,
+        _printf_expands,
         _static_word,
         _wrapped_command,
     )
@@ -43,7 +43,6 @@ _TOKEN = re.compile(
 _PREFIX = re.compile(
     r"(?:run:|if|then|else|elif|do|while|until|!|\{|[A-Za-z_]\w*=[\s\S]*)"
 )
-_CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
 
 
 def _after_bodies(text: str, start: int, openers: list[str]) -> int:
@@ -96,7 +95,7 @@ def _word_quote(
         return end
     if text[cursor] == "`" and quote != "'":
         end = _backtick_end(text, cursor)
-        if not stack:
+        if not any(item[1] != -3 for item in stack):
             escapes = "$`\\" + ('"' if quote == '"' else "")
             substitutions.append((cursor + 1, end, escapes))
         return min(end + 1, len(text))
@@ -105,10 +104,12 @@ def _word_quote(
 
 def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
     """Scan a word, retaining executable substitutions inside double quotes."""
-    cursor = start
+    array = re.match(r"[A-Za-z_]\w*(?:\[[^\]\n]+\])?\+?=\(", text[start:])
+    cursor = start + array.end() if array else start
     quote = ""
-    boundary = False
-    stack: list[tuple[str, int, list[str]]] = []
+    boundary = bool(array)
+    # Array data is inert; -3 keeps its executable substitutions outermost.
+    stack: list[tuple[str, int, list[str]]] = [("", -3, [])] if array else []
     substitutions: list[tuple[int, int, str]] = []
     while cursor < len(text):
         char = text[cursor]
@@ -152,11 +153,14 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
                 stack.append(("", -2 if text[cursor - 1] == "(" else -1, []))
             elif char == ")" and stack:
                 quote, body, _ = stack.pop()
-                _record_substitution(substitutions, body, cursor, bool(stack))
-                if body >= 0:
-                    boundary = False
-                    cursor += 1
-                    continue
+                _record_substitution(
+                    substitutions, body, cursor, any(item[1] != -3 for item in stack)
+                )
+                if body == -3:
+                    return cursor + 1, substitutions
+                boundary = False
+                cursor += 1
+                continue
             elif not stack and (char.isspace() or char in ";|&()`<>"):
                 break
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
@@ -186,14 +190,14 @@ def _nested_commands(
 
 
 def _command_prefix(words: list[str], lexeme: str) -> bool:
-    """Recognize command prefixes and unquoted function or coprocess headers."""
+    """Recognize command prefixes, function headers and named coprocesses."""
     return bool(
         (not words and (_PREFIX.fullmatch(lexeme) or lexeme == "time"))
         or (
             lexeme == "{"
             and len(words) in (1, 2)
             and (words[0] == "coproc" or (len(words) == 2 and words[0] == "function"))
-            and not any(char in words[-1] for char in "'\"\\")
+            and (words[0] == "coproc" or not any(char in words[-1] for char in "'\"\\"))
         )
     )
 
@@ -249,38 +253,18 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
         yield start, words
 
 
-def _printf_expands(args: list[str]) -> bool:
-    """Pair each argument with its conversion, including repeated formats."""
-    if args and _static_word(args[0]) == "-v":
-        args = args[2:]
-    elif args and _static_word(args[0]).startswith("-v"):
-        args = args[1:]
-    if args and _static_word(args[0]) == "--":
-        args = args[1:]
-    if not args or "%" not in _static_word(args[0]):
-        return False
-    conversions: list[str] = []
-    for flags, kind in _CONVERSION.findall(_static_word(args[0])):
-        if kind != "%":
-            conversions.extend("*" * flags.count("*") + kind)
-    if "b" not in conversions:
-        return False
-    for index, value in enumerate(args[1:]):
-        if conversions[index % len(conversions)] == "b" and _expands(value):
-            return True
-    return False
-
-
 def _interprets_escapes(words: list[str]) -> bool:
     """Check the literal command name and its options."""
     if words and words[0] == "coproc":
         words = words[1:]
+        while words and re.fullmatch(r"[A-Za-z_]\w*=[\s\S]*", words[0]):
+            words = words[1:]
     words = _wrapped_command(words)
     if not words:
         return False
     command = _static_word(words[0]).rsplit("/", 1)[-1]
     if command == "printf":
-        return _printf_expands(words[1:])
+        return bool(_printf_expands(words[1:]))
     options = [_static_word(word) for word in words[1:]]
     if command == "shopt":
         flags = "".join(option[1:] for option in options if option.startswith("-"))

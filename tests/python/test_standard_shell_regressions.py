@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+"""Regression tests for shell array data, control quotes and command prefixes."""
+
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from assertpy import assert_that
+
+
+@pytest.fixture(name="check", scope="module")
+def fixture_check(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    """Load the source validator for shell offence collection."""
+    return load_script("scripts/ci/quality/validate_source_standard.py")
+
+
+@pytest.fixture(name="repo")
+def fixture_repo(tmp_path: Path) -> Path:
+    """Create a script directory for shell regression fixtures."""
+    (tmp_path / "scripts" / "ci").mkdir(parents=True)
+    return tmp_path
+
+
+def write(repo: Path, name: str, text: str) -> None:
+    """Write shell source beneath the fixture's CI directory."""
+    (repo / "scripts" / "ci" / name).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        (r"args=(echo -e 'hello\n')", []),
+        ("args+=(echo -e text)", []),
+        ("declare -a args=(echo -e text)", []),
+        ("args=(\n echo -e text\n printf '%b' \"$value\"\n)", []),
+        ("args=('$(echo -e text)' '`echo -e text`' '<(echo -e text)')", []),
+        ('args=("$(echo -e text)")', [1]),
+        ('args+=(\n "$(echo -e text)"\n)', [2]),
+        ("declare -a args=(`echo -e text`)", [1]),
+        ("args=(<(echo -e text) >(echo -e text))", [1, 1]),
+        ('args=("$(args=(echo -e literal); echo -e text)")', [1]),
+        ("args=(\n # ) echo -e literal\n echo -e text\n)\necho -e text", [5]),
+        ("args=(echo -e literal); echo -e text", [1]),
+        ("args=(\n echo -e literal\n)\nec\\\nho -e text", [4]),
+        ("(echo -e text)", [1]),
+        ("args=(echo -e literal)\n(echo -e text)", [2]),
+    ],
+)
+def test_array_literals_and_executable_substitutions(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Skip array data while retaining executed substitutions and physical lines."""
+    write(repo, "arrays.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [(r"$'\c\\'", b"\x1c"), (r"$'\c'", b"\\c"), (r"$'\c\''", b"\x1c'")],
+)
+def test_ansi_control_quote_boundaries(
+    load_script: Callable[[str], ModuleType], literal: str, expected: bytes
+) -> None:
+    """Bound control decoding to the quote body and retain following commands."""
+    words = load_script("scripts/ci/quality/standard_shell_words.py")
+    decoded, cursor = words._ansi_quote(  # pylint: disable=protected-access
+        literal + "\necho -e bad", 0
+    )
+    assert_that(decoded.encode("utf-8", errors="surrogateescape")).is_equal_to(expected)
+    assert_that(cursor).is_equal_to(len(literal))
+    shell = load_script("scripts/ci/quality/standard_shell.py")
+    assert_that(
+        list(shell.escape_lines("echo " + literal + "\necho -e bad"))
+    ).is_equal_to([2])
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('coproc FOO=1 echo -e "$message"', [1]),
+        ('coproc FOO=1 BAR=2 printf "%b" "$message"', [1]),
+        ('coproc FOO=1 command echo -e "$message"', [1]),
+        ('coproc "worker" "{" echo -e "$message"; }', []),
+        ('function "worker" { echo -e "$message"; }', []),
+        ('printf -va -vb "%b" "$message"', [1]),
+        ('printf -v a -vb -v c -- "%b" "$message"', [1]),
+        ('printf -- -va -vb "%b" "$message"', []),
+        ('printf -va -- -vb "%b" "$message"', []),
+    ],
+)
+def test_coproc_assignments_and_repeated_printf_destinations(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Scan assignments after coproc and repeated printf destination options."""
+    write(repo, "destinations.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
