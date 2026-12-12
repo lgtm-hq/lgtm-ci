@@ -140,6 +140,19 @@ def _nested_commands(
             yield body + offset, nested_words
 
 
+def _command_prefix(words: list[str], lexeme: str) -> bool:
+    """Recognize command prefixes and an unquoted function NAME brace header."""
+    return bool(
+        (not words and _PREFIX.fullmatch(_static_word(lexeme)))
+        or (
+            lexeme == "{"
+            and len(words) == 2
+            and words[0] == "function"
+            and re.fullmatch(r"[A-Za-z_]\w*", words[1])
+        )
+    )
+
+
 def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     """Yield command offsets and raw words outside comments and heredoc bodies."""
     words: list[str] = []
@@ -169,9 +182,10 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
             if target:
                 target = False
                 continue
+            if _command_prefix(words=words, lexeme=lexeme):
+                words = []
+                continue
             if not words:
-                if _PREFIX.fullmatch(_static_word(lexeme)):
-                    continue
                 start = match.start()
             words.append(lexeme)
     if words:

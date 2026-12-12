@@ -716,3 +716,35 @@ def test_shell_quote_fragments_and_backticks(
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('function log { echo -e "$*"; }', [1]),
+        ('function log { printf "%b" "$*"; }', [1]),
+        ("function log { shopt -s xpg_echo; }", [1]),
+        ('function log() { echo -e "$*"; }', [1]),
+        ('log() { echo -e "$*"; }', [1]),
+        ('function log\n{ echo -e "$*"; }', [2]),
+        ('true\nfunction log { ec\\\nho -e "$*"; }', [2]),
+        ('function log {\n echo -e "$*";\n}', [2]),
+        ('function log { echo -E "$*"; }', []),
+        ('function log { printf "%s" "$*"; }', []),
+        ("function log { shopt -u xpg_echo; }", []),
+        ('log_info function log { echo -e "$*"; }', []),
+        ('"function" log { echo -e "$*"; }', []),
+        ('function "log" { echo -e "$*"; }', []),
+        ('function log "{" echo -e "$*"; }', []),
+        ('function log extra { echo -e "$*"; }', []),
+        ('log_info "function log { echo -e text; }"', []),
+    ],
+)
+def test_shell_function_declarations(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Recognize function bodies while keeping ordinary arguments literal."""
+    write(repo, "functions.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
