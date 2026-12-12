@@ -675,3 +675,44 @@ def test_external_canary_escape_sentinel(check: ModuleType, repo: Path) -> None:
     assert_that([item.line for item in check.shell_offences(repo, [])]).contains(
         script.count("\n")
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('e""cho -e "$message"', [1]),
+        ("'ec'\"ho\" -'n'\"e\" text", [1]),
+        (r"\echo \-e text", [1]),
+        ('pri""ntf "%""b" "$message"', [1]),
+        ("printf '%''b' \"$message\"", [1]),
+        ('printf "-""v" result "-""-" "%""b" "$message"', [1]),
+        ('sh""opt -"s" xpg_"echo"', [1]),
+        ('result="`echo -e "$message"`"', [1]),
+        ('result="$(echo `echo -e text`)"', [1]),
+        ('result="`# echo -e ignored\necho -e text`"', [2]),
+        ("result=\"`printf '%b' '$message'`\"", []),
+        ('log_info "prefix `echo -e "$message"` suffix"', [1]),
+        ('true\nresult="`\ne""cho -e "$message"\n`"', [3]),
+        ('result="`ec\\\nho -e "$message"`"', [1]),
+        ('result="`echo -E "$message"`"\necho -e next', [2]),
+        ('printf "%""b" \'$message\'', []),
+        ('printf "%""b" "\\$message"', []),
+        ('printf "%""s" "$message"', []),
+        ('echo "e""cho -e text"', []),
+        ('echo "\\`echo -e text\\`"', []),
+        ("echo '`echo -e text`'", []),
+        ('# result="`echo -e "$message"`"', []),
+        ('cat <<EOF\nresult="`echo -e "$message"`"\nEOF', []),
+        (r'"ec\ho" -e text', []),
+        (r"'ec\ho' -e text", []),
+        ('printf "%""b %s" literal "$message"', []),
+    ],
+)
+def test_shell_quote_fragments_and_backticks(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Normalize shell syntax without interpreting quoted data as commands."""
+    write(repo, "fragments.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )

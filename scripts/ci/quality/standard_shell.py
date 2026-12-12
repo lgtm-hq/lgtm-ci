@@ -41,6 +41,44 @@ def _after_bodies(text: str, start: int, openers: list[str]) -> int:
     return start
 
 
+def _backtick_end(text: str, cursor: int) -> int:
+    """Find the closing unescaped backtick, independent of inner quotes."""
+    cursor += 1
+    while cursor < len(text):
+        if text[cursor] == "\\":
+            cursor += 2
+        elif text[cursor] == "`":
+            break
+        else:
+            cursor += 1
+    return cursor
+
+
+def _record_substitution(
+    substitutions: list[tuple[int, int]], body: int, end: int, nested: bool
+) -> None:
+    """Record only outer substitutions; their bodies are scanned recursively."""
+    if body >= 0 and not nested:
+        substitutions.append((body, end))
+
+
+def _backtick_quote(quote: str, quotes: list[tuple[str, str]]) -> str:
+    """Suspend or restore the quote context surrounding a backtick body."""
+    if quotes and quotes[-1][1] == "`":
+        return quotes.pop()[0]
+    quotes.append((quote, "`"))
+    return ""
+
+
+def _parenthesis_quote(char: str, quote: str, quotes: list[tuple[str, str]]) -> str:
+    """Track grouping parentheses inside executable substitutions."""
+    if char == "(":
+        quotes.append(("", ")"))
+    elif char == ")" and quotes[-1][1] == ")":
+        return quotes.pop()[0]
+    return quote
+
+
 def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
     """Scan a word, retaining executable substitutions inside double quotes."""
     cursor = start
@@ -50,17 +88,23 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
     substitutions: list[tuple[int, int]] = []
     while cursor < len(text):
         char = text[cursor]
-        if stack and not quote:
-            end = _literal_end(
-                text=text, cursor=cursor, boundary=boundary, openers=stack[-1][2]
-            )
-            if end > cursor:
-                boundary = char == "\n"
-                cursor = end
-                continue
+        end = (
+            _literal_end(text, cursor, boundary, stack[-1][2])
+            if stack and not quote
+            else cursor
+        )
+        if end > cursor:
+            boundary = char == "\n"
+            cursor = end
+            continue
         if char == "\\" and quote != "'":
             boundary = False
             cursor += 2
+            continue
+        if char == "`" and quote != "'":
+            end = _backtick_end(text, cursor)
+            _record_substitution(substitutions, cursor + 1, end, bool(stack))
+            cursor = min(end + 1, len(text))
             continue
         if char == quote:
             quote = ""
@@ -79,8 +123,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
                 stack.append(("", -1, []))
             elif char == ")" and stack:
                 quote, body, _ = stack.pop()
-                if body >= 0 and not stack:
-                    substitutions.append((body, cursor))
+                _record_substitution(substitutions, body, cursor, bool(stack))
             elif not stack and (char.isspace() or char in ";|&()`<>"):
                 break
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
@@ -127,7 +170,7 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
                 target = False
                 continue
             if not words:
-                if _PREFIX.fullmatch(lexeme):
+                if _PREFIX.fullmatch(_static_word(lexeme)):
                     continue
                 start = match.start()
             words.append(lexeme)
@@ -154,16 +197,39 @@ def _expands(value: str) -> bool:
     return False
 
 
+def _static_word(value: str) -> str:
+    """Remove shell quoting while preserving literal backslashes in quotes."""
+    result: list[str] = []
+    quote = ""
+    cursor = 0
+    while cursor < len(value):
+        char = value[cursor]
+        if char == "\\" and quote != "'" and cursor + 1 < len(value):
+            following = value[cursor + 1]
+            if not quote or following in '$`"\\\n':
+                result.append(following)
+                cursor += 2
+                continue
+        if char == quote:
+            quote = ""
+        elif not quote and char in "'\"":
+            quote = char
+        else:
+            result.append(char)
+        cursor += 1
+    return "".join(result)
+
+
 def _printf_expands(args: list[str]) -> bool:
     """Pair each argument with its conversion, including repeated formats."""
-    if args[:1] == ["-v"]:
+    if args and _static_word(args[0]) == "-v":
         args = args[2:]
-    if args[:1] == ["--"]:
+    if args and _static_word(args[0]) == "--":
         args = args[1:]
     if not args or "%" not in args[0]:
         return False
     conversions: list[str] = []
-    for flags, kind in _CONVERSION.findall(args[0]):
+    for flags, kind in _CONVERSION.findall(_static_word(args[0])):
         if kind != "%":
             conversions.extend("*" * flags.count("*") + kind)
     if "b" not in conversions:
@@ -176,10 +242,10 @@ def _printf_expands(args: list[str]) -> bool:
 
 def _interprets_escapes(words: list[str]) -> bool:
     """Check the literal command name and its options."""
-    command = words[0].strip("'\"").rsplit("/", 1)[-1]
+    command = _static_word(words[0]).rsplit("/", 1)[-1]
     if command == "printf":
         return _printf_expands(words[1:])
-    options = [word.strip("'\"") for word in words[1:]]
+    options = [_static_word(word) for word in words[1:]]
     if command == "shopt":
         flags = "".join(option[1:] for option in options if option.startswith("-"))
         return "s" in flags and "o" not in flags and "xpg_echo" in options
@@ -225,30 +291,29 @@ def escape_lines(text: str) -> Iterator[int]:
     offsets: list[int] = []
     cursor = 0
     quote = ""
-    quotes: list[str] = []
+    quotes: list[tuple[str, str]] = []
     openers: list[str] = []
     boundary = True
     while cursor < len(text):
         char = text[cursor]
-        if not quote:
-            end = _literal_end(
-                text=text, cursor=cursor, boundary=boundary, openers=openers
-            )
-            if end > cursor:
-                offsets.extend(range(cursor, end))
-                boundary = text[cursor] == "\n"
-                cursor = end
-                continue
+        end = _literal_end(text, cursor, boundary, openers) if not quote else cursor
+        if end > cursor:
+            offsets.extend(range(cursor, end))
+            boundary = text[cursor] == "\n"
+            cursor = end
+            continue
         if quote != "'" and char == "\\":
             if text[cursor : cursor + 2] != "\\\n":
                 offsets.extend(range(cursor, min(cursor + 2, len(text))))
                 boundary = False
             cursor += 2
             continue
-        if char == quote:
+        if char == "`" and quote != "'":
+            quote = _backtick_quote(quote, quotes)
+        elif char == quote:
             quote = ""
         elif quote != "'" and text.startswith("$(", cursor):
-            quotes.append(quote)
+            quotes.append((quote, ")"))
             quote = ""
             offsets.extend((cursor, cursor + 1))
             cursor += 2
@@ -256,10 +321,8 @@ def escape_lines(text: str) -> Iterator[int]:
             continue
         elif not quote and char in "'\"":
             quote = char
-        elif not quote and char == "(" and quotes:
-            quotes.append("")
-        elif not quote and char == ")" and quotes:
-            quote = quotes.pop()
+        elif not quote and quotes:
+            quote = _parenthesis_quote(char, quote, quotes)
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
         offsets.append(cursor)
         cursor += 1
