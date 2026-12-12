@@ -12,6 +12,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -31,7 +34,7 @@ Darwin/x86_64) target="x86_64-apple-darwin" ;;
 esac
 
 if [[ -z "$target" ]]; then
-	echo "::notice::no committed digest for cross on $(uname -s)/$(uname -m); installing from crates.io with --locked"
+	github_annotation "::notice::no committed digest for cross on $(uname -s)/$(uname -m); installing from crates.io with --locked"
 	echo "Installing cross ${CROSS_VERSION}..."
 	# unverified-fallback: no committed archive digest for this host; crates.io is the trust root (registry checksums, --locked graph)
 	cargo install cross --locked --version "$CROSS_VERSION"
@@ -46,7 +49,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 echo "Installing cross ${CROSS_VERSION} from ${url}..."
 if ! download_with_retries "$url" "${tmp}/${archive}"; then
-	echo "::error::failed to download ${url}" >&2
+	github_annotation "::error::failed to download ${url}" >&2
 	exit 1
 fi
 supply_chain_verify_sha256 "${tmp}/${archive}" \
@@ -55,7 +58,7 @@ supply_chain_verify_sha256 "${tmp}/${archive}" \
 
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 if [[ ! -f "${tmp}/cross" ]]; then
-	echo "::error::${archive} does not contain a cross binary" >&2
+	github_annotation "::error::${archive} does not contain a cross binary" >&2
 	exit 1
 fi
 mkdir -p "$bin_dir"

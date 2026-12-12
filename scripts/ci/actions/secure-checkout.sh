@@ -11,6 +11,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${STEP:?STEP is required}"
 
 case "$STEP" in
@@ -18,9 +21,9 @@ repo-dir)
 	: "${WORKSPACE:?WORKSPACE is required}"
 	: "${CHECKOUT_PATH:=}"
 	if [[ -n "$CHECKOUT_PATH" ]]; then
-		echo "path=${WORKSPACE}/${CHECKOUT_PATH}" >>"$GITHUB_OUTPUT"
+		set_github_output path "${WORKSPACE}/${CHECKOUT_PATH}"
 	else
-		echo "path=${WORKSPACE}" >>"$GITHUB_OUTPUT"
+		set_github_output path "${WORKSPACE}"
 	fi
 	;;
 

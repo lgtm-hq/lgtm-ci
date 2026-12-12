@@ -13,6 +13,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 ECOSYSTEMS_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$ECOSYSTEMS_DIR/../../lib"
 
@@ -74,7 +77,7 @@ for _dir in .git .lgtm-ci-tooling ${TOOLING_DIR:+"$TOOLING_DIR"}; do
 done
 
 reject_path() {
-	echo "::error title=unsafe manifest path::${1}: ${2}"
+	github_annotation "::error title=unsafe manifest path::${1}: ${2}"
 }
 
 # Lower-case for comparisons: a case-insensitive filesystem would otherwise

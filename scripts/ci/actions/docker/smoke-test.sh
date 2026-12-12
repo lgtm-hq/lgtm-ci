@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 # Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
@@ -81,7 +84,7 @@ fi
 
 if [[ -n "$SMOKE_TEST_SCRIPT" ]]; then
 	if [[ ! -f "$SMOKE_TEST_SCRIPT" ]]; then
-		echo "::error::smoke-test-script not found: ${SMOKE_TEST_SCRIPT}"
+		github_annotation "::error::smoke-test-script not found: ${SMOKE_TEST_SCRIPT}"
 		exit 1
 	fi
 	echo "::group::${SMOKE_TEST_SCRIPT} (IMAGE=${IMAGE} PLATFORM=${PLATFORM})"

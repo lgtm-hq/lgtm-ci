@@ -199,3 +199,14 @@ Line 3"
 	assert_success
 	assert_output "test"
 }
+
+@test "all summary helpers preserve backslashes and option-like content under xpg_echo" {
+	run bash -O xpg_echo -c '
+		source "$LIB_DIR/github/summary.sh"
+		add_github_summary "$1"
+		add_github_summary_row a "$1"
+		add_github_summary_details "$1" -n
+	' _ 'one\ntwo'
+	assert_success
+	assert_equal $'one\\ntwo\n| a | one\\ntwo |\n<details>\n<summary>one\\ntwo</summary>\n\n-n\n\n</details>' "$(cat "$GITHUB_STEP_SUMMARY")"
+}

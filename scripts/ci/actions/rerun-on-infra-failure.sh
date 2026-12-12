@@ -70,6 +70,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Nothing this script or its children run has any business reading stdin, and an
 # inherited stdin is a classic source of a silent forever-block (#776). Close
 # the door once, here, so every descendant inherits /dev/null.
@@ -117,75 +120,75 @@ readonly WATCHDOG_KILL_STATUS=137
 # non-integers up front so workflow-input typos fail loudly instead of raising
 # an arithmetic error under set -e.
 if [[ ! "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
-	echo "::error::RUN_ATTEMPT must be a non-negative integer (got '${RUN_ATTEMPT}')"
+	github_annotation "::error::RUN_ATTEMPT must be a non-negative integer (got '${RUN_ATTEMPT}')"
 	exit 1
 fi
 if [[ ! "$MAX_RERUNS" =~ ^[0-9]+$ ]]; then
-	echo "::error::MAX_RERUNS must be a non-negative integer (got '${MAX_RERUNS}')"
+	github_annotation "::error::MAX_RERUNS must be a non-negative integer (got '${MAX_RERUNS}')"
 	exit 1
 fi
 # Zero attempts would mean the safety net silently never inspects the logs, so
 # this bound is positive rather than merely non-negative.
 if [[ ! "$LOG_FETCH_ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::LOG_FETCH_ATTEMPTS must be a positive integer (got '${LOG_FETCH_ATTEMPTS}')"
+	github_annotation "::error::LOG_FETCH_ATTEMPTS must be a positive integer (got '${LOG_FETCH_ATTEMPTS}')"
 	exit 1
 fi
 if [[ ! "$LOG_FETCH_DELAY" =~ ^[0-9]+$ ]]; then
-	echo "::error::LOG_FETCH_DELAY must be a non-negative integer (got '${LOG_FETCH_DELAY}')"
+	github_annotation "::error::LOG_FETCH_DELAY must be a non-negative integer (got '${LOG_FETCH_DELAY}')"
 	exit 1
 fi
 # Both wall-clock bounds are positive: zero would either forbid the first fetch
 # outright or hand `timeout` a "no limit" argument, reinstating the unbounded
 # hang this script exists to prevent (#743).
 if [[ ! "$LOG_FETCH_DEADLINE" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::LOG_FETCH_DEADLINE must be a positive integer (got '${LOG_FETCH_DEADLINE}')"
+	github_annotation "::error::LOG_FETCH_DEADLINE must be a positive integer (got '${LOG_FETCH_DEADLINE}')"
 	exit 1
 fi
 if [[ ! "$GH_CMD_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::GH_CMD_TIMEOUT must be a positive integer (got '${GH_CMD_TIMEOUT}')"
+	github_annotation "::error::GH_CMD_TIMEOUT must be a positive integer (got '${GH_CMD_TIMEOUT}')"
 	exit 1
 fi
 # The watchdog is the outermost bound and covers work `timeout` cannot see —
 # the shell's own string handling, which is what actually hung in #776. Zero
 # would mean "expired before starting", so this bound is positive too.
 if [[ ! "$WATCHDOG_DEADLINE" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::WATCHDOG_DEADLINE must be a positive integer (got '${WATCHDOG_DEADLINE}')"
+	github_annotation "::error::WATCHDOG_DEADLINE must be a positive integer (got '${WATCHDOG_DEADLINE}')"
 	exit 1
 fi
 # Both probe bounds are non-negative: zero is the documented off switch for the
 # #794 instrumentation, which is observational and must always be droppable.
 if [[ ! "$LOG_PROBE_MAX_JOBS" =~ ^[0-9]+$ ]]; then
-	echo "::error::LOG_PROBE_MAX_JOBS must be a non-negative integer (got '${LOG_PROBE_MAX_JOBS}')"
+	github_annotation "::error::LOG_PROBE_MAX_JOBS must be a non-negative integer (got '${LOG_PROBE_MAX_JOBS}')"
 	exit 1
 fi
 if [[ ! "$LOG_PROBE_MAX_CALLS" =~ ^[0-9]+$ ]]; then
-	echo "::error::LOG_PROBE_MAX_CALLS must be a non-negative integer (got '${LOG_PROBE_MAX_CALLS}')"
+	github_annotation "::error::LOG_PROBE_MAX_CALLS must be a non-negative integer (got '${LOG_PROBE_MAX_CALLS}')"
 	exit 1
 fi
 # Positive like the other per-call bounds: zero would hand `timeout` "no limit".
 if [[ ! "$HEAD_CMD_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::HEAD_CMD_TIMEOUT must be a positive integer (got '${HEAD_CMD_TIMEOUT}')"
+	github_annotation "::error::HEAD_CMD_TIMEOUT must be a positive integer (got '${HEAD_CMD_TIMEOUT}')"
 	exit 1
 fi
 # Positive, like the other per-call bound: zero would hand `timeout` a "no
 # limit" argument and let one probe call run unbounded inside the fetch loop.
 if [[ ! "$LOG_PROBE_CMD_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::LOG_PROBE_CMD_TIMEOUT must be a positive integer (got '${LOG_PROBE_CMD_TIMEOUT}')"
+	github_annotation "::error::LOG_PROBE_CMD_TIMEOUT must be a positive integer (got '${LOG_PROBE_CMD_TIMEOUT}')"
 	exit 1
 fi
 # Positive: the off switches are LOG_PROBE_MAX_JOBS=0 and LOG_PROBE_MAX_CALLS=0,
 # and a zero time budget would be a third, silently different one.
 if [[ ! "$LOG_PROBE_TIME_BUDGET" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::LOG_PROBE_TIME_BUDGET must be a positive integer (got '${LOG_PROBE_TIME_BUDGET}')"
+	github_annotation "::error::LOG_PROBE_TIME_BUDGET must be a positive integer (got '${LOG_PROBE_TIME_BUDGET}')"
 	exit 1
 fi
 
 if [[ ! "$ACQUISITION_MAX_JOBS" =~ ^[0-9]+$ ]]; then
-	echo "::error::ACQUISITION_MAX_JOBS must be a non-negative integer (got '${ACQUISITION_MAX_JOBS}')"
+	github_annotation "::error::ACQUISITION_MAX_JOBS must be a non-negative integer (got '${ACQUISITION_MAX_JOBS}')"
 	exit 1
 fi
 if [[ ! "$AGENT_CHECK_MAX_JOBS" =~ ^[0-9]+$ ]]; then
-	echo "::error::AGENT_CHECK_MAX_JOBS must be a non-negative integer (got '${AGENT_CHECK_MAX_JOBS}')"
+	github_annotation "::error::AGENT_CHECK_MAX_JOBS must be a non-negative integer (got '${AGENT_CHECK_MAX_JOBS}')"
 	exit 1
 fi
 # A malformed pattern would make grep exit 2 on every job name, which reads
@@ -194,7 +197,7 @@ if [[ -n "$PROTECTED_JOB_PATTERN" ]]; then
 	pattern_status=0
 	grep -Eiq -- "$PROTECTED_JOB_PATTERN" <<<"" || pattern_status=$?
 	if ((pattern_status == 2)); then
-		echo "::error::PROTECTED_JOB_PATTERN is not a valid extended regular expression (got '${PROTECTED_JOB_PATTERN}')"
+		github_annotation "::error::PROTECTED_JOB_PATTERN is not a valid extended regular expression (got '${PROTECTED_JOB_PATTERN}')"
 		exit 1
 	fi
 fi
@@ -209,7 +212,7 @@ fi
 # TIMEOUT_BIN always wins, so an unusual host can still name its own.
 if [[ -n "${TIMEOUT_BIN:-}" ]]; then
 	if ! command -v "$TIMEOUT_BIN" >/dev/null 2>&1; then
-		echo "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
+		github_annotation "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
 		exit 1
 	fi
 else
@@ -791,7 +794,7 @@ check_protection() {
 			# Fail closed: protection is the property that keeps a publish
 			# from being repeated, so "could not check" must mean "do not act".
 			log_warn "Reading the workflow of run ${RUN_ID} exited ${status}; protection cannot be verified, not re-running"
-			echo "::warning::Could not read the workflow of run ${RUN_ID} (gh exit ${status}); the protected-workflow check was inconclusive and the failed jobs were not re-run"
+			github_annotation "::warning::Could not read the workflow of run ${RUN_ID} (gh exit ${status}); the protected-workflow check was inconclusive and the failed jobs were not re-run"
 			add_github_summary "## Auto re-run on infra failure"
 			add_github_summary ""
 			add_github_summary "Inconclusive: could not read the workflow of run ${RUN_ID} (\`gh api\` exited ${status}), so the protected-workflow check could not run. The failed jobs were **not** re-run — re-check the run manually."
@@ -800,7 +803,7 @@ check_protection() {
 		IFS=$'\t' read -r wf_path wf_name <<<"$meta"
 		if entry="$(protected_workflow_entry "$wf_path" "$wf_name")"; then
 			log_info "Run ${RUN_ID} belongs to protected workflow ${wf_path} (${wf_name}), matched by '${entry}'; not re-running"
-			echo "::notice::Run ${RUN_ID} belongs to protected workflow ${wf_path}; its jobs have irreversible steps and are never re-run automatically"
+			github_annotation "::notice::Run ${RUN_ID} belongs to protected workflow ${wf_path}; its jobs have irreversible steps and are never re-run automatically"
 			add_github_summary "## Auto re-run on infra failure"
 			add_github_summary ""
 			add_github_summary "Protected workflow: run ${RUN_ID} belongs to \`${wf_path}\` (\`${wf_name}\`), listed in \`protected-workflows\` as \`${entry}\`. Its jobs have irreversible steps (publish, promote), so the failed jobs were **not** re-run regardless of the failure logs. Re-run by hand only after confirming nothing was published."
@@ -811,7 +814,7 @@ check_protection() {
 	if [[ -n "$PROTECTED_JOB_PATTERN" ]]; then
 		log_phase "Checking the failed jobs of run ${RUN_ID} against the protected-job pattern"
 		if ! fetch_attempt_jobs; then
-			echo "::warning::Could not list the failed jobs of run ${RUN_ID}; the protected-job check was inconclusive and the failed jobs were not re-run"
+			github_annotation "::warning::Could not list the failed jobs of run ${RUN_ID}; the protected-job check was inconclusive and the failed jobs were not re-run"
 			add_github_summary "## Auto re-run on infra failure"
 			add_github_summary ""
 			add_github_summary "Inconclusive: could not list the failed jobs of run ${RUN_ID} attempt ${RUN_ATTEMPT}, so the protected-job check could not run. The failed jobs were **not** re-run — re-check the run manually."
@@ -823,7 +826,7 @@ check_protection() {
 		# irreversible failed. Fail closed rather than read absence as consent.
 		if ((${#PROTECTED_JOBS[@]} == 0 && ${#UNPROTECTED_JOBS[@]} == 0)); then
 			log_warn "The failed-jobs listing of run ${RUN_ID} attempt ${RUN_ATTEMPT} is empty; protection cannot be verified, not re-running"
-			echo "::warning::The failed-jobs listing of run ${RUN_ID} came back empty; the protected-job check was inconclusive and the failed jobs were not re-run"
+			github_annotation "::warning::The failed-jobs listing of run ${RUN_ID} came back empty; the protected-job check was inconclusive and the failed jobs were not re-run"
 			add_github_summary "## Auto re-run on infra failure"
 			add_github_summary ""
 			add_github_summary "Inconclusive: the failed-jobs listing of run ${RUN_ID} attempt ${RUN_ATTEMPT} came back empty although the run failed, so the protected-job check could not tell whether an irreversible job is among them. The failed jobs were **not** re-run — re-check the run manually."
@@ -832,7 +835,7 @@ check_protection() {
 		if ((${#PROTECTED_JOBS[@]} > 0)); then
 			names="$(join_names "${PROTECTED_JOBS[@]}")"
 			log_info "Run ${RUN_ID} has protected failed job(s) matching '${PROTECTED_JOB_PATTERN}': ${names}; not re-running"
-			echo "::notice::Run ${RUN_ID} has failed job(s) with irreversible steps (${names}); not re-running automatically"
+			github_annotation "::notice::Run ${RUN_ID} has failed job(s) with irreversible steps (${names}); not re-running automatically"
 			add_github_summary "## Auto re-run on infra failure"
 			add_github_summary ""
 			if ((${#UNPROTECTED_JOBS[@]} > 0)); then
@@ -960,7 +963,7 @@ check_harden_runner_agent() {
 	done <<<"$jobs"
 	if ((unexamined > 0)); then
 		log_warn "The harden-runner agent check of run ${RUN_ID} read ${examined} job(s) (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}) and left ${unexamined} more failed job(s) with the agent-failure shape unexamined; none of those was re-run"
-		echo "::warning::harden-runner agent check: ${unexamined} failed job(s) with the agent-failure shape were not examined (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}); a transient agent failure among them was not re-run" >&2
+		github_annotation "::warning::harden-runner agent check: ${unexamined} failed job(s) with the agent-failure shape were not examined (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}); a transient agent failure among them was not re-run" >&2
 	fi
 	return 1
 }
@@ -1102,7 +1105,7 @@ check_current_head() {
 	fi
 	if [[ "$tip" != "$head_sha" ]]; then
 		log_info "Run ${RUN_ID} ran for ${head_sha}, but ${kind} ${branch} in ${head_repo} is now at ${tip}; not re-running a superseded commit"
-		echo "::notice::Run ${RUN_ID} is for superseded commit ${head_sha:0:12} (its ${kind} is now at ${tip:0:12}); not re-running"
+		github_annotation "::notice::Run ${RUN_ID} is for superseded commit ${head_sha:0:12} (its ${kind} is now at ${tip:0:12}); not re-running"
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
 		add_github_summary "Superseded: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but the run is for commit \`${head_sha}\` and ${kind} $(md_code "$branch") (${head_repo}) is now at \`${tip}\`. A re-run would test a commit that is no longer the head and could cancel the current commit's run in the same concurrency group, so the failed jobs were **not** re-run."
@@ -1155,7 +1158,7 @@ md_code() {
 head_unknown() {
 	local matched="$1" reason="$2"
 	log_warn "Cannot compare the head of run ${RUN_ID} with its ref: ${reason}; not re-running"
-	echo "::warning::Could not tell whether run ${RUN_ID} is for the current head (${reason}); the failed jobs were not re-run"
+	github_annotation "::warning::Could not tell whether run ${RUN_ID} is for the current head (${reason}); the failed jobs were not re-run"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
 	add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
@@ -1182,7 +1185,7 @@ perform_rerun() {
 		add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exited ${rerun_status}. The failed jobs were **not** re-run — press re-run manually."
 		die "Failed to re-run failed jobs of run ${RUN_ID}: gh run rerun exited ${rerun_status}"
 	fi
-	echo "::notice::Re-ran failed jobs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}): matched infra signature '${matched}'"
+	github_annotation "::notice::Re-ran failed jobs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}): matched infra signature '${matched}'"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
 	add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}); re-ran the failed jobs."
@@ -1220,7 +1223,7 @@ evaluate_and_rerun() {
 			# errored fetch is a different triage story from GitHub answering
 			# with nothing yet.
 			log_warn "Failed-job log fetch for run ${RUN_ID} errored on all ${LOG_FETCH_ATTEMPTS} attempt(s); inconclusive, not re-running"
-			echo "::warning::Inconclusive: fetching the failed-job logs of run ${RUN_ID} errored on all ${LOG_FETCH_ATTEMPTS} attempt(s); no infra-signature check was possible"
+			github_annotation "::warning::Inconclusive: fetching the failed-job logs of run ${RUN_ID} errored on all ${LOG_FETCH_ATTEMPTS} attempt(s); no infra-signature check was possible"
 			add_github_summary "Inconclusive: log fetch errored. Reading the failed-job logs of run ${RUN_ID} failed on all ${LOG_FETCH_ATTEMPTS} attempt(s) — \`gh\` returned an error rather than an empty payload. The usual cause is a run that was cancelled or superseded, whose log archive GitHub has already discarded (\`log not found\`); there is nothing to re-run in that case. No infra signature could be checked, so this says **nothing** about whether the failure is genuine — re-check the run manually."
 			return 0
 		fi
@@ -1230,7 +1233,7 @@ evaluate_and_rerun() {
 			# never came back. Reported, not fatal — the safety net declining to
 			# act must not add a second red job to a run that already failed.
 			log_warn "Log fetch for run ${RUN_ID} hit its wall-clock bound after ${FETCH_ELAPSED}s; not re-running"
-			echo "::warning::Timed out reading the failed-job logs of run ${RUN_ID} after ${FETCH_ELAPSED}s (${FETCH_TIMEOUT_REASON} bound); no infra-signature check was possible and the failed jobs were not re-run"
+			github_annotation "::warning::Timed out reading the failed-job logs of run ${RUN_ID} after ${FETCH_ELAPSED}s (${FETCH_TIMEOUT_REASON} bound); no infra-signature check was possible and the failed jobs were not re-run"
 			add_github_summary "Timed out reading logs. The failed-job log fetch for run ${RUN_ID} hit its **${FETCH_TIMEOUT_REASON}** wall-clock bound after ${FETCH_ELAPSED}s (\`GH_CMD_TIMEOUT=${GH_CMD_TIMEOUT}\`s per call, \`LOG_FETCH_DEADLINE=${LOG_FETCH_DEADLINE}\`s for the loop, \`LOG_FETCH_ATTEMPTS=${LOG_FETCH_ATTEMPTS}\`), so no infra signature could be checked and the failed jobs were not re-run."
 			add_github_summary ""
 			# Triage breadcrumb (#743): both real occurrences surfaced at RUN
@@ -1255,7 +1258,7 @@ evaluate_and_rerun() {
 		# as "no signature matched": say so explicitly and do not fail the
 		# safety-net job over GitHub's ingestion lag.
 		log_warn "Failed-job logs of run ${RUN_ID} stayed empty after ${LOG_FETCH_ATTEMPTS} attempt(s); inconclusive, not re-running"
-		echo "::warning::Inconclusive: failed-job logs of run ${RUN_ID} were unavailable after ${LOG_FETCH_ATTEMPTS} attempt(s); no infra-signature check was possible"
+		github_annotation "::warning::Inconclusive: failed-job logs of run ${RUN_ID} were unavailable after ${LOG_FETCH_ATTEMPTS} attempt(s); no infra-signature check was possible"
 		add_github_summary "Inconclusive: logs unavailable. The failed-job logs of run ${RUN_ID} were still empty after ${LOG_FETCH_ATTEMPTS} fetch attempt(s), so no infra signature could be checked and the failed jobs were not re-run. This does **not** mean the failure is genuine — re-check the run manually."
 		return 0
 	fi
@@ -1324,7 +1327,7 @@ watchdog_report() {
 		phase="$(<"$WATCHDOG_PHASE_FILE")"
 	fi
 	log_warn "Watchdog: the safety net exceeded WATCHDOG_DEADLINE=${WATCHDOG_DEADLINE}s and was stopped while: ${phase}"
-	echo "::warning::Auto re-run for run ${RUN_ID} exceeded its own ${WATCHDOG_DEADLINE}s budget and was stopped while: ${phase}. The failed jobs were not re-run."
+	github_annotation "::warning::Auto re-run for run ${RUN_ID} exceeded its own ${WATCHDOG_DEADLINE}s budget and was stopped while: ${phase}. The failed jobs were not re-run."
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
 	add_github_summary "Watchdog stopped the safety net. It exceeded its own wall-clock budget of \`WATCHDOG_DEADLINE=${WATCHDOG_DEADLINE}\`s while: **${phase}**. The failed jobs of run ${RUN_ID} were **not** re-run — re-check the run and press re-run manually."

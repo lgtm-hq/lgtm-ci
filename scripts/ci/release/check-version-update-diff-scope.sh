@@ -54,6 +54,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -72,8 +75,7 @@ fi
 read_cap() {
 	local name="$1" value="$2" max="$3"
 	if [[ ! "$value" =~ ^[1-9][0-9]{0,7}$ ]] || ((value > max)); then
-		printf '::error title=%s unreadable::%s\n' "$name" \
-			"'${value}' is not an integer from 1 to ${max}; refusing to apply" >&2
+		github_annotation "::error title=$name unreadable::'${value}' is not an integer from 1 to ${max}; refusing to apply" >&2
 		exit 1
 	fi
 }
@@ -93,13 +95,11 @@ if [[ -n "${HOOK_ALLOWED_PATHS:-}" ]]; then
 		[[ -n "$entry" ]] && allowed["$entry"]=1
 	done <<<"$HOOK_ALLOWED_PATHS"
 	if ((${#allowed[@]} == 0)); then
-		printf '::error title=hook-allowed-paths unreadable::%s\n' \
-			"the list is supplied but has no entries; refusing to apply" >&2
+		github_annotation "::error title=hook-allowed-paths unreadable::the list is supplied but has no entries; refusing to apply" >&2
 		exit 1
 	fi
 	if [[ -z "$max_bytes" || -z "$max_files" ]]; then
-		printf '::error title=hook caps unreadable::%s\n' \
-			"a path list needs hook-max-diff-bytes and hook-max-diff-files; refusing to apply" >&2
+		github_annotation "::error title=hook caps unreadable::a path list needs hook-max-diff-bytes and hook-max-diff-files; refusing to apply" >&2
 		exit 1
 	fi
 fi
@@ -112,8 +112,7 @@ fi
 if [[ -n "$max_bytes" ]]; then
 	size="$(wc -c <"$DIFF_PATH" | tr -d ' ')"
 	if ((size > max_bytes)); then
-		printf '::error title=version-update diff too large::%s\n' \
-			"${size} bytes, over hook-max-diff-bytes (${max_bytes}); refusing to apply" >&2
+		github_annotation "::error title=version-update diff too large::${size} bytes, over hook-max-diff-bytes (${max_bytes}); refusing to apply" >&2
 		exit 1
 	fi
 fi
@@ -121,13 +120,11 @@ fi
 # tab, carriage return), so an exact-line match could be stepped around.
 if [[ -n "$max_bytes$max_files" ]] &&
 	grep -Eq '^(GIT binary patch|Binary files )' "$DIFF_PATH"; then
-	printf '::error title=version-update diff refused::%s\n' \
-		"binary hunks are not accepted with the hook caps: their written size is not bounded by the patch size" >&2
+	github_annotation "::error title=version-update diff refused::binary hunks are not accepted with the hook caps: their written size is not bounded by the patch size" >&2
 	exit 1
 fi
 if [[ -n "$max_bytes$max_files" ]] && grep -q '^copy from ' "$DIFF_PATH"; then
-	printf '::error title=version-update diff refused::%s\n' \
-		"copies are not accepted with the hook caps: a copy writes a whole file the patch does not carry" >&2
+	github_annotation "::error title=version-update diff refused::copies are not accepted with the hook caps: a copy writes a whole file the patch does not carry" >&2
 	exit 1
 fi
 
@@ -231,8 +228,7 @@ for path in "${paths[@]}"; do
 	distinct["$path"]=1
 done
 if [[ -n "$max_files" ]] && ((${#distinct[@]} > max_files)); then
-	printf '::error title=version-update diff too large::%s\n' \
-		"${#distinct[@]} files, over hook-max-diff-files (${max_files}); refusing to apply" >&2
+	github_annotation "::error title=version-update diff too large::${#distinct[@]} files, over hook-max-diff-files (${max_files}); refusing to apply" >&2
 	exit 1
 fi
 
@@ -246,12 +242,10 @@ violations=0
 if [[ "$list_supplied" == true ]]; then
 	for path in "${paths[@]}"; do
 		if has_control_byte "$path"; then
-			printf '::error title=version-update-script out of scope::%q - %s\n' "$path" \
-				"a path with a control character is never in hook-allowed-paths" >&2
+			github_annotation "::error title=version-update-script out of scope::$(printf '%q' "$path") - a path with a control character is never in hook-allowed-paths" >&2
 			violations=$((violations + 1))
 		elif [[ -z "${allowed["$path"]:-}" ]]; then
-			printf '::error title=version-update-script out of scope::%s - %s\n' "$path" \
-				"not in hook-allowed-paths" >&2
+			github_annotation "::error title=version-update-script out of scope::$path - not in hook-allowed-paths" >&2
 			violations=$((violations + 1))
 		fi
 	done
@@ -268,7 +262,7 @@ for path in "${paths[@]}"; do
 	.git | .git/*) reason="git metadata" ;;
 	esac
 	if [[ -n "$reason" ]]; then
-		printf '::error title=version-update-script out of scope::%s - %s\n' "$path" "$reason" >&2
+		github_annotation "::error title=version-update-script out of scope::$path - $reason" >&2
 		violations=$((violations + 1))
 	fi
 done
@@ -276,8 +270,7 @@ shopt -u nocasematch
 
 # Symlinks and submodule pointers are entries, not content; refuse them.
 while IFS= read -r mode_line; do
-	printf '::error title=version-update-script out of scope::%s - %s\n' \
-		"$mode_line" "symlinks and gitlinks are not allowed in a version-update diff" >&2
+	github_annotation "::error title=version-update-script out of scope::$mode_line - symlinks and gitlinks are not allowed in a version-update diff" >&2
 	violations=$((violations + 1))
 done < <(grep -E '^(new file mode|new mode|old mode|index [0-9a-f.]+ ) ?(120000|160000)$' "$DIFF_PATH" || true)
 

@@ -18,7 +18,7 @@ readonly _LGTM_CI_GITHUB_SUMMARY_LOADED=1
 # Usage: add_github_summary "## Results" "Some content"
 add_github_summary() {
 	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-		echo "$*" >>"$GITHUB_STEP_SUMMARY"
+		printf '%s\n' "$*" >>"$GITHUB_STEP_SUMMARY"
 	fi
 }
 
@@ -37,7 +37,7 @@ add_github_summary_row() {
 			row+=" | $col"
 		done
 		row+=" |"
-		echo "$row" >>"$GITHUB_STEP_SUMMARY"
+		printf '%s\n' "$row" >>"$GITHUB_STEP_SUMMARY"
 	fi
 }
 
@@ -47,14 +47,8 @@ add_github_summary_details() {
 	local summary="$1"
 	local content="$2"
 	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-		{
-			echo "<details>"
-			echo "<summary>$summary</summary>"
-			echo ""
-			echo "$content"
-			echo ""
-			echo "</details>"
-		} >>"$GITHUB_STEP_SUMMARY"
+		printf '<details>\n<summary>%s</summary>\n\n%s\n\n</details>\n' \
+			"$summary" "$content" >>"$GITHUB_STEP_SUMMARY"
 	fi
 }
 

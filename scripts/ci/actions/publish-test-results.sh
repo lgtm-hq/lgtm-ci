@@ -17,6 +17,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -169,7 +172,7 @@ _publish_test_results_copy_existing_site() {
 	mkdir -p "$wget_root"
 	if ! wget -q -e robots=off -r -l 10 -np -nH --cut-dirs="$cut_dirs" -P "$wget_root" "$site_url"; then
 		log_error "Live site mirror failed; merge-existing-site cannot preserve sibling trees"
-		echo "::warning::Live site mirror failed for ${site_url}; existing Pages content was not merged"
+		github_annotation "::warning::Live site mirror failed for ${site_url}; existing Pages content was not merged"
 		rm -rf "$wget_root"
 		return 1
 	fi

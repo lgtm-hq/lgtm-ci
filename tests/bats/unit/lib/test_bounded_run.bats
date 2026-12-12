@@ -344,7 +344,7 @@ EOF
 	# tooling checkout that left the file out would be.
 	local copy="${BATS_TEST_TMPDIR}/ci-copy/lib"
 	mkdir -p "$copy"
-	cp "${LIB_DIR}/bounded-run.sh" "$copy/"
+	cp "${LIB_DIR}/bounded-run.sh" "${LIB_DIR}/annotation.sh" "$copy/"
 	_write_runner 'bounded_run 5 1 touch "$STARTED_FILE"'
 	run env PATH="$NO_TIMEOUT_PATH" LIB_DIR="$copy" bash "$RUNNER"
 	assert_failure
@@ -356,7 +356,7 @@ EOF
 	((EUID != 0)) || skip "root reads any file"
 	local copy="${BATS_TEST_TMPDIR}/ci-copy/lib" exec_copy="${BATS_TEST_TMPDIR}/ci-copy/libexec"
 	mkdir -p "$copy" "$exec_copy"
-	cp "${LIB_DIR}/bounded-run.sh" "$copy/"
+	cp "${LIB_DIR}/bounded-run.sh" "${LIB_DIR}/annotation.sh" "$copy/"
 	cp "${LIB_DIR}/../libexec/bounded_run_watchdog.pl" "$exec_copy/"
 	chmod 000 "${exec_copy}/bounded_run_watchdog.pl"
 	_write_runner 'bounded_run 5 1 touch "$STARTED_FILE"'

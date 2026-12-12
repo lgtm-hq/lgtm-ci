@@ -2918,7 +2918,7 @@ ANN_PW_ERROR='{"path":".github","start_line":5,"end_line":5,"annotation_level":"
 	pattern="$(_canary_signatures | awk -F'\t' '$1 == "playwright-download" { print $3; exit }')"
 	assert [ -n "$pattern" ]
 	# shellcheck disable=SC2016 # the literal source line, not an expansion
-	run grep -F "echo \"::error::${timed_out}"' (${seconds}s per attempt)"' "$lib"
+	run grep -F "github_annotation \"::error::${timed_out}"' (${seconds}s per attempt)"' "$lib"
 	assert_success
 	run bash -c '[[ "$1" =~ $2 ]]' _ "${timed_out} (300s per attempt)" "$pattern"
 	assert_success
@@ -4153,6 +4153,7 @@ edit_jobs() {
 		scripts/ci/lib/infra-signatures.sh \
 		scripts/ci/lib/log.sh \
 		scripts/ci/lib/github/output.sh \
+		scripts/ci/lib/annotation.sh \
 		scripts/ci/lib/cosign.sh; do
 		prepare_gate_run
 		prepare_gate_compare docs/README.md "$path"
@@ -4612,7 +4613,7 @@ prepare_gate_step_inventory() {
 		[[ -f "${PROJECT_ROOT}/${wf}" ]]
 	done
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
-	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
+	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
 }
 
 @test "external-canary: the step inventory fails on any dependency it cannot classify" {
@@ -4723,7 +4724,7 @@ canary_source_closure() {
 	assert_success
 	found="$output"
 	# The walker reaches the libraries the review named.
-	for file in scripts/ci/lib/log.sh scripts/ci/lib/github/output.sh scripts/ci/lib/cosign.sh \
+	for file in scripts/ci/lib/annotation.sh scripts/ci/lib/log.sh scripts/ci/lib/github/output.sh scripts/ci/lib/cosign.sh \
 		scripts/ci/lib/infra-signatures.sh scripts/ci/canary/runs.sh scripts/ci/canary/prepare-gate.sh; do
 		grep -qxF "$file" <<<"$found"
 	done

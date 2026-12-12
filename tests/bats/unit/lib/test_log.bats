@@ -302,3 +302,41 @@ teardown() {
 	assert_success
 	assert_output "1"
 }
+
+@test "every log level keeps data literal on one line with and without colours" {
+	local helper level colour input expected
+	input=$'literal\\n::error::x\r\nreal\t100% %s\\cEND\n'
+	expected=$'literal\\n::error::x\\r\\nreal\t100% %s\\cEND\\n'
+	while read -r helper level colour; do
+		run env VERBOSE=1 bash -O xpg_echo -c 'source "$LIB_DIR/log.sh"; "$1" "$2"' _ "$helper" "$input"
+		assert_success
+		assert_output $'\033['"${colour}m[$level]"$'\033[0m '"$expected"
+
+		# Exported functions have no colour variables in a fresh shell.
+		run env VERBOSE=1 bash -c 'source "$LIB_DIR/log.sh"; bash -O xpg_echo -c "\"\$1\" \"\$2\"" _ "$1" "$2"' _ "$helper" "$input"
+		assert_success
+		assert_output "[$level] $expected"
+	done <<'LEVELS'
+log_info INFO 0;34
+log_success SUCCESS 0;32
+log_warn WARN 1;33
+log_warning WARN 1;33
+log_error ERROR 0;31
+log_verbose VERBOSE 0;34
+LEVELS
+}
+
+@test "ordinary log lines retain their exact prefixes, argument spacing and final newline" {
+	run bash -c '
+		source "$LIB_DIR/log.sh"
+		VERBOSE=1
+		log_info first second
+		log_success done
+		log_warning careful
+		log_error failed
+		log_verbose details
+		printf end >&2
+	'
+	assert_success
+	assert_output $'\033[0;34m[INFO]\033[0m first second\n\033[0;32m[SUCCESS]\033[0m done\n\033[1;33m[WARN]\033[0m careful\n\033[0;31m[ERROR]\033[0m failed\n\033[0;34m[VERBOSE]\033[0m details\nend'
+}

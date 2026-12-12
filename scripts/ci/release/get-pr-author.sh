@@ -9,8 +9,11 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${PR_NUMBER:?PR_NUMBER is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 author="$(gh pr view "${PR_NUMBER}" --json author --jq '.author.login')"
-echo "author=${author}" >>"${GITHUB_OUTPUT}"
+set_github_output author "${author}"

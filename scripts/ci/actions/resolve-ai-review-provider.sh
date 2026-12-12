@@ -14,6 +14,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/github/output.sh
 source "${SCRIPT_DIR}/../lib/github/output.sh"
@@ -176,7 +179,7 @@ elif [[ -n "${VAR_AUTH:-}" ]]; then
 fi
 credential_env="$(ai_review_credential_env "$provider" "$transport" "$auth")"
 if [[ -z "$credential_env" ]]; then
-	echo "::error::Unsupported review tuple '${provider:-<empty>}/${transport:-<empty>}/${auth:-<empty>}'. Supported choices: $(ai_review_supported_choices)" >&2
+	github_annotation "::error::Unsupported review tuple '${provider:-<empty>}/${transport:-<empty>}/${auth:-<empty>}'. Supported choices: $(ai_review_supported_choices)" >&2
 	exit 1
 fi
 cli_binary="$(ai_review_cli_binary "$provider" "$transport" "$auth")"
@@ -190,7 +193,7 @@ if [[ "${EGRESS_POLICY:-}" == block ]]; then
 	visible_transport="${TRANSPORT_INPUT:-${VAR_TRANSPORT:-}}"
 	visible_auth="${AUTH_INPUT:-${VAR_AUTH:-$(ai_review_default_auth "$visible_provider" "$visible_transport")}}"
 	if [[ "$provider/$transport/$auth" != "$visible_provider/$visible_transport/$visible_auth" ]]; then
-		echo "::error::harden-runner cannot see the config-only tuple '$provider/$transport/$auth'. Set LINTRO_AI_PROVIDER and LINTRO_AI_TRANSPORT Actions variables or workflow inputs before using block egress." >&2
+		github_annotation "::error::harden-runner cannot see the config-only tuple '$provider/$transport/$auth'. Set LINTRO_AI_PROVIDER and LINTRO_AI_TRANSPORT Actions variables or workflow inputs before using block egress." >&2
 		exit 1
 	fi
 fi

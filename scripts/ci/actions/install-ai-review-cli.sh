@@ -26,6 +26,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/ai_review_matrix.sh
 source "${SCRIPT_DIR}/../lib/ai_review_matrix.sh"
@@ -84,12 +87,12 @@ install_npm_cli() {
 	local src="${LOCKFILE_DIR}/${name}" prefix dir pinned
 	require_exact_semver "${package}" "$version"
 	if [[ ! -f "${src}/package-lock.json" ]]; then
-		echo "::error::missing committed lockfile ${src}/package-lock.json" >&2
+		github_annotation "::error::missing committed lockfile ${src}/package-lock.json" >&2
 		exit 1
 	fi
 	pinned="$(lockfile_version "$src" "$package" 2>/dev/null || true)"
 	if [[ ! "$pinned" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-		echo "::error::${src}/package.json pins ${package} to '${pinned:-<missing>}'; expected an exact X.Y.Z version" >&2
+		github_annotation "::error::${src}/package.json pins ${package} to '${pinned:-<missing>}'; expected an exact X.Y.Z version" >&2
 		exit 1
 	fi
 	prefix="${AI_TOOLS_PREFIX:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ai-tools}"
@@ -98,10 +101,10 @@ install_npm_cli() {
 
 	if [[ "$version" != "$pinned" ]]; then
 		if ! supply_chain_unverified_allowed; then
-			echo "::error title=unverified install::${package}@${version} requested but the committed lockfile pins ${pinned}; set LGTM_CI_ALLOW_UNVERIFIED=1 to install outside the lockfile" >&2
+			github_annotation "::error title=unverified install::${package}@${version} requested but the committed lockfile pins ${pinned}; set LGTM_CI_ALLOW_UNVERIFIED=1 to install outside the lockfile" >&2
 			exit 1
 		fi
-		echo "::warning title=unverified install::${package}@${version} installed outside the committed lockfile (LGTM_CI_ALLOW_UNVERIFIED=1 set by caller)" >&2
+		github_annotation "::warning title=unverified install::${package}@${version} installed outside the committed lockfile (LGTM_CI_ALLOW_UNVERIFIED=1 set by caller)" >&2
 		echo "Installing ${package}@${version}..."
 		# unverified-fallback: LGTM_CI_ALLOW_UNVERIFIED=1 only; registry-side integrity, no committed lockfile
 		npm install -g --no-fund --no-audit "${package}@${version}"

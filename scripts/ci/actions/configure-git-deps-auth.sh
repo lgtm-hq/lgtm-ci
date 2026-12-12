@@ -26,6 +26,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 : "${GIT_DEPS_HOST:?GIT_DEPS_HOST is required}"
 : "${GIT_DEPS_USERNAME:=x-access-token}"
@@ -35,12 +38,12 @@ set -euo pipefail
 GIT_DEPS_HOST="${GIT_DEPS_HOST,,}"
 host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?$'
 if [[ ! "$GIT_DEPS_HOST" =~ $host_re ]]; then
-	echo "::error title=git-deps-host::not a bare host[:port] - '${GIT_DEPS_HOST}'"
+	github_annotation "::error title=git-deps-host::not a bare host[:port] - '${GIT_DEPS_HOST}'"
 	exit 1
 fi
 user_re='^[A-Za-z0-9._-]+$'
 if [[ ! "$GIT_DEPS_USERNAME" =~ $user_re ]]; then
-	echo "::error title=git-deps-username::not a plain username - '${GIT_DEPS_USERNAME}'"
+	github_annotation "::error title=git-deps-username::not a plain username - '${GIT_DEPS_USERNAME}'"
 	exit 1
 fi
 

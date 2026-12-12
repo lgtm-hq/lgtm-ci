@@ -30,6 +30,9 @@
 [[ -n "${_LGTM_CI_GITHUB_COMMENT_SANITIZE_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_GITHUB_COMMENT_SANITIZE_LOADED=1
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 _COMMENT_SANITIZE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/comment_sanitize.py"
 # Looked up, not run: a script that checks its own python3 first (as
 # run-lintro-audit.sh does) must not have it started by sourcing this file.
@@ -132,7 +135,7 @@ _comment_read_number() {
 	elif [[ "$kind" == decimal && "$keep" =~ ^[a-z/]{1,8}$ && "$value" == "$keep" ]]; then
 		printf -v "$var" '%s' "$keep"
 	else
-		echo "::warning::The report's ${label} value is not a number; the comment says so" >&2
+		github_annotation "::warning::The report's ${label} value is not a number; the comment says so" >&2
 		printf -v "$var" '0'
 		COMMENT_UNREADABLE+=("$label")
 	fi

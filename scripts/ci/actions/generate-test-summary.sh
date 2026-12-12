@@ -38,6 +38,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source shared libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -47,10 +50,8 @@ if [[ -f "$LIB_DIR/github/format.sh" ]]; then
 	source "$LIB_DIR/github/format.sh"
 fi
 
-if [[ -f "$LIB_DIR/github/output.sh" ]]; then
-	# shellcheck source=../lib/github/output.sh
-	source "$LIB_DIR/github/output.sh"
-fi
+# shellcheck source=../lib/github/output.sh
+source "$LIB_DIR/github/output.sh"
 
 # shellcheck source=../lib/github/comment_sanitize.sh
 source "$LIB_DIR/github/comment_sanitize.sh"
@@ -509,7 +510,7 @@ else
 	if [[ "$COVERAGE_PROVIDED" == "true" ]]; then
 		msg="COVERAGE_PERCENT is set but COVERAGE_ENABLED=false; coverage sections omitted. Pass coverage-enabled: true to include them."
 		if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-			echo "::warning::${msg}"
+			github_annotation "::warning::${msg}"
 		else
 			echo "WARNING: ${msg}" >&2
 		fi
@@ -575,7 +576,7 @@ if [[ "$COVERAGE_ENABLED" == "true" && "$COVERAGE_PROVIDED" == "true" ]]; then
 	HISTORY_SUMMARY+=" · ${COVERAGE_DISPLAY} cov"
 fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "history-summary=${HISTORY_SUMMARY}" >>"$GITHUB_OUTPUT"
+	set_github_output history-summary "${HISTORY_SUMMARY}"
 fi
 
 if [[ -n "${COMMENT_OUTPUT:-}" ]]; then

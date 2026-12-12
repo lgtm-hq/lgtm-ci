@@ -88,10 +88,10 @@ write_audit_github_output() {
 
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		{
-			echo "has-vulns=${has_vulns}"
-			echo "audit-failed=${audit_failed}"
-			echo "format-failed=${format_failed}"
-			echo "exit-code=${exit_code}"
+			printf '%s\n' "has-vulns=${has_vulns}"
+			printf '%s\n' "audit-failed=${audit_failed}"
+			printf '%s\n' "format-failed=${format_failed}"
+			printf '%s\n' "exit-code=${exit_code}"
 			if [[ "${exit_code}" -eq 0 ]]; then
 				echo "status=passed"
 			else
@@ -295,7 +295,7 @@ if [[ "${results_parse_status}" != "ok" ]]; then
 fi
 results_v1_validate "${RESULTS_OUTPUT}"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "results-json=${RESULTS_OUTPUT}" >>"${GITHUB_OUTPUT}"
+	set_github_output results-json "${RESULTS_OUTPUT}"
 fi
 log_info "results.v1 written: ${RESULTS_OUTPUT}"
 

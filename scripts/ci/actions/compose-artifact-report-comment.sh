@@ -31,6 +31,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # shellcheck source=../lib/github/comment_chrome.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/github/comment_chrome.sh"
 
@@ -67,7 +70,7 @@ emit() {
 }
 
 if [[ -z "$REPORT_FILE" || ! -f "$REPORT_FILE" || ! -s "$REPORT_FILE" ]]; then
-	echo "::warning::report file not found or empty: ${REPORT_FILE:-<unset>} — skipping report comment"
+	github_annotation "::warning::report file not found or empty: ${REPORT_FILE:-<unset>} — skipping report comment"
 	printf '' | emit
 	exit 0
 fi

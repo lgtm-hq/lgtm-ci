@@ -61,6 +61,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Byte semantics for every length below; multibyte text passes through as bytes.
 export LC_ALL=C
 # Bash 5.2 expands & in ${var//pattern/replacement} to the match; the HTML
@@ -93,7 +96,7 @@ RUN_URL="${RUN_URL:-}"
 for pair in "HISTORY_LIMIT=$HISTORY_LIMIT" "HISTORY_MAX_BYTES=$HISTORY_MAX_BYTES" \
 	"RUN_ID=$RUN_ID" "RUN_ATTEMPT=$RUN_ATTEMPT" "RUN_NUMBER=$RUN_NUMBER"; do
 	if [[ ! "${pair#*=}" =~ ^[0-9]+$ ]]; then
-		echo "::error::post-pr-comment-history: ${pair%%=*} must be a non-negative integer, got '${pair#*=}'" >&2
+		github_annotation "::error::post-pr-comment-history: ${pair%%=*} must be a non-negative integer, got '${pair#*=}'" >&2
 		exit 1
 	fi
 done
@@ -104,11 +107,11 @@ if ((${#HISTORY_MAX_BYTES} > ${#COMMENT_MAX_BYTES})) || ((HISTORY_MAX_BYTES > CO
 	HISTORY_MAX_BYTES=$COMMENT_MAX_BYTES
 fi
 if [[ "$HISTORY_LATEST_ONLY" != "true" && "$HISTORY_LATEST_ONLY" != "false" ]]; then
-	echo "::error::post-pr-comment-history: HISTORY_LATEST_ONLY must be true or false, got '${HISTORY_LATEST_ONLY}'" >&2
+	github_annotation "::error::post-pr-comment-history: HISTORY_LATEST_ONLY must be true or false, got '${HISTORY_LATEST_ONLY}'" >&2
 	exit 1
 fi
 if [[ ! -f "$NEW_BODY_FILE" ]]; then
-	echo "::error::post-pr-comment-history: NEW_BODY_FILE not found: ${NEW_BODY_FILE}" >&2
+	github_annotation "::error::post-pr-comment-history: NEW_BODY_FILE not found: ${NEW_BODY_FILE}" >&2
 	exit 1
 fi
 # Sentinel fields are space-delimited; a value with whitespace would not parse back.

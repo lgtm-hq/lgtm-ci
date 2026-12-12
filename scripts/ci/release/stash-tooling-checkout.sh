@@ -28,6 +28,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # file_sha256: sha256sum when present, else shasum -a 256.
 # shellcheck source=../lib/network/checksum.sh
@@ -38,7 +41,7 @@ source "${SCRIPT_DIR}/../lib/network/checksum.sh"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 fail() {
-	printf '::error title=tooling stash::%s\n' "$*"
+	github_annotation "::error title=tooling stash::$*"
 	exit 1
 }
 

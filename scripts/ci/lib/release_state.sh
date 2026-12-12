@@ -28,6 +28,12 @@
 [[ -n "${_LGTM_CI_RELEASE_STATE_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_RELEASE_STATE_LOADED=1
 
+# shellcheck source=annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/annotation.sh"
+
+# shellcheck source=github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/github/output.sh"
+
 # Squash merges append " (#123)"; the version may carry a prerelease.
 readonly RS_RELEASE_TITLE_RE='^chore\(release\): version ([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)( \(#[0-9]+\))?$'
 readonly RS_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
@@ -40,10 +46,10 @@ rs_fail() {
 	local title="$1" reason
 	shift
 	# stderr: callers capture stdout, and the runner reads commands on both.
-	echo "::error title=${title}::$*" >&2
+	github_annotation "::error title=${title}::$*" >&2
 	reason="$(printf '%s' "$title" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-')"
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-		echo "failure-reason=${reason}" >>"$GITHUB_OUTPUT"
+		set_github_output failure-reason "${reason}"
 	fi
 	return 1
 }
@@ -63,7 +69,7 @@ rs_keep_first_reason() {
 	local original="$1" now
 	now="$(rs_last_failure_reason)"
 	if [[ -n "$original" && -n "$now" && "$now" != "$original" && -n "${GITHUB_OUTPUT:-}" ]]; then
-		echo "failure-reason=${original}, then ${now}" >>"$GITHUB_OUTPUT"
+		set_github_output failure-reason "${original}, then ${now}"
 	fi
 }
 

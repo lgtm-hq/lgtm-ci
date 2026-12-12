@@ -28,6 +28,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # shellcheck source=../lib/github/comment_chrome.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/github/comment_chrome.sh"
 
@@ -72,7 +75,7 @@ if [[ -n "${SUMMARY_FILE:-}" ]]; then
 	if [[ -f "$SUMMARY_FILE" && -s "$SUMMARY_FILE" ]]; then
 		SUMMARY_TEXT="$(cat "$SUMMARY_FILE")"
 	else
-		echo "::warning::summary-file not found or empty: ${SUMMARY_FILE}"
+		github_annotation "::warning::summary-file not found or empty: ${SUMMARY_FILE}"
 	fi
 fi
 if [[ -z "$SUMMARY_TEXT" && -n "${SUMMARY:-}" ]]; then

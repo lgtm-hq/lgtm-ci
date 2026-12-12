@@ -11,6 +11,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 override="${TOOLING_REF_OVERRIDE:-}"
 if [[ -z "${override}" ]]; then
 	exit 0
@@ -21,4 +24,4 @@ msg="tooling-ref is no longer required; remove it to track the workflow pin auto
 if [[ -n "${resolved}" && "${override}" != "${resolved}" ]]; then
 	msg="${msg} (override ${override} differs from workflow pin ${resolved})"
 fi
-echo "::warning title=tooling-ref override::${msg}"
+github_annotation "::warning title=tooling-ref override::${msg}"

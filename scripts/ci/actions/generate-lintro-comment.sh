@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 # shellcheck source=../lib/github/comment_sanitize.sh
 source "$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)/../lib/github/comment_sanitize.sh"
 
@@ -99,7 +102,7 @@ if [[ -n "$TOTAL_ISSUES" ]]; then
 	fi
 fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "history-summary=${HISTORY_SUMMARY}" >>"$GITHUB_OUTPUT"
+	set_github_output history-summary "${HISTORY_SUMMARY}"
 fi
 
 if [[ -n "${COMMENT_OUTPUT:-}" ]]; then

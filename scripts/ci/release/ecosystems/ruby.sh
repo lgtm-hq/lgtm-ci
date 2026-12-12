@@ -14,6 +14,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../../lib"
 
@@ -74,7 +77,7 @@ fi
 # as '.pre.'; see the Gemfile.lock section below).
 LOCK_VERSION="${NEXT_VERSION//-/.pre.}"
 if [[ -f "Gemfile.lock" && ! "$LOCK_VERSION" =~ ^[0-9A-Za-z]+(\.[0-9A-Za-z]+)*$ ]]; then
-	echo "::error::[ruby] NEXT_VERSION '${NEXT_VERSION}' is not a RubyGems version" >&2
+	github_annotation "::error::[ruby] NEXT_VERSION '${NEXT_VERSION}' is not a RubyGems version" >&2
 	exit 1
 fi
 
@@ -170,7 +173,7 @@ if [[ "$LOCK_RC" -ne 0 ]]; then
 	4) LOCK_REASON="${GEM_NAME} has a non-RubyGems version:${LOCK_DETAIL#invalid version:}" ;;
 	*) LOCK_REASON="awk exited ${LOCK_RC}: ${LOCK_DETAIL}" ;;
 	esac
-	echo "::error::[ruby] Cannot update Gemfile.lock: ${LOCK_REASON}. Gemfile.lock was" \
+	github_annotation "::error::[ruby] Cannot update Gemfile.lock: ${LOCK_REASON}. Gemfile.lock was" \
 		"not changed." >&2
 	exit 1
 fi

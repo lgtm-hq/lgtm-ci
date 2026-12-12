@@ -10,6 +10,9 @@
 [[ -n "${_LGTM_CI_TESTING_PARSE_JUNIT_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_TESTING_PARSE_JUNIT_LOADED=1
 
+# shellcheck source=../../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../annotation.sh"
+
 # The whole-report coverage check (#1692) is extract.sh's; it is loaded here so
 # that no caller builds a results.v1 document without it.
 # shellcheck source=../coverage/extract.sh
@@ -276,7 +279,7 @@ junit_artifact_results_v1() {
 		reason="$(jq -r '.reason // "unknown"' "$scratch")"
 		shown="${MATRIX_VALUE:-artifact}"
 		shown="${shown//[^A-Za-z0-9._ +@=-]/?}"
-		echo "::warning title=JUnit report unreadable::${shown}: ${reason}" >&2
+		github_annotation "::warning title=JUnit report unreadable::${shown}: ${reason}" >&2
 		RESULTS_TOOL=junit RESULTS_RUNNER=junit-artifact RESULTS_PARSE_STATUS=invalid \
 			TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" \
 			TESTS_XPASSED="" TESTS_DURATION_MS=0 COVERAGE_LINES="" COVERAGE_BRANCHES="" \

@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
+
 : "${WORKSPACE:=true}"
 : "${FEATURES:=--all-features}"
 : "${EXTRA_ARGS:=}"
@@ -43,7 +46,7 @@ exit_code=$?
 set -e
 
 if [[ -n "${GITHUB_ENV:-}" ]]; then
-	echo "RUST_COVERAGE_EXIT_CODE=$exit_code" >>"$GITHUB_ENV"
+	set_github_env RUST_COVERAGE_EXIT_CODE "$exit_code"
 fi
 
 exit "$exit_code"

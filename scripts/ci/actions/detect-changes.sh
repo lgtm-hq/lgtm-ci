@@ -67,10 +67,8 @@ write_changes_outputs() {
 		exit 1
 	fi
 
-	{
-		echo "changes=${json}"
-		echo "any-changed=${any}"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output changes "${json}"
+	set_github_output any-changed "${any}"
 }
 
 load_filters_text() {
@@ -220,12 +218,10 @@ resolve_step() {
 		fi
 	fi
 
-	echo "fail-open=${fail_open}" >>"$GITHUB_OUTPUT"
+	set_github_output fail-open "${fail_open}"
 	set_github_output_multiline "filter-names" "$(printf '%s\n' "${names[@]}")"
-	{
-		echo "base=${base_sha}"
-		echo "ref=${head_sha}"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output base "${base_sha}"
+	set_github_output ref "${head_sha}"
 }
 
 map_step() {

@@ -12,8 +12,12 @@ readonly _LGTM_CI_INSTALLER_VERSION_LOADED=1
 
 # Fallbacks
 command_exists() { command -v "$1" >/dev/null 2>&1; }
-log_info() { echo "[INFO] $*" >&2; }
-log_success() { echo "[SUCCESS] $*" >&2; }
+
+# Installer callers have always used plain INFO and SUCCESS prefixes.
+# shellcheck source=../log.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../log.sh" || return 1
+log_info() { _log_line "" INFO "$*"; }
+log_success() { _log_line "" SUCCESS "$*"; }
 
 # =============================================================================
 # Version checking

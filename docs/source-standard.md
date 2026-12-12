@@ -1,7 +1,19 @@
-# Python source standard
+# CI source standard
 
-The Python under `scripts/ci` follows the repository's Python standard (#1626). Two parts of it
-are enforced in CI; the rest is recorded here with the decisions taken.
+## Shell logging and workflow commands
+
+The source standard check rejects `echo -e`, including combined flags such as `-ne`, in CI
+shell scripts and the sources of generated inline blocks. Use `log_info "$message"` or the
+appropriate level. Each call prints one line, showing carriage returns and line feeds as
+`\r` and `\n`. Backslashes stay literal. For a multi-line message, make one call per line.
+
+Use a fixed format such as `printf '%s\n' "$value"` for literal file output. Even plain
+`echo` can interpret backslashes when Bash enables `xpg_echo`. Use `set_github_output` for a
+single line, `set_github_output_multiline` for multiple lines and `set_github_env` for either.
+
+Use `github_annotation "::warning::$message"` from `scripts/ci/lib/annotation.sh` for workflow
+commands. It escapes percent signs before CR and LF so the runner decodes the data only once.
+Keep the command name and properties fixed.
 
 ## Enforced: the `🐍 Source Standard` job
 
@@ -42,9 +54,9 @@ missing, then imports `apt_failover.py`, `apt_lag.py`, `apt_mirrors.py`, `apt_re
 `apt_sources.py` and `apt_stream.py` from there (the imports carry `noqa: E402` and pylint's
 `wrong-import-position` disable). `apt_lag.py` loads `apt_mirrors.py` and `apt_stream.py`,
 `apt_mirrors.py` loads `apt_failover.py` and `apt_sources.py`, `apt_record.py` loads
-`apt_failover.py`, and `apt_failover.py` loads `apt_sources.py`, through a `try`/`except ImportError`
-fallback that inserts the same directory. No module under `scripts/ci` is bound to a single file
-today.
+`apt_failover.py`, and `apt_failover.py` loads `apt_sources.py`, through a
+`try`/`except ImportError` fallback that inserts the same directory. No module under
+`scripts/ci` is bound to a single file today.
 
 `apt_helper.py` and the modules it loads (`apt_stream.py`, `apt_sources.py`, `apt_mirrors.py`,
 `apt_failover.py`, `apt_record.py`, `apt_lag.py`) run on whatever `python3` the runner has, which

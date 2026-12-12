@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 : "${SITE_ARTIFACT_PATH:=}"
 : "${LYCHEE_PATHS:=.}"
@@ -23,4 +26,4 @@ else
 	fi
 fi
 
-echo "path=$resolved" >>"$GITHUB_OUTPUT"
+set_github_output path "$resolved"

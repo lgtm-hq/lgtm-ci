@@ -52,7 +52,7 @@ CANARY_PREPARE_GATE_STEP_SCRIPTS=(
 #     reusable a job's display name claims;
 #   - the step scripts above;
 #   - the canary's classifier: its entrypoint, scripts/ci/canary/ and the
-#     libraries the canary process sources (the signatures it reads, log.sh,
+#     libraries the canary process sources (the signatures, log.sh, annotation.sh,
 #     github/output.sh and cosign.sh), so a pull request that edits them
 #     cannot use this excuse on itself. A test walks every `source` and `.`
 #     from the entrypoint and scripts/ci/canary/ transitively and fails when
@@ -63,6 +63,7 @@ CANARY_PREPARE_GATE_WATCHED=(
 	"${CANARY_PREPARE_GATE_STEP_SCRIPTS[@]}"
 	scripts/ci/canary/
 	scripts/ci/actions/external-canary.sh
+	scripts/ci/lib/annotation.sh
 	scripts/ci/lib/cosign.sh
 	scripts/ci/lib/github/output.sh
 	scripts/ci/lib/infra-signatures.sh

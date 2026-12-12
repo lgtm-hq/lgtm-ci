@@ -47,6 +47,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:=post}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,7 +93,7 @@ if [[ "$STEP" == "read-file" ]]; then
 	: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 	echo "file_provided=true" >>"$GITHUB_OUTPUT"
 	if [[ ! -f "$COMMENT_FILE" ]]; then
-		echo "::warning::Comment file not found: $(comment_body_command_value "$COMMENT_FILE")"
+		github_annotation "::warning::Comment file not found: ${COMMENT_FILE//::/: :}"
 		echo "body=" >>"$GITHUB_OUTPUT"
 	else
 		# The file as the earlier heredoc framing delivered it: every byte
@@ -102,7 +105,7 @@ if [[ "$STEP" == "read-file" ]]; then
 			comment_body_without_token cat "$COMMENT_FILE" || exit 1
 			printf x
 		)"; then
-			echo "::error::Cannot read comment file: $(comment_body_command_value "$COMMENT_FILE")"
+			github_annotation "::error::Cannot read comment file: ${COMMENT_FILE//::/: :}"
 			exit 1
 		fi
 		body="${body%x}"
@@ -140,7 +143,7 @@ if [[ "$STEP" == "pr-number" ]]; then
 		exit 1
 	fi
 
-	echo "number=$PR_NUMBER" >>"$GITHUB_OUTPUT"
+	set_github_output number "$PR_NUMBER"
 	exit 0
 fi
 
@@ -323,7 +326,7 @@ resolve_poster() {
 	fi
 	POSTER_LOGIN=""
 	POSTER_ID=""
-	echo "::warning::post-pr-comment: could not determine the account this token posts as (GraphQL viewer: ${reason}); no existing comment is updated or deleted (upsert posts a new comment, update and delete-on-empty skip)"
+	github_annotation "::warning::post-pr-comment: could not determine the account this token posts as (GraphQL viewer: ${reason}); no existing comment is updated or deleted (upsert posts a new comment, update and delete-on-empty skip)"
 }
 
 # Put BLOCK into BODY under its first heading: the first line that is not
@@ -428,7 +431,7 @@ fields_fallback() {
 	fi
 	FIELDS_BLOCK="> ⚠️ \`comment-fields\` could not be read: ${reason}${link}"
 	FIELDS_STAMP="$FIELDS_UNREADABLE_STAMP"
-	echo "::warning title=comment-fields::comment-fields could not be read: ${reason}; no field is shown"
+	github_annotation "::warning title=comment-fields::comment-fields could not be read: ${reason}; no field is shown"
 }
 
 # Run the renderer into FIELDS_BLOCK and FIELDS_STAMP. Never fails: a missing
@@ -723,7 +726,7 @@ compose_result() {
 # The one ::error when not even the notice can be posted; nothing is posted.
 # Usage: notice_failed REASON
 notice_failed() {
-	echo "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. The notice that would replace it cannot be posted: $(comment_body_command_value "$1"). Nothing was posted; the previous comment is unchanged."
+	github_annotation "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. The notice that would replace it cannot be posted: ${1//::/: :}. Nothing was posted; the previous comment is unchanged."
 	exit 1
 }
 
@@ -743,7 +746,7 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 		-H "Accept: application/vnd.github+json" \
 		"/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100" |
 		jq -s 'add // []'); then
-		echo "::error::Could not list comments on PR #${PR_NUMBER}; refusing to post without knowing which comment is ours"
+		github_annotation "::error::Could not list comments on PR #${PR_NUMBER}; refusing to post without knowing which comment is ours"
 		exit 1
 	fi
 
@@ -893,9 +896,9 @@ fi
 # Usage: write_failed [MESSAGE]
 write_failed() {
 	if [[ "$REPLACED" == "true" ]]; then
-		echo "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. Posting the notice that replaces it failed too (${1:-the API call failed}); the previous comment is unchanged."
+		github_annotation "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. Posting the notice that replaces it failed too (${1:-the API call failed}); the previous comment is unchanged."
 	elif [[ -n "${1:-}" ]]; then
-		echo "::error::${1}"
+		github_annotation "::error::${1}"
 	fi
 	exit 1
 }
@@ -933,8 +936,8 @@ else
 	exit 0
 fi
 
-echo "comment-id=$COMMENT_ID" >>"$GITHUB_OUTPUT"
-echo "comment-url=$COMMENT_URL" >>"$GITHUB_OUTPUT"
+set_github_output comment-id "$COMMENT_ID"
+set_github_output comment-url "$COMMENT_URL"
 
 # History mode: the survivor now holds this run's result, so our other marker
 # comments can go. A failed write exits above and deletes nothing.
@@ -948,7 +951,7 @@ if [[ "${DELETE_DUPLICATES:-false}" == "true" ]]; then
 			"/repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" 2>&1 >/dev/null); then
 			echo "Deleted duplicate comment $comment_id"
 		elif [[ "$DELETE_ERROR" == *"HTTP 404"* || "$DELETE_ERROR" == *"HTTP 403"* ]]; then
-			echo "::warning::Could not delete duplicate comment ${comment_id}: ${DELETE_ERROR}"
+			github_annotation "::warning::Could not delete duplicate comment ${comment_id}: ${DELETE_ERROR}"
 		else
 			echo "$DELETE_ERROR" >&2
 			exit 1
@@ -959,6 +962,6 @@ fi
 # The notice is up and the stale result is gone; the step still fails, so an
 # oversized report turns the job red as an unposted one did before (#1705).
 if [[ "$REPLACED" == "true" ]]; then
-	echo "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. A notice with no result was posted in its place (comment ${COMMENT_ID}); see this run's log for the outcome."
+	github_annotation "::error title=post-pr-comment::Summary too long to post: GitHub accepts at most $(group_digits "$COMMENT_MAX_BYTES") bytes in one comment, and the ${REPLACED_TEXT}. A notice with no result was posted in its place (comment ${COMMENT_ID}); see this run's log for the outcome."
 	exit 1
 fi

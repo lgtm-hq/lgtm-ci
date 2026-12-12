@@ -35,6 +35,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/log.sh
 source "$SCRIPT_DIR/../lib/log.sh"
@@ -95,7 +98,7 @@ validated_extra_hosts() {
 # failure notifier can skip a run whose failing hosts the tracking issue
 # already reports.
 report_result() {
-	[[ -z "${GITHUB_OUTPUT:-}" ]] || echo "result=$1" >>"$GITHUB_OUTPUT"
+	[[ -z "${GITHUB_OUTPUT:-}" ]] || set_github_output result "$1"
 }
 
 # Run one tracking-issue function. Any failure in it (listing, reading,

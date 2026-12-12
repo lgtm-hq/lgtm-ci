@@ -23,16 +23,25 @@ readonly LGTM_CI_NC='\033[0m' # No Color
 # Logging functions
 # =============================================================================
 
+# Only the colour constants contain intentional escapes. Exported functions
+# also run in child shells without those constants, where the prefix is plain.
+_log_line() {
+	local colour="$1" level="$2" message="$3"
+	message="${message//$'\r'/\\r}"
+	message="${message//$'\n'/\\n}"
+	printf '%b[%s]%b %s\n' "$colour" "$level" "${colour:+${LGTM_CI_NC-}}" "$message" >&2
+}
+
 log_info() {
-	echo -e "${LGTM_CI_BLUE}[INFO]${LGTM_CI_NC} $*" >&2
+	_log_line "${LGTM_CI_BLUE-}" INFO "$*"
 }
 
 log_success() {
-	echo -e "${LGTM_CI_GREEN}[SUCCESS]${LGTM_CI_NC} $*" >&2
+	_log_line "${LGTM_CI_GREEN-}" SUCCESS "$*"
 }
 
 log_warn() {
-	echo -e "${LGTM_CI_YELLOW}[WARN]${LGTM_CI_NC} $*" >&2
+	_log_line "${LGTM_CI_YELLOW-}" WARN "$*"
 }
 
 # Alias for backwards compatibility
@@ -41,7 +50,7 @@ log_warning() {
 }
 
 log_error() {
-	echo -e "${LGTM_CI_RED}[ERROR]${LGTM_CI_NC} $*" >&2
+	_log_line "${LGTM_CI_RED-}" ERROR "$*"
 }
 
 log_verbose() {
@@ -50,7 +59,7 @@ log_verbose() {
 	local verbose_val="${VERBOSE:-}"
 	local verbose_lower
 	verbose_lower=$(printf '%s' "$verbose_val" | tr '[:upper:]' '[:lower:]')
-	[[ "$verbose_val" == "1" || "$verbose_lower" == "true" ]] && echo -e "${LGTM_CI_BLUE}[VERBOSE]${LGTM_CI_NC} $*" >&2 || true
+	[[ "$verbose_val" == "1" || "$verbose_lower" == "true" ]] && _log_line "${LGTM_CI_BLUE-}" VERBOSE "$*" || true
 }
 
 # Exit with error message
@@ -70,5 +79,5 @@ die_unknown_step() {
 # =============================================================================
 # Export functions
 # =============================================================================
-export -f log_info log_success log_warn log_warning log_error log_verbose die
+export -f _log_line log_info log_success log_warn log_warning log_error log_verbose die
 export -f die_unknown_step
