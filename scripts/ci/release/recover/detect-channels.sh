@@ -42,6 +42,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
+
 : "${TAG:?TAG is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 VERSION="${VERSION:-${TAG#v}}"
@@ -228,9 +231,9 @@ done
 echo "$table"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 	{
-		echo "## Release recovery: channel detection (${TAG})"
+		printf '%s\n' "## Release recovery: channel detection (${TAG})"
 		echo ""
-		echo "$table"
+		printf '%s\n' "$table"
 	} >>"${GITHUB_STEP_SUMMARY}"
 fi
 
@@ -249,11 +252,9 @@ if ((${#UNRESUMABLE[@]} > 0)); then
 	)]"
 fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	{
-		echo "missing=${missing_json}"
-		echo "missing_count=$((${#MISSING[@]}))"
-		echo "unresumable=${unresumable_json}"
-	} >>"${GITHUB_OUTPUT}"
+	set_github_output missing "${missing_json}"
+	set_github_output missing_count "$((${#MISSING[@]}))"
+	set_github_output unresumable "${unresumable_json}"
 fi
 echo "Missing channels: ${missing_json}"
 echo "Unresumable channels: ${unresumable_json}"

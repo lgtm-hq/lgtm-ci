@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Fail on Python under ``scripts/ci`` that breaks the source standard (#1626).
+"""Fail on CI source that breaks the source standard (#1626).
 
 Usage: validate_source_standard.py [--repo-root DIR] [--exceptions FILE]
     [--base-exceptions FILE | --base-ref REV] [--summary]
 
-Reads every ``*.py`` file under ``scripts/ci`` and reports two rules:
+Checks CI scripts and sources of generated inline blocks.
+
+``echo-escapes``
+    Reject echo -e, shopt -s xpg_echo and printf %b with variable data.
 
 ``missing-docstring``
     A module, class or function without a docstring. Private and nested
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -55,7 +59,8 @@ LIMIT = 400
 EXCEPTIONS = HERE / "module-length-exceptions.txt"
 EXCEPTIONS_PATH = "scripts/ci/quality/module-length-exceptions.txt"
 SCRIPT_PATH = "scripts/ci/quality/validate_source_standard.py"
-RULES = ("missing-docstring", "module-length")
+RULES = ("missing-docstring", "module-length", "echo-escapes")
+standard_shell = importlib.import_module("standard_shell")
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 DOCUMENTED_BY_CLASS = "__init__"
 
@@ -113,14 +118,34 @@ def missing_docstrings(relative: str, tree: ast.Module) -> list[Offence]:
     return offences
 
 
+def shell_offences(repo: Path, errors: list[str]) -> list[Offence]:
+    """Check shell scripts, installer templates and generated block sources."""
+    paths = set((repo / SOURCE).rglob("*.sh"))
+    paths.update((repo / SOURCE).rglob("*.sh.in"))
+    paths.update((repo / SOURCE / "bootstrap").glob("*.y*ml"))
+    paths.update((repo / ".github/actions").rglob("*.sh"))
+    found = []
+    for path in sorted(paths):
+        relative = path.relative_to(repo).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            errors.append(f"{relative}:1: does not read: {error}")
+            continue
+        for line in standard_shell.escape_lines(text):
+            what = "use printf with a fixed %s format or one log call per line"
+            found.append(Offence(relative, line, RULES[2], what))
+    return found
+
+
 def check(repo: Path) -> tuple[list[Offence], dict[str, int], list[str]]:
-    """Scan every Python file under ``scripts/ci``.
+    """Scan CI scripts and inline sources.
 
     Args:
         repo: The repository root.
 
     Returns:
-        The docstring offences, the line count of each module over ``LIMIT``,
+        The source offences, the line count of each module over ``LIMIT``,
         and one error per file that does not read or parse (or one error when
         the repository has no ``scripts/ci`` directory).
     """
@@ -148,6 +173,7 @@ def check(repo: Path) -> tuple[list[Offence], dict[str, int], list[str]]:
         lines = len(text.splitlines())
         if lines > LIMIT:
             long[relative] = lines
+    offences.extend(shell_offences(repo=repo, errors=errors))
     return offences, long, errors
 
 
@@ -323,12 +349,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     errors.extend(_ratchet_errors(listed, base_text, base_name))
     length_lines = compare(long, listed)
     if args.summary:
-        print(f"{RULES[0]}: {len(offences)}")
+        for rule in (RULES[0], RULES[2]):
+            print(f"{rule}: {sum(item.rule == rule for item in offences)}")
         counts = f"{len(long)} modules over {LIMIT} lines, {len(listed)} listed"
         print(f"{RULES[1]}: {counts}")
     lines = errors + [offence.render() for offence in offences] + length_lines
     if lines:
-        print("Python source under scripts/ci that breaks the source standard (#1626):")
+        print("CI source that breaks the source standard:")
         print("\n".join(lines))
         print(
             "Add a Google-style docstring to every module, class and function; split "
@@ -336,7 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "fits.",
         )
         return 1
-    print("OK: scripts/ci Python source meets the source standard")
+    print("OK: CI source meets the source standard")
     return 0
 
 

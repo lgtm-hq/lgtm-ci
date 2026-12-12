@@ -74,6 +74,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/github/output.sh
 source "${SCRIPT_DIR}/../lib/github/output.sh"
@@ -139,9 +142,9 @@ notice_review_not_completed() {
 		effect="This check fails because the workflow runs with blocking: true."
 	fi
 	local body="AI review did not complete: ${reason}${size}. ${effect} ${hint}"
-	echo "::warning::${body}"
+	github_annotation "::warning::${body}"
 	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-		echo "> :warning: ${body}" >>"$GITHUB_STEP_SUMMARY"
+		printf '%s\n' "> :warning: ${body}" >>"$GITHUB_STEP_SUMMARY"
 	fi
 	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
 	local comments="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
@@ -165,7 +168,7 @@ notice_review_not_completed() {
 	fi
 	GH_TOKEN="$GITHUB_TOKEN" bounded_gh api --method POST "$comments" \
 		-f body="$comment_body" >/dev/null 2>&1 ||
-		echo "::warning::could not post the not-completed comment on PR #${PR_NUMBER}"
+		github_annotation "::warning::could not post the not-completed comment on PR #${PR_NUMBER}"
 }
 
 # Record a not-completed outcome (lintro did not run, so exit-code is 0),
@@ -465,10 +468,10 @@ if [[ "$STEP" == "run" ]]; then
 
 	fail_job=false
 	if [[ "$outcome" == "broken" ]]; then
-		echo "::error::lintro review exited ${exit_code} (unexpected; not the documented 0/1/2 contract)"
+		github_annotation "::error::lintro review exited ${exit_code} (unexpected; not the documented 0/1/2 contract)"
 		fail_job=true
 	elif [[ "$outcome" == "no-review" ]]; then
-		echo "::warning::lintro review produced no review (exit 2${error_kind:+; kind=${error_kind}})"
+		github_annotation "::warning::lintro review produced no review (exit 2${error_kind:+; kind=${error_kind}})"
 		if [[ "$error_kind" == auth_failed ]]; then
 			echo "::error::Selected review authentication failed. Renew the selected session or review key; no credential or billing fallback was attempted."
 			fail_job=true
@@ -486,10 +489,10 @@ if [[ "$STEP" == "run" ]]; then
 	elif [[ "$outcome" == "incomplete" ]]; then
 		covered="$(jq -r '.coverage.covered_at_head // empty' "$out_file" 2>/dev/null || true)"
 		eligible="$(jq -r '.coverage.eligible // empty' "$out_file" 2>/dev/null || true)"
-		echo "::error::lintro review incomplete (${covered:-?}/${eligible:-?} files covered at HEAD); next round resumes"
+		github_annotation "::error::lintro review incomplete (${covered:-?}/${eligible:-?} files covered at HEAD); next round resumes"
 		fail_job=true
 	elif [[ "$outcome" == "findings" ]]; then
-		echo "::notice::lintro review produced findings (exit 1${verdict:+; verdict=${verdict}})"
+		github_annotation "::notice::lintro review produced findings (exit 1${verdict:+; verdict=${verdict}})"
 		if [[ "$blocking" == "true" ]]; then
 			# Changes-requested is the blocking signal. P1 findings (exit 1)
 			# without an explicit verdict are treated as changes-requested.

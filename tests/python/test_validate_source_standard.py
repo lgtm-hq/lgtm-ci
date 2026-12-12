@@ -24,7 +24,7 @@ SCRIPT_PATH = "scripts/ci/quality/validate_source_standard.py"
 DOCUMENTED = '"""A module."""\n'
 LIST = "scripts/ci/quality/module-length-exceptions.txt"
 ENTRY = "scripts/ci/big.py split planned in #1626\n"
-OK = "OK: scripts/ci Python source meets the source standard"
+OK = "OK: CI source meets the source standard"
 
 
 @pytest.fixture(name="check", scope="module")
@@ -453,3 +453,84 @@ def test_script_runs_as_a_file(repo: Path) -> None:
     )
     assert_that(result.returncode).is_equal_to(0)
     assert_that(result.stdout).contains(OK)
+
+
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [
+        ("scripts/ci/x.sh", 'echo -e "$message"'),
+        ("scripts/ci/bootstrap/install.sh.in", "true && echo -ne text"),
+        ("scripts/ci/bootstrap/mint.yml", "  run: echo -n -e text"),
+        (".github/actions/test/guard.sh", "echo \\\n  -e text"),
+    ],
+)
+def test_escape_interpreting_echo_fails(
+    check: ModuleType,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    command: str,
+) -> None:
+    """Reject escape interpretation in scripts and inline block sources."""
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/bash\n{command}\n", encoding="utf-8")
+    assert_that(run(check, repo, "--summary")).is_equal_to(1)
+    assert_that(capsys.readouterr().out).contains(
+        f"{name}:2: [echo-escapes]",
+        "echo-escapes: 1",
+    )
+
+
+def test_literal_output_passes(check: ModuleType, repo: Path) -> None:
+    """Allow comments, plain echo and fixed printf formats."""
+    write(repo, "ok.sh", "# echo -e is forbidden\necho -n x\nprintf '%s\\n' x\n")
+    assert_that(run(check, repo)).is_equal_to(0)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/bin/echo -e x",
+        'true || ./tools/echo "-ne" x',
+        "shopt -s xpg_echo",
+        "shopt -s extglob xpg_echo",
+        '''printf '%b' "$message"''',
+        '''printf -v result "%s %b" text "${value}"''',
+        '''printf '%b' literal "$next"''',
+        '''printf '%b[%s]%b %s\\n' "$colour" INFO "$reset" "$message"''',
+        "cat <<EOF\necho -e ignored\nEOF\n/bin/echo -e x",
+        "cat <<<word\n/bin/echo -e x",
+    ],
+)
+def test_escape_commands_fail(check: ModuleType, repo: Path, command: str) -> None:
+    """Reject explicit commands that interpret escapes in variable data."""
+    write(repo, "bad.sh", command + "\n")
+    offences = check.shell_offences(repo, [])
+    assert_that([item.line for item in offences]).is_equal_to([command.count("\n") + 1])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'log_info "use echo -e here"',
+        "log_info 'use echo -e here'",
+        "echo ok # echo -e text",
+        "cat <<'EOF'\necho -e text\nEOF",
+        'cat <<-"EOF"\n\t/bin/echo -e x\n\tshopt -s xpg_echo\n\tEOF',
+        "/bin/echo -E text",
+        "/bin/myecho -e x",
+        "shopt -u xpg_echo",
+        "shopt -s extglob",
+        '''printf '%s' "$value"''',
+        '''printf '%%b %s' "$value"''',
+        '''printf '%b %s' '\\n' "$message"''',
+        "printf '%b' '$message'",
+        '''printf '%b' "\\$message"''',
+        '''log_info "shopt -s xpg_echo or printf '%b' $value"''',
+    ],
+)
+def test_escape_mentions_pass(check: ModuleType, repo: Path, command: str) -> None:
+    """Skip quoted examples, comments, heredocs and literal arguments."""
+    write(repo, "ok.sh", command + "\n")
+    assert_that(run(check, repo)).is_equal_to(0)

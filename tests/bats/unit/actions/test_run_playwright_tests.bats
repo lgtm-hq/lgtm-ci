@@ -964,3 +964,12 @@ _cache_entry_env() {
 	run grep -F fixtures "${BATS_TEST_TMPDIR}/calls_rm"
 	assert_failure
 }
+
+@test "assemble-args preserves quoted filter data in the log and output under xpg_echo" {
+	local filter=$'suite\n::error::x' quoted
+	quoted="$(printf '%q' "--grep=$filter")"
+	run env STEP=assemble-args PROJECT="" GREP="$filter" bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_output '[INFO] Playwright filter args: '"$quoted"
+	assert_equal "filter-args=$quoted" "$(cat "$GITHUB_OUTPUT")"
+}

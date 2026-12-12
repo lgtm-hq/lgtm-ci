@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${ARTIFACT_NAME:?ARTIFACT_NAME is required}"
 : "${MATRIX_MODE:?MATRIX_MODE is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
@@ -88,4 +91,4 @@ if [[ -n "$suffix" ]]; then
 fi
 
 echo "Resolved artifact name: ${resolved}"
-echo "artifact-name=${resolved}" >>"$GITHUB_OUTPUT"
+set_github_output artifact-name "${resolved}"

@@ -35,6 +35,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../../lib"
 
@@ -112,12 +115,12 @@ rewrite_manifest() {
 # Usage: manifest_error <rc> <manifest>
 manifest_error() {
 	if [[ "$1" -eq 4 ]]; then
-		echo "::error::[rust] Cannot parse $2 with python3's tomllib, so its version" \
+		github_annotation "::error::[rust] Cannot parse $2 with python3's tomllib, so its version" \
 			"cannot be read or set. TOML 1.1 syntax, such as an inline table over" \
 			"several lines (version = {<newline> workspace = true,<newline>}), needs" \
 			"Python >= 3.15 to parse: write that table on one line." >&2
 	else
-		echo "::error::[rust] Cannot set the version in $2 (see the error above);" \
+		github_annotation "::error::[rust] Cannot set the version in $2 (see the error above);" \
 			"nothing was changed." >&2
 	fi
 	exit 1
@@ -199,19 +202,19 @@ resolve_caller_toolchain() {
 	# -I: nothing from the checkout on sys.path (the script needs stdlib only).
 	channel=$(run_python -I "$SCRIPT_DIR/read-rust-toolchain.py" "$TOOLCHAIN_FILE") || rc=$?
 	if [[ "$rc" -eq 3 ]]; then
-		echo "::error::[rust] ${TOOLCHAIN_FILE} sets [toolchain] path. A toolchain supplied" \
+		github_annotation "::error::[rust] ${TOOLCHAIN_FILE} sets [toolchain] path. A toolchain supplied" \
 			"by the repository cannot run in the release job, which holds the release App" \
 			"token (#1545). Pin an official channel (stable, beta, nightly[-YYYY-MM-DD]" \
 			"or a version such as 1.94.0, optionally with a host triple) instead." >&2
 		exit 1
 	fi
 	if [[ "$rc" -ne 0 ]]; then
-		echo "::error::[rust] Cannot read the toolchain from ${TOOLCHAIN_FILE}." >&2
+		github_annotation "::error::[rust] Cannot read the toolchain from ${TOOLCHAIN_FILE}." >&2
 		exit 1
 	fi
 	[[ -n "$channel" ]] || return 0
 	if [[ ! "$channel" =~ $RUST_CHANNEL_RE ]]; then
-		echo "::error::[rust] ${TOOLCHAIN_FILE} pins channel '${channel}', which is not an" \
+		github_annotation "::error::[rust] ${TOOLCHAIN_FILE} pins channel '${channel}', which is not an" \
 			"official toolchain name (<channel>[-YYYY-MM-DD][-<host triple>], channel" \
 			"stable, beta, nightly or a version such as 1.94.0). The release job runs" \
 			"only official toolchains, since it holds the release App token (#1545)." >&2
@@ -377,7 +380,7 @@ mkdir "$CARGO_ROOT/cwd" "$CARGO_ROOT/home"
 if ! dir_path -L "$(dirname "$CARGO_TOML")" || has_control "$REPLY" ||
 	has_control "$CHECKOUT"; then
 	rm -rf "$CARGO_ROOT"
-	echo "::error::[rust] The path of ${CARGO_TOML} or of the checkout holds a newline" \
+	github_annotation "::error::[rust] The path of ${CARGO_TOML} or of the checkout holds a newline" \
 		"or another control character." >&2
 	exit 1
 fi
@@ -391,14 +394,14 @@ else
 fi
 if [[ "$CARGO_BIN" != /* || "$RUSTC_BIN" != /* ]]; then
 	rm -rf "$CARGO_ROOT"
-	echo "::error::[rust] Cannot find cargo and rustc for toolchain ${TOOLCHAIN}." >&2
+	github_annotation "::error::[rust] Cannot find cargo and rustc for toolchain ${TOOLCHAIN}." >&2
 	exit 1
 fi
 
 # Fail with an ::error and leave every lock untouched. Usage: lock_error <msg...>
 lock_error() {
 	rm -rf "$CARGO_ROOT"
-	echo "::error::[rust] $*" >&2
+	github_annotation "::error::[rust] $*" >&2
 	exit 1
 }
 
@@ -438,7 +441,7 @@ if [[ "$WORKSPACE_ROOT" != /* ]]; then
 	ANY_LOCK="$(checkout_lockfile)"
 	if [[ -z "$ANY_LOCK" ]]; then
 		rm -rf "$CARGO_ROOT"
-		echo "::warning::[rust] cargo cannot determine the workspace of ${CARGO_TOML}" \
+		github_annotation "::warning::[rust] cargo cannot determine the workspace of ${CARGO_TOML}" \
 			"and the checkout holds no Cargo.lock; not regenerating a lock." >&2
 		exit 0
 	fi
@@ -578,7 +581,7 @@ while IFS= read -r PKG; do
 	[[ -n "$PKG" ]] || continue
 	LOCKED="$(locked_version "$LOCKFILE" "$PKG")"
 	if ! grep -Fxq -- "$NEXT_VERSION" <<<"$LOCKED"; then
-		echo "::error::[rust] ${LOCKFILE} records ${PKG} at '${LOCKED//$'\n'/, }'," \
+		github_annotation "::error::[rust] ${LOCKFILE} records ${PKG} at '${LOCKED//$'\n'/, }'," \
 			"expected ${NEXT_VERSION}." >&2
 		exit 1
 	fi

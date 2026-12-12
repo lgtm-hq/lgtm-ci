@@ -16,19 +16,22 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${GH_REPO:?GH_REPO is required}"
 : "${GH_SHA:?GH_SHA is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 # An explicit override wins and needs no workflow identity (GHES has none).
 if [[ -n "${TOOLING_REF:-}" ]]; then
-	echo "ref=${TOOLING_REF}" >>"${GITHUB_OUTPUT}"
+	set_github_output ref "${TOOLING_REF}"
 	exit 0
 fi
 : "${WORKFLOW_SHA:?WORKFLOW_SHA is required when TOOLING_REF is empty}"
 
 if [[ "${GH_REPO}" == "lgtm-hq/lgtm-ci" ]]; then
-	echo "ref=${GH_SHA}" >>"${GITHUB_OUTPUT}"
+	set_github_output ref "${GH_SHA}"
 else
-	echo "ref=${WORKFLOW_SHA}" >>"${GITHUB_OUTPUT}"
+	set_github_output ref "${WORKFLOW_SHA}"
 fi

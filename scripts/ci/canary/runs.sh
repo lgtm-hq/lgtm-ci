@@ -94,12 +94,9 @@ cancel_never_started_run() {
 		log_info "fixture run ${id} (${file}) was not cancelled ($(api_text "$error")); GitHub refuses that for a run it has not queued, and the run is left alone"
 }
 
-# API error text ($1) on one line, for a log message. log_info and log_warn
-# use `echo -e`; doubling each backslash makes them print it as is.
+# API error text ($1) on one line, for a log message.
 api_text() {
-	local text
-	text="$(printf '%s' "${1:-no detail}" | tr '\t\r\n' '   ')"
-	printf '%s' "${text//\\/\\\\}"
+	printf '%s' "${1:-no detail}" | tr '\t\r\n' '   '
 }
 
 # Final row of a fixture dispatched again because its first run never started

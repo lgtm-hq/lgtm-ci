@@ -16,6 +16,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -29,7 +35,7 @@ source "$SCRIPT_DIR/../versions.env"
 CARGO_XWIN_VERSION="${CARGO_XWIN_VERSION:-$DEFAULT_CARGO_XWIN_VERSION}"
 # The workflow keys the xwin SDK cache on this value.
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "version=${CARGO_XWIN_VERSION}" >>"$GITHUB_OUTPUT"
+	set_github_output version "${CARGO_XWIN_VERSION}"
 fi
 
 case "$(uname -s)/$(uname -m)" in
@@ -39,7 +45,7 @@ Linux/aarch64 | Linux/arm64) target="aarch64-unknown-linux-musl" ;;
 esac
 
 if [[ -z "$target" ]]; then
-	echo "::notice::no committed digest for cargo-xwin on $(uname -s)/$(uname -m); installing from crates.io with --locked"
+	github_annotation "::notice::no committed digest for cargo-xwin on $(uname -s)/$(uname -m); installing from crates.io with --locked"
 	echo "Installing cargo-xwin ${CARGO_XWIN_VERSION}..."
 	# unverified-fallback: no committed archive digest for this host; crates.io is the trust root (registry checksums, --locked graph)
 	cargo install cargo-xwin --locked --version "$CARGO_XWIN_VERSION"
@@ -54,7 +60,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 echo "Installing cargo-xwin ${CARGO_XWIN_VERSION} from ${url}..."
 if ! download_with_retries "$url" "${tmp}/${archive}"; then
-	echo "::error::failed to download ${url}" >&2
+	github_annotation "::error::failed to download ${url}" >&2
 	exit 1
 fi
 supply_chain_verify_sha256 "${tmp}/${archive}" \
@@ -63,7 +69,7 @@ supply_chain_verify_sha256 "${tmp}/${archive}" \
 
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 if [[ ! -f "${tmp}/cargo-xwin" ]]; then
-	echo "::error::${archive} does not contain a cargo-xwin binary" >&2
+	github_annotation "::error::${archive} does not contain a cargo-xwin binary" >&2
 	exit 1
 fi
 mkdir -p "$bin_dir"

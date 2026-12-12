@@ -21,6 +21,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Exit code for a requested output format this script cannot produce
 readonly EXIT_UNSUPPORTED_CONVERSION=2
 
@@ -62,7 +65,7 @@ render_coverage_py_data() {
 require_conversion_supported() {
 	local src="${1:-}" dst="${2:-}"
 	if ! coverage_conversion_supported "$src" "$dst"; then
-		echo "::error::unsupported coverage conversion: $src -> $dst"
+		github_annotation "::error::unsupported coverage conversion: $src -> $dst"
 		log_error "No converter implements $src -> $dst; leave OUTPUT_FORMAT empty to keep the input format"
 		exit "$EXIT_UNSUPPORTED_CONVERSION"
 	fi
@@ -73,7 +76,7 @@ require_conversion_supported() {
 # the badge reads one.
 # Usage: refuse_unreadable_coverage DESCRIPTION
 refuse_unreadable_coverage() {
-	echo "::error::The coverage report's line coverage is not a number: $1"
+	github_annotation "::error::The coverage report's line coverage is not a number: $1"
 	set_github_output "coverage-percent" "${COVERAGE_INVALID:-invalid}"
 	exit 1
 }
@@ -522,7 +525,7 @@ summary)
 				add_github_summary "| $label | ${COVERAGE_NOT_MEASURED:-n/a} |"
 			elif [[ "$value" == "${COVERAGE_INVALID:-invalid}" ]]; then
 				# A value the file holds but not as a number (#1692).
-				echo "::warning::The coverage report's ${label} value is not a number"
+				github_annotation "::warning::The coverage report's ${label} value is not a number"
 				add_github_summary "| $label | ⚠️ unreadable |"
 			elif [[ -n "$value" ]] && { [[ "$value" != "0" ]] || [[ "$show_zero" == "true" ]]; }; then
 				add_github_summary "| $label | ${value}% |"

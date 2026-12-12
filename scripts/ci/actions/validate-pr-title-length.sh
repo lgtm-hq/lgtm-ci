@@ -9,12 +9,15 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${TITLE:?TITLE is required}"
 : "${MAX_LENGTH:=0}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 if ! [[ "$MAX_LENGTH" =~ ^[0-9]+$ ]]; then
-	echo "::warning::MAX_LENGTH '$MAX_LENGTH' is not a valid number, skipping length check"
+	github_annotation "::warning::MAX_LENGTH '$MAX_LENGTH' is not a valid number, skipping length check"
 	printf 'error=\n' >>"$GITHUB_OUTPUT"
 	exit 0
 fi
@@ -26,7 +29,7 @@ fi
 
 if [[ ${#TITLE} -gt $MAX_LENGTH ]]; then
 	message="PR title exceeds maximum length of ${MAX_LENGTH} characters (${#TITLE})"
-	echo "::error::$message"
+	github_annotation "::error::$message"
 	printf 'error=%s\n' "$message" >>"$GITHUB_OUTPUT"
 	exit 1
 fi

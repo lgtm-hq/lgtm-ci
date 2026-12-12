@@ -56,6 +56,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${GITHUB_ACTION_PATH:?GITHUB_ACTION_PATH is required}"
 : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
 : "${GITHUB_ENV:?GITHUB_ENV is required}"
@@ -63,7 +69,7 @@ set -euo pipefail
 readonly MARKER=".staged-by-action"
 
 die() {
-	echo "::error title=stage-action-tooling::$*" >&2
+	github_annotation "::error title=stage-action-tooling::$*" >&2
 	exit 1
 }
 
@@ -132,14 +138,14 @@ warn_tooling_ref() {
 	loaded="${tail#*/}"
 	[[ -n "$loaded" ]] || return 0
 	if [[ "$requested" != "$loaded" ]]; then
-		echo "::warning title=tooling-ref ignored::tooling-ref '$(one_line "$requested")' differs from the ref this action was loaded at ('$(one_line "$loaded")'); the tooling of '$(one_line "$loaded")' is used. Remove the input."
+		github_annotation "::warning title=tooling-ref ignored::tooling-ref '$(one_line "$requested")' differs from the ref this action was loaded at ('$(one_line "$loaded")'); the tooling of '$(one_line "$loaded")' is used. Remove the input."
 	fi
 }
 
 warn_tooling_ref
 
 export_scripts_dir() {
-	echo "SCRIPTS_DIR=${dest}/scripts" >>"$GITHUB_ENV"
+	set_github_env SCRIPTS_DIR "${dest}/scripts"
 }
 
 if [[ "$source_real" == "$dest_real" ]]; then
@@ -167,7 +173,7 @@ if [[ -e "$dest" || -L "$dest" ]]; then
 	if [[ -f "${dest}/${MARKER}" ]]; then
 		echo "Replacing tooling staged earlier at ${dest}"
 	else
-		echo "::warning title=tooling directory replaced::'$(one_line "$dest")' already existed and was not staged by this action; it is replaced as a whole with the tooling of the action's own repository."
+		github_annotation "::warning title=tooling directory replaced::'$(one_line "$dest")' already existed and was not staged by this action; it is replaced as a whole with the tooling of the action's own repository."
 	fi
 	rm -rf -- "$dest"
 fi

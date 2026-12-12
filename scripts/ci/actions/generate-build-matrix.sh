@@ -45,7 +45,7 @@ fi
 export VERSION_KEY VERSIONS TOOLCHAIN_VERSION MATRIX RUNNER_MAP RUNNER_MAP_KEY
 export DEFAULT_RUNNER
 
-python3 - <<'PY'
+python3 -I - "$(dirname "${BASH_SOURCE[0]}")/../lib" <<'PY'
 """Resolve the reusable-build-artifact strategy matrix."""
 
 from __future__ import annotations
@@ -54,6 +54,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, sys.argv[1])
+from workflow_command import escape_command_data
+
 
 def fail(message: str) -> None:
     """Print a workflow error and exit non-zero.
@@ -61,7 +64,7 @@ def fail(message: str) -> None:
     Args:
         message: Human-readable failure reason.
     """
-    print(f"::error::{message}", file=sys.stderr)
+    print(f"::error::{escape_command_data(message)}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -179,10 +182,11 @@ if needs_runner:
         value = entry[lookup_key]
         runner = runner_map.get(value)
         if runner is None:
-            print(
-                f"::notice::No runner-map entry for {lookup_key}={value}; "
-                f"using default runner {default_runner}",
+            message = (
+                f"No runner-map entry for {lookup_key}={value}; "
+                f"using default runner {default_runner}"
             )
+            print(f"::notice::{escape_command_data(message)}")
             runner = default_runner
         entry["runner"] = runner
 

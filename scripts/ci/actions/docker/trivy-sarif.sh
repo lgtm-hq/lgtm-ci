@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
 source "$SCRIPT_DIR/../../lib/actions.sh"
@@ -49,7 +52,7 @@ stage)
 	else
 		printf 'Trivy produced no SARIF for this leg (build or scan failed first).\n' \
 			>"$STAGE_DIR/$MARKER"
-		echo "::warning::No SARIF at ${SARIF_FILE}; staged ${MARKER} so the upload job skips this leg explicitly"
+		github_annotation "::warning::No SARIF at ${SARIF_FILE}; staged ${MARKER} so the upload job skips this leg explicitly"
 	fi
 	;;
 locate)
@@ -64,12 +67,12 @@ locate)
 		set_github_output "found" "false"
 		echo "::notice::This leg staged no SARIF (build or scan failed first); nothing to upload"
 	else
-		echo "::error::Neither ${SARIF_NAME} nor ${MARKER} found under ${DOWNLOAD_DIR}" >&2
+		github_annotation "::error::Neither ${SARIF_NAME} nor ${MARKER} found under ${DOWNLOAD_DIR}" >&2
 		exit 1
 	fi
 	;;
 *)
-	echo "::error::MODE must be stage or locate, got '${MODE}'" >&2
+	github_annotation "::error::MODE must be stage or locate, got '${MODE}'" >&2
 	exit 2
 	;;
 esac

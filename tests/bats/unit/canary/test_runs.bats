@@ -1421,3 +1421,9 @@ owned_evidence() {
 	run cat "$MOCK_DIR/poll"
 	assert_output 1
 }
+
+@test "canary API text keeps one backslash per escape for both cleanup messages" {
+	run bash -O xpg_echo -c 'source "$RUNS_SCRIPT"; api_text "$1"' _ $'a\\n\tpath\\tool\r\nend'
+	assert_success
+	assert_output 'a\n path\tool  end'
+}

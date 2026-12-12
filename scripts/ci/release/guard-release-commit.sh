@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -64,16 +67,16 @@ if [[ "$IS_RELEASE_COMMIT" == "true" && "${RELEASE_TIP_CHECK:-false}" == "true" 
 	case "$CLASS" in
 	"tagged "*)
 		RELEASE_REASON="already-tagged"
-		echo "::notice title=already released::${TAG_PREFIX-v}${CLASS#* } is tagged on this commit; nothing to do"
+		github_annotation "::notice title=already released::${TAG_PREFIX-v}${CLASS#* } is tagged on this commit; nothing to do"
 		;;
 	"pending "*)
 		RELEASE_REASON="release-pending"
-		echo "::notice title=release pending::this commit is the only release commit for ${CLASS#* }; its tag will include every change before it"
+		github_annotation "::notice title=release pending::this commit is the only release commit for ${CLASS#* }; its tag will include every change before it"
 		;;
 	"late-duplicate "*)
 		RELEASE_REASON="late-duplicate"
 		IS_RELEASE_COMMIT="false"
-		echo "::notice title=late duplicate release commit::${TAG_PREFIX-v}${CLASS#* } is already tagged on an earlier commit; computing the next version from this commit"
+		github_annotation "::notice title=late duplicate release commit::${TAG_PREFIX-v}${CLASS#* } is already tagged on an earlier commit; computing the next version from this commit"
 		;;
 	*) RELEASE_REASON="skip-pattern" ;;
 	esac

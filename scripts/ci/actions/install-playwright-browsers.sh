@@ -38,6 +38,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
@@ -61,14 +64,14 @@ if [[ ${#names[@]} -eq 0 ]]; then
 fi
 for name in "${names[@]}"; do
 	if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-		printf '%s\n' "::error title=Playwright browsers::browsers must be browser names separated by spaces or newlines, or all (got $(printf '%q' "$name"))" >&2
+		github_annotation "::error title=Playwright browsers::browsers must be browser names separated by spaces or newlines, or all (got $(printf '%q' "$name"))" >&2
 		exit 2
 	fi
 done
 browsers="${names[*]}"
 
 if ! cd -- "$WORKING_DIRECTORY" 2>/dev/null; then
-	printf '%s\n' "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
+	github_annotation "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
 	exit 2
 fi
 # Before the launcher runs, with the cache on or off (#1800).

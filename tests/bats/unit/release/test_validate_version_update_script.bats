@@ -71,3 +71,14 @@ run_validator() {
 	assert_failure
 	assert_output --partial "version-update-script resolves outside the workspace"
 }
+
+@test "validate-version-update-script: a filename cannot set another output" {
+	export RAW_SCRIPT_PATH="$GITHUB_WORKSPACE/scripts/ci/update"$'\n'"extra=value"
+	touch "$RAW_SCRIPT_PATH"
+
+	run_validator
+
+	assert_failure
+	assert_output --partial "contains newline"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}

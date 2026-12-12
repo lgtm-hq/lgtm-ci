@@ -38,6 +38,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/testing/results.sh
 source "$SCRIPT_DIR/../lib/testing/results.sh"
@@ -100,12 +103,12 @@ if [[ -n "$JUNIT_DIR" ]]; then
 			shown_name="${artifact##*/}"
 			shown_name="${shown_name//[^A-Za-z0-9._ +@=-]/?}"
 			shown_path="${JUNIT_PATH//[^A-Za-z0-9._ +@=\/\*\{\},-]/?}"
-			echo "::error title=JUnit report missing::artifact ${shown_name} has no file" \
+			github_annotation "::error title=JUnit report missing::artifact ${shown_name} has no file" \
 				"matching junit-path ${shown_path}" >&2
 			exit 1
 		elif ((leg_status == 4)); then
 			# The reader's own fixed text.
-			echo "::error title=invalid junit-path::$(jq -r '.reason' "${work_dir}/junit-reader.json")" >&2
+			github_annotation "::error title=invalid junit-path::$(jq -r '.reason' "${work_dir}/junit-reader.json")" >&2
 			exit 1
 		elif ((leg_status != 0)); then
 			echo "::error::render-test-summary: could not read the JUnit artifacts" >&2
@@ -117,12 +120,12 @@ fi
 
 if [[ -z "$RESULTS_FILE" ]]; then
 	if [[ ! -d "$RESULTS_DIR" ]]; then
-		echo "::error::render-test-summary: RESULTS_DIR does not exist: ${RESULTS_DIR}" >&2
+		github_annotation "::error::render-test-summary: RESULTS_DIR does not exist: ${RESULTS_DIR}" >&2
 		exit 1
 	fi
 	leg_count="$(find "$RESULTS_DIR" -type f -name 'results.json' | wc -l | tr -d ' ')"
 	if [[ -n "$EXPECTED_COUNT" && "$leg_count" != "$EXPECTED_COUNT" ]]; then
-		echo "::error::render-test-summary: expected ${EXPECTED_COUNT} results.json legs under ${RESULTS_DIR}, found ${leg_count}" >&2
+		github_annotation "::error::render-test-summary: expected ${EXPECTED_COUNT} results.json legs under ${RESULTS_DIR}, found ${leg_count}" >&2
 		exit 1
 	fi
 	# aggregate-results.sh validates every leg and writes the merged document.

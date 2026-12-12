@@ -4,4 +4,8 @@
 
 set -euo pipefail
 
-echo "outcome=${PAGES_UPLOAD_OUTCOME:-}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+set_github_output outcome "${PAGES_UPLOAD_OUTCOME:-}"

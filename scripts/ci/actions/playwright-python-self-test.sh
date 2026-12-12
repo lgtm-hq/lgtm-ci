@@ -20,6 +20,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
@@ -39,7 +42,7 @@ venv)
 
 assert)
 	if [[ "${DEPS_FELL_BACK:-}" != "0" ]]; then
-		printf '%s\n' "::error title=Playwright system packages::expected PLAYWRIGHT_DEPS_FELL_BACK=0 (system packages through the shared apt helper), got '${DEPS_FELL_BACK:-}'" >&2
+		github_annotation "::error title=Playwright system packages::expected PLAYWRIGHT_DEPS_FELL_BACK=0 (system packages through the shared apt helper), got '${DEPS_FELL_BACK:-}'" >&2
 		exit 1
 	fi
 	log_success "Playwright system packages went through the shared apt helper (PLAYWRIGHT_DEPS_FELL_BACK=0)"

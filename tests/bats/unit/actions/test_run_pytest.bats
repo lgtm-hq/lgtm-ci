@@ -174,6 +174,17 @@ _no_junit_output() {
 	refute_output --partial "no report at"
 }
 
+@test "run-pytest run: both JUnit path messages stay literal on one line" {
+	_mock_uv_pytest
+	local temp="$RUNNER_TEMP/"$'literal\\n\r\n::error::x'
+	mkdir -p "$temp"
+	run env STEP=run RUNNER_TEMP="$temp" MOCK_JUNIT= bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_output --partial "added --junitxml=$RUNNER_TEMP/"'literal\n\r\n::error::x/'
+	assert_output --partial "no report at $RUNNER_TEMP/"'literal\n\r\n::error::x/'
+	refute_output --partial $'\n::error::'
+}
+
 @test "run-pytest run: junit-reasons false adds nothing, so the run is main's run" {
 	_mock_uv_pytest
 	export MOCK_JSON="${FIXTURES_DIR}/pytest/junit-pair.json"

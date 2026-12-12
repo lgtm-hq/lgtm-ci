@@ -74,6 +74,12 @@
 [[ -n "${_LGTM_CI_BOUNDED_RUN_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_BOUNDED_RUN_LOADED=1
 
+_annotation_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_annotation_dir" != "${BASH_SOURCE[0]}" ]] || _annotation_dir=.
+# shellcheck source=annotation.sh
+source "$_annotation_dir/annotation.sh"
+unset _annotation_dir
+
 # "timeout" (BOUNDED_RUN_TIMEOUT_BIN names the binary) or "perl"; set by
 # bounded_run_resolve.
 BOUNDED_RUN_MODE=""
@@ -125,7 +131,7 @@ bounded_run_resolve() {
 	BOUNDED_RUN_TIMEOUT_BIN=""
 	if [[ -n "${TIMEOUT_BIN:-}" ]]; then
 		if ! command -v "$TIMEOUT_BIN" >/dev/null 2>&1; then
-			echo "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
+			github_annotation "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
 			return 1
 		fi
 		BOUNDED_RUN_MODE="timeout"
@@ -145,7 +151,7 @@ bounded_run_resolve() {
 	fi
 	watchdog="$(_bounded_run_watchdog_path)" || watchdog=""
 	if [[ -z "$watchdog" || ! -f "$watchdog" || ! -r "$watchdog" ]]; then
-		echo "::error::Neither 'timeout' nor 'gtimeout' is on PATH, and the perl watchdog '${watchdog:-bounded_run_watchdog.pl}' is missing or unreadable; no hard bound can be put on gh calls (check out scripts/ci/lib in full, install coreutils, or set TIMEOUT_BIN)"
+		github_annotation "::error::Neither 'timeout' nor 'gtimeout' is on PATH, and the perl watchdog '${watchdog:-bounded_run_watchdog.pl}' is missing or unreadable; no hard bound can be put on gh calls (check out scripts/ci/lib in full, install coreutils, or set TIMEOUT_BIN)"
 		return 1
 	fi
 	# Compiling the watchdog loads POSIX and Time::HiRes, as a run would.

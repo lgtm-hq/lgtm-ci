@@ -871,3 +871,19 @@ matrix_rerun() {
 	assert_output --partial "check failed work: failure"
 	assert_output --partial "workflow run CI: cancelled"
 }
+
+@test "all-checks-gate: an actions-only checkout validates the head and escapes percent" {
+	cp "$SCRIPT" "$BATS_TEST_TMPDIR/gate.sh"
+	run env HEAD_SHA='bad%0A' bash -O xpg_echo "$BATS_TEST_TMPDIR/gate.sh"
+	assert_failure
+	assert_output --partial "::error title=all-checks-gate::HEAD_SHA"
+	assert_output --partial "bad%250A"
+}
+
+@test "all-checks-gate: an actions-only checkout can report a draft without an output file" {
+	cp "$SCRIPT" "$BATS_TEST_TMPDIR/gate.sh"
+	run env -u GITHUB_OUTPUT FAIL_ON_DRAFT=true PR_DRAFT=true bash "$BATS_TEST_TMPDIR/gate.sh"
+	assert_failure
+	assert_output --partial "Draft PR: not gated"
+	assert_equal "" "$(cat "$GH_CALLS")"
+}

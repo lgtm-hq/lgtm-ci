@@ -22,12 +22,15 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${STEP:?STEP is required}"
 
 case "$STEP" in
 uv-version)
 	version=$(uv --version | awk '{print $2}')
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "uv version: $version"
 	;;
 
@@ -42,7 +45,7 @@ python-version)
 	# re-resolves a stale lock (the #1021 failure) before any install step.
 	# Ask uv for the interpreter instead and query it directly.
 	version=$("$(uv python find)" --version | awk '{print $2}')
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "Python version: $version"
 	;;
 

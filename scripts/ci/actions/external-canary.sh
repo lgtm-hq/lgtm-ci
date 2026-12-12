@@ -158,6 +158,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/annotation.sh
+source "$SCRIPT_DIR/../lib/annotation.sh"
 # shellcheck source=../lib/log.sh
 source "$SCRIPT_DIR/../lib/log.sh"
 # Infrastructure annotation signatures for the bounded gate retry (#1475).
@@ -329,7 +331,7 @@ check_candidate_pr() {
 }
 
 inactive_candidate_notice() {
-	echo "::notice::candidate pull request #${PR_NUMBER} is closed or merged; canary no longer applies"
+	github_annotation "::notice::candidate pull request #${PR_NUMBER} is closed or merged; canary no longer applies"
 	_write_summary "## External consumer canary" "" "Candidate pull request #${PR_NUMBER} is closed or merged; canary no longer applies."
 	_write_output "mode=skipped" "gate-failures=0"
 }
@@ -1019,7 +1021,10 @@ inconclusive_instruction() {
 
 _write_output() {
 	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
-	printf '%s\n' "$@" >>"$GITHUB_OUTPUT"
+	local pair
+	for pair in "$@"; do
+		set_github_output "${pair%%=*}" "${pair#*=}" || return 1
+	done
 }
 
 _write_summary() {
@@ -1064,7 +1069,7 @@ main() {
 		log_info "skipped: ${reason}"
 		_write_summary "## External consumer canary" "" "Skipped: ${reason}."
 		_write_output "mode=skipped" "gate-failures=0"
-		echo "::notice title=external canary::skipped: ${reason}"
+		github_annotation "::notice title=external canary::skipped: ${reason}"
 		return 0
 	fi
 	log_info "running the full fixture set: ${reason}"
@@ -1144,7 +1149,7 @@ main() {
 		fi
 	done
 	if ((${#to_dispatch[@]} == 0)); then
-		echo "::warning title=external canary::no fixture workflow was dispatched against ${sha}; nothing was exercised"
+		github_annotation "::warning title=external canary::no fixture workflow was dispatched against ${sha}; nothing was exercised"
 		_write_summary "> ⚠️ No fixture workflow was dispatched against this candidate (see the not_applicable rows); nothing was exercised."
 	fi
 	for gate in $CANARY_EXPECTED_GATES; do
@@ -1185,7 +1190,7 @@ main() {
 		if [[ -z "$inconclusive" ]] && has_label "$CANARY_OVERRIDE_LABEL" &&
 			! grep -qE $'\t(dispatch_failed|monitoring_failed)$' <<<"$failures"; then
 			while IFS=$'\t' read -r file conclusion; do
-				echo "::warning title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}' (reported as success: label ${CANARY_OVERRIDE_LABEL})"
+				github_annotation "::warning title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}' (reported as success: label ${CANARY_OVERRIDE_LABEL})"
 			done <<<"$failures"
 			_write_summary "" "> ⚠️ Gate failures above are reported as success because the pull request carries the owner-only label \`${CANARY_OVERRIDE_LABEL}\`."
 			return 0
@@ -1200,11 +1205,11 @@ main() {
 		while IFS=$'\t' read -r file conclusion; do
 			repeat_status="$(awk -F'\t' -v file="$file" '$1 == file { print $2; exit }' <<<"$repeated")"
 			if [[ -n "$inconclusive" ]] && grep -qxF "${file}"$'\t'"${conclusion}" <<<"$inconclusive"; then
-				echo "::error title=external canary::result is inconclusive: ${file} concluded '${conclusion}' (not a pass or product failure). ${instruction}"
+				github_annotation "::error title=external canary::result is inconclusive: ${file} concluded '${conclusion}' (not a pass or product failure). ${instruction}"
 			elif [[ -n "$repeat_status" ]]; then
-				echo "::error title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}': $(repeat_text "$repeat_status")"
+				github_annotation "::error title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}': $(repeat_text "$repeat_status")"
 			else
-				echo "::error title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}'"
+				github_annotation "::error title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}'"
 			fi
 		done <<<"$failures"
 		[[ -z "$inconclusive" ]] || _write_summary "" "> ⚠️ **Blocking inconclusive.** ${instruction}"

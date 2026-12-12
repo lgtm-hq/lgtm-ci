@@ -41,6 +41,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SINGLE_ARTIFACT_DIR="single-artifact"
 # Written by shard-completion.py (MANIFEST_NAME) at the top of each coverage artifact.
 MANIFEST_NAME="shard-complete.json"
@@ -55,7 +61,7 @@ usage() {
 check_dir_arg() {
 	local dir="$1"
 	if [[ -z "$dir" || "$dir" == "/" || "$dir" == "." || "$dir" == ".." ]]; then
-		echo "::error::shard-download: refusing download directory '${dir}'" >&2
+		github_annotation "::error::shard-download: refusing download directory '${dir}'" >&2
 		exit 2
 	fi
 }
@@ -74,7 +80,7 @@ cmd_reset() {
 	local dir="$1" seconds="${2:-0}"
 	check_dir_arg "$dir"
 	if ! [[ "$seconds" =~ ^[0-9]+$ ]]; then
-		echo "::error::shard-download: SECONDS must be a non-negative integer, got: ${seconds}" >&2
+		github_annotation "::error::shard-download: SECONDS must be a non-negative integer, got: ${seconds}" >&2
 		exit 2
 	fi
 	if [[ "$seconds" -gt 0 ]]; then
@@ -102,21 +108,21 @@ normalize_layout() {
 	# is present: wrapping them together would let merge read only one report.
 	local nested
 	if ! nested="$(find "$dir" -mindepth 2 -name "$MANIFEST_NAME" -print -quit)"; then
-		echo "::error::shard-download: cannot scan ${dir} for nested manifests" >&2
+		github_annotation "::error::shard-download: cannot scan ${dir} for nested manifests" >&2
 		return 1
 	fi
 	if [[ -n "$nested" ]]; then
-		echo "::error::shard-download: ${dir} has a ${MANIFEST_NAME} at its root and" \
+		github_annotation "::error::shard-download: ${dir} has a ${MANIFEST_NAME} at its root and" \
 			"at ${nested#"$dir"/} (a download attempt was not cleared);" \
 			"not using it" >&2
 		return 1
 	fi
 	if ! mkdir -- "$dir/$SINGLE_ARTIFACT_DIR"; then
-		echo "::error::shard-download: cannot create ${dir}/${SINGLE_ARTIFACT_DIR}" >&2
+		github_annotation "::error::shard-download: cannot create ${dir}/${SINGLE_ARTIFACT_DIR}" >&2
 		return 1
 	fi
 	if ! mv -- "${entries[@]}" "$dir/$SINGLE_ARTIFACT_DIR/"; then
-		echo "::error::shard-download: cannot move the root artifact of ${dir}" \
+		github_annotation "::error::shard-download: cannot move the root artifact of ${dir}" \
 			"into ${SINGLE_ARTIFACT_DIR}/" >&2
 		return 1
 	fi
@@ -133,7 +139,7 @@ cmd_finalize() {
 	if ! normalize_layout "$dir"; then
 		outcome="failure"
 	fi
-	echo "outcome=${outcome}" >>"$GITHUB_OUTPUT"
+	set_github_output outcome "${outcome}"
 	echo "shard-download: ${dir} final outcome ${outcome}"
 }
 

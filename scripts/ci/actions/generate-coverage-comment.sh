@@ -17,6 +17,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source shared libraries for score_emoji and output helpers
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -73,7 +76,7 @@ fi
 
 # Check if coverage file exists
 if [[ ! -f "$COVERAGE_FILE" ]]; then
-	echo "::warning::Coverage file not found at $COVERAGE_FILE"
+	github_annotation "::warning::Coverage file not found at $COVERAGE_FILE"
 	BODY="${COVERAGE_HEADING}
 
 This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow.
@@ -203,7 +206,7 @@ cobertura)
 	STATEMENTS_RAW=$LINES_RAW
 	;;
 *)
-	echo "::error::Unknown coverage format: $FORMAT"
+	github_annotation "::error::Unknown coverage format: $FORMAT"
 	exit 1
 	;;
 esac
@@ -235,7 +238,7 @@ if declare -f coverage_report_readable &>/dev/null; then
 		*) _label="statement coverage" ;;
 		esac
 		if ! unreadable "$_label"; then
-			echo "::warning::The report's ${_label} value is not a number; the comment says so" >&2
+			github_annotation "::warning::The report's ${_label} value is not a number; the comment says so" >&2
 			COMMENT_UNREADABLE+=("$_label")
 		fi
 	done < <(coverage_report_readable "$COVERAGE_FILE" "$DECLARED_FORMAT" || true)
@@ -284,17 +287,13 @@ metric_cell() {
 	fi
 }
 
-{
-	echo "lines=$LINES"
-	echo "branches=$BRANCHES"
-	echo "functions=$FUNCTIONS"
-	echo "statements=$STATEMENTS"
-} >>"$GITHUB_OUTPUT"
+set_github_output lines "$LINES"
+set_github_output branches "$BRANCHES"
+set_github_output functions "$FUNCTIONS"
+set_github_output statements "$STATEMENTS"
 
 # Output pass status (grouped with metrics above if needed)
-{
-	echo "passed=$PASSED"
-} >>"$GITHUB_OUTPUT"
+set_github_output passed "$PASSED"
 
 # Fallback score_emoji if library not available
 if ! declare -f score_emoji &>/dev/null; then

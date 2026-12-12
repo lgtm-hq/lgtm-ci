@@ -16,6 +16,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source shared libraries for score_emoji and output helpers
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -65,12 +68,12 @@ validate_threshold() {
 	value="${value// /}"
 	# Check if numeric integer
 	if ! [[ "$value" =~ ^[0-9]+$ ]]; then
-		echo "::error::$name must be a numeric integer, got: '$value'"
+		github_annotation "::error::$name must be a numeric integer, got: '$value'"
 		exit 1
 	fi
 	# Check range
 	if [[ "$value" -lt 0 || "$value" -gt 100 ]]; then
-		echo "::error::$name must be between 0 and 100, got: $value"
+		github_annotation "::error::$name must be between 0 and 100, got: $value"
 		exit 1
 	fi
 	echo "$value"
@@ -90,7 +93,7 @@ else
 fi
 
 if [[ ! -f "$RESULTS_FILE" ]]; then
-	echo "::error::Lighthouse results not found at $RESULTS_PATH"
+	github_annotation "::error::Lighthouse results not found at $RESULTS_PATH"
 	# Still fails closed, and now says so in the comment (#1692): no scores,
 	# never 0, and passed=false. The path is a caller input and stays in the
 	# log only.
@@ -145,13 +148,11 @@ PASSED=true
 [[ $BP -lt $THRESHOLD_BEST_PRACTICES ]] && PASSED=false
 [[ $SEO -lt $THRESHOLD_SEO ]] && PASSED=false
 
-{
-	echo "performance=$PERF"
-	echo "accessibility=$A11Y"
-	echo "best-practices=$BP"
-	echo "seo=$SEO"
-	echo "passed=$PASSED"
-} >>"$GITHUB_OUTPUT"
+set_github_output performance "$PERF"
+set_github_output accessibility "$A11Y"
+set_github_output best-practices "$BP"
+set_github_output seo "$SEO"
+set_github_output passed "$PASSED"
 
 # Fallback score_emoji if library not available
 if ! declare -f score_emoji &>/dev/null; then

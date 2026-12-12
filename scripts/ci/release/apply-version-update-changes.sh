@@ -26,6 +26,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -39,7 +42,7 @@ source "$LIB_DIR/log.sh"
 # skipped or failed hook means any diff on disk came from an earlier attempt,
 # possibly built on another base.
 if [[ -n "${HOOK_RESULT:-}" && "$HOOK_RESULT" != "success" ]]; then
-	echo "::error title=hook not run in this attempt::the version-update-hook job did not succeed in this run attempt (${HOOK_RESULT}); a diff from an earlier attempt is not applied. Re-run all jobs of this run" >&2
+	github_annotation "::error title=hook not run in this attempt::the version-update-hook job did not succeed in this run attempt (${HOOK_RESULT}); a diff from an earlier attempt is not applied. Re-run all jobs of this run" >&2
 	exit 1
 fi
 

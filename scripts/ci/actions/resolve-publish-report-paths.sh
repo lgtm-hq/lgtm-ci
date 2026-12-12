@@ -32,6 +32,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${DOWNLOAD_DIR:?DOWNLOAD_DIR is required}"
 : "${RESULTS_PATH:=}"
 : "${COVERAGE_PATH:=}"
@@ -52,7 +58,7 @@ resolve_path() {
 	fi
 
 	if [[ "$value" == /* ]]; then
-		echo "::error::${input_name} must be relative to the artifact root (got '${value}'): a leading '/' would stage content from outside the downloaded artifact" >&2
+		github_annotation "::error::${input_name} must be relative to the artifact root (got '${value}'): a leading '/' would stage content from outside the downloaded artifact" >&2
 		return 1
 	fi
 
@@ -62,7 +68,7 @@ resolve_path() {
 	IFS='/' read -r -a segments <<<"$value"
 	for segment in "${segments[@]}"; do
 		if [[ "$segment" == ".." ]]; then
-			echo "::error::${input_name} must not contain '..' segments (got '${value}'): traversal would stage content from outside the downloaded artifact" >&2
+			github_annotation "::error::${input_name} must not contain '..' segments (got '${value}'): traversal would stage content from outside the downloaded artifact" >&2
 			return 1
 		fi
 	done
@@ -70,7 +76,7 @@ resolve_path() {
 	# Allowlist, not denylist: whitespace, shell and glob metacharacters and
 	# control characters have no place in an artifact-relative path.
 	if [[ ! "$value" =~ ^[A-Za-z0-9._/-]+$ ]]; then
-		echo "::error::${input_name} must match [A-Za-z0-9._/-]+ (got '${value}')" >&2
+		github_annotation "::error::${input_name} must match [A-Za-z0-9._/-]+ (got '${value}')" >&2
 		return 1
 	fi
 
@@ -87,11 +93,9 @@ coverage_resolved="$(resolve_path coverage-path "$COVERAGE_PATH")"
 badge_resolved="$(resolve_path badge-path "$BADGE_PATH")"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	{
-		echo "results-path=${results_resolved}"
-		echo "coverage-path=${coverage_resolved}"
-		echo "badge-path=${badge_resolved}"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output results-path "${results_resolved}"
+	set_github_output coverage-path "${coverage_resolved}"
+	set_github_output badge-path "${badge_resolved}"
 fi
 
 echo "results-path: ${results_resolved:-<unset>}"

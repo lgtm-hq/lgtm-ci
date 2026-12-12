@@ -49,6 +49,11 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 : "${PACKAGES_DIR:?PACKAGES_DIR is required}"
 : "${ORDER:?ORDER is required}"
 PACKAGES_DIR="${PACKAGES_DIR%/}"
@@ -183,7 +188,7 @@ restore_bin_modes() {
 	while IFS= read -r target; do
 		[[ -n "$target" ]] || continue
 		if [[ "$target" == /* || "$target" == ".." || "$target" == ../* || "$target" == */../* || "$target" == */.. ]]; then
-			echo "    ::warning::ignoring package.json bin target '$target' in ${pkg_dir#"$PACKAGES_DIR"/}: it points outside the package"
+			github_annotation "    ::warning::ignoring package.json bin target '$target' in ${pkg_dir#"$PACKAGES_DIR"/}: it points outside the package"
 			continue
 		fi
 		targets+=("$pkg_dir/$target")
@@ -192,7 +197,7 @@ restore_bin_modes() {
 		[[ -f "$target" && ! -L "$target" && ! -x "$target" ]] || continue
 		real="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"
 		if [[ "$real" != "$pkg_root/"* ]]; then
-			echo "    ::warning::ignoring bin target '${target#"$PACKAGES_DIR"/}': it resolves outside the package"
+			github_annotation "    ::warning::ignoring bin target '${target#"$PACKAGES_DIR"/}': it resolves outside the package"
 			continue
 		fi
 		chmod +x "$target"
@@ -280,14 +285,14 @@ reconcile_dist_tag() {
 			echo "ERROR: could not reconcile dist-tag '$DIST_TAG' for $dt_name@$dt_version (exit $dt_rc)." >&2
 			echo "ERROR: npm trusted publishing (OIDC) tokens are publish-scoped and cannot run 'npm dist-tag' (npm/cli#8547)." >&2
 			echo "ERROR: re-apply the tag with classic auth: npm dist-tag add $dt_name@$dt_version $DIST_TAG" >&2
-			echo "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the write was rejected. npm trusted publishing (OIDC) tokens are publish-scoped and cannot run 'npm dist-tag' (npm/cli#8547). Re-apply with classic auth: npm dist-tag add $dt_name@$dt_version $DIST_TAG"
+			github_annotation "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the write was rejected. npm trusted publishing (OIDC) tokens are publish-scoped and cannot run 'npm dist-tag' (npm/cli#8547). Re-apply with classic auth: npm dist-tag add $dt_name@$dt_version $DIST_TAG"
 			return 1
 		fi
 		if grep -qiE "$TRANSIENT_ERROR_RE" <<<"$dt_output"; then
 			if [[ "$attempt" -ge "$MAX_ATTEMPTS" ]]; then
 				_record_dist_tag_drift "$dt_name" "$dt_version" "${dt_actual:-unknown}"
 				echo "ERROR: could not reconcile dist-tag '$DIST_TAG' for $dt_name@$dt_version after $MAX_ATTEMPTS attempts on a transient error." >&2
-				echo "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the reconcile write kept failing (see the errors above). The remaining packages are still published; the run fails after the loop."
+				github_annotation "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the reconcile write kept failing (see the errors above). The remaining packages are still published; the run fails after the loop."
 				return 1
 			fi
 			echo "WARNING: transient dist-tag error for $dt_name@$dt_version (attempt $attempt/$MAX_ATTEMPTS); retrying in ${delay}s." >&2
@@ -304,7 +309,7 @@ reconcile_dist_tag() {
 		# `|| true` would let the run go green.
 		_record_dist_tag_drift "$dt_name" "$dt_version" "${dt_actual:-unknown}"
 		echo "ERROR: could not reconcile dist-tag '$DIST_TAG' for $dt_name@$dt_version (exit $dt_rc)." >&2
-		echo "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the reconcile write failed with an unclassified error (see above). The remaining packages are still published; the run fails after the loop."
+		github_annotation "::warning::Dist-tag drift for $dt_name: '$DIST_TAG' should point at $dt_version but reads '${dt_actual:-unknown}' on the registry, and the reconcile write failed with an unclassified error (see above). The remaining packages are still published; the run fails after the loop."
 		return 1
 	done
 }
@@ -485,8 +490,8 @@ done <<<"$ORDERED_PACKAGES"
 # can now go red for the tags that could not be reconciled. The output lets
 # a caller (e.g. the recovery workflow) detect the drift programmatically.
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+	set_github_output published "$(emit_published_output)"
 	{
-		echo "published=$(emit_published_output)"
 		if [[ "$dist_tag_drift" -eq 1 ]]; then
 			echo "dist_tag_drift=true"
 		else

@@ -108,8 +108,11 @@ pytest_junit_choose() {
 		# A new directory: a file found there afterwards is this run's.
 		junit_file="${junit_dir}/junit.xml"
 		JUNIT_ADDED="true"
+		# Keep the real path for pytest and its output, even for an unusual TMPDIR.
+		junit_display="${junit_file//$'\r'/\\r}"
+		junit_display="${junit_display//$'\n'/\\n}"
 		printf 'run-pytest: added --junitxml=%s to show expected-failure reasons %s\n' \
-			"$junit_file" "(set junit-reasons: false to turn this off)" >&2
+			"$junit_display" "(set junit-reasons: false to turn this off)" >&2
 		;;
 	caller)
 		junit_file="$path"
@@ -253,7 +256,7 @@ run)
 	if [[ "$JUNIT_ADDED" == "true" && -z "$junit_written" ]]; then
 		# A plugin that appends its own --junitxml while pytest starts wins
 		# over ours; pytest may also have stopped before writing any report.
-		printf 'run-pytest: no report at %s; %s\n' "$junit_file" \
+		printf 'run-pytest: no report at %s; %s\n' "$junit_display" \
 			"the project's own JUnit setting took over or pytest stopped early, so expected failures keep the JSON report's reasons" >&2
 	fi
 	if [[ -n "$junit_written" ]]; then

@@ -36,6 +36,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
@@ -135,7 +138,7 @@ normalize_playwright_reporters() {
 		return 1
 	fi
 	if [[ "$has_json" -ne 1 || "$has_html" -ne 1 ]]; then
-		echo "::error title=reporters::reporters must include json (metrics sidecar) and html (uploaded report); got '${raw}'" >&2
+		github_annotation "::error title=reporters::reporters must include json (metrics sidecar) and html (uploaded report); got '${raw}'" >&2
 		return 1
 	fi
 
@@ -202,8 +205,6 @@ cache-key)
 		[[ -n "$cache_path" ]] || cache_key=""
 	fi
 
-	# set_github_output uses echo. Keep literal backslashes in the path.
-	shopt -u xpg_echo
 	set_github_output "playwright-version" "$output_version"
 	set_github_output "cache-key" "$cache_key"
 	set_github_output "cache-path" "$cache_path"
@@ -280,7 +281,7 @@ run)
 		exit 1
 	fi
 	if [[ ! -d "$working_directory" ]]; then
-		echo "::error::Working directory does not exist: ${working_directory}" >&2
+		github_annotation "::error::Working directory does not exist: ${working_directory}" >&2
 		set_github_output "exit-code" "1"
 		exit 1
 	fi
@@ -289,7 +290,7 @@ run)
 		exit 1
 	fi
 	if [[ "$test_command" == *--reporter* ]]; then
-		echo "::warning title=reporters::test-command already passes --reporter; Playwright keeps only the last flag, so the reporters input (${reporters}) wins" >&2
+		github_annotation "::warning title=reporters::test-command already passes --reporter; Playwright keeps only the last flag, so the reporters input (${reporters}) wins" >&2
 	fi
 
 	cd "$working_directory"
@@ -352,7 +353,7 @@ run)
 	if [[ -d "$PLAYWRIGHT_HTML_OUTPUT_DIR" ]]; then
 		set_github_output "html-report-path" "$PLAYWRIGHT_HTML_OUTPUT_DIR"
 	else
-		echo "::error title=Playwright HTML report missing::expected ${PLAYWRIGHT_HTML_OUTPUT_DIR}/ after '${full_command}' (exit ${exit_code}); the html reporter did not run or wrote elsewhere" >&2
+		github_annotation "::error title=Playwright HTML report missing::expected ${PLAYWRIGHT_HTML_OUTPUT_DIR}/ after '${full_command}' (exit ${exit_code}); the html reporter did not run or wrote elsewhere" >&2
 		if [[ "$exit_code" -eq 0 ]]; then
 			exit_code=1
 		fi
@@ -448,7 +449,7 @@ upload-gate)
 	case "$upload_when" in
 	failure | always) ;;
 	*)
-		echo "::error title=upload-report-when::expected failure or always, got '${upload_when}'" >&2
+		github_annotation "::error title=upload-report-when::expected failure or always, got '${upload_when}'" >&2
 		exit 1
 		;;
 	esac

@@ -11,7 +11,10 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 release_date="$(date +%Y-%m-%d)"
-echo "date=${release_date}" >>"${GITHUB_OUTPUT}"
+set_github_output date "${release_date}"

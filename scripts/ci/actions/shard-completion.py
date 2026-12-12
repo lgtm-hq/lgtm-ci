@@ -74,12 +74,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 MANIFEST_NAME = "shard-complete.json"
 MANIFEST_SCHEMA = "lgtm-ci.shard-complete.v1"
@@ -371,10 +375,12 @@ def _write_command(args: argparse.Namespace) -> int:
             run=_run_identity(args),
         )
     except IncompleteShardError as exc:
-        print(f"::warning::{label} did not finish; no completion manifest: {exc}")
+        message = f"{label} did not finish; no completion manifest: {exc}"
+        print(f"::warning::{escape_command_data(message)}")
         return 1
     except OSError as exc:
-        print(f"::warning::{label}: cannot write completion manifest: {exc}")
+        message = f"{label}: cannot write completion manifest: {exc}"
+        print(f"::warning::{escape_command_data(message)}")
         return 1
     print(f"shard-complete {label} manifest={path}")
     return 0

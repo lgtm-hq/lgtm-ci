@@ -93,6 +93,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import html
+import importlib
 import json
 import math
 import os
@@ -113,6 +114,9 @@ from bats_durations_tap import (  # noqa: E402  # pylint: disable=wrong-import-p
     parse_tap,
     read_tests,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 __all__ = ["DurationsError", "attribute", "main", "parse_tap", "read_tests"]
 
@@ -603,12 +607,12 @@ def merge_documents(
 
 def _warning(message: str) -> None:
     """Print a GitHub warning annotation."""
-    print(f"::warning::bats-durations: {message}")
+    print(f"::warning::bats-durations: {escape_command_data(message)}")
 
 
 def _notice(message: str) -> None:
     """Print a GitHub notice annotation."""
-    print(f"::notice::bats-durations: {message}")
+    print(f"::notice::bats-durations: {escape_command_data(message)}")
 
 
 def _plain(text: str) -> str:
