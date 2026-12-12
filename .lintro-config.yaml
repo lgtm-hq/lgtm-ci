@@ -16,7 +16,7 @@ execution:
 
 # Cross-cutting enforcement settings
 enforce:
-  line_length: 100
+  line_length: 88
 
 # Default configurations for tools without native config files
 defaults:
