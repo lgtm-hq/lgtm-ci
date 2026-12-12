@@ -40,8 +40,9 @@ pair, and then:
 In a file that does not take the pair, any of these words is a ``leak``.
 
 - ``app`` (pins, #1829): held by default. In every job of a tainted file
-  (``tainted``: it names a tooling App secret anywhere or reads the secrets
-  context loosely), in every job that contains a mint (``is_mint``) and is
+  (``tainted``: a callable file that reads any secret, or another file that
+  names a tooling App secret or reads the secrets context loosely), in every
+  job that contains a mint (``is_mint``) and is
   not exactly exempt (``job_exempt``), and in every
   job that names the credential in any form or reads the secrets context in
   a way no name resolves (every job when the workflow ``env:`` does), every
@@ -396,23 +397,43 @@ def job_exempt(job: Node, *, called: bool, environment: bool) -> bool:
     return not called and all(exempt_mint(step) for step in mints)
 
 
-def tainted(root: Node | None) -> bool:
+def inherits_secrets(root: Node | None) -> bool:
+    """Tell whether a nested call hands on every secret (``secrets: inherit``)."""
+    for _, job in fields(descend(root, "jobs")).values():
+        given = descend(job, "secrets") if job.kind == MAPPING else None
+        text = given.text.strip().lower() if given and given.kind == SCALAR else ""
+        if text == "inherit":
+            return True
+    return False
+
+
+def tainted(root: Node | None, *, called: bool = True) -> bool:
     """Tell whether a workflow file may carry the tooling App key anywhere.
 
-    ``needs`` outputs and step outputs flow only within one workflow file,
-    so taint is decided for the whole file (#1829): it names either tooling
-    App secret anywhere (a job, an ``env:``, a ``with:``, a call's
-    ``secrets:``, a declaration or an expression), or it reads the secrets
-    context in a way no name resolves (``reads_secrets_loosely``).
+    ``needs`` outputs, step outputs and ``$GITHUB_ENV`` only reach the jobs
+    of one workflow file, so taint is decided for the whole file (#1829),
+    with no reasoning about where a value flows:
+
+    - A callable workflow is tainted when it reads the secrets context in any
+      way (``secrets.NAME``, a computed index, ``toJSON(secrets)``, the bare
+      context) or hands every secret on with ``secrets: inherit``: its caller
+      may pass the tooling App pair under any name.
+    - Any other workflow is tainted when it names either tooling App secret
+      anywhere (a job, an ``env:``, a ``with:``, a call's ``secrets:`` or an
+      expression), or reads the secrets context in a way no name resolves
+      (``reads_secrets_loosely``).
 
     Args:
         root: Root node of the workflow.
+        called: Whether the workflow can be called; True when unknown.
 
     Returns:
         bool: True for a tainted file.
     """
     if root is None:
         return False
+    if called and (reads_secrets(root) or inherits_secrets(root)):
+        return True
     scalars = ((node, key) for node, key in walk(root) if node.kind == SCALAR)
     return takes_pair(scalars) or reads_secrets_loosely(root)
 
@@ -437,7 +458,7 @@ def held_jobs(root: Node | None, *, called: bool = True) -> list[Node]:
     Returns:
         list[Node]: The job mappings.
     """
-    if tainted(root):
+    if tainted(root, called=called):
         return step_jobs(root)
     pairs = root.pairs if root is not None and root.kind == MAPPING else []
     outside = [(key, value) for key, value in pairs if key.text not in ("on", "jobs")]

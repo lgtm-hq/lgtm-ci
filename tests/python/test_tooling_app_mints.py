@@ -89,6 +89,28 @@ NEEDS_KEY = "${{ needs.produce.outputs.key }}"
 STEP_KEY = "${{ steps.k.outputs.key }}"
 LOCAL = "./.github/actions/wrap"
 REMOTE = f"example-org/app-token@{OTHER}"
+RENAMED_CALLER = (
+    "---\nname: Caller\non:\n  push:\njobs:\n  call:\n"
+    "    uses: ./.github/workflows/reusable-named.yml\n    secrets:\n"
+    "      id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}\n"
+    "      key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}\n"
+)
+
+
+def callable_job(steps: str) -> str:
+    """Return a callable workflow whose job ``mint`` runs ``steps``."""
+    return (
+        CALL
+        + "  mint:\n    runs-on: ubuntu-latest\n    steps:\n"
+        + f"      - uses: {HARDEN}@{OTHER}\n"
+        + f"      - uses: {CHECKOUT}@{OTHER}\n"
+        + steps
+    )
+
+
+KEY_ENV = "          KEY: ${{ secrets.key }}\n"
+KEY_STEP = "      - id: k\n        run: ./encode.sh\n        env:\n" + KEY_ENV
+TO_LOCAL = f"      - uses: {LOCAL}\n        with:\n          key: {STEP_KEY}\n"
 # Each shape: workflow files, and the file whose minting job is held.
 HELD_SHAPES = {
     "forwarded-under-other-names": (
@@ -263,6 +285,53 @@ HELD_SHAPES = {
         },
         "shape.yml",
     ),
+    "callable-renamed-pair-to-a-script": (
+        {
+            "caller.yml": RENAMED_CALLER,
+            "reusable-named.yml": callable_job(
+                "      - run: ./sign-jwt.sh && gh api /app\n        env:\n"
+                "          ID: ${{ secrets.id }}\n          KEY: ${{ secrets.key }}\n",
+            ),
+        },
+        "reusable-named.yml",
+    ),
+    "callable-step-output-to-local-action": (
+        {
+            "reusable-step.yml": callable_job(
+                KEY_STEP + TO_LOCAL,
+            ),
+        },
+        "reusable-step.yml",
+    ),
+    "callable-github-env-to-local-action": (
+        {
+            "reusable-env.yml": callable_job(
+                "      - run: ./to-github-env.sh\n        env:\n"
+                "          KEY: ${{ secrets.key }}\n"
+                f"      - uses: {LOCAL}\n",
+            ),
+        },
+        "reusable-env.yml",
+    ),
+    "callable-one-unrelated-literal-secret": (
+        {
+            "reusable-npm.yml": callable_job(
+                "      - run: ./publish.sh\n        env:\n"
+                "          NPM: ${{ secrets.NPM_TOKEN }}\n",
+            ),
+        },
+        "reusable-npm.yml",
+    ),
+    "caller-renaming-the-pair-own-job": (
+        {
+            "caller.yml": RENAMED_CALLER
+            + "  mint:\n    runs-on: ubuntu-latest\n    steps:\n"
+            + f"      - uses: {HARDEN}@{OTHER}\n"
+            + f"      - uses: {CHECKOUT}@{OTHER}\n",
+            "reusable-named.yml": CALL.replace("jobs:\n", "jobs: {}\n"),
+        },
+        "caller.yml",
+    ),
     "local-action-with-a-secret": (
         {
             "shape.yml": PUSH
@@ -348,6 +417,27 @@ def test_another_apps_literal_mint_is_exempt_and_noted(tree: Tree) -> None:
             ("shape.yml", "mint", CHECKOUT),
             ("shape.yml", "mint", MINT),
             ("shape.yml", "mint", HARDEN),
+        ],
+    )
+
+
+def test_a_callable_workflow_that_reads_no_secret_is_free(tree: Tree) -> None:
+    """Callable, but no secret to hold the tooling pair: only a notice."""
+    text = (
+        "---\nname: Plain\non:\n  workflow_call:\njobs:\n"
+        "  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        f"      - uses: {HARDEN}@{OTHER}\n      - uses: {CHECKOUT}@{OTHER}\n"
+        "      - run: ./build.sh\n"
+    )
+    tree.write("reusable-plain.yml", text)
+
+    findings, notes = run(tree)
+
+    assert_that(findings).is_empty()
+    assert_that(notes).is_equal_to(
+        [
+            ("reusable-plain.yml", "build", CHECKOUT),
+            ("reusable-plain.yml", "build", HARDEN),
         ],
     )
 

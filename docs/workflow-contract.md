@@ -2308,12 +2308,17 @@ runs from, never from the workflows it checks:
   context: the check does not read that action's code. `actions/checkout`
   and `step-security/harden-runner`, the two actions the check reviews by
   name, are not mints.
-- **A tainted file holds every job.** `needs` outputs and step outputs only
-  flow between the jobs of one workflow file, so taint is decided per file. A
-  file is tainted when it names either tooling App secret anywhere (a job, an
-  `env:`, a `with:`, a call's `secrets:`, a declaration or an expression), or
-  reads the `secrets` context in a way no name resolves. In a tainted file
-  every job that runs steps is held, whether or not it appears to mint.
+- **A tainted file holds every job.** `needs` outputs, step outputs and
+  `$GITHUB_ENV` only reach the jobs of one workflow file, so taint is decided
+  per file, without following where a value goes. A callable workflow (with
+  `on.workflow_call`) is tainted when it reads the `secrets` context in any
+  way (`secrets.NAME`, a computed index, `toJSON(secrets)`, the bare context)
+  or passes `secrets: inherit`, because its caller may hand it the tooling
+  App pair under any name. Any other workflow is tainted when it names either
+  tooling App secret anywhere (a job, an `env:`, a `with:`, a call's
+  `secrets:` or an expression) or reads the `secrets` context in a way no
+  name resolves. In a tainted file every job that runs steps is held, whether
+  or not it appears to mint, and a `run:` script counts like any other step.
 - **Which jobs are held.** Every job that runs steps and contains a mint,
   unless it is exempt. Also every job, mint or not, that names the tooling
   App credential in any form the check can see (either App secret, an
@@ -2383,9 +2388,10 @@ was not checked before, and a held job whose `actions/checkout` or
 harden-runner is pinned by tag (for example `@v4`): the old count read only
 full commits, and a held job must use the tooling's commit. A repository
 that kept its own workflows on the tooling's pins only to satisfy this check
-may let the jobs of an untainted file that mint nothing (or mint another
-App's token from two literal secrets) follow its own updates, and reads the
-notice instead.
+may let its free workflows follow its own updates, and reads the notice
+instead. Free means: a workflow that cannot be called and does not touch the
+tooling App secrets (its jobs that mint nothing, or mint another App's token
+from two literal secrets), and a callable workflow that uses no secrets.
 
 #### Registering the tooling App, step by step
 
