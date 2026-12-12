@@ -11,7 +11,7 @@ text: the pytest arguments, ``PYTEST_ADDOPTS``, every ``@argfile`` named in
 them (one argument per line, as pytest's parser reads it), the file given
 with ``-c``/``--config-file`` and every pytest configuration file
 (``CONFIG_NAMES``) in the working directory, in the directory of each path
-argument, and in all their parents.
+argument, and in all their parents. This includes argfiles in config addopts.
 
 Usage: ``python3 -I pytest_junit_plan.py [PYTEST_ARGS...]``, run in the
 working directory of the test run. It prints one JSON object:
@@ -28,9 +28,8 @@ working directory of the test run. It prints one JSON object:
   JSON report.
 
 What it deliberately does not see: an option a plugin or a conftest adds while
-pytest runs. A caller that adds ``--junitxml`` that way gets a second option
-from the run, which replaces it; set it in the arguments or a configuration
-file instead.
+pytest runs. Set ``junit-reasons: false`` in that case to preserve both
+the project's report path and its JUnit family.
 
 Runs as ``python3 -I`` on any runner ``python3`` (3.10 on ubuntu-22.04):
 standard library only. The exit status is 0 whenever a line was printed.
@@ -38,11 +37,18 @@ standard library only. The exit status is 0 whenever a line was printed.
 
 from __future__ import annotations
 
+import configparser
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
+
+if sys.version_info >= (3, 11):
+    from tomllib import loads as TOML_LOADS
+else:
+    TOML_LOADS = None
 
 #: Text whose presence means the caller may already configure JUnit output.
 MARKERS = ("junitxml", "junit-xml", "junit_family")
@@ -59,6 +65,9 @@ CONFIG_NAMES = (
     "setup.cfg",
 )
 CONFIG_OPTIONS = ("-c", "--config-file", "--inifile")
+# Only pytest's no-argument short flags can precede -c in a bundle.
+# For example, -qcFILE selects FILE but -rcFILE gives cFILE to -r.
+CONFIG_BUNDLE = re.compile(r"^-[xsvqlVh]+c")
 #: Nested argfiles are followed this deep, then the plan is "none".
 MAX_ARGFILE_DEPTH = 8
 MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -127,15 +136,7 @@ def config_files(args: list[str], cwd: Path) -> list[Path]:
         file given with ``-c``.
     """
     starts = [cwd]
-    explicit: list[Path] = []
-    for index, arg in enumerate(args):
-        for option in CONFIG_OPTIONS:
-            if arg == option and index + 1 < len(args):
-                explicit.append(cwd / args[index + 1])
-            elif arg.startswith(f"{option}="):
-                explicit.append(cwd / arg.split("=", 1)[1])
-            elif option == "-c" and arg.startswith("-c") and len(arg) > 2:
-                explicit.append(cwd / arg[2:])
+    for arg in args:
         if not arg.startswith("-"):
             candidate = cwd / arg.split("::", 1)[0]
             if candidate.exists():
@@ -150,7 +151,87 @@ def config_files(args: list[str], cwd: Path) -> list[Path]:
             seen.add(directory)
             candidates = [directory / name for name in CONFIG_NAMES]
             found.extend(path for path in candidates if path.is_file())
-    return found + explicit
+    return found + _explicit_configs(args=args, cwd=cwd)
+
+
+def _explicit_configs(args: list[str], cwd: Path) -> list[Path]:
+    """Collect explicit config paths before the option terminator.
+
+    Args:
+        args: The expanded pytest arguments.
+        cwd: The working directory of the run.
+
+    Returns:
+        Paths from separate, attached and equals forms of the option.
+    """
+    paths: list[Path] = []
+    for index, raw in enumerate(args):
+        if raw == "--":
+            break
+        arg = CONFIG_BUNDLE.sub("-c", raw)
+        name, sep, value = arg.partition("=")
+        if name in CONFIG_OPTIONS and sep:
+            paths.append(cwd / value)
+        elif arg in CONFIG_OPTIONS and index + 1 < len(args):
+            paths.append(cwd / args[index + 1])
+        elif arg.startswith("-c") and len(arg) > 2:
+            paths.append(cwd / arg[2:])
+    return paths
+
+
+def _toml_addopts(text: str, path: Path) -> list[str]:
+    """Read pytest's native TOML and legacy ini_options argument forms.
+
+    Args:
+        text: Contents of the TOML file.
+        path: Configuration file name for diagnostics and table selection.
+
+    Returns:
+        Arguments before argfile expansion.
+
+    Raises:
+        Doubt: The runner cannot safely read the TOML arguments.
+    """
+    if TOML_LOADS is None:
+        raise Doubt(f"cannot check TOML argfiles in {path} without tomllib")
+    data = TOML_LOADS(text)
+    if path.name in ("pytest.toml", ".pytest.toml"):
+        settings = data.get("pytest", {})
+    else:
+        settings = data.get("tool", {}).get("pytest", {})
+        settings = settings.get("ini_options", settings)
+    value = settings.get("addopts", [])
+    if isinstance(value, str):
+        return shlex.split(value)
+    if isinstance(value, list) and all(isinstance(arg, str) for arg in value):
+        return value
+    raise Doubt(f"cannot read addopts in {path}")
+
+
+def _config_mentions_junit(path: Path, cwd: Path) -> bool:
+    """Check the file itself and expand argfiles named by its addopts.
+
+    Args:
+        path: A possible pytest configuration file.
+        cwd: The working directory pytest resolves argfiles against.
+
+    Returns:
+        Whether the configuration could set JUnit options.
+    """
+    text = _read(path)
+    if any(marker in text for marker in MARKERS):
+        return True
+    if "addopts" not in text or not any(s in text for s in ("@", r"\u", r"\U")):
+        return False
+    if path.suffix == ".toml":
+        args = _toml_addopts(text=text, path=path)
+    else:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.read_string(text, source=str(path))
+        section = "tool:pytest" if path.suffix == ".cfg" else "pytest"
+        args = shlex.split(parser.get(section, "addopts", fallback=""))
+    expanded = expand_argfiles(args=args, cwd=cwd)
+    return any(marker in arg for arg in expanded for marker in MARKERS)
 
 
 def log_xml_path(value: str, cwd: Path) -> str:
@@ -216,9 +297,9 @@ def plan(args: list[str], addopts: str, cwd: Path) -> dict[str, str]:
         mentioned_in = [
             str(path)
             for path in config_files(expanded, cwd)
-            if any(marker in _read(path) for marker in MARKERS)
+            if _config_mentions_junit(path=path, cwd=cwd)
         ]
-    except (Doubt, ValueError) as error:
+    except (Doubt, ValueError, configparser.Error) as error:
         return {"plan": "none", "why": str(error)}
     in_arguments = any(marker in arg for arg in expanded for marker in MARKERS)
     if not mentioned_in and not in_arguments:

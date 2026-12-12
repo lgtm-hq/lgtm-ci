@@ -248,6 +248,19 @@ _no_junit_output() {
 	_no_junit_output
 }
 
+@test "run-pytest run: temporary file errors name TMPDIR when RUNNER_TEMP is empty" {
+	_mock_uv_pytest
+	local missing="${BATS_TEST_TMPDIR}/missing/dir"
+	run env STEP=run RUNNER_TEMP= TMPDIR="$missing" bash "$SCRIPT"
+	assert_success
+	assert_output --partial "no temporary directory could be created under TMPDIR"
+	: >"$WORK_DIR/c.xml"
+	run env STEP=run RUNNER_TEMP= TMPDIR="$missing" EXTRA_ARGS=--junitxml=c.xml bash "$SCRIPT"
+	assert_success
+	assert_output --partial "no temporary file under TMPDIR"
+	_no_junit_output
+}
+
 @test "run-pytest run: a junit-reasons value other than true or false warns whatever the plan" {
 	_mock_uv_pytest
 	# The caller's own report: the plan is not "add", the value is still checked.
@@ -319,6 +332,32 @@ _no_junit_output() {
 	_no_junit_output
 	run _output exit-code
 	assert_output "3"
+}
+
+@test "run-pytest run: a symlink is read only when its report was rewritten" {
+	_mock_uv_pytest
+	touch -t 202001010000 "$WORK_DIR/old.xml"
+	ln -s old.xml "$WORK_DIR/c.xml"
+	export EXTRA_ARGS=--junitxml=c.xml
+	run env STEP=run MOCK_JUNIT= bash "$SCRIPT"
+	assert_success
+	_no_junit_output
+	run env STEP=run bash "$SCRIPT"
+	assert_success
+	run _output junit-file
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/c.xml"
+}
+
+@test "run-pytest run: directories and dangling links are never reports" {
+	_mock_uv_pytest
+	ln -s missing "$WORK_DIR/dangling"
+	mkdir "$WORK_DIR/directory"
+	local name
+	for name in dangling directory; do
+		run env STEP=run MOCK_JUNIT= EXTRA_ARGS="--junitxml=$name" bash "$SCRIPT"
+		assert_success
+		_no_junit_output
+	done
 }
 
 @test "run-pytest run: JUnit settings in a configuration file add nothing and say why" {

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The JUnit report run-pytest adds changes nothing else about the run (#1833).
+"""JUnit report family, warnings and plugin option order in run-pytest (#1833).
 
 run-pytest adds ``--junitxml=<file> -o junit_family=xunit1`` (see
 ``test_run_pytest.bats``). These tests run this environment's real pytest on
@@ -40,25 +40,31 @@ def _pytest(
     ``leading`` goes first on the command line, where run-pytest puts its own
     JUnit options; ``args`` come after the suite path, as a caller's do.
     """
-    env = {k: v for k, v in os.environ.items() if k not in {"PYTEST_ADDOPTS"}}
+    return _run_pytest(
+        *leading,
+        "--rootdir",
+        str(SUITE),
+        "-c",
+        os.devnull,
+        "-rw",
+        "pkg",
+        *args,
+        cwd=SUITE,
+        extra_env=extra_env,
+    )
+
+
+def _run_pytest(
+    *args: str,
+    cwd: Path,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run pytest in the selected project without inherited addopts."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     env.update(extra_env or {})
     return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            *leading,
-            "-p",
-            "no:cacheprovider",
-            "--rootdir",
-            str(SUITE),
-            "-c",
-            os.devnull,
-            "-rw",
-            "pkg",
-            *args,
-        ],
-        cwd=SUITE,
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *args],
+        cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
@@ -190,8 +196,8 @@ def test_plugin_adding_junitxml_at_start_up(
     ``pytest_load_initial_conftests``. pytest keeps the last ``--junitxml``:
     a plugin that appends its option comes after run-pytest's options, which
     lead the command line, and wins (the project's report is written,
-    run-pytest logs that its own is missing); one that prepends loses, which
-    is what ``junit-reasons: false`` is for. Putting run-pytest's option at
+    run-pytest logs that its own is missing). One that prepends loses.
+    Both inherit the added family. Putting run-pytest's option at
     the front of ``PYTEST_ADDOPTS`` instead gives the same result in both
     cases.
     """
@@ -218,18 +224,34 @@ def test_plugin_adding_junitxml_at_start_up(
         )
 
 
+def test_appending_plugin_inherits_the_added_family(tmp_path: Path) -> None:
+    """An appended path keeps xunit1, suppressing the warning and its failure."""
+    report = tmp_path / "plugin.xml"
+    env = _start_up_plugin(directory=tmp_path, method="append", report=report)
+    added = (f"--junitxml={tmp_path / 'ours.xml'}", *ADDED_FAMILY)
+    for leading in ((), added):
+        args = ("-k", "test_passes")
+        result = _pytest(*args, extra_env=env, leading=leading)
+        assert_that(result.returncode).is_equal_to(0)
+        xml = report.read_text(encoding="utf-8")
+        assert_that(' file="' in xml and ' line="' in xml).is_equal_to(bool(leading))
+        assert_that(WARNING in result.stdout).is_equal_to(not leading)
+        strict = _pytest(*args, "-W", "error", extra_env=env, leading=leading)
+        assert_that(strict.returncode).is_equal_to(0 if leading else 1)
+
+
 def test_added_options_lead_so_a_callers_double_dash_cannot_swallow_them(
     tmp_path: Path,
 ) -> None:
     """After a caller's ``--`` pytest reads options as paths; first, they parse."""
     ours = tmp_path / "ours.xml"
     ours_args = (f"--junitxml={ours}", *ADDED_FAMILY)
-    caller = ("-k", "test_passes", "--", "pkg/test_family.py")
-    first = _pytest(*caller, leading=ours_args)
+    caller = ("-c", os.devnull, "-k", "test_passes", "--", "pkg/test_family.py")
+    first = _run_pytest(*ours_args, *caller, cwd=SUITE)
     assert_that(first.returncode).is_equal_to(0)
     assert_that(ours.exists()).is_true()
     ours.unlink()
-    last = _pytest(*caller, *ours_args)
+    last = _run_pytest(*caller, *ours_args, cwd=SUITE)
     assert_that(last.returncode).is_equal_to(4)
     assert_that(ours.exists()).is_false()
 
@@ -252,14 +274,6 @@ def test_rootdir_alone_does_not_read_the_ini_file_there(
         "[pytest]\naddopts = --junitxml=from-sub.xml\n",
         encoding="utf-8",
     )
-    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
-    completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *form, "tests"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    completed = _run_pytest(*form, "tests", cwd=tmp_path)
     assert_that(completed.returncode).is_equal_to(0)
     assert_that(list(tmp_path.rglob("from-sub.xml"))).is_empty()

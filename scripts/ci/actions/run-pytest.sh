@@ -51,7 +51,14 @@ source "$SCRIPT_DIR/../lib/testing.sh"
 #       when this run rewrote it).
 pytest_junit_choose() {
 	local answer plan="" path="" why="" reasons="${JUNIT_REASONS:-true}" off_why=""
-	local temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" junit_dir=""
+	local temp=/tmp temp_source=/tmp junit_dir=""
+	if [[ -n "${RUNNER_TEMP:-}" ]]; then
+		temp="$RUNNER_TEMP"
+		temp_source=RUNNER_TEMP
+	elif [[ -n "${TMPDIR:-}" ]]; then
+		temp="$TMPDIR"
+		temp_source=TMPDIR
+	fi
 	JUNIT_ADDED="false"
 	junit_file=""
 	junit_since=""
@@ -79,7 +86,7 @@ pytest_junit_choose() {
 	# and pytest still runs with exactly the caller's arguments.
 	if [[ "$plan" == "add" ]] && ! junit_dir="$(mktemp -d "${temp}/lgtm-ci-pytest-junit.XXXXXX" 2>/dev/null)"; then
 		plan="none"
-		why="no temporary directory could be created under RUNNER_TEMP"
+		why="no temporary directory could be created under $temp_source"
 	fi
 	if [[ "$plan" == "caller" && -e "$path" ]]; then
 		# Freshness without a race on coarse timestamps: a report that does
@@ -92,7 +99,7 @@ pytest_junit_choose() {
 			[[ -z "$junit_since" ]] || rm -f "$junit_since"
 			junit_since=""
 			plan="none"
-			why="the caller's existing report cannot be checked for freshness (no temporary file under RUNNER_TEMP)"
+			why="the caller's existing report cannot be checked for freshness (no temporary file under $temp_source)"
 		fi
 	fi
 
@@ -125,7 +132,7 @@ pytest_junit_choose() {
 pytest_junit_written() {
 	[[ -n "$junit_file" && -f "$junit_file" ]] || return 0
 	if [[ -n "$junit_since" ]]; then
-		[[ -n "$(find "$junit_file" -newer "$junit_since" 2>/dev/null)" ]] || {
+		[[ "$junit_file" -nt "$junit_since" ]] || {
 			log_info "The caller's JUnit report was not written by this run; it is not read"
 			return 0
 		}

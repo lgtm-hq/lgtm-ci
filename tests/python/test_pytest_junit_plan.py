@@ -174,7 +174,15 @@ def test_configuration_file_mention_adds_nothing(
 
 @pytest.mark.parametrize(
     "form",
-    [("-c", "ci/p.ini"), ("-cci/p.ini",), ("--config-file=ci/p.ini",)],
+    [
+        ("-c", "ci/p.ini"),
+        ("-cci/p.ini",),
+        ("--config-file=ci/p.ini",),
+        ("-qc", "ci/p.ini"),
+        ("-qcci/p.ini",),
+        ("-qvc=ci/p.ini",),
+        ("-xsllqc", "ci/p.ini"),
+    ],
 )
 def test_explicit_config_file_is_read(
     module: ModuleType,
@@ -187,6 +195,51 @@ def test_explicit_config_file_is_read(
     result = _plan(module, project, *form, "tests")
     assert_that(result["plan"]).is_equal_to("none")
     assert_that(result["why"]).ends_with("ci/p.ini")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("-qrcustom.ini",),
+        ("-kcustom.ini",),
+        ("-ac", "custom.ini"),
+        ("--", "-qc", "custom.ini"),
+    ],
+)
+def test_only_short_flags_can_precede_config(
+    module: ModuleType, project: Path, args: tuple[str, ...]
+) -> None:
+    """A value, unknown flag or path containing c does not select a config."""
+    (project / "custom.ini").write_text("[pytest]\njunit_family=xunit2\n", "utf-8")
+    assert_that(_plan(module, project, *args)).is_equal_to(ADD)
+
+
+@pytest.mark.parametrize(
+    ("name", "config"),
+    [
+        ("pytest.ini", "[pytest]\naddopts = @af"),
+        ("setup.cfg", "[tool:pytest]\naddopts =\n    -q\n    @af"),
+        ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = "@af"'),
+        ("pyproject.toml", '[tool.pytest]\naddopts = ["-q", "@af"]'),
+        ("pytest.toml", '[pytest]\naddopts = [\n  "@af",\n]'),
+    ],
+)
+def test_config_argfiles_are_expanded_from_the_run_directory(
+    module: ModuleType, project: Path, name: str, config: str
+) -> None:
+    """Nested config argfiles can supply JUnit settings or be unreadable."""
+    path = project.parent / name
+    path.write_text(config, encoding="utf-8")
+    (project / "af").write_text("@inner file\n", encoding="utf-8")
+    inner = project / "inner file"
+    result = _plan(module, project, "tests")
+    assert_that(result["plan"]).is_equal_to("none")
+    assert_that(result["why"]).contains("inner file cannot be read")
+    inner.write_text("--junitxml=c.xml\n", encoding="utf-8")
+    expected = {"plan": "none", "why": f"JUnit settings in {path.resolve()}"}
+    assert_that(_plan(module, project, "tests")).is_equal_to(expected)
+    inner.write_text("-x\n", encoding="utf-8")
+    assert_that(_plan(module, project, "tests")).is_equal_to(ADD)
 
 
 @pytest.mark.parametrize(

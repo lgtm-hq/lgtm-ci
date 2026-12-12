@@ -5740,8 +5740,8 @@ themselves (#1833), so the caller's repository needs no change. The run step
 puts `--junitxml=<file> -o junit_family=xunit1` first on the command line,
 before the caller's arguments, so nothing the caller writes (a `--`, for
 example, after which pytest reads every word as a path) changes how they
-parse. The file is in a new directory under `RUNNER_TEMP`; the step writes
-it as its `junit-file` output,
+parse. The step creates a directory under `RUNNER_TEMP` (falling back to
+`TMPDIR`, then `/tmp`) and writes the file path as its `junit-file` output,
 and the parse step reads it as `JUNIT_FILE`. The file is not uploaded. It
 logs one line when it does: `run-pytest: added --junitxml=<path> to show
 expected-failure reasons (set junit-reasons: false to turn this off)`. The
@@ -5764,9 +5764,11 @@ caller's code. It looks for `junitxml`, `junit-xml` and `junit_family` in:
 
 - the pytest arguments (`extra-args`, `test-path`, `markers`);
 - `PYTEST_ADDOPTS`;
-- every `@argfile` the arguments name, nested ones included (one argument
-  per line, as pytest reads them);
-- the file given with `-c` or `--config-file`;
+- every `@argfile` named in the arguments or in a configuration file's
+  `addopts`, including nested files (one argument per line, relative to
+  the working directory);
+- the file given with `-c` or `--config-file`, including forms such as
+  `-qc custom.ini` and `-qccustom.ini`;
 - every `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`,
   `pyproject.toml`, `tox.ini` and `setup.cfg` in the working directory, in
   the directory of each path argument, and in all their parents.
@@ -5775,32 +5777,38 @@ Then:
 
 - **No mention anywhere:** the run adds its report as above.
 - **Only plain `--junitxml`/`--junit-xml` options** in the arguments,
-  `PYTEST_ADDOPTS` or an argfile, before any `--`: the run adds nothing and
+  `PYTEST_ADDOPTS` or their argfiles, before any `--`: the run adds nothing and
   the parse step reads the caller's file, at the path of the last such
   option (resolved as pytest resolves it: `~` and `$VAR` expanded, relative
   to the working directory). It is read when it did not exist before the run,
-  or when the run made it newer than its own earlier timestamp; a report
-  left by an earlier run is never read, and a fast run on a filesystem with
-  coarse timestamps still has its new report read.
-- **Anything else**, and any doubt: a mention in a configuration file, a
-  `junit_family` choice, `-p no:junitxml`, `-o addopts=...`, a file that
-  cannot be read. The run adds nothing, logs one line saying why, and the
-  reasons come from the JSON report.
+  or when the run made it newer than its own earlier timestamp. For a
+  symbolic link, the comparison uses the target file's timestamp.
+- **Anything else**, including a mention in a configuration file or its
+  argfiles, a `junit_family` choice, `-p no:junitxml`, `-o addopts=...` or
+  an unreadable file. The run adds nothing, logs one line saying why, and
+  takes reasons from the JSON report. This also applies when the check
+  runs on Python 3.10 and finds possible argfiles in TOML, because that
+  version lacks the standard library TOML parser.
 
-The check cannot see an option that a project's plugin adds while pytest
-starts (`pytest_load_initial_conftests`); nothing in the files shows it.
-pytest keeps the last `--junitxml`. A plugin that appends its option comes
-after the run's and wins: the project's report is written, the run's is not,
-and the step logs `run-pytest: no report at <path>; the project's own JUnit
-setting took over or pytest stopped early, ...`. A plugin that inserts its
-option first loses to the run's, and the project's report is not written:
-set `junit-reasons: false` for such a project. These two results are the
-same with the run's options first on the command line or at the front of
-`PYTEST_ADDOPTS` (tested with pytest 7.4 to 9.0). `--rootdir` is not a
-search start: pytest finds its configuration from the arguments, and does
-not read an ini file in the `--rootdir` directory by itself. The exit
-status, the outputs that existed before and the JSON report are unchanged in
-every case.
+**Set `junit-reasons: false` if a plugin adds `--junitxml` during pytest
+startup** (`pytest_load_initial_conftests`). The text check cannot see this
+option. With the default setting, pytest keeps the last `--junitxml`.
+
+- If the plugin **appends** its option, pytest writes the project's report
+  with the run's `junit_family=xunit1` setting. The step logs that its own
+  report is missing. A project using the default `xunit2` now gets `file`
+  and `line` attributes on `<testcase>`. The `record_property` warning
+  disappears from the JSON report. Under `-W error` this can change the
+  exit code from 1 to 0 and the reported result from failure to success.
+- If the plugin **prepends** its option, pytest writes only the run's
+  report. It leaves the project's file unwritten.
+
+Turning the input off leaves both the plugin's path and the project's
+JUnit family alone. Moving the run's options to the front of
+`PYTEST_ADDOPTS` gives the same ordering in both cases (pytest 7.4 to 9.0).
+
+pytest finds its configuration from the arguments. Setting `--rootdir`
+alone does not make pytest read an ini file in that directory.
 
 **Projects that run pytest themselves** and call the parser directly can pass
 their own JUnit report as `JUNIT_FILE`, or add this hook to the root
