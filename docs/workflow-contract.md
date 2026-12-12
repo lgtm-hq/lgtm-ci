@@ -5720,8 +5720,10 @@ reads each listed test's reason from the first of these sources that has one:
    `pytest_results_v1`): the `message` of the test's
    `<skipped type="pytest.xfail">`, found by pytest's JUnit `classname` and
    `name` for the JSON test id (#1686). It is used when the report is
-   readable and has an entry for the test; an unreadable report is ignored
-   as a whole.
+   readable and has a non-empty reason for the test: a bare
+   `@pytest.mark.xfail` or `reason=""` keeps the JSON reason (the exception
+   raised). A report that exists but cannot be read is ignored as a whole,
+   and the parse step says so in one log line.
 2. **A stage `wasxfail` string** in the JSON report, which pytest-json-report
    writes only when the project's conftest hook below adds it.
 3. **The xfailed stage's `crash.message`**: for `pytest.xfail("...")` and
