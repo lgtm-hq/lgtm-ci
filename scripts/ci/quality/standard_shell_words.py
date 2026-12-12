@@ -92,6 +92,11 @@ def _command_options(words: list[str], wrapper: str) -> list[str]:
         if wrapper == "command" and re.fullmatch(r"-[pVv]+", option):
             if "v" in option or "V" in option:
                 return []
+        elif wrapper == "exec" and re.fullmatch(r"-(?:[cl]+|[cl]*a.*)", option):
+            if re.fullmatch(r"-[cl]*a", option):
+                words = words[1:]
+        elif wrapper == "time" and option == "-p":
+            continue
         elif option != "--":
             return []
         if option == "--":
