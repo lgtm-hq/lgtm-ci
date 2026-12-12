@@ -70,3 +70,35 @@ def test_only_the_parse_step_reads_the_report(steps: Any) -> None:
     """No other step takes the report, so it is not uploaded or published."""
     readers = [step.get("id") for step in steps() if JUNIT_OUTPUT in _text(step)]
     assert_that(readers).is_equal_to(["parse"])
+
+
+def _inputs(path: Path) -> dict[str, Any]:
+    """Return the inputs of the action or of the reusable's workflow_call."""
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if path == ACTION:
+        inputs: dict[str, Any] = document["inputs"]
+    else:
+        # PyYAML reads the bare key "on" as True.
+        inputs = document[True]["workflow_call"]["inputs"]
+    return inputs
+
+
+@pytest.mark.parametrize(
+    ("path", "steps", "default"),
+    [(ACTION, _action_steps, "true"), (WORKFLOW, _workflow_steps, True)],
+    ids=["action", "reusable"],
+)
+def test_junit_reasons_input_defaults_on_and_reaches_the_run_step(
+    path: Path,
+    steps: Any,
+    default: Any,
+) -> None:
+    """junit-reasons is optional, on by default, and only the run step reads it."""
+    junit_reasons = _inputs(path)["junit-reasons"]
+    assert_that(junit_reasons["required"]).is_false()
+    assert_that(junit_reasons["default"]).is_equal_to(default)
+    run = _step(steps(), "run")
+    expression = "${{ inputs.junit-reasons }}"
+    assert_that(run["env"]["JUNIT_REASONS"]).is_equal_to(expression)
+    readers = [step.get("id") for step in steps() if expression in _text(step)]
+    assert_that(readers).is_equal_to(["run"])

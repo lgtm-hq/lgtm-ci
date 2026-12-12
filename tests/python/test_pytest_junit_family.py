@@ -30,9 +30,13 @@ WARNING = "record_property is incompatible with junit_family"
 RECORD_PROPERTY = ("-k", "test_passes or test_marker")
 
 
-def _pytest(*args: str) -> subprocess.CompletedProcess[str]:
+def _pytest(
+    *args: str,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run pytest on the fixture suite with ``args``, isolated from the repo."""
     env = {k: v for k, v in os.environ.items() if k not in {"PYTEST_ADDOPTS"}}
+    env.update(extra_env or {})
     return subprocess.run(
         [
             sys.executable,
@@ -143,3 +147,60 @@ def test_counts_are_the_same_in_both_families(tmp_path: Path) -> None:
     assert_that(documents["xunit1"]["counts"]).is_equal_to(
         {"passed": 3, "failed": 1, "skipped": 0, "total": 11, "xfailed": 7},
     )
+
+
+def _start_up_plugin(directory: Path, method: str, report: Path) -> dict[str, str]:
+    """Write a plugin that adds ``--junitxml=report`` while pytest starts.
+
+    Args:
+        directory: Where the plugin module is written.
+        method: "append" or "prepend": where the plugin puts its option.
+        report: The plugin's report path.
+
+    Returns:
+        The environment that loads the plugin.
+    """
+    option = repr(f"--junitxml={report}")
+    calls = {"append": f"args.append({option})", "prepend": f"args.insert(0, {option})"}
+    hook = "def pytest_load_initial_conftests(early_config, parser, args):"
+    plugin = f"{hook}\n    {calls[method]}\n"
+    (directory / "start_up_plugin.py").write_text(plugin, encoding="utf-8")
+    return {"PYTHONPATH": str(directory), "PYTEST_PLUGINS": "start_up_plugin"}
+
+
+@pytest.mark.parametrize(
+    ("method", "written"),
+    [("append", "theirs"), ("prepend", "ours")],
+    ids=["plugin-appends", "plugin-prepends"],
+)
+def test_plugin_adding_junitxml_at_start_up(
+    tmp_path: Path,
+    method: str,
+    written: str,
+) -> None:
+    """Only one report is written; which one depends on where the plugin adds it.
+
+    The text check cannot see an option a plugin adds in
+    ``pytest_load_initial_conftests``. pytest keeps the last ``--junitxml``:
+    a plugin that appends its option comes after run-pytest's command-line
+    option and wins (the project's report is written, run-pytest logs that
+    its own is missing); one that prepends loses, which is what
+    ``junit-reasons: false`` is for. Putting run-pytest's option at the front
+    of ``PYTEST_ADDOPTS`` instead gives the same result in both cases.
+    """
+    theirs, ours = tmp_path / "theirs.xml", tmp_path / "ours.xml"
+    env = _start_up_plugin(tmp_path, method, theirs)
+    ours_args = (f"--junitxml={ours}", *ADDED_FAMILY)
+    placements = {
+        "command line": (ours_args, env),
+        "PYTEST_ADDOPTS": ((), {**env, "PYTEST_ADDOPTS": " ".join(ours_args)}),
+    }
+    for place, (args, run_env) in placements.items():
+        theirs.unlink(missing_ok=True)
+        ours.unlink(missing_ok=True)
+        completed = _pytest("-k", "test_passes", *args, extra_env=run_env)
+        assert_that(completed.returncode).described_as(place).is_equal_to(0)
+        files = {"theirs": theirs.exists(), "ours": ours.exists()}
+        assert_that(files).described_as(place).is_equal_to(
+            {"theirs": written == "theirs", "ours": written == "ours"},
+        )

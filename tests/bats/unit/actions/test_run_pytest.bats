@@ -22,7 +22,7 @@ setup() {
 	: >"$GITHUB_OUTPUT"
 	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/runner-temp"
 	mkdir -p "$RUNNER_TEMP"
-	unset TEST_PATH COVERAGE COVERAGE_FORMAT COVERAGE_SOURCE MARKERS EXTRA_ARGS JUNIT_FILE
+	unset TEST_PATH COVERAGE COVERAGE_FORMAT COVERAGE_SOURCE MARKERS EXTRA_ARGS JUNIT_FILE JUNIT_REASONS
 	unset MOCK_JSON MOCK_JUNIT MOCK_PYTEST_EXIT PYTEST_ADDOPTS
 	export WORKING_DIRECTORY="$WORK_DIR"
 	mock_command_record uv
@@ -163,6 +163,53 @@ _no_junit_output() {
 	assert_success
 }
 
+@test "run-pytest run: says in one line that it added the report and how to turn it off" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
+	assert_success
+	assert_line --regexp "^run-pytest: added --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml to show expected-failure reasons \(set junit-reasons: false to turn this off\)$"
+	refute_output --partial "no report at"
+}
+
+@test "run-pytest run: junit-reasons false adds nothing, so the run is main's run" {
+	_mock_uv_pytest
+	export MOCK_JSON="${FIXTURES_DIR}/pytest/junit-pair.json"
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS=false bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "[INFO] No JUnit report is added (junit-reasons: false)"
+	refute_output --partial "run-pytest: added"
+	# The command and the outputs are exactly those of the run before #1833.
+	run _pytest_call
+	assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
+	run cat "$GITHUB_OUTPUT"
+	assert_output "$(printf 'exit-code=0\nresults-file=pytest-results.json')"
+	# The parse step then reads the JSON report's reasons.
+	run bash -c "cd '$WORK_DIR' && STEP=parse EXIT_CODE=0 bash '$SCRIPT'"
+	assert_success
+	run jq -c '[.expected_failures.tests[].reason]' "$RESULTS_OUTPUT"
+	assert_output '["ValueError: boom","assert 1 == 0","assert 2 == 0"]'
+}
+
+@test "run-pytest run: junit-reasons false still reads the caller's own plain report" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS=false EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_success
+	run _pytest_call
+	assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json --junitxml=reports/mine.xml"
+	run _output junit-file
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/reports/mine.xml"
+}
+
+@test "run-pytest run: a junit-reasons value other than true or false warns and adds nothing" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS=yes bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "junit-reasons must be true or false"
+	run _pytest_call
+	refute_output --partial "--junitxml"
+	_no_junit_output
+}
+
 @test "run-pytest run: the caller's own --junitxml is kept, never repeated, and read when this run wrote it" {
 	_mock_uv_pytest
 	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
@@ -251,7 +298,11 @@ _no_junit_output() {
 	export MOCK_JUNIT="" MOCK_PYTEST_EXIT=2
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_failure 2
+	# One line says the added report is missing and why that may be.
+	assert_line --regexp "^run-pytest: no report at ${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml; the project's own JUnit setting took over or pytest stopped early, so expected failures keep the JSON report's reasons$"
 	_no_junit_output
+	run _output exit-code
+	assert_output "2"
 }
 
 @test "run-pytest run then parse: the added report gives the marker reasons, the JSON report is unchanged" {

@@ -11,6 +11,9 @@
 #   COVERAGE_FORMAT - Coverage output format: xml, json, lcov (default: json)
 #   MARKERS - pytest markers to filter tests (e.g., "not slow")
 #   EXTRA_ARGS - Additional arguments to pass to pytest
+#   JUNIT_REASONS - run step: "true" (default) lets the run add its own JUnit
+#                   report for the expected failures' marker reasons; "false"
+#                   adds none (a caller's own plain --junitxml is still read)
 #   WORKING_DIRECTORY - Directory to run tests in
 #   EXIT_CODE - pytest exit code (parse step; feeds results.v1 status)
 #   MATRIX_KEY / MATRIX_VALUE - matrix coordinate recorded in results.v1
@@ -56,11 +59,20 @@ pytest_junit_choose() {
 		why="$(jq -r '.why // ""' <<<"$answer" 2>/dev/null || true)"
 	fi
 
+	if [[ "$plan" == "add" && "${JUNIT_REASONS:-true}" != "true" ]]; then
+		[[ "$JUNIT_REASONS" == "false" ]] ||
+			log_warn "junit-reasons must be true or false; any other value turns the added report off"
+		plan="none"
+		why="junit-reasons: false"
+	fi
+
 	case "$plan" in
 	add)
 		# A new directory: a file found there afterwards is this run's.
 		junit_file="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-junit.XXXXXX")/junit.xml"
 		JUNIT_ADDED="true"
+		printf 'run-pytest: added --junitxml=%s to show expected-failure reasons %s\n' \
+			"$junit_file" "(set junit-reasons: false to turn this off)" >&2
 		;;
 	caller)
 		junit_file="$path"
@@ -199,6 +211,12 @@ run)
 
 	junit_written="$(pytest_junit_written)"
 	[[ -z "$junit_since" ]] || rm -f "$junit_since"
+	if [[ "$JUNIT_ADDED" == "true" && -z "$junit_written" ]]; then
+		# A plugin that appends its own --junitxml while pytest starts wins
+		# over ours; pytest may also have stopped before writing any report.
+		printf 'run-pytest: no report at %s; %s\n' "$junit_file" \
+			"the project's own JUnit setting took over or pytest stopped early, so expected failures keep the JSON report's reasons" >&2
+	fi
 	if [[ -n "$junit_written" ]]; then
 		set_github_output "junit-file" "$junit_written"
 	fi
