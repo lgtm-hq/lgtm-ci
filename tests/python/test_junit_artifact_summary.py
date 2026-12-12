@@ -287,6 +287,15 @@ def test_pytest_takes_marker_reasons_from_junit() -> None:
     assert_that(document["counts"]).is_equal_to(_pytest_document()["counts"])
 
 
+def test_pytest_empty_junit_reason_keeps_the_json_reason() -> None:
+    """A bare xfail marker (empty JUnit message) keeps the exception it raised."""
+    document = _pytest_document("", str(JUNIT / "pytest-mixed-empty-reason.xml"))
+    reasons = [entry["reason"] for entry in document["expected_failures"]["tests"]]
+    assert_that(reasons).is_equal_to(
+        ["ValueError: boom", "param reason", "param reason"],
+    )
+
+
 @pytest.mark.parametrize("junit", ["", "missing.xml", "reader/entity-bomb.xml"])
 def test_pytest_without_usable_junit_keeps_json_reasons(junit: str) -> None:
     """No JUnit report, or an unreadable one, leaves the JSON report's reasons."""
@@ -383,3 +392,35 @@ def test_no_permission_is_added(workflow: dict[Any, Any]) -> None:
     permissions = workflow["jobs"]["publish-test-summary"]["permissions"]
     assert_that(permissions).is_equal_to({"contents": "read", "pull-requests": "write"})
     assert_that(workflow).does_not_contain_key("permissions")
+
+
+UNREADABLE_LINE = "".join(
+    [
+        "[INFO] The JUnit report could not be read; ",
+        "expected failures keep the JSON report's reasons",
+    ],
+)
+
+
+@pytest.mark.parametrize(
+    ("junit", "logged"),
+    [
+        ("reader/entity-bomb.xml", True),
+        ("pytest-mixed.xml", False),
+        ("missing.xml", False),
+    ],
+)
+def test_pytest_unreadable_junit_report_is_logged(junit: str, logged: bool) -> None:
+    """A JUnit report that exists but cannot be read says so in one line."""
+    script = (
+        "source scripts/ci/lib/testing/parse.sh"
+        ' && RESULTS_SOURCE_VERSION=t pytest_results_v1 "$@"'
+    )
+    completed = subprocess.run(
+        ["bash", "-c", script, "bash", str(PYTEST_PAIR), "", str(JUNIT / junit)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert_that(completed.stderr.count(UNREADABLE_LINE)).is_equal_to(int(logged))

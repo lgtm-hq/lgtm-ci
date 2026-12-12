@@ -50,13 +50,19 @@ source "$SCRIPT_DIR/../lib/testing.sh"
 #       carrying that report's old timestamp, so the report is read only
 #       when this run rewrote it).
 pytest_junit_choose() {
-	local answer plan="" path="" why="" reasons="${JUNIT_REASONS:-true}"
+	local answer plan="" path="" why="" reasons="${JUNIT_REASONS:-true}" off_why=""
+	local temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" junit_dir=""
 	JUNIT_ADDED="false"
 	junit_file=""
 	junit_since=""
-	# Validated once, whatever the plan turns out to be.
+	# Validated once, whatever the plan turns out to be. The value is echoed
+	# back reduced to a safe character set, so the log line stays truthful.
+	off_why="junit-reasons: false"
 	if [[ "$reasons" != "true" && "$reasons" != "false" ]]; then
-		log_warn "junit-reasons must be true or false; any other value turns the added report off"
+		local shown="${reasons:0:32}"
+		shown="${shown//[^A-Za-z0-9._-]/?}"
+		log_warn "junit-reasons must be true or false; '${shown}' is treated as false"
+		off_why="junit-reasons: '${shown}', treated as false"
 		reasons="false"
 	fi
 	if answer="$(python3 -I "$SCRIPT_DIR/../lib/testing/pytest_junit_plan.py" "${PYTEST_ARGS[@]}" 2>/dev/null)"; then
@@ -67,28 +73,39 @@ pytest_junit_choose() {
 
 	if [[ "$plan" == "add" && "$reasons" == "false" ]]; then
 		plan="none"
-		why="junit-reasons: false"
+		why="$off_why"
+	fi
+	# Temporary files are optional: without them nothing is added or read,
+	# and pytest still runs with exactly the caller's arguments.
+	if [[ "$plan" == "add" ]] && ! junit_dir="$(mktemp -d "${temp}/lgtm-ci-pytest-junit.XXXXXX" 2>/dev/null)"; then
+		plan="none"
+		why="no temporary directory could be created under RUNNER_TEMP"
+	fi
+	if [[ "$plan" == "caller" && -e "$path" ]]; then
+		# Freshness without a race on coarse timestamps: a report that does
+		# not exist yet is this run's whenever it appears, however fast the
+		# suite. Only an existing report needs a comparison, and it is made
+		# against that report's own old timestamp (touch -r), never against
+		# the clock, so a rewrite is newer while an untouched leftover is not.
+		if ! junit_since="$(mktemp "${temp}/lgtm-ci-pytest-start.XXXXXX" 2>/dev/null)" ||
+			! touch -r "$path" "$junit_since" 2>/dev/null; then
+			[[ -z "$junit_since" ]] || rm -f "$junit_since"
+			junit_since=""
+			plan="none"
+			why="the caller's existing report cannot be checked for freshness (no temporary file under RUNNER_TEMP)"
+		fi
 	fi
 
 	case "$plan" in
 	add)
 		# A new directory: a file found there afterwards is this run's.
-		junit_file="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-junit.XXXXXX")/junit.xml"
+		junit_file="${junit_dir}/junit.xml"
 		JUNIT_ADDED="true"
 		printf 'run-pytest: added --junitxml=%s to show expected-failure reasons %s\n' \
 			"$junit_file" "(set junit-reasons: false to turn this off)" >&2
 		;;
 	caller)
 		junit_file="$path"
-		# Freshness without a race on coarse timestamps: a report that does
-		# not exist yet is this run's whenever it appears, however fast the
-		# suite. Only an existing report needs a comparison, and it is made
-		# against that report's own old timestamp (touch -r), never against
-		# the clock, so a rewrite is newer while an untouched leftover is not.
-		if [[ -e "$path" ]]; then
-			junit_since="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-start.XXXXXX")"
-			touch -r "$path" "$junit_since"
-		fi
 		log_info "pytest already writes a JUnit report; the parse step reads the caller's file"
 		;;
 	none)

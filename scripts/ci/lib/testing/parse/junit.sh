@@ -289,15 +289,22 @@ junit_artifact_results_v1() {
 
 # Expected-failure reasons of one JUnit report as a JSON object keyed by
 # "<classname>::<name>" on stdout; {} when the file is missing or unreadable.
+# A report that exists but cannot be read (over a limit, truncated, not
+# UTF-8) also logs one line on stderr, so the fallback is visible (#1833).
 # Usage: junit_xfail_reasons <file>
 junit_xfail_reasons() {
-	local file="${1:-}"
+	local file="${1:-}" answer=""
 	if [[ -z "$file" || ! -f "$file" ]]; then
 		printf '{}\n'
 		return 0
 	fi
-	python3 -I "$_LGTM_CI_JUNIT_READER_PY" reasons "$file" 2>/dev/null |
-		jq -c 'if .status == "ok" then .reasons else {} end' 2>/dev/null || printf '{}\n'
+	answer="$(python3 -I "$_LGTM_CI_JUNIT_READER_PY" reasons "$file" 2>/dev/null)" || true
+	if jq -e '.status == "ok" and (.reasons | type) == "object"' <<<"$answer" >/dev/null 2>&1; then
+		jq -c '.reasons' <<<"$answer"
+		return 0
+	fi
+	printf '%s\n' "[INFO] The JUnit report could not be read; expected failures keep the JSON report's reasons" >&2
+	printf '{}\n'
 }
 
 export -f junit_artifact_results_v1 junit_xfail_reasons

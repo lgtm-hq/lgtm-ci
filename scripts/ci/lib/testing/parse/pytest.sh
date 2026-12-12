@@ -170,7 +170,9 @@ export _PYTEST_JQ_XFAIL_REASONS
 # type="pytest.xfail" message="...">. $junit[0] is junit_xfail_reasons'
 # object keyed "<classname>::<name>"; the key of a nodeid is built the way
 # pytest's mangle_test_address does it ("a/b.py::C::t[x]" -> "a.b.C::t[x]").
-# An id without a JUnit entry keeps its JSON reason, and ids never change.
+# An id without a JUnit entry keeps its JSON reason, and ids never change. An
+# empty JUnit reason (a bare @pytest.mark.xfail, reason="") replaces nothing:
+# the JSON reason (the exception raised) says more than no reason (#1833).
 # shellcheck disable=SC2016 # jq program, not shell expansion
 read -r -d '' _PYTEST_JQ_JUNIT_REASONS <<'JQ' || true
 def junit_key:
@@ -185,6 +187,7 @@ def junit_key:
 | if ($reasons | type) != "object" then . else
     map(if (.id | type) == "string" and (.id | length) > 0
           and (($reasons[.id | junit_key] // null) | type) == "string"
+          and ($reasons[.id | junit_key] | length) > 0
         then .reason = $reasons[.id | junit_key] else . end)
   end
 JQ

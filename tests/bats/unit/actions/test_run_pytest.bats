@@ -213,6 +213,41 @@ _no_junit_output() {
 	_no_junit_output
 }
 
+@test "run-pytest run: the log names the junit-reasons value given, reduced to safe characters" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS='no' bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "junit-reasons must be true or false; 'no' is treated as false"
+	assert_output --partial "[INFO] No JUnit report is added (junit-reasons: 'no', treated as false)"
+	refute_output --partial "(junit-reasons: false)"
+	run bash -c "STEP=run TEST_PATH=tests JUNIT_REASONS='a b;\$(x)' bash '$SCRIPT'"
+	assert_output --partial "'a?b???x?' is treated as false"
+}
+
+@test "run-pytest run: an unwritable RUNNER_TEMP adds no report and still records the exit status" {
+	_mock_uv_pytest
+	run bash -c "STEP=run TEST_PATH=tests RUNNER_TEMP='${BATS_TEST_TMPDIR}/missing/dir' bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "[INFO] No JUnit report is added (no temporary directory could be created under RUNNER_TEMP)"
+	run _pytest_call
+	assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
+	run _output exit-code
+	assert_output "0"
+	_no_junit_output
+}
+
+@test "run-pytest run: an unwritable RUNNER_TEMP does not read a caller's existing report" {
+	_mock_uv_pytest
+	mkdir -p "${WORK_DIR}/reports"
+	: >"${WORK_DIR}/reports/mine.xml"
+	run bash -c "STEP=run TEST_PATH=tests RUNNER_TEMP='${BATS_TEST_TMPDIR}/missing/dir' EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_success
+	assert_output --partial "cannot be checked for freshness"
+	run _output exit-code
+	assert_output "0"
+	_no_junit_output
+}
+
 @test "run-pytest run: a junit-reasons value other than true or false warns whatever the plan" {
 	_mock_uv_pytest
 	# The caller's own report: the plan is not "add", the value is still checked.
