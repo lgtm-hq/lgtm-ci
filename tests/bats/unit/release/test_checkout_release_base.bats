@@ -163,3 +163,17 @@ land_reserved_file() {
 	assert_success
 	assert_equal "$(git -C "$RS_WORK" rev-parse HEAD)" "$BASE"
 }
+
+@test "#1830: a base whose tree cannot be read keeps the unreadable reason" {
+	BASE="$TIP"
+	local tree
+	tree="$(git -C "$RS_WORK" rev-parse "${TIP}^{tree}")"
+	rm -f "${RS_WORK}/.git/objects/${tree:0:2}/${tree:2}"
+	if git -C "$RS_WORK" cat-file -e "$tree" 2>/dev/null; then
+		skip "the tree object is packed"
+	fi
+	run_checkout
+	assert_failure
+	assert_output --partial "::error title=reserved tooling path::cannot list commit ${TIP}"
+	assert_equal "$(get_github_output failure-reason)" "release-base-unreadable"
+}

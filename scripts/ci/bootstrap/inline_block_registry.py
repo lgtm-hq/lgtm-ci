@@ -60,13 +60,14 @@ BLOCKS: dict[str, Block] = {
         copies=2,
         reason="it runs before any checkout",
     ),
-    # The "Refuse files under the reserved tooling path" step of the prepare,
-    # version-update-hook and version-pr jobs of
-    # reusable-release-version-pr.yml, right after the repository checkout
-    # (#1830).
+    # The "Refuse files under the reserved tooling path" step right after the
+    # caller checkout of every job that later writes to .lgtm-ci-tooling (a
+    # tooling checkout, download or extraction), read-only variants included
+    # (#1830). tests/python/test_reserved_tooling_path_steps.py pins the
+    # placement.
     "refuse-reserved-tooling-path": Block(
         script=".github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh",
-        copies=3,
+        copies=91,
         reason="it runs before the tooling is on disk",
     ),
     # Four in the release reusables (the last in the hold-auto-merge job,

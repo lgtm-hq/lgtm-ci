@@ -38,7 +38,7 @@ run_check() {
 	echo x >"$REPO/.lgtm-ci-tooling/notes.txt"
 	commit_all "file"
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial "::error title=reserved tooling path::commit $(git -C "$REPO" rev-parse HEAD)"
 	assert_output --partial "tracks 1 path(s) under .lgtm-ci-tooling"
 	assert_output --partial "reserved for the lgtm-ci tooling checkout: .lgtm-ci-tooling/notes.txt."
@@ -53,7 +53,7 @@ run_check() {
 	echo b >"$REPO/.lgtm-ci-tooling/b.txt"
 	commit_all "nested"
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial "tracks 2 path(s)"
 	assert_output --partial ".lgtm-ci-tooling/b.txt, .lgtm-ci-tooling/scripts/ci/a.sh."
 }
@@ -64,7 +64,7 @@ run_check() {
 	commit_all "gitlink" 2>/dev/null
 	[[ "$(git -C "$REPO" ls-tree HEAD -- .lgtm-ci-tooling)" == 160000\ commit\ * ]]
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial "under .lgtm-ci-tooling, which is reserved for the lgtm-ci tooling checkout: .lgtm-ci-tooling (gitlink)."
 	assert_output --partial "git rm --cached for a gitlink"
 }
@@ -73,7 +73,7 @@ run_check() {
 	ln -s README.md "$REPO/.lgtm-ci-tooling"
 	commit_all "link"
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial "checkout: .lgtm-ci-tooling."
 }
 
@@ -111,7 +111,7 @@ run_check() {
 	commit_all "file"
 	rm -rf "$REPO/.lgtm-ci-tooling"
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial ".lgtm-ci-tooling/notes.txt"
 }
 
@@ -125,7 +125,7 @@ run_check() {
 	run_check
 	assert_success
 	run_check COMMIT="$base"
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial "::error title=reserved tooling path::commit ${base}"
 	assert_output --partial ".lgtm-ci-tooling/base.txt"
 }
@@ -144,7 +144,7 @@ run_check() {
 	printf 'x' >"$REPO/.lgtm-ci-tooling/c"$'\n'"d"
 	commit_all "odd names"
 	run_check
-	assert_failure
+	assert_equal "$status" 2
 	assert_output --partial ".lgtm-ci-tooling/a%25b"
 	assert_output --partial ".lgtm-ci-tooling/c%0Ad"
 	[[ "$(grep -c '' <<<"$output")" == "1" ]]
@@ -152,21 +152,21 @@ run_check() {
 
 @test "refuse-reserved-tooling-path: refuses a COMMIT that is set but empty" {
 	run_check COMMIT=
-	assert_failure
+	assert_equal "$status" 1
 	assert_output "::error title=reserved tooling path::COMMIT '' is neither HEAD nor a full commit SHA"
 }
 
 @test "refuse-reserved-tooling-path: refuses a COMMIT that is not HEAD or a full SHA" {
 	run_check COMMIT=main
-	assert_failure
+	assert_equal "$status" 1
 	assert_output --partial "COMMIT 'main' is neither HEAD nor a full commit SHA"
 	run_check COMMIT="--output=x"
-	assert_failure
+	assert_equal "$status" 1
 }
 
 @test "refuse-reserved-tooling-path: fails on a commit the repository does not hold" {
 	run_check COMMIT=0123456789abcdef0123456789abcdef01234567
-	assert_failure
+	assert_equal "$status" 1
 	assert_output "::error title=reserved tooling path::cannot read commit 0123456789abcdef0123456789abcdef01234567"
 }
 
@@ -203,6 +203,94 @@ run_check() {
 	tree="$(git -C "$REPO" rev-parse 'HEAD^{tree}')"
 	rm -f "$REPO/.git/objects/${tree:0:2}/${tree:2}"
 	run_check
-	assert_failure
+	assert_equal "$status" 1
+	assert_output --partial "::error title=reserved tooling path::cannot list commit"
+}
+
+@test "refuse-reserved-tooling-path: fails when the reserved directory cannot be listed" {
+	mkdir -p "$REPO/.lgtm-ci-tooling"
+	echo x >"$REPO/.lgtm-ci-tooling/f"
+	commit_all "file"
+	local tree
+	tree="$(git -C "$REPO" rev-parse 'HEAD:.lgtm-ci-tooling')"
+	rm -f "$REPO/.git/objects/${tree:0:2}/${tree:2}"
+	run_check
+	assert_equal "$status" 1
 	assert_output --partial "::error title=reserved tooling path::cannot list .lgtm-ci-tooling in commit"
+}
+
+# Commits the index as it stands, without adding the work tree.
+commit_index() {
+	git -C "$REPO" -c user.name=t -c user.email=t@example.com \
+		-c commit.gpgsign=false commit -q -m "$1"
+}
+
+@test "refuse-reserved-tooling-path: fails on a directory that differs only in case" {
+	mkdir -p "$REPO/.LGTM-CI-Tooling/sub"
+	echo x >"$REPO/.LGTM-CI-Tooling/sub/f.txt"
+	commit_all "case dir"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "checkout: .LGTM-CI-Tooling/sub/f.txt."
+}
+
+@test "refuse-reserved-tooling-path: fails on a file that differs only in case" {
+	echo x >"$REPO/.Lgtm-Ci-Tooling"
+	commit_all "case file"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "checkout: .Lgtm-Ci-Tooling."
+}
+
+@test "refuse-reserved-tooling-path: fails on a gitlink that differs only in case" {
+	git -C "$REPO" update-index --add --cacheinfo \
+		"160000,0123456789abcdef0123456789abcdef01234567,.LGTM-ci-tooling"
+	commit_index "case gitlink"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "checkout: .LGTM-ci-tooling (gitlink)."
+}
+
+@test "refuse-reserved-tooling-path: names every case variant a case-sensitive tree holds" {
+	local blob
+	blob="$(echo x | git -C "$REPO" hash-object -w --stdin)"
+	git -C "$REPO" update-index --add --cacheinfo "100644,${blob},.lgtm-ci-tooling/a"
+	git -C "$REPO" update-index --add --cacheinfo "100644,${blob},.LGTM-CI-TOOLING/b"
+	commit_index "two variants"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "tracks 2 path(s)"
+	assert_output --partial ".LGTM-CI-TOOLING/b"
+	assert_output --partial ".lgtm-ci-tooling/a"
+}
+
+@test "refuse-reserved-tooling-path: passes a name of the same length that is not the path" {
+	echo x >"$REPO/.lgtm-ci-toolinX"
+	echo y >"$REPO/xlgtm-ci-tooling"
+	commit_all "near names"
+	run_check
+	assert_success
+	assert_output --partial "tracks nothing under .lgtm-ci-tooling"
+}
+
+@test "refuse-reserved-tooling-path: fails on a link to a directory and leaves it untouched" {
+	mkdir -p "$REPO/docs"
+	echo guide >"$REPO/docs/guide.md"
+	ln -s docs "$REPO/.lgtm-ci-tooling"
+	commit_all "link to docs"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "checkout: .lgtm-ci-tooling."
+	assert_equal "$(cat "$REPO/docs/guide.md")" "guide"
+	assert_equal "$(git -C "$REPO" status --porcelain)" ""
+}
+
+@test "refuse-reserved-tooling-path: fails on a link to the repository and leaves .git in place" {
+	ln -s . "$REPO/.lgtm-ci-tooling"
+	commit_all "link to root"
+	run_check
+	assert_equal "$status" 2
+	assert_output --partial "checkout: .lgtm-ci-tooling."
+	assert_dir_exists "$REPO/.git"
+	assert_equal "$(git -C "$REPO" status --porcelain)" ""
 }

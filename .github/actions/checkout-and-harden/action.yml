@@ -87,15 +87,6 @@ runs:
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/require-tooling-ref.sh"
 
-    - name: Refuse files under the reserved tooling path
-      # A checked-out commit that tracks anything under .lgtm-ci-tooling fails
-      # by name (#1830): the bootstrap checkout of this directory already
-      # replaced those files. The script reads the commit's tree, not the
-      # work tree, and does nothing outside the top of a git work tree. It
-      # comes from the same bootstrap checkout as this file.
-      shell: bash
-      run: bash "${GITHUB_ACTION_PATH}/refuse-reserved-tooling-path.sh"
-
     - name: Stage the tooling-ref divergence guard
       # On GHES the bootstrap checkout falls back to the override ref itself,
       # which may predate this script; an absent script skips the guard with a

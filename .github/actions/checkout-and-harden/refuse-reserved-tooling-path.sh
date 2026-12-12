@@ -4,34 +4,44 @@
 # .lgtm-ci-tooling (#1830).
 #
 # Reusable workflows check lgtm-ci's tooling out into .lgtm-ci-tooling in the
-# caller's workspace. That checkout empties the directory first, and a release
-# commit leaves the path out, so files a repository tracks there are lost
-# without a word. This check names every tracked entry at or under the path,
-# files, symbolic links and gitlinks alike (`git ls-tree -r`), and stops the
-# job. It never moves, deletes or restores a file.
+# caller's workspace. That checkout empties the directory first (through a
+# tracked symbolic link, the directory it points at), and a release commit
+# leaves the path out, so files a repository tracks there are lost without a
+# word. This check names every tracked entry at or under the path, files,
+# symbolic links and gitlinks alike, and stops the job. It never moves,
+# deletes or restores a file.
 #
-# It reads the commit's tree, not the work tree, so it gives the same answer
-# before and after the tooling checkout. Outside the top of a git work tree
-# (a job that checks no repository out, or one checked out into a
+# The top-level name is compared without regard to ASCII case: on the
+# case-insensitive file systems of macOS and Windows runners a tracked
+# .LGTM-CI-Tooling is the same directory. Each match is listed by its object
+# (`git ls-tree -r <tree>`), so no pathspec or core.ignoreCase decides it.
+#
+# It reads the commit's tree, not the work tree. Outside the top of a git
+# work tree (a job that checks no repository out, or one checked out into a
 # subdirectory) the reserved path is not the repository's, and it does
 # nothing.
 #
 # Callers:
-#   - The checkout-and-harden composite next to this file runs it for every
-#     reusable that uses it, from its bootstrap checkout, with COMMIT unset
-#     (HEAD, the checked-out commit).
-#   - scripts/ci/release/checkout-release-base.sh runs it on the release base
-#     before checking that base out; the base can differ from the triggering
-#     commit.
-#   - The inline "Refuse files under the reserved tooling path" steps of the
-#     prepare, version-update-hook and version-pr jobs carry a generated copy
-#     of the lines between the markers below: they run before the tooling is
-#     on disk. scripts/ci/bootstrap/sync_inline_blocks.py writes the copies
-#     and fails CI on drift. Keep the body self-contained.
+#   - The inline "Refuse files under the reserved tooling path" step of every
+#     reusable job that checks the caller out before it writes to
+#     .lgtm-ci-tooling, right after that checkout and before the tooling
+#     checkout, download or extraction. It carries a generated copy of the
+#     lines between the markers below, with COMMIT unset (HEAD, the commit
+#     just checked out): no tooling is on disk yet.
+#     scripts/ci/bootstrap/sync_inline_blocks.py writes the copies and fails
+#     CI on drift. Keep the body self-contained (git and bash builtins, plus
+#     tr), and write no file: it runs on Windows runners too.
+#   - scripts/ci/release/checkout-release-base.sh runs this file on the
+#     release base before checking that base out; the base can differ from
+#     the triggering commit.
 #
 # Environment variables:
 #   COMMIT - Commit to read: HEAD or a full commit SHA (default HEAD when
 #            unset; set but empty is refused)
+#
+# Exit status: 0 when nothing is tracked there (or nothing to check), 2 when
+# something is (the error names it), 1 when the commit or its tree cannot be
+# read.
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
 
@@ -60,20 +70,17 @@ if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
 	echo "::error title=${title}::cannot read commit ${commit}"
 	exit 1
 fi
-
-listing="$(mktemp "${RUNNER_TEMP:-/tmp}/reserved-path.XXXXXX")"
-trap 'rm -f -- "${listing}"' EXIT
-if ! git ls-tree -r -z "${sha}" -- "${reserved}" >"${listing}"; then
-	echo "::error title=${title}::cannot list ${reserved} in commit ${sha}"
+# Listed once to check that it can be, then read; no temporary file.
+if ! git ls-tree -z "${sha}" >/dev/null; then
+	echo "::error title=${title}::cannot list commit ${sha}"
 	exit 1
 fi
 
 paths=""
 count=0
-while IFS= read -r -d '' entry; do
-	path="${entry#*$'\t'}"
-	read -r _ type _ <<<"${entry%%$'\t'*}"
-	if [[ "${type}" == "commit" ]]; then
+add_path() {
+	local path="$1"
+	if [[ "$2" == "commit" ]]; then
 		path+=" (gitlink)"
 	fi
 	# A path may hold any byte; keep it on the one annotation line.
@@ -82,7 +89,30 @@ while IFS= read -r -d '' entry; do
 	path="${path//$'\n'/%0A}"
 	paths+="${paths:+, }${path}"
 	count=$((count + 1))
-done <"${listing}"
+}
+
+while IFS= read -r -d '' entry; do
+	name="${entry#*$'\t'}"
+	if ((${#name} != ${#reserved})); then
+		continue
+	fi
+	if [[ "$(printf '%s' "${name}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" != "${reserved}" ]]; then
+		continue
+	fi
+	read -r _ type object <<<"${entry%%$'\t'*}"
+	if [[ "${type}" != "tree" ]]; then
+		add_path "${name}" "${type}"
+		continue
+	fi
+	if ! git ls-tree -r -z "${object}" >/dev/null; then
+		echo "::error title=${title}::cannot list ${name} in commit ${sha}"
+		exit 1
+	fi
+	while IFS= read -r -d '' inner; do
+		read -r _ type _ <<<"${inner%%$'\t'*}"
+		add_path "${name}/${inner#*$'\t'}" "${type}"
+	done < <(git ls-tree -r -z "${object}")
+done < <(git ls-tree -z "${sha}")
 
 if ((count == 0)); then
 	echo "commit ${sha} tracks nothing under ${reserved}"
@@ -94,5 +124,5 @@ echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${rese
 	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
 	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
 	"See ${docs}"
-exit 1
+exit 2
 # lgtm-ci-inline:end refuse-reserved-tooling-path

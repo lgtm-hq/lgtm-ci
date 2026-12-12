@@ -1983,19 +1983,23 @@ Custom package scripts use `reusable-test-node-custom.yml` with required
 
 `.lgtm-ci-tooling` at the root of a repository is reserved: every reusable
 workflow checks lgtm-ci's tooling out there, and that checkout empties the
-directory first. A repository must not track anything at or under that path,
-neither files nor a gitlink (the single entry a job records when it stages
-everything after the tooling checkout). Since #1830 such a commit fails, with
-one `::error title=reserved tooling path::` that names every tracked path:
+directory first, through a tracked symbolic link the directory it points at.
+A repository must not track anything at or under that path, neither files,
+a symbolic link nor a gitlink (the single entry a job records when it stages
+everything after the tooling checkout). A top-level name that differs only
+in ASCII case counts too: on the case-insensitive file systems of macOS and
+Windows runners it is the same directory. Since #1830 such a commit fails,
+with one `::error title=reserved tooling path::` that names every tracked
+path:
 
-- in the `checkout-and-harden` step of every reusable that uses it, for the
-  commit checked out at the root of the workspace (on a pull request, the
-  merge commit, so a pull request that adds such a file fails);
-- in `reusable-release-version-pr.yml`, for the triggering commit before the
-  tooling checkout of the `prepare` and `version-pr` jobs, for the resolved
-  release base before it is checked out (the two can differ), and in the
-  `version-update-hook` job before the tooling is extracted. Before #1830 the
-  version pull request deleted such files without a word.
+- in every job of a reusable workflow that checks the caller out and later
+  checks out, downloads or extracts the tooling, in a step right after the
+  caller checkout, before anything is written to the path (on a pull
+  request, the merge commit, so a pull request that adds such a file fails);
+- in `reusable-release-version-pr.yml`, also for the resolved release base,
+  inside `checkout-release-base.sh` before the base is checked out (the base
+  can differ from the triggering commit). Before #1830 the version pull
+  request deleted such files without a word.
 
 No step moves, deletes or restores a file. The fix is one commit: move the
 files out of the path (`git mv`; `git rm --cached .lgtm-ci-tooling` for a
@@ -2008,9 +2012,11 @@ gitlink), then ignore it:
 Ignoring the path does not untrack a file already tracked there; remove it
 from the index first. A job that checks no repository out, or checks it out
 into a subdirectory, is not checked. The check is
-`.github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh`; the release steps that
-run before the tooling is on disk carry a generated copy
+`.github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh`; the
+workflow steps carry a generated copy, because no tooling is on disk yet
 ([inline-shell.md](inline-shell.md#exception-1-generated-copies)).
+`checkout-and-harden` does not run it: it is loaded from the bootstrap
+tooling checkout, which has already written the path.
 
 ### Tooling token (#1451)
 

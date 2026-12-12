@@ -36,11 +36,18 @@ if ! rs_valid_sha "$BASE_SHA"; then
 	exit 1
 fi
 rs_refuse_git_filters || exit 1
-if ! rs_local_env COMMIT="$BASE_SHA" bash "$SCRIPT_DIR/../../../.github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh"; then
-	# The script printed the error naming each path.
+RESERVED_CHECK="$SCRIPT_DIR/../../../.github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh"
+rc=0
+rs_local_env COMMIT="$BASE_SHA" bash "$RESERVED_CHECK" || rc=$?
+if ((rc == 2)); then
+	# Tracked files there: the check printed the error naming each path.
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		echo "failure-reason=reserved-tooling-path" >>"$GITHUB_OUTPUT"
 	fi
+	exit 1
+fi
+if ((rc != 0)); then
+	rs_fail "release base unreadable" "could not read the tree of ${BASE_SHA} (exit ${rc})"
 	exit 1
 fi
 if ! out="$(rs_local_git checkout --quiet --detach --no-recurse-submodules "$BASE_SHA" 2>&1)"; then
