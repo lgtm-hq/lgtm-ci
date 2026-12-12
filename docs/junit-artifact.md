@@ -226,5 +226,9 @@ legs so a lost leg fails the comment job.
 exception. pytest's own JUnit output does record it. `pytest_results_v1` (in
 `scripts/ci/lib/testing/parse/pytest.sh`) and the parse step of `run-pytest.sh` (`JUNIT_FILE`)
 take the marker reasons from a JUnit report of the same run when one is given, matching each
-JSON test id to pytest's JUnit `classname` and `name`; ids and counts are unchanged. The reusable
-does not write a JUnit report today, so it does not pass one yet (#1686 records why).
+JSON test id to pytest's JUnit `classname` and `name`; ids and counts are unchanged. The
+reusable and the `run-pytest` action write that report and pass it on (#1833) when nothing in
+the caller's arguments or pytest configuration mentions JUnit settings; otherwise they add none,
+and read the caller's own report only when its path is a plain option. The rules and the order of
+the reason sources are in
+[workflow-contract.md](workflow-contract.md#expected-failure-reasons-from-pytest).

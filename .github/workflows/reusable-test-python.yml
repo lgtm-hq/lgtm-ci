@@ -49,6 +49,16 @@ on:
         required: false
         type: string
         default: ""
+      junit-reasons:
+        description: >-
+          Add a JUnit report of the run (--junitxml under RUNNER_TEMP, xunit1
+          family) so expected failures show their marker reasons (#1833).
+          Added only when nothing in the arguments or pytest configuration
+          mentions JUnit settings. Set false for a project whose own plugin
+          adds --junitxml while pytest starts.
+        required: false
+        type: boolean
+        default: true
       extras:
         description: "Comma-separated uv sync extras (e.g. dev,full)"
         required: false
@@ -1471,6 +1481,7 @@ jobs:
           COVERAGE_FORMAT: ${{ inputs.coverage-format }}
           MARKERS: ${{ inputs.markers }}
           EXTRA_ARGS: ${{ inputs.extra-args }}
+          JUNIT_REASONS: ${{ inputs.junit-reasons }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
         continue-on-error: true
@@ -1487,6 +1498,9 @@ jobs:
             ${{ steps.run.outputs.coverage-file != '' &&
             format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
             || '' }}
+          # The run's JUnit report, an absolute path: the expected failures'
+          # marker reasons (#1833).
+          JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           MATRIX_KEY: python-version
           MATRIX_VALUE: ${{ matrix.python-version }}
