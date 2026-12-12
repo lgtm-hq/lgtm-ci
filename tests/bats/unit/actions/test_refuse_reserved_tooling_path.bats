@@ -41,7 +41,7 @@ run_check() {
 	assert_equal "$status" 2
 	assert_output --partial "::error title=reserved tooling path::commit $(git -C "$REPO" rev-parse HEAD)"
 	assert_output --partial "tracks 1 path(s) under .lgtm-ci-tooling"
-	assert_output --partial "reserved for the lgtm-ci tooling checkout: .lgtm-ci-tooling/notes.txt."
+	assert_output --partial "Tracked: .lgtm-ci-tooling/notes.txt"
 	assert_output --partial "add /.lgtm-ci-tooling/ to .gitignore; ignoring alone does not untrack a file"
 	assert_output --partial "docs/workflow-contract.md#reserved-tooling-path"
 	[[ "$(grep -c '::error' <<<"$output")" == "1" ]]
@@ -55,7 +55,7 @@ run_check() {
 	run_check
 	assert_equal "$status" 2
 	assert_output --partial "tracks 2 path(s)"
-	assert_output --partial ".lgtm-ci-tooling/b.txt, .lgtm-ci-tooling/scripts/ci/a.sh."
+	assert_output --partial "Tracked: .lgtm-ci-tooling/b.txt, .lgtm-ci-tooling/scripts/ci/a.sh"
 }
 
 @test "refuse-reserved-tooling-path: fails on a gitlink and labels it" {
@@ -65,7 +65,7 @@ run_check() {
 	[[ "$(git -C "$REPO" ls-tree HEAD -- .lgtm-ci-tooling)" == 160000\ commit\ * ]]
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "under .lgtm-ci-tooling, which is reserved for the lgtm-ci tooling checkout: .lgtm-ci-tooling (gitlink)."
+	assert_output --partial "Tracked: .lgtm-ci-tooling (gitlink)"
 	assert_output --partial "git rm --cached for a gitlink"
 }
 
@@ -74,7 +74,7 @@ run_check() {
 	commit_all "link"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .lgtm-ci-tooling."
+	assert_output --partial "Tracked: .lgtm-ci-tooling"
 }
 
 @test "refuse-reserved-tooling-path: ignores a sibling that only shares the prefix" {
@@ -164,6 +164,12 @@ run_check() {
 	assert_equal "$status" 1
 }
 
+@test "refuse-reserved-tooling-path: keeps a refused COMMIT on one annotation line" {
+	run_check COMMIT=$'bad\n::error::injected %0A'
+	assert_equal "$status" 1
+	assert_output "::error title=reserved tooling path::COMMIT 'bad%0A::error::injected %250A' is neither HEAD nor a full commit SHA"
+}
+
 @test "refuse-reserved-tooling-path: fails on a commit the repository does not hold" {
 	run_check COMMIT=0123456789abcdef0123456789abcdef01234567
 	assert_equal "$status" 1
@@ -231,7 +237,7 @@ commit_index() {
 	commit_all "case dir"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .LGTM-CI-Tooling/sub/f.txt."
+	assert_output --partial "Tracked: .LGTM-CI-Tooling/sub/f.txt"
 }
 
 @test "refuse-reserved-tooling-path: fails on a file that differs only in case" {
@@ -239,7 +245,7 @@ commit_index() {
 	commit_all "case file"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .Lgtm-Ci-Tooling."
+	assert_output --partial "Tracked: .Lgtm-Ci-Tooling"
 }
 
 @test "refuse-reserved-tooling-path: fails on a gitlink that differs only in case" {
@@ -248,7 +254,7 @@ commit_index() {
 	commit_index "case gitlink"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .LGTM-ci-tooling (gitlink)."
+	assert_output --partial "Tracked: .LGTM-ci-tooling (gitlink)"
 }
 
 @test "refuse-reserved-tooling-path: names every case variant a case-sensitive tree holds" {
@@ -280,7 +286,7 @@ commit_index() {
 	commit_all "link to docs"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .lgtm-ci-tooling."
+	assert_output --partial "Tracked: .lgtm-ci-tooling"
 	assert_equal "$(cat "$REPO/docs/guide.md")" "guide"
 	assert_equal "$(git -C "$REPO" status --porcelain)" ""
 }
@@ -290,7 +296,7 @@ commit_index() {
 	commit_all "link to root"
 	run_check
 	assert_equal "$status" 2
-	assert_output --partial "checkout: .lgtm-ci-tooling."
+	assert_output --partial "Tracked: .lgtm-ci-tooling"
 	assert_dir_exists "$REPO/.git"
 	assert_equal "$(git -C "$REPO" status --porcelain)" ""
 }

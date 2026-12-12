@@ -308,8 +308,8 @@ def test_the_copies_are_one_text() -> None:
     ("kind", "named"),
     [
         ("file", ".lgtm-ci-tooling/kept.txt"),
-        ("link-to-dir", ".lgtm-ci-tooling."),
-        ("link-to-root", ".lgtm-ci-tooling."),
+        ("link-to-dir", "Tracked: .lgtm-ci-tooling\n"),
+        ("link-to-root", "Tracked: .lgtm-ci-tooling\n"),
     ],
 )
 def test_the_step_fails_by_name_and_touches_nothing(

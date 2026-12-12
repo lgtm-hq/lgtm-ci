@@ -176,8 +176,8 @@ PRE_MINT_BLOCKS = {
             "HOOK_NODE_VERSION",
         },
     ),
-    # Right after the caller checkout of every job that later writes to
-    # .lgtm-ci-tooling (#1830): lists what the checked-out commit (HEAD)
+    # Right after the caller checkout of the lint job and the release jobs
+    # (#1830): lists what the checked-out commit (HEAD)
     # tracks there with git ls-tree and fails by name, before the tooling
     # checkout. No env: reads no token and runs nothing from the checkout.
     "refuse-reserved-tooling-path": frozenset(),
