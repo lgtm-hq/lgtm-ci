@@ -581,3 +581,97 @@ def test_nested_escape_commands_and_continuations(
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('>log echo -e "$message"', [1]),
+        ('echo >&2 -e "$message"', [1]),
+        ("echo 2>/dev/null -e test", [1]),
+        ("echo 2>>log -ne test", [1]),
+        ("echo <>log -e test", [1]),
+        ("echo >|log -e test", [1]),
+        ("echo {log}>out -e test", [1]),
+        ("echo 0<&3 -e test", [1]),
+        ("echo &>log -e test", [1]),
+        ('>log printf "%b" "$message"', [1]),
+        ('printf "%b" 2>/dev/null "$message"', [1]),
+        ('printf -v result >log "%s %b" text "$message"', [1]),
+        ("shopt 2>/dev/null -s xpg_echo", [1]),
+        (">log shopt -s xpg_echo", [1]),
+        ('echo >"$(printf "%s" "$(echo -e test)")" ok', [1]),
+        ("echo > >(echo -e test) ok", [1]),
+        ("cat <(echo -e test)", [1]),
+        ("echo 2<<EOF -e test\nignored\nEOF", [1]),
+        ('echo <<<"data" -e test', [1]),
+        ("echo >log ok; echo -e test", [1]),
+        ("echo >log ok\necho -e test", [2]),
+        ("echo >log ok && echo -e test", [1]),
+        ("echo >log ok | echo -e test", [1]),
+        ('echo >"echo -e test" ok', []),
+        ("echo >'$(echo -e test)' ok", []),
+        ('echo ">log" -e test', []),
+        ('echo ">" -e test', []),
+        ("echo \\>log -e test", []),
+        ("echo 2 >log -e test", []),
+        ("echo literal2>log -e test", []),
+        ('printf "%b %s" >log literal "$message"', []),
+        ('printf "%s %b" "$message" >log literal', []),
+        ('printf "%s" >log "$message"', []),
+        ("shopt >log -u xpg_echo", []),
+        ("echo >log; shopt -q xpg_echo", []),
+        ("cat 2<<EOF\necho -e ignored\nEOF", []),
+        ('echo > >(printf "%s" "$message") ok', []),
+        ('log_info "literal >(echo -e test)"', []),
+    ],
+)
+def test_shell_redirections_preserve_commands(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Exclude redirection syntax while retaining arguments and executed targets."""
+    write(repo, "redirect.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ("x=$(\n  # don't\n  echo -e msg\n)\necho -e after", [3, 5]),
+        ('x="$(\n  # don\'t\n  echo -e msg\n)"\necho -e after', [3, 5]),
+        (
+            "x=$(cat <<EOF\ndon't\necho -e ignored\nEOF\necho -e msg\n)\necho -e after",
+            [5, 7],
+        ),
+        (
+            "x=\"$(cat <<EOF\ndon't\necho -e ignored\nEOF\n"
+            'echo -e msg\n)"\necho -e after',
+            [5, 7],
+        ),
+        ('x="$(\n if ((1)); then printf \'%s\' "don\'t"; fi\n)"\nec\\\nho -e msg', [4]),
+        ('x="$(printf "%s" word#don\'t)"\necho -e ignored', []),
+        ('x="$(printf "%s" word\\ #don\'t)"\necho -e ignored', []),
+    ],
+)
+def test_substitution_comments_and_parentheses(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Keep substitution comments, heredocs and parentheses in their own scope."""
+    write(repo, "substitution.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
+def test_external_canary_escape_sentinel(check: ModuleType, repo: Path) -> None:
+    """Detect forbidden output after the real canary's nested shell constructs."""
+    canary = (ROOT / "scripts/ci/actions/external-canary.sh").read_text(
+        encoding="utf-8"
+    )
+    script = canary + "\necho -e sentinel\n"
+    write(repo, "canary.sh", script)
+    assert_that([item.line for item in check.shell_offences(repo, [])]).contains(
+        script.count("\n")
+    )

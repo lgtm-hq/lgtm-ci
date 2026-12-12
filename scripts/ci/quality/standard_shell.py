@@ -10,7 +10,10 @@ from collections.abc import Iterator
 # Match whole words before testing for a comment at the next word boundary.
 _TOKEN = re.compile(
     r"(?P<comment>#[^\n]*)"
-    r"|(?P<here>(?<!<)<<(?!<)-?[ \t]*(?:'[^'\n]+'|\"[^\"\n]+\"|\\?[\w.-]+))"
+    r"|(?P<here>(?:\d+)?(?<!<)<<(?!<)-?[ \t]*(?:'[^'\n]+'|\"[^\"\n]+\"|\\?[\w.-]+))"
+    r"|(?P<redirect>&>>?|(?:\d+|\{[A-Za-z_]\w*\})?"
+    r"(?:<<<|>>|<>|>&|<&|>\||[<>])(?!\())"
+    r"|(?P<process>[<>]\()"
     r"|(?P<end>[\n;|&()\x60<>])"
     r"|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;|&()\x60<>\\'\"])+)"
 )
@@ -25,6 +28,7 @@ _EXPANSION = re.compile(r"\$[\w@*#?$!{(-]")
 def _after_bodies(text: str, start: int, openers: list[str]) -> int:
     """Skip each heredoc through its delimiter, allowing tabs only for <<-."""
     for opener in openers:
+        opener = opener.lstrip("0123456789")
         dash = opener.startswith("<<-")
         word = opener[3 if dash else 2 :].strip().strip("'\"\\")
         tabs = r"\t*" if dash else ""
@@ -41,59 +45,87 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
     """Scan a word, retaining executable substitutions inside double quotes."""
     cursor = start
     quote = ""
-    stack: list[tuple[str, int]] = []
+    boundary = False
+    stack: list[tuple[str, int, list[str]]] = []
     substitutions: list[tuple[int, int]] = []
     while cursor < len(text):
         char = text[cursor]
+        if stack and not quote:
+            end = _literal_end(
+                text=text, cursor=cursor, boundary=boundary, openers=stack[-1][2]
+            )
+            if end > cursor:
+                boundary = char == "\n"
+                cursor = end
+                continue
         if char == "\\" and quote != "'":
+            boundary = False
             cursor += 2
             continue
         if char == quote:
             quote = ""
-        elif quote != "'" and text.startswith("$(", cursor):
-            stack.append((quote, cursor + 2))
+        elif (quote != "'" and text.startswith("$(", cursor)) or (
+            not quote and text[cursor : cursor + 2] in ("<(", ">(")
+        ):
+            stack.append((quote, cursor + 2, []))
             quote = ""
+            boundary = True
             cursor += 2
             continue
         elif not quote:
             if char in "'\"":
                 quote = char
             elif char == "(" and stack:
-                stack.append(("", -1))
+                stack.append(("", -1, []))
             elif char == ")" and stack:
-                quote, body = stack.pop()
+                quote, body, _ = stack.pop()
                 if body >= 0 and not stack:
                     substitutions.append((body, cursor))
             elif not stack and (char.isspace() or char in ";|&()`<>"):
                 break
+        boundary = not quote and (char.isspace() or char in ";|&()`<>")
         cursor += 1
     return cursor, substitutions
+
+
+def _nested_commands(
+    text: str, substitutions: list[tuple[int, int]]
+) -> Iterator[tuple[int, list[str]]]:
+    """Restore offsets for commands executed inside word substitutions."""
+    for body, end in substitutions:
+        for offset, nested_words in _commands(text[body:end]):
+            yield body + offset, nested_words
 
 
 def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     """Yield command offsets and raw words outside comments and heredoc bodies."""
     words: list[str] = []
     openers: list[str] = []
+    target = False
     start = cursor = 0
     while match := _TOKEN.search(text, cursor):
         cursor = match.end()
         lexeme = match.group()
-        if match.lastgroup == "word":
+        if match.lastgroup in ("word", "process"):
             cursor, substitutions = _word(text, match.start())
             lexeme = text[match.start() : cursor]
-            for body, end in substitutions:
-                for offset, nested_words in _commands(text[body:end]):
-                    yield body + offset, nested_words
+            yield from _nested_commands(text=text, substitutions=substitutions)
         if match.lastgroup == "here":
             openers.append(lexeme)
+        elif match.lastgroup == "redirect":
+            target = True
         elif match.lastgroup == "end":
+            target = False
             if words:
                 yield start, words
                 words = []
             if lexeme == "\n" and openers:
                 cursor = _after_bodies(text=text, start=cursor, openers=openers)
                 openers.clear()
-        elif match.lastgroup == "word":
+        elif match.lastgroup in ("word", "process"):
+            if target:
+                target = False
+                continue
             if not words:
                 if _PREFIX.fullmatch(lexeme):
                     continue
@@ -224,6 +256,8 @@ def escape_lines(text: str) -> Iterator[int]:
             continue
         elif not quote and char in "'\"":
             quote = char
+        elif not quote and char == "(" and quotes:
+            quotes.append("")
         elif not quote and char == ")" and quotes:
             quote = quotes.pop()
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
