@@ -28,6 +28,12 @@ except ImportError:
         _wrapped_command,
     )
 
+try:
+    from standard_shell_case import CasePatterns, _parenthesis_quote
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from standard_shell_case import CasePatterns, _parenthesis_quote
+
 # Keep quotes on arguments so printf can distinguish '$literal' from "$data".
 # Match whole words before testing for a comment at the next word boundary.
 _TOKEN = re.compile(
@@ -69,17 +75,6 @@ def _record_substitution(
     """Record only outer substitutions; their bodies are scanned recursively."""
     if body >= 0 and not nested:
         substitutions.append((body, end, ""))
-
-
-def _parenthesis_quote(
-    char: str, quote: str, quotes: list[tuple[str, str]], arithmetic: bool
-) -> str:
-    """Track grouping parentheses inside executable substitutions."""
-    if char == "(":
-        quotes.append(("", "arithmetic" if arithmetic else ")"))
-    elif char == ")" and quotes and quotes[-1][1] in (")", "arithmetic"):
-        return quotes.pop()[0]
-    return quote
 
 
 def _word_quote(
@@ -125,6 +120,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
         [("", -3, [])] if array else [("", -4, [])] * 2 if arithmetic else []
     )
     substitutions: list[tuple[int, int, str]] = []
+    cases = CasePatterns()
     while cursor < len(text):
         char = text[cursor]
         end = (
@@ -142,6 +138,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             boundary = char == "\n"
             cursor = end
             continue
+        pattern = cases.consume(text, cursor, len(stack), bool(quote))
         if char == "\\" and quote != "'":
             boundary = False
             cursor += 2
@@ -159,7 +156,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             quote = ""
             boundary = True
             continue
-        elif not quote:
+        elif not quote and not pattern:
             if char in "'\"":
                 quote = char
             elif char == "(" and stack:
@@ -331,8 +328,10 @@ def escape_lines(text: str) -> Iterator[int]:
     quotes: list[tuple[str, str]] = []
     openers: list[str] = []
     boundary = True
+    cases = CasePatterns()
     while cursor < len(text):
         char = text[cursor]
+        pattern = cases.consume(text, cursor, len(quotes), bool(quote))
         if not quote and text.startswith("$'", cursor):
             _, end = _ansi_quote(text, cursor)
             offsets.extend(range(cursor, end))
@@ -363,21 +362,19 @@ def escape_lines(text: str) -> Iterator[int]:
         if char == "`" and quote != "'":
             end = min(_backtick_end(text, cursor) + 1, len(text))
             offsets.extend(_backtick_offsets(text=text, cursor=cursor, end=end))
-            cursor = end
-            boundary = False
+            cursor, boundary = end, False
             continue
         if char == quote:
             quote = ""
         elif quote != "'" and text.startswith("$(", cursor):
             quotes.append((quote, ")"))
-            quote = ""
+            quote, boundary = "", True
             offsets.extend((cursor, cursor + 1))
             cursor += 2
-            boundary = True
             continue
         elif not quote and char in "'\"":
             quote = char
-        elif not quote and (quotes or char == "("):
+        elif not quote and not pattern and (quotes or char == "("):
             quote = _parenthesis_quote(
                 char, quote, quotes, text[cursor - 1 : cursor] == "("
             )

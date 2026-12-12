@@ -132,3 +132,41 @@ def test_arithmetic_operands_and_executable_substitutions(
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('value="$(case x in x) echo -e hi;; esac)"', [1]),
+        ('value="$(case x in a|x) echo -e hi;; *) :;; esac)"', [1]),
+        ('value="$(case x in (x) echo -e hi;; esac)"', [1]),
+        ('value="$(case x in a) :;; x) echo -e hi;; esac)"', [1]),
+        ('value="$(case x in x) :; echo -e hi; esac)"', [1]),
+        ('value="$(case x in x) echo "$(echo -e hi)";; esac)"', [1]),
+        ('value="$(case x in x) case y in y) echo -e hi;; esac;; esac)"', [1]),
+        ('value="$(case "x" in x) echo -e hi;; esac)"', [1]),
+        ("value=\"$(case $'x' in x) echo -e hi;; esac)\"", [1]),
+        ("value=$(case x in x) echo -e hi;; esac)", [1]),
+        ("cat <(case x in x) echo -e hi;; esac)", [1]),
+        ('value="$(case case in\ncase) echo -e hi;; esac)"', [2]),
+        ('value="$(echo case; echo -e hi)"', [1]),
+        ('value="$(case x in "echo -e") :;; esac)"', []),
+        ('value="$(echo case x in)"\necho -e after', [2]),
+        ('value="$(case x in x) echo case;; esac)"; echo -e after', [1]),
+        ('value="$(case x in x) echo -e hi;; esac)"\nec\\\nho -e after', [1, 2]),
+        ('value="$(case x in x)\n echo -e hi\n ;;\nesac)"\necho -e after', [2, 5]),
+        (
+            "value=\"$(case x in x) printf '%s' "
+            "'case x in x) echo -e hi;; esac';; esac)\"",
+            [],
+        ),
+    ],
+)
+def test_case_pattern_parentheses_in_substitutions(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Keep case arms inside substitutions without losing real scope closers."""
+    write(repo, "case.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
