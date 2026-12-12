@@ -4,9 +4,29 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
-from standard_shell_words import _expands, _static_word, _wrapped_command
+try:
+    from standard_shell_words import (
+        _ansi_quote,
+        _backtick_end,
+        _backtick_offsets,
+        _expands,
+        _static_word,
+        _wrapped_command,
+    )
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from standard_shell_words import (
+        _ansi_quote,
+        _backtick_end,
+        _backtick_offsets,
+        _expands,
+        _static_word,
+        _wrapped_command,
+    )
 
 # Keep quotes on arguments so printf can distinguish '$literal' from "$data".
 # Match whole words before testing for a comment at the next word boundary.
@@ -20,30 +40,10 @@ _TOKEN = re.compile(
     r"|(?P<end>[\n;|&()<>])"
     r"|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;|&()\x60<>\\'\"])+)"
 )
-_PREFIX = re.compile(r"(?:run:|if|then|else|elif|do|while|until|!|\{|[A-Za-z_]\w*=.*)")
+_PREFIX = re.compile(
+    r"(?:run:|if|then|else|elif|do|while|until|!|\{|[A-Za-z_]\w*=[\s\S]*)"
+)
 _CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
-
-
-def _arithmetic(text: str, cursor: int) -> bool:
-    """Recognize a shift inside an open shell arithmetic expression."""
-    stack: list[bool] = []
-    openers: list[str] = []
-    position = 0
-    previous = -2
-    while match := _TOKEN.search(text, position, cursor):
-        position = match.end()
-        if match.lastgroup == "end":
-            if match.group() == "(":
-                stack.append(match.start() == previous + 1)
-                previous = match.start()
-            elif match.group() == ")" and stack:
-                stack.pop()
-            elif match.group() == "\n" and openers:
-                position = _after_bodies(text, position, openers)
-                openers.clear()
-        elif match.lastgroup == "here" and not any(stack):
-            openers.append(match.group())
-    return any(stack)
 
 
 def _after_bodies(text: str, start: int, openers: list[str]) -> int:
@@ -59,20 +59,9 @@ def _after_bodies(text: str, start: int, openers: list[str]) -> int:
         # An arithmetic shift may look like an opener but has no delimiter.
         if end:
             start = end.end()
+            if start < len(text) and text[start] == "\n":
+                start += 1
     return start
-
-
-def _backtick_end(text: str, cursor: int) -> int:
-    """Find the closing unescaped backtick, independent of inner quotes."""
-    cursor += 1
-    while cursor < len(text):
-        if text[cursor] == "\\":
-            cursor += 2
-        elif text[cursor] == "`":
-            break
-        else:
-            cursor += 1
-    return cursor
 
 
 def _record_substitution(
@@ -83,13 +72,35 @@ def _record_substitution(
         substitutions.append((body, end, ""))
 
 
-def _parenthesis_quote(char: str, quote: str, quotes: list[tuple[str, str]]) -> str:
+def _parenthesis_quote(
+    char: str, quote: str, quotes: list[tuple[str, str]], arithmetic: bool
+) -> str:
     """Track grouping parentheses inside executable substitutions."""
     if char == "(":
-        quotes.append(("", ")"))
-    elif char == ")" and quotes[-1][1] == ")":
+        quotes.append(("", "arithmetic" if arithmetic else ")"))
+    elif char == ")" and quotes and quotes[-1][1] in (")", "arithmetic"):
         return quotes.pop()[0]
     return quote
+
+
+def _word_quote(
+    text: str,
+    cursor: int,
+    quote: str,
+    stack: list[tuple[str, int, list[str]]],
+    substitutions: list[tuple[int, int, str]],
+) -> int:
+    """Consume literal ANSI quotes or executable backtick substitutions."""
+    if not quote and text.startswith("$'", cursor):
+        end: int = _ansi_quote(text, cursor)[1]
+        return end
+    if text[cursor] == "`" and quote != "'":
+        end = _backtick_end(text, cursor)
+        if not stack:
+            escapes = "$`\\" + ('"' if quote == '"' else "")
+            substitutions.append((cursor + 1, end, escapes))
+        return min(end + 1, len(text))
+    return cursor
 
 
 def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
@@ -102,7 +113,13 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
     while cursor < len(text):
         char = text[cursor]
         end = (
-            _literal_end(text, cursor, boundary, stack[-1][2])
+            _literal_end(
+                text,
+                cursor,
+                boundary,
+                stack[-1][2],
+                any(item[1] == -2 for item in stack),
+            )
             if stack and not quote
             else cursor
         )
@@ -114,13 +131,9 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             boundary = False
             cursor += 2
             continue
-        if char == "`" and quote != "'":
-            end = _backtick_end(text, cursor)
-            if not stack:
-                escapes = "$`\\" + ('"' if quote == '"' else "")
-                substitutions.append((cursor + 1, end, escapes))
-            cursor = min(end + 1, len(text))
-            boundary = False
+        end = _word_quote(text, cursor, quote, stack, substitutions)
+        if end > cursor:
+            cursor, boundary = end, False
             continue
         if char == quote:
             quote = ""
@@ -136,10 +149,14 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             if char in "'\"":
                 quote = char
             elif char == "(" and stack:
-                stack.append(("", -1, []))
+                stack.append(("", -2 if text[cursor - 1] == "(" else -1, []))
             elif char == ")" and stack:
                 quote, body, _ = stack.pop()
                 _record_substitution(substitutions, body, cursor, bool(stack))
+                if body >= 0:
+                    boundary = False
+                    cursor += 1
+                    continue
             elif not stack and (char.isspace() or char in ";|&()`<>"):
                 break
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
@@ -171,7 +188,7 @@ def _nested_commands(
 def _command_prefix(words: list[str], lexeme: str) -> bool:
     """Recognize command prefixes and an unquoted function NAME brace header."""
     return bool(
-        (not words and _PREFIX.fullmatch(lexeme))
+        (not words and (_PREFIX.fullmatch(lexeme) or lexeme == "time"))
         or (
             lexeme == "{"
             and len(words) == 2
@@ -187,6 +204,8 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     openers: list[str] = []
     target = False
     start = cursor = 0
+    groups: list[tuple[str, str]] = []
+    timing = False
     while match := _TOKEN.search(text, cursor):
         cursor = match.end()
         lexeme = match.group()
@@ -194,12 +213,18 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
             cursor, substitutions = _word(text, match.start())
             lexeme = text[match.start() : cursor]
             yield from _nested_commands(text=text, substitutions=substitutions)
-        if match.lastgroup == "here" and not _arithmetic(text, match.start()):
+        if match.lastgroup == "here" and not any(
+            item[1] == "arithmetic" for item in groups
+        ):
             openers.append(lexeme)
         elif match.lastgroup == "redirect":
             target = True
         elif match.lastgroup == "end":
             target = False
+            _parenthesis_quote(
+                lexeme, "", groups, text[match.start() - 1 : match.start()] == "("
+            )
+            timing = False
             if words:
                 yield start, words
                 words = []
@@ -210,11 +235,15 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
             if target:
                 target = False
                 continue
-            if _command_prefix(words=words, lexeme=lexeme):
+            timing = timing or (not words and lexeme == "time")
+            if (timing and lexeme in ("-p", "--")) or _command_prefix(
+                words=words, lexeme=lexeme
+            ):
                 words = []
                 continue
             if not words:
                 start = match.start()
+            timing = False
             words.append(lexeme)
     if words:
         yield start, words
@@ -226,7 +255,7 @@ def _printf_expands(args: list[str]) -> bool:
         args = args[2:]
     if args and _static_word(args[0]) == "--":
         args = args[1:]
-    if not args or "%" not in args[0]:
+    if not args or "%" not in _static_word(args[0]):
         return False
     conversions: list[str] = []
     for flags, kind in _CONVERSION.findall(_static_word(args[0])):
@@ -261,7 +290,9 @@ def _interprets_escapes(words: list[str]) -> bool:
     return False
 
 
-def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> int:
+def _literal_end(
+    text: str, cursor: int, boundary: bool, openers: list[str], arithmetic: bool = False
+) -> int:
     """Keep comments and heredoc regions out of the continuation quote scan."""
     match = (
         _TOKEN.match(text, cursor)
@@ -271,7 +302,7 @@ def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> 
     if match and (
         match.lastgroup == "here" or (boundary and match.lastgroup == "comment")
     ):
-        if match.lastgroup == "here" and not _arithmetic(text, cursor):
+        if match.lastgroup == "here" and not arithmetic:
             openers.append(match.group())
         return match.end()
     if text[cursor] == "\n" and openers:
@@ -279,19 +310,6 @@ def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> 
         openers.clear()
         return end
     return cursor
-
-
-def _backtick_offsets(text: str, cursor: int, end: int) -> Iterator[int]:
-    """Copy a backtick body without letting its quotes affect the outer scan."""
-    while cursor < end:
-        if text[cursor : cursor + 2] == "\\\n":
-            cursor += 2
-            continue
-        yield cursor
-        if text[cursor] == "\\" and cursor + 1 < end:
-            cursor += 1
-            yield cursor
-        cursor += 1
 
 
 def escape_lines(text: str) -> Iterator[int]:
@@ -312,7 +330,22 @@ def escape_lines(text: str) -> Iterator[int]:
     boundary = True
     while cursor < len(text):
         char = text[cursor]
-        end = _literal_end(text, cursor, boundary, openers) if not quote else cursor
+        if not quote and text.startswith("$'", cursor):
+            _, end = _ansi_quote(text, cursor)
+            offsets.extend(range(cursor, end))
+            cursor, boundary = end, False
+            continue
+        end = (
+            _literal_end(
+                text,
+                cursor,
+                boundary,
+                openers,
+                any(item[1] == "arithmetic" for item in quotes),
+            )
+            if not quote
+            else cursor
+        )
         if end > cursor:
             offsets.extend(range(cursor, end))
             boundary = text[cursor] == "\n"
@@ -341,8 +374,10 @@ def escape_lines(text: str) -> Iterator[int]:
             continue
         elif not quote and char in "'\"":
             quote = char
-        elif not quote and quotes:
-            quote = _parenthesis_quote(char, quote, quotes)
+        elif not quote and (quotes or char == "("):
+            quote = _parenthesis_quote(
+                char, quote, quotes, text[cursor - 1 : cursor] == "("
+            )
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
         offsets.append(cursor)
         cursor += 1

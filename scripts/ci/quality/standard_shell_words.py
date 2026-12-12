@@ -2,8 +2,61 @@
 """Normalize shell words and executable wrapper chains."""
 
 import re
+from collections.abc import Iterator
 
 _EXPANSION = re.compile(r"\$[\w@*#?$!{(-]")
+
+
+def _ansi_quote(value: str, cursor: int) -> tuple[str, int]:
+    """Decode a Bash ANSI-C quote without evaluating shell source."""
+    result: list[str] = []
+    cursor += 2
+    escapes = {
+        "a": "\a",
+        "b": "\b",
+        "e": "\x1b",
+        "E": "\x1b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+    }
+    while cursor < len(value) and value[cursor] != "'":
+        char = value[cursor]
+        if char == "\\" and cursor + 1 < len(value):
+            following = value[cursor + 1]
+            match = re.match(r"[0-7]{1,3}", value[cursor + 1 :])
+            base = 8
+            prefix = 1
+            if following in "xuU":
+                limit = {"x": 2, "u": 4, "U": 8}[following]
+                match = re.match(rf"[0-9a-fA-F]{{1,{limit}}}", value[cursor + 2 :])
+                base = 16
+                prefix = 2
+            if match:
+                code = int(match.group(), base)
+                char = (
+                    chr(code % 256 if base == 8 else code)
+                    if code <= 0x10FFFF
+                    else "\ufffd"
+                )
+                cursor += prefix + len(match.group())
+                result.append(char)
+                continue
+            if following == "c" and cursor + 2 < len(value):
+                char = chr(ord(value[cursor + 2].upper()) ^ 64)
+                cursor += 3
+                result.append(char)
+                continue
+            char = escapes.get(following, "\\" + following)
+            cursor += 1
+        result.append(char)
+        cursor += 1
+    return "".join(result).split("\0", 1)[0], min(cursor + 1, len(value))
 
 
 def _static_word(value: str) -> str:
@@ -13,6 +66,10 @@ def _static_word(value: str) -> str:
     cursor = 0
     while cursor < len(value):
         char = value[cursor]
+        if not quote and value.startswith("$'", cursor):
+            literal, cursor = _ansi_quote(value, cursor)
+            result.append(literal)
+            continue
         if char == "\\" and quote != "'" and cursor + 1 < len(value):
             following = value[cursor + 1]
             if not quote or following in '$`"\\\n':
@@ -30,7 +87,7 @@ def _static_word(value: str) -> str:
 
 
 def _wrapped_command(words: list[str]) -> list[str]:
-    """Skip env and sudo options, their operands and unquoted assignments."""
+    """Skip execution wrappers, their options, operands and assignments."""
     while words and _static_word(words[0]).rsplit("/", 1)[-1] in (
         "env",
         "sudo",
@@ -55,13 +112,13 @@ def _wrapped_command(words: list[str]) -> list[str]:
             if option == "--":
                 words = words[1:]
                 break
-            if re.fullmatch(r"[A-Za-z_]\w*=.*", _static_word(words[0])):
+            if re.fullmatch(r"[A-Za-z_]\w*=[\s\S]*", _static_word(words[0])):
                 words = words[1:]
             elif option.startswith("-"):
                 words = words[2 if option in operands else 1 :]
             else:
                 break
-        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", _static_word(words[0])):
+        while words and re.fullmatch(r"[A-Za-z_]\w*=[\s\S]*", _static_word(words[0])):
             words = words[1:]
     return words
 
@@ -72,6 +129,9 @@ def _expands(value: str) -> bool:
     cursor = 0
     while cursor < len(value):
         char = value[cursor]
+        if not quote and value.startswith("$'", cursor):
+            _, cursor = _ansi_quote(value, cursor)
+            continue
         if char == "\\" and quote != "'":
             cursor += 2
             continue
@@ -102,3 +162,29 @@ def _command_options(words: list[str], wrapper: str) -> list[str]:
         if option == "--":
             break
     return words
+
+
+def _backtick_end(text: str, cursor: int) -> int:
+    """Find the closing unescaped backtick, independent of inner quotes."""
+    cursor += 1
+    while cursor < len(text):
+        if text[cursor] == "\\":
+            cursor += 2
+        elif text[cursor] == "`":
+            break
+        else:
+            cursor += 1
+    return cursor
+
+
+def _backtick_offsets(text: str, cursor: int, end: int) -> Iterator[int]:
+    """Copy a backtick body without letting its quotes affect the outer scan."""
+    while cursor < end:
+        if text[cursor : cursor + 2] == "\\\n":
+            cursor += 2
+            continue
+        yield cursor
+        if text[cursor] == "\\" and cursor + 1 < end:
+            cursor += 1
+            yield cursor
+        cursor += 1

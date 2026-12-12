@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -47,6 +48,25 @@ def _no_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run every test as outside GitHub Actions unless it says otherwise."""
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+
+
+def test_shell_module_imports_in_isolation() -> None:
+    """Load the shell scanner by path without preloading its sibling module."""
+    source = (
+        "import importlib.util; "
+        "spec = importlib.util.spec_from_file_location('shell', "
+        f"{str(ROOT / 'scripts/ci/quality/standard_shell.py')!r}); "
+        "module = importlib.util.module_from_spec(spec); "
+        "spec.loader.exec_module(module); "
+        "assert list(module.escape_lines('echo -e text')) == [1]"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", source],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert_that(result.returncode).described_as(result.stderr).is_zero()
 
 
 def write(repo: Path, name: str, text: str) -> None:
@@ -833,6 +853,35 @@ def test_shell_function_declarations(
         ("command -- command -v echo -e text", []),
         ("command -v echo\necho -e text", [2]),
         ("x=$(echo `true`#foo)\necho -e sentinel", [2]),
+        ("time FOO=1 echo -e text", [1]),
+        ("echo $'-e' \"$message\"", [1]),
+        (r"echo $'\x2de' text", [1]),
+        (r"echo $'\055e' text", [1]),
+        (r"$'\x65cho' -e text", [1]),
+        (r"ec$'ho' -$'e' text", [1]),
+        ("printf $'%b' \"$message\"", [1]),
+        ("printf $'\\x25b' \"$message\"", [1]),
+        ("echo $'-E' \"$message\"", []),
+        (r"echo $'\x02de' text", []),
+        (r"echo $'\x2d65' text", []),
+        (r"echo '$\x2de' text", []),
+        ("echo \"$'-e'\" text", []),
+        (r"echo $'it\'s' -e text", []),
+        ("printf '%b' $'$value'", []),
+        (r"printf '%b' $'it\'s $value'", []),
+        ("time ! echo -e text", [1]),
+        ("time { echo -e text; }", [1]),
+        ("time -p FOO=1 echo -e text", [1]),
+        ('FOO="a\nb" echo -e text', [2]),
+        ('env "FOO=a\nb" echo -e text', [1]),
+        ('x="$(echo "(( ")"\ncat <<EOF\necho -e example\nEOF', []),
+        (
+            'echo "$(printf "%s" "(( " ; cat <<EOF\ndon\'t\nEOF\n)"\nec\\\nho -e after',
+            [5],
+        ),
+        ("x=$(echo $(true)#foo)\necho -e sentinel", [2]),
+        ("x=$(echo $((1+1))#foo)\necho -e sentinel", [2]),
+        ("x=$(echo <(true)#foo)\necho -e sentinel", [2]),
         ("cat <<'END'_TEXT\necho -e example\nEND_TEXT\necho -e after", [4]),
         ('cat <<END"_TEXT"\necho -e example\nEND_TEXT\nec\\\nho -e after', [4]),
         ("cat <<END\\ \necho -e example\nEND \necho -e after", [4]),
@@ -841,6 +890,7 @@ def test_shell_function_declarations(
         ('cat 3<<-EN"D"\n\techo -e example\n\tEND\necho -e after', [4]),
         ('cat <<"E\\q"\necho -e example\nE\\q\necho -e after', [4]),
         ("cat <<''\necho -e example\n\necho -e after", [4]),
+        ("cat <<'' <<''\necho -e one\n\necho -e two\n\necho -e after\n", [6]),
         ("cat <<A'B' <<C\\D\necho -e one\nAB\necho -e two\nCD\necho -e after", [6]),
         (
             "x=\"$(cat <<EN'D'\necho -e example\nEND\n"
