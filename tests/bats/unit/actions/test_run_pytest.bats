@@ -10,7 +10,6 @@ load "../../../helpers/common"
 load "../../../helpers/mocks"
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/run-pytest.sh"
-PROBE="${PROJECT_ROOT}/scripts/ci/actions/../lib/testing/pytest_junit_probe.py"
 
 setup() {
 	setup_temp_dir
@@ -24,7 +23,7 @@ setup() {
 	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/runner-temp"
 	mkdir -p "$RUNNER_TEMP"
 	unset TEST_PATH COVERAGE COVERAGE_FORMAT COVERAGE_SOURCE MARKERS EXTRA_ARGS JUNIT_FILE
-	unset MOCK_PROBE MOCK_JSON MOCK_JUNIT MOCK_PYTEST_EXIT PYTEST_ADDOPTS
+	unset MOCK_JSON MOCK_JUNIT MOCK_PYTEST_EXIT PYTEST_ADDOPTS
 	export WORKING_DIRECTORY="$WORK_DIR"
 	mock_command_record uv
 }
@@ -79,8 +78,7 @@ EOF
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_success
 	run _uv_calls
-	assert_line --index 0 --partial "run --frozen python -I ${PROBE} "
-	assert_line --index 1 --partial "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
+	assert_line --index 0 --partial "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
 	run grep "^exit-code=" "$GITHUB_OUTPUT"
 	assert_output "exit-code=0"
 }
@@ -89,8 +87,8 @@ EOF
 	run bash -c "STEP=run TEST_PATH=tests COVERAGE=true COVERAGE_FORMAT=xml MARKERS='not slow' bash '$SCRIPT'"
 	assert_success
 	run _uv_calls
-	assert_line --index 1 --partial "run --frozen pytest tests"
-	assert_line --index 1 --partial "--cov --cov-report=term --cov-report=xml:coverage.xml -m not slow"
+	assert_line --index 0 --partial "run --frozen pytest tests"
+	assert_line --index 0 --partial "--cov --cov-report=term --cov-report=xml:coverage.xml -m not slow"
 }
 
 @test "run-pytest run: pytest failure is recorded as exit-code and propagated" {
@@ -103,14 +101,15 @@ EOF
 	assert_output "exit-code=1"
 }
 
+
 # =============================================================================
 # JUnit report of the run (#1833)
 # =============================================================================
 
-# uv mock for the run step. The probe call writes MOCK_PROBE (its JSON
-# answer) to the probe's OUT_FILE, or fails when MOCK_PROBE is "fail"; the
-# pytest call copies MOCK_JSON to the JSON report, MOCK_JUNIT to the path of
-# an added --junitxml, and exits MOCK_PYTEST_EXIT.
+# uv mock for the run step: the pytest call copies MOCK_JSON to the JSON
+# report and MOCK_JUNIT to the path of every --junitxml=<path> argument, then
+# exits MOCK_PYTEST_EXIT. The JUnit plan itself runs for real (python3 -I,
+# text only).
 _mock_uv_pytest() {
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
 	export MOCK_CALLS="${BATS_TEST_TMPDIR}/mock_calls_uv"
@@ -118,15 +117,11 @@ _mock_uv_pytest() {
 	cat >"${mock_bin}/uv" <<'MOCK'
 #!/usr/bin/env bash
 echo "$@" >>"$MOCK_CALLS"
-if [[ "$1 $2 $3 $4" == "run --frozen python -I" ]]; then
-	[[ "$MOCK_PROBE" == "fail" ]] && exit 4
-	printf '%s\n' "$MOCK_PROBE" >"$6"
-	exit 0
-fi
 if [[ "$1 $2 $3" == "run --frozen pytest" ]]; then
 	[[ -z "${MOCK_JSON:-}" ]] || cp "$MOCK_JSON" pytest-results.json
 	for arg in "$@"; do
 		if [[ "$arg" == --junitxml=* && -n "${MOCK_JUNIT:-}" ]]; then
+			mkdir -p "$(dirname "${arg#--junitxml=}")"
 			cp "$MOCK_JUNIT" "${arg#--junitxml=}"
 		fi
 	done
@@ -135,6 +130,7 @@ fi
 exit 0
 MOCK
 	chmod +x "${mock_bin}/uv"
+	export MOCK_JUNIT="${FIXTURES_DIR}/junit/pytest-mixed.xml"
 }
 
 _pytest_call() {
@@ -145,97 +141,103 @@ _output() {
 	sed -n "s/^$1=//p" "$GITHUB_OUTPUT"
 }
 
-@test "run-pytest run: the probe sees exactly the arguments of the real run" {
-	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"none"}'
-	run bash -c "STEP=run TEST_PATH=tests MARKERS='not slow' EXTRA_ARGS='-x -q' bash '$SCRIPT'"
-	assert_success
-	run grep -c '' "$MOCK_CALLS"
-	assert_output "2"
-	run sed -n '1p' "$MOCK_CALLS"
-	assert_output --regexp "^run --frozen python -I ${PROBE} ${RUNNER_TEMP}/lgtm-ci-pytest-probe\.[^ ]+ tests --json-report --json-report-file=pytest-results\.json -m not slow -x -q$"
-	# The probe's answer file is removed.
-	run compgen -G "${RUNNER_TEMP}/lgtm-ci-pytest-probe.*"
-	assert_failure
+_no_junit_output() {
+	run grep -c '^junit-file=' "$GITHUB_OUTPUT"
+	assert_output "0"
 }
 
-@test "run-pytest run: adds a --junitxml under RUNNER_TEMP when the caller asked for none" {
+@test "run-pytest run: adds its own --junitxml in the xunit1 family when nothing mentions JUnit" {
 	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"none"}' MOCK_JUNIT="${FIXTURES_DIR}/junit/pytest-mixed.xml"
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_success
+	# One uv call: the plan runs no caller code and no project interpreter.
+	run grep -c '' "$MOCK_CALLS"
+	assert_output "1"
 	run _pytest_call
-	assert_output --regexp " --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml$"
+	assert_output --regexp " --junitxml=${RUNNER_TEMP}/lgtm-ci-pytest-junit\.[^/ ]+/junit\.xml -o junit_family=xunit1$"
 	local added="${output##*--junitxml=}"
+	added="${added%% *}"
 	run _output junit-file
 	assert_output "$added"
 	run cmp "$added" "$MOCK_JUNIT"
 	assert_success
-	run _output exit-code
-	assert_output "0"
 }
 
-@test "run-pytest run: the caller's own --junitxml is kept and read, never repeated" {
+@test "run-pytest run: the caller's own --junitxml is kept, never repeated, and read when this run wrote it" {
 	_mock_uv_pytest
-	local mine="${WORK_DIR}/reports/mine.xml"
-	mkdir -p "${WORK_DIR}/reports"
-	: >"$mine"
-	export MOCK_PROBE="{\"state\":\"caller\",\"path\":\"${mine}\"}"
 	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
 	assert_success
 	assert_output --partial "pytest already writes a JUnit report"
 	run _pytest_call
 	assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json --junitxml=reports/mine.xml"
 	run _output junit-file
-	assert_output "$mine"
+	assert_output "$(cd "$WORK_DIR" && pwd -P)/reports/mine.xml"
+	# The start marker is removed.
+	run compgen -G "${RUNNER_TEMP}/lgtm-ci-pytest-start.*"
+	assert_failure
 }
 
-@test "run-pytest run: a caller path that cannot be a step output is not passed on" {
+@test "run-pytest run: a caller's report left by an earlier run is not read" {
 	_mock_uv_pytest
-	local path
-	for path in 'reports/relative.xml' '/w/a\nb.xml' '/w/a\rb.xml'; do
-		: >"$GITHUB_OUTPUT"
-		export MOCK_PROBE="{\"state\":\"caller\",\"path\":\"${path}\"}"
-		run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
-		assert_success
-		run grep -c '^junit-file=' "$GITHUB_OUTPUT"
-		assert_output "0"
-	done
-	run _pytest_call
-	refute_output --partial "--junitxml"
+	mkdir -p "${WORK_DIR}/reports"
+	cp "$MOCK_JUNIT" "${WORK_DIR}/reports/mine.xml"
+	touch -t 202001010000 "${WORK_DIR}/reports/mine.xml"
+	# pytest stops before it writes the report (killed, crashed).
+	export MOCK_JUNIT="" MOCK_PYTEST_EXIT=3
+	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='--junitxml=reports/mine.xml' bash '$SCRIPT'"
+	assert_failure 3
+	assert_output --partial "The caller's JUnit report was not written by this run"
+	_no_junit_output
+	run _output exit-code
+	assert_output "3"
 }
 
-@test "run-pytest run: a disabled junitxml plugin adds no option" {
+@test "run-pytest run: JUnit settings in a configuration file add nothing and say why" {
 	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"unavailable"}'
-	run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='-p no:junitxml' bash '$SCRIPT'"
+	mkdir -p "${WORK_DIR}/tests"
+	printf '[tool.pytest.ini_options]\naddopts = "--junitxml=reports/cfg.xml"\n' >"${WORK_DIR}/pyproject.toml"
+	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_success
-	assert_output --partial "junitxml plugin is disabled"
+	assert_output --partial "[INFO] No JUnit report is added (JUnit settings in "
+	assert_output --partial "/pyproject.toml); expected failures keep the JSON report's reasons"
 	run _pytest_call
 	refute_output --partial "--junitxml"
-	run grep -c '^junit-file=' "$GITHUB_OUTPUT"
-	assert_output "0"
+	refute_output --partial "junit_family"
+	_no_junit_output
 }
 
-@test "run-pytest run: a failed or unreadable probe warns, adds nothing, leaves the exit status to pytest" {
+@test "run-pytest run: a junit_family choice or a disabled plugin adds nothing" {
 	_mock_uv_pytest
-	local answer
-	for answer in fail '' 'not json' '{"state":"other"}'; do
+	local extra
+	for extra in '-o junit_family=xunit2' '-p no:junitxml'; do
 		: >"$GITHUB_OUTPUT"
-		export MOCK_PROBE="$answer" MOCK_PYTEST_EXIT=4
-		run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
-		assert_failure 4
-		assert_output --partial "Could not read pytest's options before the run"
-		run _output exit-code
-		assert_output "4"
+		: >"$MOCK_CALLS"
+		run bash -c "STEP=run TEST_PATH=tests EXTRA_ARGS='$extra' bash '$SCRIPT'"
+		assert_success
+		assert_output --partial "No JUnit report is added (JUnit settings in the arguments)"
+		run _pytest_call
+		assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json $extra"
+		_no_junit_output
 	done
+}
+
+@test "run-pytest run: a plan that cannot run warns, adds nothing and leaves the exit status to pytest" {
+	_mock_uv_pytest
+	printf '#!/usr/bin/env bash\nexit 1\n' >"${BATS_TEST_TMPDIR}/bin/python3"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/python3"
+	export MOCK_PYTEST_EXIT=4
+	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
+	assert_failure 4
+	assert_output --partial "Could not check pytest's options for a JUnit report"
 	run _pytest_call
 	refute_output --partial "--junitxml"
+	run _output exit-code
+	assert_output "4"
 }
 
 @test "run-pytest run: a failing run keeps its exit status with the JUnit report added" {
 	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"none"}' MOCK_JUNIT="${FIXTURES_DIR}/junit/pytest-mixed.xml" MOCK_PYTEST_EXIT=1
+	export MOCK_PYTEST_EXIT=1
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_failure 1
 	run _output exit-code
@@ -246,17 +248,15 @@ _output() {
 
 @test "run-pytest run: no junit-file output when pytest wrote no report" {
 	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"none"}' MOCK_PYTEST_EXIT=2
+	export MOCK_JUNIT="" MOCK_PYTEST_EXIT=2
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_failure 2
-	run grep -c '^junit-file=' "$GITHUB_OUTPUT"
-	assert_output "0"
+	_no_junit_output
 }
 
 @test "run-pytest run then parse: the added report gives the marker reasons, the JSON report is unchanged" {
 	_mock_uv_pytest
-	export MOCK_PROBE='{"state":"none"}' MOCK_JSON="${FIXTURES_DIR}/pytest/junit-pair.json"
-	export MOCK_JUNIT="${FIXTURES_DIR}/junit/pytest-mixed.xml" MOCK_PYTEST_EXIT=1
+	export MOCK_JSON="${FIXTURES_DIR}/pytest/junit-pair.json" MOCK_PYTEST_EXIT=1
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_failure 1
 	run cmp "$MOCK_JSON" "${WORK_DIR}/pytest-results.json"

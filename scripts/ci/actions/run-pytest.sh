@@ -22,9 +22,9 @@
 #                step's junit-file output (#1833).
 #
 # Outputs of the run step: exit-code, results-file, coverage-file and
-# junit-file, the JUnit report of the run: the caller's own --junitxml file
-# when the caller asked for one, else a file under RUNNER_TEMP that the run
-# adds with --junitxml.
+# junit-file, the JUnit report this run wrote: a file under RUNNER_TEMP the
+# run adds with --junitxml when nothing mentions JUnit settings, or the
+# caller's own --junitxml file when its path is plain in the arguments.
 
 set -euo pipefail
 
@@ -38,44 +38,57 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/testing.sh"
 
 # Decide the JUnit report of the run (#1833) from PYTEST_ARGS, the arguments
-# of the real run without a --junitxml of ours. pytest_junit_probe.py lets
-# the caller's own pytest parse them (command line, PYTEST_ADDOPTS, the
-# configuration file's addopts) and stops before collection.
-# Sets: junit_file (the report the parse step reads, empty for none) and
-#       JUNIT_ADDED (true when the run must add --junitxml="$junit_file").
+# of the real run without a --junitxml of ours. pytest_junit_plan.py reads
+# text only (the arguments, PYTEST_ADDOPTS, argfiles, configuration files)
+# and runs none of the caller's code; on any doubt nothing is added.
+# Sets: junit_file (the report the parse step may read, empty for none),
+#       JUNIT_ADDED (true when the run adds --junitxml="$junit_file") and
+#       junit_since (a file created before the run; a caller's report must
+#       be newer to be read, so a file left by an earlier run is not).
 pytest_junit_choose() {
-	local probe_out state="failed" path=""
+	local answer plan="" path="" why=""
 	JUNIT_ADDED="false"
 	junit_file=""
-	probe_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-probe.XXXXXX")"
-	if uv run --frozen python -I "$SCRIPT_DIR/../lib/testing/pytest_junit_probe.py" \
-		"$probe_out" "${PYTEST_ARGS[@]}" >/dev/null 2>&1; then
-		state="$(jq -r '.state // "failed"' "$probe_out" 2>/dev/null || echo failed)"
-		path="$(jq -r '.path // ""' "$probe_out" 2>/dev/null || true)"
+	junit_since=""
+	if answer="$(python3 -I "$SCRIPT_DIR/../lib/testing/pytest_junit_plan.py" "${PYTEST_ARGS[@]}" 2>/dev/null)"; then
+		plan="$(jq -r '.plan // ""' <<<"$answer" 2>/dev/null || true)"
+		path="$(jq -r '.path // ""' <<<"$answer" 2>/dev/null || true)"
+		why="$(jq -r '.why // ""' <<<"$answer" 2>/dev/null || true)"
 	fi
-	rm -f "$probe_out"
 
-	case "$state" in
-	none)
+	case "$plan" in
+	add)
+		# A new directory: a file found there afterwards is this run's.
 		junit_file="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-junit.XXXXXX")/junit.xml"
 		JUNIT_ADDED="true"
 		;;
 	caller)
-		# A path that cannot travel as a step output is left alone: the
-		# caller's report is still written, the parse step just does not read it.
-		if [[ "$path" == /* && "$path" != *$'\n'* && "$path" != *$'\r'* ]]; then
-			junit_file="$path"
-		fi
+		junit_file="$path"
+		junit_since="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lgtm-ci-pytest-start.XXXXXX")"
 		log_info "pytest already writes a JUnit report; the parse step reads the caller's file"
 		;;
-	unavailable)
-		log_info "pytest's junitxml plugin is disabled; expected failures keep the JSON report's reasons"
+	none)
+		# why holds no control character (pytest_junit_plan.py replaces them).
+		printf '%s\n' "[INFO] No JUnit report is added (${why}); expected failures keep the JSON report's reasons" >&2
 		;;
 	*)
-		log_warn "Could not read pytest's options before the run; no JUnit report is added," \
+		log_warn "Could not check pytest's options for a JUnit report; none is added," \
 			"so expected failures keep the JSON report's reasons"
 		;;
 	esac
+}
+
+# Print the JUnit report this run wrote, or nothing: the added report when
+# it exists, the caller's only when it is newer than the start of the run.
+pytest_junit_written() {
+	[[ -n "$junit_file" && -f "$junit_file" ]] || return 0
+	if [[ -n "$junit_since" ]]; then
+		[[ -n "$(find "$junit_file" -newer "$junit_since" 2>/dev/null)" ]] || {
+			log_info "The caller's JUnit report was not written by this run; it is not read"
+			return 0
+		}
+	fi
+	printf '%s\n' "$junit_file"
 }
 
 case "$STEP" in
@@ -162,10 +175,14 @@ run)
 	# A JUnit report of the same run gives the parse step the expected
 	# failures' marker reasons (#1833). pytest keeps one --junitxml and the
 	# last one wins, so the run adds its own only when the caller asked for
-	# none; the caller's file is read instead.
+	# none; the caller's file is read instead. The added report uses the
+	# xunit1 family: under pytest's default xunit2, record_property and
+	# record_xml_attribute warn once a report is on, which would change the
+	# JSON report and fail a run under -W error. The plan adds nothing when
+	# the caller sets junit_family anywhere, so no choice of theirs is overridden.
 	pytest_junit_choose
 	if [[ "$JUNIT_ADDED" == "true" ]]; then
-		PYTEST_ARGS+=("--junitxml=$junit_file")
+		PYTEST_ARGS+=("--junitxml=$junit_file" "-o" "junit_family=xunit1")
 	fi
 
 	log_info "Running pytest with args: ${PYTEST_ARGS[*]}"
@@ -180,8 +197,10 @@ run)
 		set_github_output "results-file" "pytest-results.json"
 	fi
 
-	if [[ -n "$junit_file" && -f "$junit_file" ]]; then
-		set_github_output "junit-file" "$junit_file"
+	junit_written="$(pytest_junit_written)"
+	[[ -z "$junit_since" ]] || rm -f "$junit_since"
+	if [[ -n "$junit_written" ]]; then
+		set_github_output "junit-file" "$junit_written"
 	fi
 
 	if [[ "$COVERAGE" == "true" ]]; then
