@@ -21,16 +21,19 @@
 # subdirectory) the reserved path is not the repository's, and it does
 # nothing.
 #
-# Callers:
-#   - The inline "Refuse files under the reserved tooling path" step of every
-#     reusable job that checks the caller out before it writes to
-#     .lgtm-ci-tooling, right after that checkout and before the tooling
-#     checkout, download or extraction. It carries a generated copy of the
-#     lines between the markers below, with COMMIT unset (HEAD, the commit
-#     just checked out): no tooling is on disk yet.
+# Callers (owner decision on #1851: a repository that keeps its own files
+# there is told once on pull requests, where it uses the shared lint
+# workflow, and always at release):
+#   - The inline "Refuse files under the reserved tooling path" step of the
+#     quality job of reusable-quality-lint.yml, and of the prepare,
+#     version-update-hook and version-pr jobs of
+#     reusable-release-version-pr.yml, each right after the caller checkout
+#     and before the tooling is checked out or extracted. They carry a
+#     generated copy of the lines between the markers below, with COMMIT
+#     unset (HEAD, the commit just checked out): no tooling is on disk yet.
 #     scripts/ci/bootstrap/sync_inline_blocks.py writes the copies and fails
 #     CI on drift. Keep the body self-contained (git and bash builtins, plus
-#     tr), and write no file: it runs on Windows runners too.
+#     tr), and write no file.
 #   - scripts/ci/release/checkout-release-base.sh runs this file on the
 #     release base before checking that base out; the base can differ from
 #     the triggering commit.
@@ -39,9 +42,9 @@
 #   COMMIT - Commit to read: HEAD or a full commit SHA (default HEAD when
 #            unset; set but empty is refused)
 #
-# Exit status: 0 when nothing is tracked there (or nothing to check), 2 when
-# something is (the error names it), 1 when the commit or its tree cannot be
-# read.
+# Exit status: 0, silently, when nothing is tracked there (or there is
+# nothing to check); 2 when something is (the error names it); 1 when the
+# commit or its tree cannot be read.
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
 
@@ -55,7 +58,6 @@ commit="${COMMIT-HEAD}"
 
 if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
 	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
-	echo "not at the top of a git work tree; nothing to check under ${reserved}"
 	exit 0
 fi
 if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
@@ -63,7 +65,6 @@ if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
 	exit 1
 fi
 if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
-	echo "HEAD has no commit yet; nothing to check under ${reserved}"
 	exit 0
 fi
 if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
@@ -115,7 +116,6 @@ while IFS= read -r -d '' entry; do
 done < <(git ls-tree -z "${sha}")
 
 if ((count == 0)); then
-	echo "commit ${sha} tracks nothing under ${reserved}"
 	exit 0
 fi
 echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \

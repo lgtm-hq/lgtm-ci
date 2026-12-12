@@ -27,10 +27,10 @@ run_check() {
 	run bash -c 'cd "$1" && shift && exec env "$@"' _ "$REPO" "$@" bash "$SCRIPT"
 }
 
-@test "refuse-reserved-tooling-path: passes a commit that tracks nothing there" {
+@test "refuse-reserved-tooling-path: passes a commit that tracks nothing there, silently" {
 	run_check
 	assert_success
-	assert_output "commit ${CLEAN_SHA} tracks nothing under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: fails on a file, naming it, the fix and the docs" {
@@ -84,7 +84,7 @@ run_check() {
 	commit_all "siblings"
 	run_check
 	assert_success
-	assert_output --partial "tracks nothing under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: passes a gitignored, untracked tooling checkout" {
@@ -94,7 +94,7 @@ run_check() {
 	echo tool >"$REPO/.lgtm-ci-tooling/scripts/tool.sh"
 	run_check
 	assert_success
-	assert_output --partial "tracks nothing under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: passes lgtm-ci's own layout, a nested tooling repository" {
@@ -102,7 +102,7 @@ run_check() {
 	echo ".lgtm-ci-tooling/" >>"$REPO/.git/info/exclude"
 	run_check
 	assert_success
-	assert_output --partial "commit ${CLEAN_SHA} tracks nothing"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: reads the tree, so a removed work-tree copy still fails" {
@@ -175,7 +175,7 @@ run_check() {
 	mkdir -p "$plain/.lgtm-ci-tooling"
 	run bash -c 'cd "$1" && exec bash "$2"' _ "$plain" "$SCRIPT"
 	assert_success
-	assert_output "not at the top of a git work tree; nothing to check under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: does nothing below the top of a work tree" {
@@ -184,7 +184,7 @@ run_check() {
 	commit_all "sub"
 	run bash -c 'cd "$1" && exec bash "$2"' _ "$REPO/sub" "$SCRIPT"
 	assert_success
-	assert_output --partial "not at the top of a git work tree"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: does nothing before the first commit" {
@@ -192,7 +192,7 @@ run_check() {
 	git init -q "$fresh"
 	run bash -c 'cd "$1" && exec bash "$2"' _ "$fresh" "$SCRIPT"
 	assert_success
-	assert_output "HEAD has no commit yet; nothing to check under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: fails when the tree cannot be listed" {
@@ -270,7 +270,7 @@ commit_index() {
 	commit_all "near names"
 	run_check
 	assert_success
-	assert_output --partial "tracks nothing under .lgtm-ci-tooling"
+	assert_output ""
 }
 
 @test "refuse-reserved-tooling-path: fails on a link to a directory and leaves it untouched" {
