@@ -2308,6 +2308,12 @@ runs from, never from the workflows it checks:
   context: the check does not read that action's code. `actions/checkout`
   and `step-security/harden-runner`, the two actions the check reviews by
   name, are not mints.
+- **A tainted file holds every job.** `needs` outputs and step outputs only
+  flow between the jobs of one workflow file, so taint is decided per file. A
+  file is tainted when it names either tooling App secret anywhere (a job, an
+  `env:`, a `with:`, a call's `secrets:`, a declaration or an expression), or
+  reads the `secrets` context in a way no name resolves. In a tainted file
+  every job that runs steps is held, whether or not it appears to mint.
 - **Which jobs are held.** Every job that runs steps and contains a mint,
   unless it is exempt. Also every job, mint or not, that names the tooling
   App credential in any form the check can see (either App secret, an
@@ -2358,7 +2364,7 @@ runs from, never from the workflows it checks:
   refused by the `leak` rule. Before #1829 such a workflow was not checked
   at all.
 - **What is only reported.** Every use of the three actions in an exempt
-  job, in any workflow, including one beside a held job. The pins of such
+  job of a file that is not tainted, including one beside a held job. The pins of such
   jobs no longer count toward a "one commit across the directory" rule;
   before #1829 one such workflow on another commit failed every minting job
   beside it. Each such use that is not the tooling's commit is printed as a
@@ -2373,10 +2379,13 @@ runs from, never from the workflows it checks:
 
 Migration: nothing that passed before fails now, except a hand-written
 workflow that takes the App credential outside the generated block, which
-was not checked before. A repository that kept its own workflows on the
-tooling's pins only to satisfy this check may let the jobs that mint nothing
-(or mint another App's token from two literal secrets) follow its own
-updates, and reads the notice instead.
+was not checked before, and a held job whose `actions/checkout` or
+harden-runner is pinned by tag (for example `@v4`): the old count read only
+full commits, and a held job must use the tooling's commit. A repository
+that kept its own workflows on the tooling's pins only to satisfy this check
+may let the jobs of an untainted file that mint nothing (or mint another
+App's token from two literal secrets) follow its own updates, and reads the
+notice instead.
 
 #### Registering the tooling App, step by step
 

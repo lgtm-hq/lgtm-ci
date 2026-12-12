@@ -81,7 +81,8 @@ jobs:
       - uses: {CHECKOUT}@{OTHER} # v9.9.9
 """
 # A caller that hands the App secrets to a remote reusable, and mints
-# another App's token from two literal secrets: exempt (#1829).
+# another App's token from two literal secrets. Naming the pair taints the
+# file, so that job is held too (#1829).
 CALLER = f"""---
 name: Caller
 on:
@@ -558,37 +559,46 @@ def test_naming_the_secrets_is_not_minting(validator: ModuleType, tree: Tree) ->
 # Everything not held: a notice, never a failure.
 
 
-def test_mixed_directory_passes_and_notes_each_difference(tree: Tree) -> None:
-    """Generated and hand-written workflows on different pins."""
+def test_mixed_directory_holds_tainted_files_and_notes_the_rest(tree: Tree) -> None:
+    """Generated and hand-written workflows on different pins (#1829).
+
+    A file that names the tooling App pair (a declaration, or a call's
+    ``secrets:``) is tainted, so every job in it is held, mint or not; an
+    untainted file is only noted.
+    """
     tree.write("own.yml", OWN)
     tree.write("reusable-forwards.yml", FORWARDS)
     tree.write("caller.yml", CALLER)
 
     findings, notes = run(tree)
 
-    assert_that(findings).is_empty()
+    held = sorted(line.partition(":")[0] for line in findings)
+    assert_that(held).is_equal_to(["caller.yml", "reusable-forwards.yml"])
+    assert_that("\n".join(findings)).contains(
+        f"uses `{MINT}@{OTHER}` in a job that takes the tooling App token",
+        f"uses `{CHECKOUT}@{OTHER}` in a job that takes the tooling App token",
+    )
     assert_that(notes).is_equal_to(
         [
-            ("caller.yml", "app", MINT, OTHER, accepted(MINT)),
             ("own.yml", "test", CHECKOUT, OTHER, accepted(CHECKOUT)),
             ("own.yml", "test", HARDEN, OTHER, accepted(HARDEN)),
-            ("reusable-forwards.yml", "other", CHECKOUT, OTHER, accepted(CHECKOUT)),
         ],
     )
 
 
-def test_a_job_without_the_token_in_a_minting_workflow_is_noted(tree: Tree) -> None:
-    """Only the jobs that take the token are held, even within one file."""
+def test_a_non_minting_job_in_a_tainted_file_is_held(tree: Tree) -> None:
+    """Outputs flow between jobs of one file, so every job there is held."""
     side = "  side:\n    runs-on: ubuntu-latest\n    steps:\n"
     side += f"      - uses: {CHECKOUT}@{OTHER}\n"
     tree.edit("  semantic-title:\n", side + "  semantic-title:\n")
 
     findings, notes = run(tree)
 
-    assert_that(findings).is_empty()
-    assert_that(notes).is_equal_to(
-        [(PILOT, "side", CHECKOUT, OTHER, accepted(CHECKOUT))],
+    assert_that(findings).is_length(1)
+    assert_that(findings[0]).starts_with(f"{PILOT}:").contains(
+        f"uses `{CHECKOUT}@{OTHER}` in a job that takes the tooling App token",
     )
+    assert_that(notes).is_empty()
 
 
 def test_notice_reads_the_parsed_steps(tree: Tree) -> None:

@@ -39,8 +39,10 @@ pair, and then:
 
 In a file that does not take the pair, any of these words is a ``leak``.
 
-- ``app`` (pins, #1829): held by default. In every job that contains a
-  mint (``is_mint``) and is not exactly exempt (``job_exempt``), and in every
+- ``app`` (pins, #1829): held by default. In every job of a tainted file
+  (``tainted``: it names a tooling App secret anywhere or reads the secrets
+  context loosely), in every job that contains a mint (``is_mint``) and is
+  not exactly exempt (``job_exempt``), and in every
   job that names the credential in any form or reads the secrets context in
   a way no name resolves (every job when the workflow ``env:`` does), every
   use of the three actions of ``tooling_app_pins.py``, before and after the
@@ -394,16 +396,39 @@ def job_exempt(job: Node, *, called: bool, environment: bool) -> bool:
     return not called and all(exempt_mint(step) for step in mints)
 
 
+def tainted(root: Node | None) -> bool:
+    """Tell whether a workflow file may carry the tooling App key anywhere.
+
+    ``needs`` outputs and step outputs flow only within one workflow file,
+    so taint is decided for the whole file (#1829): it names either tooling
+    App secret anywhere (a job, an ``env:``, a ``with:``, a call's
+    ``secrets:``, a declaration or an expression), or it reads the secrets
+    context in a way no name resolves (``reads_secrets_loosely``).
+
+    Args:
+        root: Root node of the workflow.
+
+    Returns:
+        bool: True for a tainted file.
+    """
+    if root is None:
+        return False
+    scalars = ((node, key) for node, key in walk(root) if node.kind == SCALAR)
+    return takes_pair(scalars) or reads_secrets_loosely(root)
+
+
 def held_jobs(root: Node | None, *, called: bool = True) -> list[Node]:
     """Return the jobs held to the tooling's pins (#1829).
 
-    Held by default: every job that contains a mint (``is_mint``), unless
-    ``job_exempt`` says otherwise, and every job that names the tooling App
-    credential or reads the secrets context in a way no name resolves
-    (``takes_token``), mint or not. When the workflow does the latter outside
-    ``on`` and ``jobs`` (a workflow ``env:`` alias), every job that runs
-    steps is held. A nested call is not a job that runs steps: its
-    ``secrets:``, ``inherit`` included, is checked in the called file.
+    In a tainted file (``tainted``) every job that runs steps is held, mint
+    or not. Otherwise held by default: every job that contains a mint
+    (``is_mint``), unless ``job_exempt`` says otherwise, and every job that
+    names the tooling App credential or reads the secrets context in a way
+    no name resolves (``takes_token``), mint or not. When the workflow does
+    the latter outside ``on`` and ``jobs`` (a workflow ``env:`` alias),
+    every job that runs steps is held. A nested call is not a job that runs
+    steps: its ``secrets:``, ``inherit`` included, is checked in the called
+    file.
 
     Args:
         root: Root node of the workflow.
@@ -412,6 +437,8 @@ def held_jobs(root: Node | None, *, called: bool = True) -> list[Node]:
     Returns:
         list[Node]: The job mappings.
     """
+    if tainted(root):
+        return step_jobs(root)
     pairs = root.pairs if root is not None and root.kind == MAPPING else []
     outside = [(key, value) for key, value in pairs if key.text not in ("on", "jobs")]
     everywhere = any(takes_token(key) or takes_token(value) for key, value in outside)

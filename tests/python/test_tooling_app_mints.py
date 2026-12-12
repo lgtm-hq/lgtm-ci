@@ -58,6 +58,37 @@ PRODUCER = (
     "      key: ${{ steps.k.outputs.key }}\n    steps:\n"
     "      - id: k\n        run: ./encode.sh\n"
 )
+# A producer that hands a key on through its outputs (#1829): from the
+# tooling pair by name, or from the whole secrets context.
+SOURCE_BY_NAME = "${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}"
+SOURCE_WHOLE = "${{ toJSON(secrets) }}"
+
+
+def producer(source: str) -> str:
+    """Return a job whose step output carries ``source``."""
+    return PRODUCER.replace(
+        "        run: ./encode.sh\n",
+        f"        run: ./encode.sh\n        env:\n          K: {source}\n",
+    )
+
+
+def receiver(action: str, key: str, before: str = "") -> str:
+    """Return the job ``mint``: no mint action, a key handed to ``action``."""
+    return (
+        "  mint:\n    runs-on: ubuntu-latest\n"
+        + ("    needs: produce\n" if "needs." in key else "")
+        + "    steps:\n"
+        + f"      - uses: {HARDEN}@{OTHER}\n"
+        + f"      - uses: {CHECKOUT}@{OTHER}\n"
+        + before
+        + f"      - uses: {action}\n        with:\n          key: {key}\n"
+    )
+
+
+NEEDS_KEY = "${{ needs.produce.outputs.key }}"
+STEP_KEY = "${{ steps.k.outputs.key }}"
+LOCAL = "./.github/actions/wrap"
+REMOTE = f"example-org/app-token@{OTHER}"
 # Each shape: workflow files, and the file whose minting job is held.
 HELD_SHAPES = {
     "forwarded-under-other-names": (
@@ -197,6 +228,41 @@ HELD_SHAPES = {
         },
         "shape.yml",
     ),
+    "needs-to-local-action": (
+        {"shape.yml": PUSH + producer(SOURCE_WHOLE) + receiver(LOCAL, NEEDS_KEY)},
+        "shape.yml",
+    ),
+    "needs-to-remote-action": (
+        {"shape.yml": PUSH + producer(SOURCE_WHOLE) + receiver(REMOTE, NEEDS_KEY)},
+        "shape.yml",
+    ),
+    "needs-to-local-action-pair-by-name": (
+        {"shape.yml": PUSH + producer(SOURCE_BY_NAME) + receiver(LOCAL, NEEDS_KEY)},
+        "shape.yml",
+    ),
+    "step-output-to-local-action": (
+        {
+            "shape.yml": PUSH
+            + receiver(
+                LOCAL,
+                STEP_KEY,
+                f"      - id: k\n        run: ./encode.sh\n        env:\n"
+                f"          K: {SOURCE_WHOLE}\n",
+            ),
+        },
+        "shape.yml",
+    ),
+    "tainted-file-non-minting-job": (
+        {
+            "shape.yml": PUSH
+            + producer(SOURCE_WHOLE)
+            + "  mint:\n    runs-on: ubuntu-latest\n    steps:\n"
+            + f"      - uses: {HARDEN}@{OTHER}\n"
+            + f"      - uses: {CHECKOUT}@{OTHER}\n"
+            + "      - run: ./build.sh\n",
+        },
+        "shape.yml",
+    ),
     "local-action-with-a-secret": (
         {
             "shape.yml": PUSH
@@ -267,7 +333,7 @@ def test_a_held_job_at_the_tooling_pins_passes(tree: Tree, shape: str) -> None:
     mine = [line for line in findings if line.startswith(f"{held}:")]
     leaks = [line for line in mine if "[leak]" in line]
     assert_that(findings).is_equal_to(leaks)
-    assert_that(bool(leaks)).is_equal_to(shape == "tooling-pair-by-name")
+    assert_that(bool(leaks)).is_equal_to(shape.endswith("pair-by-name"))
 
 
 def test_another_apps_literal_mint_is_exempt_and_noted(tree: Tree) -> None:
