@@ -60,6 +60,16 @@ BLOCKS: dict[str, Block] = {
         copies=2,
         reason="it runs before any checkout",
     ),
+    # The "Refuse files under the reserved tooling path" step right after the
+    # caller checkout of the quality job of reusable-quality-lint.yml (the
+    # one pull-request-time place) and of the prepare, version-update-hook
+    # and version-pr jobs of reusable-release-version-pr.yml (#1830).
+    # tests/python/test_reserved_tooling_path_steps.py pins exactly these.
+    "refuse-reserved-tooling-path": Block(
+        script=".github/actions/checkout-and-harden/refuse-reserved-tooling-path.sh",
+        copies=4,
+        reason="it runs before the tooling is on disk",
+    ),
     # Four in the release reusables (the last in the hold-auto-merge job,
     # #910), one in the vuln-suppression cleanup job (#1687).
     "select-app-credential": Block(
