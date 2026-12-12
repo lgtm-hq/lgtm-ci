@@ -35,6 +35,7 @@ egress_preset_names() {
 		github-minimal \
 		github-results \
 		github-tooling \
+		dependency-review \
 		github-pages \
 		docker \
 		playwright \
@@ -49,6 +50,7 @@ egress_preset_names() {
 		scorecard \
 		osv-scanner \
 		ai-review \
+		ghcr-cleanup \
 		rust-release \
 		release-recover \
 		release-version-pr \
@@ -141,8 +143,9 @@ egress_preset_uses_results_storage() {
 }
 
 # GitHub's artifact attestation store: the host `gh attestation verify`
-# downloads each Sigstore bundle from (release-recover only). Exact host on
-# blob.core.windows.net, never a wildcard (#1495). It is not in GET /meta.
+# downloads each Sigstore bundle from (release-recover and npm-publish).
+# Exact host on blob.core.windows.net, never a wildcard (#1495). It is not
+# in GET /meta.
 #
 # Evidence, checked 2026-11-19 (#1644):
 # - GitHub's own API names it: GET /repos/{owner}/{repo}/attestations/{digest}
@@ -153,12 +156,36 @@ egress_preset_uses_results_storage() {
 #   pkg/cmd/attestation/api/client.go (cli/cli v2.105.0, lines 196-231).
 # - Fixture recover run 44441118528: gh reached it in the plan and the GitHub
 #   Release resume jobs.
+# - Checked again 2026-12-11 (#1824): both attestations of that gh v2.105.0
+#   asset answer a bundle_url on this host. gh v2.105.0 is commit
+#   e1219499a578b69e3437adaa31cd60614e23c802.
 #
 # .github/workflows/results-hosts-drift.yml checks daily that `bundle_url`
 # still points at this host (scripts/ci/maintenance/attestation-store-drift.sh)
 # and opens a tracking issue when it does not.
 egress_github_attestation_store_endpoints() {
 	printf '%s\n' tmaproduction.blob.core.windows.net:443
+}
+
+# GitHub's own Sigstore instance: the Fulcio and timestamp authority that
+# actions/attest signs with when the repository is not public (private and
+# internal repositories). Public repositories sign with the public-good
+# instance (fulcio.sigstore.dev, rekor.sigstore.dev) instead, which the
+# presets that attest list themselves. Composed by every preset whose
+# workflow runs actions/attest-build-provenance or actions/attest (#1824).
+#
+# Evidence, checked 2026-12-11 (#1824): actions/attest-build-provenance
+# 4d101475d8b20a2381f78447822ac1eab6504dd8 (v4.2.2, pinned in this
+# repository) runs actions/attest 508db95dd578ae2727ebd6217d5ba78e4fbda05d
+# (v4.2.1, action.yml line 95). Its dist/index.js picks the `github`
+# instance for any repository whose visibility is not `public`
+# (lines 120505-120519) and builds https://fulcio.githubapp.com and
+# https://timestamp.githubapp.com for github.com (buildGitHubEndpoints,
+# lines 120520-120530).
+egress_github_private_sigstore_endpoints() {
+	printf '%s\n' \
+		fulcio.githubapp.com:443 \
+		timestamp.githubapp.com:443
 }
 
 # Every host a job hardened with the named preset may reach: the preset's own
@@ -213,6 +240,22 @@ egress_preset_own_endpoints() {
 			release-assets.githubusercontent.com:443 \
 			uploads.github.com:443 \
 			pipelines.actions.githubusercontent.com:443
+		;;
+	dependency-review)
+		# Default of reusable-dependency-review.yml (#1824): github-tooling plus
+		# the OpenSSF Scorecard lookups of actions/dependency-review-action
+		# (bbc44d14a204704ccc493733616cd1e93a0321ec, v5.0.1, pinned there).
+		# show-openssf-scorecard defaults to true (src/schemas.ts line 116,
+		# src/main.ts lines 184-186), and the action is not given that input.
+		# For every added dependency it reads the Scorecard API
+		# (src/scorecard.ts lines 52-56, dist/index.js line 1499) and, when
+		# GitHub's API has no source repository for the package, asks deps.dev
+		# for it first (src/scorecard.ts lines 29-31 and 71-73,
+		# dist/index.js line 1515).
+		egress_preset_own_endpoints github-tooling
+		printf '%s\n' \
+			api.securityscorecards.dev:443 \
+			api.deps.dev:443
 		;;
 	github-pages)
 		# GitHub Pages deploy/publish (OIDC + artifact upload).
@@ -269,9 +312,8 @@ egress_preset_own_endpoints() {
 			fulcio.sigstore.dev:443 \
 			rekor.sigstore.dev:443 \
 			timestamp.sigstore.dev:443 \
-			tuf-repo-cdn.sigstore.dev:443 \
-			fulcio.githubapp.com:443 \
-			timestamp.githubapp.com:443
+			tuf-repo-cdn.sigstore.dev:443
+		egress_github_private_sigstore_endpoints
 		;;
 	playwright)
 		# Playwright browser downloads + package managers (reusable-test-e2e*.yml).
@@ -352,13 +394,24 @@ egress_preset_own_endpoints() {
 		# (client.go lines 46-52 and 91). Fixture rust-release-build run
 		# 44441339984 reached only fulcio and rekor. The same holds for sbom and
 		# rust-release.
+		# token.actions.githubusercontent.com: the build-provenance predicate
+		# of actions/attest (508db95, v4.2.1, which the pinned
+		# attest-build-provenance v4.2.2 runs) reads the OIDC token's claims and
+		# verifies them against the issuer's keys: GET
+		# https://token.actions.githubusercontent.com/.well-known/openid-configuration
+		# and its jwks_uri (dist/index.js lines 122195-122205, issuer from
+		# getIssuer, lines 122219-122231) (#1824). GitHub's own Sigstore hosts
+		# for a repository that is not public:
+		# egress_github_private_sigstore_endpoints above.
 		egress_preset_own_endpoints pypi
 		printf '%s\n' \
+			token.actions.githubusercontent.com:443 \
 			fulcio.sigstore.dev:443 \
 			rekor.sigstore.dev:443 \
 			timestamp.sigstore.dev:443 \
 			tuf-repo-cdn.sigstore.dev:443 \
 			oauth2.sigstore.dev:443
+		egress_github_private_sigstore_endpoints
 		;;
 	rubygems)
 		# RubyGems publish (reusable-publish-gem.yml). setup-ruby downloads Ruby
@@ -387,6 +440,11 @@ egress_preset_own_endpoints() {
 		# above (#1495).
 		# release-assets.githubusercontent.com: setup-node's cold-cache Node
 		# download from actions/node-versions releases redirects there (#1467).
+		# GitHub's attestation store: the Verify artifacts step
+		# (scripts/ci/actions/npm/verify-artifacts.sh) runs `gh attestation
+		# verify` on every file, which fetches each Sigstore bundle from it;
+		# the evidence is at egress_github_attestation_store_endpoints above
+		# (#1824).
 		printf '%s\n' \
 			github.com:443 \
 			api.github.com:443 \
@@ -402,6 +460,7 @@ egress_preset_own_endpoints() {
 			rekor.sigstore.dev:443 \
 			tuf-repo-cdn.sigstore.dev:443 \
 			oauth2.sigstore.dev:443
+		egress_github_attestation_store_endpoints
 		;;
 	quality)
 		# Docker-based lintro chk (py-lintro docker-ci dogfooding lint; py-lintro#939).
@@ -500,6 +559,8 @@ egress_preset_own_endpoints() {
 			timestamp.sigstore.dev:443 \
 			tuf-repo-cdn.sigstore.dev:443 \
 			oauth2.sigstore.dev:443
+		# Attesting a repository that is not public (#1824).
+		egress_github_private_sigstore_endpoints
 		;;
 	scorecard)
 		# OpenSSF Scorecard (reusable-scorecards.yml).
@@ -537,6 +598,20 @@ egress_preset_own_endpoints() {
 			files.pythonhosted.org:443 \
 			astral.sh:443 \
 			releases.astral.sh:443
+		;;
+	ghcr-cleanup)
+		# Default of reusable-ghcr-cleanup.yml (#1824): github-tooling plus the
+		# GHCR registry. With protect-referenced (default true) the cleanup
+		# exchanges the token for a registry token and reads tagged manifests
+		# and their referrers from ghcr.io (scripts/ci/lib/ghcr/registry.sh:
+		# ghcr_exchange_registry_token line 147, manifests line 179, referrers
+		# line 271; called from scripts/ci/actions/ghcr-cleanup.sh lines
+		# 101-128). Without it the token exchange fails and every run skips
+		# the prune with "registry auth failed" while the job stays green.
+		# Not pkg-containers.githubusercontent.com: only manifests are read,
+		# never layer blobs.
+		egress_preset_own_endpoints github-tooling
+		printf '%s\n' ghcr.io:443
 		;;
 	rust-release)
 		# Rust cross-compile release builds (reusable-build-rust-binaries.yml).
@@ -578,6 +653,8 @@ egress_preset_own_endpoints() {
 			rekor.sigstore.dev:443 \
 			timestamp.sigstore.dev:443 \
 			tuf-repo-cdn.sigstore.dev:443
+		# Attesting a repository that is not public (#1824).
+		egress_github_private_sigstore_endpoints
 		;;
 	release-recover)
 		# reusable-release-recover.yml: the registry probes (PyPI, npm, GHCR),

@@ -71,12 +71,13 @@ on:
       egress-preset:
         description: >-
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
-          Accepted presets: github-tooling. Any other name fails (#1623)
-          (default github-tooling). Selected at job start inside every harden-runner
+          Accepted presets: dependency-review, github-tooling. Any other name fails (#1623)
+          (default dependency-review; github-tooling, the default before #1824, stays
+          accepted). Selected at job start inside every harden-runner
           step, so it is enforced (#913).
         required: false
         type: string
-        default: "github-tooling"
+        default: "dependency-review"
       job-name:
         description: "GitHub check name (runs on pull_request and merge_group events)"
         required: false
@@ -124,13 +125,17 @@ env:
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).
-  # lgtm-ci-egress-accepts: github-tooling
+  # lgtm-ci-egress-accepts: dependency-review,github-tooling
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-
     {"github-tooling":"github.com:443 api.github.com:443 codeload.github.com:443
     objects.githubusercontent.com:443 raw.githubusercontent.com:443
     release-assets.githubusercontent.com:443 uploads.github.com:443
-    pipelines.actions.githubusercontent.com:443"}
+    pipelines.actions.githubusercontent.com:443",
+    "dependency-review":"github.com:443 api.github.com:443 codeload.github.com:443
+    objects.githubusercontent.com:443 raw.githubusercontent.com:443
+    release-assets.githubusercontent.com:443 uploads.github.com:443
+    pipelines.actions.githubusercontent.com:443 api.securityscorecards.dev:443 api.deps.dev:443"}
   # lgtm-ci-egress-presets:end
 
 jobs:
@@ -162,11 +167,15 @@ jobs:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # Composed from inputs and the literal map in env only: harden-runner's
           # pre hook runs before any step, so nothing computed later can reach it.
+          # Naming 'github-tooling' in the selector keeps that preset, the
+          # default before #1824, in the rendered map, so callers that pass it
+          # keep working; the selection is the same as without it.
           allowed-endpoints: >-
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-tooling'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset == 'github-tooling'
+            && 'github-tooling' || inputs.egress-preset || 'dependency-review'],
             inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
@@ -520,7 +529,7 @@ jobs:
         # surface later as an opaque network error. Fail here by name (#913).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-tooling'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'dependency-review'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
