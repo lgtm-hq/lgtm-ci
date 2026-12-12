@@ -1034,7 +1034,6 @@ jobs:
 
           if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
           	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
-          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
           	exit 0
           fi
           if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
@@ -1042,7 +1041,6 @@ jobs:
           	exit 1
           fi
           if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
-          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
           	exit 0
           fi
           if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
@@ -1094,7 +1092,6 @@ jobs:
           done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
-          	echo "commit ${sha} tracks nothing under ${reserved}"
           	exit 0
           fi
           echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
@@ -2040,7 +2037,6 @@ jobs:
 
           if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
           	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
-          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
           	exit 0
           fi
           if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
@@ -2048,7 +2044,6 @@ jobs:
           	exit 1
           fi
           if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
-          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
           	exit 0
           fi
           if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
@@ -2100,7 +2095,6 @@ jobs:
           done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
-          	echo "commit ${sha} tracks nothing under ${reserved}"
           	exit 0
           fi
           echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
@@ -2828,7 +2822,6 @@ jobs:
 
           if [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]] ||
           	[[ -n "$(git rev-parse --show-prefix 2>/dev/null || true)" ]]; then
-          	echo "not at the top of a git work tree; nothing to check under ${reserved}"
           	exit 0
           fi
           if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
@@ -2836,7 +2829,6 @@ jobs:
           	exit 1
           fi
           if [[ "${commit}" == "HEAD" ]] && ! git rev-parse --verify --quiet HEAD >/dev/null; then
-          	echo "HEAD has no commit yet; nothing to check under ${reserved}"
           	exit 0
           fi
           if ! sha="$(git rev-parse --verify --quiet "${commit}^{commit}")"; then
@@ -2888,7 +2880,6 @@ jobs:
           done < <(git ls-tree -z "${sha}")
 
           if ((count == 0)); then
-          	echo "commit ${sha} tracks nothing under ${reserved}"
           	exit 0
           fi
           echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \

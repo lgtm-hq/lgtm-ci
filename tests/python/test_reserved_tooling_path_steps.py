@@ -5,19 +5,22 @@ A repository that tracks anything under ``.lgtm-ci-tooling`` fails, by name,
 before anything writes to that path. A tooling checkout empties the
 directory first; through a tracked symbolic link that is the directory the
 link points at (``-> docs``), or the repository itself (``-> .``). So the
-check has to run before the first write, not after it. These tests pin:
+check runs before the first write. The owner's decision on #1851: report it
+once on pull requests and at release, nowhere else. These tests pin:
 
-- every job of every workflow that checks the caller out and later writes to
-  ``.lgtm-ci-tooling`` (a tooling checkout, a download, the hook extraction)
-  runs the generated check right after that caller checkout, with no ``env:``
-  and the checkout's own ``if:`` (none, or the same condition);
+- the generated check runs in exactly four jobs, right after the caller
+  checkout and before the first write to ``.lgtm-ci-tooling``, with no
+  ``env:`` and the checkout's own ``if:``: the ``quality`` job of
+  ``reusable-quality-lint.yml`` and the ``prepare``, ``version-update-hook``
+  and ``version-pr`` jobs of ``reusable-release-version-pr.yml``; no other
+  job or workflow carries it;
 - ``checkout-and-harden`` does not carry the check: it is loaded from the
   bootstrap tooling checkout, which has already written the path;
 - ``checkout-release-base.sh`` checks the release base before it checks it
   out (its own bats file runs that);
 - the step text fails on a tracked file and on a tracked symbolic link to a
   directory or to ``.``, without touching the caller's tree, and passes a
-  clean commit.
+  clean commit silently.
 """
 
 from __future__ import annotations
@@ -45,6 +48,13 @@ MARKER = "# lgtm-ci-inline:begin refuse-reserved-tooling-path"
 EXTRACT = "lgtm-ci-inline:begin verify-extract-hook-tooling"
 BASE = "${{ steps.base.outputs.base-sha }}"
 Step = dict[str, Any]
+# The only jobs that run the check (owner decision on #1851).
+CHECKED_JOBS = (
+    "reusable-quality-lint.yml:quality",
+    "reusable-release-version-pr.yml:prepare",
+    "reusable-release-version-pr.yml:version-update-hook",
+    "reusable-release-version-pr.yml:version-pr",
+)
 
 
 def _path(step: Step) -> str:
@@ -127,19 +137,18 @@ def _workflows() -> dict[str, dict[str, Any]]:
     }
 
 
-def _jobs() -> list[tuple[str, list[Step]]]:
-    """Return every job that writes to .lgtm-ci-tooling, labelled."""
-    return [
-        (f"{name}:{job}", spec.get("steps") or [])
+def _all_jobs() -> dict[str, list[Step]]:
+    """Return the steps of every job of every workflow, by ``file:job``."""
+    return {
+        f"{name}:{job}": (spec or {}).get("steps") or []
         for name, data in _workflows().items()
         for job, spec in (data.get("jobs") or {}).items()
-        if any(_writes_tooling(s) for s in (spec or {}).get("steps") or [])
-    ]
+    }
 
 
 def _is_check(step: Step) -> bool:
     """Tell whether a step is the check."""
-    return step.get("name") == CHECK
+    return step.get("name") == CHECK or MARKER in str(step.get("run", ""))
 
 
 def _has_check(steps: list[Step]) -> bool:
@@ -147,25 +156,19 @@ def _has_check(steps: list[Step]) -> bool:
     return any(_is_check(step) for step in steps)
 
 
-@pytest.mark.parametrize(("label", "steps"), _jobs())
-def test_every_job_checks_right_after_the_caller_checkout(
-    label: str,
-    steps: list[Step],
-) -> None:
-    """Each job runs the check before its first write to the reserved path."""
+def test_the_check_runs_in_exactly_the_four_jobs() -> None:
+    """The lint job and the three release jobs carry it; no other job does."""
+    checked = sorted(label for label, steps in _all_jobs().items() if _has_check(steps))
+    assert_that(checked).is_equal_to(sorted(CHECKED_JOBS))
+
+
+@pytest.mark.parametrize("label", CHECKED_JOBS)
+def test_each_checked_job_runs_it_right_after_the_caller_checkout(label: str) -> None:
+    """The check follows the caller checkout, before the first tooling write."""
+    steps = _all_jobs()[label]
+    assert_that([s for s in steps if _is_check(s)]).is_length(1)
+    assert_that(any(_writes_tooling(s) for s in steps)).is_true()
     assert_that(placement_problem(steps)).described_as(label).is_empty()
-
-
-def test_the_jobs_that_need_the_check_carry_it() -> None:
-    """The jobs that check the caller out before a tooling write are many."""
-    checked = [label for label, steps in _jobs() if _has_check(steps)]
-    assert_that(len(checked)).is_greater_than_or_equal_to(80)
-    assert_that(checked).contains(
-        "reusable-release-version-pr.yml:prepare",
-        "reusable-release-version-pr.yml:version-update-hook",
-        "reusable-release-version-pr.yml:version-pr",
-        "reusable-semantic-pr-title.yml:semantic-title",
-    )
 
 
 CALLER = {"name": "Checkout repository", "uses": "actions/checkout@x"}
@@ -279,8 +282,8 @@ def _snapshot(repo: Path) -> dict[str, bytes]:
 
 def _texts() -> list[str]:
     """Return each distinct check text the workflows carry."""
-    runs = {str(s["run"]) for _, steps in _jobs() for s in steps if _is_check(s)}
-    return sorted(runs)
+    steps = [step for job in _all_jobs().values() for step in job]
+    return sorted({str(step["run"]) for step in steps if _is_check(step)})
 
 
 def _run(text: str, repo: Path) -> subprocess.CompletedProcess[str]:
@@ -297,7 +300,7 @@ def _run(text: str, repo: Path) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_copies_are_one_text() -> None:
-    """Every job carries the same generated text, so one run covers them."""
+    """The four jobs carry the same generated text, so one run covers them."""
     assert_that(_texts()).is_length(1)
 
 
@@ -327,8 +330,8 @@ def test_the_step_fails_by_name_and_touches_nothing(
 
 
 def test_the_step_passes_a_clean_commit(tmp_path: Path) -> None:
-    """A commit that tracks nothing there passes."""
+    """A commit that tracks nothing there passes and prints nothing."""
     repo = _repo(tmp_path, "none")
     result = _run(_texts()[0], repo)
     assert_that(result.returncode).is_equal_to(0)
-    assert_that(result.stdout).contains("tracks nothing under .lgtm-ci-tooling")
+    assert_that(result.stdout + result.stderr).is_empty()
