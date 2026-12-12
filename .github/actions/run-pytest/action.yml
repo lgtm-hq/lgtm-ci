@@ -87,7 +87,7 @@ runs:
       with:
         # Same pin as setup-python's uv-version default (test_tool_pins.bats).
         # renovate: datasource=pypi depName=uv
-        version: "0.13.14"
+        version: "0.13.15"
         enable-cache: false
 
     - name: Get uv version
