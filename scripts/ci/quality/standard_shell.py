@@ -6,23 +6,44 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from standard_shell_words import _expands, _static_word, _wrapped_command
+
 # Keep quotes on arguments so printf can distinguish '$literal' from "$data".
 # Match whole words before testing for a comment at the next word boundary.
 _TOKEN = re.compile(
     r"(?P<comment>#[^\n]*)"
-    r"|(?P<here>(?:\d+)?(?<!<)<<(?!<)-?[ \t]*(?:'[^'\n]+'|\"[^\"\n]+\"|\\?[\w.-]+))"
+    r"|(?P<here>(?:\d+)?(?<!<)<<(?!<)-?[ \t]*"
+    r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;|&()`<>\\'\"])+)"
     r"|(?P<redirect>&>>?|(?:\d+|\{[A-Za-z_]\w*\})?"
     r"(?:<<<|>>|<>|>&|<&|>\||[<>])(?!\())"
     r"|(?P<process>[<>]\(|\x60)"
     r"|(?P<end>[\n;|&()<>])"
     r"|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;|&()\x60<>\\'\"])+)"
 )
-_PREFIX = re.compile(
-    r"(?:run:|if|then|else|elif|do|while|until|!|\{|command|builtin|exec|"
-    r"time|[A-Za-z_]\w*=.*)"
-)
+_PREFIX = re.compile(r"(?:run:|if|then|else|elif|do|while|until|!|\{|[A-Za-z_]\w*=.*)")
 _CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
-_EXPANSION = re.compile(r"\$[\w@*#?$!{(-]")
+
+
+def _arithmetic(text: str, cursor: int) -> bool:
+    """Recognize a shift inside an open shell arithmetic expression."""
+    stack: list[bool] = []
+    openers: list[str] = []
+    position = 0
+    previous = -2
+    while match := _TOKEN.search(text, position, cursor):
+        position = match.end()
+        if match.lastgroup == "end":
+            if match.group() == "(":
+                stack.append(match.start() == previous + 1)
+                previous = match.start()
+            elif match.group() == ")" and stack:
+                stack.pop()
+            elif match.group() == "\n" and openers:
+                position = _after_bodies(text, position, openers)
+                openers.clear()
+        elif match.lastgroup == "here" and not any(stack):
+            openers.append(match.group())
+    return any(stack)
 
 
 def _after_bodies(text: str, start: int, openers: list[str]) -> int:
@@ -30,7 +51,7 @@ def _after_bodies(text: str, start: int, openers: list[str]) -> int:
     for opener in openers:
         opener = opener.lstrip("0123456789")
         dash = opener.startswith("<<-")
-        word = opener[3 if dash else 2 :].strip().strip("'\"\\")
+        word = _static_word(opener[3 if dash else 2 :].lstrip(" \t"))
         tabs = r"\t*" if dash else ""
         end = re.compile(rf"^{tabs}{re.escape(word)}$", re.MULTILINE).search(
             text, start
@@ -99,6 +120,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
                 escapes = "$`\\" + ('"' if quote == '"' else "")
                 substitutions.append((cursor + 1, end, escapes))
             cursor = min(end + 1, len(text))
+            boundary = False
             continue
         if char == quote:
             quote = ""
@@ -172,7 +194,7 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
             cursor, substitutions = _word(text, match.start())
             lexeme = text[match.start() : cursor]
             yield from _nested_commands(text=text, substitutions=substitutions)
-        if match.lastgroup == "here":
+        if match.lastgroup == "here" and not _arithmetic(text, match.start()):
             openers.append(lexeme)
         elif match.lastgroup == "redirect":
             target = True
@@ -196,48 +218,6 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
             words.append(lexeme)
     if words:
         yield start, words
-
-
-def _expands(value: str) -> bool:
-    """Find expansions outside single quotes, respecting escaped dollars."""
-    quote = ""
-    cursor = 0
-    while cursor < len(value):
-        char = value[cursor]
-        if char == "\\" and quote != "'":
-            cursor += 2
-            continue
-        if char == quote:
-            quote = ""
-        elif not quote and char in "'\"":
-            quote = char
-        elif quote != "'" and (char == "`" or _EXPANSION.match(value, cursor)):
-            return True
-        cursor += 1
-    return False
-
-
-def _static_word(value: str) -> str:
-    """Remove shell quoting while preserving literal backslashes in quotes."""
-    result: list[str] = []
-    quote = ""
-    cursor = 0
-    while cursor < len(value):
-        char = value[cursor]
-        if char == "\\" and quote != "'" and cursor + 1 < len(value):
-            following = value[cursor + 1]
-            if not quote or following in '$`"\\\n':
-                result.append(following)
-                cursor += 2
-                continue
-        if char == quote:
-            quote = ""
-        elif not quote and char in "'\"":
-            quote = char
-        else:
-            result.append(char)
-        cursor += 1
-    return "".join(result)
 
 
 def _printf_expands(args: list[str]) -> bool:
@@ -281,33 +261,6 @@ def _interprets_escapes(words: list[str]) -> bool:
     return False
 
 
-def _wrapped_command(words: list[str]) -> list[str]:
-    """Skip env and sudo options, their operands and unquoted assignments."""
-    while words and _static_word(words[0]).rsplit("/", 1)[-1] in ("env", "sudo"):
-        wrapper = _static_word(words[0]).rsplit("/", 1)[-1]
-        operands = (
-            "-u --unset -C --chdir"
-            if wrapper == "env"
-            else "-u --user -g --group -h --host -p --prompt -C --close-from "
-            "-T --command-timeout -r --role -t --type -D --chdir -R --chroot"
-        ).split()
-        words = words[1:]
-        while words:
-            option = _static_word(words[0])
-            if option == "--":
-                words = words[1:]
-                break
-            if re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
-                words = words[1:]
-            elif option.startswith("-"):
-                words = words[2 if option in operands else 1 :]
-            else:
-                break
-        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
-            words = words[1:]
-    return words
-
-
 def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> int:
     """Keep comments and heredoc regions out of the continuation quote scan."""
     match = (
@@ -318,7 +271,7 @@ def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> 
     if match and (
         match.lastgroup == "here" or (boundary and match.lastgroup == "comment")
     ):
-        if match.lastgroup == "here":
+        if match.lastgroup == "here" and not _arithmetic(text, cursor):
             openers.append(match.group())
         return match.end()
     if text[cursor] == "\n" and openers:

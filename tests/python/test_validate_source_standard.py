@@ -597,7 +597,7 @@ def test_nested_escape_commands_and_continuations(
         ('log_info env -i /bin/echo -e "$message"', []),
         ('env -u echo /bin/echo -E "$message"', []),
         ('sudo -u echo /bin/echo -E "$message"', []),
-        ('env -- "FOO=1" echo -e text', []),
+        ('env -- "FOO=1" echo -e text', [1]),
         ('echo >&2 -e "$message"', [1]),
         ("echo 2>/dev/null -e test", [1]),
         ("echo 2>>log -ne test", [1]),
@@ -791,6 +791,54 @@ def test_shell_function_declarations(
 ) -> None:
     """Recognize function bodies while keeping ordinary arguments literal."""
     write(repo, "functions.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('command -p echo -e "$message"', [1]),
+        ('command -- echo -e "$message"', [1]),
+        ('command -p -- echo -e "$message"', [1]),
+        ('command -p builtin echo -e "$message"', [1]),
+        ("env -i command -p sudo -n command -- echo -e text", [1]),
+        ("command -p env -i echo -E text", []),
+        ("command -v echo -e text", []),
+        ("command -V echo -e text", []),
+        ("command -pv echo -e text", []),
+        ("command -Vp echo -e text", []),
+        ("command -p -v echo -e text", []),
+        ("env -i command -pV echo -e text", []),
+        ("command -- command -v echo -e text", []),
+        ("command -v echo\necho -e text", [2]),
+        ("x=$(echo `true`#foo)\necho -e sentinel", [2]),
+        ("cat <<'END'_TEXT\necho -e example\nEND_TEXT\necho -e after", [4]),
+        ('cat <<END"_TEXT"\necho -e example\nEND_TEXT\nec\\\nho -e after', [4]),
+        ("cat <<END\\ \necho -e example\nEND \necho -e after", [4]),
+        ("cat <<E\\ND_TEXT\necho -e example\nEND_TEXT\necho -e after", [4]),
+        ("cat <<'END'\\ TEXT\necho -e example\nEND TEXT\necho -e after", [4]),
+        ('cat 3<<-EN"D"\n\techo -e example\n\tEND\necho -e after', [4]),
+        ('cat <<"E\\q"\necho -e example\nE\\q\necho -e after', [4]),
+        ("cat <<''\necho -e example\n\necho -e after", [4]),
+        ("cat <<A'B' <<C\\D\necho -e one\nAB\necho -e two\nCD\necho -e after", [6]),
+        (
+            "x=\"$(cat <<EN'D'\necho -e example\nEND\n"
+            'echo -e inner\n)"\necho -e after',
+            [4, 6],
+        ),
+        ('echo "(("\ncat <<END\necho -e example\nEND\necho -e after', [5]),
+        ("cat <<<END\necho -e after\nEND", [2]),
+        ("((n << END))\necho -e after\nEND", [2]),
+        ("x=$((n << END))\necho -e after\nEND", [2]),
+    ],
+)
+def test_command_options_and_complete_heredoc_words(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Keep introspection and literal bodies separate from executed commands."""
+    write(repo, "words.sh", command + "\n")
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
