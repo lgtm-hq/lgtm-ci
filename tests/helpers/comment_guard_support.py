@@ -35,7 +35,7 @@ SINK_COMMANDS = frozenset(
 )
 #: Commands whose output is file content (untrusted until checked).
 READERS = frozenset({"jq", "cat", "sed", "awk", "grep", "tail", "head", "cut"})
-LOG_COMMANDS = frozenset({"log_info", "log_error", "log_warn"})
+LOG_COMMANDS = frozenset({"log_info", "log_error", "log_warn", "github_annotation"})
 KEYWORDS = frozenset(
     {"if", "elif", "while", "until", "then", "else", "do", "!", "time"},
 )

@@ -400,8 +400,9 @@ RAW_USES = [
         _script(
             'echo "::warning::$NAME" >>"$COMMENT_OUTPUT"',
             'log_warn "$NAME" >"$COMMENT_OUTPUT"',
+            'github_annotation "::warning::$NAME" >"$COMMENT_OUTPUT"',
         ),
-        [1, 2],
+        [1, 2, 3],
         id="log-line-redirected-into-the-comment",
     ),
     pytest.param(
@@ -482,8 +483,12 @@ RAW_USES = [
         id="exec-opened-descriptor",
     ),
     pytest.param(
-        _script('exec >>"$COMMENT_OUTPUT"', 'echo "::warning::$NAME"'),
-        [2],
+        _script(
+            'exec >>"$COMMENT_OUTPUT"',
+            'echo "::warning::$NAME"',
+            'github_annotation "::warning::$NAME"',
+        ),
+        [2, 3],
         id="exec-redirects-stdout",
     ),
     pytest.param(
@@ -565,6 +570,8 @@ def test_guard_accepts_logs_checked_reads_and_sanitised_writes() -> None:
     script = _script(
         'echo "::warning::$NAME"',
         'echo "::warning::$NAME" >&2',
+        'github_annotation "::warning::$NAME"',
+        'github_annotation --title "$NAME" warning "not found" >&2',
         'echo "::warning::not found: ${NAME:-<unset>}"',
         'jq -r .title "$F" | comment_sanitize text >>"$COMMENT_OUTPUT"',
         'jq -e . "$F" >/dev/null',

@@ -265,7 +265,7 @@ def test_canary_signature_matches_the_timeout_message_only() -> None:
     )
     lib = RUNNER_LIB.read_text(encoding="utf-8")
     assert (
-        'echo "::error::Playwright browser install timed out twice '
+        'github_annotation "::error::Playwright browser install timed out twice '
         '(${seconds}s per attempt)"' in lib
     )
 
