@@ -95,21 +95,35 @@ def _word_quote(
         return end
     if text[cursor] == "`" and quote != "'":
         end = _backtick_end(text, cursor)
-        if not any(item[1] != -3 for item in stack):
+        if not any(item[1] >= -1 for item in stack):
             escapes = "$`\\" + ('"' if quote == '"' else "")
             substitutions.append((cursor + 1, end, escapes))
         return min(end + 1, len(text))
     return cursor
 
 
+def _open_substitution(
+    text: str, cursor: int, quote: str, stack: list[tuple[str, int, list[str]]]
+) -> int:
+    """Enter executable code or two inert arithmetic parentheses."""
+    if text.startswith("$((", cursor):
+        stack.extend(((quote, -4, []), ("", -4, [])))
+        return cursor + 3
+    stack.append((quote, cursor + 2, []))
+    return cursor + 2
+
+
 def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
     """Scan a word, retaining executable substitutions inside double quotes."""
     array = re.match(r"[A-Za-z_]\w*(?:\[[^\]\n]+\])?\+?=\(", text[start:])
-    cursor = start + array.end() if array else start
+    arithmetic = text.startswith("((", start)
+    cursor = start + array.end() if array else start + 2 if arithmetic else start
     quote = ""
     boundary = bool(array)
-    # Array data is inert; -3 keeps its executable substitutions outermost.
-    stack: list[tuple[str, int, list[str]]] = [("", -3, [])] if array else []
+    # Array (-3) and arithmetic (-4) data keep executable substitutions outermost.
+    stack: list[tuple[str, int, list[str]]] = (
+        [("", -3, [])] if array else [("", -4, [])] * 2 if arithmetic else []
+    )
     substitutions: list[tuple[int, int, str]] = []
     while cursor < len(text):
         char = text[cursor]
@@ -119,7 +133,7 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
                 cursor,
                 boundary,
                 stack[-1][2],
-                any(item[1] == -2 for item in stack),
+                stack[-1][1] == -4,
             )
             if stack and not quote
             else cursor
@@ -141,22 +155,21 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
         elif (quote != "'" and text.startswith("$(", cursor)) or (
             not quote and text[cursor : cursor + 2] in ("<(", ">(")
         ):
-            stack.append((quote, cursor + 2, []))
+            cursor = _open_substitution(text, cursor, quote, stack)
             quote = ""
             boundary = True
-            cursor += 2
             continue
         elif not quote:
             if char in "'\"":
                 quote = char
             elif char == "(" and stack:
-                stack.append(("", -2 if text[cursor - 1] == "(" else -1, []))
+                stack.append(("", -4 if stack[-1][1] == -4 else -1, []))
             elif char == ")" and stack:
                 quote, body, _ = stack.pop()
                 _record_substitution(
-                    substitutions, body, cursor, any(item[1] != -3 for item in stack)
+                    substitutions, body, cursor, any(item[1] >= -1 for item in stack)
                 )
-                if body == -3:
+                if body == -3 or (arithmetic and not stack):
                     return cursor + 1, substitutions
                 boundary = False
                 cursor += 1
@@ -213,10 +226,13 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     while match := _TOKEN.search(text, cursor):
         cursor = match.end()
         lexeme = match.group()
-        if match.lastgroup in ("word", "process"):
+        arithmetic = text.startswith("((", match.start())
+        if match.lastgroup in ("word", "process") or arithmetic:
             cursor, substitutions = _word(text, match.start())
             lexeme = text[match.start() : cursor]
             yield from _nested_commands(text=text, substitutions=substitutions)
+            if arithmetic:
+                continue
         if match.lastgroup == "here" and not any(
             item[1] == "arithmetic" for item in groups
         ):
@@ -249,8 +265,7 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
                 start = match.start()
             timing = False
             words.append(lexeme)
-    if words:
-        yield start, words
+    yield from [(start, words)] if words else []
 
 
 def _interprets_escapes(words: list[str]) -> bool:

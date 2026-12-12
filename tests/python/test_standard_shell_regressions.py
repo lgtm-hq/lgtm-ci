@@ -99,3 +99,36 @@ def test_coproc_assignments_and_repeated_printf_destinations(
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ("((echo -e))", []),
+        ("n=$((echo -e))", []),
+        ("for ((echo -e; 0; i++)); do :; done", []),
+        ('echo "$((echo -e))"', []),
+        ("((n=(echo -e)))", []),
+        ("n=$((1 + $((echo -e))))", []),
+        ("((n=$(echo -e 3)))", [1]),
+        ("n=$((1 + $(echo -e 3)))", [1]),
+        ("((n=`echo -e 3`))", [1]),
+        ("n=$((1 + $(( $(echo -e 3) ))))", [1]),
+        ("for ((n=$(echo -e 3); 0; i++)); do echo -e body; done", [1, 1]),
+        ("((echo -e)); echo -e after", [1]),
+        ("n=$((echo -e))\n(echo -e after)", [2]),
+        ("((n=$(\necho -e 3\n)))\nec\\\nho -e after", [2, 4]),
+        ("((n << END))\ncat <<END\necho -e ignored\nEND\necho -e after", [5]),
+        ("((n=$(cat <<END\necho -e ignored\nEND\necho -e 3\n)))", [4]),
+        ("( (echo -e real) )", [1]),
+        ("n=$( (echo -e real) )", [1]),
+    ],
+)
+def test_arithmetic_operands_and_executable_substitutions(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Skip arithmetic data while scanning substitutions and following commands."""
+    write(repo, "arithmetic.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
