@@ -381,9 +381,14 @@ def mint_uses() -> str:
     """Return the minting action and pin, as the block source writes them.
 
     Returns:
-        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``.
+        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``, or
+        an empty string when the source is missing or its block cannot be
+        read; ``validate_tooling_token.py`` then reports the source itself.
     """
-    lines = sync_inline_blocks.source_body("tooling-app-mint", root=SOURCE_ROOT)
+    try:
+        lines = sync_inline_blocks.source_body("tooling-app-mint", root=SOURCE_ROOT)
+    except (OSError, UnicodeDecodeError, sync_inline_blocks.MarkerError):
+        return ""
     body = "\n".join(lines)
     steps = parse(body)[0]
     mint = steps.items[-1] if steps is not None else None

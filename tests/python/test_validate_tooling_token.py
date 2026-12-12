@@ -52,6 +52,15 @@ runs:
         echo "scripts-dir=${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts"
 """
 
+# A good tooling checkout is at the tooling's own pin: a job that reads the
+# secrets context as a whole is held to it (#1829).
+TOOLING_CHECKOUT_PIN = re.findall(
+    r"uses: actions/checkout@([0-9a-f]{40})",
+    (ROOT / ".github/actions/checkout-and-harden/action.yml").read_text(
+        encoding="utf-8",
+    ),
+)[0]
+
 CONVERTED = f"""---
 name: Converted
 on:
@@ -68,11 +77,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v7
+        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # v7
         with:
           persist-credentials: false
       - name: Checkout lgtm-ci tooling
-        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # tooling
+        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # tooling
         with:
           path: .lgtm-ci-tooling
           sparse-checkout: |
@@ -210,17 +219,8 @@ def test_converted_tree_passes(tree: Tree) -> None:
     assert_that(tree.run()).is_empty()
 
 
-def test_main_reports_counts(
-    tree: Tree,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The command line prints how many reusables are converted.
-
-    Neither file mints the tooling App token, so their other checkout pin is
-    a notice (#1829), never a violation.
-    """
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+def test_main_reports_counts(tree: Tree, capsys: pytest.CaptureFixture[str]) -> None:
+    """The command line prints how many reusables are converted."""
     tree.workflow("reusable-converted.yml", CONVERTED)
     tree.workflow("reusable-no-tooling.yml", NO_TOOLING)
 
@@ -233,18 +233,8 @@ def test_main_reports_counts(
         ],
     )
 
-    source = ".github/actions/checkout-and-harden/action.yml"
-    accepted = re.findall(
-        r"uses: (actions/checkout@[0-9a-f]{40})",
-        (ROOT / source).read_text(encoding="utf-8"),
-    )
-    assert_that(accepted).is_length(1)
     assert_that(code).is_equal_to(0)
     assert_that(capsys.readouterr().out).is_equal_to(
-        "::notice title=pin different from the tooling::reusable-converted.yml "
-        "job `check` uses actions/checkout@0123456789abcdef0123456789abcdef01234567, "
-        f"different from the tooling's {accepted[0]} ({source}); this job "
-        "does not take the tooling App token, so it is not held to that pin\n"
         "OK: tooling token contract satisfied (1 converted)\n",
     )
 
@@ -771,7 +761,7 @@ UNDECLARED_HEAD = HEAD.replace(
     "    secrets:\n      LGTM_CI_TOOLING_TOKEN:\n        required: false\n",
     "",
 )
-GOOD_CHECKOUT = f"""      - uses: actions/checkout@{SHA}
+GOOD_CHECKOUT = f"""      - uses: actions/checkout@{TOOLING_CHECKOUT_PIN}
         with:
           path: .lgtm-ci-tooling
           token: {FALLBACK}

@@ -2308,11 +2308,24 @@ from the workflows it checks:
   it names the App credential in any form the check can see: either App
   secret, an `env:` alias of one at job or step level, a `with:` that hands
   one to an action (a local wrapper included), an `LGTM_CI_TOOLING_APP_*`
-  variable, or the step id `tooling-app-target` or `tooling-app-token`.
-  When the workflow names it outside `on` and `jobs` (a workflow `env:`
-  alias), every job that runs steps can read it, so every one is held.
-  Forwarding the secrets to a nested reusable in its `secrets:` is not
-  taking them.
+  variable, or the step id `tooling-app-target` or `tooling-app-token`. A
+  job also takes it, before any name is looked at, when it reads the
+  `secrets` context in a way the check cannot resolve to one name: a
+  computed index (`secrets[format(...)]`, `secrets[env.X]`,
+  `secrets[matrix.x]`), `toJSON(secrets)`, or the bare context passed or
+  stored anywhere (an `env:` at any level, a `with:` input). Only
+  `secrets.NAME` and `secrets['NAME']` resolve; a resolved name other than
+  an App secret is not taking it. When the workflow does any of this outside
+  `on` and `jobs` (a workflow `env:`), every job that runs steps can read it,
+  so every one is held. Forwarding the secrets to a nested reusable in its
+  `secrets:`, `secrets: inherit` included, is not taking them; the called
+  file is checked on its own.
+- **An unresolved read is held, not refused.** In a workflow that is not
+  otherwise checked, such a job is held to the pins and nothing more: on
+  main the same workflow passed when its pins matched and failed when they
+  differed, and it still does. Refusing the read itself would fail
+  workflows that pass today (a deploy job that reads `secrets[matrix.env]`,
+  for example), which #1829 rules out.
 - **A hand-written workflow that cannot be called** (no `on.workflow_call`,
   not named `reusable-*`) is checked when it takes the App credential other
   than by forwarding it. Every rule of the App credential then applies: the
@@ -2335,6 +2348,9 @@ from the workflows it checks:
   the checks read them. It says "different" and never "older" or "newer": a
   commit SHA carries no order. The notice never fails the check. There is no
   ignore list and no input that switches the rule off.
+- **A missing or unreadable source** is an error on that file, the mint
+  source included, and every mint step it would have checked fails with a
+  message naming it; the check never stops with a traceback.
 
 Migration: nothing that passed before fails now, except a hand-written
 workflow that takes the App credential outside the generated block, which

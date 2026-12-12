@@ -40,9 +40,12 @@ pair, and then:
 In a file that does not take the pair, any of these words is a ``leak``.
 
 - ``app`` (pins, #1829): in every job that takes the token (``held_jobs``:
-  one that names the credential in any form, or every job when the workflow
-  ``env:`` does), every use of the three actions of ``tooling_app_pins.py``,
-  before and after the mint, is the commit the tooling pins.
+  one that names the credential in any form or reads the secrets context in
+  a way no name resolves, or every job when the workflow ``env:`` does),
+  every use of the three actions of ``tooling_app_pins.py``, before and
+  after the mint, is the commit the tooling pins. In a workflow that is not
+  otherwise checked, an unresolved read only holds the job: it is not
+  refused.
 
 A workflow that cannot be called (no ``on.workflow_call``, not named
 ``reusable-*``) is checked when it takes the App credential other than by
@@ -63,6 +66,7 @@ from pathlib import Path
 from typing import Protocol
 
 import tooling_app_ambient as ambient
+from tooling_token_check import PROPERTY_OR_INDEX, SECRETS_WORD
 from tooling_token_yaml import (
     MAPPING,
     SCALAR,
@@ -227,6 +231,36 @@ def names_app(node: Node | None, skip: frozenset[int] = frozenset()) -> bool:
     return any(names_app(item, skip) for item in node.items)
 
 
+def reads_secrets_loosely(node: Node) -> bool:
+    """Tell whether a subtree reads the secrets context other than by a name.
+
+    Every scalar GitHub evaluates (one that holds ``${{``, and every ``if:``)
+    is searched as a whole, string literals included, as the ``leak`` rule
+    searches it. A read that is not ``secrets.NAME`` or ``secrets['NAME']``
+    cannot be resolved to a name here: a computed index such as
+    ``secrets[format(...)]``, ``secrets[env.X]`` or ``secrets[matrix.x]``,
+    ``toJSON(secrets)``, or the bare context passed or stored anywhere. Any of
+    them could hand over the App credential, so it counts as taking it.
+
+    Args:
+        node: Where to start.
+
+    Returns:
+        bool: True when such a read appears.
+    """
+    return any(
+        child.kind == SCALAR
+        and is_expression(child, key)
+        and bool(loose_reads(child.text, SECRETS_WORD, PROPERTY_OR_INDEX))
+        for child, key in walk(node)
+    )
+
+
+def takes_token(node: Node) -> bool:
+    """Tell whether a subtree names the App credential or reads secrets loosely."""
+    return names_app(node) or reads_secrets_loosely(node)
+
+
 def step_jobs(root: Node | None) -> list[Node]:
     """Return every job that runs steps (not a nested reusable call)."""
     return [
@@ -241,11 +275,15 @@ def held_jobs(root: Node | None) -> list[Node]:
 
     Such a job is held to the tooling's pins for every use of the listed
     actions. A job takes the token when it names the App credential in any
-    form this check can see: a secret, an ``env:`` alias of one at job or
+    form this check can see (a secret, an ``env:`` alias of one at job or
     step level, a ``with:`` that hands one to an action, a flag variable or
-    a tooling App step id. When the workflow names it outside ``on`` and
-    ``jobs`` (a workflow ``env:`` alias), every job that runs steps can read
-    it, so every one is held.
+    a tooling App step id), or when it reads the secrets context in a way
+    that cannot be resolved to a name (``reads_secrets_loosely``): that read
+    is classified before any name is looked at. When the workflow does
+    either outside ``on`` and ``jobs`` (a workflow ``env:`` alias), every job
+    that runs steps can read it, so every one is held. A nested call is not
+    a job that runs steps: its ``secrets:``, ``inherit`` included, is checked
+    in the called file.
 
     Args:
         root: Root node of the workflow.
@@ -255,8 +293,8 @@ def held_jobs(root: Node | None) -> list[Node]:
     """
     pairs = root.pairs if root is not None and root.kind == MAPPING else []
     outside = [(key, value) for key, value in pairs if key.text not in ("on", "jobs")]
-    everywhere = any(names_app(key) or names_app(value) for key, value in outside)
-    return [job for job in step_jobs(root) if everywhere or names_app(job)]
+    everywhere = any(takes_token(key) or takes_token(value) for key, value in outside)
+    return [job for job in step_jobs(root) if everywhere or takes_token(job)]
 
 
 def takes_pair_directly(root: Node | None) -> bool:
@@ -607,7 +645,17 @@ def check_job(check: Workflow, anchor: Node, job: Node) -> int | None:
         return None
     target, mint = targets[0], mints[0]
     check_step(check, steps[target], TARGET_STEP, TARGET_ID)
-    check_step(check, steps[mint], mint_step(), MINT_ID)
+    expected = mint_step()
+    if expected["uses"]:
+        check_step(check, steps[mint], expected, MINT_ID)
+    else:
+        check.fail(
+            steps[mint].line,
+            "app",
+            f"the mint step cannot be checked: its source {ambient.MINT_SOURCE} "
+            "is missing or its tooling-app-mint block cannot be read",
+        )
+        settle(check, steps[mint])
     if mint != target + 1 or consumers[0] != mint + 1:
         check.fail(
             steps[mint].line,

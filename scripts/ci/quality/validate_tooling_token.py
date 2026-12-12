@@ -714,10 +714,14 @@ def check_workflow(
         return broken, 0
     direct = not check.called and app.takes_pair_directly(check.root)
     findings: list[Finding] = []
-    held: set[int] = set()
     if check.called or direct:
         findings = check.run()
-        held = {id(job) for job in app.held_jobs(check.root)}
+    else:
+        # Not otherwise checked: only its jobs that may take the token, by
+        # a read of the secrets context no name resolves, are held (#1829).
+        app.check_held(check, [])
+        findings = list(check.findings)
+    held = {id(job) for job in app.held_jobs(check.root)}
     notes += pin_sources.differences(check.name, check.root, held, pins)
     return findings, int(check.uses_tooling)
 
