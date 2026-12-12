@@ -37,6 +37,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
+# shellcheck source=../lib/testing/playwright_runner.sh
+source "$SCRIPT_DIR/../lib/testing/playwright_runner.sh"
 
 # Shard JSON reports under $1, one path per line in a stable order. Two kinds
 # of JSON are not shard results: a previous merge's output (merged-results.json,
@@ -92,7 +94,7 @@ _PLAYWRIGHT_REPORT_COUNTS="${PLAYWRIGHT_JQ_DEFS}"'
 # as fallout of another leg's failure.
 _check_expected_shards() {
 	local input_dir="$1" prefix="$2" matrix="$3" missing_level="$4" level=error
-	local names name count found file counts problems=0
+	local names name count found file shown_file counts problems=0
 	if ! names=$(jq -r --arg prefix "$prefix" \
 		'.suite[] as $s | .browser[] as $b | .shard[] as $n | "\($prefix)-\($s)-\($b)-\($n)"' \
 		<<<"$matrix" 2>/dev/null) || [[ -z "$names" ]]; then
@@ -116,8 +118,9 @@ _check_expected_shards() {
 			continue
 		fi
 		file=$(_shard_json_reports "$input_dir/$name")
+		shown_file="$(playwright_shown "${file#"$input_dir"/}")"
 		if ! jq -e "$_PLAYWRIGHT_REPORT_SHAPE" "$file" >/dev/null 2>&1; then
-			echo "::${level} title=Playwright merge::shard ${name}: ${file#"$input_dir"/} is not a Playwright JSON report (needs a suites array and stats.expected, unexpected, skipped and flaky as non-negative integers)" >&2
+			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: ${shown_file} is not a Playwright JSON report (needs a suites array and stats.expected, unexpected, skipped and flaky as non-negative integers)" >&2
 			problems=$((problems + 1))
 			continue
 		fi
@@ -128,12 +131,12 @@ _check_expected_shards() {
 		# than two counts must fail the shard, never compare "" with "".
 		if ! counts=$(jq -r "$_PLAYWRIGHT_REPORT_COUNTS" "$file" 2>/dev/null) ||
 			[[ ! "$counts" =~ ^[0-9]+/[0-9]+/[0-9]+\ [0-9]+/[0-9]+/[0-9]+$ ]]; then
-			echo "::${level} title=Playwright merge::shard ${name}: cannot count the tests in ${file#"$input_dir"/} (needs every suites tests value to be an array)" >&2
+			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: cannot count the tests in ${shown_file} (needs every suites tests value to be an array)" >&2
 			problems=$((problems + 1))
 			continue
 		fi
 		if [[ "${counts% *}" != "${counts#* }" ]]; then
-			echo "::${level} title=Playwright merge::shard ${name}: ${file#"$input_dir"/} holds ${counts% *} passed/failed/skipped tests in suites but its stats count ${counts#* }" >&2
+			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: ${shown_file} holds ${counts% *} passed/failed/skipped tests in suites but its stats count ${counts#* }" >&2
 			problems=$((problems + 1))
 		fi
 	done <<<"$names"
@@ -209,7 +212,7 @@ merge)
 			exit 1
 		fi
 		if [[ -n "$blob_dirs" ]]; then
-			echo "::warning title=Playwright merge::blob reports ignored with expected-matrix; merging the checked JSON reports: $(tr '\n' ' ' <<<"$blob_dirs")" >&2
+			printf '%s\n' "::warning title=Playwright merge::blob reports ignored with expected-matrix; merging the checked JSON reports: $(playwright_shown "$blob_dirs")" >&2
 			blob_dirs=""
 		fi
 	else
@@ -285,12 +288,12 @@ merge)
 			# the merge base; keep merging the others rather than aborting
 			# under set -e, but count it so the summary cannot read as green.
 			if ! parse_playwright_json "$file"; then
-				log_warn "Unparseable Playwright report skipped: $file"
+				playwright_log WARN "Unparseable Playwright report skipped: $(playwright_shown "$file")"
 				unparseable=$((unparseable + 1))
 				continue
 			fi
 			valid_files+=("$file")
-			log_info "Shard report ${file#"$INPUT_DIR"/}: $TESTS_PASSED passed, $TESTS_FAILED failed, $TESTS_SKIPPED skipped, $TESTS_XFAILED expected failures"
+			playwright_log INFO "Shard report $(playwright_shown "${file#"$INPUT_DIR"/}"): $TESTS_PASSED passed, $TESTS_FAILED failed, $TESTS_SKIPPED skipped, $TESTS_XFAILED expected failures"
 			total_passed=$((total_passed + TESTS_PASSED))
 			total_failed=$((total_failed + TESTS_FAILED))
 			total_skipped=$((total_skipped + TESTS_SKIPPED))
@@ -375,8 +378,9 @@ parse-merged)
 	fi
 
 	if [[ -n "$json_file" ]] && [[ -f "$json_file" ]]; then
-		log_info "Parsing merged results from: $json_file"
-		parse_playwright_json "$json_file" || log_warn "Merged results are not valid JSON; reporting zero tests: $json_file"
+		shown_file="$(playwright_shown "$json_file")"
+		playwright_log INFO "Parsing merged results from: $shown_file"
+		parse_playwright_json "$json_file" || playwright_log WARN "Merged results are not valid JSON; reporting zero tests: $shown_file"
 		set_github_output "total-passed" "$TESTS_PASSED"
 		set_github_output "total-failed" "$TESTS_FAILED"
 		set_github_output "total-skipped" "$TESTS_SKIPPED"

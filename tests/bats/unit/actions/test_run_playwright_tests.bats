@@ -76,14 +76,16 @@ _cache_key_env() {
 
 @test "run-playwright-tests cache-key: installed version, OS release, arch, mode and browsers" {
 	_cache_key_env
-	mock_command npx "Version 1.56.1"
+	mock_command_record npx "Version 1.56.1"
 	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" BROWSERS="firefox chromium" bash "$SCRIPT"
 
 	assert_success
+	assert_equal "--no-install playwright --version" "$(cat "$BATS_TEST_TMPDIR/mock_calls_npx")"
 	assert_equal "1.56.1" "$(_github_output_value playwright-version)"
 	assert_equal "playwright-browsers-linux-ubuntu24.04-x64-1.56.1-full-chromium-firefox" \
 		"$(_github_output_value cache-key)"
 	assert_equal "/nonexistent/ms-playwright" "$(_github_output_value cache-path)"
+	assert_output --partial "(path '/nonexistent/ms-playwright')"
 }
 
 @test "run-playwright-tests cache-key: headless-shell mode gets its own key" {
@@ -110,7 +112,87 @@ EOF
 	assert_success
 	assert_equal "1.49.1" "$(_github_output_value playwright-version)"
 	assert_equal "" "$(_github_output_value cache-key)"
+	assert_equal "" "$(_github_output_value cache-path)"
+	assert_output --partial "version='1.49.1'"
 	assert_output --partial "the browser cache is skipped"
+}
+
+_assert_no_exact_version() {
+	assert_success
+	assert_equal $'playwright-version=unknown\ncache-key=\ncache-path=' "$(cat "$GITHUB_OUTPUT")"
+	assert_equal 1 "${#lines[@]}"
+	assert_output --partial "the browser cache is skipped"
+}
+
+@test "run-playwright-tests cache-key: literal backslash-n in a range never starts a command" {
+	_cache_key_env
+	printf '%s\n' '{"devDependencies":{"@playwright/test":"^1.0\\n::error::x"}}' >"$WORK_DIR/package.json"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash -O xpg_echo "$SCRIPT"
+	_assert_no_exact_version
+	assert_output --partial '1.0\\n::error::x'
+}
+
+@test "run-playwright-tests cache-key: control characters after a complete version stay on one line" {
+	_cache_key_env
+	printf '%s\n' '{"dependencies":{"playwright":"~1.56.1\\n%\n::error::x\r::error::y"}}' >"$WORK_DIR/package.json"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	_assert_no_exact_version
+	assert_output --partial '1.56.1\\n%\n::error::x\r::error::y'
+}
+
+@test "run-playwright-tests cache-key: an unparsable range is shown but never published" {
+	_cache_key_env
+	printf '%s\n' '{"dependencies":{"playwright":"latest"}}' >"$WORK_DIR/package.json"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	_assert_no_exact_version
+	assert_output --partial "version='latest'"
+}
+
+@test "run-playwright-tests cache-key: an invalid installed version cannot supply an exact key" {
+	_cache_key_env
+	mock_command npx 'Version 1.56.1\n::error::x'
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	_assert_no_exact_version
+	assert_output --partial '1.56.1\\n::error::x'
+}
+
+@test "run-playwright-tests cache-key: a trailing version token alone cannot supply an exact key" {
+	_cache_key_env
+	mock_command npx "Unexpected output 1.56.1"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	_assert_no_exact_version
+	assert_output --partial "version='Unexpected output 1.56.1'"
+}
+
+@test "run-playwright-tests cache-key: a failed version probe cannot supply an exact key" {
+	_cache_key_env
+	mock_command npx "Version 1.56.1" 1
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
+	_assert_no_exact_version
+}
+
+@test "run-playwright-tests cache-key: literal backslashes in a path survive unchanged in outputs" {
+	_cache_key_env
+	mock_command npx "Version 1.56.1-beta.2"
+	export PLAYWRIGHT_BROWSERS_PATH='/cache%\n::error::x'
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_equal 1 "${#lines[@]}"
+	assert_output --partial '/cache%\\n::error::x'
+	assert_equal "1.56.1-beta.2" "$(_github_output_value playwright-version)"
+	assert_equal "playwright-browsers-linux-ubuntu24.04-x64-1.56.1-beta.2-full-chromium" \
+		"$(_github_output_value cache-key)"
+	assert_equal "$PLAYWRIGHT_BROWSERS_PATH" "$(_github_output_value cache-path)"
+}
+
+@test "run-playwright-tests cache-key: a path with line breaks cannot add an output or command" {
+	_cache_key_env
+	mock_command npx "Version 1.56.1"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" PLAYWRIGHT_BROWSERS_PATH=$'/cache%\r\n::error::x' bash "$SCRIPT"
+	assert_success
+	assert_equal $'playwright-version=1.56.1\ncache-key=\ncache-path=' "$(cat "$GITHUB_OUTPUT")"
+	assert_output --partial '/cache%\r\n::error::x'
+	refute_output --partial $'\n::error::'
 }
 
 @test "run-playwright-tests cache-key: unknown version keys nothing" {

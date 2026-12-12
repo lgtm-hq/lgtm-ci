@@ -53,6 +53,26 @@ _github_output_value() {
 	assert_output "[1,0,1]"
 }
 
+@test "merge-playwright-reports merge: valid and skipped shard filenames cannot start commands" {
+	install_fixture "playwright/reports/json-malformed.json" "$INPUT_DIR/"'bad%\n::error::x.json'
+	install_fixture "playwright/reports/json-shard-2of2.json" "$INPUT_DIR/"'good%\n::error::y.json'
+
+	run env STEP=merge REPORT_FORMAT=json bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_output --partial 'bad%\\n::error::x.json'
+	assert_output --partial 'good%\\n::error::y.json'
+	refute_output --partial $'\n::error::'
+}
+
+@test "merge-playwright-reports parse-merged: both logs show a discovered filename safely" {
+	install_fixture "playwright/reports/json-malformed.json" "$INPUT_DIR/"$'bad%\r::error::x.json'
+	run env STEP=parse-merged MERGED_PATH="$INPUT_DIR" bash "$SCRIPT"
+	assert_success
+	assert_line --index 0 --partial 'bad%\r::error::x.json'
+	assert_line --index 1 --partial 'bad%\r::error::x.json'
+	refute_output --partial $'\r'
+}
+
 @test "merge-playwright-reports summary: shows skipped invalid reports" {
 	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
 	: >"$GITHUB_STEP_SUMMARY"
@@ -167,7 +187,7 @@ _merge_then_parse() {
 
 	run env STEP=merge REPORT_FORMAT=html bash "$SCRIPT"
 	assert_success
-	assert_output --partial "Shard report playwright-smoke-chromium-2/playwright-results.json: 1 passed, 0 failed, 0 skipped"
+	assert_output --partial "Shard report 'playwright-smoke-chromium-2/playwright-results.json': 1 passed, 0 failed, 0 skipped"
 	run jq -c '.' <<<"$(_github_output_value shard-counts)"
 	assert_success
 	assert_output '[{"report":"playwright-smoke-chromium-1/playwright-results.json","passed":1,"failed":0,"skipped":0,"xfailed":0},{"report":"playwright-smoke-chromium-2/playwright-results.json","passed":1,"failed":0,"skipped":0,"xfailed":0}]'
@@ -486,6 +506,27 @@ STUB
 	assert_equal "2" "$(_github_output_value total-passed)"
 }
 
+@test "merge-playwright-reports merge: blob directory names stay within the warning" {
+	_install_matrix_shards
+	local dir="$INPUT_DIR/"$'blob-report-%\r::error::x'
+	mkdir -p "$dir"
+	touch "$dir/report.zip"
+	run env STEP=merge EXPECTED_MATRIX="$(_matrix smoke chromium 2)" bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_output --partial 'blob-report-%\r::error::x'
+	refute_output --partial $'\n::error::'
+}
+
+@test "merge-playwright-reports merge: invalid shard file names stay within the error" {
+	local shard="$INPUT_DIR/playwright-smoke-chromium-1"
+	mkdir -p "$shard"
+	: >"$shard/"'bad%\n::error::x.json'
+	run env STEP=merge EXPECTED_MATRIX="$(_matrix smoke chromium 1)" bash -O xpg_echo "$SCRIPT"
+	assert_failure
+	assert_output --partial 'bad%\\n::error::x.json'
+	refute_output --partial $'\n::error::'
+}
+
 @test "merge-playwright-reports merge: an empty shard report fails the shard check" {
 	install_fixture "playwright/reports/json-matrix-shard-1of2.json" \
 		"${INPUT_DIR}/playwright-smoke-chromium-1/playwright-results.json"
@@ -494,7 +535,7 @@ STUB
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: playwright-smoke-chromium-2/playwright-results.json is not a Playwright JSON report"
+	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: 'playwright-smoke-chromium-2/playwright-results.json' is not a Playwright JSON report"
 	refute_output --partial "expected shard reports present"
 	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
 }
@@ -549,7 +590,7 @@ _install_shard2_body() {
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: playwright-smoke-chromium-2/playwright-results.json holds 0/0/0 passed/failed/skipped tests in suites but its stats count 1/0/0"
+	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: 'playwright-smoke-chromium-2/playwright-results.json' holds 0/0/0 passed/failed/skipped tests in suites but its stats count 1/0/0"
 	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
 }
 
@@ -575,7 +616,7 @@ _install_shard2_body() {
 		_install_shard2_body "$body"
 		_merge_expecting "$(_matrix smoke chromium 2)"
 		assert_failure
-		assert_output --partial "shard playwright-smoke-chromium-2: playwright-smoke-chromium-2/playwright-results.json is not a Playwright JSON report"
+		assert_output --partial "shard playwright-smoke-chromium-2: 'playwright-smoke-chromium-2/playwright-results.json' is not a Playwright JSON report"
 	done
 }
 
@@ -598,7 +639,7 @@ _install_shard2_body() {
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: cannot count the tests in playwright-smoke-chromium-2/playwright-results.json"
+	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: cannot count the tests in 'playwright-smoke-chromium-2/playwright-results.json'"
 	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
 }
 

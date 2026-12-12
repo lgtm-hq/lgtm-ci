@@ -43,8 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
-# shellcheck source=../lib/testing/playwright_runner.sh
-source "$SCRIPT_DIR/../lib/testing/playwright_runner.sh"
+# shellcheck source=../lib/testing/playwright_install_step.sh
+source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
 
 trim() {
 	local value="$1"
@@ -53,26 +53,18 @@ trim() {
 	printf '%s' "$value"
 }
 
-# Print the installed Playwright version (the lockfile-resolved one), or
-# nothing when no Playwright CLI is installed. Only this version keys the
-# browser cache (#1433): a package.json range is not exact.
-resolve_installed_playwright_version() {
+# Read the installed CLI once. The cache step checks the complete response
+# and the exit status; the Ubuntu minimum check keeps its first-line lookup.
+playwright_version_output() {
 	local working_directory="$1"
 	command -v npx >/dev/null 2>&1 || return 0
-	(
-		cd "$working_directory" &&
-			npx --no-install playwright --version 2>/dev/null |
-			awk '{print $NF; exit}' || true
-	)
+	(cd "$working_directory" && npx --no-install playwright --version 2>/dev/null)
 }
 
 # Resolve the @playwright/test version: the installed one, else the
 # package.json range with its operator stripped, else "unknown".
 resolve_playwright_version() {
-	local working_directory="$1"
-	local version=""
-
-	version="$(resolve_installed_playwright_version "$working_directory")"
+	local working_directory="$1" version="$2"
 
 	if [[ -z "$version" && -f "${working_directory}/package.json" ]]; then
 		version="$(
@@ -178,29 +170,47 @@ cache-key)
 
 	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
 
-	version="$(resolve_playwright_version "$working_directory")"
+	installed="$(playwright_version_output "$working_directory")" || installed=""
+	installed="$(trim "$installed")"
+	installed="$(trim "${installed#Version[[:blank:]]}")"
+	version="$(resolve_playwright_version "$working_directory" "$installed")"
+	# Match the entire value against the launcher's exact version grammar.
+	# Keep an unparsed value only for display. A package range, even one
+	# that strips down to X.Y.Z, never identifies the installed browsers.
+	output_version=unknown
+	if [[ "$version" =~ ^${_PLAYWRIGHT_VERSION_RE}$ ]]; then
+		output_version="$version"
+	fi
 	# Exact key (#1433): OS, architecture, the installed version, mode and
 	# browsers; empty (no cache) when any of them is unknown.
 	# Fail safe: a missing or failing helper leaves both empty, so the cache
 	# is skipped and the step still succeeds. The path is resolved in the
 	# install's working directory, as Playwright resolves a relative
 	# PLAYWRIGHT_BROWSERS_PATH.
-	cache_key="$(playwright_browsers_py cache-key \
-		--version "$(resolve_installed_playwright_version "$working_directory")" \
-		--browsers "$browsers" --mode "$mode")" || cache_key=""
-	cache_path="$(cd "$working_directory" && playwright_browsers_py cache-path)" || cache_path=""
-	if [[ -z "$cache_path" || -z "$cache_key" ]]; then
-		cache_key=""
-		cache_path=""
+	cache_key=""
+	cache_path=""
+	if [[ -n "$installed" && "$output_version" != unknown ]]; then
+		cache_key="$(playwright_browsers_py cache-key --version "$output_version" \
+			--browsers "$browsers" --mode "$mode")" || cache_key=""
+	fi
+	if [[ -n "$cache_key" ]]; then
+		cache_path="$(cd "$working_directory" && playwright_browsers_py cache-path)" || cache_path=""
+		if [[ "$cache_path" == *$'\n'* || "$cache_path" == *$'\r'* ]]; then
+			playwright_log WARN "Cannot use a multiline browser cache path: $(playwright_shown "$cache_path")"
+			cache_path=""
+		fi
+		[[ -n "$cache_path" ]] || cache_key=""
 	fi
 
-	set_github_output "playwright-version" "$version"
+	# set_github_output uses echo. Keep literal backslashes in the path.
+	shopt -u xpg_echo
+	set_github_output "playwright-version" "$output_version"
 	set_github_output "cache-key" "$cache_key"
 	set_github_output "cache-path" "$cache_path"
 	if [[ -n "$cache_key" ]]; then
-		log_info "Playwright cache key: ${cache_key} (path ${cache_path})"
+		playwright_log INFO "Playwright cache key: ${cache_key} (path $(playwright_shown "$cache_path"))"
 	else
-		log_info "No exact Playwright browser cache key (version=${version}); the browser cache is skipped"
+		playwright_log INFO "No exact Playwright browser cache key (version=$(playwright_shown "$version")); the browser cache is skipped"
 	fi
 	;;
 
@@ -229,7 +239,8 @@ install-browsers)
 
 	# Fail before the install when the package predates the runner image (#1313).
 	if playwright_runner_is_ubuntu_2604; then
-		check_playwright_runner_support "$(resolve_playwright_version "$working_directory")" || exit 1
+		installed="$(playwright_version_output "$working_directory" | awk '{print $NF; exit}' || true)"
+		check_playwright_runner_support "$(resolve_playwright_version "$working_directory" "$installed")" || exit 1
 	fi
 
 	cd "$working_directory"
