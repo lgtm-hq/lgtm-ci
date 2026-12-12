@@ -103,6 +103,25 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
         yield start, words
 
 
+def _expands(value: str) -> bool:
+    """Find expansions outside single quotes, respecting escaped dollars."""
+    quote = ""
+    cursor = 0
+    while cursor < len(value):
+        char = value[cursor]
+        if char == "\\" and quote != "'":
+            cursor += 2
+            continue
+        if char == quote:
+            quote = ""
+        elif not quote and char in "'\"":
+            quote = char
+        elif quote != "'" and _EXPANSION.match(value, cursor):
+            return True
+        cursor += 1
+    return False
+
+
 def _printf_expands(args: list[str]) -> bool:
     """Pair each argument with its conversion, including repeated formats."""
     if args[:1] == ["-v"]:
@@ -118,10 +137,8 @@ def _printf_expands(args: list[str]) -> bool:
     if "b" not in conversions:
         return False
     for index, value in enumerate(args[1:]):
-        if conversions[index % len(conversions)] == "b":
-            unquoted = re.sub(r"'[^']*'|\\.", "", value)
-            if _EXPANSION.search(unquoted):
-                return True
+        if conversions[index % len(conversions)] == "b" and _expands(value):
+            return True
     return False
 
 
@@ -132,7 +149,8 @@ def _interprets_escapes(words: list[str]) -> bool:
         return _printf_expands(words[1:])
     options = [word.strip("'\"") for word in words[1:]]
     if command == "shopt":
-        return "-s" in options and "xpg_echo" in options
+        flags = "".join(option[1:] for option in options if option.startswith("-"))
+        return "s" in flags and "o" not in flags and "xpg_echo" in options
     if command == "echo":
         for option in options:
             if not re.fullmatch("-[neE]+", option):
@@ -140,6 +158,26 @@ def _interprets_escapes(words: list[str]) -> bool:
             if "e" in option:
                 return True
     return False
+
+
+def _literal_end(text: str, cursor: int, boundary: bool, openers: list[str]) -> int:
+    """Keep comments and heredoc regions out of the continuation quote scan."""
+    match = (
+        _TOKEN.match(text, cursor)
+        if text.startswith("<<", cursor) or (boundary and text[cursor] == "#")
+        else None
+    )
+    if match and (
+        match.lastgroup == "here" or (boundary and match.lastgroup == "comment")
+    ):
+        if match.lastgroup == "here":
+            openers.append(match.group())
+        return match.end()
+    if text[cursor] == "\n" and openers:
+        end = _after_bodies(text=text, start=cursor + 1, openers=openers)
+        openers.clear()
+        return end
+    return cursor
 
 
 def escape_lines(text: str) -> Iterator[int]:
@@ -156,11 +194,23 @@ def escape_lines(text: str) -> Iterator[int]:
     cursor = 0
     quote = ""
     quotes: list[str] = []
+    openers: list[str] = []
+    boundary = True
     while cursor < len(text):
         char = text[cursor]
+        if not quote:
+            end = _literal_end(
+                text=text, cursor=cursor, boundary=boundary, openers=openers
+            )
+            if end > cursor:
+                offsets.extend(range(cursor, end))
+                boundary = text[cursor] == "\n"
+                cursor = end
+                continue
         if quote != "'" and char == "\\":
             if text[cursor : cursor + 2] != "\\\n":
                 offsets.extend(range(cursor, min(cursor + 2, len(text))))
+                boundary = False
             cursor += 2
             continue
         if char == quote:
@@ -170,11 +220,13 @@ def escape_lines(text: str) -> Iterator[int]:
             quote = ""
             offsets.extend((cursor, cursor + 1))
             cursor += 2
+            boundary = True
             continue
         elif not quote and char in "'\"":
             quote = char
         elif not quote and char == ")" and quotes:
             quote = quotes.pop()
+        boundary = not quote and (char.isspace() or char in ";|&()`<>")
         offsets.append(cursor)
         cursor += 1
     joined = "".join(text[index] for index in offsets)
