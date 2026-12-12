@@ -5735,35 +5735,50 @@ report.
 
 **`run-pytest` and `reusable-test-python.yml`** produce the JUnit report
 themselves (#1833), so the caller's repository needs no change. The run step
-adds `--junitxml=<file>` with the file in a new directory under
-`RUNNER_TEMP`, writes the file it used as its `junit-file` output, and the
-parse step reads it as `JUNIT_FILE`. The file is not uploaded. When the
-caller already asks for a JUnit report, the run adds no second option
-(pytest keeps only the last `--junitxml`, so a second one would replace the
-caller's file) and the parse step reads the caller's file instead.
+adds `--junitxml=<file> -o junit_family=xunit1`, with the file in a new
+directory under `RUNNER_TEMP`, writes the file as its `junit-file` output,
+and the parse step reads it as `JUNIT_FILE`. The file is not uploaded.
 
-pytest itself decides whether the caller asked for one. Before the run,
-`scripts/ci/lib/testing/pytest_junit_probe.py` calls `pytest.main` in a
-separate process with exactly the arguments of the run and an in-memory hook
-object that stops pytest as soon as it has parsed them. It therefore sees
-`--junitxml` or `--junit-xml` in `extra-args`, in `PYTEST_ADDOPTS`, in the
-`addopts` of the configuration file pytest picks (`-c` and `-o addopts=`
-included) and from a conftest file that changes the arguments. The probe
-imports the installed plugins and the initial conftest files once more, but
-runs no `pytest_configure`, collection or test; nothing is loaded into the
-test run itself. Then:
+The added report uses the `xunit1` family because, under pytest's default
+`xunit2`, `record_property` and `record_xml_attribute` emit a warning as soon
+as any JUnit report is on: the JSON report would gain that warning, and a run
+under `-W error` would fail where it passed before. In `xunit1` they do not
+warn. The reader and the reason lookup read `xunit1` as they read `xunit2`,
+teardown expected failures included.
 
-- The caller's `junit_family`, `junit_logging` and other `junit_*` settings
-  apply to the added report.
-- A caller's path that is not absolute after resolution, or holds a line
-  break, is not passed on: the caller's report is still written, and the
+pytest keeps only the last `--junitxml`, so a second option would replace a
+caller's report. Whether the run may add one is decided from text alone by
+`scripts/ci/lib/testing/pytest_junit_plan.py`, which runs none of the
+caller's code. It looks for `junitxml`, `junit-xml` and `junit_family` in:
+
+- the pytest arguments (`extra-args`, `test-path`, `markers`);
+- `PYTEST_ADDOPTS`;
+- every `@argfile` the arguments name, nested ones included (one argument
+  per line, as pytest reads them);
+- the file given with `-c` or `--config-file`;
+- every `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`,
+  `pyproject.toml`, `tox.ini` and `setup.cfg` in the working directory, in
+  the directory of each path argument, and in all their parents.
+
+Then:
+
+- **No mention anywhere:** the run adds its report as above.
+- **Only plain `--junitxml`/`--junit-xml` options** in the arguments,
+  `PYTEST_ADDOPTS` or an argfile: the run adds nothing and the parse step
+  reads the caller's file, at the path of the last such option (resolved as
+  pytest resolves it: `~` and `$VAR` expanded, relative to the working
+  directory), and only when the file is newer than the start of the run, so
+  a report left by an earlier run is never read.
+- **Anything else**, and any doubt: a mention in a configuration file, a
+  `junit_family` choice, `-p no:junitxml`, `-o addopts=...`, a file that
+  cannot be read. The run adds nothing, logs one line saying why, and the
   reasons come from the JSON report.
-- With `-p no:junitxml` (no `--junitxml` option) nothing is added.
-- When the probe fails (pytest refuses the arguments, a conftest does not
-  import) nothing is added and the step logs a warning; the run then reports
-  the same error itself.
-- The exit status, the outputs that existed before and the JSON report are
-  unchanged.
+
+The check deliberately does not see an option that a plugin or a conftest
+file adds while pytest runs. A caller that adds `--junitxml` that way gets
+the run's option as well, and pytest keeps the run's; set it in the
+arguments or a configuration file instead. The exit status, the outputs that
+existed before and the JSON report are unchanged in every case.
 
 **Projects that run pytest themselves** and call the parser directly can pass
 their own JUnit report as `JUNIT_FILE`, or add this hook to the root
@@ -5773,7 +5788,7 @@ their own JUnit report as `JUNIT_FILE`, or add this hook to the root
 import pytest
 
 
-@pytest.hookimpl(wrapper=True)
+@pytest.hookimpl(wrapper=True, optionalhook=True)
 def pytest_json_runtest_stage(report):
     stage = yield
     reason = getattr(report, "wasxfail", None)
@@ -5787,18 +5802,22 @@ def pytest_json_runtest_stage(report):
 `pytest_json_runtest_stage` is a first-result hook: pytest-json-report's own
 implementation builds the stage dictionary, and a plain implementation that
 returns a dictionary replaces it, losing the stage `outcome` the parser needs.
-The wrapper adds one field to the dictionary that implementation built. The
-prefix `reason:` and the space after it, which pytest 8.0 puts on some
+The wrapper adds one field to the dictionary that implementation built.
+`optionalhook=True` keeps pytest from stopping with "unknown hook
+'pytest_json_runtest_stage'" in a run where pytest-json-report is not loaded.
+The prefix `reason:` and the space after it, which pytest 8.0 puts on some
 reasons, are removed as pytest's JUnit writer removes them, so both sources
-give the same text. Checked
-with pytest-json-report 1.5.0 on pytest 7.4, 8.0 and 9.0. `wrapper=True` needs
-pluggy 1.2 or newer; with an older pluggy, use the old-style wrapper:
+give the same text. Both forms here were checked with pytest-json-report
+1.5.0 on pytest 7.4, 8.0 and 9.0, with the plugin loaded (the reasons reach
+the results) and without it (the run is unaffected). When both sources are
+present the JUnit report wins (source 1). `wrapper=True` needs pluggy 1.2 or
+newer; with an older pluggy, use the old-style wrapper:
 
 ```python
 import pytest
 
 
-@pytest.hookimpl(hookwrapper=True)
+@pytest.hookimpl(hookwrapper=True, optionalhook=True)
 def pytest_json_runtest_stage(report):
     outcome = yield
     stage = outcome.get_result()

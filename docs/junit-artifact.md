@@ -227,7 +227,8 @@ exception. pytest's own JUnit output does record it. `pytest_results_v1` (in
 `scripts/ci/lib/testing/parse/pytest.sh`) and the parse step of `run-pytest.sh` (`JUNIT_FILE`)
 take the marker reasons from a JUnit report of the same run when one is given, matching each
 JSON test id to pytest's JUnit `classname` and `name`; ids and counts are unchanged. The
-reusable and the `run-pytest` action write that report and pass it on (#1833): the run adds
-`--junitxml` unless the caller already asks for a JUnit report, in which case the caller's file is
-read. The rules and the order of the reason sources are in
+reusable and the `run-pytest` action write that report and pass it on (#1833) when nothing in
+the caller's arguments or pytest configuration mentions JUnit settings; otherwise they add none,
+and read the caller's own report only when its path is a plain option. The rules and the order of
+the reason sources are in
 [workflow-contract.md](workflow-contract.md#expected-failure-reasons-from-pytest).
