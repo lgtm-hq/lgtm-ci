@@ -93,14 +93,29 @@ def placement_problem(steps: list[Step]) -> str:
     step = steps[after] if after < len(steps) else {}
     if step.get("name") != CHECK:
         return f"step {after} is not {CHECK!r}"
-    if MARKER not in str(step.get("run", "")):
-        return "the check is not the generated block"
+    return _shape_problem(step, steps[callers[0]])
+
+
+def _shape_problem(step: Step, caller: Step) -> str:
+    """Say what is wrong with the check step's shape, or return ``""``.
+
+    Args:
+        step: The step right after the caller checkout.
+        caller: The caller checkout the check must follow.
+
+    Returns:
+        An empty string for the generated block with no extra key and the
+        caller checkout's ``if:``; otherwise what is wrong.
+    """
+    problem = ""
     extra = sorted(set(step) - {"name", "shell", "run", "if"})
-    if extra:
-        return f"the check also sets {extra}"
-    if step.get("if") != steps[callers[0]].get("if"):
-        return "the check's if: is not the caller checkout's"
-    return ""
+    if MARKER not in str(step.get("run", "")):
+        problem = "the check is not the generated block"
+    elif extra:
+        problem = f"the check also sets {extra}"
+    elif step.get("if") != caller.get("if"):
+        problem = "the check's if: is not the caller checkout's"
+    return problem
 
 
 @cache
