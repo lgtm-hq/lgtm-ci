@@ -47,9 +47,13 @@ def test_uv_cache_uses_only_downloads_and_fresh_keys(path: Path) -> None:
         {"CACHE_ARCH": "${{ runner.arch }}"},
     )
     assert_that(steps.index(install)).is_less_than(steps.index(cache))
+    (uv_version,) = [step for step in steps if step.get("id") == "uv-version"]
+    assert_that(uv_version["env"]).is_equal_to({"STEP": "uv-version"})
+    assert_that(uv_version["run"]).is_equal_to(install["run"])
+    assert_that(uv_version.get("if")).is_equal_to(install.get("if"))
+    assert_that(steps.index(uv_version)).is_less_than(steps.index(cache))
     prefix = "uv-v3-${{ steps.py.outputs.platform }}-"
-    if path != WORKFLOW:
-        prefix += "${{ steps.uv-version.outputs.version }}-"
+    prefix += "${{ steps.uv-version.outputs.version }}-"
     primary = prefix + "${{ " + version + ".python-version }}-"
     digest = (
         "${{ hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}"
@@ -93,54 +97,86 @@ def test_uv_prune_follows_install_when_caching(path: Path) -> None:
 
 
 def _uv(*args: str, project: Path, cache: Path) -> subprocess.CompletedProcess[str]:
-    """Run real uv without the repository's virtualenv or a fallback pytest on PATH."""
+    """Run uv offline with a private cache and no fallback console script on PATH."""
     uv = shutil.which("uv")
     if not uv:
         pytest.skip("uv is not on PATH")
     env = os.environ.copy()
-    for name in (
-        "VIRTUAL_ENV",
-        "UV_PROJECT_ENVIRONMENT",
-        "PYTEST_ADDOPTS",
-        "UV_LINK_MODE",
-    ):
+    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "UV_LINK_MODE"):
         env.pop(name, None)
     env.update(
         PATH=str(project),
         UV_CACHE_DIR=str(cache),
         UV_PYTHON=str(Path(sys.executable).resolve()),
         UV_PYTHON_DOWNLOADS="never",
-        UV_HTTP_RETRIES="1",
-        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        UV_OFFLINE="1",
     )
-    result = subprocess.run(
+    return subprocess.run(
         [uv, *args], cwd=project, env=env, text=True, capture_output=True, check=False
     )
-    if result.returncode and any(
-        message in result.stderr.lower()
-        for message in (
-            "failed to fetch",
-            "failed to download",
-            "network connectivity",
-            "network was disabled",
-        )
-    ):
-        pytest.skip("uv could not reach the package index to install pytest")
-    return result
 
 
-def test_pytest_after_workspace_rename(tmp_path: Path) -> None:
-    """A restored launcher points at the deleted writer only with the old layout."""
-    writer = tmp_path / "writer"
-    writer.mkdir()
-    (writer / "pyproject.toml").write_text(
-        '[project]\nname = "fixture"\nversion = "0.0.0"\n'
-        'requires-python = ">=3.11"\ndependencies = ["pytest"]\n',
+def _write_project(writer: Path) -> None:
+    """Keep the local package outside the workspace so uv won't reinstall it on move."""
+    package = writer.parent / "probe"
+    module = package / "src/probe"
+    module.mkdir(parents=True)
+    (module / "__init__.py").write_text(
+        'def main():\n    print("probe ran")\n', encoding="utf-8"
+    )
+    (package / "pyproject.toml").write_text(
+        '[project]\nname = "probe"\nversion = "0.0.0"\nrequires-python = ">=3.11"\n'
+        '[project.scripts]\ncache-probe = "probe:main"\n'
+        '[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n',
         encoding="utf-8",
     )
-    (writer / "test_ok.py").write_text(
-        'def test_ok():\n    """A passing test."""\n', encoding="utf-8"
+    writer.mkdir()
+    (writer / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.0.0"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["probe"]\n[tool.uv.sources]\nprobe = { path = "../probe" }\n',
+        encoding="utf-8",
     )
+
+
+def _check_stale_interpreter(
+    *, writer: Path, reader: Path, cache: Path, stderr: str
+) -> None:
+    """Check the missing interpreter for both kinds of uv console launcher."""
+    launcher = reader / ".venv/bin/cache-probe"
+    shebang = launcher.read_text(encoding="utf-8").splitlines()[0]
+    if shebang.endswith("/python"):
+        # A failed direct exec only names the command. Run the interpreter from
+        # its shebang explicitly to get the missing path, as the sh wrapper does.
+        result = _uv(
+            "run",
+            "--frozen",
+            shebang.removeprefix("#!"),
+            str(launcher),
+            project=reader,
+            cache=cache,
+        )
+        assert_that(result.returncode).is_not_zero()
+        stderr = result.stderr
+    assert_that(stderr).contains(str(writer / ".venv/bin/python"))
+
+
+def _restore_and_run(
+    *, paths: list[str], saved: Path, reader: Path, cache: Path
+) -> subprocess.CompletedProcess[str]:
+    """Restore the selected paths, sync the moved project and run its console script."""
+    for path in paths:
+        target = cache if path == "~/.cache/uv" else reader / ".venv"
+        shutil.copytree(saved / Path(path).name, target, symlinks=True)
+    sync = _uv("sync", "--frozen", project=reader, cache=cache)
+    assert_that(sync.returncode).described_as(sync.stderr).is_zero()
+    return _uv("run", "--frozen", "cache-probe", project=reader, cache=cache)
+
+
+@pytest.mark.parametrize("directory", ["writer", "w" * 140], ids=["short", "long"])
+def test_console_script_after_workspace_rename(tmp_path: Path, directory: str) -> None:
+    """Both direct shebangs and shell launchers must use the new interpreter."""
+    writer = tmp_path / directory
+    _write_project(writer)
     cache = tmp_path / "cache"
     sync = _uv("sync", project=writer, cache=cache)
     assert_that(sync.returncode).described_as(sync.stderr).is_zero()
@@ -150,23 +186,19 @@ def test_pytest_after_workspace_rename(tmp_path: Path) -> None:
     cache.rename(saved / "uv")
     reader = writer.rename(tmp_path / "renamed")
 
+    legacy = ["~/.cache/uv", "${{ inputs.working-directory }}/.venv"]
+    run = _restore_and_run(paths=legacy, saved=saved, reader=reader, cache=cache)
+    assert_that(run.returncode).is_not_zero()
+    _check_stale_interpreter(
+        writer=writer, reader=reader, cache=cache, stderr=run.stderr
+    )
+    shutil.rmtree(reader / ".venv")
+    shutil.rmtree(cache)
+
+    prune = _uv("cache", "prune", "--ci", project=reader, cache=saved / "uv")
+    assert_that(prune.returncode).described_as(prune.stderr).is_zero()
     (step,) = [s for s in _steps(WORKFLOW) if s.get("id") == "cache"]
     current = step["with"]["path"].splitlines()
-    legacy = ["~/.cache/uv", "${{ inputs.working-directory }}/.venv"]
-    for old_layout, paths in ((True, legacy), (False, current)):
-        for path in paths:
-            target = cache if path == "~/.cache/uv" else reader / ".venv"
-            shutil.copytree(saved / Path(path).name, target, symlinks=True)
-        sync = _uv("sync", "--frozen", project=reader, cache=cache)
-        assert_that(sync.returncode).described_as(sync.stderr).is_zero()
-        run = _uv("run", "--frozen", "pytest", "-q", project=reader, cache=cache)
-        if old_layout:
-            assert_that(run.returncode).is_not_zero()
-            assert_that(run.stderr).contains("Failed to spawn", "pytest")
-            shutil.rmtree(reader / ".venv")
-            shutil.rmtree(cache)
-            prune = _uv("cache", "prune", "--ci", project=reader, cache=saved / "uv")
-            assert_that(prune.returncode).described_as(prune.stderr).is_zero()
-        else:
-            assert_that(run.returncode).described_as(run.stderr).is_zero()
-            assert_that(run.stdout).contains("1 passed")
+    run = _restore_and_run(paths=current, saved=saved, reader=reader, cache=cache)
+    assert_that(run.returncode).described_as(run.stderr).is_zero()
+    assert_that(run.stdout.strip()).is_equal_to("probe ran")

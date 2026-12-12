@@ -38,6 +38,11 @@ python-install)
 	uv python install "$PYTHON_VERSION"
 	echo "Python $PYTHON_VERSION installed"
 
+	# Outside Actions there is no cache step to consume the platform output.
+	if [[ -z "${GITHUB_OUTPUT:-}" ]]; then
+		exit 0
+	fi
+
 	# Source-built wheels depend on the image's C library. Reuse the kcov
 	# image and release identity, or ImageOS alone on runners without os-release.
 	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

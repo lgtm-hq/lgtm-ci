@@ -174,3 +174,13 @@ _run_deps() {
 	run cat "$GITHUB_OUTPUT"
 	assert_output ""
 }
+
+@test "setup-python: outside Actions python-install needs no GITHUB_OUTPUT" {
+	unset GITHUB_OUTPUT
+	export OS_RELEASE_FILE="$WORK_DIR/missing"
+	run env STEP=python-install PYTHON_VERSION=3.12 CACHE_OS=Linux CACHE_ARCH=X64 ImageOS=ubuntu24 bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Python 3.12 installed"
+	run _uv_calls
+	assert_output "python install 3.12"
+}
