@@ -46,9 +46,9 @@ In a file that does not take the pair, any of these words is a ``leak``.
   job that contains a mint (``is_mint``) and is
   not exactly exempt (``job_exempt``), and in every
   job that names the credential in any form or reads the secrets context in
-  a way no name resolves (every job when the workflow ``env:`` does), every
-  use of the three actions of ``tooling_app_pins.py``, before and after the
-  mint, is the commit the tooling pins (``held_jobs``). In a workflow that
+  a way no name resolves (every job when the workflow ``env:`` does), direct
+  steps that use the three actions of ``tooling_app_pins.py`` must use the
+  tooling's pins before and after the mint (``held_jobs``). In a workflow that
   is not otherwise checked, a held job is only held: nothing is refused.
 
 A workflow that cannot be called (no ``on.workflow_call``, not named
@@ -195,8 +195,7 @@ class Workflow(Protocol):  # pylint: disable=too-few-public-methods
     settled: set[int]
     tooling_uses: set[int]
     composite_uses: set[int]
-    # Each minting job, its steps and the check step's index; set here.
-    minting: list[tuple[Node, Node, int]]
+    scope: str
 
     @property
     def called(self) -> bool:
@@ -777,6 +776,32 @@ def check_needed(
             check.fail(entry[1].line, "app", message)
 
 
+def check_mint_step(check: Workflow, step: Node) -> None:
+    """Compare the generated mint, preserving global source errors verbatim.
+
+    Args:
+        check: The workflow and its pin scope.
+        step: The generated mint step.
+    """
+    if check.scope == ambient.GLOBAL:
+        check_step(check=check, step=step, expected=mint_step(), label=MINT_ID)
+        return
+    try:
+        expected = mint_step()
+    except (OSError, UnicodeDecodeError, ambient.sync_inline_blocks.MarkerError):
+        expected = {}
+    if expected.get("uses"):
+        check_step(check=check, step=step, expected=expected, label=MINT_ID)
+        return
+    check.fail(
+        step.line,
+        "app",
+        f"the mint step cannot be checked: its source {ambient.MINT_SOURCE} "
+        "is missing or its tooling-app-mint block cannot be read",
+    )
+    settle(check, step)
+
+
 def check_job(check: Workflow, anchor: Node, job: Node) -> int | None:
     """Apply the ``app`` rule to one job of a file that takes the pair.
 
@@ -820,17 +845,7 @@ def check_job(check: Workflow, anchor: Node, job: Node) -> int | None:
         return None
     target, mint = targets[0], mints[0]
     check_step(check, steps[target], TARGET_STEP, TARGET_ID)
-    expected = mint_step()
-    if expected["uses"]:
-        check_step(check, steps[mint], expected, MINT_ID)
-    else:
-        check.fail(
-            steps[mint].line,
-            "app",
-            f"the mint step cannot be checked: its source {ambient.MINT_SOURCE} "
-            "is missing or its tooling-app-mint block cannot be read",
-        )
-        settle(check, steps[mint])
+    check_mint_step(check=check, step=steps[mint])
     if mint != target + 1 or consumers[0] != mint + 1:
         check.fail(
             steps[mint].line,
@@ -907,12 +922,11 @@ def check_structure(check: Workflow, pair: bool) -> None:
         target = check_job(check, key, job) if pair else None
         if target is not None:
             minting.append((job, fields(job)["steps"][1], target))
-    check.minting = minting
     if pair:
         if check.called:
             check_declaration(check)
         ambient.check_ambient(check, minting)
-    if ambient.SCOPE == ambient.TOOLING:
+    if check.scope == ambient.TOOLING:
         check_held(check, minting)
 
 

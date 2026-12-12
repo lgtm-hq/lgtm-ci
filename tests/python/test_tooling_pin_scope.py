@@ -256,3 +256,91 @@ def test_a_split_mint_bump_fails_when_opted_in(
     assert_that(mints).is_length(1)
     assert_that(re.search(rf"{re.escape(MINT)}@{OTHER}", mints[0])).is_not_none()
     assert_that(PILOT).is_in(*(line.partition(":")[0] for line in findings))
+
+
+@pytest.mark.parametrize("directory", ["workflows", "actions"])
+def test_cli_refuses_either_own_directory_through_a_symlink(
+    tree: Tree,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    directory: str,
+) -> None:
+    """The Python entry point checks both resolved paths independently."""
+    monkeypatch.setenv(VARIABLE, "tooling")
+    link = tmp_path / directory
+    link.symlink_to(Path(__file__).resolve().parents[2] / ".github" / directory)
+    paths = {name: tree.github / name for name in ("workflows", "actions")}
+    paths[directory] = link
+    argv = [arg for name, path in paths.items() for arg in (f"--{name}-dir", str(path))]
+
+    code = tree.validator.main(argv)
+
+    captured = capsys.readouterr()
+    assert_that(code).is_equal_to(2)
+    assert_that(captured.out).is_empty()
+    assert_that(captured.err).is_equal_to(
+        f"ERROR: {VARIABLE}=tooling is refused when the tooling checks its own "
+        "repository; its own pins are always held by the global rule\n",
+    )
+
+
+def test_held_step_name_cannot_start_a_command(
+    tree: Tree,
+    cli: Callable[[str | None], tuple[int, str, str]],
+) -> None:
+    """A multiline name stays inside the held step's error on stderr."""
+    tree.write(
+        PILOT,
+        tree.pilot + '      - name: "a\\n::error file=x::STEPNAME"\n'
+        f"        uses: {CHECKOUT}@{OTHER}\n",
+    )
+
+    code, _, err = cli("tooling")
+
+    assert_that(code).is_equal_to(1)
+    assert_that(err).contains("step `a%0A::error file=x::STEPNAME` uses")
+    assert_that(err).does_not_contain("\n::error")
+
+
+@pytest.mark.parametrize("value", [None, "", "global"])
+def test_missing_mint_uses_keeps_main_shape_error(
+    tree: Tree,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cli: Callable[[str | None], tuple[int, str, str]],
+    value: str | None,
+) -> None:
+    """A readable mint block without uses gets main's exact shape diagnostic."""
+    ambient = tree.validator.app.ambient
+    root = tmp_path / "tooling"
+    scratch_tooling(root, ambient.sync_inline_blocks)
+    source = root / ambient.MINT_SOURCE
+    text = source.read_text(encoding="utf-8")
+    source.write_text(re.sub(r"(?m)^  uses: .*\n", "", text), encoding="utf-8")
+    monkeypatch.setattr(ambient, "SOURCE_ROOT", root)
+    line = tree.pilot.splitlines().index("      - name: Mint tooling App token") + 1
+
+    code, out, err = cli(value)
+
+    assert_that(code).is_equal_to(1)
+    assert_that(out).is_empty()
+    assert_that(err).is_equal_to(
+        "ERROR: tooling token contract violations:\n"
+        f"  - {PILOT}:{line}: [app] {MINT_DIFFERS} ``, found `{pinned(MINT)}` "
+        f"(generated block tooling-app-mint, source {ambient.MINT_SOURCE}; "
+        "run uv run python scripts/ci/bootstrap/sync_inline_blocks.py)\n",
+    )
+
+
+def test_tooling_validation_selects_its_own_scope(tree: Tree) -> None:
+    """The tooling validator holds a uniform pin even outside validate()."""
+    tree.edit(pinned(CHECKOUT), f"{CHECKOUT}@{OTHER}", count=-1)
+    findings, _ = tree.validator.validate_tooling(
+        workflows_dir=tree.github / "workflows",
+        actions_dir=tree.github / "actions",
+        notes=[],
+    )
+
+    assert_that([item.message for item in findings]).is_length(2)
+    assert_that(tree.run()).is_empty()

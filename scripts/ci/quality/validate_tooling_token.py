@@ -93,9 +93,8 @@ Each violation is printed as ``file:line: [rule] message``:
   of the minted token, the App secrets or the step ids. A step before the
   mint uses the one commit the directory uses for each listed action. In the
   tooling pin scope instead, in a held job (see
-  ``tooling_app_credential.held_jobs``), every use of the three actions
-  allowed before the mint, before and after it, must be the commit the
-  tooling pins each at
+  ``tooling_app_credential.held_jobs``), steps that call one of the three
+  actions directly must use the tooling's pin before and after the mint
   (``tooling_app_pins.py``); a pin source that does not hold exactly that
   literal is an ``app`` error on that file.
 
@@ -105,8 +104,8 @@ also when unset or empty) or ``tooling``; any other value exits 2. With
 for each job that is not held each use of the three actions that is not the
 tooling's commit, as a ``::notice::`` and a job-summary line naming the file,
 the job and both refs, escaped (``tooling_app_pins.escape_data``). It says
-"different", because a commit carries no order. ``validate-tooling-token.sh``
-refuses ``tooling`` when the tooling checks its own repository.
+"different", because a commit carries no order. The command line refuses
+``tooling`` when checking this checkout's own workflows or actions.
 
 The shared constants, classifiers and the ``Check`` base class live in
 ``tooling_token_check.py``; the YAML reader in ``tooling_token_yaml.py``.
@@ -208,15 +207,16 @@ class WorkflowCheck(Check):
 
     Args:
         path: The reusable workflow file, read and parsed on construction.
+        scope: The pin rule for this workflow.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, scope: str = GLOBAL) -> None:
         super().__init__(path)
         self.first_use: int | None = None
         self.inherits: list[tuple[Node, str, bool | None]] = []
         self.tooling_uses: set[int] = set()
         self.composite_uses: set[int] = set()
-        self.minting: list[tuple[Node, Node, int]] = []
+        self.scope = scope
         # Takes the tooling App credential (#1622): see tooling_app_credential.
         self.pair = app.takes_pair(self.scalars())
         names_token = any(SECRET_NAME.search(node.text) for node, _ in self.scalars())
@@ -725,7 +725,7 @@ def check_workflow(
         tuple[list[Finding], int]: Its violations, and 1 when it is a
         converted reusable.
     """
-    check = WorkflowCheck(workflow)
+    check = WorkflowCheck(workflow, scope=TOOLING)
     broken = unreadable(check)
     if broken:
         return broken, 0
@@ -830,22 +830,13 @@ def validate(
     """
     if scope not in SCOPES:
         raise ValueError(f"unknown pin scope {scope!r}")
-    previous = app.ambient.SCOPE
-    app.ambient.SCOPE = scope
-    try:
-        if scope == GLOBAL:
-            return validate_global(workflows_dir=workflows_dir, actions_dir=actions_dir)
-        found: list[pin_sources.Difference] = []
-        result = validate_tooling(
-            workflows_dir=workflows_dir,
-            actions_dir=actions_dir,
-            notes=found,
-        )
-        if notes is not None:
-            notes += found
-        return result
-    finally:
-        app.ambient.SCOPE = previous
+    if scope == GLOBAL:
+        return validate_global(workflows_dir=workflows_dir, actions_dir=actions_dir)
+    return validate_tooling(
+        workflows_dir=workflows_dir,
+        actions_dir=actions_dir,
+        notes=notes if notes is not None else [],
+    )
 
 
 def read_scope(value: str) -> tuple[str, str]:
@@ -921,6 +912,18 @@ def main(argv: list[str] | None = None) -> int:
     ):
         if not directory.is_dir():
             print(f"ERROR: {label} directory not found: {directory}", file=sys.stderr)
+            return 2
+    if scope == TOOLING:
+        own = Path(__file__).resolve().parents[3] / ".github"
+        if (
+            args.workflows_dir.resolve() == (own / "workflows").resolve()
+            or args.actions_dir.resolve() == (own / "actions").resolve()
+        ):
+            print(
+                f"ERROR: {SCOPE_VARIABLE}=tooling is refused when the tooling checks "
+                "its own repository; its own pins are always held by the global rule",
+                file=sys.stderr,
+            )
             return 2
     notes: list[pin_sources.Difference] = []
     try:

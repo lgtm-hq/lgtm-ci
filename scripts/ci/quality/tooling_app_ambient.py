@@ -40,8 +40,8 @@ Rule ``app`` (ambient), in a file that takes the pair:
   ``continue-on-error`` and ``timeout-minutes`` included). Anything else is
   refused, whatever its text says.
 
-Pins. No pin is written in this file. Two scopes (#1829), set per run in
-``SCOPE`` by ``validate_tooling_token.validate``:
+Pins. No pin is written in this file. Each workflow check carries its pin
+scope (#1829):
 
 - ``GLOBAL``, the default: the accepted pin of each listed action is the
   one every workflow in the checked directory uses (``accepted_pins``), the
@@ -59,7 +59,7 @@ request (the ``github-actions`` manager for workflows, regex managers for the
 other files, grouped by package name in ``renovate.json``), so a bump passes
 this check without an edit here, and a single step pinned elsewhere does not.
 In the tooling scope the steps before the mint are held to these pins by
-their shape and every other use in a held job by ``check_held_steps``; a job
+their shape and other direct steps in a held job by ``check_held_steps``; a job
 that is not held may pin the three actions as it likes, and
 ``validate_tooling_token.py`` reports the difference as a notice.
 
@@ -159,10 +159,9 @@ PRE_MINT_ACTIONS = {
 PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
 # Which pin rule applies (#1829): GLOBAL, the default, is the one-commit
 # rule across the checked directory; TOOLING is the opt-in narrowed rule of
-# tooling_app_pins.py. validate_tooling_token.validate sets it per run.
+# tooling_app_pins.py.
 GLOBAL = "global"
 TOOLING = "tooling"
-SCOPE = GLOBAL
 # Generated blocks that may run before the mint, with their env: keys.
 PRE_MINT_BLOCKS = {
     # LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: the #1668 opt-in from vars.
@@ -254,6 +253,7 @@ class Workflow(Protocol):  # pylint: disable=too-few-public-methods
 
     root: Node | None
     path: Path
+    scope: str
 
     def fail(self, line: int, rule: str, message: str) -> None:
         """Record a violation."""
@@ -396,17 +396,9 @@ def mint_uses() -> str:
     """Return the minting action and pin, as the block source writes them.
 
     Returns:
-        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``. In
-        the tooling scope, an empty string when the source is missing or its
-        block cannot be read (``validate_tooling_token.py`` then reports the
-        source itself); in the global scope that error is raised, as before.
+        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``.
     """
-    try:
-        lines = sync_inline_blocks.source_body("tooling-app-mint", root=SOURCE_ROOT)
-    except (OSError, UnicodeDecodeError, sync_inline_blocks.MarkerError):
-        if SCOPE != TOOLING:
-            raise
-        return ""
+    lines = sync_inline_blocks.source_body("tooling-app-mint", root=SOURCE_ROOT)
     body = "\n".join(lines)
     steps = parse(body)[0]
     mint = steps.items[-1] if steps is not None else None
@@ -664,11 +656,12 @@ def check_held_steps(check: Workflow, steps: list[Node]) -> None:
         accepted = "none could be read"
         if action in pins:
             accepted = f"{action}@{pins[action]}"
+        label = pin_sources.escape_data(step_label(step))
         found = pin_sources.escape_data((descend(step, "uses") or step).text.strip())
         check.fail(
             step.line,
             "app",
-            f"step `{step_label(step)}` uses `{found}` in a job that takes the "
+            f"step `{label}` uses `{found}` in a job that takes the "
             f"tooling App token; every use of {action} in such a job must be the "
             f"full commit the tooling pins it at in {source} ({accepted})",
         )
@@ -686,7 +679,7 @@ def scope_judge(check: Workflow, minting: bool) -> Callable[[Node], str]:
         pins (global, as before #1829), or ``tooling_uses_problem`` over the
         tooling's pins.
     """
-    if SCOPE == TOOLING:
+    if check.scope == TOOLING:
         pins = tooling_pins() if minting else {}
         return lambda uses: tooling_uses_problem(uses, pins)
     counted = accepted_pins(check.path.parent) if minting else {}

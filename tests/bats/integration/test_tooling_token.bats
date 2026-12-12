@@ -512,3 +512,19 @@ PY
 	assert_success
 	assert_output "OK: tooling token contract satisfied (1 converted)"
 }
+
+@test "validate-tooling-token: overriding both directories cannot opt this checkout in" {
+	REPO_ROOT="${BATS_TEST_TMPDIR}" WORKFLOWS_DIR="${PROJECT_ROOT}/.github/workflows" \
+		ACTIONS_DIR="${PROJECT_ROOT}/.github/actions" LGTM_CI_TOOLING_PIN_SCOPE=tooling run "${VALIDATOR}"
+	assert_failure 2
+	assert_output --partial "is refused when the tooling checks its own repository"
+}
+
+@test "validate-tooling-token: both scopes report a missing repository the same way" {
+	local root="${BATS_TEST_TMPDIR}/missing" scope
+	for scope in global tooling; do
+		REPO_ROOT="${root}" LGTM_CI_TOOLING_PIN_SCOPE="${scope}" run "${VALIDATOR}"
+		assert_failure 2
+		assert_output "ERROR: workflows directory not found: ${root}/.github/workflows"
+	done
+}

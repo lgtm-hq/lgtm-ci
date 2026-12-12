@@ -2283,18 +2283,24 @@ messages and exit codes as before.
 
 **The `tooling` scope is an opt-in** for a repository that keeps its own
 workflows beside generated copies of these reusables, so that its own
-workflows can follow its own dependency updates. A maintainer sets it from a
-repository or organisation variable in the step that runs the check:
+workflows can follow its own dependency updates. No reusable workflow or
+action runs this validator. To opt in, set the repository or organisation
+variable `LGTM_CI_TOOLING_PIN_SCOPE` to `tooling` and call the script directly.
+This step assumes the repository to check is in the workspace, the tooling
+is checked out at `.lgtm-ci-tooling`, and Python 3.11 or newer has PyYAML.
 
 ```yaml
-env:
-  LGTM_CI_TOOLING_PIN_SCOPE: ${{ vars.LGTM_CI_TOOLING_PIN_SCOPE }}
+- name: Check tooling token and action pins
+  env:
+    REPO_ROOT: ${{ github.workspace }}
+    LGTM_CI_TOOLING_PIN_SCOPE: ${{ vars.LGTM_CI_TOOLING_PIN_SCOPE || 'global' }}
+  run: bash .lgtm-ci-tooling/scripts/ci/quality/validate-tooling-token.sh
 ```
 
 Any value other than `global`, `tooling` or empty fails with exit 2. The
-opt-in is refused, with exit 2, when the tooling checks its own repository
-(`REPO_ROOT` is the tooling checkout): this repository's own check is always
-`global`. There is no command-line flag and no setting in the checked tree.
+validator also exits 2 if either directory in the `tooling` scope resolves
+to the tooling checkout's own workflows or actions, even through a symlink.
+There is no command-line flag and no setting in the checked tree.
 While it is on, the check prints one `::notice::` per run saying so.
 
 In the `tooling` scope:
@@ -2313,10 +2319,11 @@ In the `tooling` scope:
   exactly one line `HARDEN_SHA='<40 hex>'`, optionally with a comment.
   Anything else, or a missing file, is an error naming that file.
 
-- **Held jobs.** In a held job **every** use of the three actions, before
-  and after any mint, must be the accepted commit; the steps before the
-  tooling App mint keep their reviewed-shape check and the generated mint
-  step its exact text. A file is tainted, and every job in it held, when it
+- **Held jobs.** When a workflow step in a held job calls one of the three
+  actions directly, its `uses:` must pin the accepted commit, before or
+  after the mint. Steps before the tooling App mint keep their reviewed
+  shapes and the generated mint step keeps its exact text.
+  A file is tainted, and every job in it held, when it
   is callable (`on.workflow_call`) and reads the `secrets` context in any way
   or passes `secrets: inherit`, or when it is not callable and names either
   tooling App secret or reads the `secrets` context in a way no name
@@ -2338,12 +2345,22 @@ In the `tooling` scope:
   credential other than by forwarding it is checked by every rule of the App
   credential, except the secret declarations and the presence flags, which
   exist because of `workflow_call`.
-- **What it does not cover.** It holds the steps around a mint; it does not
-  follow a workflow author who already holds the key and moves it on
-  purpose. Encoding the key into a job output passed as an input to another
-  workflow, carrying it through an artifact, or storing it under another
-  secret name all leave this check. Those are the maintainer's own changes,
-  for review like any other.
+
+**What it does not cover.** The following cases pass the pin check in
+both scopes, including the `global` default.
+
+- A local composite action such as `./.github/actions/wrap` can run
+  `actions/checkout` or lgtm-ci code at another commit.
+- After the mint, a step can call another lgtm-ci action such as
+  `post-pr-comment` at another commit.
+- The tooling checkout can set its `ref:` input to a different literal
+  commit even when the checkout action itself uses the accepted pin.
+- A remote wrapper action can run code at another commit because the
+  validator does not inspect its steps.
+
+The check also cannot follow a key that a workflow author deliberately
+encodes in a job output and passes to another workflow, carries through an
+artifact, or stores under another secret name.
 
 Migration: nothing changes unless a maintainer sets the variable to
 `tooling`. With it set, a held job whose `actions/checkout` or harden-runner
