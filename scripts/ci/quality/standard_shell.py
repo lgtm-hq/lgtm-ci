@@ -37,6 +37,39 @@ def _after_bodies(text: str, start: int, openers: list[str]) -> int:
     return start
 
 
+def _word(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
+    """Scan a word, retaining executable substitutions inside double quotes."""
+    cursor = start
+    quote = ""
+    stack: list[tuple[str, int]] = []
+    substitutions: list[tuple[int, int]] = []
+    while cursor < len(text):
+        char = text[cursor]
+        if char == "\\" and quote != "'":
+            cursor += 2
+            continue
+        if char == quote:
+            quote = ""
+        elif quote != "'" and text.startswith("$(", cursor):
+            stack.append((quote, cursor + 2))
+            quote = ""
+            cursor += 2
+            continue
+        elif not quote:
+            if char in "'\"":
+                quote = char
+            elif char == "(" and stack:
+                stack.append(("", -1))
+            elif char == ")" and stack:
+                quote, body = stack.pop()
+                if body >= 0 and not stack:
+                    substitutions.append((body, cursor))
+            elif not stack and (char.isspace() or char in ";|&()`<>"):
+                break
+        cursor += 1
+    return cursor, substitutions
+
+
 def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     """Yield command offsets and raw words outside comments and heredoc bodies."""
     words: list[str] = []
@@ -45,6 +78,12 @@ def _commands(text: str) -> Iterator[tuple[int, list[str]]]:
     while match := _TOKEN.search(text, cursor):
         cursor = match.end()
         lexeme = match.group()
+        if match.lastgroup == "word":
+            cursor, substitutions = _word(text, match.start())
+            lexeme = text[match.start() : cursor]
+            for body, end in substitutions:
+                for offset, nested_words in _commands(text[body:end]):
+                    yield body + offset, nested_words
         if match.lastgroup == "here":
             openers.append(lexeme)
         elif match.lastgroup == "end":
@@ -112,6 +151,33 @@ def escape_lines(text: str) -> Iterator[int]:
     Yields:
         The first physical line of each offending command.
     """
-    for offset, words in _commands(text.replace("\\\n", "  ")):
+    # Shell removes continuations before tokenizing, even within command names.
+    offsets: list[int] = []
+    cursor = 0
+    quote = ""
+    quotes: list[str] = []
+    while cursor < len(text):
+        char = text[cursor]
+        if quote != "'" and char == "\\":
+            if text[cursor : cursor + 2] != "\\\n":
+                offsets.extend(range(cursor, min(cursor + 2, len(text))))
+            cursor += 2
+            continue
+        if char == quote:
+            quote = ""
+        elif quote != "'" and text.startswith("$(", cursor):
+            quotes.append(quote)
+            quote = ""
+            offsets.extend((cursor, cursor + 1))
+            cursor += 2
+            continue
+        elif not quote and char in "'\"":
+            quote = char
+        elif not quote and char == ")" and quotes:
+            quote = quotes.pop()
+        offsets.append(cursor)
+        cursor += 1
+    joined = "".join(text[index] for index in offsets)
+    for offset, words in _commands(joined):
         if _interprets_escapes(words):
-            yield text.count("\n", 0, offset) + 1
+            yield text.count("\n", 0, offsets[offset]) + 1

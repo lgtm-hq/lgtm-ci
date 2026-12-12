@@ -534,3 +534,33 @@ def test_escape_mentions_pass(check: ModuleType, repo: Path, command: str) -> No
     """Skip quoted examples, comments, heredocs and literal arguments."""
     write(repo, "ok.sh", command + "\n")
     assert_that(run(check, repo)).is_equal_to(0)
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('result="$(echo -e "$message")"', [1]),
+        ('log_info "prefix $(echo -e "$message") suffix"', [1]),
+        ('result="$(printf \'%s\' "$(echo -e "$message")")"', [1]),
+        ('ec\\\nho -e "$message"', [1]),
+        ('echo -\\\nne "$message"', [1]),
+        ('true\nresult="$(\necho -e "$message"\n)"', [3]),
+        ('ec\\\nho ok\necho -e "$message"', [3]),
+        ("log_info '$(echo -e x)'", []),
+        ("'ec\\\nho' -e text", []),
+        ("echo " + "\\" * 2 + "\n-e text", []),
+        ('log_info "\\$(echo -e x)"', []),
+        ('# result="$(echo -e x)"', []),
+        ('cat <<EOF\nresult="$(echo -e x)"\nEOF', []),
+        ('log_info "literal echo -e text"', []),
+        ('result="$(echo -E "$message")"', []),
+    ],
+)
+def test_nested_escape_commands_and_continuations(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Find executed substitutions and joined tokens at physical source lines."""
+    write(repo, "nested.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
