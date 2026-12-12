@@ -281,6 +281,36 @@ def caller_path(args: list[str], cwd: Path) -> str | None:
     return path
 
 
+def overrides_addopts(args: list[str]) -> bool:
+    """Tell whether an option replaces ``addopts`` (``-o addopts=...``).
+
+    Its value is a second command line that may name a report or an
+    argfile, so nothing about the run's JUnit options is certain.
+
+    Args:
+        args: The expanded arguments in pytest's order.
+
+    Returns:
+        True for ``-o``, ``-oKEY=...``, ``--override-ini KEY=...`` or
+        ``--override-ini=KEY=...`` before any ``--`` whose key is ``addopts``.
+    """
+    previous = ""
+    for arg in args:
+        if arg == "--":
+            break
+        value = ""
+        if previous in ("-o", "--override-ini"):
+            value = arg
+        elif arg.startswith("--override-ini="):
+            value = arg.partition("=")[2]
+        elif arg.startswith("-o") and not arg.startswith("--"):
+            value = arg[2:]
+        if value.partition("=")[0].strip() == "addopts":
+            return True
+        previous = arg
+    return False
+
+
 def plan(args: list[str], addopts: str, cwd: Path) -> dict[str, str]:
     """Decide what the run does about its JUnit report.
 
@@ -294,6 +324,8 @@ def plan(args: list[str], addopts: str, cwd: Path) -> dict[str, str]:
     """
     try:
         expanded = expand_argfiles(shlex.split(addopts) + args, cwd)
+        if overrides_addopts(expanded):
+            raise Doubt("an addopts override (-o addopts=...) in the arguments")
         mentioned_in = [
             str(path)
             for path in config_files(expanded, cwd)

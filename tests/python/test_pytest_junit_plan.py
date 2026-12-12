@@ -247,7 +247,6 @@ def test_config_argfiles_are_expanded_from_the_run_directory(
     [
         ("-p", "no:junitxml"),
         ("-o", "junit_family=xunit2"),
-        ("-o", "addopts=--junitxml=x.xml"),
         ("tests", "--junitxml"),
         ("--junitxml=a.xml", "-o", "junit_family=xunit1"),
     ],
@@ -259,6 +258,58 @@ def test_other_mentions_in_the_arguments_add_nothing(
 ) -> None:
     """A mention that is not a plain --junitxml option leaves the path unknown."""
     assert_that(_plan(module, project, *args)).is_equal_to(IN_ARGUMENTS)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("-o", "addopts=--junitxml=x.xml"),
+        ("-o", "addopts=@af"),
+        ("-oaddopts=@af",),
+        ("--override-ini", "addopts=@af"),
+        ("--override-ini=addopts=@af",),
+        ("-o", "addopts=-q"),
+    ],
+)
+def test_an_addopts_override_adds_nothing(
+    module: ModuleType,
+    project: Path,
+    args: tuple[str, ...],
+) -> None:
+    """``-o addopts=...`` is a second command line: it may name a report."""
+    (project / "af").write_text("--junitxml=c.xml\n", encoding="utf-8")
+
+    result = _plan(module, project, *args)
+
+    assert_that(result["plan"]).is_equal_to("none")
+    assert_that(result["why"]).contains("addopts override")
+
+
+def test_an_addopts_override_in_the_environment_adds_nothing(
+    module: ModuleType,
+    project: Path,
+) -> None:
+    """The same override through PYTEST_ADDOPTS."""
+    result = _plan(module, project, "tests", addopts="-o addopts=@af")
+
+    assert_that(result["plan"]).is_equal_to("none")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("-o", "junit_suite_name=addopts"),
+        ("tests", "--", "-o", "addopts=@af"),
+        ("-o", "xfail_strict=true"),
+    ],
+)
+def test_other_overrides_still_add_the_report(
+    module: ModuleType,
+    project: Path,
+    args: tuple[str, ...],
+) -> None:
+    """Only a key named addopts counts, and only before ``--``."""
+    assert_that(_plan(module, project, *args)).is_equal_to(ADD)
 
 
 def test_unbalanced_pytest_addopts_adds_nothing(
