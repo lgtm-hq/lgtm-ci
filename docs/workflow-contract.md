@@ -5735,8 +5735,11 @@ report.
 
 **`run-pytest` and `reusable-test-python.yml`** produce the JUnit report
 themselves (#1833), so the caller's repository needs no change. The run step
-adds `--junitxml=<file> -o junit_family=xunit1`, with the file in a new
-directory under `RUNNER_TEMP`, writes the file as its `junit-file` output,
+puts `--junitxml=<file> -o junit_family=xunit1` first on the command line,
+before the caller's arguments, so nothing the caller writes (a `--`, for
+example, after which pytest reads every word as a path) changes how they
+parse. The file is in a new directory under `RUNNER_TEMP`; the step writes
+it as its `junit-file` output,
 and the parse step reads it as `JUNIT_FILE`. The file is not uploaded. It
 logs one line when it does: `run-pytest: added --junitxml=<path> to show
 expected-failure reasons (set junit-reasons: false to turn this off)`. The
@@ -5770,11 +5773,13 @@ Then:
 
 - **No mention anywhere:** the run adds its report as above.
 - **Only plain `--junitxml`/`--junit-xml` options** in the arguments,
-  `PYTEST_ADDOPTS` or an argfile: the run adds nothing and the parse step
-  reads the caller's file, at the path of the last such option (resolved as
-  pytest resolves it: `~` and `$VAR` expanded, relative to the working
-  directory), and only when the file is newer than the start of the run, so
-  a report left by an earlier run is never read.
+  `PYTEST_ADDOPTS` or an argfile, before any `--`: the run adds nothing and
+  the parse step reads the caller's file, at the path of the last such
+  option (resolved as pytest resolves it: `~` and `$VAR` expanded, relative
+  to the working directory). It is read when it did not exist before the run,
+  or when the run made it newer than its own earlier timestamp; a report
+  left by an earlier run is never read, and a fast run on a filesystem with
+  coarse timestamps still has its new report read.
 - **Anything else**, and any doubt: a mention in a configuration file, a
   `junit_family` choice, `-p no:junitxml`, `-o addopts=...`, a file that
   cannot be read. The run adds nothing, logs one line saying why, and the
@@ -5787,10 +5792,13 @@ after the run's and wins: the project's report is written, the run's is not,
 and the step logs `run-pytest: no report at <path>; the project's own JUnit
 setting took over or pytest stopped early, ...`. A plugin that inserts its
 option first loses to the run's, and the project's report is not written:
-set `junit-reasons: false` for such a project. Moving the run's option to
-the front of `PYTEST_ADDOPTS` was tested and gives the same two results, so
-it stays on the command line. The exit status, the outputs that existed
-before and the JSON report are unchanged in every case.
+set `junit-reasons: false` for such a project. These two results are the
+same with the run's options first on the command line or at the front of
+`PYTEST_ADDOPTS` (tested with pytest 7.4 to 9.0). `--rootdir` is not a
+search start: pytest finds its configuration from the arguments, and does
+not read an ini file in the `--rootdir` directory by itself. The exit
+status, the outputs that existed before and the JSON report are unchanged in
+every case.
 
 **Projects that run pytest themselves** and call the parser directly can pass
 their own JUnit report as `JUNIT_FILE`, or add this hook to the root
