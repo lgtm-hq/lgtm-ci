@@ -48,7 +48,12 @@ def _ansi_quote(value: str, cursor: int) -> tuple[str, int]:
                 result.append(char)
                 continue
             if following == "c" and cursor + 2 < len(value):
-                char = chr(ord(value[cursor + 2].upper()) ^ 64)
+                # Bash controls only the first byte, leaving UTF-8 suffix bytes intact.
+                encoded = value[cursor + 2].encode("utf-8", errors="surrogateescape")
+                control = 127 if encoded[0] == ord("?") else encoded[0] & 31
+                char = (bytes([control]) + encoded[1:]).decode(
+                    "utf-8", errors="surrogateescape"
+                )
                 cursor += 3
                 result.append(char)
                 continue

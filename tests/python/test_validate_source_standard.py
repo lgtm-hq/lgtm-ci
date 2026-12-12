@@ -69,6 +69,66 @@ def test_shell_module_imports_in_isolation() -> None:
     assert_that(result.returncode).described_as(result.stderr).is_zero()
 
 
+@pytest.mark.parametrize(
+    ("character", "expected"),
+    [("ß", b"\x03\x9f"), ("?", b"\x7f"), ("a", b"\x01"), ("1", b"\x11")],
+)
+def test_ansi_control_bytes(
+    load_script: Callable[[str], ModuleType], character: str, expected: bytes
+) -> None:
+    """Decode control escapes using Bash byte semantics, including UTF-8 tails."""
+    words = load_script("scripts/ci/quality/standard_shell_words.py")
+    # Inspect the byte decoder directly; scanner results alone cannot expose its bytes.
+    decoded, cursor = words._ansi_quote(  # pylint: disable=protected-access
+        f"$'\\c{character}'", 0
+    )
+    assert_that(decoded.encode("utf-8", errors="surrogateescape")).is_equal_to(expected)
+    assert_that(cursor).is_equal_to(6)
+
+
+def test_ansi_unicode_control_keeps_following_lines(
+    check: ModuleType, repo: Path
+) -> None:
+    """Keep scanning offences after a valid non-ASCII control escape."""
+    write(repo, "control.sh", "echo $'\\cß' x\necho -e text\nprintf '%b' \"$value\"\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        [2, 3]
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
+        ('coproc echo -e "$message"', [1]),
+        ('coproc { echo -e "$message"; }', [1]),
+        ('coproc worker { echo -e "$message"; }', [1]),
+        ('coproc worker {\n printf "%b" "$message";\n}', [2]),
+        ('coproc (echo -e "$message")', [1]),
+        ('coproc worker (echo -e "$message")', [1]),
+        ('coproc echo -E "$message"', []),
+        ('log_info coproc worker { echo -e "$message"; }', []),
+        ('"coproc" echo -e "$message"', []),
+        ('coproc "worker" { echo -e "$message"; }', []),
+        ('printf -vresult "%b" "$message"', [1]),
+        ('printf -v result "%b" "$message"', [1]),
+        ('printf -vresult -- "%b" "$message"', [1]),
+        ('printf -v result -- "%b" "$message"', [1]),
+        ('printf -vresult "%s" "$message"', []),
+        ('printf -vresult "%b" literal', []),
+        ('printf -- -vresult "%b" "$message"', []),
+        ('printf -- -v result "%b" "$message"', []),
+    ],
+)
+def test_coproc_and_printf_destinations(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Scan executable coprocess bodies and printf formats after destinations."""
+    write(repo, "coprocess.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
 def write(repo: Path, name: str, text: str) -> None:
     """Write a module ``name`` under the scratch repository's scripts/ci."""
     (repo / "scripts" / "ci" / name).write_text(text, encoding="utf-8")

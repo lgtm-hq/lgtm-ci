@@ -186,14 +186,14 @@ def _nested_commands(
 
 
 def _command_prefix(words: list[str], lexeme: str) -> bool:
-    """Recognize command prefixes and an unquoted function NAME brace header."""
+    """Recognize command prefixes and unquoted function or coprocess headers."""
     return bool(
         (not words and (_PREFIX.fullmatch(lexeme) or lexeme == "time"))
         or (
             lexeme == "{"
-            and len(words) == 2
-            and words[0] == "function"
-            and not any(char in words[1] for char in "'\"\\")
+            and len(words) in (1, 2)
+            and (words[0] == "coproc" or (len(words) == 2 and words[0] == "function"))
+            and not any(char in words[-1] for char in "'\"\\")
         )
     )
 
@@ -253,6 +253,8 @@ def _printf_expands(args: list[str]) -> bool:
     """Pair each argument with its conversion, including repeated formats."""
     if args and _static_word(args[0]) == "-v":
         args = args[2:]
+    elif args and _static_word(args[0]).startswith("-v"):
+        args = args[1:]
     if args and _static_word(args[0]) == "--":
         args = args[1:]
     if not args or "%" not in _static_word(args[0]):
@@ -271,6 +273,8 @@ def _printf_expands(args: list[str]) -> bool:
 
 def _interprets_escapes(words: list[str]) -> bool:
     """Check the literal command name and its options."""
+    if words and words[0] == "coproc":
+        words = words[1:]
     words = _wrapped_command(words)
     if not words:
         return False
