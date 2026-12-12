@@ -621,6 +621,10 @@ jobs:
           	exit 0
           fi
           if [[ ! "${commit}" =~ ^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+          	# The value is not a commit name, so it may hold any byte.
+          	commit="${commit//%/%25}"
+          	commit="${commit//$'\r'/%0D}"
+          	commit="${commit//$'\n'/%0A}"
           	echo "::error title=${title}::COMMIT '${commit}' is neither HEAD nor a full commit SHA"
           	exit 1
           fi
@@ -678,12 +682,13 @@ jobs:
           if ((count == 0)); then
           	exit 0
           fi
+          # The fix comes before the list: a long list may be cut off by the host.
           echo "::error title=${title}::commit ${sha} tracks ${count} path(s) under ${reserved}," \
-          	"which is reserved for the lgtm-ci tooling checkout: ${paths}." \
+          	"which is reserved for the lgtm-ci tooling checkout." \
           	"The tooling checkout replaces whatever is there, so the job stops before it." \
           	"Move these files out of ${reserved} (git mv; git rm --cached for a gitlink)," \
           	"then add /${reserved}/ to .gitignore; ignoring alone does not untrack a file." \
-          	"See ${docs}"
+          	"See ${docs} Tracked: ${paths}"
           exit 2
           # lgtm-ci-inline:end refuse-reserved-tooling-path
       # lgtm-ci-inline:begin tooling-app-mint
