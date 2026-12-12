@@ -4358,7 +4358,7 @@ Canonical examples:
 
 ```yaml
 uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4
-tooling-ref: "3323bedd7965d9e7bf5f3867d6a5ceca45534129" # v0.120.0
+tooling-ref: "68cbc1bae09911df48d3e67e060d2bbfdd44d8c9" # v0.121.1
 ```
 
 Template expressions (for example `${{ inputs.tooling-ref }}`) are ignored.
