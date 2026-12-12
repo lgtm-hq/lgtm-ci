@@ -39,13 +39,13 @@ pair, and then:
 
 In a file that does not take the pair, any of these words is a ``leak``.
 
-- ``app`` (pins, #1829): in every job that takes the token (``held_jobs``:
-  one that names the credential in any form or reads the secrets context in
-  a way no name resolves, or every job when the workflow ``env:`` does),
-  every use of the three actions of ``tooling_app_pins.py``, before and
-  after the mint, is the commit the tooling pins. In a workflow that is not
-  otherwise checked, an unresolved read only holds the job: it is not
-  refused.
+- ``app`` (pins, #1829): held by default. In every job that contains a
+  mint (``is_mint``) and is not exactly exempt (``job_exempt``), and in every
+  job that names the credential in any form or reads the secrets context in
+  a way no name resolves (every job when the workflow ``env:`` does), every
+  use of the three actions of ``tooling_app_pins.py``, before and after the
+  mint, is the commit the tooling pins (``held_jobs``). In a workflow that
+  is not otherwise checked, a held job is only held: nothing is refused.
 
 A workflow that cannot be called (no ``on.workflow_call``, not named
 ``reusable-*``) is checked when it takes the App credential other than by
@@ -103,6 +103,13 @@ APP_TOKEN_EXPR = "${{ " + f"{REQUESTED} && {GRANTED} || {FALLBACKS}" + " }}"
 APP_FORWARD_EXPR = "${{ " + f"{REQUESTED} && {GRANTED} || {STORED}" + " }}"
 
 SECRET_NAMES = re.compile("|".join(SECRETS), re.I)
+# A mint's credential inputs, and the one value shape that names a secret.
+CREDENTIAL_INPUTS = ("client-id", "app-id", "private-key")
+LITERAL_SECRET = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# Actions the validator reviews by name; they receive secrets without minting.
+NOT_MINTS = frozenset(
+    {ambient.pin_sources.CHECKOUT_NAME, ambient.pin_sources.HARDEN_NAME},
+)
 # Every word of the App credential: secrets, job variables, step ids.
 WORDS = re.compile(
     r"LGTM_CI_TOOLING_APP_\w*|(?<![\w-])tooling-app-(?:target|token)(?![\w-])",
@@ -270,23 +277,137 @@ def step_jobs(root: Node | None) -> list[Node]:
     ]
 
 
-def held_jobs(root: Node | None) -> list[Node]:
-    """Return the jobs that take the tooling App token (#1829).
+def reads_secrets(node: Node | None) -> bool:
+    """Tell whether a subtree hands on anything from the secrets context.
 
-    Such a job is held to the tooling's pins for every use of the listed
-    actions. A job takes the token when it names the App credential in any
-    form this check can see (a secret, an ``env:`` alias of one at job or
-    step level, a ``with:`` that hands one to an action, a flag variable or
-    a tooling App step id), or when it reads the secrets context in a way
-    that cannot be resolved to a name (``reads_secrets_loosely``): that read
-    is classified before any name is looked at. When the workflow does
-    either outside ``on`` and ``jobs`` (a workflow ``env:`` alias), every job
-    that runs steps can read it, so every one is held. A nested call is not
-    a job that runs steps: its ``secrets:``, ``inherit`` included, is checked
-    in the called file.
+    Args:
+        node: Where to start, or None.
+
+    Returns:
+        bool: True when a scalar GitHub evaluates mentions ``secrets`` at all.
+    """
+    return node is not None and any(
+        child.kind == SCALAR
+        and is_expression(child, key)
+        and SECRETS_WORD.search(child.text) is not None
+        for child, key in walk(node)
+    )
+
+
+def is_mint(step: Node, environment: bool) -> bool:
+    """Tell whether a step may mint a token (#1829).
+
+    A step that uses ``actions/create-github-app-token`` mints, whatever its
+    ref, letter case or quoting. So does any other action, local
+    (``./...``) or remote, whose inputs or environment receive anything from
+    the secrets context: its code is not read here. The actions the
+    validator reviews by name (``NOT_MINTS``) are the only exception.
+
+    Args:
+        step: A step mapping.
+        environment: Whether the workflow or job ``env:`` it runs with
+            receives anything from the secrets context.
+
+    Returns:
+        bool: True for a step that may mint.
+    """
+    uses = descend(step, "uses")
+    if uses is None or uses.kind != SCALAR:
+        return False
+    action = uses.text.strip().partition("@")[0].strip().lower()
+    if action == ambient.MINT_NAME:
+        return True
+    if action in NOT_MINTS:
+        return False
+    return (
+        environment
+        or reads_secrets(descend(step, "with"))
+        or reads_secrets(
+            descend(step, "env"),
+        )
+    )
+
+
+def literal_secret(node: Node | None) -> str:
+    """Return NAME when a value is exactly ``${{ secrets.NAME }}``, else ""."""
+    if node is None or node.kind != SCALAR:
+        return ""
+    match = LITERAL_SECRET.fullmatch(node.text)
+    return match.group(1) if match else ""
+
+
+def exempt_mint(step: Node) -> bool:
+    """Tell whether a mint step provably mints another App's token.
+
+    Both credential inputs (``client-id`` or ``app-id``, and
+    ``private-key``) are given on the step itself, each exactly as one
+    literal ``${{ secrets.NAME }}`` naming a secret other than the tooling
+    App pair, and nothing else on the step reads the secrets context.
+
+    Args:
+        step: A mint step.
+
+    Returns:
+        bool: True only for that exact shape.
+    """
+    inputs = fields(descend(step, "with")).items()
+    given = {name.lower(): entry[1] for name, entry in inputs}
+    present = [name for name in CREDENTIAL_INPUTS if name in given]
+    if "private-key" not in present or len(present) < 2:
+        return False
+    names = [literal_secret(given[name]) for name in present]
+    if not all(names) or any(name.upper() in SECRETS for name in names):
+        return False
+    others = [value for name, value in given.items() if name not in CREDENTIAL_INPUTS]
+    return not any(reads_secrets(value) for value in others) and not reads_secrets(
+        descend(step, "env"),
+    )
+
+
+def job_exempt(job: Node, *, called: bool, environment: bool) -> bool:
+    """Tell whether a job is free of the pin rule (#1829).
+
+    A job that contains no mint is exempt. A job that contains one is held,
+    unless all of these hold: the workflow cannot be called (in a callable
+    one the credential comes from the caller under any name), every mint
+    step has the shape ``exempt_mint`` accepts, and the job neither names
+    the tooling App credential nor reads the secrets context in a way no
+    name resolves (``takes_token``).
+
+    Args:
+        job: A job that runs steps.
+        called: Whether the workflow can be called.
+        environment: Whether the workflow ``env:`` receives anything from the
+            secrets context.
+
+    Returns:
+        bool: True when the job's pins are only reported, never held.
+    """
+    if takes_token(job):
+        return False
+    environment = environment or reads_secrets(descend(job, "env"))
+    sequence = descend(job, "steps")
+    steps = sequence.items if sequence and sequence.kind == SEQUENCE else []
+    mints = [step for step in steps if is_mint(step, environment)]
+    if not mints:
+        return True
+    return not called and all(exempt_mint(step) for step in mints)
+
+
+def held_jobs(root: Node | None, *, called: bool = True) -> list[Node]:
+    """Return the jobs held to the tooling's pins (#1829).
+
+    Held by default: every job that contains a mint (``is_mint``), unless
+    ``job_exempt`` says otherwise, and every job that names the tooling App
+    credential or reads the secrets context in a way no name resolves
+    (``takes_token``), mint or not. When the workflow does the latter outside
+    ``on`` and ``jobs`` (a workflow ``env:`` alias), every job that runs
+    steps is held. A nested call is not a job that runs steps: its
+    ``secrets:``, ``inherit`` included, is checked in the called file.
 
     Args:
         root: Root node of the workflow.
+        called: Whether the workflow can be called; True when unknown.
 
     Returns:
         list[Node]: The job mappings.
@@ -294,7 +415,12 @@ def held_jobs(root: Node | None) -> list[Node]:
     pairs = root.pairs if root is not None and root.kind == MAPPING else []
     outside = [(key, value) for key, value in pairs if key.text not in ("on", "jobs")]
     everywhere = any(takes_token(key) or takes_token(value) for key, value in outside)
-    return [job for job in step_jobs(root) if everywhere or takes_token(job)]
+    environment = reads_secrets(descend(root, "env"))
+    return [
+        job
+        for job in step_jobs(root)
+        if everywhere or not job_exempt(job, called=called, environment=environment)
+    ]
 
 
 def takes_pair_directly(root: Node | None) -> bool:
@@ -335,7 +461,7 @@ def check_held(check: Workflow, minting: list[tuple[Node, Node, int]]) -> None:
     """
     before = {id(step) for _, steps, target in minting for step in steps.items[:target]}
     held: list[Node] = []
-    for job in held_jobs(check.root):
+    for job in held_jobs(check.root, called=check.called):
         sequence = descend(job, "steps")
         for step in sequence.items if sequence and sequence.kind == SEQUENCE else []:
             if id(step) not in before and step_id(step) not in (TARGET_ID, MINT_ID):

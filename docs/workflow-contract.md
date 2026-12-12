@@ -2238,8 +2238,8 @@ jobs:
     containerised job cannot take the App pair until its environment has a
     contract. Services are allowed.
   - Every step before the mint is a reviewed shape: an action on a short list,
-    at the pin the tooling ships for it (see [Pins in a job that takes the
-    token](#pins-in-a-job-that-takes-the-tooling-app-token-1829)), with no
+    at the pin the tooling ships for it (see [Pins in a job that may
+    mint](#pins-in-a-job-that-may-mint-1829)), with no
     `env:` (harden-runner, the caller checkout, the release App mint); a
     generated block on a short list with its reviewed body (the harden-runner
     verification, the release App credential
@@ -2274,18 +2274,19 @@ jobs:
   `LGTM_CI_TOOLING_APP_NEEDED`, through `$GITHUB_ENV` can only skip the mint,
   and the consumers then get the sentinel.
 
-#### Pins in a job that takes the tooling App token (#1829)
+#### Pins in a job that may mint (#1829)
 
-Owner decision of 2026-12-11. The one-commit rule holds every job that takes
-the tooling App token, and only those jobs. In such a job **every** use of
-`actions/create-github-app-token`, `actions/checkout` and
-`step-security/harden-runner`, before and after the mint, must be the one
-commit the tooling pins that action at. That includes the tooling checkout
-that receives the token and any other App mint in the job. The steps before
-the mint also keep their reviewed-shape check, and the generated mint step
-its exact text. The validator reads each commit from the file of the
-tooling that already pins it, under the tooling checkout it runs from, never
-from the workflows it checks:
+Owner decision of 2026-12-11. The one-commit rule is **held by default**: it
+holds every job that contains a mint, and every job that may take the
+tooling App credential, unless the exact exemption below applies. In a held
+job **every** use of `actions/create-github-app-token`, `actions/checkout`
+and `step-security/harden-runner`, before and after any mint, must be the
+one commit the tooling pins that action at. That includes the tooling
+checkout that receives the token and any other App mint in the job. The
+steps before the tooling App mint also keep their reviewed-shape check, and
+the generated mint step its exact text. The validator reads each commit from
+the file of the tooling that already pins it, under the tooling checkout it
+runs from, never from the workflows it checks:
 
 | Action                            | Accepted commit read from                                                 |
 | --------------------------------- | ------------------------------------------------------------------------- |
@@ -2300,54 +2301,72 @@ from the workflows it checks:
   optionally followed by a comment. Anything else, trailing text included,
   is an error on that file; there is no fallback. Renovate moves each source
   in the same grouped pull request as the workflow copies.
-- **What it protects.** No step of a job that takes the token can move to a
-  commit that has not come through the tooling's own reviewed pin, in a
-  generated copy or in a hand-written workflow. A job cannot make its own pin
-  the accepted one, even when it is the only one in the directory.
-- **Which jobs take the token.** A job that runs steps takes the token when
-  it names the App credential in any form the check can see: either App
-  secret, an `env:` alias of one at job or step level, a `with:` that hands
-  one to an action (a local wrapper included), an `LGTM_CI_TOOLING_APP_*`
-  variable, or the step id `tooling-app-target` or `tooling-app-token`. A
-  job also takes it, before any name is looked at, when it reads the
-  `secrets` context in a way the check cannot resolve to one name: a
-  computed index (`secrets[format(...)]`, `secrets[env.X]`,
-  `secrets[matrix.x]`), `toJSON(secrets)`, or the bare context passed or
-  stored anywhere (an `env:` at any level, a `with:` input). Only
-  `secrets.NAME` and `secrets['NAME']` resolve; a resolved name other than
-  an App secret is not taking it. When the workflow does any of this outside
-  `on` and `jobs` (a workflow `env:`), every job that runs steps can read it,
-  so every one is held. Forwarding the secrets to a nested reusable in its
-  `secrets:`, `secrets: inherit` included, is not taking them; the called
-  file is checked on its own.
+- **What a mint is.** A step that uses `actions/create-github-app-token`, at
+  any ref, in any letter case or quoting. Also any other action, local
+  (`uses: ./...`) or remote, whose inputs (`with:`) or environment (its own,
+  the job's or the workflow's `env:`) receive anything from the `secrets`
+  context: the check does not read that action's code. `actions/checkout`
+  and `step-security/harden-runner`, the two actions the check reviews by
+  name, are not mints.
+- **Which jobs are held.** Every job that runs steps and contains a mint,
+  unless it is exempt. Also every job, mint or not, that names the tooling
+  App credential in any form the check can see (either App secret, an
+  `env:` alias of one, a `with:` that hands one on, an
+  `LGTM_CI_TOOLING_APP_*` variable, or the step id `tooling-app-target` or
+  `tooling-app-token`), or that reads the `secrets` context in a way the
+  check cannot resolve to one name: a computed index
+  (`secrets[format(...)]`, `secrets[env.X]`, `secrets[matrix.x]`),
+  `toJSON(secrets)`, or the bare context passed or stored anywhere. Only
+  `secrets.NAME` and `secrets['NAME']` resolve. When the workflow does
+  either outside `on` and `jobs` (a workflow `env:`), every job that runs
+  steps is held.
+- **The exemption, exactly.** A job that contains a mint is exempt only when
+  all of these hold:
+  1. the workflow cannot be called (no `on.workflow_call`, not named
+     `reusable-*`): in a callable workflow the credential comes from the
+     caller under any name, so every mint there is held;
+  2. every mint step gives both credential inputs, `client-id` or `app-id`,
+     and `private-key`, on that step, each exactly one literal
+     `${{ secrets.NAME }}` and nothing else (no `env.`, `needs.`, `vars.`,
+     `inputs.`, `matrix.`, `steps.`, function, concatenation or default),
+     and no other input or `env:` of that step reads the `secrets` context;
+  3. neither NAME is a tooling App secret;
+  4. the job neither names the tooling App credential nor reads the
+     `secrets` context in a way no name resolves.
+
+  A job without a mint that does neither of the things in the previous
+  point is exempt too. Forwarding secrets to a nested reusable in its
+  `secrets:`, `secrets: inherit` included, is not a job that runs steps: the
+  called file is checked on its own, and a mint there is in a callable
+  workflow, so it is held.
+
 - **An unresolved read is held, not refused.** In a workflow that is not
-  otherwise checked, such a job is held to the pins and nothing more: on
+  otherwise checked, a held job is held to the pins and nothing more: on
   main the same workflow passed when its pins matched and failed when they
   differed, and it still does. Refusing the read itself would fail
   workflows that pass today (a deploy job that reads `secrets[matrix.env]`,
   for example), which #1829 rules out.
-- **A hand-written workflow that cannot be called** (no `on.workflow_call`,
-  not named `reusable-*`) is checked when it takes the App credential other
-  than by forwarding it. Every rule of the App credential then applies: the
-  pins above, the environment allow-list, no `defaults.run`, no
-  `container:`, the reviewed step shapes, the generated check and mint
-  steps, and the `leak` rule. It is spared only what exists because of
-  `workflow_call`: it declares no secrets, and the presence flags are
-  optional (without them the check step never runs, so nothing is minted).
-  So the only accepted way to mint the token there is the generated block,
-  as in a reusable; an alias or a wrapper action is refused by the `leak`
-  rule, and every listed action in that job is held to the pins. Before
-  #1829 such a workflow was not checked at all.
-- **What is only reported.** Every other use of the three actions is not
-  held: a job that does not take the token, in any workflow, including one
-  beside a job that does. The pins of such jobs no longer count toward a
-  "one commit across the directory" rule; before #1829 one such workflow on
-  another commit failed every minting job beside it. Each such use that is
-  not the tooling's commit is printed as a `::notice::` and a job-summary
-  line naming the file, the job and both refs, read from the parsed steps as
-  the checks read them. It says "different" and never "older" or "newer": a
-  commit SHA carries no order. The notice never fails the check. There is no
-  ignore list and no input that switches the rule off.
+- **A hand-written workflow that cannot be called** is fully checked when it
+  takes the App credential other than by forwarding it. Every rule of the
+  App credential then applies: the pins above, the environment allow-list,
+  no `defaults.run`, no `container:`, the reviewed step shapes, the
+  generated check and mint steps, and the `leak` rule. It is spared only
+  what exists because of `workflow_call`: it declares no secrets, and the
+  presence flags are optional (without them the check step never runs, so
+  nothing is minted). So the only accepted way to mint the token there is
+  the generated block, as in a reusable; an alias or a wrapper action is
+  refused by the `leak` rule. Before #1829 such a workflow was not checked
+  at all.
+- **What is only reported.** Every use of the three actions in an exempt
+  job, in any workflow, including one beside a held job. The pins of such
+  jobs no longer count toward a "one commit across the directory" rule;
+  before #1829 one such workflow on another commit failed every minting job
+  beside it. Each such use that is not the tooling's commit is printed as a
+  `::notice::` and a job-summary line naming the file, the job and both
+  refs, read from the parsed steps as the checks read them. It says
+  "different" and never "older" or "newer": a commit SHA carries no order.
+  The notice never fails the check. There is no ignore list and no input
+  that switches the rule off.
 - **A missing or unreadable source** is an error on that file, the mint
   source included, and every mint step it would have checked fails with a
   message naming it; the check never stops with a traceback.
@@ -2355,7 +2374,8 @@ from the workflows it checks:
 Migration: nothing that passed before fails now, except a hand-written
 workflow that takes the App credential outside the generated block, which
 was not checked before. A repository that kept its own workflows on the
-tooling's pins only to satisfy this check may let them follow its own
+tooling's pins only to satisfy this check may let the jobs that mint nothing
+(or mint another App's token from two literal secrets) follow its own
 updates, and reads the notice instead.
 
 #### Registering the tooling App, step by step
@@ -2414,7 +2434,7 @@ scalar is compared, or searched, as a whole.
   whatever its name. The rules below apply to a workflow named `reusable-*`
   or with `on.workflow_call`, and to any other workflow that takes the
   tooling App credential other than by forwarding it ([Pins in a job that
-  takes the token](#pins-in-a-job-that-takes-the-tooling-app-token-1829)); an
+  may mint](#pins-in-a-job-that-may-mint-1829)); an
   empty file named `reusable-*` is an error.
   Every `action.yml` and `action.yaml` under `.github/actions` is read too.
 - **Every reusable.** Each tooling checkout
@@ -2486,8 +2506,9 @@ scalar is compared, or searched, as a whole.
   and every minting job's `env:` set only names on the reviewed list, there
   is no `defaults.run` and no container in a minting job, and every step before
   the mint is one of the reviewed shapes listed above. Every use of the
-  three listed actions in a job that takes the token, before and after the
-  mint, is the commit the tooling pins (#1829). A mint step that
+  three listed actions in a held job (any job that contains a mint, unless
+  exactly exempt), before and after the mint, is the commit the tooling
+  pins (#1829). A mint step that
   differs in any way fails: another action or pin, other permissions,
   another owner or repository,
   `skip-token-revoke`, `github-api-url`, or another `if:`. So does a mint in

@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from assertpy import assert_that
-from tooling_app_tree import PILOT, ROOT, VALIDATOR, Tree, pinned
+from tooling_app_tree import PILOT, ROOT, VALIDATOR, Tree, accepted
 
 OTHER = "0123456789abcdef0123456789abcdef01234567"
 HARDEN = "step-security/harden-runner"
@@ -80,8 +80,8 @@ jobs:
     steps:
       - uses: {CHECKOUT}@{OTHER} # v9.9.9
 """
-# A caller that hands the App secrets to a remote reusable: not checked,
-# because it mints nothing.
+# A caller that hands the App secrets to a remote reusable, and mints
+# another App's token from two literal secrets: exempt (#1829).
 CALLER = f"""---
 name: Caller
 on:
@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: {MINT}@{OTHER} # v9.9.9
         with:
-          client-id: ${{{{ vars.OTHER_APP_ID }}}}
+          client-id: ${{{{ secrets.OTHER_APP_ID }}}}
           private-key: ${{{{ secrets.OTHER_APP_KEY }}}}
 """
 # A hand-written job that mints the tooling App token without the generated
@@ -161,6 +161,9 @@ jobs:
           {HARDEN}@{OTHER}
       - &shared
         uses: {MINT}@{OTHER}
+        with:
+          app-id: ${{{{ secrets.OTHER_APP_ID }}}}
+          private-key: ${{{{ secrets.OTHER_APP_KEY }}}}
       # - uses: {CHECKOUT}@0000000000000000000000000000000000000000
   again:
     runs-on: ubuntu-latest
@@ -199,20 +202,8 @@ def direct(tree: Tree, *, flags: bool = True) -> str:
 
 def run(tree: Tree) -> tuple[list[str], list[tuple[str, str, str, str, str]]]:
     """Return the rendered violations and the noted pin differences."""
-    notes: list[Any] = []
-    findings, _ = tree.validator.validate(
-        workflows_dir=tree.github / "workflows",
-        actions_dir=tree.github / "actions",
-        notes=notes,
-    )
-    rows = [(n.file, n.job, n.action, n.found, n.accepted) for n in notes]
-    return [finding.render() for finding in findings], rows
-
-
-def accepted(action: str) -> str:
-    """Return the commit the real tooling pins ``action`` at."""
-    commit: str = pinned(action).partition("@")[2]
-    return commit
+    findings, noted = tree.validated()
+    return findings, [(n.file, n.job, n.action, n.found, n.accepted) for n in noted]
 
 
 def after_mint(text: str, action: str) -> str:

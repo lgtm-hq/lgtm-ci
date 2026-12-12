@@ -14,11 +14,10 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import pytest
 from assertpy import assert_that
-from tooling_app_tree import PILOT, ROOT, VALIDATOR, Tree, pinned
+from tooling_app_tree import PILOT, ROOT, VALIDATOR, Tree, accepted
 
 OTHER = "0123456789abcdef0123456789abcdef01234567"
 HARDEN = "step-security/harden-runner"
@@ -26,6 +25,11 @@ CHECKOUT = "actions/checkout"
 MINT = "actions/create-github-app-token"
 MINT_SOURCE = "scripts/ci/bootstrap/tooling-app-mint.yml"
 HELD = "in a job that takes the tooling App token"
+# Another App's mint, the one exempt shape: two literal secrets (#1829).
+OTHER_APP = (
+    "          app-id: ${{ secrets.OTHER_APP_ID }}\n"
+    "          private-key: ${{ secrets.OTHER_APP_KEY }}\n"
+)
 HEAD = "---\nname: Shape\non:\n  push:\n"
 
 
@@ -93,20 +97,8 @@ def fixture_tree(tmp_path: Path, validator: ModuleType) -> Tree:
 
 def run(tree: Tree) -> tuple[list[str], list[tuple[str, str, str]]]:
     """Return the rendered violations and the noted (file, job, action)."""
-    notes: list[Any] = []
-    findings, _ = tree.validator.validate(
-        workflows_dir=tree.github / "workflows",
-        actions_dir=tree.github / "actions",
-        notes=notes,
-    )
-    rows = [(note.file, note.job, note.action) for note in notes]
-    return [finding.render() for finding in findings], rows
-
-
-def accepted(action: str) -> str:
-    """Return the commit the real tooling pins ``action`` at."""
-    commit: str = pinned(action).partition("@")[2]
-    return commit
+    findings, noted = tree.validated()
+    return findings, [(note.file, note.job, note.action) for note in noted]
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))
@@ -149,17 +141,14 @@ def test_an_unresolved_read_at_the_tooling_pins_passes(tree: Tree, shape: str) -
 )
 def test_a_literal_unrelated_secret_is_not_held(tree: Tree, read: str) -> None:
     """A read that resolves to a name other than the App pair is not taking it."""
-    tree.write("shape.yml", HEAD + job(f"          private-key: {read}\n"))
+    tree.write("shape.yml", HEAD + job(OTHER_APP, f"    env:\n      D: {read}\n"))
 
     findings, notes = run(tree)
 
     assert_that(findings).is_empty()
-    assert_that(notes).is_equal_to(
-        [
-            ("shape.yml", "mint", CHECKOUT),
-            ("shape.yml", "mint", MINT),
-            ("shape.yml", "mint", HARDEN),
-        ],
+    assert_that({row[:2] for row in notes}).is_equal_to({("shape.yml", "mint")})
+    assert_that(sorted(row[2] for row in notes)).is_equal_to(
+        sorted((HARDEN, CHECKOUT, MINT)),
     )
 
 
@@ -182,13 +171,14 @@ def test_secrets_inherit_on_a_nested_call_is_not_a_held_job(tree: Tree) -> None:
 def test_classification_reads_before_names(validator: ModuleType, tree: Tree) -> None:
     """The shapes count as taking the token; literal reads do not."""
     workflows = tree.github / "workflows"
-    tree.write("control.yml", HEAD + job("          k: ${{ secrets.DEPLOY_KEY }}\n"))
+    control = job(OTHER_APP, "    env:\n      D: ${{ secrets.DEPLOY_KEY }}\n")
+    tree.write("control.yml", HEAD + control)
     for shape, text in SHAPES.items():
         tree.write(f"{shape}.yml", HEAD + text)
 
     def held(name: str) -> int:
         root = validator.WorkflowCheck(workflows / name).root
-        return len(validator.app.held_jobs(root))
+        return len(validator.app.held_jobs(root, called=False))
 
     assert_that(held("control.yml")).is_zero()
     for shape in SHAPES:

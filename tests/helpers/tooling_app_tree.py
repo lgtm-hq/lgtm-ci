@@ -12,6 +12,7 @@ import re
 import shutil
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from assertpy import assert_that
 
@@ -49,6 +50,12 @@ def source_uses_line() -> str:
         if "uses: actions/create-github-app-token@" in line:
             return line.strip()
     raise AssertionError(f"no mint uses: line in {MINT_SOURCE}")
+
+
+def accepted(action: str) -> str:
+    """Return the commit the real tooling pins ``action`` at (#1829)."""
+    commit = pinned(action).partition("@")[2]
+    return commit
 
 
 def pinned(action: str) -> str:
@@ -98,6 +105,16 @@ class Tree:
             "actions_dir": self.github / "actions",
         }
         return [item.render() for item in self.validator.validate(**directories)[0]]
+
+    def validated(self) -> tuple[list[str], list[Any]]:
+        """Return the rendered violations and the noted pin differences (#1829)."""
+        notes: list[Any] = []
+        found, _ = self.validator.validate(
+            workflows_dir=self.github / "workflows",
+            actions_dir=self.github / "actions",
+            notes=notes,
+        )
+        return [item.render() for item in found], notes
 
     def findings(self) -> str:
         """Return the rendered violations as one text, for ``contains``."""

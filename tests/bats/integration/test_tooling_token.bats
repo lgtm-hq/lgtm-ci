@@ -64,6 +64,13 @@ jobs:
         with:
           tooling-token: ${{ secrets.LGTM_CI_TOOLING_TOKEN }}
 YAML
+	# The job hands a secret to the composite call, so it is held to the
+	# tooling's pins (#1829): its checkout is at the tooling's own commit.
+	local pinned
+	pinned="$(grep -oE 'actions/checkout@[0-9a-f]{40}' "${ACTION}")"
+	sed "s#actions/checkout@v4#${pinned}#" "${FIXTURE_WORKFLOWS}/reusable-converted.yml" \
+		>"${BATS_TEST_TMPDIR}/pinned.yml"
+	mv "${BATS_TEST_TMPDIR}/pinned.yml" "${FIXTURE_WORKFLOWS}/reusable-converted.yml"
 }
 
 run_fixture() {
@@ -136,12 +143,7 @@ YAML
 	write_fixture
 	run_fixture
 	assert_success
-	# The fixture's checkout takes no tooling App token, so its tag is not held
-	# to the tooling's pin; it is a notice that does not fail (#1829).
-	local accepted
-	accepted="$(grep -oE 'actions/checkout@[0-9a-f]{40}' "${ACTION}")"
-	assert_output "::notice title=pin different from the tooling::reusable-converted.yml job \`check\` uses actions/checkout@v4, different from the tooling's ${accepted} (.github/actions/checkout-and-harden/action.yml); this job does not take the tooling App token, so it is not held to that pin
-OK: tooling token contract satisfied (1 converted)"
+	assert_output "OK: tooling token contract satisfied (1 converted)"
 }
 
 @test "validate-tooling-token: names file and line for a checkout without the token" {

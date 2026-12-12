@@ -90,18 +90,19 @@ Each violation is printed as ``file:line: [rule] message``:
   generated mint steps, exactly, right before each job's first tooling
   consumer and only when a consumer will run; nothing in the environment that
   could add a mint input; no caller code before the mint; and no other use
-  of the minted token, the App secrets or the step ids. In a job that takes
-  the token, every use of the three actions allowed before the mint, before
-  and after it, must be the commit the tooling pins each at
+  of the minted token, the App secrets or the step ids. In a held job (one
+  that contains a mint and is not exactly exempt, or that may take the
+  token; see ``tooling_app_credential.held_jobs``), every use of the three
+  actions allowed before the mint, before and after it, must be the commit
+  the tooling pins each at
   (``tooling_app_pins.py``); a pin source that does not hold exactly that
   literal is an ``app`` error on that file.
 
-Notice, never an error (#1829): a job that does not take the tooling App
-token is not held to those pins, in any workflow. Each of its uses of the
-three actions that is not the tooling's commit, read from the parsed steps,
-is printed as a ``::notice::`` and a job-summary line naming the file, the
-job and both refs; it says "different", because a commit carries no order.
-The exit status does not change.
+Notice, never an error (#1829): in an exempt job, in any workflow, each use
+of the three actions that is not the tooling's commit, read from the parsed
+steps, is printed as a ``::notice::`` and a job-summary line naming the
+file, the job and both refs; it says "different", because a commit carries
+no order. The exit status does not change.
 
 The shared constants, classifiers and the ``Check`` base class live in
 ``tooling_token_check.py``; the YAML reader in ``tooling_token_yaml.py``.
@@ -721,7 +722,7 @@ def check_workflow(
         # a read of the secrets context no name resolves, are held (#1829).
         app.check_held(check, [])
         findings = list(check.findings)
-    held = {id(job) for job in app.held_jobs(check.root)}
+    held = {id(job) for job in app.held_jobs(check.root, called=check.called)}
     notes += pin_sources.differences(check.name, check.root, held, pins)
     return findings, int(check.uses_tooling)
 

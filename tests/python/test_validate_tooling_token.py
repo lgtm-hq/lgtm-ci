@@ -95,7 +95,7 @@ jobs:
           echo "uses: ./.github/workflows/not-a-step.yml"
 """
 
-UNCONVERTED = """---
+UNCONVERTED = f"""---
 name: Unconverted
 on:
   workflow_call:
@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout lgtm-ci tooling
-        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v7
+        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # v7
         with:
           path: .lgtm-ci-tooling
           persist-credentials: false
@@ -2027,7 +2027,7 @@ def helper_step(repository: str, extra: str = "") -> str:
     """A checkout of the tooling repository into another directory."""
     return (
         "      - name: Checkout readiness helper\n"
-        f"        uses: actions/checkout@{SHA}\n"
+        f"        uses: actions/checkout@{TOOLING_CHECKOUT_PIN}\n"
         "        with:\n"
         f"          repository: {repository}\n"
         "          path: .lgtm-ci-readiness\n"
