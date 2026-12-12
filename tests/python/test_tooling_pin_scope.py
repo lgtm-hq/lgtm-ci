@@ -303,6 +303,49 @@ def test_held_step_name_cannot_start_a_command(
     assert_that(err).does_not_contain("\n::error")
 
 
+def test_step_name_before_the_mint_cannot_start_a_command(
+    tree: Tree,
+    cli: Callable[[str | None], tuple[int, str, str]],
+) -> None:
+    """A multiline name stays inside the pre-mint error on stderr."""
+    tree.write(
+        PILOT,
+        tree.pilot.replace(
+            "      - name: Harden runner\n",
+            '      - name: "a\\n::error file=x::STEPNAME"\n',
+            1,
+        ).replace(f"{HARDEN}@", f"{HARDEN}@{OTHER} # ", 1),
+    )
+
+    code, _, err = cli("tooling")
+
+    assert_that(code).is_equal_to(1)
+    assert_that(err).contains("step `a%0A::error file=x::STEPNAME` runs before")
+    assert_that(err).does_not_contain("\n::error")
+
+
+def test_file_name_cannot_start_a_command(
+    tree: Tree,
+    cli: Callable[[str | None], tuple[int, str, str]],
+) -> None:
+    """A workflow file name with a newline stays on its own error line."""
+    hostile = "nm\n::error file=NL::X.yml"
+    tree.write(
+        hostile,
+        "---\nname: Not callable\non:\n  push:\njobs:\n  job:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n"
+        f"      - uses: {CHECKOUT}@{OTHER}\n"
+        "        with:\n"
+        "          token: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}\n",
+    )
+
+    code, _, err = cli("tooling")
+
+    assert_that(code).is_equal_to(1)
+    assert_that(err).contains("nm%0A::error file=NL::X.yml:")
+    assert_that(err).does_not_contain("\n::error")
+
+
 @pytest.mark.parametrize("value", [None, "", "global"])
 def test_missing_mint_uses_keeps_main_shape_error(
     tree: Tree,

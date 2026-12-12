@@ -619,10 +619,14 @@ def check_steps_before_mint(
         problem = shape_problem(step, judge)
         if not problem:
             continue
+        label = step_label(step)
+        if check.scope == TOOLING:
+            # The global scope prints the name as main does.
+            label = pin_sources.escape_data(label)
         check.fail(
             step.line,
             "app",
-            f"step `{step_label(step)}` runs before the tooling App mint and is not "
+            f"step `{label}` runs before the tooling App mint and is not "
             f"a reviewed shape: {problem}",
         )
 

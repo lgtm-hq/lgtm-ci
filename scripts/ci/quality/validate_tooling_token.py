@@ -946,7 +946,13 @@ def main(argv: list[str] | None = None) -> int:
     if findings:
         print("ERROR: tooling token contract violations:", file=sys.stderr)
         for finding in findings:
-            print(f"  - {finding.render()}", file=sys.stderr)
+            shown = finding.render()
+            if scope == TOOLING:
+                # This scope also reads files the global one skips, so a
+                # file name is escaped like the other values it prints.
+                name = pin_sources.escape_data(finding.file)
+                shown = name + shown[len(finding.file) :]
+            print(f"  - {shown}", file=sys.stderr)
         return 1
     print(f"OK: tooling token contract satisfied ({converted} converted)")
     return 0
