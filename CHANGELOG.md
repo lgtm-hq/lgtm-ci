@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.121.1] - 2026-12-12
+
+### Fixed
+
+- **egress**: add the proven missing preset hosts and a dependency-review preset (#1848)
+  (4e0006a)
+
 ## [0.121.0] - 2026-12-11
 
 ### Added
@@ -4001,7 +4008,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...HEAD
+[0.121.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...v0.121.1
 [0.121.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...v0.121.0
 [0.120.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.6...v0.120.0
 [0.119.6]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.119.5...v0.119.6
