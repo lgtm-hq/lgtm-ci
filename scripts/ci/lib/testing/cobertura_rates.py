@@ -47,7 +47,10 @@ if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
     sys.path.insert(0, HERE)
 
 import junit_cases  # noqa: E402  # pylint: disable=wrong-import-position
-from junit_cases import Unreadable, safe_name  # noqa: E402  # pylint: disable=wrong-import-position
+from junit_cases import (  # noqa: E402  # pylint: disable=wrong-import-position
+    Unreadable,
+    safe_name,
+)
 
 #: Coverage reports are larger than JUnit files; the whole file is read once.
 MAX_FILE_BYTES = 256 * 1024 * 1024

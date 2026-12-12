@@ -237,7 +237,9 @@ def test_request_accepts_a_body_of_exactly_the_cap(
     """A body as long as the cap is returned whole."""
     connection.body = b"{" + b" " * (transport.MAX_BODY_BYTES - 2) + b"}"
 
-    result = transport._request("8.8.8.8", "/x", 4.0)  # pylint: disable=protected-access
+    result = transport._request(  # pylint: disable=protected-access
+        "8.8.8.8", "/x", 4.0
+    )
 
     assert_that(result).is_equal_to((200, connection.body))
 
@@ -338,7 +340,9 @@ def test_request_does_not_read_the_body_of_another_status(
     """A redirect or an error is returned at once, unread and never followed."""
     connection.status = status
 
-    result = transport._request("8.8.8.8", "/x", 4.0)  # pylint: disable=protected-access
+    result = transport._request(  # pylint: disable=protected-access
+        "8.8.8.8", "/x", 4.0
+    )
 
     assert_that(result).is_equal_to((status, b""))
     assert_that(connection.made).is_length(1)

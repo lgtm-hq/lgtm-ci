@@ -109,7 +109,9 @@ def test_another_host_is_a_mismatch_with_a_deterministic_body(
 ) -> None:
     """A bundle_url elsewhere: exit 1, both hosts listed, no signed query."""
     moved = copy.deepcopy(answer)
-    moved["attestations"][1]["bundle_url"] = "https://elsewhere.example/a.json?sig=SECRET"
+    moved["attestations"][1][
+        "bundle_url"
+    ] = "https://elsewhere.example/a.json?sig=SECRET"
 
     code, err, body = _run(check, release, [moved], tmp_path, capsys)
     first = body.read_text("utf-8")
@@ -174,7 +176,11 @@ def test_inline_bundles_beside_urls_on_the_host_match(
             id="non-string-url",
         ),
         pytest.param(
-            {"attestations": [{"bundle_url": "http://tmaproduction.blob.core.windows.net/a"}]},
+            {
+                "attestations": [
+                    {"bundle_url": "http://tmaproduction.blob.core.windows.net/a"}
+                ]
+            },
             "not an https URL",
             id="plain-http",
         ),

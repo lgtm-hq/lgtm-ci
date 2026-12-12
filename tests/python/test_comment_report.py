@@ -249,7 +249,10 @@ def test_output_is_input_with_zero_width_spaces_only(sanitize: ModuleType) -> No
         ("www.e.x https://www.e.x/", "www~.e.x https~://www~.e.x/"),
         ("$x$ $$", "~$~x~$~ ~$~$~"),
         ("(see https://e.x/a) https://e.x/b>c", "(see https://e.x/a) https~://e.x/b>c"),
-        ("[a](https://e.x/a|b) [b](https://e.x/b)", "[a]~(https~://e.x/a|b) [b](https://e.x/b)"),
+        (
+            "[a](https://e.x/a|b) [b](https://e.x/b)",
+            "[a]~(https~://e.x/a|b) [b](https://e.x/b)",
+        ),
         (
             f"/commit/{SHA[:7]} o/r@{SHA[:7]} {SHA}",
             f"/commit/~{SHA[:7]} o/r@~{SHA[:7]} {SHA}",

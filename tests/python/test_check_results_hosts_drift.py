@@ -159,7 +159,9 @@ def test_other_blob_hosts_are_ignored(drift: ModuleType, meta: dict[str, Any]) -
     assert_that(meta["domains"]["packages"]).contains(
         "npmregistryv2prod.blob.core.windows.net",
     )
-    meta["domains"]["actions"].append("productionresultssa999.blob.core.windows.net:443")
+    meta["domains"]["actions"].append(
+        "productionresultssa999.blob.core.windows.net:443"
+    )
 
     hosts = drift.meta_results_hosts(meta)
 

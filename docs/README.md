@@ -99,6 +99,8 @@ limited to generated copies and trivial report-or-stop steps, enforced by the
 `🐚 Inline Shell` CI job. See [inline-shell.md](inline-shell.md) for the rule,
 both exceptions and the list of generated blocks.
 
+Lintro formats and checks Python code at 88 columns.
+
 Python tests are pytest functions that assert with `assertpy` and say in a
 one-line docstring what they prove, enforced by the `🧪 Test Standard` CI job
 (`scripts/ci/quality/validate_test_standard.py`). The bare-`assert` rule covers
