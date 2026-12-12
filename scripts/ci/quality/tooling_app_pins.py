@@ -53,6 +53,22 @@ HARDEN_ASSIGNMENT = re.compile(
 HARDEN_LITERAL = re.compile(rf"HARDEN_SHA='({COMMIT})'(?:[ \t]+#[^\n]*)?")
 
 
+def escape_data(value: str) -> str:
+    """Escape a value for the data part of a workflow command.
+
+    ``%``, carriage return and newline, as the runner reads them, so a
+    value taken from a workflow (a job key, a ref) cannot end the command
+    and start another on a new line.
+
+    Args:
+        value: Any text.
+
+    Returns:
+        str: The text with ``%``, CR and LF as ``%25``, ``%0D`` and ``%0A``.
+    """
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 @dataclass(frozen=True)
 class Source:
     """Where the tooling pins one action.
@@ -124,9 +140,10 @@ class Difference:
         )
 
     def text(self) -> str:
-        """Return the difference in words, both refs included."""
+        """Return the difference in words, both refs included, escaped."""
+        file, job, found = (escape_data(v) for v in (self.file, self.job, self.found))
         return (
-            f"{self.file} job `{self.job}` uses {self.action}@{self.found}, "
+            f"{file} job `{job}` uses {self.action}@{found}, "
             f"different from the tooling's {self.action}@{self.accepted} "
             f"({SOURCES[self.action].path})"
         )

@@ -64,13 +64,6 @@ jobs:
         with:
           tooling-token: ${{ secrets.LGTM_CI_TOOLING_TOKEN }}
 YAML
-	# The job hands a secret to the composite call, so it is held to the
-	# tooling's pins (#1829): its checkout is at the tooling's own commit.
-	local pinned
-	pinned="$(grep -oE 'actions/checkout@[0-9a-f]{40}' "${ACTION}")"
-	sed "s#actions/checkout@v4#${pinned}#" "${FIXTURE_WORKFLOWS}/reusable-converted.yml" \
-		>"${BATS_TEST_TMPDIR}/pinned.yml"
-	mv "${BATS_TEST_TMPDIR}/pinned.yml" "${FIXTURE_WORKFLOWS}/reusable-converted.yml"
 }
 
 run_fixture() {
@@ -478,4 +471,44 @@ PY
 	run_fixture
 	assert_failure 1
 	assert_output --partial "[app] job \`semantic-title\` env may not set \`OPENSSL_CONF\`: only the names on the reviewed list"
+}
+
+# The pin scope switch (#1829): global by default; the narrowed tooling scope
+# only for another repository, never for the tooling's own.
+
+@test "validate-tooling-token: the tooling scope is refused on the tooling's own repository" {
+	LGTM_CI_TOOLING_PIN_SCOPE=tooling run "${VALIDATOR}"
+	assert_failure 2
+	assert_output "ERROR: LGTM_CI_TOOLING_PIN_SCOPE=tooling is refused when the tooling checks its own repository; its own pins are always held by the global rule"
+}
+
+@test "validate-tooling-token: the tooling scope is refused when REPO_ROOT names this checkout" {
+	REPO_ROOT="${PROJECT_ROOT}" LGTM_CI_TOOLING_PIN_SCOPE=tooling run "${VALIDATOR}"
+	assert_failure 2
+	assert_output --partial "is refused when the tooling checks its own repository"
+}
+
+@test "validate-tooling-token: an unknown pin scope fails" {
+	write_fixture
+	REPO_ROOT="${BATS_TEST_TMPDIR}" LGTM_CI_TOOLING_PIN_SCOPE=narrow run_fixture
+	assert_failure 2
+	assert_output "ERROR: LGTM_CI_TOOLING_PIN_SCOPE must be \`global\` or \`tooling\` (unset or empty means \`global\`), found \`narrow\`"
+}
+
+@test "validate-tooling-token: the tooling scope holds a tag pin and says so once" {
+	write_fixture
+	REPO_ROOT="${BATS_TEST_TMPDIR}" LGTM_CI_TOOLING_PIN_SCOPE=tooling run_fixture
+	# The fixture hands a secret to the composite, so its job is held, and
+	# its checkout tag is not the tooling's commit; the global default passes it.
+	assert_failure 1
+	assert_output --partial "uses \`actions/checkout@v4\` in a job that takes the tooling App token"
+	run grep -c '^::notice title=tooling pin scope::' <<<"${output}"
+	assert_output "1"
+}
+
+@test "validate-tooling-token: an empty pin scope is the global default" {
+	write_fixture
+	LGTM_CI_TOOLING_PIN_SCOPE="" run_fixture
+	assert_success
+	assert_output "OK: tooling token contract satisfied (1 converted)"
 }

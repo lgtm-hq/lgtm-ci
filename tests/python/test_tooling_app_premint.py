@@ -33,10 +33,7 @@ NOT_REVIEWED = (
     f"or script (PRE_MINT_SCRIPTS) in {AMBIENT_FILE}"
 )
 NOT_LISTED = "which is not an action PRE_MINT_ACTIONS in " + AMBIENT_FILE
-OTHER_PIN = (
-    "but before the mint actions/checkout must be pinned at the full commit "
-    "the tooling pins it at in .github/actions/checkout-and-harden/action.yml ("
-)
+OTHER_PIN = "but the repository pins `actions/checkout` at more than one commit ("
 NOT_BASH = SHAPE + "its `shell:` is not `bash`"
 PILOT = ROOT / ".github" / "workflows" / "reusable-semantic-pr-title.yml"
 
@@ -599,11 +596,14 @@ def _workflow_texts() -> list[str]:
 
 
 def test_every_listed_action_is_used(ambient: ModuleType) -> None:
-    """A listed action no workflow uses any more fails here."""
+    """A pin bump that leaves a stale entry fails here."""
     texts = "\n".join(_workflow_texts())
+
+    pins = ambient.accepted_pins(ROOT / ".github" / "workflows")
 
     for action in ambient.PRE_MINT_ACTIONS:
         assert_that(texts).described_as(action).contains(f"uses: {action}@")
+        assert_that(pins[action]).described_as(action).is_length(1)
 
 
 def test_every_listed_script_is_used(ambient: ModuleType) -> None:

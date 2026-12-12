@@ -39,7 +39,8 @@ pair, and then:
 
 In a file that does not take the pair, any of these words is a ``leak``.
 
-- ``app`` (pins, #1829): held by default. In every job of a tainted file
+- ``app`` (pins, #1829, only in the opt-in tooling pin scope): held by
+  default. In every job of a tainted file
   (``tainted``: a callable file that reads any secret, or another file that
   names a tooling App secret or reads the secrets context loosely), in every
   job that contains a mint (``is_mint``) and is
@@ -911,7 +912,8 @@ def check_structure(check: Workflow, pair: bool) -> None:
         if check.called:
             check_declaration(check)
         ambient.check_ambient(check, minting)
-    check_held(check, minting)
+    if ambient.SCOPE == ambient.TOOLING:
+        check_held(check, minting)
 
 
 def check_words(check: Workflow, pair: bool) -> None:

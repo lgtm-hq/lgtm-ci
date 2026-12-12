@@ -44,6 +44,7 @@ APP_SECRETS = (
     "${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}\n"
 )
 DIRECT = "own-title.yml"
+DRIFT = "::notice title=pin different from the tooling::"
 
 # A workflow of the repository's own: no tooling, other pins.
 OWN = f"""---
@@ -242,14 +243,16 @@ def test_pin_sources_agree_with_the_minting_jobs(validator: ModuleType) -> None:
         assert_that(used[action]).described_as(action).is_equal_to({pins[action]})
 
 
-def test_the_repository_result_is_unchanged(validator: ModuleType) -> None:
-    """The real tree passes, and nothing in it differs from the tooling's pins."""
+@pytest.mark.parametrize("scope", ["global", "tooling"])
+def test_the_repository_result_is_unchanged(validator: ModuleType, scope: str) -> None:
+    """The real tree passes in both scopes, and nothing in it differs."""
     notes: list[Any] = []
 
     findings, converted = validator.validate(
         workflows_dir=ROOT / ".github" / "workflows",
         actions_dir=ROOT / ".github" / "actions",
         notes=notes,
+        scope=scope,
     )
 
     assert_that(findings).is_empty()
@@ -627,6 +630,7 @@ def test_notice_names_both_commits_and_never_fails(
     """A notice and a summary line per difference; exit status stays 0."""
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("LGTM_CI_TOOLING_PIN_SCOPE", "tooling")
     tree.write("own.yml", OWN)
     argv = ["--workflows-dir", str(tree.github / "workflows")]
     argv += ["--actions-dir", str(tree.github / "actions")]
@@ -635,7 +639,10 @@ def test_notice_names_both_commits_and_never_fails(
 
     out = capsys.readouterr().out
     assert_that(code).is_equal_to(0)
-    notices = [line for line in out.splitlines() if line.startswith("::notice")]
+    lines = out.splitlines()
+    scope_notice = [line for line in lines if "title=tooling pin scope::" in line]
+    assert_that(scope_notice).is_length(1)
+    notices = [line for line in lines if line.startswith(DRIFT)]
     for action, line in zip((CHECKOUT, HARDEN), notices, strict=True):
         assert_that(line).is_equal_to(
             "::notice title=pin different from the tooling::own.yml job `test` uses "
@@ -658,6 +665,7 @@ def test_unwritable_summary_does_not_fail(
 ) -> None:
     """The notice cannot turn a pass into a failure."""
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path))
+    monkeypatch.setenv("LGTM_CI_TOOLING_PIN_SCOPE", "tooling")
     tree.write("own.yml", OWN)
     argv = ["--workflows-dir", str(tree.github / "workflows")]
     argv += ["--actions-dir", str(tree.github / "actions")]

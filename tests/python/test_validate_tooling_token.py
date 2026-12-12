@@ -2,7 +2,6 @@
 # pylint: disable=too-many-lines  # One case per rule; split files would hide gaps.
 """Tests for the tooling token contract of the reusable workflows (#1451)."""
 
-import re
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -52,15 +51,6 @@ runs:
         echo "scripts-dir=${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts"
 """
 
-# A good tooling checkout is at the tooling's own pin: a job that reads the
-# secrets context as a whole is held to it (#1829).
-TOOLING_CHECKOUT_PIN = re.findall(
-    r"uses: actions/checkout@([0-9a-f]{40})",
-    (ROOT / ".github/actions/checkout-and-harden/action.yml").read_text(
-        encoding="utf-8",
-    ),
-)[0]
-
 CONVERTED = f"""---
 name: Converted
 on:
@@ -77,11 +67,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # v7
+        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v7
         with:
           persist-credentials: false
       - name: Checkout lgtm-ci tooling
-        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # tooling
+        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # tooling
         with:
           path: .lgtm-ci-tooling
           sparse-checkout: |
@@ -95,7 +85,7 @@ jobs:
           echo "uses: ./.github/workflows/not-a-step.yml"
 """
 
-UNCONVERTED = f"""---
+UNCONVERTED = """---
 name: Unconverted
 on:
   workflow_call:
@@ -104,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout lgtm-ci tooling
-        uses: actions/checkout@{TOOLING_CHECKOUT_PIN} # v7
+        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v7
         with:
           path: .lgtm-ci-tooling
           persist-credentials: false
@@ -761,7 +751,7 @@ UNDECLARED_HEAD = HEAD.replace(
     "    secrets:\n      LGTM_CI_TOOLING_TOKEN:\n        required: false\n",
     "",
 )
-GOOD_CHECKOUT = f"""      - uses: actions/checkout@{TOOLING_CHECKOUT_PIN}
+GOOD_CHECKOUT = f"""      - uses: actions/checkout@{SHA}
         with:
           path: .lgtm-ci-tooling
           token: {FALLBACK}
@@ -2027,7 +2017,7 @@ def helper_step(repository: str, extra: str = "") -> str:
     """A checkout of the tooling repository into another directory."""
     return (
         "      - name: Checkout readiness helper\n"
-        f"        uses: actions/checkout@{TOOLING_CHECKOUT_PIN}\n"
+        f"        uses: actions/checkout@{SHA}\n"
         "        with:\n"
         f"          repository: {repository}\n"
         "          path: .lgtm-ci-readiness\n"

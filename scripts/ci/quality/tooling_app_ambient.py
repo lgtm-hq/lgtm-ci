@@ -40,9 +40,16 @@ Rule ``app`` (ambient), in a file that takes the pair:
   ``continue-on-error`` and ``timeout-minutes`` included). Anything else is
   refused, whatever its text says.
 
-Pins (#1829). No pin is written in this file. Each listed action's accepted
-commit is read from the file of the tooling that already pins it
-(``tooling_app_pins.py``): the minting action from the block source
+Pins. No pin is written in this file. Two scopes (#1829), set per run in
+``SCOPE`` by ``validate_tooling_token.validate``:
+
+- ``GLOBAL``, the default: the accepted pin of each listed action is the
+  one every workflow in the checked directory uses (``accepted_pins``), the
+  minting action's pin in ``MINT_SOURCE`` counted too, and more than one pin
+  for an action is an error (``uses_problem``).
+- ``TOOLING``, opt-in: the commit is read from the file of the tooling that
+  already pins it (``tooling_app_pins.py``, ``tooling_pins``,
+  ``tooling_uses_problem``): the minting action from the block source
 ``scripts/ci/bootstrap/tooling-app-mint.yml``, ``actions/checkout`` from the
 ``checkout-and-harden`` composite, harden-runner from ``HARDEN_SHA`` in
 ``validate-harden-runner-action-ref.sh``. They are read under the tooling
@@ -51,9 +58,9 @@ others, sets its own pin. Renovate updates every copy of a pin in one pull
 request (the ``github-actions`` manager for workflows, regex managers for the
 other files, grouped by package name in ``renovate.json``), so a bump passes
 this check without an edit here, and a single step pinned elsewhere does not.
-The steps before the mint are held to these pins by their shape; every
-other use in a job that takes the token by ``check_held_steps``. A job that
-does not take the token may pin the three actions as it likes, and
+In the tooling scope the steps before the mint are held to these pins by
+their shape and every other use in a held job by ``check_held_steps``; a job
+that is not held may pin the three actions as it likes, and
 ``validate_tooling_token.py`` reports the difference as a notice.
 
 What this cannot stop. A reviewed remote action runs code the check cannot
@@ -73,7 +80,8 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -148,6 +156,13 @@ PRE_MINT_ACTIONS = {
     pin_sources.CHECKOUT_NAME: "the caller checkout; it runs nothing it fetches",
     MINT_NAME: "the release App mint, which release jobs need before their tooling",
 }
+PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
+# Which pin rule applies (#1829): GLOBAL, the default, is the one-commit
+# rule across the checked directory; TOOLING is the opt-in narrowed rule of
+# tooling_app_pins.py. validate_tooling_token.validate sets it per run.
+GLOBAL = "global"
+TOOLING = "tooling"
+SCOPE = GLOBAL
 # Generated blocks that may run before the mint, with their env: keys.
 PRE_MINT_BLOCKS = {
     # LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: the #1668 opt-in from vars.
@@ -381,13 +396,16 @@ def mint_uses() -> str:
     """Return the minting action and pin, as the block source writes them.
 
     Returns:
-        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``, or
-        an empty string when the source is missing or its block cannot be
-        read; ``validate_tooling_token.py`` then reports the source itself.
+        str: ``actions/create-github-app-token@<sha>`` from ``MINT_SOURCE``. In
+        the tooling scope, an empty string when the source is missing or its
+        block cannot be read (``validate_tooling_token.py`` then reports the
+        source itself); in the global scope that error is raised, as before.
     """
     try:
         lines = sync_inline_blocks.source_body("tooling-app-mint", root=SOURCE_ROOT)
     except (OSError, UnicodeDecodeError, sync_inline_blocks.MarkerError):
+        if SCOPE != TOOLING:
+            raise
         return ""
     body = "\n".join(lines)
     steps = parse(body)[0]
@@ -396,8 +414,34 @@ def mint_uses() -> str:
     return uses.text.strip() if uses is not None else ""
 
 
-def accepted_pins() -> dict[str, str]:
+def accepted_pins(directory: Path) -> dict[str, Counter[str]]:
+    """Count every pin of each listed action in a workflows directory.
+
+    The global scope. The minting action's pin in ``MINT_SOURCE`` counts too,
+    so a release mint before the tooling mint must use the same commit.
+
+    Args:
+        directory: The workflows directory under check.
+
+    Returns:
+        dict[str, Counter[str]]: How often each commit is used, per listed
+        action name.
+    """
+    pins: dict[str, Counter[str]] = {name: Counter() for name in PRE_MINT_ACTIONS}
+    paths = [*directory.glob("*.yml"), *directory.glob("*.yaml")]
+    texts = [path.read_text(encoding="utf-8", errors="replace") for path in paths]
+    texts.append(f"uses: {mint_uses()}")
+    for text in texts:
+        for name, pin in PINNED_USES.findall(text):
+            if name in pins:
+                pins[name][pin] += 1
+    return pins
+
+
+def tooling_pins() -> dict[str, str]:
     """Return the commit the tooling pins each listed action at.
+
+    The tooling scope (#1829).
 
     Read under ``SOURCE_ROOT`` (``tooling_app_pins.accepted_pins``). An action
     whose source cannot be read has no entry, so every step using it is
@@ -439,7 +483,52 @@ def env_keys(step: Node) -> set[str] | None:
     return set(fields(env))
 
 
-def uses_problem(uses: Node, pins: dict[str, str]) -> str:
+def uses_problem(uses: Node, pins: dict[str, Counter[str]]) -> str:
+    """Tell why a ``uses:`` step before the mint is not a reviewed shape.
+
+    The global scope. A listed action passes only when its ref is a full
+    commit SHA and that commit is the one and only pin the repository uses
+    for it: a branch, a tag or a commit used nowhere else is refused.
+
+    Args:
+        uses: The step's ``uses`` value node.
+        pins: The commits in use per listed action (``accepted_pins``).
+
+    Returns:
+        str: The reason, naming what was found and what to edit, or an empty
+        string for a listed action at the repository's one pin.
+    """
+    found = uses.text.strip() if uses.kind == SCALAR else f"a {uses.kind}"
+    name = found.partition("@")[0]
+    if name not in PRE_MINT_ACTIONS:
+        accepted = ", ".join(
+            f"{action}@{commit}"
+            for action, commits in sorted(pins.items())
+            for commit in sorted(commits)
+        )
+        return (
+            f"it uses `{found}`, which is not an action PRE_MINT_ACTIONS in "
+            f"{THIS_FILE} allows before the mint (accepted: {accepted})"
+        )
+    ref = found.partition("@")[2]
+    if len(pins[name]) == 1 and ref in pins[name]:
+        return ""
+    if len(pins[name]) <= 1:
+        expected = ", ".join(f"{name}@{commit}" for commit in pins[name]) or "none"
+        return (
+            f"it uses `{found}`, but before the mint {name} must be pinned at "
+            f"the full commit the repository uses for it (found: {expected})"
+        )
+    common = pins[name].most_common()
+    counts = ", ".join(f"{commit} x{count}" for commit, count in common)
+    return (
+        f"it uses `{found}`, but the repository pins `{name}` at more than one "
+        f"commit ({counts}); every copy must be the same commit, as a Renovate "
+        f"bump leaves them (for {MINT_NAME} the source is {MINT_SOURCE})"
+    )
+
+
+def tooling_uses_problem(uses: Node, pins: dict[str, str]) -> str:
     """Tell why a ``uses:`` step before the mint is not a reviewed shape.
 
     A listed action passes only when its ref is exactly the full commit the
@@ -448,19 +537,20 @@ def uses_problem(uses: Node, pins: dict[str, str]) -> str:
 
     Args:
         uses: The step's ``uses`` value node.
-        pins: The accepted commit per listed action (``accepted_pins``).
+        pins: The accepted commit per listed action (``tooling_pins``).
 
     Returns:
         str: The reason, naming what was found and what to edit, or an empty
         string for a listed action at the tooling's pin.
     """
     found = uses.text.strip() if uses.kind == SCALAR else f"a {uses.kind}"
+    shown = pin_sources.escape_data(found)
     name = found.partition("@")[0]
     if name not in PRE_MINT_ACTIONS:
         listed = [f"{action}@{commit}" for action, commit in sorted(pins.items())]
         accepted = ", ".join(listed)
         return (
-            f"it uses `{found}`, which is not an action PRE_MINT_ACTIONS in "
+            f"it uses `{shown}`, which is not an action PRE_MINT_ACTIONS in "
             f"{THIS_FILE} allows before the mint (accepted: {accepted})"
         )
     accepted = pins.get(name, "")
@@ -469,7 +559,7 @@ def uses_problem(uses: Node, pins: dict[str, str]) -> str:
     source = pin_sources.SOURCES[name].path
     expected = f"{name}@{accepted}" if accepted else "none could be read"
     return (
-        f"it uses `{found}`, but before the mint {name} must be pinned at the "
+        f"it uses `{shown}`, but before the mint {name} must be pinned at the "
         f"full commit the tooling pins it at in {source} ({expected}); a "
         "workflow cannot choose another, and a Renovate bump moves both together"
     )
@@ -499,12 +589,13 @@ def run_problem(step: Node) -> str:
     return ""
 
 
-def shape_problem(step: Node, pins: dict[str, str]) -> str:
+def shape_problem(step: Node, judge: Callable[[Node], str]) -> str:
     """Tell why a step before the mint is not a reviewed shape.
 
     Args:
         step: The step mapping.
-        pins: The accepted commits per listed action (``accepted_pins``).
+        judge: Tells why a ``uses`` value is refused, for the scope in force
+            (``uses_problem`` or ``tooling_uses_problem``).
 
     Returns:
         str: The reason, or an empty string for a reviewed shape.
@@ -517,23 +608,23 @@ def shape_problem(step: Node, pins: dict[str, str]) -> str:
     extra = sorted(set(fields(step)) - allowed_keys)
     if extra:
         return f"it sets `{extra[0]}`"
-    return uses_problem(uses, pins) if uses is not None else run_problem(step)
+    return judge(uses) if uses is not None else run_problem(step)
 
 
 def check_steps_before_mint(
     check: Workflow,
     steps: list[Node],
-    pins: dict[str, str],
+    judge: Callable[[Node], str],
 ) -> None:
     """Hold every step before the check step to a reviewed shape.
 
     Args:
         check: The workflow check.
         steps: The steps of a minting job before its check step.
-        pins: The accepted commits per listed action (``accepted_pins``).
+        judge: Tells why a ``uses`` value is refused (``shape_problem``).
     """
     for step in steps:
-        problem = shape_problem(step, pins)
+        problem = shape_problem(step, judge)
         if not problem:
             continue
         check.fail(
@@ -564,7 +655,7 @@ def check_held_steps(check: Workflow, steps: list[Node]) -> None:
         check: The workflow check.
         steps: The steps to hold.
     """
-    pins = accepted_pins()
+    pins = tooling_pins()
     for step in steps:
         action, ref = pin_sources.listed_uses(step)
         if not action or (action in pins and ref == pins[action]):
@@ -573,7 +664,7 @@ def check_held_steps(check: Workflow, steps: list[Node]) -> None:
         accepted = "none could be read"
         if action in pins:
             accepted = f"{action}@{pins[action]}"
-        found = (descend(step, "uses") or step).text.strip()
+        found = pin_sources.escape_data((descend(step, "uses") or step).text.strip())
         check.fail(
             step.line,
             "app",
@@ -581,6 +672,25 @@ def check_held_steps(check: Workflow, steps: list[Node]) -> None:
             f"tooling App token; every use of {action} in such a job must be the "
             f"full commit the tooling pins it at in {source} ({accepted})",
         )
+
+
+def scope_judge(check: Workflow, minting: bool) -> Callable[[Node], str]:
+    """Return the judge of a ``uses:`` before the mint for the scope in force.
+
+    Args:
+        check: The workflow check.
+        minting: Whether the file has a minting job (only then are pins read).
+
+    Returns:
+        Callable[[Node], str]: ``uses_problem`` over the directory's counted
+        pins (global, as before #1829), or ``tooling_uses_problem`` over the
+        tooling's pins.
+    """
+    if SCOPE == TOOLING:
+        pins = tooling_pins() if minting else {}
+        return lambda uses: tooling_uses_problem(uses, pins)
+    counted = accepted_pins(check.path.parent) if minting else {}
+    return lambda uses: uses_problem(uses, counted)
 
 
 def check_ambient(check: Workflow, minting: list[tuple[Node, Node, int]]) -> None:
@@ -595,7 +705,7 @@ def check_ambient(check: Workflow, minting: list[tuple[Node, Node, int]]) -> Non
     for where, env, job in env_mappings(check.root):
         check_env(check, where, env, job is None or id(job) in minting_jobs)
     check_defaults(check)
-    pins = accepted_pins() if minting else {}
+    judge = scope_judge(check, bool(minting))
     for job, steps, target in minting:
         container = fields(job).get("container")
         if container is not None:
@@ -606,4 +716,4 @@ def check_ambient(check: Workflow, minting: list[tuple[Node, Node, int]]) -> Non
                 "`container:`; its options, image and expressions could hand the "
                 "mint an input",
             )
-        check_steps_before_mint(check, steps.items[:target], pins)
+        check_steps_before_mint(check, steps.items[:target], judge)

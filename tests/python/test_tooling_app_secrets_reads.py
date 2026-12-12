@@ -10,14 +10,13 @@ tooling's pins. A workflow that reads only literal, unrelated secrets is not.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from assertpy import assert_that
-from tooling_app_tree import PILOT, ROOT, VALIDATOR, Tree, accepted
+from tooling_app_tree import PILOT, VALIDATOR, Tree, accepted, scratch_tooling
 
 OTHER = "0123456789abcdef0123456789abcdef01234567"
 HARDEN = "step-security/harden-runner"
@@ -188,19 +187,6 @@ def test_classification_reads_before_names(validator: ModuleType, tree: Tree) ->
 # The mint source is read like the other two anchors.
 
 
-def _scratch_tooling(root: Path, sync: ModuleType) -> None:
-    """Copy every block source and pin source the validator reads."""
-    sources = {block.script for block in sync.BLOCKS.values()}
-    sources |= set(sync.PROFILE_BLOCKS.values())
-    sources |= {
-        "scripts/ci/actions/validate-harden-runner-action-ref.sh",
-        ".github/actions/checkout-and-harden/action.yml",
-    }
-    for source in sorted(sources):
-        (root / source).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / source, root / source)
-
-
 def test_a_missing_mint_source_is_a_failure_on_that_file(
     tree: Tree,
     tmp_path: Path,
@@ -210,10 +196,11 @@ def test_a_missing_mint_source_is_a_failure_on_that_file(
     """No traceback: an error on the source, and on each mint it would check."""
     ambient = tree.validator.app.ambient
     root = tmp_path / "tooling"
-    _scratch_tooling(root, ambient.sync_inline_blocks)
+    scratch_tooling(root, ambient.sync_inline_blocks)
     (root / MINT_SOURCE).unlink()
     monkeypatch.setattr(ambient, "SOURCE_ROOT", root)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("LGTM_CI_TOOLING_PIN_SCOPE", "tooling")
     argv = ["--workflows-dir", str(tree.github / "workflows")]
     argv += ["--actions-dir", str(tree.github / "actions")]
 
