@@ -3,11 +3,13 @@
 # Purpose: Setup Python environment with uv
 #
 # Required environment variables:
-#   STEP - Which step to run: uv-version, python-install, python-version, or deps
+#   STEP - Which step to run: uv-version, python-install, python-version, deps, or prune
 #   PYTHON_VERSION - Python version to install (required for python-install step)
 #
-# Optional environment variables (deps step):
-#   EXTRAS - Comma-separated uv extras to install (e.g. "dev,full")
+# Optional environment variables:
+#   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full")
+#   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
+#   CACHE_OS, CACHE_ARCH - Runner OS and architecture for the cache (python-install)
 #
 # The deps step always installs with `uv sync --frozen` (#1021). A plain
 # `uv sync` validates the lockfile against pyproject.toml first and, when it
@@ -35,6 +37,24 @@ python-install)
 	: "${PYTHON_VERSION:?PYTHON_VERSION is required}"
 	uv python install "$PYTHON_VERSION"
 	echo "Python $PYTHON_VERSION installed"
+
+	# Outside Actions there is no cache step to consume the platform output.
+	if [[ -z "${GITHUB_OUTPUT:-}" ]]; then
+		exit 0
+	fi
+
+	# Source-built wheels depend on the image's C library. Reuse the kcov
+	# image and release identity, or ImageOS alone on runners without os-release.
+	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	# shellcheck source=../lib/testing/kcov_cache.sh
+	source "$script_dir/../lib/testing/kcov_cache.sh"
+	image="$(kcov_cache_os_part)"
+	image="${image:-${ImageOS:-}}"
+	if [[ "$image" =~ ^[A-Za-z0-9._-]+$ && -n "${CACHE_OS:-}" && -n "${CACHE_ARCH:-}" ]]; then
+		echo "platform=$CACHE_OS-$CACHE_ARCH-$image" >>"$GITHUB_OUTPUT"
+	else
+		echo "Skipping uv cache because the runner platform is unknown"
+	fi
 	;;
 
 python-version)
@@ -90,6 +110,15 @@ deps)
 		uv pip install -r requirements.txt
 	else
 		echo "No dependency file found, skipping install"
+	fi
+	;;
+
+prune)
+	# actions/cache saves at job end only on a miss or a fallback restore.
+	if [[ "${UV_LINK_MODE:-}" == "symlink" ]]; then
+		echo "Skipping prune because the environment links into the uv cache"
+	elif [[ "${CACHE_HIT:-}" != "true" ]]; then
+		uv cache prune --ci || echo "::warning::uv cache prune --ci failed"
 	fi
 	;;
 

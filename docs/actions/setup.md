@@ -37,9 +37,16 @@ Omit `uv-version` to use the Renovate-managed action default.
 
 **Outputs:** `python-version`, `uv-version`, `cache-hit`.
 
-Auto-installs dependencies from `pyproject.toml`, `uv.lock`, or
-`requirements.txt`; caches uv dependencies and virtual environments. Uses
-[astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) under the hood.
+The action uses [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) and installs
+dependencies from `pyproject.toml`, `uv.lock`, or `requirements.txt`. It caches only
+`~/.cache/uv`. Each fresh workspace creates its own virtual environment.
+Self-hosted macOS and Windows runners without an image identity skip the uv cache.
+
+Before a cache save, `uv cache prune --ci` keeps wheels built from source and drops
+pre-built wheels, which the next run downloads again. The action skips pruning with
+`UV_LINK_MODE=symlink` because the environment links to files in the cache.
+With `install-dependencies: "false"`, the action leaves pruning to the caller, so later
+installs can save an unpruned cache until restore and save are split (#1442).
 
 ## setup-node
 

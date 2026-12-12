@@ -14,10 +14,14 @@ step on every key except `name`: `id`, `uses`, `with`, `run`, `shell`,
 - An `if:` that reads only inputs run-pytest lacks is evaluated against the
   defaults (with gha_expr): true means run-pytest's step carries no `if:`,
   false means the step is not inlined. An `if:` that reads only inputs
-  run-pytest declares is compared as written. Anything else fails closed.
+  run-pytest declares is compared as written. The cache and prune guards
+  retain the exact platform check after evaluating their defaulted inputs.
+  Anything else fails closed.
 - `hashFiles(...)` arguments compare as a list of literal patterns, so a
   multi-line default and separate quoted arguments are equal when they list
   the same globs. A non-literal argument fails closed.
+- The one extra step before pruning installs pytest plugins. Compare its
+  full shape too, so no other step can slip into the setup block.
 - The block is bounded: run-pytest's first N steps must be the N expected
   steps, and no later run-pytest step may be setup-equivalent (run
   setup-python.sh or use an action setup-python uses). A step removed from or
@@ -41,6 +45,13 @@ import yaml
 from expr_scan import unquoted
 from gha_expr import ExpressionError, Value, evaluate, tokenize
 
+PLATFORM_GUARD = "steps.py.outputs.platform != ''"
+PYTEST_SETUP: dict[str, object] = {
+    "shell": "bash",
+    "working-directory": "${{ inputs.working-directory }}",
+    "env": {"STEP": "setup", "COVERAGE": "${{ inputs.coverage }}"},
+    "run": 'bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"',
+}
 IGNORED_KEYS = frozenset({"name"})
 # Any reference to the setup script by file name, whatever path spells it.
 SETUP_SCRIPT_NAME = "setup-python.sh"
@@ -298,11 +309,25 @@ def expected_steps(
     for step in setup["runs"]["steps"]:
         body = {k: v for k, v in step.items() if k not in IGNORED_KEYS}
         if "if" in body:
-            verdict = resolve_condition(as_text(body["if"]), defaults)
+            condition = as_text(body["if"])
+            inputs = condition
+            if step.get("id") == "cache" or step.get("env", {}).get("STEP") == "prune":
+                inputs = condition.removesuffix(f" && {PLATFORM_GUARD}")
+            guarded = inputs != condition
+            if guarded and "||" in inputs:
+                raise UnsupportedError(
+                    f"if: {condition!r} may bypass the platform guard"
+                )
+            verdict = resolve_condition(condition=inputs, defaults=defaults)
             if verdict is False:
                 continue
             if verdict is True:
-                del body["if"]
+                if guarded:
+                    body["if"] = PLATFORM_GUARD
+                else:
+                    del body["if"]
+        if step.get("env", {}).get("STEP") == "prune":
+            steps.append(PYTEST_SETUP)
         steps.append({k: substitute(v, defaults) for k, v in body.items()})
     return steps
 

@@ -15,7 +15,7 @@ setup() {
 	save_path
 	export WORK_DIR="${BATS_TEST_TMPDIR}/work"
 	mkdir -p "$WORK_DIR"
-	unset EXTRAS
+	unset EXTRAS UV_LINK_MODE
 	mock_command_record uv
 }
 
@@ -113,4 +113,74 @@ _run_deps() {
 	assert_output --partial "No dependency file found"
 	run _uv_calls
 	assert_output ""
+}
+
+@test "setup-python prune: prune the uv cache for CI on a miss or fallback restore" {
+	for hit in '' false; do
+		mock_command_record uv
+		run env STEP=prune CACHE_HIT="$hit" bash "$SCRIPT"
+		assert_success
+		run _uv_calls
+		assert_output "cache prune --ci"
+	done
+}
+
+@test "setup-python prune: an exact hit has no post-job save" {
+	run env STEP=prune CACHE_HIT=true bash "$SCRIPT"
+	assert_success
+	run _uv_calls
+	assert_output ""
+}
+
+@test "setup-python prune: warn if cache maintenance fails" {
+	mock_command_record uv "" 1
+	run env STEP=prune CACHE_HIT=false bash "$SCRIPT"
+	assert_success
+	assert_output --partial "::warning::uv cache prune --ci failed"
+}
+
+@test "setup-python prune: symlink installs need the cache for imports" {
+	run env STEP=prune CACHE_HIT=false UV_LINK_MODE=symlink bash "$SCRIPT"
+	assert_success
+	assert_output --partial "environment links into the uv cache"
+	run _uv_calls
+	assert_output ""
+}
+
+@test "setup-python: cache platform separates architecture, image and OS release" {
+	export OS_RELEASE_FILE="$WORK_DIR/os-release" GITHUB_OUTPUT="$WORK_DIR/output"
+	export STEP=python-install PYTHON_VERSION=3.12 CACHE_OS=Linux CACHE_ARCH=ARM64 ImageOS=ubuntu24
+	printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"$OS_RELEASE_FILE"
+	run bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output 'platform=Linux-ARM64-ubuntu24-ubuntu24.04'
+}
+
+@test "setup-python: a runner without os-release can use ImageOS alone" {
+	export OS_RELEASE_FILE="$WORK_DIR/missing" GITHUB_OUTPUT="$WORK_DIR/output"
+	run env STEP=python-install PYTHON_VERSION=3.12 CACHE_OS=macOS CACHE_ARCH=X64 ImageOS=macos15 bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output 'platform=macOS-X64-macos15'
+}
+
+@test "setup-python: without an image identity no shared cache key is emitted" {
+	export OS_RELEASE_FILE="$WORK_DIR/missing" GITHUB_OUTPUT="$WORK_DIR/output"
+	touch "$GITHUB_OUTPUT"
+	run env STEP=python-install PYTHON_VERSION=3.12 CACHE_OS=Linux CACHE_ARCH=X64 ImageOS= bash "$SCRIPT"
+	assert_success
+	assert_output --partial 'Skipping uv cache'
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+}
+
+@test "setup-python: outside Actions python-install needs no GITHUB_OUTPUT" {
+	unset GITHUB_OUTPUT
+	export OS_RELEASE_FILE="$WORK_DIR/missing"
+	run env STEP=python-install PYTHON_VERSION=3.12 CACHE_OS=Linux CACHE_ARCH=X64 ImageOS=ubuntu24 bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Python 3.12 installed"
+	run _uv_calls
+	assert_output "python install 3.12"
 }
