@@ -138,7 +138,9 @@ def classify_uses(text: str) -> tuple[str, str]:
     return OTHER, target
 
 
-def classify_path(node: Node | None) -> str:  # pylint: disable=too-many-return-statements
+def classify_path(  # pylint: disable=too-many-return-statements
+    node: Node | None,
+) -> str:
     """Tell where a step's ``with.path`` points.
 
     Args:

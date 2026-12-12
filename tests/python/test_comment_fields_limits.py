@@ -124,7 +124,9 @@ def test_github_links_are_inert_code(
 
 def test_github_links_are_named_in_the_log(fields: ModuleType) -> None:
     """The job log says why the value is not a link; no warning is raised."""
-    lines = fields.log_lines(fields.parse("A: x\nTicket: https://github.com/o/r/issues/1"))
+    lines = fields.log_lines(
+        fields.parse("A: x\nTicket: https://github.com/o/r/issues/1")
+    )
 
     assert_that(lines).contains(
         "comment-fields: line 2: a link to GitHub is shown as text, not as a link, "

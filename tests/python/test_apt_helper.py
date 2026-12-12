@@ -2879,7 +2879,9 @@ def test_early_dns_warning_survives_a_flood(run_helper: Callable[..., Result]) -
 
 def test_signature_split_across_reads_is_found(streamer: ModuleType) -> None:
     """A signature cut in two by the pipe reads is still matched."""
-    matcher = streamer._Matcher(["Temporary failure resolving"])  # pylint: disable=protected-access
+    matcher = streamer._Matcher(  # pylint: disable=protected-access
+        ["Temporary failure resolving"]
+    )
     cut = UPDATE_DNS_WARNING.index("failure") + 3
     first, second = UPDATE_DNS_WARNING[:cut], UPDATE_DNS_WARNING[cut:]
 
@@ -2893,7 +2895,9 @@ def test_signature_split_across_reads_is_found(streamer: ModuleType) -> None:
 
 def test_signature_in_an_endless_line_is_found(streamer: ModuleType) -> None:
     """A line longer than ``MAX_LINE_BYTES`` is matched, also across its cut."""
-    matcher = streamer._Matcher(["Could not connect"])  # pylint: disable=protected-access
+    matcher = streamer._Matcher(  # pylint: disable=protected-access
+        ["Could not connect"]
+    )
     filler = b"x" * (streamer.MAX_LINE_BYTES + 10)
 
     matcher.feed(filler + b"Could not")
