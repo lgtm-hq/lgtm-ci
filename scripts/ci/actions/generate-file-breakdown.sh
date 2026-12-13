@@ -20,6 +20,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # shellcheck source=../lib/github/comment_chrome.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/github/comment_chrome.sh"
 # shellcheck source=../lib/github/comment_sanitize.sh
@@ -103,7 +106,7 @@ step_fetch() {
 	: "${PR_FILES_JSON:?PR_FILES_JSON is required}"
 
 	if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-		echo "::error::PR_NUMBER must be numeric, got: ${PR_NUMBER}" >&2
+		github_annotation "::error::PR_NUMBER must be numeric, got: ${PR_NUMBER}" >&2
 		exit 1
 	fi
 
@@ -126,11 +129,11 @@ step_generate() {
 	local max_rows="${MAX_ROWS:-50}"
 
 	if [[ ! -f "$PR_FILES_JSON" ]]; then
-		echo "::error::PR files payload not found: ${PR_FILES_JSON}" >&2
+		github_annotation "::error::PR files payload not found: ${PR_FILES_JSON}" >&2
 		exit 1
 	fi
 	if ! jq -e 'type == "array"' "$PR_FILES_JSON" >/dev/null 2>&1; then
-		echo "::error::PR files payload is not a JSON array: ${PR_FILES_JSON}" >&2
+		github_annotation "::error::PR files payload is not a JSON array: ${PR_FILES_JSON}" >&2
 		exit 1
 	fi
 	# Normalize: reject non-numeric/zero, strip leading zeros (jq --argjson
@@ -370,7 +373,7 @@ generate)
 	step_generate
 	;;
 *)
-	echo "::error::Unknown STEP: ${STEP} (expected fetch or generate)" >&2
+	github_annotation "::error::Unknown STEP: ${STEP} (expected fetch or generate)" >&2
 	exit 1
 	;;
 esac

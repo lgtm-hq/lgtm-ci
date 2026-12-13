@@ -8,18 +8,21 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${STEP:?STEP is required}"
 
 case "$STEP" in
 node-version)
 	version=$(node --version | sed 's/^v//')
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "Node.js version: $version"
 	;;
 
 bun-version)
 	version=$(bun --version)
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "Bun version: $version"
 	;;
 
@@ -30,7 +33,7 @@ bun-cache)
 	else
 		cache_dir="${HOME}/.bun/install/cache"
 	fi
-	echo "dir=$cache_dir" >>"$GITHUB_OUTPUT"
+	set_github_output dir "$cache_dir"
 	;;
 
 deps)

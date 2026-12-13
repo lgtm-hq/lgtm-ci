@@ -45,6 +45,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
@@ -124,7 +127,7 @@ if ! download_with_retries "$archive_url" "${workdir}/${archive_name}" \
 	"$SYFT_DOWNLOAD_ATTEMPTS"; then
 	# download_with_retries has already logged the HTTP status, curl exit code
 	# and whether it gave up early (not retryable) or ran out of attempts.
-	echo "::error::Failed to download ${archive_name} (see the download error above)" >&2
+	github_annotation "::error::Failed to download ${archive_name} (see the download error above)" >&2
 	exit 1
 fi
 
@@ -137,7 +140,7 @@ supply_chain_verify_sha256 "${workdir}/${archive_name}" \
 log_info "Checksum verified for ${archive_name}"
 
 if ! tar -xzf "${workdir}/${archive_name}" -C "$workdir" syft; then
-	echo "::error::Failed to extract syft from ${archive_name}" >&2
+	github_annotation "::error::Failed to extract syft from ${archive_name}" >&2
 	exit 1
 fi
 

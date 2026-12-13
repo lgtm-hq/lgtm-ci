@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 LIVE="${LIVE:-0}"
 RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}"
 CHECKSUMS_FILE="${CHECKSUMS_FILE:-}"
@@ -45,10 +48,10 @@ if [[ "$LIVE" != "1" ]]; then
 	[[ -n "$SIGNER_REPO" ]] || missing+=("signer-repo")
 	[[ -n "$SIGNER_WORKFLOW" ]] || missing+=("signer-workflow")
 	if ((${#missing[@]} > 0)); then
-		echo "::notice::${missing[*]} empty; a live publish with these inputs would be refused. Set checksums-file, signer-repo and signer-workflow before switching dry-run off."
+		github_annotation "::notice::${missing[*]} empty; a live publish with these inputs would be refused. Set checksums-file, signer-repo and signer-workflow before switching dry-run off."
 	fi
 	if [[ "$ACCESS" != "public" && ("$PROVENANCE" == "1" || "$POST_PUBLISH_VERIFY" == "1") ]]; then
-		echo "::notice::access is '$ACCESS' with provenance or post-publish-verify on; a live publish with these inputs would be refused (see the access input)."
+		github_annotation "::notice::access is '$ACCESS' with provenance or post-publish-verify on; a live publish with these inputs would be refused (see the access input)."
 	fi
 	exit 0
 fi
@@ -68,7 +71,7 @@ if [[ -z "$SIGNER_WORKFLOW" ]]; then
 fi
 if [[ "$ACCESS" != "public" && ("$PROVENANCE" == "1" || "$POST_PUBLISH_VERIFY" == "1") ]]; then
 	problems+=("access is '$ACCESS' but provenance and/or post-publish-verify is on: npm issues automatic provenance only for public packages from public repositories, and post-publish verification reads the registry unauthenticated (trusted publishing authenticates publish commands only), so a restricted package would publish irreversibly and then always fail verification. Set access: public, or set provenance: false and post-publish-verify: false and verify the restricted package another way.")
-	echo "::error::npm package-set: access '$ACCESS' is incompatible with provenance / post-publish verification (public packages only). Nothing was published."
+	github_annotation "::error::npm package-set: access '$ACCESS' is incompatible with provenance / post-publish verification (public packages only). Nothing was published."
 fi
 
 if ((${#problems[@]} > 0)); then

@@ -26,6 +26,9 @@
 [[ -n "${_LGTM_CI_PLAYWRIGHT_INSTALL_STEP_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_PLAYWRIGHT_INSTALL_STEP_LOADED=1
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 _PLAYWRIGHT_INSTALL_STEP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 if ! declare -F set_github_output >/dev/null 2>&1; then
 	# shellcheck source=../actions.sh
@@ -53,7 +56,7 @@ playwright_parse_launcher() {
 	refused="${launcher//[$_PLAYWRIGHT_LAUNCHER_ALLOWED]/}"
 	if [[ -n "$refused" ]]; then
 		# printf %q shows a newline or other control character visibly.
-		printf '%s\n' "::error title=Playwright launcher::launcher must be a plain command and its arguments separated by spaces; shell metacharacters, quotes, globs, tabs and newlines are refused (got $(printf '%q' "$refused"))" >&2
+		github_annotation "::error title=Playwright launcher::launcher must be a plain command and its arguments separated by spaces; shell metacharacters, quotes, globs, tabs and newlines are refused (got $(printf '%q' "$refused"))" >&2
 		return 2
 	fi
 	local IFS=' '
@@ -98,7 +101,7 @@ playwright_launcher_version() {
 # the package manager, so they print as they are, with printf (#1800).
 # Usage: playwright_launcher_failed <launcher...>
 playwright_launcher_failed() {
-	printf '%s\n' "::error title=Playwright launcher::'$* --version' failed or was not found: install Playwright (the playwright PyPI package or @playwright/test) before this step, and check that the launcher runs in the working directory" >&2
+	github_annotation "::error title=Playwright launcher::'$* --version' failed or was not found: install Playwright (the playwright PyPI package or @playwright/test) before this step, and check that the launcher runs in the working directory" >&2
 }
 
 # The cache-key step: write the cache-key and cache-path outputs for
@@ -142,7 +145,7 @@ playwright_step_cache_key() {
 playwright_refuse_control_browsers_path() {
 	local value="${PLAYWRIGHT_BROWSERS_PATH-}"
 	if [[ "$value" == *[[:cntrl:]]* ]]; then
-		printf '%s\n' "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(playwright_shown "$value") holds a control character; set a browser directory without one" >&2
+		github_annotation "::error title=Playwright browsers path::PLAYWRIGHT_BROWSERS_PATH $(playwright_shown "$value") holds a control character; set a browser directory without one" >&2
 		return 2
 	fi
 }

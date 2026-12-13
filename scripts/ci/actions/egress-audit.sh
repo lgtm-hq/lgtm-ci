@@ -10,6 +10,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 case "$STEP" in
@@ -20,7 +26,7 @@ setup)
 	# Create log directory
 	EGRESS_LOG_DIR="${RUNNER_TEMP}/egress-audit"
 	mkdir -p "$EGRESS_LOG_DIR"
-	echo "log-dir=$EGRESS_LOG_DIR" >>"$GITHUB_OUTPUT"
+	set_github_output log-dir "$EGRESS_LOG_DIR"
 
 	# Parse allowed domains into a normalized list
 	# Convert to newline-separated, remove empty lines and whitespace
@@ -42,10 +48,8 @@ audit)
 	EGRESS_LOG_DIR="${RUNNER_TEMP}/egress-audit"
 	EGRESS_LOG="$EGRESS_LOG_DIR/egress.log"
 	touch "$EGRESS_LOG"
-	{
-		echo "egress-log=$EGRESS_LOG"
-		echo "violations-detected=false"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output egress-log "$EGRESS_LOG"
+	set_github_output violations-detected "false"
 
 	if [[ "$MODE" == "block" ]]; then
 		echo "::notice::Egress blocking is configured via harden-runner action"
@@ -63,7 +67,7 @@ report)
 
 	# Validate that setup step ran first
 	if [[ ! -f "$EGRESS_LOG_DIR/allowed-domains.txt" ]]; then
-		echo "::error::Setup step must run before report. Missing: $EGRESS_LOG_DIR/allowed-domains.txt"
+		github_annotation "::error::Setup step must run before report. Missing: $EGRESS_LOG_DIR/allowed-domains.txt"
 		exit 1
 	fi
 
@@ -71,7 +75,7 @@ report)
 		{
 			echo "## Egress Audit Report"
 			echo ""
-			echo "**Mode:** $MODE"
+			printf '%s\n' "**Mode:** $MODE"
 			echo ""
 			echo "### Allowed Domains"
 			echo ""

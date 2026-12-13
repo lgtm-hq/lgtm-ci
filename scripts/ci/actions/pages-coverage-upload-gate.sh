@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/pages_coverage.sh
 source "$SCRIPT_DIR/../lib/pages_coverage.sh"
@@ -15,5 +18,5 @@ REF="${GITHUB_REF:-}"
 should_upload=$(resolve_pages_coverage_should_upload "$UPLOAD_ON" "$EVENT" "$REF")
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "should-upload=${should_upload}" >>"$GITHUB_OUTPUT"
+	set_github_output should-upload "${should_upload}"
 fi

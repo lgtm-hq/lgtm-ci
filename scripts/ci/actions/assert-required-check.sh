@@ -13,14 +13,20 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
+
+# shellcheck source=../lib/github/output.sh
+source "$SCRIPT_DIR/../lib/github/output.sh"
 
 write_gate_outputs() {
 	local exit_code="$1"
 	local status="$2"
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-		echo "exit-code=${exit_code}" >>"${GITHUB_OUTPUT}"
-		echo "status=${status}" >>"${GITHUB_OUTPUT}"
+		set_github_output exit-code "${exit_code}"
+		set_github_output status "${status}"
 	fi
 }
 
@@ -33,19 +39,19 @@ fi
 STATUS_EXPECTED="${STATUS_EXPECTED:-passed}"
 
 if [[ "${UPSTREAM_RESULT}" != "success" ]]; then
-	echo "::error::Upstream job failed (result=${UPSTREAM_RESULT})"
+	github_annotation "::error::Upstream job failed (result=${UPSTREAM_RESULT})"
 	write_gate_outputs 1 failed
 	exit 1
 fi
 
 if [[ -n "${PASSED_OUTPUT:-}" && "${PASSED_OUTPUT}" != "true" ]]; then
-	echo "::error::Upstream passed output is not true (passed=${PASSED_OUTPUT})"
+	github_annotation "::error::Upstream passed output is not true (passed=${PASSED_OUTPUT})"
 	write_gate_outputs 1 failed
 	exit 1
 fi
 
 if [[ -n "${STATUS_OUTPUT:-}" && "${STATUS_OUTPUT}" != "${STATUS_EXPECTED}" ]]; then
-	echo "::error::Upstream status is not ${STATUS_EXPECTED} (status=${STATUS_OUTPUT})"
+	github_annotation "::error::Upstream status is not ${STATUS_EXPECTED} (status=${STATUS_OUTPUT})"
 	write_gate_outputs 1 failed
 	exit 1
 fi
@@ -54,7 +60,7 @@ if [[ -n "${RESULTS_DIR:-}" ]]; then
 	# shellcheck source=../lib/testing/results.sh
 	source "$SCRIPT_DIR/../lib/testing/results.sh"
 	if [[ ! -d "${RESULTS_DIR}" ]]; then
-		echo "::error::results directory not found: ${RESULTS_DIR}"
+		github_annotation "::error::results directory not found: ${RESULTS_DIR}"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
@@ -63,29 +69,29 @@ if [[ -n "${RESULTS_DIR:-}" ]]; then
 		find "${RESULTS_DIR}" -type f -name 'results.json' | LC_ALL=C sort
 	)
 	if [[ -n "${EXPECTED_COUNT:-}" && ! "${EXPECTED_COUNT}" =~ ^[0-9]+$ ]]; then
-		echo "::error::EXPECTED_COUNT must be a non-negative integer (got '${EXPECTED_COUNT}')"
+		github_annotation "::error::EXPECTED_COUNT must be a non-negative integer (got '${EXPECTED_COUNT}')"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
 	if [[ -n "${EXPECTED_COUNT:-}" && "${#legs[@]}" -ne "${EXPECTED_COUNT}" ]]; then
-		echo "::error::Expected ${EXPECTED_COUNT} results.json legs under ${RESULTS_DIR}, found ${#legs[@]}"
+		github_annotation "::error::Expected ${EXPECTED_COUNT} results.json legs under ${RESULTS_DIR}, found ${#legs[@]}"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
 	if [[ "${#legs[@]}" -eq 0 ]]; then
-		echo "::error::No results.json found under ${RESULTS_DIR}"
+		github_annotation "::error::No results.json found under ${RESULTS_DIR}"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
 	for leg in "${legs[@]}"; do
 		if ! results_v1_validate "$leg"; then
-			echo "::error::${leg} does not conform to results.v1"
+			github_annotation "::error::${leg} does not conform to results.v1"
 			write_gate_outputs 1 failed
 			exit 1
 		fi
 		leg_status="$(jq -r .status "$leg")"
 		if [[ "$leg_status" != "passed" && "$leg_status" != "no-tests" ]]; then
-			echo "::error::${leg} reports status ${leg_status} ($(jq -c .counts "$leg"))"
+			github_annotation "::error::${leg} reports status ${leg_status} ($(jq -c .counts "$leg"))"
 			write_gate_outputs 1 failed
 			exit 1
 		fi

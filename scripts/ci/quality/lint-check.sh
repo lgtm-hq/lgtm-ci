@@ -56,7 +56,7 @@ check)
 	# Set output for GitHub Actions if available
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		{
-			echo "exit-code=$EXIT_CODE"
+			printf '%s\n' "exit-code=$EXIT_CODE"
 			if [[ $EXIT_CODE -eq 0 ]]; then
 				echo "status=passed"
 			else

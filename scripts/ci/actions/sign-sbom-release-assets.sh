@@ -15,6 +15,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
 source "$SCRIPT_DIR/../lib/actions.sh"
@@ -35,7 +38,7 @@ esac
 : "${SBOM_DIR:?SBOM_DIR is required}"
 
 if [[ ! -d "${SBOM_DIR}" ]]; then
-	echo "::error::SBOM directory not found: ${SBOM_DIR}" >&2
+	github_annotation "::error::SBOM directory not found: ${SBOM_DIR}" >&2
 	exit 1
 fi
 
@@ -53,7 +56,7 @@ mapfile -t sbom_files < <(
 )
 
 if [[ ${#sbom_files[@]} -eq 0 ]]; then
-	echo "::error::No SBOM files found to sign in ${SBOM_DIR}" >&2
+	github_annotation "::error::No SBOM files found to sign in ${SBOM_DIR}" >&2
 	exit 1
 fi
 

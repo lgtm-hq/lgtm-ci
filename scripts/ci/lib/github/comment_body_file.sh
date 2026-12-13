@@ -16,6 +16,9 @@
 #
 # Sourced by scripts/ci/actions/post-pr-comment.sh.
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 # GitHub's limit on a comment body, in bytes of UTF-8 (#1705).
 readonly COMMENT_BODY_MAX_BYTES=262144
 # Largest NUL-free snapshot kept. Line endings can at most halve a body (CRLF
@@ -39,18 +42,6 @@ readonly COMMENT_BODY_RAW_MAX_BYTES=$((64 * 1024 * 1024))
 readonly COMMENT_BODY_SNAPSHOT_PREFIX="lgtm-ci-comment-body."
 # Symlinks followed before a path counts as unresolvable (the fallback only).
 readonly COMMENT_BODY_MAX_LINKS=40
-
-# Text from a caller (a path) made safe inside a workflow command: %, CR and
-# LF are escaped as the runner expects, and `::` is broken up, so the text
-# can neither end the command nor start another.
-# Usage: comment_body_command_value TEXT
-comment_body_command_value() {
-	local text="$1" pct='%' cr=$'\r' lf=$'\n'
-	text="${text//"$pct"/%25}"
-	text="${text//"$cr"/%0D}"
-	text="${text//"$lf"/%0A}"
-	printf '%s' "${text//::/: :}"
-}
 
 # Run a command that reads a caller's path with the token variables removed
 # from its environment, in the C locale so every byte is a byte.
@@ -253,27 +244,29 @@ comment_body_trim_snapshot() {
 # Usage: comment_body_file_load PATH
 comment_body_file_load() {
 	local path="$1" resolved temp_dir snapshot raw_copy counted raw size
+	# Break up nested commands without stripping trailing newlines.
+	local shown="${path//::/: :}"
 	COMMENT_BODY_STATE=""
 	COMMENT_BODY_SNAPSHOT=""
 	COMMENT_BODY_BYTES=""
 	if [[ ! -f "$path" ]]; then
-		echo "::warning::Comment file not found: $(comment_body_command_value "$path")"
+		github_annotation "::warning::Comment file not found: ${shown}"
 		COMMENT_BODY_STATE=missing
 		return 0
 	fi
 	if ! comment_body_resolve "$path"; then
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (its location cannot be resolved)"
+		github_annotation "::error::Cannot read comment file: ${shown} (its location cannot be resolved)"
 		return 1
 	fi
 	resolved="$COMMENT_BODY_RESOLVED"
 	case "$resolved" in
 	/proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (it resolves under /proc, /sys or /dev)"
+		github_annotation "::error::Cannot read comment file: ${shown} (it resolves under /proc, /sys or /dev)"
 		return 1
 		;;
 	esac
 	if [[ ! -f "$resolved" ]]; then
-		echo "::warning::Comment file not found: $(comment_body_command_value "$path")"
+		github_annotation "::warning::Comment file not found: ${shown}"
 		COMMENT_BODY_STATE=missing
 		return 0
 	fi
@@ -284,13 +277,13 @@ comment_body_file_load() {
 		return 1
 	fi
 	if ! raw_copy="$(mktemp "${temp_dir%/}/lgtm-ci-comment-raw.XXXXXXXXXX")"; then
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (no temporary file)"
+		github_annotation "::error::Cannot read comment file: ${shown} (no temporary file)"
 		return 1
 	fi
 	COMMENT_BODY_PENDING+=("$raw_copy")
 	if ! counted="$(mktemp "${temp_dir%/}/lgtm-ci-comment-count.XXXXXXXXXX")"; then
 		rm -f -- "$raw_copy"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (no temporary file)"
+		github_annotation "::error::Cannot read comment file: ${shown} (no temporary file)"
 		return 1
 	fi
 	COMMENT_BODY_PENDING+=("$counted")
@@ -298,12 +291,12 @@ comment_body_file_load() {
 	# nothing can close one early, and no shell code runs during the read.
 	if ! env -u GH_TOKEN -u GITHUB_TOKEN LC_ALL=C head -c "$((COMMENT_BODY_RAW_MAX_BYTES + 1))" -- "$resolved" >"$raw_copy"; then
 		rm -f -- "$raw_copy" "$counted"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (the read did not finish cleanly)"
+		github_annotation "::error::Cannot read comment file: ${shown} (the read did not finish cleanly)"
 		return 1
 	fi
 	if ! comment_body_size "$raw_copy" "$counted"; then
 		rm -f -- "$raw_copy" "$counted"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (its size cannot be measured)"
+		github_annotation "::error::Cannot read comment file: ${shown} (its size cannot be measured)"
 		return 1
 	fi
 	raw="$COMMENT_BODY_COUNT"
@@ -314,7 +307,7 @@ comment_body_file_load() {
 	fi
 	if ! snapshot="$(mktemp "${temp_dir%/}/${COMMENT_BODY_SNAPSHOT_PREFIX}XXXXXXXXXX")"; then
 		rm -f -- "$raw_copy" "$counted"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (no snapshot file)"
+		github_annotation "::error::Cannot read comment file: ${shown} (no snapshot file)"
 		return 1
 	fi
 	COMMENT_BODY_PENDING+=("$snapshot")
@@ -322,14 +315,14 @@ comment_body_file_load() {
 	if ! LC_ALL=C tr -d '\000' <"$raw_copy" >"$snapshot"; then
 		rm -f -- "$raw_copy" "$counted"
 		comment_body_drop_snapshot "$snapshot"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (its NUL bytes could not be dropped)"
+		github_annotation "::error::Cannot read comment file: ${shown} (its NUL bytes could not be dropped)"
 		return 1
 	fi
 	rm -f -- "$raw_copy"
 	if ! comment_body_size "$snapshot" "$counted"; then
 		rm -f -- "$counted"
 		comment_body_drop_snapshot "$snapshot"
-		echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (its size cannot be measured)"
+		github_annotation "::error::Cannot read comment file: ${shown} (its size cannot be measured)"
 		return 1
 	fi
 	size="$COMMENT_BODY_COUNT"
@@ -350,7 +343,7 @@ comment_body_file_load() {
 		*)
 			rm -f -- "$counted"
 			comment_body_drop_snapshot "$snapshot"
-			echo "::error::Cannot read comment file: $(comment_body_command_value "$path") (its trailing whitespace could not be measured)"
+			github_annotation "::error::Cannot read comment file: ${shown} (its trailing whitespace could not be measured)"
 			return 1
 			;;
 		esac

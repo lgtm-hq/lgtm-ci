@@ -11,6 +11,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
 MODE="${MODE:-report}"
@@ -30,7 +33,7 @@ release-assets)
 	fi
 	;;
 *)
-	echo "::error::Invalid mode '${MODE}' (expected report or release-assets)" >&2
+	github_annotation "::error::Invalid mode '${MODE}' (expected report or release-assets)" >&2
 	exit 1
 	;;
 esac

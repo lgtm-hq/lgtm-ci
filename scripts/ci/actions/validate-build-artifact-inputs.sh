@@ -29,6 +29,12 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${BUILD_COMMAND:=}"
 : "${ARTIFACT_PATH:=}"
 : "${TOOLCHAIN:=node}"
@@ -89,7 +95,7 @@ none)
 	toolchain_label="toolchain"
 	;;
 *)
-	echo "::error::toolchain must be one of: node, rust, python, none (got '${toolchain}')" >&2
+	github_annotation "::error::toolchain must be one of: node, rust, python, none (got '${toolchain}')" >&2
 	exit 1
 	;;
 esac
@@ -100,7 +106,7 @@ if [[ -n "$node_version_matrix" ]]; then
 fi
 
 if [[ "$toolchain" != "node" ]] && [[ -n "$node_version" || -n "$node_version_matrix" ]]; then
-	echo "::error::node-version and node-version-matrix require toolchain: node" \
+	github_annotation "::error::node-version and node-version-matrix require toolchain: node" \
 		"(got '${toolchain}'); use toolchain-version or matrix instead" >&2
 	exit 1
 fi
@@ -126,7 +132,7 @@ if [[ "$toolchain" == "node" && -z "$node_version" && -z "$node_version_matrix" 
 	resolved="$(node_resolve_default_version "${WORKING_DIRECTORY:-.}")"
 	node_version="${resolved%%$'\t'*}"
 	node_source="${resolved#*$'\t'}"
-	echo "::notice::No node-version given; using ${node_version} from ${node_source}"
+	github_annotation "::notice::No node-version given; using ${node_version} from ${node_source}"
 fi
 
 versions=""
@@ -183,7 +189,7 @@ else
 fi
 
 if [[ -z "$matrix" && -n "$version_key" && -z "$versions" ]]; then
-	echo "::error::Resolved ${toolchain_label} version list is empty" >&2
+	github_annotation "::error::Resolved ${toolchain_label} version list is empty" >&2
 	exit 1
 fi
 
@@ -198,11 +204,9 @@ fi
 echo "Matrix mode: ${matrix_mode}"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	{
-		echo "toolchain=${toolchain}"
-		echo "version-key=${version_key}"
-		echo "toolchain-version=${toolchain_version:-$default_version}"
-		echo "versions=${versions}"
-		echo "matrix-mode=${matrix_mode}"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output toolchain "${toolchain}"
+	set_github_output version-key "${version_key}"
+	set_github_output toolchain-version "${toolchain_version:-$default_version}"
+	set_github_output versions "${versions}"
+	set_github_output matrix-mode "${matrix_mode}"
 fi

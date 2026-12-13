@@ -7,6 +7,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${STEP:?STEP is required}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,8 +18,8 @@ case "$STEP" in
 version)
 	rustc_version=$(rustc --version | awk '{print $2}')
 	cargo_version=$(cargo --version | awk '{print $2}')
-	echo "rustc=$rustc_version" >>"$GITHUB_OUTPUT"
-	echo "cargo=$cargo_version" >>"$GITHUB_OUTPUT"
+	set_github_output rustc "$rustc_version"
+	set_github_output cargo "$cargo_version"
 	echo "rustc version: $rustc_version"
 	echo "cargo version: $cargo_version"
 	;;

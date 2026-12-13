@@ -34,6 +34,9 @@
 [[ -n "${_LGTM_CI_SUPPLY_CHAIN_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_SUPPLY_CHAIN_LOADED=1
 
+# shellcheck source=annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/annotation.sh"
+
 _LGTM_CI_SUPPLY_CHAIN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
 # shellcheck source=log.sh
@@ -57,10 +60,10 @@ supply_chain_unverified_allowed() {
 _supply_chain_gap() {
 	local message="$1"
 	if supply_chain_unverified_allowed; then
-		echo "::warning title=unverified install::${message} (LGTM_CI_ALLOW_UNVERIFIED=1 set by caller)" >&2
+		github_annotation "::warning title=unverified install::${message} (LGTM_CI_ALLOW_UNVERIFIED=1 set by caller)" >&2
 		return 0
 	fi
-	echo "::error title=unverified install::${message}. Set LGTM_CI_ALLOW_UNVERIFIED=1 to continue unverified." >&2
+	github_annotation "::error title=unverified install::${message}. Set LGTM_CI_ALLOW_UNVERIFIED=1 to continue unverified." >&2
 	exit 1
 }
 
@@ -109,7 +112,7 @@ _supply_chain_prepare() {
 		return "$_SUPPLY_CHAIN_SKIP"
 	fi
 	if [[ ! "$expected" =~ $pattern ]]; then
-		echo "::error title=unverified install::${name} is not a valid digest: '${expected}'" >&2
+		github_annotation "::error title=unverified install::${name} is not a valid digest: '${expected}'" >&2
 		exit 1
 	fi
 	if [[ -n "$version" && -n "$default_version" && "$version" != "$default_version" && -z "$override" ]]; then
@@ -130,7 +133,7 @@ _supply_chain_gate() {
 	0) return 0 ;;
 	"$_SUPPLY_CHAIN_SKIP") return 1 ;;
 	*)
-		echo "::error title=unverified install::digest pre-check for ${1} failed (status ${rc}); refusing to install" >&2
+		github_annotation "::error title=unverified install::digest pre-check for ${1} failed (status ${rc}); refusing to install" >&2
 		exit 1
 		;;
 	esac
@@ -163,7 +166,7 @@ supply_chain_verify_sha256() {
 
 	# Deliberately never retried: wrong bytes are a tamper signal, not a flake.
 	if ! verify_checksum "$file" "$expected" sha256; then
-		echo "::error title=digest mismatch::$(basename "$file") does not match committed ${name}; refusing to install" >&2
+		github_annotation "::error title=digest mismatch::$(basename "$file") does not match committed ${name}; refusing to install" >&2
 		exit 1
 	fi
 	log_success "sha256 verified against committed ${name}"
@@ -182,11 +185,11 @@ supply_chain_verify_commit() {
 	expected="$_SUPPLY_CHAIN_EXPECTED"
 
 	if ! actual="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"; then
-		echo "::error title=unverified install::cannot resolve HEAD in ${dir} for ${name}" >&2
+		github_annotation "::error title=unverified install::cannot resolve HEAD in ${dir} for ${name}" >&2
 		exit 1
 	fi
 	if [[ "$actual" != "$expected" ]]; then
-		echo "::error title=commit mismatch::${dir} is at ${actual}, committed ${name} is ${expected}; refusing to install" >&2
+		github_annotation "::error title=commit mismatch::${dir} is at ${actual}, committed ${name} is ${expected}; refusing to install" >&2
 		exit 1
 	fi
 	log_success "commit verified against committed ${name}"

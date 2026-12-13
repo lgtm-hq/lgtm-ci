@@ -352,3 +352,9 @@ legacy_matrix() {
 	assert_equal "$(emitted_matrix)" \
 		'{"include":[{"target":"aarch64-apple-darwin","rust-toolchain":"stable","runner":"macos-15"},{"target":"x86_64-unknown-linux-musl","rust-toolchain":"stable","runner":"ubuntu-24.04"}]}'
 }
+
+@test "runner-map notice escapes matrix labels as one command" {
+	run env MATRIX='[{"os":"test%0A\r\n::error::x"}]' RUNNER_MAP='{"other":"linux"}' DEFAULT_RUNNER=ubuntu bash "$SCRIPT"
+	assert_success
+	assert_line --partial '::notice::No runner-map entry for os=test%250A%0D%0A::error::x; using default runner ubuntu'
+}

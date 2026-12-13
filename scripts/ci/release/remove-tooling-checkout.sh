@@ -4,10 +4,13 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
 
 if [[ ! -d "$GITHUB_WORKSPACE" ]]; then
-	printf '::error::GITHUB_WORKSPACE does not exist: %s\n' "$GITHUB_WORKSPACE" >&2
+	github_annotation "::error::GITHUB_WORKSPACE does not exist: $GITHUB_WORKSPACE" >&2
 	exit 1
 fi
 

@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -98,7 +101,7 @@ _check_expected_shards() {
 	if ! names=$(jq -r --arg prefix "$prefix" \
 		'.suite[] as $s | .browser[] as $b | .shard[] as $n | "\($prefix)-\($s)-\($b)-\($n)"' \
 		<<<"$matrix" 2>/dev/null) || [[ -z "$names" ]]; then
-		echo "::error title=Playwright merge::EXPECTED_MATRIX is not a {suite, browser, shard} matrix: ${matrix}" >&2
+		github_annotation "::error title=Playwright merge::EXPECTED_MATRIX is not a {suite, browser, shard} matrix: ${matrix}" >&2
 		return 1
 	fi
 
@@ -108,19 +111,19 @@ _check_expected_shards() {
 			count=$(_shard_json_reports "$input_dir/$name" | wc -l | tr -d ' ')
 		fi
 		if [[ "$count" -eq 0 ]]; then
-			echo "::${missing_level} title=Playwright merge::shard ${name}: expected 1 results file, found 0" >&2
+			github_annotation "::${missing_level} title=Playwright merge::shard ${name}: expected 1 results file, found 0" >&2
 			problems=$((problems + 1))
 			continue
 		fi
 		if [[ "$count" -ne 1 ]]; then
-			echo "::${level} title=Playwright merge::shard ${name}: expected 1 results file, found ${count}" >&2
+			github_annotation "::${level} title=Playwright merge::shard ${name}: expected 1 results file, found ${count}" >&2
 			problems=$((problems + 1))
 			continue
 		fi
 		file=$(_shard_json_reports "$input_dir/$name")
 		shown_file="$(playwright_shown "${file#"$input_dir"/}")"
 		if ! jq -e "$_PLAYWRIGHT_REPORT_SHAPE" "$file" >/dev/null 2>&1; then
-			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: ${shown_file} is not a Playwright JSON report (needs a suites array and stats.expected, unexpected, skipped and flaky as non-negative integers)" >&2
+			github_annotation "::${level} title=Playwright merge::shard ${name}: ${shown_file} is not a Playwright JSON report (needs a suites array and stats.expected, unexpected, skipped and flaky as non-negative integers)" >&2
 			problems=$((problems + 1))
 			continue
 		fi
@@ -131,12 +134,12 @@ _check_expected_shards() {
 		# than two counts must fail the shard, never compare "" with "".
 		if ! counts=$(jq -r "$_PLAYWRIGHT_REPORT_COUNTS" "$file" 2>/dev/null) ||
 			[[ ! "$counts" =~ ^[0-9]+/[0-9]+/[0-9]+\ [0-9]+/[0-9]+/[0-9]+$ ]]; then
-			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: cannot count the tests in ${shown_file} (needs every suites tests value to be an array)" >&2
+			github_annotation "::${level} title=Playwright merge::shard ${name}: cannot count the tests in ${shown_file} (needs every suites tests value to be an array)" >&2
 			problems=$((problems + 1))
 			continue
 		fi
 		if [[ "${counts% *}" != "${counts#* }" ]]; then
-			printf '%s\n' "::${level} title=Playwright merge::shard ${name}: ${shown_file} holds ${counts% *} passed/failed/skipped tests in suites but its stats count ${counts#* }" >&2
+			github_annotation "::${level} title=Playwright merge::shard ${name}: ${shown_file} holds ${counts% *} passed/failed/skipped tests in suites but its stats count ${counts#* }" >&2
 			problems=$((problems + 1))
 		fi
 	done <<<"$names"
@@ -145,7 +148,7 @@ _check_expected_shards() {
 	found=$(_shard_json_reports "$input_dir" | wc -l | tr -d ' ')
 	count=$(wc -l <<<"$names" | tr -d ' ')
 	if [[ "$problems" -eq 0 ]] && [[ "$found" -ne "$count" ]]; then
-		echo "::${level} title=Playwright merge::found ${found} results files for ${count} expected shards" >&2
+		github_annotation "::${level} title=Playwright merge::found ${found} results files for ${count} expected shards" >&2
 		problems=$((problems + 1))
 	fi
 
@@ -212,7 +215,7 @@ merge)
 			exit 1
 		fi
 		if [[ -n "$blob_dirs" ]]; then
-			printf '%s\n' "::warning title=Playwright merge::blob reports ignored with expected-matrix; merging the checked JSON reports: $(playwright_shown "$blob_dirs")" >&2
+			github_annotation "::warning title=Playwright merge::blob reports ignored with expected-matrix; merging the checked JSON reports: $(playwright_shown "$blob_dirs")" >&2
 			blob_dirs=""
 		fi
 	else
@@ -315,12 +318,12 @@ merge)
 			# Every report was rejected: still publish the count so the summary
 			# shows the skipped reports instead of an all-green zero.
 			log_warn "No valid JSON reports found to merge"
-			echo "::warning title=Playwright merge::${unparseable} shard report(s) were not valid JSON; nothing merged" >&2
+			github_annotation "::warning title=Playwright merge::${unparseable} shard report(s) were not valid JSON; nothing merged" >&2
 			set_github_output "merged-path" ""
 			exit 0
 		fi
 		if [[ "$unparseable" -gt 0 ]]; then
-			echo "::warning title=Playwright merge::${unparseable} shard report(s) were not valid JSON and contributed no counts" >&2
+			github_annotation "::warning title=Playwright merge::${unparseable} shard report(s) were not valid JSON and contributed no counts" >&2
 		fi
 
 		# Duration is the integer-ms sum of the shards. Failed already includes
@@ -346,7 +349,7 @@ merge)
 		# total that drops tests (#1474).
 		parse_playwright_json "$combined_file" || true
 		if [[ "$TESTS_PASSED $TESTS_FAILED $TESTS_SKIPPED $TESTS_XFAILED" != "$total_passed $total_failed $total_skipped $total_xfailed" ]]; then
-			echo "::error title=Playwright merge::merged report counts ${TESTS_PASSED} passed, ${TESTS_FAILED} failed, ${TESTS_SKIPPED} skipped, ${TESTS_XFAILED} expected failures but the shards sum to ${total_passed} passed, ${total_failed} failed, ${total_skipped} skipped, ${total_xfailed} expected failures (for example, a report whose tests are only in its stats, merged with reports that hold tests in suites)" >&2
+			github_annotation "::error title=Playwright merge::merged report counts ${TESTS_PASSED} passed, ${TESTS_FAILED} failed, ${TESTS_SKIPPED} skipped, ${TESTS_XFAILED} expected failures but the shards sum to ${total_passed} passed, ${total_failed} failed, ${total_skipped} skipped, ${total_xfailed} expected failures (for example, a report whose tests are only in its stats, merged with reports that hold tests in suites)" >&2
 			exit 1
 		fi
 

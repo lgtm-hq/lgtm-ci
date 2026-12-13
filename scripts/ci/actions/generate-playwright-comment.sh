@@ -14,6 +14,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 # Source shared libraries for formatting and output helpers
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -68,7 +71,7 @@ def comment_bad_containers: .suites | map(comment_suite_bad) | add // 0;
 : "${MAX_FAILED:=10}"
 STRUCTURE_NOTES=""
 if [[ ! "$MAX_FAILED" =~ ^[0-9]+$ ]]; then
-	echo "::warning title=Playwright comment::max-failed-tests must be a whole number, got '${MAX_FAILED}'; using 10" >&2
+	github_annotation "::warning title=Playwright comment::max-failed-tests must be a whole number, got '${MAX_FAILED}'; using 10" >&2
 	MAX_FAILED=10
 fi
 
@@ -89,7 +92,7 @@ fi
 
 # Check if results file exists
 if [[ ! -f "$RESULTS_PATH" ]]; then
-	echo "::warning::Playwright results not found at $RESULTS_PATH"
+	github_annotation "::warning::Playwright results not found at $RESULTS_PATH"
 	BODY="## 🧪 Playwright E2E Test Report
 
 This PR has been analyzed using **lgtm-ci** - our Playwright E2E test workflow.
@@ -157,12 +160,12 @@ _check_suites() {
 	# test with a failed attempt but no aggregate status is in no column, so
 	# the result is unknown, never a pass of the tests that do have one.
 	if ((UNKNOWN_STATUS > 0)); then
-		echo "::warning::${UNKNOWN_STATUS} test(s) in the Playwright report have no recognised status; the comment says so" >&2
+		github_annotation "::warning::${UNKNOWN_STATUS} test(s) in the Playwright report have no recognised status; the comment says so" >&2
 		STRUCTURE_NOTES+="⚠️ ${UNKNOWN_STATUS} test(s) in the report have no recognised \`status\`; see the job log."$'\n'
 		problems=$((problems + 1))
 	fi
 	if ((BAD_CONTAINERS > 0)); then
-		echo "::warning::${BAD_CONTAINERS} suite(s) or spec(s) in the Playwright report have no readable tests; the comment says so" >&2
+		github_annotation "::warning::${BAD_CONTAINERS} suite(s) or spec(s) in the Playwright report have no readable tests; the comment says so" >&2
 		STRUCTURE_NOTES+="⚠️ ${BAD_CONTAINERS} suite(s) or spec(s) in the report have no readable \`tests\`, \`specs\` or \`suites\` list or test outcome; see the job log."$'\n'
 		problems=$((problems + 1))
 	fi
@@ -208,7 +211,7 @@ if jq -e '.stats | type == "object"' "$RESULTS_PATH" >/dev/null 2>&1; then
 		# A suite count jq could not read is unreadable too.
 		COUNTS_UNREADABLE=$((COUNTS_UNREADABLE + SUITE_PROBLEMS + ${#COMMENT_UNREADABLE[@]} - UNREADABLE_BEFORE))
 		if ((LISTED_FAILED > FAILED)); then
-			echo "::warning::The Playwright report lists ${LISTED_FAILED} failed test(s) but its stats count ${FAILED}; the comment says so" >&2
+			github_annotation "::warning::The Playwright report lists ${LISTED_FAILED} failed test(s) but its stats count ${FAILED}; the comment says so" >&2
 			STRUCTURE_NOTES+="⚠️ The report lists ${LISTED_FAILED} failed test(s) but its \`stats\` count ${FAILED}; see the job log."$'\n'
 			COUNTS_UNREADABLE=$((COUNTS_UNREADABLE + 1))
 		fi
@@ -262,7 +265,7 @@ if [[ "$REPORT_ERRORS" == 0 && " ${COMMENT_UNREADABLE[*]} " == *" errors "* ]]; 
 fi
 ERRORS_NOTE=""
 if ((REPORT_ERRORS > 0)); then
-	echo "::warning::The Playwright report lists ${REPORT_ERRORS} error(s) outside any test; the comment says so" >&2
+	github_annotation "::warning::The Playwright report lists ${REPORT_ERRORS} error(s) outside any test; the comment says so" >&2
 	ERRORS_NOTE="❌ The report lists ${REPORT_ERRORS} error(s) outside any test (global setup, configuration or no tests found); see the job log."
 fi
 
@@ -272,13 +275,11 @@ SUCCESS="true"
 # Unreadable counts are never a pass (#1676).
 ((COUNTS_UNREADABLE == 0)) || SUCCESS="false"
 
-{
-	echo "total=$TOTAL"
-	echo "passed=$PASSED"
-	echo "failed=$FAILED"
-	echo "skipped=$SKIPPED"
-	echo "success=$SUCCESS"
-} >>"$GITHUB_OUTPUT"
+set_github_output total "$TOTAL"
+set_github_output passed "$PASSED"
+set_github_output failed "$FAILED"
+set_github_output skipped "$SKIPPED"
+set_github_output success "$SUCCESS"
 
 # Calculate pass rate (use awk for float precision with small suites)
 if [[ $TOTAL -gt 0 ]]; then

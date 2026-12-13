@@ -27,6 +27,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -132,8 +135,7 @@ if [[ "$tooling_present" == "true" ]]; then
 	tooling_changes="$(git --git-dir="$tooling_git_dir" diff-tree -r --name-status \
 		"$tooling_before" "$tooling_after")"
 	if [[ -n "$tooling_changes" ]]; then
-		printf '::error title=version-update-script modified lgtm-ci tooling::%s\n' \
-			"the hook wrote into ${TOOLING_DIR}; only files of the calling repository may change" >&2
+		github_annotation "::error title=version-update-script modified lgtm-ci tooling::the hook wrote into ${TOOLING_DIR}; only files of the calling repository may change" >&2
 		printf '%s\n' "$tooling_changes" | head -20 >&2
 		exit 1
 	fi

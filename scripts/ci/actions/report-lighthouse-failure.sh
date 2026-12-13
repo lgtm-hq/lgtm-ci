@@ -13,10 +13,13 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 if [[ "${AUDIT_FAILED:-}" == true ]]; then
 	echo "${AUDIT_ERROR:-}"
 fi
 if [[ "${LIGHTHOUSE_EXIT_CODE:-0}" != 0 ]]; then
-	echo "::error::Lighthouse CI exited with code ${LIGHTHOUSE_EXIT_CODE}"
+	github_annotation "::error::Lighthouse CI exited with code ${LIGHTHOUSE_EXIT_CODE}"
 fi
 exit 1

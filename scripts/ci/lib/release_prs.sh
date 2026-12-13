@@ -20,6 +20,9 @@
 [[ -n "${_LGTM_CI_RELEASE_PRS_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_RELEASE_PRS_LOADED=1
 
+# shellcheck source=annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/annotation.sh"
+
 # <app-slug>[bot]; an empty slug would match nothing and fail open.
 readonly RS_BOT_RE='^[A-Za-z0-9][A-Za-z0-9-]*\[bot\]$'
 
@@ -114,11 +117,11 @@ rs_gh_read() {
 		if [[ "${RS_RETRY_TRANSIENT:-}" == "1" ]]; then
 			kind="$(rs_gh_failure_kind "$reason")"
 			if [[ "$kind" == "transient" ]]; then
-				echo "::warning title=${title} (transient)::${message}" >&2
+				github_annotation --title "${title} (transient)" warning "${message}" >&2
 				return 2
 			fi
 			if [[ "$kind" == "rate-limited" ]]; then
-				echo "::warning title=${title} (rate limited)::${message}" >&2
+				github_annotation --title "${title} (rate limited)" warning "${message}" >&2
 				return 3
 			fi
 		fi

@@ -564,3 +564,12 @@ _cache_entry_env() {
 	run grep -c "Expected failures" "$GITHUB_STEP_SUMMARY"
 	assert_output "0"
 }
+
+@test "parse shows missing JSON and JUnit paths literally under xpg_echo" {
+	local reporter
+	for reporter in json junit; do
+		run env STEP=parse REPORTER="$reporter" REPORT_PATH=$'bad\\n::error::x\r\nnext' bash -O xpg_echo "$SCRIPT"
+		assert_success
+		assert_output $'\033[1;33m[WARN]\033[0m Results file not found: bad\\n::error::x\\r\\nnext'
+	done
+}

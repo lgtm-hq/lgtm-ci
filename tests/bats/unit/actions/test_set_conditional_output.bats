@@ -60,3 +60,9 @@ teardown() {
 	assert_failure
 	assert_output --partial "OUTPUT_NAME is required"
 }
+
+@test "set-conditional-output rejects a second output in a value" {
+	run env OUTPUT_NAME=passed CONDITION_VALUE=success TRUE_VALUE=$'ok\nextra=bad' bash "$SCRIPT"
+	assert_failure
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}

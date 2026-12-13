@@ -119,14 +119,14 @@ teardown() {
 }
 
 @test "load: the path in a warning cannot start or end a workflow command" {
-	local path="${BATS_TEST_TMPDIR}/a%b::c"$'\n'"::error::forged"
+	local path="${BATS_TEST_TMPDIR}/a%b::c"$'\n'"::error::forged"$'\n'
 	_post_file "$path"
 
 	assert_success
 	run grep -c '^::' <<<"$output"
 	assert_output "1"
 	run grep '^::warning::' <<<"$LOAD_LOG"
-	assert_output "::warning::Comment file not found: ${BATS_TEST_TMPDIR}/a%25b: :c%0A: :error: :forged"
+	assert_output "::warning::Comment file not found: ${BATS_TEST_TMPDIR}/a%25b: :c%0A: :error: :forged%0A"
 }
 
 @test "load: the earlier read-file step reads the file without the token" {

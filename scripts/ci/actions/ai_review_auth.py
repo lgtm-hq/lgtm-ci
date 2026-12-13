@@ -14,6 +14,7 @@ import base64
 import binascii
 import contextlib
 import fcntl
+import importlib
 import json
 import os
 import re
@@ -35,6 +36,8 @@ from ai_review_capabilities import matrix_rows  # noqa: E402
 # Standalone trusted helper uses the library path above.
 # pylint: disable-next=wrong-import-position
 from ai_review_git import prepare_git_context  # noqa: E402
+
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 MAX_SESSION_BYTES = 65536
 EXECUTION_BASE = Path("/var/tmp")
@@ -668,5 +671,6 @@ if __name__ == "__main__":
         sys.exit(main())
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         # All errors above use static credential names, never credential values.
-        print(f"::error::Review auth refused: {error}", file=sys.stderr)
+        message = escape_command_data(str(error))
+        print(f"::error::Review auth refused: {message}", file=sys.stderr)
         sys.exit(1)

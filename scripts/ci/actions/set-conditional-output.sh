@@ -12,6 +12,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${OUTPUT_NAME:?OUTPUT_NAME is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
@@ -22,7 +25,7 @@ TRUE_VALUE="${TRUE_VALUE:-true}"
 FALSE_VALUE="${FALSE_VALUE:-false}"
 
 if [[ "${CONDITION_VALUE}" == "${MATCH_VALUE}" ]]; then
-	echo "${OUTPUT_NAME}=${TRUE_VALUE}" >>"${GITHUB_OUTPUT}"
+	set_github_output "${OUTPUT_NAME}" "${TRUE_VALUE}"
 else
-	echo "${OUTPUT_NAME}=${FALSE_VALUE}" >>"${GITHUB_OUTPUT}"
+	set_github_output "${OUTPUT_NAME}" "${FALSE_VALUE}"
 fi

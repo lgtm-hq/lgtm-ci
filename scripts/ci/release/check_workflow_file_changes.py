@@ -22,9 +22,13 @@ could not report the working-tree state.
 from __future__ import annotations
 
 import argparse
+import importlib
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 PROTECTED_DIR = ".github/workflows"
 PROTECTED_PREFIX = f"{PROTECTED_DIR}/"
@@ -107,20 +111,6 @@ def workflow_paths(
         if path == PROTECTED_DIR or path.startswith(PROTECTED_PREFIX):
             protected.add(path)
     return sorted(protected)
-
-
-def escape_command_data(
-    value: str,
-) -> str:
-    """Escape text for the message part of a workflow command.
-
-    Args:
-        value: Text that may hold ``%`` or line breaks.
-
-    Returns:
-        The text with the characters the runner would interpret encoded.
-    """
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def main(

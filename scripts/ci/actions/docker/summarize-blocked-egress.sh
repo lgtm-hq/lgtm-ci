@@ -28,6 +28,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 # Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
@@ -97,7 +100,7 @@ endpoints=$(
 
 if [[ -n "$endpoints" ]]; then
 	while IFS= read -r endpoint; do
-		echo "::error::Likely blocked egress: ${endpoint} — if legitimate, add ${endpoint} to allowed-endpoints"
+		github_annotation "::error::Likely blocked egress: ${endpoint} — if legitimate, add ${endpoint} to allowed-endpoints"
 	done <<<"$endpoints"
 else
 	echo "::error::Build log contains blocked-egress signatures but no host could be extracted — check the matched lines in the step summary and the harden-runner allowed-endpoints list"

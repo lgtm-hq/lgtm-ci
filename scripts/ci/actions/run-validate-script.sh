@@ -47,7 +47,7 @@ exit_code=0
 cat "$OUTPUT_FILE"                                                                 # comment-safe: job log, not the comment
 
 {
-	echo "exit-code=$exit_code"
+	printf '%s\n' "exit-code=$exit_code"
 	if [[ "$exit_code" -eq 0 ]]; then
 		echo "status=passed"
 	else

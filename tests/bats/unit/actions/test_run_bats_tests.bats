@@ -1287,6 +1287,7 @@ _assert_fell_through() {
 @test "kcov-cache-key: the recipe digest follows kcov_cache.sh and the install-kcov block only (#886)" {
 	local copy="$BATS_TEST_TMPDIR/recipe"
 	mkdir -p "$copy"
+	cp "$PROJECT_ROOT/scripts/ci/lib/annotation.sh" "$copy/../"
 	cp "$PROJECT_ROOT/scripts/ci/lib/testing/kcov_cache.sh" "$copy/kcov_cache.sh"
 	cp "$PROJECT_ROOT/scripts/ci/actions/run-bats-tests.sh" "$copy/run.sh"
 	_digest() { bash -c 'source "$1/kcov_cache.sh"; kcov_cache_recipe_digest "$1/run.sh"' _ "$copy"; }

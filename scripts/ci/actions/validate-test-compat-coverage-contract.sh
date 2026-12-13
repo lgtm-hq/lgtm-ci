@@ -10,6 +10,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${MULTI_VERSIONS:=}"
 : "${COVERAGE:=false}"
 : "${PUBLISH_TEST_SUMMARY:=false}"
@@ -43,5 +46,5 @@ fi
 
 printf -v joined_invalid '%s, ' "${invalid[@]}"
 joined_invalid="${joined_invalid%, }"
-echo "::error::${PLATFORM}: multi-runtime matrix (${versions}) cannot be combined with ${joined_invalid}. Use compat mode (matrix, coverage: false, publish-test-summary: false) and a separate single-runtime job for coverage and PR comments."
+github_annotation "::error::${PLATFORM}: multi-runtime matrix (${versions}) cannot be combined with ${joined_invalid}. Use compat mode (matrix, coverage: false, publish-test-summary: false) and a separate single-runtime job for coverage and PR comments."
 exit 1

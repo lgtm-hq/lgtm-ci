@@ -14,6 +14,15 @@
 # GATE_WORKFLOW is the gate's workflow file name (for example
 # all-checks-gate.yml); GITHUB_WORKFLOW_REF names the companion itself.
 set -euo pipefail
+
+# The sparse tooling checkout includes scripts/ci/actions but no lib/ (#1855).
+gate_annotation() {
+	local text="$1" pct='%'
+	text="${text//"$pct"/%25}"
+	text="${text//$'\r'/%0D}"
+	printf '%s\n' "${text//$'\n'/%0A}"
+}
+
 exec </dev/null
 
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
@@ -36,7 +45,7 @@ gate_path=".github/workflows/${GATE_WORKFLOW}"
 self_ref="${GITHUB_WORKFLOW_REF:-}"
 self_path="${self_ref%%@*}"
 if [[ "$self_ref" != *@* || "$self_path" != "${GITHUB_REPOSITORY}/.github/workflows/"?* ]]; then
-	echo "::error title=unknown companion workflow::GITHUB_WORKFLOW_REF does not name a workflow of ${GITHUB_REPOSITORY}"
+	gate_annotation "::error title=unknown companion workflow::GITHUB_WORKFLOW_REF does not name a workflow of ${GITHUB_REPOSITORY}"
 	exit 1
 fi
 self_path="${self_path#"${GITHUB_REPOSITORY}/"}"
@@ -68,12 +77,12 @@ if ! trigger="$(jq -ce '.workflow_run | objects' "$GITHUB_EVENT_PATH")"; then
 fi
 # No refresh loops: the gate and the companion must never trigger it.
 if ! jq -e --arg gate "$gate_path" --arg self "$self_path" '(.path | type == "string") and .path != $gate and .path != $self' <<<"$trigger" >/dev/null; then
-	echo "::error title=refresh loop refused::the completed workflow is the gate (${gate_path}), this companion (${self_path}) or has no path; remove it from the workflow_run trigger list"
+	gate_annotation "::error title=refresh loop refused::the completed workflow is the gate (${gate_path}), this companion (${self_path}) or has no path; remove it from the workflow_run trigger list"
 	exit 1
 fi
 problem="$(jq -r "${RUN_SHAPE}"' [problem] | first // empty' <<<"$trigger")"
 if [[ -n "$problem" ]]; then
-	echo "::error title=malformed event::workflow_run: ${problem}"
+	gate_annotation "::error title=malformed event::workflow_run: ${problem}"
 	exit 1
 fi
 if ! jq -e '.status == "completed" and .conclusion == "success" and .run_attempt > 1' <<<"$trigger" >/dev/null; then
@@ -91,7 +100,7 @@ trigger_id="$(jq -r .id <<<"$trigger")"
 list_runs() {
 	local what="$1" endpoint="$2" pages result problem
 	if ! pages="$(gh api --paginate "$endpoint")"; then
-		echo "::error title=run listing failed::could not list ${what}"
+		gate_annotation "::error title=run listing failed::could not list ${what}"
 		return 1
 	fi
 	if ! result="$(jq -sc "${RUN_SHAPE}"'
@@ -110,12 +119,12 @@ list_runs() {
 			then {error: "\(unique_by(.id) | length) distinct runs retrieved of \($total) reported"}
 			else {runs: unique_by(.id)} end
 		end' <<<"$pages")"; then
-		echo "::error title=run listing unreadable::the ${what} listing is not JSON"
+		gate_annotation "::error title=run listing unreadable::the ${what} listing is not JSON"
 		return 1
 	fi
 	problem="$(jq -r '.error // empty' <<<"$result")"
 	if [[ -n "$problem" ]]; then
-		echo "::error title=run listing incomplete or malformed::${what}: ${problem}"
+		gate_annotation "::error title=run listing incomplete or malformed::${what}: ${problem}"
 		return 1
 	fi
 	listed="$(jq -c '.runs' <<<"$result")"
@@ -139,7 +148,7 @@ list_runs "runs on the head" "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=$
 # The run that woke this handler is on the head; a listing without it is not
 # the head's runs, whatever its count says.
 if ! jq -e --argjson id "$trigger_id" 'any(.[]; .id == $id)' <<<"$listed" >/dev/null; then
-	echo "::error title=run listing incomplete or malformed::runs on the head: the triggering run ${trigger_id} is not listed"
+	gate_annotation "::error title=run listing incomplete or malformed::runs on the head: the triggering run ${trigger_id} is not listed"
 	exit 1
 fi
 # The newest success that is the latest attempt of a later-attempt run, on

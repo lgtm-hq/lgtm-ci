@@ -13,6 +13,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${BUILD_COMMAND:?BUILD_COMMAND is required}"
 : "${ARTIFACT_PATH:?ARTIFACT_PATH is required}"
 : "${POST_BUILD_TEST_COMMAND:=}"
@@ -42,7 +45,7 @@ if [[ -z "$artifact_path" ]]; then
 fi
 
 if [[ ! -d "$working_directory" ]]; then
-	echo "::error::Working directory does not exist: ${working_directory}" >&2
+	github_annotation "::error::Working directory does not exist: ${working_directory}" >&2
 	exit 1
 fi
 
@@ -101,7 +104,7 @@ else
 fi
 
 if [[ ! -e "$artifact_path" ]]; then
-	echo "::error::artifact-path does not exist after build: ${artifact_path}" >&2
+	github_annotation "::error::artifact-path does not exist after build: ${artifact_path}" >&2
 	exit 1
 fi
 

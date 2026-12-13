@@ -105,6 +105,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
 : "${STEP:=run-tests}"
@@ -179,7 +182,7 @@ mark_coverage_interrupted() {
 		echo "interrupted=true" >>"$GITHUB_OUTPUT"
 	fi
 	COVERAGE_INTERRUPTED="$1"
-	echo "::warning::run-coverage received SIG$1; this shard records no completion manifest" >&2
+	github_annotation "::warning::run-coverage received SIG$1; this shard records no completion manifest" >&2
 }
 
 # Step summary table for a bats results.v1 document. Only the sharded
@@ -202,7 +205,7 @@ write_bats_step_summary() {
 		echo "### Test Results"
 		echo ""
 		if [[ -n "$incomplete" && "$total" -eq 0 ]]; then
-			echo "No test results were recorded before the run stopped (${incomplete})"
+			printf '%s\n' "No test results were recorded before the run stopped (${incomplete})"
 		else
 			if [[ -n "$incomplete" ]]; then
 				results_v1_partial_notice "$incomplete"
@@ -211,9 +214,9 @@ write_bats_step_summary() {
 			fi
 			echo "| Metric | Count |"
 			echo "|--------|-------|"
-			echo "| Total${label} | $total |"
-			echo "| Passed${label} | $passed |"
-			echo "| Failed${label} | $failed |"
+			printf '%s\n' "| Total${label} | $total |"
+			printf '%s\n' "| Passed${label} | $passed |"
+			printf '%s\n' "| Failed${label} | $failed |"
 			if [[ "$has_plan" == "true" && -z "$incomplete" ]]; then
 				echo ""
 				jq -r '"Totals are approximate: \(.tap_plan.reported) result lines against \(.tap_plan.planned) planned tests."' "$file"
@@ -231,7 +234,7 @@ write_bats_results() {
 	RESULTS_TOOL=bats RESULTS_RUNNER=run-bats-tests tap_results_v1 "$@" >"$output"
 	results_v1_validate "$output"
 	results_v1_github_outputs "$output"
-	echo "results-json=$output" >>"$GITHUB_OUTPUT"
+	set_github_output results-json "$output"
 }
 
 # #856 Part 3: fixture `::error::` / `::warning::` / `::notice::` lines must
@@ -403,7 +406,7 @@ if [[ "$STEP" == "install-bats" ]]; then
 		esac
 
 		if [[ -z "$version" ]]; then
-			echo "::error::Missing version for ${lib}"
+			github_annotation "::error::Missing version for ${lib}"
 			exit 1
 		fi
 
@@ -411,7 +414,7 @@ if [[ "$STEP" == "install-bats" ]]; then
 
 		# Verify tag matches expected version
 		if ! git -C "${BATS_SRC}/${lib}" describe --tags --exact-match "$version" >/dev/null 2>&1; then
-			echo "::error::Tag mismatch for ${lib}: expected $version"
+			github_annotation "::error::Tag mismatch for ${lib}: expected $version"
 			exit 1
 		fi
 
@@ -485,8 +488,8 @@ kcov_resolve_cache() {
 # =============================================================================
 if [[ "$STEP" == "kcov-cache-key" ]]; then
 	kcov_resolve_cache
-	echo "cache-key=${KCOV_KEY}" >>"$GITHUB_OUTPUT"
-	echo "stage-dir=${KCOV_STAGE}" >>"$GITHUB_OUTPUT"
+	set_github_output cache-key "${KCOV_KEY}"
+	set_github_output stage-dir "${KCOV_STAGE}"
 	echo "kcov cache key: ${KCOV_KEY:-none (cache skipped)}; stage: ${KCOV_STAGE}"
 	exit 0
 fi
@@ -534,7 +537,7 @@ if [[ "$STEP" == "install-kcov" ]]; then
 	# Verify we're on the expected tag
 	CURRENT_TAG=$(git describe --tags --exact-match 2>/dev/null || echo "")
 	if [[ "$CURRENT_TAG" != "$KCOV_VERSION" ]]; then
-		echo "::error::Tag mismatch: expected $KCOV_VERSION, got $CURRENT_TAG"
+		github_annotation "::error::Tag mismatch: expected $KCOV_VERSION, got $CURRENT_TAG"
 		exit 1
 	fi
 
@@ -565,7 +568,7 @@ if [[ "$STEP" == "install-kcov" ]]; then
 		# A source build that is not the expected kcov file set (a version
 		# override that installs other files) is the build's own output, as
 		# `make install` would have put it down; copy it whole.
-		echo "::warning title=kcov install::${KCOV_INSTALL_PROBLEM}; copying the source build's install tree as is"
+		github_annotation "::warning title=kcov install::${KCOV_INSTALL_PROBLEM}; copying the source build's install tree as is"
 		$KCOV_SUDO mkdir -p "$KCOV_PREFIX"
 		$KCOV_SUDO cp -R "$KCOV_FROM/." "$KCOV_PREFIX/"
 	fi
@@ -589,7 +592,7 @@ if [[ "$STEP" == "run-tests" ]]; then
 
 	# Validate PARALLEL is a positive integer
 	if ! [[ "$PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
-		echo "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
+		github_annotation "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
 		PARALLEL=1
 	fi
 
@@ -624,7 +627,7 @@ if [[ "$STEP" == "run-tests" ]]; then
 	save_bats_report
 
 	# Store raw output for parsing
-	echo "exit-code=$TEST_EXIT_CODE" >>"$GITHUB_OUTPUT"
+	set_github_output exit-code "$TEST_EXIT_CODE"
 
 	exit "$TEST_EXIT_CODE"
 fi
@@ -664,7 +667,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 
 	# Validate PARALLEL is a positive integer
 	if ! [[ "$PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
-		echo "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
+		github_annotation "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
 		PARALLEL=1
 	fi
 
@@ -673,21 +676,21 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	if ! [[ "$SHARD_TOTAL" =~ ^[1-9][0-9]*$ ]] ||
 		! [[ "$SHARD_INDEX" =~ ^(0|[1-9][0-9]*)$ ]] ||
 		[[ "$SHARD_INDEX" -ge "$SHARD_TOTAL" ]]; then
-		echo "::warning::SHARD_INDEX='${SHARD_INDEX}' SHARD_TOTAL='${SHARD_TOTAL}' is invalid (need integers 0 <= SHARD_INDEX < SHARD_TOTAL), defaulting to 0/1"
+		github_annotation "::warning::SHARD_INDEX='${SHARD_INDEX}' SHARD_TOTAL='${SHARD_TOTAL}' is invalid (need integers 0 <= SHARD_INDEX < SHARD_TOTAL), defaulting to 0/1"
 		SHARD_INDEX=0
 		SHARD_TOTAL=1
 	fi
 
 	# Validate suite timeout is a positive integer (minutes)
 	if ! [[ "$SUITE_TIMEOUT_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
-		echo "::warning::KCOV_SUITE_TIMEOUT_MINUTES='$SUITE_TIMEOUT_MINUTES' is not a valid positive integer, defaulting to 40"
+		github_annotation "::warning::KCOV_SUITE_TIMEOUT_MINUTES='$SUITE_TIMEOUT_MINUTES' is not a valid positive integer, defaulting to 40"
 		SUITE_TIMEOUT_MINUTES=40
 	fi
 
 	# kcov instruments via PS4/DEBUG trap; parallel BATS under kcov is a known
 	# deadlock-prone combination. Always serialize coverage runs.
 	if [[ "$PARALLEL" -gt 1 ]]; then
-		echo "::notice::Serializing BATS under kcov (PARALLEL=$PARALLEL ignored; kcov+parallel is deadlock-prone)"
+		github_annotation "::notice::Serializing BATS under kcov (PARALLEL=$PARALLEL ignored; kcov+parallel is deadlock-prone)"
 		PARALLEL=1
 	fi
 
@@ -713,12 +716,12 @@ if [[ "$STEP" == "run-coverage" ]]; then
 			TEST_FILES+=("$test_file")
 		done < <(find "$TEST_PATH" -type f -name '*.bats' | LC_ALL=C sort)
 	else
-		echo "::error::TEST_PATH not found: $TEST_PATH"
+		github_annotation "::error::TEST_PATH not found: $TEST_PATH"
 		exit 1
 	fi
 
 	if [[ ${#TEST_FILES[@]} -eq 0 ]]; then
-		echo "::error::No .bats files found under $TEST_PATH"
+		github_annotation "::error::No .bats files found under $TEST_PATH"
 		exit 1
 	fi
 
@@ -755,7 +758,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		printf 'shard=%s/%s\n' "$SHARD_INDEX" "$SHARD_TOTAL" >"$COVERAGE_DIR/EMPTY_SHARD"
 		[[ -z "$COVERAGE_INTERRUPTED" ]] && write_shard_manifest 0
 		echo "exit-code=0" >>"$GITHUB_OUTPUT"
-		echo "coverage-dir=$COVERAGE_DIR" >>"$GITHUB_OUTPUT"
+		set_github_output coverage-dir "$COVERAGE_DIR"
 		exit 0
 	fi
 
@@ -787,7 +790,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# given, so the entries go in one comma-separated list per option (#1450).
 	COVERAGE_ON_EMPTY="${COVERAGE_ON_EMPTY:-fail}"
 	if [[ "$COVERAGE_ON_EMPTY" != "fail" && "$COVERAGE_ON_EMPTY" != "not-applicable" ]]; then
-		echo "::error::coverage-on-empty must be 'fail' or 'not-applicable', got: ${COVERAGE_ON_EMPTY}"
+		github_annotation "::error::coverage-on-empty must be 'fail' or 'not-applicable', got: ${COVERAGE_ON_EMPTY}"
 		exit 1
 	fi
 	KCOV_PATH_ARGS=()
@@ -803,14 +806,14 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		# Reject absolute paths and '..' as a whole path segment only, so names
 		# that merely contain two dots (lib/foo..bar) stay valid.
 		if [[ "$_entry" == /* || "$_entry" == .. || "$_entry" == ../* || "$_entry" == */../* || "$_entry" == */.. ]]; then
-			echo "::error::coverage-include-path entries must be repo-relative paths without '..' segments, got: ${_entry}"
+			github_annotation "::error::coverage-include-path entries must be repo-relative paths without '..' segments, got: ${_entry}"
 			exit 1
 		fi
 		REQUESTED_PATHS+=("$_entry")
 		if [[ -e "${REPO_ROOT}/${_entry}" ]]; then
 			KCOV_DIRS+=("${REPO_ROOT}/${_entry}")
 		else
-			echo "::warning::coverage-include-path entry not found in the checkout, skipped: ${_entry}"
+			github_annotation "::warning::coverage-include-path entry not found in the checkout, skipped: ${_entry}"
 		fi
 	done
 	if [[ ${#KCOV_DIRS[@]} -gt 0 ]]; then
@@ -824,7 +827,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		)
 	fi
 	if [[ ${#KCOV_PATH_ARGS[@]} -eq 0 ]]; then
-		echo "::error::None of the coverage-include-path entries exist in the checkout (${REQUESTED_PATHS[*]:-none}); set the coverage-include-path input to your library path (COVERAGE_INCLUDE_PATHS)"
+		github_annotation "::error::None of the coverage-include-path entries exist in the checkout (${REQUESTED_PATHS[*]:-none}); set the coverage-include-path input to your library path (COVERAGE_INCLUDE_PATHS)"
 		exit 1
 	fi
 
@@ -861,7 +864,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 
 	# GNU timeout exits 124 when the command times out.
 	if [[ "$KCOV_EXIT" -eq 124 ]]; then
-		echo "::error::kcov/BATS timed out after ${SUITE_TIMEOUT_MINUTES}m (see last TAP lines / coverage-plan order for the hanging file)"
+		github_annotation "::error::kcov/BATS timed out after ${SUITE_TIMEOUT_MINUTES}m (see last TAP lines / coverage-plan order for the hanging file)"
 		EXIT_CODE=124
 	elif [[ "$KCOV_EXIT" -ne 0 ]]; then
 		EXIT_CODE="$KCOV_EXIT"
@@ -873,12 +876,12 @@ if [[ "$STEP" == "run-coverage" ]]; then
 
 	# #1373: nothing instrumented. "fail" keeps the 0% result for the gate.
 	if coverage_not_applicable "$COVERAGE_DIR"; then
-		echo "::notice::Coverage not applicable: kcov instrumented 0 lines under ${REQUESTED_PATHS[*]} (coverage-on-empty=not-applicable)"
+		github_annotation "::notice::Coverage not applicable: kcov instrumented 0 lines under ${REQUESTED_PATHS[*]} (coverage-on-empty=not-applicable)"
 		echo "coverage-percent=n/a" >>"$GITHUB_OUTPUT"
 	fi
 
-	echo "exit-code=$EXIT_CODE" >>"$GITHUB_OUTPUT"
-	echo "coverage-dir=$COVERAGE_DIR" >>"$GITHUB_OUTPUT"
+	set_github_output exit-code "$EXIT_CODE"
+	set_github_output coverage-dir "$COVERAGE_DIR"
 	exit "$EXIT_CODE"
 fi
 
@@ -893,7 +896,7 @@ if [[ "$STEP" == "shard-manifest" ]]; then
 	# call cannot record a run whose coverage step never reported an exit or
 	# was signalled (INTERRUPTED is run-coverage's interrupted output).
 	if [[ ! "${EXIT_CODE:-}" =~ ^[0-9]+$ || "${EXIT_CODE}" == "124" || "${INTERRUPTED:-}" == "true" ]]; then
-		echo "::warning::shard ${SHARD_INDEX}/${SHARD_TOTAL} did not finish (exit-code '${EXIT_CODE:-}', interrupted '${INTERRUPTED:-}'); no completion manifest"
+		github_annotation "::warning::shard ${SHARD_INDEX}/${SHARD_TOTAL} did not finish (exit-code '${EXIT_CODE:-}', interrupted '${INTERRUPTED:-}'); no completion manifest"
 		exit 0
 	fi
 	write_shard_manifest "$EXIT_CODE"
@@ -927,7 +930,7 @@ if [[ "$STEP" == "parse-results" ]]; then
 	if [[ "$TOTAL" -gt 0 ]]; then
 		TESTS_RAN="true"
 	fi
-	echo "tests-ran=$TESTS_RAN" >>"$GITHUB_OUTPUT"
+	set_github_output tests-ran "$TESTS_RAN"
 	write_bats_step_summary "$RESULTS_OUTPUT"
 	exit 0
 fi
@@ -991,11 +994,11 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 
 	# Mark as N/A if no coverage data found (avoid false 0%)
 	if [[ -z "$COVERAGE_PERCENT" ]]; then
-		echo "::warning::Coverage data not found in ${COVERAGE_DIR}"
+		github_annotation "::warning::Coverage data not found in ${COVERAGE_DIR}"
 		COVERAGE_PERCENT="N/A"
 	fi
 
-	echo "coverage-percent=$COVERAGE_PERCENT" >>"$GITHUB_OUTPUT"
+	set_github_output coverage-percent "$COVERAGE_PERCENT"
 
 	{
 		echo ""
@@ -1008,7 +1011,7 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 		elif [[ "$COVERAGE_PERCENT" == "N/A" ]]; then
 			echo "Coverage: N/A"
 		else
-			echo "Coverage: ${COVERAGE_PERCENT}%"
+			printf '%s\n' "Coverage: ${COVERAGE_PERCENT}%"
 		fi
 	} >>"$GITHUB_STEP_SUMMARY"
 	exit 0
@@ -1037,13 +1040,13 @@ if [[ "$STEP" == "check-threshold" ]]; then
 
 	# Validate COVERAGE is numeric (integer or decimal)
 	if ! [[ "$COVERAGE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-		echo "::error::Invalid COVERAGE value: '$COVERAGE' (expected numeric)"
+		github_annotation "::error::Invalid COVERAGE value: '$COVERAGE' (expected numeric)"
 		exit 1
 	fi
 
 	# Validate THRESHOLD is numeric (integer or decimal)
 	if ! [[ "$THRESHOLD" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-		echo "::error::Invalid COVERAGE_THRESHOLD value: '$THRESHOLD' (expected numeric)"
+		github_annotation "::error::Invalid COVERAGE_THRESHOLD value: '$THRESHOLD' (expected numeric)"
 		exit 1
 	fi
 
@@ -1053,7 +1056,7 @@ if [[ "$STEP" == "check-threshold" ]]; then
 	# Use awk for float comparison (POSIX-compatible, no bc dependency)
 	# awk exits 1 if coverage is below threshold, 0 otherwise
 	if ! awk -v cov="$COVERAGE" -v thresh="$THRESHOLD" 'BEGIN { exit (cov < thresh) }'; then
-		echo "::error::Coverage ${COVERAGE}% is below threshold ${THRESHOLD}%"
+		github_annotation "::error::Coverage ${COVERAGE}% is below threshold ${THRESHOLD}%"
 		exit 1
 	fi
 
@@ -1068,7 +1071,7 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 	: "${SHARD_ARTIFACTS_DIR:?SHARD_ARTIFACTS_DIR is required}"
 
 	if [[ ! -d "$SHARD_ARTIFACTS_DIR" ]]; then
-		echo "::warning::SHARD_ARTIFACTS_DIR is missing: ${SHARD_ARTIFACTS_DIR}"
+		github_annotation "::warning::SHARD_ARTIFACTS_DIR is missing: ${SHARD_ARTIFACTS_DIR}"
 		mkdir -p "$SHARD_ARTIFACTS_DIR"
 	fi
 
@@ -1089,7 +1092,7 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 
 	if [[ -n "${EXPECTED_SHARDS:-}" ]]; then
 		if ! [[ "$EXPECTED_SHARDS" =~ ^[1-9][0-9]*$ ]]; then
-			echo "::error::EXPECTED_SHARDS must be a positive integer, got: ${EXPECTED_SHARDS}"
+			github_annotation "::error::EXPECTED_SHARDS must be a positive integer, got: ${EXPECTED_SHARDS}"
 			exit 1
 		fi
 		# #1562: a failed download (after the workflow's retries) explains a
@@ -1100,12 +1103,12 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 			tap_target="${SHARD_ARTIFACTS_PATTERN:-the shard TAP artifacts}"
 			tap_detail="download outcome '${tap_outcome}' after retries"
 			tap_detail+="; the error is in the download step logs"
-			echo "::error::artifact download failed for ${tap_target} (${tap_detail});" \
+			github_annotation "::error::artifact download failed for ${tap_target} (${tap_detail});" \
 				"found ${TAP_COUNT} of ${EXPECTED_SHARDS} shard TAP files"
 			exit 1
 		fi
 		if [[ "$TAP_COUNT" -ne "$EXPECTED_SHARDS" ]]; then
-			echo "::error::Expected ${EXPECTED_SHARDS} shard TAP files, found ${TAP_COUNT}"
+			github_annotation "::error::Expected ${EXPECTED_SHARDS} shard TAP files, found ${TAP_COUNT}"
 			exit 1
 		fi
 	fi
@@ -1118,7 +1121,7 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 		RESULTS_INCOMPLETE="$(shard_incomplete_reason "$SHARD_MANIFEST_DIR" "$EXPECTED_SHARDS" \
 			"${SHARD_COVERAGE_DOWNLOAD_OUTCOME:-}" "${SHARD_COVERAGE_PATTERN:-}")"
 		if [[ -n "$RESULTS_INCOMPLETE" ]]; then
-			echo "::error::${RESULTS_INCOMPLETE}"
+			github_annotation "::error::${RESULTS_INCOMPLETE}"
 		fi
 	fi
 	export RESULTS_INCOMPLETE
@@ -1137,7 +1140,7 @@ if [[ "$STEP" == "aggregate-results" ]]; then
 	if [[ "$TOTAL" -gt 0 ]]; then
 		TESTS_RAN="true"
 	fi
-	echo "tests-ran=$TESTS_RAN" >>"$GITHUB_OUTPUT"
+	set_github_output tests-ran "$TESTS_RAN"
 	write_bats_step_summary "$RESULTS_OUTPUT"
 	exit 0
 fi
@@ -1150,7 +1153,7 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 	MERGED_COVERAGE_FILE="${MERGED_COVERAGE_FILE:-merged-cobertura.xml}"
 
 	if [[ ! -d "$SHARD_COVERAGE_DIR" ]]; then
-		echo "::error::SHARD_COVERAGE_DIR is not a directory: ${SHARD_COVERAGE_DIR}"
+		github_annotation "::error::SHARD_COVERAGE_DIR is not a directory: ${SHARD_COVERAGE_DIR}"
 		exit 1
 	fi
 
@@ -1159,18 +1162,18 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 	# the shard artifacts stay uploaded for diagnosis.
 	if [[ -n "${EXPECTED_SHARDS:-}" ]]; then
 		if ! [[ "$EXPECTED_SHARDS" =~ ^[1-9][0-9]*$ ]]; then
-			echo "::error::EXPECTED_SHARDS must be a positive integer, got: ${EXPECTED_SHARDS}"
+			github_annotation "::error::EXPECTED_SHARDS must be a positive integer, got: ${EXPECTED_SHARDS}"
 			exit 1
 		fi
 		incomplete="$(shard_incomplete_reason "$SHARD_COVERAGE_DIR" "$EXPECTED_SHARDS" \
 			"${SHARD_COVERAGE_DOWNLOAD_OUTCOME:-}" "${SHARD_COVERAGE_PATTERN:-}")"
 		if [[ -n "$incomplete" ]]; then
-			echo "::error::${incomplete}"
+			github_annotation "::error::${incomplete}"
 			{
 				echo ""
 				echo "### Coverage"
 				echo ""
-				echo "Coverage: incomplete, not merged (${incomplete})"
+				printf '%s\n' "Coverage: incomplete, not merged (${incomplete})"
 			} >>"$GITHUB_STEP_SUMMARY"
 			exit 1
 		fi
@@ -1200,9 +1203,9 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 			xml_files+=("$xml")
 			echo "merge-coverage input=${xml}"
 		elif [[ -n "$(find "$shard_dir" -type f -name 'EMPTY_SHARD' | head -n 1)" ]]; then
-			echo "::notice::merge-coverage skipping empty shard $(basename "$shard_dir") (EMPTY_SHARD marker)"
+			github_annotation "::notice::merge-coverage skipping empty shard $(basename "$shard_dir") (EMPTY_SHARD marker)"
 		else
-			echo "::error::Coverage shard $(basename "$shard_dir") has no cov.xml or cobertura.xml and no EMPTY_SHARD marker"
+			github_annotation "::error::Coverage shard $(basename "$shard_dir") has no cov.xml or cobertura.xml and no EMPTY_SHARD marker"
 			missing_shards=$((missing_shards + 1))
 		fi
 	done
@@ -1213,7 +1216,7 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 	fi
 
 	if [[ ${#xml_files[@]} -eq 0 ]]; then
-		echo "::error::No cov.xml or cobertura.xml found under ${SHARD_COVERAGE_DIR}"
+		github_annotation "::error::No cov.xml or cobertura.xml found under ${SHARD_COVERAGE_DIR}"
 		exit 1
 	fi
 
@@ -1224,6 +1227,6 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 fi
 
 # Unknown step
-echo "::error::Unknown STEP: $STEP"
+github_annotation "::error::Unknown STEP: $STEP"
 echo "Valid steps: install-bats, kcov-cache-key, install-kcov, run-tests, run-coverage, shard-manifest, parse-results, parse-coverage, check-threshold, aggregate-results, merge-coverage"
 exit 1

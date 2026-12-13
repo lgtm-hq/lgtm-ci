@@ -31,6 +31,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
+
 : "${TAG:?TAG is required}"
 : "${SOURCE_RUN_ID:?SOURCE_RUN_ID is required}"
 : "${SOURCE_WORKFLOW:?SOURCE_WORKFLOW is required}"
@@ -88,5 +91,5 @@ fi
 # commit the publish workflow's run built.
 echo "Tag '${TAG}' resolved to ${tag_sha}; source run ${SOURCE_RUN_ID} (${run_path}) built the same commit."
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	echo "head_sha=${tag_sha}" >>"${GITHUB_OUTPUT}"
+	set_github_output head_sha "${tag_sha}"
 fi

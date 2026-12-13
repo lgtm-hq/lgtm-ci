@@ -1180,3 +1180,12 @@ _install_then_ready() {
 	run grep -E '(^|[^[:alnum:]_])(rm|rmdir|unlink)([[:space:]]|$)' <<<"$text"
 	assert_failure
 }
+
+@test "Playwright annotations preserve percent escapes while ordinary displays keep percent" {
+	_os ubuntu 26.04
+	run check_playwright_runner_support 'unknown%0A::error::x'
+	assert_success
+	assert_output --partial "got 'unknown%250A::error::x'"
+	run playwright_shown 'unknown%0A::error::x'
+	assert_output "'unknown%0A::error::x'"
+}

@@ -14,6 +14,9 @@
 #
 # Sourced by build-docker.sh (STEP=enforce-evidence); log helpers come from it.
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 : "${PUSH:?PUSH is required}"
 : "${PROVENANCE:=true}"
 : "${SBOM:=true}"
@@ -22,11 +25,11 @@ if [[ "$PUSH" != "true" ]]; then
 	log_info "Build does not push; provenance=${PROVENANCE} sbom=${SBOM} honoured as given"
 else
 	if [[ "$PROVENANCE" != "true" ]]; then
-		echo "::warning title=provenance enforced on push::provenance=${PROVENANCE} ignored: a pushed image must carry build provenance (lgtm-ci release-security policy, section 1); attesting anyway"
+		github_annotation "::warning title=provenance enforced on push::provenance=${PROVENANCE} ignored: a pushed image must carry build provenance (lgtm-ci release-security policy, section 1); attesting anyway"
 		log_warn "provenance=${PROVENANCE} overridden to true for a pushed image (release-security policy)"
 	fi
 	if [[ "$SBOM" != "true" ]]; then
-		echo "::warning title=sbom enforced on push::sbom=${SBOM} ignored: a pushed image must carry an SBOM (lgtm-ci release-security policy, section 1); generating anyway"
+		github_annotation "::warning title=sbom enforced on push::sbom=${SBOM} ignored: a pushed image must carry an SBOM (lgtm-ci release-security policy, section 1); generating anyway"
 		log_warn "sbom=${SBOM} overridden to true for a pushed image (release-security policy)"
 	fi
 fi

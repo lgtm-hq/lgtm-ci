@@ -46,6 +46,9 @@
 #   KCOV_CACHE_SUDO   command prefix for writes under the prefix (default sudo)
 #   KCOV_CACHE_LDD    ldd command (default ldd)
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 KCOV_CACHE_STAMP="cache-key"
 KCOV_CACHE_TREE="tree"
 # Seconds a staged `kcov --version` or its ldd probe may take; a hang is a
@@ -322,14 +325,14 @@ kcov_cache_restore() {
 		return 1
 	fi
 	if [[ -L "$stage" || ! -d "$stage" ]]; then
-		echo "::warning title=kcov cache unusable::${stage} is not a plain directory; building from source"
+		github_annotation "::warning title=kcov cache unusable::${stage} is not a plain directory; building from source"
 		return 1
 	fi
 	if [[ -f "$stage/$KCOV_CACHE_STAMP" && ! -L "$stage/$KCOV_CACHE_STAMP" ]]; then
 		stamp="$(head -n 1 "$stage/$KCOV_CACHE_STAMP")"
 	fi
 	if [[ "$stamp" != "$key" ]]; then
-		echo "::warning title=kcov cache unusable::staged kcov at ${stage} was built for '${stamp:-no key}', not '${key}'; building from source"
+		github_annotation "::warning title=kcov cache unusable::staged kcov at ${stage} was built for '${stamp:-no key}', not '${key}'; building from source"
 		return 1
 	fi
 	problem="$(kcov_cache_tree_problem "$tree")"
@@ -337,19 +340,19 @@ kcov_cache_restore() {
 		problem="$(kcov_cache_binary_problem "$tree/bin/kcov" "$version")"
 	fi
 	if [[ -n "$problem" ]]; then
-		echo "::warning title=kcov cache unusable::${problem}; building from source"
+		github_annotation "::warning title=kcov cache unusable::${problem}; building from source"
 		return 1
 	fi
 	if ! problem="$(kcov_cache_install "$tree" "$prefix")"; then
-		echo "::warning title=kcov cache unusable::${problem}; building from source"
+		github_annotation "::warning title=kcov cache unusable::${problem}; building from source"
 		return 1
 	fi
 	problem="$(kcov_cache_binary_problem "$prefix/bin/kcov" "$version")"
 	if [[ -n "$problem" ]]; then
-		echo "::warning title=kcov cache unusable::installed from the stage, but ${problem}; building from source"
+		github_annotation "::warning title=kcov cache unusable::installed from the stage, but ${problem}; building from source"
 		return 1
 	fi
-	echo "::notice title=kcov cache::kcov ${version} restored from cache (${key}); apt, clone and build skipped"
+	github_annotation "::notice title=kcov cache::kcov ${version} restored from cache (${key}); apt, clone and build skipped"
 	return 0
 }
 
@@ -370,14 +373,14 @@ kcov_cache_populate() {
 		problem="$(kcov_cache_binary_problem "$built/bin/kcov" "$version")"
 	fi
 	if [[ -n "$problem" ]]; then
-		echo "::warning title=kcov cache not populated::${problem}; the cache is not saved"
+		github_annotation "::warning title=kcov cache not populated::${problem}; the cache is not saved"
 		return 1
 	fi
 	rm -rf "$stage" || true
 	if ! mkdir -p "$stage" ||
 		! mv "$built" "$stage/$KCOV_CACHE_TREE" ||
 		! printf '%s\n' "$key" >"$stage/$KCOV_CACHE_STAMP"; then
-		echo "::warning title=kcov cache not populated::writing ${stage} failed; the cache is not saved"
+		github_annotation "::warning title=kcov cache not populated::writing ${stage} failed; the cache is not saved"
 		if [[ -d "$stage/$KCOV_CACHE_TREE" && ! -e "$built" ]]; then
 			mv "$stage/$KCOV_CACHE_TREE" "$built" || true
 		fi

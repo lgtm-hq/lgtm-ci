@@ -46,6 +46,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
 	cat <<'EOF'
 Usage: check-vuln-suppressions.sh
@@ -80,8 +83,7 @@ cd "$REPO_ROOT"
 # Text from the caller (CONFIG_PATH and other inputs), the scanned repository
 # or a tool (IDs, comments, file, branch and package names) must never act as
 # a runner command: the runner reads "##[cmd]" anywhere in a line and
-# "::cmd::" at its start. Such text is printed with printf, never log.sh's
-# echo -e (which would decode \n or \u0023 escapes), after safe_text turns
+# "::cmd::" at its start. Before printing, safe_text turns
 # control characters into "?" and breaks up "##[" and "::". Output replayed
 # from a tool is also printed between ::stop-commands:: and a random token.
 safe_text() {
@@ -613,13 +615,13 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		# branch. If the lookup itself fails we cannot tell, so leave the branch.
 		if ! PR_URL=$(run_guarded gh pr list --repo "$REPO" --head "$BRANCH" --state open \
 			--json url --jq '.[0].url // empty'); then
-			printf '::error::%s\n' "$CREATE_CAUSE" >&2
+			github_annotation "::error::$CREATE_CAUSE" >&2
 			log_plain "[ERROR] Creating the cleanup PR failed and checking for an existing PR on $BRANCH also failed; leaving the branch in place: $COMPARE_URL"
 			write_cleanup_failure_summary "$CREATE_CAUSE It could not be verified whether a PR exists, so the branch was left in place." "left in place"
 			exit 1
 		fi
 		if [[ -z "$PR_URL" ]]; then
-			printf '::error::%s\n' "$CREATE_CAUSE" >&2
+			github_annotation "::error::$CREATE_CAUSE" >&2
 			log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
 			if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
 				log_plain "[INFO] Deleted branch $BRANCH"

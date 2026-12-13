@@ -16,6 +16,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 TARGET="${TARGET:-}"
 PACKAGES="${PACKAGES:-}"
 BUILDER="${BUILDER:-}"
@@ -41,14 +44,14 @@ cross)
 	if [[ "$TARGET" == *-msvc ]]; then
 		# cross ships no MSVC toolchain image; this pairing has never built
 		# (#1076). Fail here, before cargo runs, with the fix in the message.
-		echo "::error title=builder::cross cannot build MSVC targets; use builder=xwin or a native Windows runner (target ${TARGET})" >&2
+		github_annotation "::error title=builder::cross cannot build MSVC targets; use builder=xwin or a native Windows runner (target ${TARGET})" >&2
 		exit 2
 	fi
 	BUILD_CMD=(cross)
 	;;
 xwin)
 	if [[ "$TARGET" != *-pc-windows-msvc ]]; then
-		echo "::error title=builder::xwin only builds *-pc-windows-msvc targets (target ${TARGET}); use builder=native or builder=cross" >&2
+		github_annotation "::error title=builder::xwin only builds *-pc-windows-msvc targets (target ${TARGET}); use builder=native or builder=cross" >&2
 		exit 2
 	fi
 	# Restrict the SDK/CRT download to the target's architecture: the xwin
@@ -60,7 +63,7 @@ xwin)
 		i686 | i586) XWIN_ARCH="x86" ;;
 		thumbv7a) XWIN_ARCH="aarch" ;;
 		*)
-			echo "::error title=builder::xwin has no architecture for target ${TARGET}; export XWIN_ARCH (x86, x86_64, aarch, aarch64) to override" >&2
+			github_annotation "::error title=builder::xwin has no architecture for target ${TARGET}; export XWIN_ARCH (x86, x86_64, aarch, aarch64) to override" >&2
 			exit 2
 			;;
 		esac
@@ -69,7 +72,7 @@ xwin)
 	BUILD_CMD=(cargo xwin)
 	;;
 *)
-	echo "::error title=builder::unknown BUILDER '${BUILDER}'; expected native, cross or xwin" >&2
+	github_annotation "::error title=builder::unknown BUILDER '${BUILDER}'; expected native, cross or xwin" >&2
 	exit 2
 	;;
 esac

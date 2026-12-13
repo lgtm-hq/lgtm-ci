@@ -32,6 +32,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${INPUT_NAME:?INPUT_NAME is required}"
 : "${REPLACEMENT:?REPLACEMENT is required}"
 : "${INPUT_VALUE:=}"
@@ -51,7 +54,7 @@ behavior-change)
 	summary_lede="This input still works, but **part of what it used to do has moved** (#${ISSUE})."
 	;;
 *)
-	echo "::error::NOTICE_KIND must be 'deprecated' or 'behavior-change' (got '${NOTICE_KIND}')" >&2
+	github_annotation "::error::NOTICE_KIND must be 'deprecated' or 'behavior-change' (got '${NOTICE_KIND}')" >&2
 	exit 1
 	;;
 esac
@@ -61,15 +64,15 @@ if [[ "$INPUT_VALUE" == "$DEFAULT_VALUE" ]]; then
 	exit 0
 fi
 
-echo "::warning title=${title}::${lede} ${REPLACEMENT}"
+github_annotation --title "${title}" warning "${lede} ${REPLACEMENT}"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 	{
-		echo "### ${title}: \`${INPUT_NAME}\`"
+		printf '%s\n' "### ${title}: \`${INPUT_NAME}\`"
 		echo
-		echo "${summary_lede}"
+		printf '%s\n' "${summary_lede}"
 		echo
-		echo "${REPLACEMENT}"
+		printf '%s\n' "${REPLACEMENT}"
 		echo
 	} >>"$GITHUB_STEP_SUMMARY"
 fi

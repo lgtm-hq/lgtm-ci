@@ -20,6 +20,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${ARTIFACT_PREFIX:=}"
 
 prefix="$ARTIFACT_PREFIX"
@@ -30,7 +33,7 @@ if [[ -z "$prefix" ]]; then
 fi
 
 if [[ ! "$prefix" =~ ^[A-Za-z0-9_.]+$ ]]; then
-	echo "::error::artifact-prefix must match [A-Za-z0-9_.]+ (got '${prefix}'): '-' is reserved as the separator between the prefix and the rest of the artifact name, so that '<prefix>-*' matches only this call's artifacts" >&2
+	github_annotation "::error::artifact-prefix must match [A-Za-z0-9_.]+ (got '${prefix}'): '-' is reserved as the separator between the prefix and the rest of the artifact name, so that '<prefix>-*' matches only this call's artifacts" >&2
 	exit 1
 fi
 

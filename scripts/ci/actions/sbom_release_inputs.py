@@ -7,10 +7,15 @@ artifact download. Every rule here fails closed: a value that is set but holds
 nothing usable is an error, never "unset". Standard library only.
 """
 
+import importlib
 import os
 import re
 import sys
 import unicodedata
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 # Names sbom_release_filename() in generate-sbom-release-assets writes, plus the
 # .bundle sign-sbom-release-assets writes beside each (release-assets mode).
@@ -45,12 +50,12 @@ def shown(text: str) -> str:
 
 def fail(message: str) -> None:
     """Print one error annotation."""
-    print(f"::error::{message}", file=sys.stderr)
+    print(f"::error::{escape_command_data(message)}", file=sys.stderr)
 
 
 def notice(message: str) -> None:
     """Print a notice annotation and add the same line to the step summary."""
-    print(f"::notice::{message}", file=sys.stderr)
+    print(f"::notice::{escape_command_data(message)}", file=sys.stderr)
     summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:

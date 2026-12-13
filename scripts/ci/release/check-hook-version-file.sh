@@ -24,12 +24,15 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 : "${VERSION_FILE:?VERSION_FILE is required}"
 
 refuse() {
-	printf '::error title=hook-bun-version-file refused::%s\n' "'${VERSION_FILE}' $1" >&2
+	github_annotation "::error title=hook-bun-version-file refused::'${VERSION_FILE}' $1" >&2
 	exit 1
 }
 

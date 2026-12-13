@@ -162,8 +162,7 @@ Usage:
 
 Exit codes:
     0 - success
-    2 - usage error (unknown command, invalid package name or environment
-        value, unsafe temporary directory)
+    2 - invalid command, package name, environment value or temporary directory
     124 - an apt call's last attempt hit its deadline, or the budget left
         no room for an attempt
     128 + N - interrupted by signal N
@@ -173,6 +172,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import platform
 import re
@@ -208,6 +208,7 @@ HANDLED_SIGNALS: tuple[signal.Signals, ...] = apt_stream.HANDLED_SIGNALS
 Interrupted = apt_stream.Interrupted
 on_signal = apt_stream.on_signal
 emit = apt_stream.emit
+escape_command_data = importlib.import_module("workflow_command").escape_command_data
 # Sources files: parsed, filtered and rewritten in apt_sources.py.
 THIRD_PARTY_HOSTS = apt_sources.THIRD_PARTY_HOSTS
 DISTRIBUTION_SOURCES = apt_sources.DISTRIBUTION_SOURCES
@@ -681,7 +682,7 @@ def fail(label: str, code: int, network: bool) -> int:
         emit(f"::error::{NETWORK_ERROR_MESSAGE}")
     else:
         emit(
-            f"::error::{label} failed with exit code {code}"
+            f"::error::{escape_command_data(label)} failed with exit code {code}"
             " (no DNS or network failure in its output)",
         )
     return code
@@ -709,7 +710,7 @@ def fail_outcome(label: str, outcome: Outcome, settings: Settings) -> int:
             call=settings.call_timeout_seconds,
             total=settings.total_timeout_seconds,
         )
-        emit(f"::error::{message}")
+        emit(f"::error::{escape_command_data(message)}")
         return EXIT_TIMED_OUT
     if outcome.mirror_lag:
         return int(apt_lag.fail(outcome.returncode))

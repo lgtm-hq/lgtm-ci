@@ -448,3 +448,49 @@ line2"'
 	assert_success
 	assert_github_env "BUILD_TYPE" "release"
 }
+
+@test "output and env values keep literal escapes even with xpg_echo" {
+	run bash -O xpg_echo -c '
+		source "$LIB_DIR/github/output.sh"
+		set_github_output version "$1"
+		set_github_env VERSION "$1"
+	' _ 'ok\nOTHER=1\c'
+	assert_success
+	assert_equal 'version=ok\nOTHER=1\c' "$(cat "$GITHUB_OUTPUT")"
+	assert_equal 'VERSION=ok\nOTHER=1\c' "$(cat "$GITHUB_ENV")"
+}
+
+@test "carriage returns are rejected for single-line outputs and delimited for env" {
+	run bash -O xpg_echo -c 'source "$LIB_DIR/github/output.sh"; set_github_output key "$1"' _ $'ok\rOTHER=1'
+	assert_failure
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+	run bash -O xpg_echo -c 'source "$LIB_DIR/github/output.sh"; set_github_env KEY "$1"' _ $'ok\rOTHER=1'
+	assert_success
+	local delimiter
+	delimiter="$(head -1 "$GITHUB_ENV" | cut -d'<' -f3)"
+	[[ "$delimiter" == ghadelimiter_* ]]
+	assert_equal "KEY<<${delimiter}"$'\nok\rOTHER=1\n'"$delimiter" "$(cat "$GITHUB_ENV")"
+}
+
+@test "set_github_output: strips terminal carriage returns left by Windows tools" {
+	run bash -c '
+		source "$LIB_DIR/github/output.sh"
+		set_github_output version "$1" && set_github_output other "$2"
+	' _ $'3.12.1\r' $'3.12.2\r\r'
+	assert_success
+	assert_equal $'version=3.12.1\nother=3.12.2' "$(cat "$GITHUB_OUTPUT")"
+}
+
+@test "set_github_output: names interior carriage returns without writing" {
+	run bash -c 'source "$LIB_DIR/github/output.sh"; set_github_output key "$1"' _ $'a\rb\r'
+	assert_failure
+	assert_output --partial "contains carriage return"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}
+
+@test "set_github_output: refuses a line feed even before terminal carriage returns" {
+	run bash -c 'source "$LIB_DIR/github/output.sh"; set_github_output key "$1"' _ $'a\nOTHER=1\r'
+	assert_failure
+	assert_output --partial "contains newline"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}

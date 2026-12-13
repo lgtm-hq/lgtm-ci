@@ -23,6 +23,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -94,13 +97,13 @@ if [[ "$EGRESS_POLICY" == "audit" ]]; then
 		_tier_warning="permissive tier: audit-only egress is not enforced (advisory only)"
 		_effective_policy="none"
 		_enforce_egress="false"
-		echo "::warning::$_tier_warning"
+		github_annotation "::warning::$_tier_warning"
 	elif [[ "$EFFECTIVE_EGRESS_POLICY" == "audit" ]]; then
 		# The caller opted out with LGTM_CI_EGRESS_POLICY=audit (#1790).
 		_tier_warning="$TIER tier: egress is not enforced on this leg (LGTM_CI_EGRESS_POLICY is audit)"
 		_effective_policy="audit"
 		_enforce_egress="false"
-		echo "::warning::$_tier_warning"
+		github_annotation "::warning::$_tier_warning"
 	else
 		_fail "validate-runner-policy: egress-policy 'audit' is not permitted (org requires block). Use egress-policy: block; to opt out of blocking, set the LGTM_CI_EGRESS_POLICY variable to audit and pass it as effective-egress-policy (the reusable workflows do), or choose permissive tier only for exotic builds with documented justification."
 	fi
@@ -115,12 +118,12 @@ elif _can_enforce_block; then
 			_tier_warning="permissive tier: egress enforcement skipped on self-hosted runner (advisory only)"
 			_effective_policy="none"
 			_enforce_egress="false"
-			echo "::warning::$_tier_warning"
+			github_annotation "::warning::$_tier_warning"
 		else
 			_tier_warning="permissive tier: egress enforced on GitHub-hosted Linux (advisory — document justification in workflow)"
 			_effective_policy="block"
 			_enforce_egress="true"
-			echo "::notice::$_tier_warning"
+			github_annotation "::notice::$_tier_warning"
 		fi
 		;;
 	esac
@@ -133,13 +136,13 @@ else
 		_tier_warning="hardened tier: GitHub-hosted $RUNNER_OS cannot enforce egress — harden-runner skipped (Linux legs still enforced)"
 		_effective_policy="none"
 		_enforce_egress="false"
-		echo "::warning::$_tier_warning"
+		github_annotation "::warning::$_tier_warning"
 		;;
 	permissive)
 		_tier_warning="permissive tier: GitHub-hosted $RUNNER_OS — egress enforcement skipped (advisory only)"
 		_effective_policy="none"
 		_enforce_egress="false"
-		echo "::notice::$_tier_warning"
+		github_annotation "::notice::$_tier_warning"
 		;;
 	esac
 fi
@@ -152,11 +155,11 @@ if [[ -n "$_tier_warning" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 	{
 		echo "### Runner policy"
 		echo ""
-		echo "- **Tier:** \`$TIER\`"
-		echo "- **Runner:** \`$RUNNER_OS\` / \`$RUNNER_ENVIRONMENT\`"
-		echo "- **Effective policy:** \`$_effective_policy\`"
-		echo "- **Enforce egress:** \`$_enforce_egress\`"
+		printf '%s\n' "- **Tier:** \`$TIER\`"
+		printf '%s\n' "- **Runner:** \`$RUNNER_OS\` / \`$RUNNER_ENVIRONMENT\`"
+		printf '%s\n' "- **Effective policy:** \`$_effective_policy\`"
+		printf '%s\n' "- **Enforce egress:** \`$_enforce_egress\`"
 		echo ""
-		echo "> $_tier_warning"
+		printf '%s\n' "> $_tier_warning"
 	} >>"$GITHUB_STEP_SUMMARY"
 fi

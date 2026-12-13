@@ -26,6 +26,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -214,7 +217,7 @@ parse)
 		set_github_output "best-practices" "invalid"
 		set_github_output "seo" "invalid"
 		set_github_output "passed" "false"
-		echo "::error title=No Lighthouse report::No Lighthouse results found in ${OUTPUT_DIR} (expected manifest.json and *.report.json from lhci's filesystem upload target)" >&2
+		github_annotation "::error title=No Lighthouse report::No Lighthouse results found in ${OUTPUT_DIR} (expected manifest.json and *.report.json from lhci's filesystem upload target)" >&2
 		exit 1
 	fi
 
@@ -223,7 +226,7 @@ parse)
 	# as "invalid", named here, and fails its threshold, 0 included.
 	parse_lighthouse_json "$RESULTS_PATH"
 	if [[ -n "$LH_UNREADABLE" ]]; then
-		echo "::error title=Unreadable Lighthouse scores::The report's ${LH_UNREADABLE} score is not a number from 0 to 1; the check fails" >&2
+		github_annotation "::error title=Unreadable Lighthouse scores::The report's ${LH_UNREADABLE} score is not a number from 0 to 1; the check fails" >&2
 	fi
 
 	# Set score outputs

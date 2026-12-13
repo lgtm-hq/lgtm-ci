@@ -33,6 +33,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -75,7 +78,7 @@ if [[ -n "$EXPECTED_BASE" ]]; then
 		log_warn "${DEFAULT_BRANCH} moved from ${base} to ${tip} after the base was chosen"
 	fi
 elif [[ "$tip" != "$event_sha" ]]; then
-	echo "::notice title=release base::computing on the live ${DEFAULT_BRANCH} tip ${tip}, not the event commit ${event_sha}"
+	github_annotation "::notice title=release base::computing on the live ${DEFAULT_BRANCH} tip ${tip}, not the event commit ${event_sha}"
 fi
 
 log_info "Release base: ${base}"

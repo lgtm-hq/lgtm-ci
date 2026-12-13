@@ -64,6 +64,12 @@
 [[ -n "${_LGTM_CI_PYTHON_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_PYTHON_LOADED=1
 
+_annotation_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_annotation_dir" != "${BASH_SOURCE[0]}" ]] || _annotation_dir=.
+# shellcheck source=annotation.sh
+source "$_annotation_dir/annotation.sh"
+unset _annotation_dir
+
 readonly LGTM_CI_PYTHON_MIN_MAJOR=3
 readonly LGTM_CI_PYTHON_MIN_MINOR=11
 readonly LGTM_CI_PYTHON_EXIT_UNSUPPORTED=69
@@ -79,22 +85,10 @@ _LGTM_CI_PYTHON_VERIFIED=$'\n'
 # The absolute path require_python accepted last; empty after a refusal.
 LGTM_CI_PYTHON_PATH=""
 
-# Escape a value for a workflow command (::error::), so it stays on one line.
-# Usage: _lgtm_ci_python_escape <text>
-_lgtm_ci_python_escape() {
-	local text pct='%' cr=$'\r' lf=$'\n'
-	text="$1"
-	text="${text//"$pct"/%25}"
-	text="${text//"$cr"/%0D}"
-	printf '%s' "${text//"$lf"/%0A}"
-}
-
 # Print the one-line refusal and return the refusal status.
 # Usage: _lgtm_ci_python_refuse <message>
 _lgtm_ci_python_refuse() {
-	printf '::error::%s; lgtm-ci scripts need Python %s.%s or newer (%s)\n' \
-		"$(_lgtm_ci_python_escape "$1")" "$LGTM_CI_PYTHON_MIN_MAJOR" \
-		"$LGTM_CI_PYTHON_MIN_MINOR" "$_LGTM_CI_PYTHON_DOC" >&2
+	github_annotation "::error::$1; lgtm-ci scripts need Python $LGTM_CI_PYTHON_MIN_MAJOR.$LGTM_CI_PYTHON_MIN_MINOR or newer ($_LGTM_CI_PYTHON_DOC)" >&2
 	return "$LGTM_CI_PYTHON_EXIT_UNSUPPORTED"
 }
 

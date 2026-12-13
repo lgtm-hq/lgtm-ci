@@ -69,6 +69,9 @@ readonly _LGTM_CI_TESTING_RESULTS_LOADED=1
 
 _LGTM_CI_TESTING_RESULTS_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
+# shellcheck source=../github/output.sh
+source "$_LGTM_CI_TESTING_RESULTS_DIR/../github/output.sh"
+
 # Schema location: the repository root for a full checkout, which the
 # tooling sparse-checkout (schemas/ listed in sparse-checkout-extra) mirrors.
 # RESULTS_V1_SCHEMA overrides it.
@@ -608,16 +611,6 @@ results_v1_set_coverage() {
 		--argjson lines "$lines" --argjson branches "$branches" --argjson functions "$functions"
 }
 
-# Internal: write one GITHUB_OUTPUT line with or without the actions lib.
-_results_v1_output() {
-	local key="$1" value="$2"
-	if declare -f set_github_output >/dev/null 2>&1; then
-		set_github_output "$key" "$value"
-	elif [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-		echo "${key}=${value}" >>"$GITHUB_OUTPUT"
-	fi
-}
-
 # Publish the public step outputs from a results document, so every
 # tests-*/coverage-percent value a workflow exposes is read back from the
 # contract rather than from parser variables.
@@ -636,16 +629,16 @@ results_v1_github_outputs() {
 	)
 	# "-" marks an absent coverage: bash collapses adjacent tab separators.
 	[[ "$coverage" == "-" ]] && coverage=""
-	_results_v1_output "tests-passed" "$passed"
-	_results_v1_output "tests-failed" "$failed"
-	_results_v1_output "tests-skipped" "$skipped"
-	_results_v1_output "tests-total" "$total"
-	_results_v1_output "tests-xfailed" "$xfailed"
-	_results_v1_output "tests-xpassed" "$xpassed"
-	_results_v1_output "status" "$status"
-	_results_v1_output "duration-ms" "$duration"
+	set_github_output "tests-passed" "$passed"
+	set_github_output "tests-failed" "$failed"
+	set_github_output "tests-skipped" "$skipped"
+	set_github_output "tests-total" "$total"
+	set_github_output "tests-xfailed" "$xfailed"
+	set_github_output "tests-xpassed" "$xpassed"
+	set_github_output "status" "$status"
+	set_github_output "duration-ms" "$duration"
 	if [[ -n "$coverage" ]]; then
-		_results_v1_output "coverage-percent" "$coverage"
+		set_github_output "coverage-percent" "$coverage"
 	fi
 }
 
@@ -671,4 +664,4 @@ export -f _results_v1_rewrite
 export -f _results_v1_status _results_v1_num_or_null _results_v1_uint _results_v1_percent_or_null
 export -f _results_v1_coverage_value_unreadable _results_v1_coverage_unreadable
 export -f _results_v1_xfail_json _results_v1_opt_uint
-export -f _results_v1_tap_plan_json _results_v1_coverage_json _results_v1_artifacts_json _results_v1_output
+export -f _results_v1_tap_plan_json _results_v1_coverage_json _results_v1_artifacts_json

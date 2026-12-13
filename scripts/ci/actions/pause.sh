@@ -10,10 +10,13 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${PAUSE_SECONDS:?PAUSE_SECONDS is required}"
 
 if [[ ! "${PAUSE_SECONDS}" =~ ^[0-9]+$ ]] || ((10#${PAUSE_SECONDS} > 600)); then
-	echo "::error::PAUSE_SECONDS must be a whole number of seconds from 0 to 600 (got '${PAUSE_SECONDS}')" >&2
+	github_annotation "::error::PAUSE_SECONDS must be a whole number of seconds from 0 to 600 (got '${PAUSE_SECONDS}')" >&2
 	exit 1
 fi
 

@@ -11,6 +11,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${GITHUB_ACTION_PATH:?GITHUB_ACTION_PATH is required}"
 : "${GITHUB_ENV:?GITHUB_ENV is required}"
 
@@ -20,4 +23,4 @@ repo_root="$(
 		echo "${action_dir%/.github/actions/*}"
 )"
 
-echo "SCRIPTS_DIR=${repo_root}/scripts" >>"${GITHUB_ENV}"
+set_github_env SCRIPTS_DIR "${repo_root}/scripts"

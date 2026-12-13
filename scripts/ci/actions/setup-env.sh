@@ -8,6 +8,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${BIN_DIR:?BIN_DIR is required}"
 : "${ADD_TO_PATH:=}"
 
@@ -26,19 +29,17 @@ detect_platform() {
 	i386 | i686) arch="x86" ;;
 	esac
 
-	{
-		echo "os=$os"
-		echo "arch=$arch"
-		echo "platform=${os}-${arch}"
-	} >>"$GITHUB_OUTPUT"
+	set_github_output os "$os"
+	set_github_output arch "$arch"
+	set_github_output platform "${os}-${arch}"
 	echo "Detected platform: ${os}-${arch}"
 }
 
 # Setup bin directory
 setup_bin_dir() {
 	mkdir -p "$BIN_DIR"
-	echo "$BIN_DIR" >>"$GITHUB_PATH"
-	echo "BIN_DIR=$BIN_DIR" >>"$GITHUB_ENV"
+	printf '%s\n' "$BIN_DIR" >>"$GITHUB_PATH"
+	set_github_env BIN_DIR "$BIN_DIR"
 	echo "Added $BIN_DIR to PATH"
 }
 
@@ -50,7 +51,7 @@ add_extra_paths() {
 			path=$(echo "$path" | xargs) # trim whitespace
 			if [[ -n "$path" ]]; then
 				mkdir -p "$path"
-				echo "$path" >>"$GITHUB_PATH"
+				printf '%s\n' "$path" >>"$GITHUB_PATH"
 				echo "Added $path to PATH"
 			fi
 		done

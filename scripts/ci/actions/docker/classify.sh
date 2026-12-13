@@ -25,6 +25,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 # Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
@@ -51,12 +54,12 @@ effective_provenance="$PROVENANCE"
 effective_sbom="$SBOM"
 if [[ "$PUSH" == "true" ]]; then
 	if [[ "$PROVENANCE" != "true" ]]; then
-		echo "::warning title=provenance enforced on push::provenance=${PROVENANCE} ignored: a pushed image must carry build provenance (lgtm-ci release-security policy, section 1); attesting anyway"
+		github_annotation "::warning title=provenance enforced on push::provenance=${PROVENANCE} ignored: a pushed image must carry build provenance (lgtm-ci release-security policy, section 1); attesting anyway"
 		log_warn "provenance=${PROVENANCE} overridden to true for a pushed image (release-security policy)"
 		effective_provenance="true"
 	fi
 	if [[ "$SBOM" != "true" ]]; then
-		echo "::warning title=sbom enforced on push::sbom=${SBOM} ignored: a pushed image must carry an SBOM (lgtm-ci release-security policy, section 1); generating anyway"
+		github_annotation "::warning title=sbom enforced on push::sbom=${SBOM} ignored: a pushed image must carry an SBOM (lgtm-ci release-security policy, section 1); generating anyway"
 		log_warn "sbom=${SBOM} overridden to true for a pushed image (release-security policy)"
 		effective_sbom="true"
 	fi

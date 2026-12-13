@@ -26,6 +26,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../../lib"
 
@@ -87,7 +90,7 @@ _install_from_release() {
 	_NEXTEST_TMP="$tmp"
 	echo "Downloading ${archive} from the ${crate} ${version} release..."
 	if ! download_with_retries "$url" "${tmp}/${archive}"; then
-		echo "::error::failed to download ${url}" >&2
+		github_annotation "::error::failed to download ${url}" >&2
 		exit 1
 	fi
 	supply_chain_verify_sha256 "${tmp}/${archive}" \
@@ -99,7 +102,7 @@ _install_from_release() {
 	local found
 	found="$(find "$tmp" -maxdepth 2 -type f -name "$binary" | head -n 1)"
 	if [[ -z "$found" ]]; then
-		echo "::error::${archive} does not contain ${binary}" >&2
+		github_annotation "::error::${archive} does not contain ${binary}" >&2
 		exit 1
 	fi
 	mkdir -p "$bin_dir"
@@ -126,7 +129,7 @@ _install_cargo_crate() {
 	echo "Installing ${crate} ${version}..."
 	target="$(_host_target)"
 	if [[ -z "$target" ]]; then
-		echo "::notice::no committed digest for ${crate} on $(uname -s)/$(uname -m); installing from crates.io with --locked"
+		github_annotation "::notice::no committed digest for ${crate} on $(uname -s)/$(uname -m); installing from crates.io with --locked"
 		# unverified-fallback: no committed archive digest for this host; crates.io is the trust root (registry checksums, --locked graph)
 		cargo install "$crate" \
 			--locked \
@@ -147,7 +150,7 @@ _install_cargo_crate() {
 			"cargo-llvm-cov-${target}.tar.gz"
 		;;
 	*)
-		echo "::error::unknown crate ${crate}" >&2
+		github_annotation "::error::unknown crate ${crate}" >&2
 		exit 1
 		;;
 	esac

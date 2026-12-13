@@ -37,3 +37,10 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/warn-tooling-ref-override.sh"
 	assert_success
 	refute_output --partial "differs from"
 }
+
+@test "warn-tooling-ref-override: an actions-only checkout emits one encoded warning" {
+	cp "$SCRIPT" "$BATS_TEST_TMPDIR/warn.sh"
+	run env TOOLING_REF_OVERRIDE=$'a%0A\r\nb\\n' WORKFLOW_SHA=pin bash -O xpg_echo "$BATS_TEST_TMPDIR/warn.sh"
+	assert_success
+	assert_output --partial 'override a%250A%0D%0Ab\n differs from workflow pin pin'
+}

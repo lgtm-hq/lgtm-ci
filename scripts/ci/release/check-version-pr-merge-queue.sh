@@ -25,6 +25,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -57,12 +60,12 @@ emit() {
 	# an unreadable queue state, or a queued PR this run would have to
 	# change, fails the step instead of skipping green.
 	if [[ "${REQUIRE_READABLE:-false}" == "true" && "$queued" == "unknown" ]]; then
-		echo "::error title=merge queue unreadable::could not tell whether version PR #${number:-?} is in the merge queue (${reason}); nothing was published. Re-run all jobs of this run" >&2
+		github_annotation "::error title=merge queue unreadable::could not tell whether version PR #${number:-?} is in the merge queue (${reason}); nothing was published. Re-run all jobs of this run" >&2
 		set_github_output "failure-reason" "merge-queue-unreadable"
 		exit 1
 	fi
 	if [[ "${REFUSE_QUEUED:-false}" == "true" && "$queued" == "true" ]]; then
-		echo "::error title=stale version PR queued::version PR #${number} is in the merge queue but does not hold this run's changes; nothing was published. Remove it from the queue, then re-run all jobs of this run" >&2
+		github_annotation "::error title=stale version PR queued::version PR #${number} is in the merge queue but does not hold this run's changes; nothing was published. Remove it from the queue, then re-run all jobs of this run" >&2
 		set_github_output "failure-reason" "stale-version-pr-queued"
 		exit 1
 	fi

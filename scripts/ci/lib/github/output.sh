@@ -28,7 +28,7 @@ _validate_github_output_key() {
 		return 1
 	fi
 	if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]; then
-		echo "${context}: invalid key '$key' (use alphanumerics, hyphens, underscores)" >&2
+		printf "%s: invalid key '%s' (use alphanumerics, hyphens, underscores)\n" "$context" "$key" >&2
 		return 1
 	fi
 	return 0
@@ -108,11 +108,19 @@ set_github_output() {
 		if ! _validate_github_output_key "$key" "set_github_output"; then
 			return 1
 		fi
+		# Command substitution removes LF from Windows CRLF output but leaves CR.
+		while [[ "$value" == *$'\r' ]]; do
+			value="${value%$'\r'}"
+		done
 		if [[ "$value" == *$'\n'* ]]; then
-			echo "set_github_output: value for '$key' contains newline; use set_github_output_multiline" >&2
+			printf "set_github_output: value for '%s' contains newline; use set_github_output_multiline\n" "$key" >&2
 			return 1
 		fi
-		echo "$key=$value" >>"$GITHUB_OUTPUT"
+		if [[ "$value" == *$'\r'* ]]; then
+			printf "set_github_output: value for '%s' contains carriage return; use set_github_output_multiline\n" "$key" >&2
+			return 1
+		fi
+		printf '%s=%s\n' "$key" "$value" >>"$GITHUB_OUTPUT"
 	fi
 }
 
@@ -139,10 +147,10 @@ set_github_env() {
 		if ! _validate_github_output_key "$key" "set_github_env"; then
 			return 1
 		fi
-		if [[ "$value" == *$'\n'* ]]; then
+		if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
 			_github_write_multiline_entry "$GITHUB_ENV" "$key" "$value"
 		else
-			echo "$key=$value" >>"$GITHUB_ENV"
+			printf '%s=%s\n' "$key" "$value" >>"$GITHUB_ENV"
 		fi
 	fi
 }
@@ -159,7 +167,7 @@ add_github_path() {
 			return 0
 		fi
 		if [[ -d "$path" ]]; then
-			echo "$path" >>"$GITHUB_PATH"
+			printf '%s\n' "$path" >>"$GITHUB_PATH"
 		fi
 	fi
 }

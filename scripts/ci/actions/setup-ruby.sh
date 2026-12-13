@@ -7,18 +7,21 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${STEP:?STEP is required}"
 
 case "$STEP" in
 ruby-version)
 	version=$(ruby -e 'print RUBY_VERSION')
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "Ruby version: $version"
 	;;
 
 bundler-version)
 	version=$(bundle --version | awk '{print $3}')
-	echo "version=$version" >>"$GITHUB_OUTPUT"
+	set_github_output version "$version"
 	echo "Bundler version: $version"
 	;;
 

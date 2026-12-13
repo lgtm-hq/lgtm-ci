@@ -15,6 +15,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -113,7 +116,7 @@ upload-release)
 	# does not choose the repository either.
 	repository="${SIGN_REPOSITORY:-}"
 	if [[ ! "$repository" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$ ]]; then
-		echo "::error::sign-artifact: the repository input must be OWNER/REPO with no host part, got '${repository}'" >&2
+		github_annotation "::error::sign-artifact: the repository input must be OWNER/REPO with no host part, got '${repository}'" >&2
 		exit 1
 	fi
 

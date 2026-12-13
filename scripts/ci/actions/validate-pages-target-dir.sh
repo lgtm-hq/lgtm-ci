@@ -19,6 +19,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${PAGES_TARGET_DIR:=}"
 
 target_dir="$PAGES_TARGET_DIR"
@@ -29,7 +32,7 @@ if [[ -z "$target_dir" ]]; then
 fi
 
 if [[ "$target_dir" == /* ]]; then
-	echo "::error::pages-target-dir must be a relative path (got '${target_dir}'): a leading '/' would deploy outside the Pages site directory" >&2
+	github_annotation "::error::pages-target-dir must be a relative path (got '${target_dir}'): a leading '/' would deploy outside the Pages site directory" >&2
 	exit 1
 fi
 
@@ -38,7 +41,7 @@ fi
 IFS='/' read -r -a target_dir_segments <<<"$target_dir"
 for segment in "${target_dir_segments[@]}"; do
 	if [[ "$segment" == ".." ]]; then
-		echo "::error::pages-target-dir must not contain '..' segments (got '${target_dir}'): traversal would deploy outside the Pages site directory" >&2
+		github_annotation "::error::pages-target-dir must not contain '..' segments (got '${target_dir}'): traversal would deploy outside the Pages site directory" >&2
 		exit 1
 	fi
 done
@@ -47,7 +50,7 @@ done
 # metacharacters, '~' and control characters all have no place in a URL-visible
 # Pages directory, and enumerating what to ban is the losing half of that game.
 if [[ ! "$target_dir" =~ ^[A-Za-z0-9._/-]+$ ]]; then
-	echo "::error::pages-target-dir must match [A-Za-z0-9._/-]+ (got '${target_dir}'): it becomes part of the published report URL" >&2
+	github_annotation "::error::pages-target-dir must match [A-Za-z0-9._/-]+ (got '${target_dir}'): it becomes part of the published report URL" >&2
 	exit 1
 fi
 

@@ -513,7 +513,7 @@ STUB
 	touch "$dir/report.zip"
 	run env STEP=merge EXPECTED_MATRIX="$(_matrix smoke chromium 2)" bash -O xpg_echo "$SCRIPT"
 	assert_success
-	assert_output --partial 'blob-report-%\r::error::x'
+	assert_output --partial 'blob-report-%25\r::error::x'
 	refute_output --partial $'\n::error::'
 }
 
@@ -523,7 +523,7 @@ STUB
 	: >"$shard/"'bad%\n::error::x.json'
 	run env STEP=merge EXPECTED_MATRIX="$(_matrix smoke chromium 1)" bash -O xpg_echo "$SCRIPT"
 	assert_failure
-	assert_output --partial 'bad%\\n::error::x.json'
+	assert_output --partial 'bad%25\\n::error::x.json'
 	refute_output --partial $'\n::error::'
 }
 
@@ -810,4 +810,11 @@ _install_shard2_body() {
 	run grep -c "Expected failures" "$GITHUB_STEP_SUMMARY"
 	assert_output "0"
 	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 4 |"
+}
+
+@test "collect prints literal input paths on two log lines under xpg_echo" {
+	run env STEP=collect INPUT_DIR=$'bad\\n::error::x\nnext' bash -O xpg_echo "$SCRIPT"
+	assert_success
+	assert_equal 2 "${#lines[@]}"
+	assert_line --index 1 $'\033[1;33m[WARN]\033[0m Input directory not found: bad\\n::error::x\\nnext'
 }

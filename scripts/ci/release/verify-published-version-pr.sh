@@ -45,6 +45,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
@@ -127,7 +130,7 @@ hold_on_failure() {
 		trap '' INT TERM
 		original="$(rs_last_failure_reason)"
 		if ! rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "${ID[@]}"; then
-			echo "::error title=auto-merge state unknown::could not confirm auto-merge is off on version PR #${PR_NUMBER}" >&2
+			github_annotation "::error title=auto-merge state unknown::could not confirm auto-merge is off on version PR #${PR_NUMBER}" >&2
 			rs_keep_first_reason "$original"
 		fi
 	fi

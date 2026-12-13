@@ -30,6 +30,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${GH_REPO:?GH_REPO is required}"
 : "${RELEASE_TAG:?RELEASE_TAG is required}"
@@ -37,7 +40,7 @@ set -euo pipefail
 export ARTIFACT_NAME="${ARTIFACT_NAME:-}"
 
 if [[ ! -d "${SBOM_ARTIFACT_DIR}" ]]; then
-	echo "::error::SBOM artifact directory not found: ${SBOM_ARTIFACT_DIR}" >&2
+	github_annotation "::error::SBOM artifact directory not found: ${SBOM_ARTIFACT_DIR}" >&2
 	exit 1
 fi
 

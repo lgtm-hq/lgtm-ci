@@ -117,6 +117,15 @@
 #   GITHUB_STEP_SUMMARY   - Receives the verdict table (optional)
 
 set -euo pipefail
+
+# The sparse tooling checkout includes scripts/ci/actions but no lib/ (#1855).
+gate_annotation() {
+	local text="$1" pct='%'
+	text="${text//"$pct"/%25}"
+	text="${text//$'\r'/%0D}"
+	printf '%s\n' "${text//$'\n'/%0A}"
+}
+
 exec </dev/null
 
 # Caller-supplied values echoed into the log stay on one line, so none can
@@ -135,12 +144,12 @@ one_line() { printf '%s' "${1//[$'\r\n']/ }"; }
 : "${TIMEOUT_MINUTES:=}"
 : "${TIMEOUT_MARGIN_SECONDS:=180}"
 if [[ ! "$TIMEOUT_MARGIN_SECONDS" =~ ^[0-9]+$ ]]; then
-	echo "::error title=all-checks-gate::TIMEOUT_MARGIN_SECONDS must be a non-negative integer (got '$(one_line "$TIMEOUT_MARGIN_SECONDS")')"
+	gate_annotation "::error title=all-checks-gate::TIMEOUT_MARGIN_SECONDS must be a non-negative integer (got '$(one_line "$TIMEOUT_MARGIN_SECONDS")')"
 	exit 1
 fi
 if [[ -z "${TIMEOUT_SECONDS:-}" && -n "$TIMEOUT_MINUTES" ]]; then
 	if [[ ! "$TIMEOUT_MINUTES" =~ ^[0-9]+$ ]]; then
-		echo "::error title=all-checks-gate::TIMEOUT_MINUTES must be a non-negative integer (got '$(one_line "$TIMEOUT_MINUTES")')"
+		gate_annotation "::error title=all-checks-gate::TIMEOUT_MINUTES must be a non-negative integer (got '$(one_line "$TIMEOUT_MINUTES")')"
 		exit 1
 	fi
 	# Leave the job's setup steps and the verdict room inside the job timeout,
@@ -156,7 +165,7 @@ fi
 
 for var in TIMEOUT_SECONDS SETTLE_SECONDS POLL_INTERVAL MAX_API_ERRORS GH_CMD_TIMEOUT; do
 	if [[ ! "${!var}" =~ ^[0-9]+$ ]]; then
-		echo "::error title=all-checks-gate::${var} must be a non-negative integer (got '$(one_line "${!var}")')"
+		gate_annotation "::error title=all-checks-gate::${var} must be a non-negative integer (got '$(one_line "${!var}")')"
 		exit 1
 	fi
 done
@@ -165,11 +174,11 @@ if ((POLL_INTERVAL < 1 || MAX_API_ERRORS < 1 || GH_CMD_TIMEOUT < 1)); then
 	exit 1
 fi
 if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-	echo "::error title=all-checks-gate::HEAD_SHA must be a 40-character commit SHA (got '$(one_line "$HEAD_SHA")')"
+	gate_annotation "::error title=all-checks-gate::HEAD_SHA must be a 40-character commit SHA (got '$(one_line "$HEAD_SHA")')"
 	exit 1
 fi
 if [[ -n "$IGNORE_PATTERN" ]] && ! jq -n --arg p "$IGNORE_PATTERN" '"" | test($p)' >/dev/null 2>&1; then
-	echo "::error title=all-checks-gate::IGNORE_PATTERN is not a valid regex: $(one_line "$IGNORE_PATTERN")"
+	gate_annotation "::error title=all-checks-gate::IGNORE_PATTERN is not a valid regex: $(one_line "$IGNORE_PATTERN")"
 	exit 1
 fi
 
@@ -397,14 +406,14 @@ secondary_rate_limited() {
 	grep -qiE 'rate limit|retry-after|abuse' "$WORK_DIR/gh.err" 2>/dev/null
 }
 
+# Only the two fixed verdicts can reach the output file.
 write_outputs() {
-	local status="$1" code="$2"
-	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-		{
-			echo "status=${status}"
-			echo "exit-code=${code}"
-		} >>"$GITHUB_OUTPUT"
-	fi
+	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
+	if [[ "$1" == passed ]]; then
+		printf 'status=passed\nexit-code=0\n'
+	else
+		printf 'status=failed\nexit-code=1\n'
+	fi >>"$GITHUB_OUTPUT"
 }
 
 write_summary() {
@@ -412,9 +421,9 @@ write_summary() {
 	print_list "Ignored (not judged)" ignored "$eval_json"
 	[[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
 	{
-		echo "## ${SELF_CHECK_NAME}: ${verdict}"
+		printf '%s\n' "## ${SELF_CHECK_NAME}: ${verdict}"
 		echo
-		echo "Commit \`${HEAD_SHA}\`"
+		printf '%s\n' "Commit \`${HEAD_SHA}\`"
 		echo
 		echo "| Result | Check |"
 		echo "| ------ | ----- |"
@@ -452,7 +461,7 @@ fi
 if [[ "$FAIL_ON_DRAFT" == "true" && "$PR_DRAFT" == "true" ]]; then
 	echo "::error title=all-checks-gate::Draft PR: not gated (fail-on-draft); marking the PR ready re-runs the gate"
 	write_summary "failed (draft PR)" '{"pending":[],"failed":[],"passed":[]}'
-	write_outputs failed 1
+	write_outputs failed
 	exit 1
 fi
 
@@ -497,9 +506,9 @@ while :; do
 			poll_ok=1
 			last_eval="$eval_json"
 			if (($(jq '.misplaced | length' <<<"$eval_json") > 0)); then
-				echo "::error title=all-checks-gate::The gate shares its workflow run with other jobs ($(jq -r '.misplaced | join(", ")' <<<"$eval_json")); call it from its own workflow file, or those jobs go ungated"
+				gate_annotation "::error title=all-checks-gate::The gate shares its workflow run with other jobs ($(jq -r '.misplaced | join(", ")' <<<"$eval_json")); call it from its own workflow file, or those jobs go ungated"
 				write_summary "failed (shares its workflow run)" "$last_eval"
-				write_outputs failed 1
+				write_outputs failed
 				exit 1
 			fi
 			fp="$(jq -r .fingerprint <<<"$eval_json")"
@@ -526,17 +535,17 @@ while :; do
 			wait_s=60
 		fi
 		if [[ -n "$wait_s" ]]; then
-			echo "::warning title=all-checks-gate::API rate limit hit; waiting ${wait_s}s"
+			gate_annotation "::warning title=all-checks-gate::API rate limit hit; waiting ${wait_s}s"
 			if ((wait_s > POLL_INTERVAL)); then
 				sleep_for="$wait_s"
 			fi
 		else
 			api_errors=$((api_errors + 1))
-			echo "::warning title=all-checks-gate::API poll failed (${api_errors}/${MAX_API_ERRORS})"
+			gate_annotation "::warning title=all-checks-gate::API poll failed (${api_errors}/${MAX_API_ERRORS})"
 			if ((api_errors >= MAX_API_ERRORS)); then
-				echo "::error title=all-checks-gate::${MAX_API_ERRORS} consecutive API polls failed; cannot verify checks"
+				gate_annotation "::error title=all-checks-gate::${MAX_API_ERRORS} consecutive API polls failed; cannot verify checks"
 				write_summary "failed (API errors)" "$last_eval"
-				write_outputs failed 1
+				write_outputs failed
 				exit 1
 			fi
 		fi
@@ -549,11 +558,11 @@ while :; do
 		print_list "Failed" failed "$last_eval"
 		write_summary "timed out" "$last_eval"
 		if [[ -n "$quiet_since" ]]; then
-			echo "::error title=all-checks-gate::Timed out after ${TIMEOUT_SECONDS}s while settling (nothing pending for under ${SETTLE_SECONDS}s); raise timeout-minutes or lower settle-seconds"
+			gate_annotation "::error title=all-checks-gate::Timed out after ${TIMEOUT_SECONDS}s while settling (nothing pending for under ${SETTLE_SECONDS}s); raise timeout-minutes or lower settle-seconds"
 		else
-			echo "::error title=all-checks-gate::Timed out after ${TIMEOUT_SECONDS}s waiting for checks to finish"
+			gate_annotation "::error title=all-checks-gate::Timed out after ${TIMEOUT_SECONDS}s waiting for checks to finish"
 		fi
-		write_outputs failed 1
+		write_outputs failed
 		exit 1
 	fi
 	((sleep_for <= remaining)) || sleep_for="$remaining"
@@ -566,19 +575,19 @@ print_list "Passed" passed "$last_eval"
 if ((failed_count > 0)); then
 	print_list "Failed" failed "$last_eval"
 	write_summary "failed" "$last_eval"
-	echo "::error title=all-checks-gate::${failed_count} check(s) did not pass"
-	write_outputs failed 1
+	gate_annotation "::error title=all-checks-gate::${failed_count} check(s) did not pass"
+	write_outputs failed
 	exit 1
 fi
 if ((passed_count == 0)); then
 	if [[ "$ALLOW_EMPTY" != "true" ]]; then
 		write_summary "failed (no other checks)" "$last_eval"
-		echo "::error title=all-checks-gate::No other checks found on ${HEAD_SHA}; check that the other workflows trigger on ${GITHUB_EVENT_NAME:-this event} (allow-empty: true accepts this)"
-		write_outputs failed 1
+		gate_annotation "::error title=all-checks-gate::No other checks found on ${HEAD_SHA}; check that the other workflows trigger on ${GITHUB_EVENT_NAME:-this event} (allow-empty: true accepts this)"
+		write_outputs failed
 		exit 1
 	fi
-	echo "::warning title=all-checks-gate::No other checks found on ${HEAD_SHA}; nothing to gate (allow-empty)"
+	gate_annotation "::warning title=all-checks-gate::No other checks found on ${HEAD_SHA}; nothing to gate (allow-empty)"
 fi
 write_summary "passed" "$last_eval"
 echo "All ${passed_count} other check(s) passed"
-write_outputs passed 0
+write_outputs passed

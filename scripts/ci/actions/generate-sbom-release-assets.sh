@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:=generate}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
@@ -39,7 +42,7 @@ parse_sbom_format_list() {
 		[[ -z "${token}" ]] && continue
 		normalized="$(normalize_sbom_format "${token}")"
 		if ! validate_sbom_format "${normalized}"; then
-			echo "::error::Unsupported SBOM format: ${token}" >&2
+			github_annotation "::error::Unsupported SBOM format: ${token}" >&2
 			return 1
 		fi
 		formats+=("${normalized}")

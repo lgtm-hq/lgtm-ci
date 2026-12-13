@@ -69,6 +69,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 EXPECTED_COUNT="${1:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 PATTERN="${2:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 
@@ -83,15 +86,15 @@ PATTERN="${2:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 : "${GH_CMD_TIMEOUT:=30}"
 
 if [[ ! "$EXPECTED_COUNT" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::EXPECTED_COUNT must be a positive integer (got '${EXPECTED_COUNT}')"
+	github_annotation "::error::EXPECTED_COUNT must be a positive integer (got '${EXPECTED_COUNT}')"
 	exit 1
 fi
 if [[ ! "$WAIT_BUDGET_SECONDS" =~ ^[0-9]+$ ]]; then
-	echo "::error::WAIT_BUDGET_SECONDS must be a non-negative integer (got '${WAIT_BUDGET_SECONDS}')"
+	github_annotation "::error::WAIT_BUDGET_SECONDS must be a non-negative integer (got '${WAIT_BUDGET_SECONDS}')"
 	exit 1
 fi
 if [[ ! "$GH_CMD_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-	echo "::error::GH_CMD_TIMEOUT must be a positive integer (got '${GH_CMD_TIMEOUT}')"
+	github_annotation "::error::GH_CMD_TIMEOUT must be a positive integer (got '${GH_CMD_TIMEOUT}')"
 	exit 1
 fi
 read -r -a BACKOFF <<<"${BACKOFF_SCHEDULE:-}"
@@ -101,7 +104,7 @@ if [[ ${#BACKOFF[@]} -eq 0 ]]; then
 fi
 for delay in "${BACKOFF[@]}"; do
 	if [[ ! "$delay" =~ ^[1-9][0-9]*$ ]]; then
-		echo "::error::BACKOFF_SCHEDULE entries must be positive integers (got '${delay}')"
+		github_annotation "::error::BACKOFF_SCHEDULE entries must be positive integers (got '${delay}')"
 		exit 1
 	fi
 done
@@ -293,14 +296,14 @@ EXPECTED_NAMES=()
 # Plain command substitution, not process substitution: the parser's exit
 # status must reach this shell so a partial name list can never pass as whole.
 if ! expected_output="$(expected_names 2>"$STDERR_FILE")"; then
-	echo "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN: $(tr '\n' ' ' <"$STDERR_FILE")"
+	github_annotation "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN: $(tr '\n' ' ' <"$STDERR_FILE")"
 	exit 1
 fi
 while IFS= read -r expected; do
 	[[ -n "$expected" ]] && EXPECTED_NAMES+=("$expected")
 done <<<"$expected_output"
 if ((${#EXPECTED_NAMES[@]} > 0)) && ((${#EXPECTED_NAMES[@]} != EXPECTED_COUNT)); then
-	echo "::error::EXPECTED_COUNT is ${EXPECTED_COUNT} but MATRIX_JSON names ${#EXPECTED_NAMES[@]} legs ($(join_names "${EXPECTED_NAMES[@]}")); the matrix and the count disagree"
+	github_annotation "::error::EXPECTED_COUNT is ${EXPECTED_COUNT} but MATRIX_JSON names ${#EXPECTED_NAMES[@]} legs ($(join_names "${EXPECTED_NAMES[@]}")); the matrix and the count disagree"
 	exit 1
 fi
 
@@ -323,9 +326,9 @@ while :; do
 	matched="$(list_matching)" || status=$?
 	if ((status != 0)); then
 		if ((status == 124 || status == 137)); then
-			echo "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
+			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
 		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
-			echo "::error::Artifact listing was forbidden (poll ${polls}): $(tr '\n' ' ' <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
+			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(tr '\n' ' ' <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
 		elif answer="$(transient_server_answer)"; then
 			# A transient server error on the listing waits like an
 			# under-count, within the same budget (#1606).
@@ -337,9 +340,9 @@ while :; do
 				slept=$((slept + delay))
 				continue
 			fi
-			echo "::error::Artifact listing still answered HTTP ${answer} after ${polls} polls over ${now}s (answers seen: $(answers_seen "${listing_answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
+			github_annotation "::error::Artifact listing still answered HTTP ${answer} after ${polls} polls over ${now}s (answers seen: $(answers_seen "${listing_answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
 		else
-			echo "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
+			github_annotation "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
 		fi
 		exit 1
 	fi
@@ -352,7 +355,7 @@ while :; do
 		# path separators at upload time; refuse them here too so a listing
 		# can never steer a download outside DOWNLOAD_DIR.
 		if [[ "$name" == */* || "$name" == *\\* || "$name" == . || "$name" == .. ]]; then
-			echo "::error::Artifact name '${name}' is not a safe directory name; refusing to download"
+			github_annotation "::error::Artifact name '${name}' is not a safe directory name; refusing to download"
 			exit 1
 		fi
 		found_names+=("$name")
@@ -371,7 +374,7 @@ while :; do
 		if ((${#unexpected[@]} > 0)); then
 			reason="Artifacts outside the matrix ($(join_names "${unexpected[@]}"))"
 		fi
-		echo "::error::Found ${count} artifacts matching '${PATTERN}' but expected ${EXPECTED_COUNT}: ${found_list}. ${reason} means another call in this run uploaded under the same names; set a distinct artifact-prefix per call (#752). Not retrying."
+		github_annotation "::error::Found ${count} artifacts matching '${PATTERN}' but expected ${EXPECTED_COUNT}: ${found_list}. ${reason} means another call in this run uploaded under the same names; set a distinct artifact-prefix per call (#752). Not retrying."
 		exit 1
 	fi
 
@@ -404,7 +407,7 @@ while :; do
 	if ((${#missing[@]} > 0)); then
 		detail="missing: $(join_names "${missing[@]}"); ${detail}"
 	fi
-	echo "::error::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over ${now}s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
+	github_annotation "::error::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over ${now}s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
 	exit 1
 done
 
@@ -436,7 +439,7 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 				break
 			fi
 			if ((status == 124 || status == 137)); then
-				echo "::error::Download of artifact ${name} (id ${id}) timed out after ${GH_CMD_TIMEOUT}s (exit ${status}); not retrying — only HTTP 404 on a listed id and transient server errors are retried"
+				github_annotation "::error::Download of artifact ${name} (id ${id}) timed out after ${GH_CMD_TIMEOUT}s (exit ${status}); not retrying — only HTTP 404 on a listed id and transient server errors are retried"
 				exit 1
 			fi
 			# Two answers are retried. A 404 on an id the listing just
@@ -451,7 +454,7 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 			elif answer="$(transient_server_answer)"; then
 				reason="download answered HTTP ${answer} (transient server error)"
 			else
-				echo "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
+				github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
 				exit 1
 			fi
 			answers+=("$answer")
@@ -467,12 +470,12 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 				continue
 			fi
 			if ((answer == 404)); then
-				echo "::error::Artifact ${name} (id ${id}) still returned HTTP 404 after ${attempt} download attempts over ${now}s; giving up (#803). Answers seen: $(answers_seen "${answers[@]}")"
+				github_annotation "::error::Artifact ${name} (id ${id}) still returned HTTP 404 after ${attempt} download attempts over ${now}s; giving up (#803). Answers seen: $(answers_seen "${answers[@]}")"
 			else
 				# The external canary has no signature for this message yet
 				# (#1611 adds one once the message is seen in a real run).
 				# A later signature must match this text exactly.
-				echo "::error::Download of artifact ${name} (id ${id}) still answered HTTP ${answer} after ${attempt} attempts over ${now}s (answers seen: $(answers_seen "${answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
+				github_annotation "::error::Download of artifact ${name} (id ${id}) still answered HTTP ${answer} after ${attempt} attempts over ${now}s (answers seen: $(answers_seen "${answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
 			fi
 			exit 1
 		done
@@ -484,7 +487,7 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 		if [[ -n "$digest" ]]; then
 			actual="$(file_digest "$zip")"
 			if [[ "$actual" != "$digest" ]]; then
-				echo "::error::Artifact ${name} (id ${id}) digest mismatch: listing says ${digest}, download is ${actual}; not retrying"
+				github_annotation "::error::Artifact ${name} (id ${id}) digest mismatch: listing says ${digest}, download is ${actual}; not retrying"
 				exit 1
 			fi
 		fi
@@ -492,11 +495,11 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 		# absolute path) are an integrity failure too: unzip 6.0 strips a
 		# leading `/` but not `..`.
 		if ! entries="$(unzip -Z1 "$zip" 2>/dev/null)"; then
-			echo "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
+			github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
 			exit 1
 		fi
 		if grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$entries"; then
-			echo "::error::Artifact ${name} (id ${id}) contains entries that escape the destination directory; not retrying"
+			github_annotation "::error::Artifact ${name} (id ${id}) contains entries that escape the destination directory; not retrying"
 			exit 1
 		fi
 		# Symlink entries could point outside the destination and be written
@@ -505,12 +508,12 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 		# early grep exit can SIGPIPE unzip and turn a match into "no match".
 		details="$(unzip -Z "$zip" 2>/dev/null || true)"
 		if grep -Eq '^l' <<<"$details"; then
-			echo "::error::Artifact ${name} (id ${id}) contains symlink entries; not retrying"
+			github_annotation "::error::Artifact ${name} (id ${id}) contains symlink entries; not retrying"
 			exit 1
 		fi
 		mkdir -p "$dest"
 		if ! unzip -oq "$zip" -d "$dest"; then
-			echo "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
+			github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
 			exit 1
 		fi
 		rm -f "$zip"

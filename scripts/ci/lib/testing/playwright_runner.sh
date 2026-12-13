@@ -14,6 +14,9 @@
 [[ -n "${_LGTM_CI_PLAYWRIGHT_RUNNER_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_PLAYWRIGHT_RUNNER_LOADED=1
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 _PLAYWRIGHT_RUNNER_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 if ! declare -F log_info >/dev/null 2>&1; then
 	# shellcheck source=../log.sh
@@ -82,11 +85,11 @@ check_playwright_runner_support() {
 	playwright_version_below "$version" "$minimum" || rc=$?
 	case "$rc" in
 	0)
-		printf '%s\n' "::error::Playwright $(playwright_shown "$version") has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
+		github_annotation "::error::Playwright $(playwright_shown "$version") has no browser builds for Ubuntu 26.04; ${minimum} or newer is required. Bump Playwright (@playwright/test, or the playwright Python package) to ${minimum}+ (runner-image: ubuntu-24.04 is a temporary escape hatch only)."
 		return 1
 		;;
 	2)
-		printf '%s\n' "::warning::Could not resolve the Playwright version (got $(playwright_shown "$version")); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
+		github_annotation "::warning::Could not resolve the Playwright version (got $(playwright_shown "$version")); skipping the Ubuntu 26.04 minimum check (requires ${minimum}+)."
 		;;
 	esac
 	return 0
@@ -310,16 +313,16 @@ playwright_install_with_retry() {
 		fi
 		if [[ "$(cat "$fired_file")" == 1 ]]; then
 			timeouts=$((timeouts + 1))
-			((attempt == 2)) || echo "::warning title=Playwright browser install::attempt 1" \
+			((attempt == 2)) || github_annotation "::warning title=Playwright browser install::attempt 1" \
 				"timed out after ${seconds}s; retrying once"
 		elif ((attempt == 1)); then
-			echo "::warning title=Playwright browser install::attempt 1 failed (exit ${rc});" \
+			github_annotation "::warning title=Playwright browser install::attempt 1 failed (exit ${rc});" \
 				"retrying once"
 		fi
 	done
 	rm -f "$fired_file"
 	if ((timeouts == 2)); then
-		echo "::error::Playwright browser install timed out twice (${seconds}s per attempt)"
+		github_annotation "::error::Playwright browser install timed out twice (${seconds}s per attempt)"
 	else
 		echo "::error::Playwright browser install failed twice (timeout or error)"
 	fi
@@ -330,9 +333,7 @@ playwright_install_with_retry() {
 # quotes when it holds no control character, quote or backslash, else as
 # printf %q shows it, on one line, so a newline in it can never start a line
 # the runner reads as a workflow command (::error::, ::add-mask::) (#1800).
-# Print such a line with printf '%s\n' or playwright_log, never echo or log_*
-# (echo -e, or echo under bash's xpg_echo, turns the \n of %q back into a
-# newline).
+# Escape command data at the annotation boundary, keeping plain logs literal.
 # Usage: playwright_shown <value>
 playwright_shown() {
 	local value="${1-}"
@@ -369,7 +370,7 @@ playwright_install_option() {
 			return 0
 		fi
 	done
-	printf '%s\n' "::error title=Playwright install::${name} must be one of: $* (got $(playwright_shown "$value"))" >&2
+	github_annotation "::error title=Playwright install::${name} must be one of: $* (got $(playwright_shown "$value"))" >&2
 	return 2
 }
 
@@ -428,7 +429,7 @@ playwright_stage_seconds() {
 		wanted="$fit"
 	fi
 	if ((wanted < PLAYWRIGHT_STAGE_MIN_SECONDS)); then
-		echo "::error title=Playwright install::no time left for ${stage}:" \
+		github_annotation "::error title=Playwright install::no time left for ${stage}:" \
 			"the browser install used up its ${_PLAYWRIGHT_INSTALL_BUDGET:-$PLAYWRIGHT_INSTALL_BUDGET_DEFAULT}s budget" >&2
 		return 124
 	fi
@@ -465,7 +466,7 @@ playwright_bounded_once() {
 	fired="$(mktemp "${TMPDIR:-/tmp}/playwright-stage.XXXXXX")" || return 2
 	playwright_bounded_run "$seconds" "$grace" "$fired" "$@" || rc=$?
 	if [[ -n "$(cat "$fired")" ]]; then
-		echo "::error title=Playwright install::${what} timed out after ${seconds}s" >&2
+		github_annotation "::error title=Playwright install::${what} timed out after ${seconds}s" >&2
 	fi
 	rm -f "$fired"
 	return "$rc"

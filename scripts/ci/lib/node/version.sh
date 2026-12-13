@@ -20,6 +20,9 @@
 [[ -n "${_LGTM_CI_NODE_VERSION_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_NODE_VERSION_LOADED=1
 
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+
 # Print the first non-blank line of a file, whitespace trimmed (empty if none).
 _node_version_first_line() {
 	local file="$1" line=""
@@ -90,7 +93,7 @@ if isinstance(value, str):
     print(value.strip())
 PY
 	then
-		echo "::warning::${file} could not be parsed; package.json engines.node was not consulted for the Node version" >&2
+		github_annotation "::warning::${file} could not be parsed; package.json engines.node was not consulted for the Node version" >&2
 	fi
 	return 0
 }

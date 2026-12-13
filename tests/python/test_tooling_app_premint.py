@@ -11,6 +11,7 @@ from the second review round has a case here.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -690,3 +691,19 @@ def test_every_listed_env_key_is_used(ambient: ModuleType) -> None:
 
     for name in ambient.ENV_KEYS:
         assert_that(used).described_as(name).contains(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "display"),
+    [
+        ("Prepare", "Prepare"),
+        ("pre\n::error::x", "pre%0A::error::x"),
+        ("x%0A\ry", "x%250A%0Dy"),
+    ],
+)
+def test_step_name_by_scope(tree: Tree, name: str, display: str) -> None:
+    """Only the opt-in tooling scope escapes the pre-mint step name."""
+    insert(tree, run_step("echo unexpected").replace("Early", json.dumps(name)))
+    assert_that(tree.findings()).contains(NOT_REVIEWED.replace("Early", name))
+    tooling, _ = tree.validated("tooling")
+    assert_that("\n".join(tooling)).contains(NOT_REVIEWED.replace("Early", display))

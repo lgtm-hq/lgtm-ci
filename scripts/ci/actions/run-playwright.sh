@@ -31,6 +31,9 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -168,7 +171,7 @@ run)
 		if [[ "$EXTRA_ARGS" == *--reporter* ]]; then
 			# Playwright keeps only the last --reporter flag, so this replaces
 			# the reporter input's set (and its report/sidecar outputs).
-			echo "::warning title=reporter::extra-args passes --reporter; it overrides reporter=${REPORTER} and may drop the ${REPORTER} output" >&2
+			github_annotation "::warning title=reporter::extra-args passes --reporter; it overrides reporter=${REPORTER} and may drop the ${REPORTER} output" >&2
 		fi
 		read -ra EXTRA_ARRAY <<<"$EXTRA_ARGS"
 		PLAYWRIGHT_ARGS+=("${EXTRA_ARRAY[@]}")
@@ -191,7 +194,7 @@ run)
 		if [[ -d "playwright-report" ]]; then
 			set_github_output "report-path" "playwright-report"
 		else
-			echo "::error title=Playwright HTML report missing::expected playwright-report/ after playwright ${PLAYWRIGHT_ARGS[*]} (exit ${exit_code})" >&2
+			github_annotation "::error title=Playwright HTML report missing::expected playwright-report/ after playwright ${PLAYWRIGHT_ARGS[*]} (exit ${exit_code})" >&2
 			if [[ "$exit_code" -eq 0 ]]; then
 				exit_code=1
 			fi

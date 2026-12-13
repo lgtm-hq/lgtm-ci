@@ -9,12 +9,18 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+
+# shellcheck source=../lib/github/output.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+
 : "${RAW_SCRIPT_PATH:?RAW_SCRIPT_PATH is required}"
 : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 if [[ ! -f "$RAW_SCRIPT_PATH" ]]; then
-	printf '::error::version-update-script not found: %s\n' "$RAW_SCRIPT_PATH" >&2
+	github_annotation "::error::version-update-script not found: $RAW_SCRIPT_PATH" >&2
 	exit 1
 fi
 
@@ -31,7 +37,7 @@ case "$resolved" in
 "$workspace") ;;
 "$workspace"/*) ;;
 *)
-	printf '::error::version-update-script resolves outside the workspace: %s\n' "$resolved" >&2
+	github_annotation "::error::version-update-script resolves outside the workspace: $resolved" >&2
 	exit 1
 	;;
 esac
@@ -40,5 +46,5 @@ if [[ ! -x "$resolved" ]]; then
 	chmod +x "$resolved"
 fi
 
-printf 'resolved=%s\n' "$resolved" >>"$GITHUB_OUTPUT"
+set_github_output resolved "$resolved"
 printf 'Validated version update script: %s\n' "$resolved"
