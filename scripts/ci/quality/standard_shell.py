@@ -33,7 +33,11 @@ try:
         CasePatterns,
         _continuation_scope,
         _continuation_substitution,
+        _group_kind,
+        _open_substitution,
         _parenthesis_quote,
+        _process_substitution,
+        _record_substitution,
     )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,7 +45,11 @@ except ImportError:
         CasePatterns,
         _continuation_scope,
         _continuation_substitution,
+        _group_kind,
+        _open_substitution,
         _parenthesis_quote,
+        _process_substitution,
+        _record_substitution,
     )
 
 # Keep quotes on arguments so printf can distinguish '$literal' from "$data".
@@ -79,14 +87,6 @@ def _after_bodies(text: str, start: int, openers: list[str]) -> int:
     return start
 
 
-def _record_substitution(
-    substitutions: list[tuple[int, int, str]], body: int, end: int, nested: bool
-) -> None:
-    """Record only outer substitutions; their bodies are scanned recursively."""
-    if body >= 0 and not nested:
-        substitutions.append((body, end, ""))
-
-
 def _word_quote(
     text: str,
     cursor: int,
@@ -105,17 +105,6 @@ def _word_quote(
             substitutions.append((cursor + 1, end, escapes))
         return min(end + 1, len(text))
     return cursor
-
-
-def _open_substitution(
-    text: str, cursor: int, quote: str, stack: list[tuple[str, int, list[str]]]
-) -> int:
-    """Enter executable code or two inert arithmetic parentheses."""
-    if text.startswith("$((", cursor):
-        stack.extend(((quote, -4, []), ("", -4, [])))
-        return cursor + 3
-    stack.append((quote, cursor + 2, []))
-    return cursor + 2
 
 
 def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
@@ -162,7 +151,12 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
         if char == quote:
             quote = ""
         elif (quote != "'" and text.startswith("$(", cursor)) or (
-            not quote and text[cursor : cursor + 2] in ("<(", ">(")
+            _process_substitution(
+                text=text,
+                cursor=cursor,
+                quote=quote,
+                arithmetic=bool(stack and stack[-1][1] == -4),
+            )
         ):
             cursor = _open_substitution(text, cursor, quote, stack)
             quote = ""
@@ -172,13 +166,18 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             if char in "'\"":
                 quote = char
             elif char == "(" and stack:
-                stack.append(("", -4 if stack[-1][1] == -4 else -1, []))
+                kind = _group_kind(
+                    text=text,
+                    cursor=cursor,
+                    parent={-4: "arithmetic", -3: "array"}.get(stack[-1][1], ")"),
+                )
+                stack.append(("", {"arithmetic": -4, "array": -3}.get(kind, -1), []))
             elif char == ")" and stack:
                 quote, body, _ = stack.pop()
                 _record_substitution(
                     substitutions, body, cursor, any(item[1] >= -1 for item in stack)
                 )
-                if body == -3 or (arithmetic and not stack):
+                if not stack and (body == -3 or arithmetic):
                     return cursor + 1, substitutions
                 boundary = False
                 cursor += 1

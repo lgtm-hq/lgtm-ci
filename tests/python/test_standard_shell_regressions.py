@@ -213,3 +213,41 @@ def test_arithmetic_substitution_heredoc_preserves_continuations(
         + "))\nec\\\nho -e after"
     )
     assert_that(list(shell.escape_lines(text))).is_equal_to([4, 6])
+
+
+@pytest.mark.parametrize("operand", ["a<(b<<1)", "a>(b<<1)", "n=(b<<1)", "n=(case+in)"])
+@pytest.mark.parametrize(
+    "wrapper",
+    ["(({operand}))", 'x="$(({operand}))"', "for (({operand};0;)); do :; done"],
+)
+def test_arithmetic_grouping_keeps_following_continuations(
+    load_script: Callable[[str], ModuleType], operand: str, wrapper: str
+) -> None:
+    """Keep comparisons and assignments inside arithmetic grouping."""
+    shell = load_script("scripts/ci/quality/standard_shell.py")
+    text = wrapper.format(operand=operand) + "\nec\\\nho -e hit\n1\nec\\\nho -e after"
+    assert_that(list(shell.escape_lines(text))).is_equal_to([2, 5])
+
+
+@pytest.mark.parametrize(
+    "wrapper", ['x="$( {body})"', "cat <( {body} )", "cat >( {body} )"]
+)
+@pytest.mark.parametrize(
+    "data",
+    [
+        "((case + in))",
+        "args=(case x in x)",
+        "args+=(case x in x)",
+        "((n=(case+in)))",
+        'args=("$(case x in x) echo -e nested;; esac)")',
+        "((n=$(case x in x) echo -e nested;; esac)))",
+    ],
+)
+def test_nested_inert_groups_preserve_executable_scopes(
+    load_script: Callable[[str], ModuleType], wrapper: str, data: str
+) -> None:
+    """Ignore data grammar while retaining nested commands and scope closers."""
+    shell = load_script("scripts/ci/quality/standard_shell.py")
+    text = wrapper.format(body=data + "; echo -e hit") + "\nec\\\nho -e after"
+    expected = [1, 1, 2] if "nested" in data else [1, 2]
+    assert_that(list(shell.escape_lines(text))).is_equal_to(expected)

@@ -72,13 +72,8 @@ def _continuation_scope(
 ) -> str:
     """Keep inert array/arithmetic groups distinct from executable scopes."""
     if text[cursor] == "(":
-        kind = scopes[-1][1] if scopes else ")"
-        if text[cursor - 1 : cursor] in ("<", ">"):
-            kind = ")"
-        elif text.startswith("((", cursor) or text[cursor - 1 : cursor] == "(":
-            kind = "arithmetic"
-        elif re.search(r"[A-Za-z_]\w*(?:\[[^\]\n]+\])?\+?=$", text[:cursor]):
-            kind = "array"
+        parent = scopes[-1][1] if scopes else ")"
+        kind = _group_kind(text=text, cursor=cursor, parent=parent)
         scopes.append(("", kind))
     elif text[cursor] == ")" and scopes:
         return scopes.pop()[0]
@@ -94,3 +89,40 @@ def _continuation_substitution(
     if arithmetic:
         scopes.append(("", "arithmetic"))
     return cursor + (3 if arithmetic else 2)
+
+
+def _group_kind(text: str, cursor: int, parent: str) -> str:
+    """Classify grouping without treating arithmetic operators as shell syntax."""
+    if parent == "arithmetic":
+        return parent
+    if text[cursor - 1 : cursor] in ("<", ">"):
+        return ")"
+    if text.startswith("((", cursor) or text[cursor - 1 : cursor] == "(":
+        return "arithmetic"
+    if re.search(r"[A-Za-z_]\w*(?:\[[^\]\n]+\])?\+?=$", text[:cursor]):
+        return "array"
+    return parent
+
+
+def _record_substitution(
+    substitutions: list[tuple[int, int, str]], body: int, end: int, nested: bool
+) -> None:
+    """Record only outer substitutions; their bodies are scanned recursively."""
+    if body >= 0 and not nested:
+        substitutions.append((body, end, ""))
+
+
+def _process_substitution(text: str, cursor: int, quote: str, arithmetic: bool) -> bool:
+    """Recognize executable process substitutions outside arithmetic operands."""
+    return not quote and not arithmetic and text[cursor : cursor + 2] in ("<(", ">(")
+
+
+def _open_substitution(
+    text: str, cursor: int, quote: str, stack: list[tuple[str, int, list[str]]]
+) -> int:
+    """Enter executable code or two inert arithmetic parentheses."""
+    if text.startswith("$((", cursor):
+        stack.extend(((quote, -4, []), ("", -4, [])))
+        return cursor + 3
+    stack.append((quote, cursor + 2, []))
+    return cursor + 2
