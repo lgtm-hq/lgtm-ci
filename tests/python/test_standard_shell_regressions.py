@@ -170,3 +170,46 @@ def test_case_pattern_parentheses_in_substitutions(
     assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
         lines
     )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "args=(case x in x)",
+        "args=(\n case\n foo\n in\n bar\n)",
+        "(( case + x + in ))",
+        'echo "$(( case + in ))"',
+        "((n=(case + in)))",
+        'args=("$(case x in x) echo -e hit;; esac)")',
+        "args=(<(case x in x) echo -e hit;; esac))",
+        "args=(>(case x in x) echo -e hit;; esac))",
+        'echo "$(( $(case x in x) echo -e hit;; esac) ))"',
+    ],
+)
+def test_case_words_in_data_preserve_following_commands(
+    load_script: Callable[[str], ModuleType], data: str
+) -> None:
+    """Treat case words as data while retaining executable substitution arms."""
+    shell = load_script("scripts/ci/quality/standard_shell.py")
+    expected = [1] if "echo -e hit" in data else []
+    following = data.count("\n") + 2
+    assert_that(
+        list(shell.escape_lines(data + "\necho -e after\nec\\\nho -e after"))
+    ).is_equal_to([*expected, following, following + 1])
+
+
+@pytest.mark.parametrize("operand", ["n=", "n=(", "n=$((1 + "])
+def test_arithmetic_substitution_heredoc_preserves_continuations(
+    load_script: Callable[[str], ModuleType], operand: str
+) -> None:
+    """Use the innermost executable scope for heredocs inside arithmetic."""
+    shell = load_script("scripts/ci/quality/standard_shell.py")
+    closing = ")" if operand == "n=(" else "))" if operand.startswith("n=$") else ""
+    text = (
+        "(("
+        + operand
+        + "$(cat <<END\ndon't\nEND\necho -e 3\n)"
+        + closing
+        + "))\nec\\\nho -e after"
+    )
+    assert_that(list(shell.escape_lines(text))).is_equal_to([4, 6])

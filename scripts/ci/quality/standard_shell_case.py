@@ -65,3 +65,32 @@ def _parenthesis_quote(
     elif char == ")" and quotes and quotes[-1][1] in (")", "arithmetic"):
         return quotes.pop()[0]
     return quote
+
+
+def _continuation_scope(
+    text: str, cursor: int, quote: str, scopes: list[tuple[str, str]]
+) -> str:
+    """Keep inert array/arithmetic groups distinct from executable scopes."""
+    if text[cursor] == "(":
+        kind = scopes[-1][1] if scopes else ")"
+        if text[cursor - 1 : cursor] in ("<", ">"):
+            kind = ")"
+        elif text.startswith("((", cursor) or text[cursor - 1 : cursor] == "(":
+            kind = "arithmetic"
+        elif re.search(r"[A-Za-z_]\w*(?:\[[^\]\n]+\])?\+?=$", text[:cursor]):
+            kind = "array"
+        scopes.append(("", kind))
+    elif text[cursor] == ")" and scopes:
+        return scopes.pop()[0]
+    return quote
+
+
+def _continuation_substitution(
+    text: str, cursor: int, quote: str, scopes: list[tuple[str, str]]
+) -> int:
+    """Enter command code or both parentheses of arithmetic expansion."""
+    arithmetic = text.startswith("$((", cursor)
+    scopes.append((quote, "arithmetic" if arithmetic else ")"))
+    if arithmetic:
+        scopes.append(("", "arithmetic"))
+    return cursor + (3 if arithmetic else 2)

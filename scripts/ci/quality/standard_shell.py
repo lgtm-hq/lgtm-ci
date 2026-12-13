@@ -29,10 +29,20 @@ except ImportError:
     )
 
 try:
-    from standard_shell_case import CasePatterns, _parenthesis_quote
+    from standard_shell_case import (
+        CasePatterns,
+        _continuation_scope,
+        _continuation_substitution,
+        _parenthesis_quote,
+    )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from standard_shell_case import CasePatterns, _parenthesis_quote
+    from standard_shell_case import (
+        CasePatterns,
+        _continuation_scope,
+        _continuation_substitution,
+        _parenthesis_quote,
+    )
 
 # Keep quotes on arguments so printf can distinguish '$literal' from "$data".
 # Match whole words before testing for a comment at the next word boundary.
@@ -138,7 +148,9 @@ def _word(text: str, start: int) -> tuple[int, list[tuple[int, int, str]]]:
             boundary = char == "\n"
             cursor = end
             continue
-        pattern = cases.consume(text, cursor, len(stack), bool(quote))
+        pattern = (not stack or stack[-1][1] >= -1) and cases.consume(
+            text, cursor, len(stack), bool(quote)
+        )
         if char == "\\" and quote != "'":
             boundary = False
             cursor += 2
@@ -331,7 +343,8 @@ def escape_lines(text: str) -> Iterator[int]:
     cases = CasePatterns()
     while cursor < len(text):
         char = text[cursor]
-        pattern = cases.consume(text, cursor, len(quotes), bool(quote))
+        executable = not quotes or quotes[-1][1] == ")"
+        pattern = executable and cases.consume(text, cursor, len(quotes), bool(quote))
         if not quote and text.startswith("$'", cursor):
             _, end = _ansi_quote(text, cursor)
             offsets.extend(range(cursor, end))
@@ -343,7 +356,7 @@ def escape_lines(text: str) -> Iterator[int]:
                 cursor,
                 boundary,
                 openers,
-                any(item[1] == "arithmetic" for item in quotes),
+                not executable,
             )
             if not quote
             else cursor
@@ -367,17 +380,14 @@ def escape_lines(text: str) -> Iterator[int]:
         if char == quote:
             quote = ""
         elif quote != "'" and text.startswith("$(", cursor):
-            quotes.append((quote, ")"))
-            quote, boundary = "", True
-            offsets.extend((cursor, cursor + 1))
-            cursor += 2
+            end = _continuation_substitution(text, cursor, quote, quotes)
+            offsets.extend(range(cursor, end))
+            cursor, quote, boundary = end, "", True
             continue
         elif not quote and char in "'\"":
             quote = char
         elif not quote and not pattern and (quotes or char == "("):
-            quote = _parenthesis_quote(
-                char, quote, quotes, text[cursor - 1 : cursor] == "("
-            )
+            quote = _continuation_scope(text, cursor, quote, quotes)
         boundary = not quote and (char.isspace() or char in ";|&()`<>")
         offsets.append(cursor)
         cursor += 1
