@@ -30,6 +30,14 @@ def write(repo: Path, name: str, text: str) -> None:
 @pytest.mark.parametrize(
     ("command", "lines"),
     [
+        ("""printf '%(foo) %b' "$data" """, [1]),
+        ("""printf '%(%b)x' "$data" """, [1]),
+        ("""printf '%(unclosed %b' "$data" """, [1]),
+        ("""printf '%((%b)T %s' "$data" literal""", [1]),
+        ("""printf '%*(foo)x %b' 5 "$data" """, [1]),
+        ("""printf '%*(foo)x %b' "$data" literal""", []),
+        ("""printf '%(%(%b)T)x' "$data" """, []),
+        ("""printf '%(%(%b)T)x %b' -1 "$data" """, [1]),
         ('''printf '%(year)T %s %b' -1 literal "$data"''', [1]),
         ('''printf '%(%Y-%m-%d)T %s %b' -1 literal "$data"''', [1]),
         ('''printf '%((%b) %Y)T %s %b' -1 literal "$data"''', [1]),

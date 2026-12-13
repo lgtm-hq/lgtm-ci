@@ -204,18 +204,24 @@ _CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z(])"
 
 def _printf_conversions(format_word: str) -> Iterator[str]:
     """Consume date formats as one operand, ignoring their nested directives."""
+    closers: dict[int, int] = {}
+    openings: list[int] = []
+    for index, char in enumerate(format_word):
+        if char == "(":
+            openings.append(index)
+        elif char == ")" and openings:
+            closers[openings.pop()] = index
     cursor = 0
     while match := _CONVERSION.search(format_word, cursor):
         flags, kind = match.groups()
         cursor = match.end()
         if kind == "(":
-            depth = 1
-            while cursor < len(format_word) and depth:
-                depth += (format_word[cursor] == "(") - (format_word[cursor] == ")")
-                cursor += 1
-            if depth or format_word[cursor : cursor + 1] != "T":
-                return
-            cursor += 1
+            end = closers.get(cursor - 1)
+            if end is None or format_word[end + 1 : end + 2] != "T":
+                # Bash warns, consumes stars, and resumes just after the opening.
+                yield from "*" * flags.count("*")
+                continue
+            cursor = end + 2
             kind = "T"
         if kind != "%":
             yield from "*" * flags.count("*") + kind
