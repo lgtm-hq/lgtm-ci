@@ -199,7 +199,26 @@ def _backtick_offsets(text: str, cursor: int, end: int) -> Iterator[int]:
         cursor += 1
 
 
-_CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z])")
+_CONVERSION = re.compile(r"%([-+ #0']*(?:\d+|\*)?(?:\.(?:\d*|\*))?)([%a-zA-Z(])")
+
+
+def _printf_conversions(format_word: str) -> Iterator[str]:
+    """Consume date formats as one operand, ignoring their nested directives."""
+    cursor = 0
+    while match := _CONVERSION.search(format_word, cursor):
+        flags, kind = match.groups()
+        cursor = match.end()
+        if kind == "(":
+            depth = 1
+            while cursor < len(format_word) and depth:
+                depth += (format_word[cursor] == "(") - (format_word[cursor] == ")")
+                cursor += 1
+            if depth or format_word[cursor : cursor + 1] != "T":
+                return
+            cursor += 1
+            kind = "T"
+        if kind != "%":
+            yield from "*" * flags.count("*") + kind
 
 
 def _printf_expands(args: list[str]) -> bool:
@@ -210,10 +229,7 @@ def _printf_expands(args: list[str]) -> bool:
         args = args[1:]
     if not args or "%" not in _static_word(args[0]):
         return False
-    conversions: list[str] = []
-    for flags, kind in _CONVERSION.findall(_static_word(args[0])):
-        if kind != "%":
-            conversions.extend("*" * flags.count("*") + kind)
+    conversions = list(_printf_conversions(_static_word(args[0])))
     if "b" not in conversions:
         return False
     for index, value in enumerate(args[1:]):

@@ -30,6 +30,34 @@ def write(repo: Path, name: str, text: str) -> None:
 @pytest.mark.parametrize(
     ("command", "lines"),
     [
+        ('''printf '%(year)T %s %b' -1 literal "$data"''', [1]),
+        ('''printf '%(%Y-%m-%d)T %s %b' -1 literal "$data"''', [1]),
+        ('''printf '%((%b) %Y)T %s %b' -1 literal "$data"''', [1]),
+        ('''printf '%(%*b)T %s %b' -1 literal "$data"''', [1]),
+        ('''printf '%(%b)T %s' -1 "$data"''', []),
+        ("""printf '%((%b) %Y)T %s %b' -1 "$data" literal""", []),
+        ("""printf '%(year)T %s %b' -1 literal '$data' """, []),
+        ('''printf '%(year)T %s %b' -1 literal literal -1 literal "$data"''', [1]),
+        ("""printf '%%(%b)T %s' "$data" literal""", [1]),
+        ('''printf '%10(%Y)T %*.*s %b' -1 4 2 literal "$data"''', [1]),
+        ("""printf '%10(%Y)T %*.*s %b' -1 4 2 "$data" literal""", []),
+        ('''printf '%*.*(%Y)T %s %b' 10 2 -1 literal "$data"''', [1]),
+        ("""printf '%*.*(%Y)T %s %b' 10 2 -1 "$data" literal""", []),
+    ],
+)
+def test_printf_date_format_operands(
+    check: ModuleType, repo: Path, command: str, lines: list[int]
+) -> None:
+    """Keep date directives opaque while pairing escape conversions with data."""
+    write(repo, "dates.sh", command + "\n")
+    assert_that([item.line for item in check.shell_offences(repo, [])]).is_equal_to(
+        lines
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "lines"),
+    [
         (r"args=(echo -e 'hello\n')", []),
         ("args+=(echo -e text)", []),
         ("declare -a args=(echo -e text)", []),
