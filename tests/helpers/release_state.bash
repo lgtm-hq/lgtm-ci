@@ -21,7 +21,21 @@
 #                           <times> calls containing <substring> fail, with
 #                           <stderr> as gh's message (default: a 502; \n
 #                           starts a new line)
+#   commits-<n>.json / .rc - reply and exit code of the commit list of PR <n>
+#                           (default: the one commit the workflow publishes,
+#                           the PR head, by the release bot)
+#   commit-pulls[-<sha>].json / commit-pulls.rc - reply and exit code of the
+#                           pull requests of a commit (default: one PR from
+#                           the release branch the commit's subject names)
+#   close.rc              - exit code of `gh pr close` (non-zero: no effect)
+#   close.noop            - `gh pr close` succeeds but the PR stays open
+#   close.merged          - the PR merges while it is closed: it ends closed
+#                           and merged
+#   comment.rc            - exit code of `gh pr comment`
 #   calls.log             - every gh invocation, one per line
+#
+# A successful `gh pr close` (#1870) marks pr-<n>.json closed and drops the
+# PR from the open list, as GitHub does.
 
 RS_REPO="acme/widget"
 RS_BOT="release-app[bot]"
@@ -113,19 +127,57 @@ if [[ -f "$RS_GH/flaky" ]]; then
 		fi
 	done <"$RS_GH/flaky"
 fi
+# Write pr-<n>.json from the open list when a test gave no detail file.
+detail_file() {
+	[[ -f "$RS_GH/pr-$1.json" ]] && return 0
+	jq -e --argjson n "$1" 'map(select(.number == $n)) | first' "$RS_GH/pulls.json" \
+		>"$RS_GH/pr-$1.json" 2>/dev/null || { rm -f "$RS_GH/pr-$1.json"; return 1; }
+}
 case "$*" in
 "api --paginate repos/"*"/pulls?state=open"*)
 	cat "$RS_GH/pulls.json"
 	exit "$(cat "$RS_GH/pulls.rc")"
 	;;
+"api --paginate repos/"*"/pulls/"*"/commits"*)
+	all="$*"
+	n="${all##*/pulls/}"
+	n="${n%%/*}"
+	if [[ -f "$RS_GH/commits-$n.json" ]]; then
+		cat "$RS_GH/commits-$n.json"
+	else
+		# The one commit the workflow publishes: the PR head, by the bot,
+		# with the release subject for the version in the head branch.
+		detail_file "$n" || { echo "HTTP 404" >&2; exit 1; }
+		jq --arg bot "$RS_BOT" '[{
+			sha: .head.sha, author: {login: $bot},
+			commit: {message: ("chore(release): version " + (.head.ref | sub("^.*v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+.*)$"; "\(.v)")))}
+		}]' "$RS_GH/pr-$n.json"
+	fi
+	exit "$(cat "$RS_GH/commits-$n.rc" 2>/dev/null || echo 0)"
+	;;
+"api repos/"*"/commits/"*"/pulls"*)
+	# Pull requests of a commit (#1870): commit-pulls-<sha>.json, else
+	# commit-pulls.json for any commit, else the release branch the
+	# commit's subject names (this tag family's own release).
+	all="$*"
+	sha="${all##*/commits/}"
+	sha="${sha%%/*}"
+	if [[ -f "$RS_GH/commit-pulls-$sha.json" ]]; then
+		cat "$RS_GH/commit-pulls-$sha.json"
+	elif [[ -f "$RS_GH/commit-pulls.json" ]]; then
+		cat "$RS_GH/commit-pulls.json"
+	else
+		subject="$(git -C "$RS_REMOTE" log -1 --format=%s "$sha" 2>/dev/null)"
+		version="$(sed -n -E 's/^chore\(release\): version ([^ ]+).*$/\1/p' <<<"$subject")"
+		jq -n --arg ref "release/v$version" '[{number: 1, head: {ref: $ref}}]'
+	fi
+	exit "$(cat "$RS_GH/commit-pulls.rc" 2>/dev/null || echo 0)"
+	;;
 "api repos/"*"/pulls/"*)
 	all="$*"
 	n="${all##*/}"
 	# Without a detail file, the list entry is the detail.
-	if [[ ! -f "$RS_GH/pr-$n.json" ]]; then
-		jq -e --argjson n "$n" 'map(select(.number == $n)) | first' "$RS_GH/pulls.json" \
-			>"$RS_GH/pr-$n.json" 2>/dev/null || { rm -f "$RS_GH/pr-$n.json"; echo "HTTP 404" >&2; exit 1; }
-	fi
+	detail_file "$n" || { echo "HTTP 404" >&2; exit 1; }
 	cat "$RS_GH/pr-$n.json"
 	# A retarget between reads: pr-<n>.next.json replaces the reply after the
 	# first read, or after the read count in pr-<n>.swap-after.
@@ -170,7 +222,21 @@ case "$*" in
 		exit 1
 	fi
 	;;
-"pr close "*) exit "$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)" ;;
+"pr close "*)
+	rc="$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)"
+	[[ "$rc" == 0 ]] || exit "$rc"
+	[[ -f "$RS_GH/close.noop" ]] && exit 0
+	n="$(cut -d' ' -f3 <<<"$*")"
+	merged=false
+	[[ -f "$RS_GH/close.merged" ]] && merged=true
+	if detail_file "$n"; then
+		jq --argjson merged "$merged" '.state = "closed" | .merged = $merged | .auto_merge = null' \
+			"$RS_GH/pr-$n.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pr-$n.json"
+	fi
+	jq --argjson n "$n" 'map(select(.number != $n))' "$RS_GH/pulls.json" >"$RS_GH/tmp" &&
+		mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	;;
+"pr comment "*) exit "$(cat "$RS_GH/comment.rc" 2>/dev/null || echo 0)" ;;
 *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 STUB
@@ -212,6 +278,21 @@ rs_push_release_branch() {
 		git rev-parse HEAD
 		git checkout -q main
 	)
+}
+
+# Stand in for the publication step (#1870): push the release branch for
+# <version> on <parent> and make it open own PR <number>, replacing an
+# earlier entry with that number and keeping every other open PR. Prints
+# the head SHA.
+# Usage: rs_publish_pr <number> <version> <parent> [content] [auto]
+rs_publish_pr() {
+	local head entry
+	head="$(rs_push_release_branch "$2" "$3" "${4:-release $2}")"
+	entry="$(rs_pr_json "$1" "release/v$2" "$head" "" "" "" "${5:-off}")"
+	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads"
+	jq --argjson pr "$entry" 'map(select(.number != $pr.number)) + [$pr]' "$RS_GH/pulls.json" \
+		>"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	printf '%s\n' "$head"
 }
 
 # Merge-DAG history: from <fork-point>, commit "<subject>" on a side branch,

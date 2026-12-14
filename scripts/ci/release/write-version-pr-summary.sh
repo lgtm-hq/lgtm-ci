@@ -51,13 +51,33 @@ source "$LIB_DIR/github.sh"
 : "${EARLY_FAILURE:=false}"
 : "${FAILURE_REASON:=}"
 : "${QUEUED:=false}"
+# Release window and superseded PR (#1870). Empty values keep the output
+# above unchanged.
+#   WINDOW_STEP           - outcome of the release-window step
+#   WINDOW_PROCEED        - its proceed output (false: outside the window)
+#   WINDOW_REASON         - its reason output (scheduled, urgent,
+#                           open-candidate, outside-window)
+#   WINDOW_FAILURE_REASON - its failure-reason output
+#   SUPERSEDED_PR         - obsolete version PR the run retired
+#   SUPERSEDED_VERSION    - version that PR carried
+: "${WINDOW_STEP:=}"
+: "${WINDOW_PROCEED:=}"
+: "${WINDOW_REASON:=}"
+: "${WINDOW_FAILURE_REASON:=}"
+: "${SUPERSEDED_PR:=}"
+: "${SUPERSEDED_VERSION:=}"
 
 add_github_summary "## Version PR Summary"
 add_github_summary ""
 
-if [[ "$EARLY_FAILURE" == "true" ]]; then
+if [[ "$WINDOW_STEP" == "failure" ]]; then
+	# A refused urgent release or an unreadable window never reads as a skip.
+	add_github_summary "FAILED at the release window: ${WINDOW_FAILURE_REASON:-see the failed step}. Nothing was published or changed."
+elif [[ "$EARLY_FAILURE" == "true" ]]; then
 	# A red run never reads as a skip.
 	add_github_summary "FAILED before publishing: ${FAILURE_REASON:-see the failed step}. Nothing was published; the step's error says what to re-run."
+elif [[ "$WINDOW_PROCEED" == "false" ]]; then
+	add_github_summary "Skipped: outside the release window and no version PR is open. The next scheduled window, or an authorized urgent dispatch, creates it."
 elif [[ "$IS_RELEASE" == "true" ]]; then
 	add_github_summary "Skipped: last commit is a release commit (loop prevention)"
 elif [[ "$PR_EXISTS" == "true" ]]; then
@@ -82,6 +102,14 @@ else
 	add_github_summary "- **Operation:** ${PR_OP:-unknown}"
 	if [[ -n "$ECOSYSTEMS" ]]; then
 		add_github_summary "- **Ecosystems:** $ECOSYSTEMS"
+	fi
+	case "$WINDOW_REASON" in
+	scheduled) add_github_summary "- **Release window:** scheduled window" ;;
+	urgent) add_github_summary "- **Release window:** bypassed by an authorized urgent dispatch" ;;
+	open-candidate) add_github_summary "- **Release window:** outside the window; the open version PR was kept current" ;;
+	esac
+	if [[ -n "$SUPERSEDED_PR" ]]; then
+		add_github_summary "- **Superseded:** retired #${SUPERSEDED_PR} for ${SUPERSEDED_VERSION:-a lower version} (auto-merge off, closed) before publishing"
 	fi
 	if [[ "$REVALIDATE_STEP" == "failure" ]]; then
 		add_github_summary "- **Pre-publication check:** FAILED (${FAILURE_REASON:-see the error of the step}): nothing was published"

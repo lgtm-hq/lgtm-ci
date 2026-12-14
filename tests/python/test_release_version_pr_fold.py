@@ -76,6 +76,15 @@ HOOK_INPUTS = {
     "hook-bun-version-file": ("string", ""),
     "hook-node-version": ("string", ""),
 }
+# Optional inputs #1870 added for the release window and bump changes. Each
+# default leaves a caller's run as it was: no window, no urgent override,
+# nobody authorized for one, and a version PR for another version refused.
+WINDOW_INPUTS = {
+    "release-window": ("string", ""),
+    "urgent-release": ("boolean", False),
+    "urgent-release-actors": ("string", ""),
+    "bump-change": ("string", "refuse"),
+}
 # Env the version step gained: the selector (resolved into ``run``) and the
 # resolver's inputs, which calculate-version.sh never reads (checked below).
 VERSION_STEP = "Calculate next version"
@@ -381,6 +390,68 @@ def _strip_hold_job(
     return projection
 
 
+# The release window and bump-change handling (#1870) are opt-in. Under the
+# default inputs the two steps they add cannot run, so their outputs are
+# always empty; what the existing steps gained is neutral there: the version
+# step's extra clause is true for an empty output, the PR check and the
+# revalidation get the default "refuse" and a guard that is off, the summary
+# gets empty values and prepare one more output. The frozen baseline carries
+# none of it; tests/python/test_release_window_wiring.py and the bats suites
+# hold the opt-in behaviour.
+WINDOW_STEP = "Decide release window"
+LINK_STEP = "Link superseded version PR"
+WINDOW_PROCEED = "steps.window.outputs.proceed"
+COMPUTING_JOBS = ("prepare", "version-pr")
+PR_CHECK_STEP = "Check existing version PR"
+REVALIDATE_STEP = "Revalidate before publishing"
+SUMMARY_STEP = "Write summary"
+SUMMARY_WINDOW_ENV = {
+    "WINDOW_STEP": "<steps.window.outcome>",
+    "WINDOW_PROCEED": "<steps.window.outputs.proceed>",
+    "WINDOW_REASON": "<steps.window.outputs.reason>",
+    "WINDOW_FAILURE_REASON": "<steps.window.outputs.failure-reason>",
+    "SUPERSEDED_PR": "<steps.revalidate.outputs.superseded-pr>",
+    "SUPERSEDED_VERSION": "<steps.revalidate.outputs.superseded-version>",
+}
+
+
+def _without_window_column(table: list[str]) -> list[str]:
+    """Return the rows of an ``if:`` table for an empty window decision.
+
+    The window step never runs under the defaults, so only the rows with an
+    empty ``proceed`` output can occur; that column is then dropped.
+    """
+    empty = f"{WINDOW_PROCEED}="
+    rows = [row.split(",") for row in table]
+    return [
+        ",".join(cell for cell in row if cell != empty) for row in rows if empty in row
+    ]
+
+
+def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
+    for job in COMPUTING_JOBS:
+        steps = _steps(projection, job)
+        assert_that(steps).does_not_contain_key(WINDOW_STEP, LINK_STEP)
+        version = steps[VERSION_STEP]
+        assert_that(",".join(version["if"])).contains(f"{WINDOW_PROCEED}=")
+        version["if"] = _without_window_column(version["if"])
+        assert_that(steps[PR_CHECK_STEP]["env"].pop("BUMP_CHANGE")).is_equal_to(
+            "refuse"
+        )
+    outputs = projection["jobs"]["prepare"]["outputs"]
+    assert_that(outputs.pop("window-proceed")).is_equal_to(
+        "${{ " + WINDOW_PROCEED + " }}",
+    )
+    steps = _steps(projection, "version-pr")
+    revalidate = steps[REVALIDATE_STEP]["env"]
+    assert_that(revalidate.pop("BUMP_CHANGE")).is_equal_to("refuse")
+    assert_that(revalidate.pop("PUBLISH_GUARD")).is_equal_to("false")
+    summary = steps[SUMMARY_STEP]["env"]
+    for name, placeholder in SUMMARY_WINDOW_ENV.items():
+        assert_that(summary.pop(name)).is_equal_to(placeholder)
+    return projection
+
+
 def _steps(projection: Mapping[str, Any], job: str) -> dict[str, dict[str, Any]]:
     return {step["name"]: step for step in projection["jobs"][job]["steps"]}
 
@@ -409,7 +480,7 @@ def _baseline() -> dict[str, Any]:
 def test_new_inputs_are_optional_with_neutral_defaults(current: dict[str, Any]) -> None:
     """Each folded input is optional, typed, and defaults to today's path."""
     inputs = _inputs(current)
-    for name, (kind, default) in (NEW_INPUTS | HOOK_INPUTS).items():
+    for name, (kind, default) in (NEW_INPUTS | HOOK_INPUTS | WINDOW_INPUTS).items():
         assert inputs[name]["required"] is False, name
         assert inputs[name]["type"] == kind, name
         assert inputs[name]["default"] == default, name
@@ -422,7 +493,8 @@ def test_existing_inputs_keep_type_default_and_required(
     """No pre-fold input changed or disappeared (descriptions may)."""
     before, after = _inputs(baseline), _inputs(current)
     assert set(before) <= set(after)
-    assert set(after) - set(before) == set(NEW_INPUTS) | set(HOOK_INPUTS)
+    added = set(NEW_INPUTS) | set(HOOK_INPUTS) | set(WINDOW_INPUTS)
+    assert_that(set(after) - set(before)).is_equal_to(added)
     for name, spec in before.items():
         for field in ("type", "default", "required"):
             assert after[name].get(field) == spec.get(field), (name, field)
@@ -440,7 +512,9 @@ def test_default_projection_matches_the_pre_fold_workflow(
         _strip_hook_endpoints(
             _strip_harden_verify(
                 _strip_version_step_env(
-                    project(evaluator, _without_tooling_app(current)),
+                    _strip_release_window(
+                        project(evaluator, _without_tooling_app(current)),
+                    ),
                 ),
             ),
         ),

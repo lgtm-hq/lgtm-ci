@@ -194,3 +194,65 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	run cat "$GITHUB_STEP_SUMMARY"
 	assert_output --partial "closed the PR: the version was tagged meanwhile"
 }
+
+# =============================================================================
+# #1870: release window and superseded PR
+# =============================================================================
+
+@test "#1870 summary: a run outside the release window says so and names the next step" {
+	run env WINDOW_STEP=success WINDOW_PROCEED=false WINDOW_REASON=outside-window bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: outside the release window and no version PR is open"
+	assert_output --partial "authorized urgent dispatch"
+	refute_output --partial "no releasable commits"
+}
+
+@test "#1870 summary: a refused urgent release is FAILED, never a skip" {
+	run env WINDOW_STEP=failure WINDOW_FAILURE_REASON=urgent-release-not-authorized bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "FAILED at the release window: urgent-release-not-authorized"
+	assert_output --partial "Nothing was published or changed"
+	refute_output --partial "Skipped"
+}
+
+@test "#1870 summary: an empty scheduled window reads as no releasable commits" {
+	run env WINDOW_STEP=success WINDOW_PROCEED=true WINDOW_REASON=scheduled IS_RELEASE=false \
+		RELEASE_NEEDED=false bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: no releasable commits found"
+}
+
+@test "#1870 summary: a published run names the window reason and the retired PR" {
+	run env WINDOW_STEP=success WINDOW_PROCEED=true WINDOW_REASON=urgent IS_RELEASE=false \
+		RELEASE_NEEDED=true NEXT_VERSION=1.1.0 BUMP_TYPE=minor PR_OP=created \
+		PR_URL=https://github.com/org/repo/pull/43 SUPERSEDED_PR=41 SUPERSEDED_VERSION=1.0.1 bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Release window:** bypassed by an authorized urgent dispatch"
+	assert_output --partial "- **Superseded:** retired #41 for 1.0.1 (auto-merge off, closed) before publishing"
+	assert_output --partial "- **Version:** 1.1.0"
+}
+
+@test "#1870 summary: an open candidate kept current outside the window is reported" {
+	run env WINDOW_STEP=success WINDOW_PROCEED=true WINDOW_REASON=open-candidate IS_RELEASE=false \
+		RELEASE_NEEDED=true NEXT_VERSION=1.1.0 BUMP_TYPE=minor PR_OP=updated bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Release window:** outside the window; the open version PR was kept current"
+}
+
+@test "#1870 summary golden: empty window and supersede values leave the created path byte for byte" {
+	run env WINDOW_STEP= WINDOW_PROCEED= WINDOW_REASON= WINDOW_FAILURE_REASON= SUPERSEDED_PR= \
+		SUPERSEDED_VERSION= IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		BUMP_TYPE=minor PR_URL=https://github.com/org/repo/pull/99 PR_OP=created ECOSYSTEMS=python,npm \
+		bash "$SCRIPT"
+	assert_success
+	printf '%s\n' "## Version PR Summary" "" "- **Version:** 1.4.0" "- **Bump type:** minor" \
+		"- **PR:** https://github.com/org/repo/pull/99" "- **Operation:** created" \
+		"- **Ecosystems:** python,npm" >"${BATS_TEST_TMPDIR}/golden"
+	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
+	assert_success
+}

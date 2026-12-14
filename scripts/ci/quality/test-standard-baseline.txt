@@ -60,6 +60,6 @@ tests/python/test_measure_actions.py bare-assert 348
 tests/python/test_playwright_install_bound.py bare-assert 13
 tests/python/test_pylint_import_path.py bare-assert 2
 tests/python/test_python_skip_proof.py bare-assert 38
-tests/python/test_release_version_pr_fold.py bare-assert 39
+tests/python/test_release_version_pr_fold.py bare-assert 38
 tests/python/test_runner_governor.py bare-assert 97
 tests/python/test_sync_ai_review_matrix.py bare-assert 1

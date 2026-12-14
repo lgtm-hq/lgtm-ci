@@ -254,6 +254,28 @@ rs_valid_sha() {
 	[[ "$1" =~ $RS_SHA_RE ]]
 }
 
+# Return 0 when stable version <a> is higher than stable version <b>, 1 when
+# it is not. A version with a prerelease on either side is never "higher": a
+# prerelease is not a bump of the stable line (#1870).
+# Usage: rs_stable_version_higher <a> <b>
+rs_stable_version_higher() {
+	local a="$1" b="$2" i
+	local -a x y
+	local stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+	[[ "$a" =~ $stable && "$b" =~ $stable ]] || return 1
+	IFS=. read -r -a x <<<"$a"
+	IFS=. read -r -a y <<<"$b"
+	for i in 0 1 2; do
+		# Base 10: a component with a leading zero is not octal.
+		if ((10#${x[i]} > 10#${y[i]})); then
+			return 0
+		elif ((10#${x[i]} < 10#${y[i]})); then
+			return 1
+		fi
+	done
+	return 1
+}
+
 # Print the newest stable <prefix>X.Y.Z tag reachable from <ref>, or nothing.
 # Fails on a read error.
 rs_latest_stable_tag() {
@@ -288,6 +310,33 @@ rs_release_commits() {
 		if [[ "$(rs_release_version "$subject")" == "$version" ]]; then
 			printf '%s\n' "$sha"
 		fi
+	done <<<"$history"
+}
+
+# Print "<sha> <version>" for every release commit after the newest stable
+# tag up to and including <ref> whose tag <prefix><version> does not exist:
+# a release whose publication has not finished (#1870). A release commit
+# whose tag exists is published, wherever the tag is: a tag outside this
+# history is the other checks' finding. Fails on a read error.
+# Usage: list="$(rs_unpublished_releases <ref> <tag-prefix>)" || exit 1
+rs_unpublished_releases() {
+	local ref="$1" prefix="$2" last range history sha subject version rc
+	last="$(rs_latest_stable_tag "$ref" "$prefix")" || return 1
+	range="$ref"
+	[[ -n "$last" ]] && range="${last}..${ref}"
+	if ! history="$(rs_local_git log --format='%H %s' "$range" 2>&1)"; then
+		rs_fail "history unreadable" "could not read the history ${range}: ${history}"
+		return 1
+	fi
+	while IFS=' ' read -r sha subject; do
+		[[ -n "$sha" ]] || continue
+		version="$(rs_release_version "$subject")"
+		[[ -n "$version" ]] || continue
+		rc=0
+		rs_tag_commit "${prefix}${version}" >/dev/null || rc=$?
+		((rc == 2)) && return 1
+		((rc == 0)) && continue
+		printf '%s %s\n' "$sha" "$version"
 	done <<<"$history"
 }
 

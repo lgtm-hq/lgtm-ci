@@ -206,6 +206,43 @@ name: "Reusable: Release Version PR"
         required: false
         type: string
         default: "^chore\\(release\\):"
+      release-window:
+        description: >-
+          Opt-in release window (#1870). Empty (default): every run may open
+          a version PR, as before. scheduled: only a schedule event, or an
+          authorized urgent-release dispatch, opens one; any other event is
+          a green no-op unless an own version PR is already open, which is
+          then kept current. The caller owns the cron and its time zone.
+        required: false
+        type: string
+        default: ""
+      urgent-release:
+        description: >-
+          With release-window: bypass the window for this workflow_dispatch
+          run (#1870). Only the timing is bypassed; every release check
+          still runs. Refused unless github.triggering_actor is listed in
+          urgent-release-actors. Pass the caller's own dispatch input.
+        required: false
+        type: boolean
+        default: false
+      urgent-release-actors:
+        description: >-
+          Logins allowed to use urgent-release, separated by commas or
+          spaces (#1870). Empty (default): nobody.
+        required: false
+        type: string
+        default: ""
+      bump-change:
+        description: >-
+          What happens when the computed version is higher than the open
+          version PR's (#1870). refuse (default): stop red and name the PR,
+          as before. supersede: turn its auto-merge off, close it with a
+          link to its replacement, then publish one PR for the new version.
+          With supersede a version PR is refreshed or retired only while it
+          holds nothing but the workflow's own commit.
+        required: false
+        type: string
+        default: "refuse"
       tooling-ref:
         # yamllint disable-line rule:line-length
         description: >-
@@ -382,6 +419,9 @@ jobs:
       # Live default-branch tip this run computes on (#910). The hook job
       # checks it out and version-pr is bound to it.
       base-sha: ${{ steps.base.outputs.base-sha }}
+      # The release-window decision (#1870), empty without the input:
+      # version-pr keeps a no-op decided here, since no hook diff was built.
+      window-proceed: ${{ steps.window.outputs.proceed }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1225,6 +1265,26 @@ jobs:
         id: pack-tooling
         shell: bash
         run: .lgtm-ci-tooling/scripts/ci/release/pack-hook-tooling.sh
+      - name: Decide release window
+        # Opt-in (#1870), skipped without the inputs. With release-window
+        # only a scheduled run or an authorized urgent dispatch opens a
+        # version PR; any other event goes on only while an own version PR
+        # is open. Reads the open PRs; writes nothing.
+        if: inputs.release-window != '' || inputs.urgent-release
+        id: window
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          RELEASE_WINDOW: ${{ inputs.release-window }}
+          EVENT_NAME: ${{ github.event_name }}
+          URGENT: ${{ inputs.urgent-release }}
+          URGENT_ACTORS: ${{ inputs.urgent-release-actors }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: .lgtm-ci-tooling/scripts/ci/release/decide-release-window.sh
       - name: Resolve release base
         # The live default-branch tip and tags, read fresh (#910): a re-run
         # of an old run computes on the newest tip, not the event commit.
@@ -1252,7 +1312,11 @@ jobs:
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
       - name: Calculate next version
-        if: steps.guard.outputs.is-release-commit == 'false'
+        # Not outside a release window (#1870): without a version every
+        # later step of the run is skipped.
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.window.outputs.proceed != 'false'
         id: version
         shell: bash
         env:
@@ -1284,6 +1348,8 @@ jobs:
           # Read-only token here: another-version or several own PRs are
           # passed on; version-pr holds their auto-merge off and fails.
           DEFER_CONFLICTS: "true"
+          # supersede (#1870): an own PR for a lower version is no conflict.
+          BUMP_CHANGE: ${{ inputs.bump-change }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Pin release date
@@ -3094,6 +3160,28 @@ jobs:
             "GHES or mirror callers that must diverge can set tooling-ref-allow-divergence: true."
           exit 1
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
+      - name: Decide release window
+        # Opt-in (#1870), skipped without the inputs. With release-window
+        # only a scheduled run or an authorized urgent dispatch opens a
+        # version PR; any other event goes on only while an own version PR
+        # is open. A no-op decided by prepare stays one: no hook diff was
+        # built for this run. Reads the open PRs; writes nothing.
+        if: inputs.release-window != '' || inputs.urgent-release
+        id: window
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          RELEASE_WINDOW: ${{ inputs.release-window }}
+          EVENT_NAME: ${{ github.event_name }}
+          URGENT: ${{ inputs.urgent-release }}
+          URGENT_ACTORS: ${{ inputs.urgent-release-actors }}
+          ACTOR: ${{ github.triggering_actor }}
+          PREPARE_PROCEED: ${{ needs.prepare.outputs.window-proceed }}
+        run: .lgtm-ci-tooling/scripts/ci/release/decide-release-window.sh
       - name: Resolve release base
         # Without the hook, the live default-branch tip read fresh; with
         # it, the base prepare chose, so the hook's diff applies to the
@@ -3124,8 +3212,11 @@ jobs:
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
       - name: Calculate next version
-        # yamllint disable-line rule:line-length
-        if: steps.guard.outputs.is-release-commit == 'false'
+        # Not outside a release window (#1870): without a version every
+        # later step of the run is skipped.
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.window.outputs.proceed != 'false'
         id: version
         shell: bash
         env:
@@ -3157,6 +3248,9 @@ jobs:
           # Write token here: an own PR for another version, or several own
           # PRs, get auto-merge turned off (read back) before the red exit.
           HOLD_AUTO_MERGE: "true"
+          # supersede (#1870): an own PR for a lower version is no conflict
+          # here; "Revalidate before publishing" retires it.
+          BUMP_CHANGE: ${{ inputs.bump-change }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/check-existing-version-pr.sh
       - name: Generate changelog
@@ -3343,6 +3437,13 @@ jobs:
           # yamllint disable-line rule:line-length
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          # Opt-in (#1870). supersede retires an own PR for a lower version
+          # here, before anything is published, and refreshes an own PR only
+          # while it holds nothing but the workflow's commit. Either opt-in
+          # also refuses to publish beside a release whose tag is missing.
+          BUMP_CHANGE: ${{ inputs.bump-change }}
+          # yamllint disable-line rule:line-length
+          PUBLISH_GUARD: ${{ (inputs.release-window != '' || inputs.bump-change == 'supersede') && 'true' || 'false' }}
         run: .lgtm-ci-tooling/scripts/ci/release/revalidate-version-pr.sh
       - name: Check version PR merge queue
         # Queued branches cannot be updated by create-pull-request (#528).
@@ -3640,6 +3741,30 @@ jobs:
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
         run: .lgtm-ci-tooling/scripts/ci/release/verify-published-version-pr.sh
+      - name: Link superseded version PR
+        # supersede only (#1870): the obsolete PR was retired before its
+        # replacement existed; this adds the replacement's number to it. A
+        # failure is a warning: the closing comment already names the branch.
+        # yamllint disable-line rule:line-length
+        if: >-
+          !cancelled()
+          && inputs.bump-change == 'supersede'
+          && steps.revalidate.outputs.superseded-pr != ''
+          && steps.create-pr.outputs.pull-request-number != ''
+          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
+        id: link-superseded
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
+          SUPERSEDED_VERSION: ${{ steps.revalidate.outputs.superseded-version }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
+          BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: .lgtm-ci-tooling/scripts/ci/release/link-superseded-version-pr.sh
       - name: Get PR author
         # Runs the tooling (#1624): only from the original checkout or a
         # verified restore (#1622), like its one reader below.
@@ -3813,6 +3938,14 @@ jobs:
           VERIFY_STEP: ${{ steps.verify-pr.outcome }}
           VERIFY_RESULT: ${{ steps.verify-pr.outputs.outcome }}
           QUEUED: ${{ steps.mq-check.outputs.queued }}
+          # Release window and superseded PR (#1870); all empty without the
+          # opt-in inputs, and the summary is then written as before.
+          WINDOW_STEP: ${{ steps.window.outcome }}
+          WINDOW_PROCEED: ${{ steps.window.outputs.proceed }}
+          WINDOW_REASON: ${{ steps.window.outputs.reason }}
+          WINDOW_FAILURE_REASON: ${{ steps.window.outputs.failure-reason }}
+          SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
+          SUPERSEDED_VERSION: ${{ steps.revalidate.outputs.superseded-version }}
           # yamllint disable-line rule:line-length
           EARLY_FAILURE: ${{ steps.base.outcome == 'failure' || steps.base-checkout.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.check-pr.outcome == 'failure' || steps.prepared-tree.outcome == 'failure' || steps.mq-check.outcome == 'failure' }}
           # yamllint disable-line rule:line-length

@@ -18,6 +18,12 @@
 #                                done.
 #   more than one             -> fail
 #
+# With BUMP_CHANGE=supersede (#1870) one own PR for a LOWER stable version is
+# not a conflict: the run goes on (pr-number empty, obsolete-pr-number and
+# obsolete-pr-version set) and revalidate-version-pr.sh retires that PR right
+# before it publishes the replacement. Nothing is written here. A PR for a
+# higher version, or a prerelease on either side, is refused as before.
+#
 # Conflicts (another version, several) and the token:
 #   HOLD_AUTO_MERGE=true - (write token) turn auto-merge off and read it
 #                          back as off on every own PR, then fail
@@ -36,7 +42,8 @@
 #   NEXT_VERSION   - Version this run computed
 #
 # Optional environment variables:
-#   REPO - owner/name (default: GITHUB_REPOSITORY)
+#   REPO        - owner/name (default: GITHUB_REPOSITORY)
+#   BUMP_CHANGE - refuse (default) or supersede
 #
 # Outputs:
 #   pr-exists      - false (kept for the workflow's conditions)
@@ -44,6 +51,8 @@
 #   pr-url         - URL of that PR (empty if none)
 #   pr-version     - version it carries (empty if none)
 #   pr-conflict    - true with DEFER_CONFLICTS when a conflict was deferred
+#   obsolete-pr-number, obsolete-pr-version - with BUMP_CHANGE=supersede, the
+#                    own PR for a lower version this run will retire
 #   failure-reason - on failure, the machine-readable reason
 
 set -euo pipefail
@@ -65,6 +74,7 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 : "${RELEASE_AUTHOR:=}"
 : "${BRANCH_PREFIX:=}"
 : "${NEXT_VERSION:=}"
+: "${BUMP_CHANGE:=refuse}"
 SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
 
 if [[ -z "$DEFAULT_BRANCH" || -z "$BRANCH_PREFIX" ]]; then
@@ -73,6 +83,10 @@ if [[ -z "$DEFAULT_BRANCH" || -z "$BRANCH_PREFIX" ]]; then
 fi
 if ! rs_valid_version "$NEXT_VERSION"; then
 	rs_fail "malformed next version" "'${NEXT_VERSION}' is not a release version"
+	exit 1
+fi
+if [[ "$BUMP_CHANGE" != "refuse" && "$BUMP_CHANGE" != "supersede" ]]; then
+	rs_fail "bump-change unknown" "bump-change '${BUMP_CHANGE}' is not supported; use refuse or supersede"
 	exit 1
 fi
 
@@ -103,6 +117,17 @@ CONFLICT=""
 if ((COUNT > 1)); then
 	CONFLICT="several"
 elif [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
+	if [[ "$BUMP_CHANGE" == "supersede" ]] && rs_stable_version_higher "$NEXT_VERSION" "$PR_VERSION"; then
+		# Not decided here (#1870): the retirement is a write and belongs
+		# right before publication, after the live state was read again.
+		log_info "Version PR #${PR_NUMBER} for ${PR_VERSION} is obsolete: this run computed ${NEXT_VERSION}; it is retired before the replacement is published"
+		emit "" "" ""
+		set_github_output "obsolete-pr-number" "$PR_NUMBER"
+		set_github_output "obsolete-pr-version" "$PR_VERSION"
+		echo "obsolete-pr-number=$PR_NUMBER"
+		echo "obsolete-pr-version=$PR_VERSION"
+		exit 0
+	fi
 	CONFLICT="other-version"
 fi
 
@@ -127,7 +152,11 @@ if [[ -n "$CONFLICT" ]]; then
 			"${HELD:+${HELD}all of them; }close all but one, then re-run all jobs of this run"
 		exit 1
 	fi
-	rs_fail "other version PR open" "version PR #${PR_NUMBER} (${PR_URL}) for ${PR_VERSION} is open and this run computed ${NEXT_VERSION};" \
+	NOT_SUPERSEDED=""
+	if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+		NOT_SUPERSEDED=" (bump-change: supersede retires only a PR for a lower stable version)"
+	fi
+	rs_fail "other version PR open" "version PR #${PR_NUMBER} (${PR_URL}) for ${PR_VERSION} is open and this run computed ${NEXT_VERSION}${NOT_SUPERSEDED};" \
 		"it does not hold the commits since its base, and merging it would ship them as ${PR_VERSION}:" \
 		"${HELD:+${HELD}#${PR_NUMBER}; }close #${PR_NUMBER} and re-run all jobs of this run"
 	exit 1

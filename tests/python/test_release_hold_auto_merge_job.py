@@ -42,9 +42,11 @@ RESULTS = ("success", "failure", "cancelled", "skipped")
 # version-pr's step list (id|name, in order) as #910's hold job found it: the
 # job adds nothing to version-pr. A deliberate change to version-pr's steps
 # updates this pin in the same pull request: #1830 added "Refuse files under
-# the reserved tooling path" after the first checkout.
-_DIGEST_HEAD = "3abc9080a8985a55b02068443322dc34"
-_DIGEST_TAIL = "5f669c6c480c44c80aaa583ce53b8455"
+# the reserved tooling path" after the first checkout; #1870 added "Decide
+# release window" before the release base and "Link superseded version PR"
+# after the post-publication check, both skipped without their opt-in inputs.
+_DIGEST_HEAD = "b9cfe34cae2fc254217e5dc572f835b3"
+_DIGEST_TAIL = "567939481daba3dceaaaee33aedaface"
 VERSION_PR_STEPS_SHA256 = _DIGEST_HEAD + _DIGEST_TAIL
 
 

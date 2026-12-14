@@ -22,6 +22,21 @@
 #   publish=false outcome=unchanged       - the own PR for NEXT_VERSION already
 #       has BASE_SHA as parent and PREPARED_TREE as tree (pr-number, pr-head)
 #
+# Opt-in checks (#1870), off unless the caller asks:
+#
+#   BUMP_CHANGE=supersede - one own PR for a LOWER stable version is retired
+#       here, right before publication: proven unmodified, refused while it
+#       is in the merge queue, auto-merge turned off and read back, closed
+#       with a comment that points at the replacement, read back as closed
+#       and not merged. Then publish=true (superseded-pr, superseded-version).
+#       An own PR for the same version is refreshed only when it is proven
+#       unmodified; one that holds anything the workflow did not write is
+#       refused ("version PR modified") and its branch is never overwritten.
+#   PUBLISH_GUARD=true - a release commit of this tag family in the base's
+#       history whose tag does not exist yet is a publish in flight: red
+#       ("publish in flight"), because a version computed beside it would
+#       repeat its changes. A release of another tag family is ignored.
+#
 # Everything else fails red with its own reason (failure-reason output). A
 # default branch that moved by an ordinary commit is red: the files were
 # built on BASE_SHA and are never published onto a newer main, and this job
@@ -37,11 +52,15 @@
 #   RELEASE_AUTHOR - Login of the release App's bot
 #
 # Optional environment variables:
-#   TAG_PREFIX - Tag prefix (default: v)
-#   REPO       - owner/name (default: GITHUB_REPOSITORY)
-#   GH_TOKEN   - Token for git fetch and gh
+#   TAG_PREFIX    - Tag prefix (default: v)
+#   REPO          - owner/name (default: GITHUB_REPOSITORY)
+#   GH_TOKEN      - Token for git fetch and gh
+#   BUMP_CHANGE   - refuse (default) or supersede
+#   PUBLISH_GUARD - true refuses while another release is unpublished
+#                   (default false)
 #
-# Outputs: publish, outcome, pr-number, pr-head, failure-reason
+# Outputs: publish, outcome, pr-number, pr-head, failure-reason, and with
+# BUMP_CHANGE=supersede superseded-pr, superseded-version
 
 set -euo pipefail
 
@@ -56,6 +75,8 @@ source "$LIB_DIR/github.sh"
 source "$LIB_DIR/release_state.sh"
 # shellcheck source=../lib/release_prs.sh
 source "$LIB_DIR/release_prs.sh"
+# shellcheck source=../lib/release_supersede.sh
+source "$LIB_DIR/release_supersede.sh"
 
 : "${BASE_SHA:=}"
 : "${PREPARED_TREE:=}"
@@ -64,8 +85,11 @@ source "$LIB_DIR/release_prs.sh"
 : "${BRANCH_PREFIX:=}"
 : "${BRANCH:=}"
 : "${RELEASE_AUTHOR:=}"
+: "${BUMP_CHANGE:=refuse}"
+: "${PUBLISH_GUARD:=false}"
 TAG_PREFIX="${TAG_PREFIX-v}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
+SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
 
 emit() {
 	set_github_output "publish" "$1"
@@ -99,6 +123,14 @@ if [[ -z "$BRANCH_PREFIX" || "$BRANCH" != "${BRANCH_PREFIX}${NEXT_VERSION}" ]] |
 fi
 if [[ "$(rs_local_git rev-parse --verify HEAD 2>/dev/null)" != "$BASE_SHA" ]]; then
 	rs_fail "release base mismatch" "the workspace is not on the release base ${BASE_SHA}"
+	exit 1
+fi
+if [[ "$BUMP_CHANGE" != "refuse" && "$BUMP_CHANGE" != "supersede" ]]; then
+	rs_fail "bump-change unknown" "bump-change '${BUMP_CHANGE}' is not supported; use refuse or supersede"
+	exit 1
+fi
+if [[ "$PUBLISH_GUARD" != "true" && "$PUBLISH_GUARD" != "false" ]]; then
+	rs_fail "publish guard unknown" "PUBLISH_GUARD must be true or false, not '${PUBLISH_GUARD}'"
 	exit 1
 fi
 
@@ -179,6 +211,20 @@ if [[ -n "$PENDING" ]]; then
 	exit 1
 fi
 
+if [[ "$PUBLISH_GUARD" == "true" ]]; then
+	# Another version's release commit of this tag family without its tag
+	# (#1870): its publication has not finished, and a version computed now
+	# from the last tag would list its changes a second time. Another
+	# family's release (its own prefix and schedule) is not looked at.
+	IN_FLIGHT="$(rs_releases_in_flight "$REPO" "$BASE_SHA" "$TAG_PREFIX" "$BRANCH_PREFIX")" || exit 1
+	if [[ -n "$IN_FLIGHT" ]]; then
+		VERSIONS="$(cut -d' ' -f2 <<<"$IN_FLIGHT" | sed "s/^/${TAG_PREFIX}/" | tr '\n' ' ')"
+		rs_fail "publish in flight" "the release of ${VERSIONS}is merged and its tag does not exist yet, so version ${NEXT_VERSION} would repeat its changes." \
+			"Nothing was published. Re-run all jobs of this run once the tag exists"
+		exit 1
+	fi
+fi
+
 rs_refuse_branch_collision "$REPO" "$DEFAULT_BRANCH" "$BRANCH" "$RELEASE_AUTHOR" || exit 1
 if [[ -z "$OWN" ]]; then
 	emit "true" "publish" "" ""
@@ -190,6 +236,29 @@ if [[ "$(grep -c . <<<"$OWN")" != 1 ]]; then
 		"auto-merge was turned off on all of them; close all but one, then re-run all jobs of this run"
 fi
 read -r PR_NUMBER PR_VERSION PR_HEAD <<<"$OWN"
+if [[ "$PR_VERSION" != "$NEXT_VERSION" && "$BUMP_CHANGE" == "supersede" ]] &&
+	rs_stable_version_higher "$NEXT_VERSION" "$PR_VERSION"; then
+	# The bump grew (#1870): the open PR would ship the newer commits under
+	# its lower version. It is retired first, and only then is one
+	# replacement published; a failure on the way leaves nothing published
+	# and the old PR with auto-merge off (hold_on_failure).
+	ENCODED_BRANCH="$(jq -rn --arg b "$BRANCH" '$b | @uri')" || ENCODED_BRANCH="$BRANCH"
+	RETIRED="Superseded by the release workflow: the changes on \`${DEFAULT_BRANCH}\` now need version ${NEXT_VERSION}, a higher bump than ${PR_VERSION}, so this pull request must not merge."
+	RETIRED+=" Auto-merge was turned off before it was closed. Its replacement is published from \`${BRANCH}\`: ${SERVER_URL}/${REPO}/pulls?q=is%3Apr+head%3A${ENCODED_BRANCH}"
+	if [[ -n "${GITHUB_RUN_ID:-}" ]]; then
+		RETIRED+=" (run ${SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID})"
+	fi
+	rs_retire_obsolete_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "${BRANCH_PREFIX}${PR_VERSION}" \
+		"$DEFAULT_BRANCH" "$PR_VERSION" "$RETIRED" || exit 1
+	SETTLED="true"
+	log_info "Version PR #${PR_NUMBER} for ${PR_VERSION} was retired; publishing ${NEXT_VERSION}"
+	emit "true" "publish" "" ""
+	set_github_output "superseded-pr" "$PR_NUMBER"
+	set_github_output "superseded-version" "$PR_VERSION"
+	echo "superseded-pr=$PR_NUMBER"
+	echo "superseded-version=$PR_VERSION"
+	exit 0
+fi
 if [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
 	hold_then_fail "other version PR open" "version PR #${PR_NUMBER} for ${PR_VERSION} is open and this run computed ${NEXT_VERSION};" \
 		"it does not hold the commits since its base, and merging it would ship them as ${PR_VERSION}:" \
@@ -213,6 +282,10 @@ if [[ "$PARENT" == "$BASE_SHA" && "$PR_TREE" == "$PREPARED_TREE" ]]; then
 	log_info "Version PR #${PR_NUMBER} already holds these changes on ${BASE_SHA}"
 	emit "false" "unchanged" "$PR_NUMBER" "$PR_HEAD"
 	exit 0
+fi
+if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+	# Never overwrite what the workflow did not write (#1870).
+	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
 fi
 # The PR's branch is about to change: no earlier auto-merge may act on it.
 rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "$RELEASE_AUTHOR" "$BRANCH" "$DEFAULT_BRANCH" || exit 1

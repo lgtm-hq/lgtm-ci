@@ -244,6 +244,8 @@ for step in steps[restore + 1 :]:
         gated.append(step["name"])
 assert gated == [
     "Verify published version PR",
+    # #1870: comments on the retired PR; supersede callers only.
+    "Link superseded version PR",
     "Get PR author",
     "Request CODEOWNER review",
     "Enable auto-merge",
@@ -313,8 +315,18 @@ for job in ("prepare", "version-pr"):
     assert check["env"]["NEXT_VERSION"] == "${{ steps.version.outputs.next-version }}", job
     condition = " ".join(check["if"].split())
     assert "steps.version.outputs.release-needed == 'true'" in condition, (job, condition)
+    # #1870: also not outside a release window. The window step runs only
+    # for callers that set release-window (or urgent-release); without it
+    # the output is empty and the second clause is always true.
     version_if = " ".join(by_name["Calculate next version"]["if"].split())
-    assert version_if == "steps.guard.outputs.is-release-commit == 'false'", (job, version_if)
+    assert version_if == (
+        "steps.guard.outputs.is-release-commit == 'false'"
+        " && steps.window.outputs.proceed != 'false'"
+    ), (job, version_if)
+    window = by_name["Decide release window"]
+    assert window["id"] == "window", job
+    assert window["if"] == "inputs.release-window != '' || inputs.urgent-release", job
+    assert names.index("Decide release window") < names.index("Resolve release base"), job
 
 # prepare chooses the base; the hook checks it out; version-pr is bound to it.
 assert jobs["prepare"]["outputs"]["base-sha"] == "${{ steps.base.outputs.base-sha }}"

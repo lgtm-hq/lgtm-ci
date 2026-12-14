@@ -227,3 +227,102 @@ run_check_pr() {
 	run cat "$RS_GH/calls.log"
 	refute_output --partial "pr merge"
 }
+
+# =============================================================================
+# #1870: bump-change: supersede
+# =============================================================================
+
+@test "#1870 supersede: an own PR for a lower version is named as obsolete and nothing is written" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_success
+	assert_line "pr-exists=false"
+	assert_line "pr-number="
+	assert_line "obsolete-pr-number=43"
+	assert_line "obsolete-pr-version=1.0.1"
+	refute_output --partial "pr-conflict"
+	# The retirement belongs to the revalidation: no write here, not even a hold.
+	run grep -E '^pr ' "$RS_GH/calls.log"
+	assert_failure
+}
+
+@test "#1870 supersede in prepare (read-only token): no conflict is deferred, so the hook is built" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_success
+	assert_line "obsolete-pr-number=43"
+	refute_output --partial "pr-conflict=true"
+}
+
+@test "#1870 supersede: an own PR for a HIGHER version is still refused and held" {
+	rs_set_pulls "$(rs_pr_json 43 release/v2.0.0 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+	assert_output --partial "bump-change: supersede retires only a PR for a lower stable version"
+	refute_output --partial "obsolete-pr-number"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "#1870 supersede: a prerelease on either side is refused, not superseded" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1-rc.1 "$SHA1")"
+	run_check_pr BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	NEXT=1.1.0-rc.1 run_check_pr BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+}
+
+@test "#1870 supersede: versions compare by number, not as text (1.10.0 is higher than 1.9.0)" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.9.0 "$SHA1")"
+	NEXT=1.10.0 run_check_pr BUMP_CHANGE=supersede
+	assert_success
+	assert_line "obsolete-pr-number=43"
+	rs_set_pulls "$(rs_pr_json 43 release/v1.10.0 "$SHA1")"
+	NEXT=1.9.0 run_check_pr BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+}
+
+@test "#1870 supersede: a version component with a leading zero is read as decimal" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.08.0 "$SHA1")"
+	NEXT=1.9.0 run_check_pr BUMP_CHANGE=supersede
+	assert_success
+	assert_line "obsolete-pr-number=43"
+}
+
+@test "#1870 supersede: several own PRs still fail closed" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$SHA1")" "$(rs_pr_json 43 release/v1.0.2 "$SHA2")"
+	run_check_pr BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=several version PRs open::"
+	refute_output --partial "obsolete-pr-number"
+}
+
+@test "#1870 supersede: an own PR for the same version is the PR to refresh, as without the opt-in" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.1.0 "$SHA1")"
+	run_check_pr BUMP_CHANGE=supersede
+	assert_success
+	assert_line "pr-number=43"
+	refute_output --partial "obsolete-pr-number"
+}
+
+@test "#1870 default bump-change: the #1846 state is refused exactly as before the input existed" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	run_check_pr
+	local without="$output"
+	assert_failure
+	run_check_pr BUMP_CHANGE=refuse
+	assert_failure
+	assert_equal "$output" "$without"
+	assert_output --partial "::error title=other version PR open::"
+	refute_output --partial "bump-change"
+}
+
+@test "#1870 an unknown bump-change value fails instead of being read as refuse" {
+	run_check_pr BUMP_CHANGE=replace
+	assert_failure
+	assert_output --partial "::error title=bump-change unknown::"
+}
