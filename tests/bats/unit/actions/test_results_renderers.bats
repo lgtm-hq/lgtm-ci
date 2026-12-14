@@ -64,6 +64,17 @@ EOF
 	assert_output "1"
 }
 
+@test "render-test-summary: reject a symlink to populated results without posting a comment" {
+	_leg legs/a 3 1 0 - failed
+	ln -s legs linked-results
+
+	run env RESULTS_DIR=linked-results JOB_RESULT=failure COMMENT_OUTPUT=comment.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_failure
+	assert_output --partial "results directory unreadable"
+	assert_file_not_exists comment.md
+}
+
 @test "render-test-summary: RESULTS_DIR folds several legs before rendering" {
 	_leg legs/python-results-3.12 5 0 0 80.0 passed
 	_leg legs/python-results-3.13 7 0 1 90.0 passed

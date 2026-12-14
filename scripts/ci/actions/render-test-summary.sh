@@ -200,9 +200,9 @@ if [[ -z "$RESULTS_FILE" ]]; then
 	if [[ ! -e "$RESULTS_DIR" && ! -L "$RESULTS_DIR" ]]; then
 		render_unavailable
 	fi
-	if [[ ! -d "$RESULTS_DIR" ]]; then
+	if [[ -L "$RESULTS_DIR" || ! -d "$RESULTS_DIR" ]]; then
 		github_annotation "::error title=results directory unreadable::$(_shown "$RESULTS_DIR")" \
-			"is not a directory" >&2
+			"is not a directory or is a symbolic link" >&2
 		exit 1
 	fi
 	probe_status=0
