@@ -6,15 +6,14 @@ This PR has been analyzed using **lgtm-ci** - our reusable test workflow.
 
 **Build:** ✅ Tests passed
 
-### 🧪 Test Results
+### 🧪 229 of 229 run passed (100%)
 
-| Metric | Value |
-|--------|-------|
-| **Total Tests** | 229 |
-| **Passed** | 229 ✅ |
-| **Failed** | 0  |
-| **Skipped** | 0 |
-| **Pass Rate** | 100% |
+| Outcome | Tests |
+|---------|-------|
+| Passed | 229 |
+| Failed | 0 |
+| Skipped | 0 |
+| **Total** | **229** |
 
 ### 📋 Run Details
 - **Generated:** 2026-01-01

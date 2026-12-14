@@ -36,9 +36,9 @@ on:
       tests-skipped:
         description: >-
           Number of tests skipped, digits only (empty: 0; any other value is
-          ignored with a warning). The pass rate is passed / (passed +
-          failed); any rest of tests-total beyond passed, failed and skipped
-          is shown in an "Other" row. Ignored with results-artifact-pattern,
+          ignored with a warning). The heading counts only passed and
+          failed tests as run; any rest of tests-total beyond passed, failed
+          and skipped is shown in an "Other" row. Ignored with results-artifact-pattern,
           which reads counts.skipped, and with junit-artifact.
         required: false
         type: string
@@ -58,7 +58,7 @@ on:
           Number of unexpected passes (tests marked to fail that passed
           without a strict marker), digits only (empty: 0; any other value is
           ignored with a warning). Shown in an "Unexpected passes" row with a
-          note to remove the marker; part of tests-total. Ignored with
+          note on the marker; part of tests-total. Ignored with
           results-artifact-pattern, which reads counts.xpassed, and with
           junit-artifact.
         required: false
@@ -112,9 +112,10 @@ on:
         default: ""
       tests-total-excludes-skipped:
         description: >-
-          Render the Total Tests row from passed + failed instead of
-          counts.total (Rust has always excluded skipped tests). The pass
-          rate is passed / (passed + failed) either way
+          Read the total as passed + failed instead of counts.total (Rust
+          has always excluded skipped tests), so no Other row shows. The
+          comment's Total row is still the sum of its rows, skipped
+          included
         required: false
         type: boolean
         default: false

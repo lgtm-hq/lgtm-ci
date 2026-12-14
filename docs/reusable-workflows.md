@@ -489,8 +489,9 @@ fails the comment job. A variant caller with no comment job can set
 `publish-test-summary: false` to skip uploading the staged coverage payload.
 
 For Rust, use `results-artifact-pattern: <artifact-prefix>-results-*` and
-`tests-total-excludes-skipped: true`, which the Rust facade always sets so
-the Total Tests row excludes skipped tests. Set `results-expected-count`
+`tests-total-excludes-skipped: true`, which the Rust facade always sets
+(the job's `tests-total` output excludes skipped tests; the comment's Total
+row is the sum of its rows, #1831). Set `results-expected-count`
 to the number of toolchains. For the rich coverage comment (`coverage: true`,
 single toolchain) add `coverage-enabled: true`, `rich-coverage-comment: true`,
 `coverage-threshold`, `coverage-artifact-name: <artifact-prefix>-coverage-lcov`,
@@ -1480,17 +1481,27 @@ The totals table comes from the `results.v1` documents named by
 [junit-artifact.md](junit-artifact.md); setting both inputs fails the job),
 or, for a direct caller without either, from the count inputs `tests-passed`, `tests-failed`, `tests-total`,
 `tests-skipped`, `tests-xfailed` and `tests-xpassed` (the last three strings,
-default empty, read as 0). Its rows (#1684, #1685):
+default empty, read as 0).
 
-- **Total Tests** is the caller's total: `tests-total`, or `counts.total`
-  (`passed + failed` with `tests-total-excludes-skipped: true`).
-- **Skipped** is `tests-skipped`, or `counts.skipped`.
-- **Expected failures** appears after Skipped when `tests-xfailed` (or
-  `counts.xfailed`) is above 0: tests marked to fail that failed.
+The layout is verdict first (#1831; every caller's comment changed with it,
+there is no switch back). The results heading states the verdict over the
+tests that ran, `passed + failed`: `85 of 85 run passed (100%)` (the
+percentage rounded down), `3 of 88 run failed`, or `No tests ran` when that
+is 0. Without counts it says why instead: `Test results unavailable`,
+`Test counts unreadable`, `Test results incomplete` or
+`Test counts unavailable`, and no table follows.
+
+The table lists the outcomes first, without emoji, and ends with **Total**,
+the sum of the rows above it (#1684, #1685, #1831):
+
+- **Passed**, **Failed** and **Skipped** always show: `tests-passed`,
+  `tests-failed` and `tests-skipped`, or the document's counts.
+- **Expected failures** appears when `tests-xfailed` (or `counts.xfailed`)
+  is above 0: tests marked to fail that failed.
 - **Unexpected passes** follows when `tests-xpassed` (or `counts.xpassed`) is
-  above 0, marked ⚠️, with one line under the table saying the marker should
-  be removed from those tests. A strict unexpected pass is reported by pytest
-  as failed and stays under Failed.
+  above 0, with one ⚠️ line under the table: `If it passes consistently,
+remove its marker` (`If one passes consistently, ...` for several). A strict
+  unexpected pass is reported by pytest as failed and stays under Failed.
 - **Other** appears next only when the total is larger than
   `passed + failed + skipped + xfailed + xpassed`, and shows the difference:
   tests the report counts in its total in none of those rows, for example
@@ -1499,24 +1510,32 @@ default empty, read as 0). Its rows (#1684, #1685):
   no row when the difference is 0 or negative. pytest errors are not in it:
   the pytest parser counts them as failed, as the JUnit parser does for
   `<error>`.
-- **Pass Rate** is `passed * 100 / (passed + failed)`, rounded down. When
-  `passed + failed` differs from the Total Tests value, the rate names its
-  denominator, for example `100% (of 229 run)`. There is no row when
-  `passed + failed` is 0.
+- **Total** is the caller's total (`tests-total` or `counts.total`) when the
+  rows fit in it, which they do for every parser. A total smaller than the
+  rows, such as `passed + failed` with `tests-total-excludes-skipped: true`,
+  is not shown: Total is then the sum of the rows, skipped included.
 
-The status line and the pass rate do not change with expected failures or
+The status line and the verdict do not change with expected failures or
 unexpected passes: a run with `failed = 0` stays ✅ PASSED.
 
-When the document has an `expected_failures` list (pytest fills it), a
-collapsed **Expected failures and their reasons** block follows the table:
-one line per test, the test id as code and the reason as text, both through
-the comment sanitiser ([comment-sanitize.md](comment-sanitize.md)), so a
-reason cannot mention anyone, link, or inject markup. The comment shows at
-most 50 lines and at most 200 characters of each id and reason (the document
-keeps 500). Sanitising expands text (`<` becomes `&lt;`), and the comment
-must stay well within GitHub's limit (262,144 bytes; an oversized comment is
-replaced by a notice and fails the step), so lines stop once the block would
-pass 20,000 bytes, measured after
+When the document has an `expected_failures` list (pytest and JUnit fill
+it), a collapsed block follows the table. Its summary line gives the totals,
+for example `Expected failures: 38 tests, 3 reasons` (`in the 50 listed`
+when the document left some out). The tests are grouped by exact reason,
+the largest group first (ties in report order) with its size, `- **known
+bug** (12)`, or `*No reason given*`; under each reason, one line per file
+(the id up to its first `::`, in report order) lists the test names. The
+directory prefix every file shares is dropped (`tests/unit/`), and so is a
+parametrize id (`[py3.12]`) that two or more listed tests all end with. An
+id without `::` is listed under its reason as is. File, test name and reason
+all go through the comment sanitiser
+([comment-sanitize.md](comment-sanitize.md)), names as code and reasons as
+text, so a reason cannot mention anyone, link, or inject markup. The comment
+shows at most 50 tests and at most 200 characters of each file, name and
+reason (the document keeps 500). Sanitising expands text (`<` becomes
+`&lt;`), and the comment must stay well within GitHub's limit (262,144
+bytes; an oversized comment is replaced by a notice and fails the step), so
+tests stop once the block would pass 20,000 bytes, measured after
 sanitising (#1702). A last line says `and N more` for every entry not shown.
 The table, status and footer are never cut: with the largest list and a
 2,000-character suite name the whole comment stays near 40,000 bytes. A

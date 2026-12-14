@@ -5618,7 +5618,8 @@ derived from the same documents, so existing callers see identical values.
 
 - `tool`, `status`, `counts`, `duration_ms`, `artifacts`, `source` are required;
   `coverage`, `matrix`, `exit_code`, `incomplete`, `tap_plan`,
-  `expected_failures` are optional. Unknown properties are rejected.
+  `expected_failures`, `unexpected_passes` are optional. Unknown properties
+  are rejected.
 - `counts.xfailed` and `counts.xpassed` (#1685) are optional non-negative
   integers: expected failures (tests marked to fail that failed) and
   unexpected passes (tests marked to fail that passed without a strict
@@ -5646,6 +5647,20 @@ derived from the same documents, so existing callers see identical values.
   [comment-sanitize.md](comment-sanitize.md)). It is an object, not a bare
   array, so the count of what was left out travels with the list and a later
   optional field can join it without retyping it.
+- `unexpected_passes` (#1831) names the first unexpected passes
+  (`counts.xpassed`) by test id, for the PR comment's warning:
+  `{"tests": [{"id": ...}], "omitted": N}`. The bounds are those of
+  `expected_failures`: at most 50 entries in report order, each `id`
+  non-empty and at most 500 characters, `omitted` counting the rest. The
+  aggregate joins the legs' lists in leg order, drops an id already listed,
+  cuts at 50 again and adds the legs' `omitted` to what it cut; it writes
+  the property only when some leg has it and never makes one up from
+  `counts.xpassed`. The property arrives in two releases, because the schema
+  rejects unknown properties and a reader pinned older than the producer
+  would refuse the document: in v0.123.0 every reader and validator accepts
+  it and no producer writes it; a later release fills it from the pytest
+  report and names the tests in the comment. Ids are untrusted text,
+  sanitised as `expected_failures` ids are.
 - `status` is one of `passed`, `failed`, `no-tests`, `error`. `error` means the
   native report was missing or unparseable, a count was not a whole number of
   at most nine digits (checked as text before any arithmetic, so a 2^64 count
@@ -5811,11 +5826,13 @@ what the aggregate and the publishers glob with `**/results.json`.
     reading `not ok ... # TODO` from a test name's text could turn a failed
     count into a passing one.
   - Lighthouse and OSV are audits; the counts do not apply.
-- Rust's public `tests-total` output and comment total have always been
-  `passed + failed` (skipped tests excluded from the pass rate). That stays:
-  the rust aggregate runs with `TESTS_TOTAL_EXCLUDES_SKIPPED=true` and its
-  publisher call sets `tests-total-excludes-skipped: true`, while
-  `counts.total` in the document is the inclusive count.
+- Rust's public `tests-total` output has always been `passed + failed`
+  (skipped tests excluded). That stays: the rust aggregate runs with
+  `TESTS_TOTAL_EXCLUDES_SKIPPED=true` and its publisher call sets
+  `tests-total-excludes-skipped: true`, while `counts.total` in the document
+  is the inclusive count. The PR comment's Total row is the sum of the rows
+  it shows (#1831), so a Rust comment with skipped tests counts them in its
+  Total.
 
 ### Expected-failure reasons from pytest
 

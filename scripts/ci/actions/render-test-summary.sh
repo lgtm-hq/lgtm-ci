@@ -37,16 +37,18 @@
 #                       dropped. RESULTS_ARTIFACT_PATTERN with no RESULTS_DIR,
 #                       RESULTS_FILE or JUNIT_DIR fails instead of rendering
 #                       the legacy TESTS_* inputs
-#   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": Total Tests uses passed + failed
-#                       (the Rust reusable's historical total); the pass rate
-#                       is passed / (passed + failed) either way (#1684)
+#   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": the total is passed + failed
+#                       (the Rust reusable's historical total), so no Other
+#                       row shows; the comment's Total row is still the sum
+#                       of its rows, skipped included (#1684, #1831)
 #   Document status "error" is passed on as RESULTS_PARSE_STATUS=error, which
 #   omits the counts table (#1371). A document "incomplete" reason (#1531) is
 #   passed on as RESULTS_INCOMPLETE. counts.xfailed and counts.xpassed
 #   (#1685) are passed on as TESTS_XFAILED and TESTS_XPASSED (empty when the
 #   document has none), and the document's expected_failures object as the
 #   file RESULTS_EXPECTED_FAILURES_FILE (a file: the list can be larger than
-#   one environment variable may hold).
+#   one environment variable may hold). A document's unexpected_passes list
+#   (#1831) is validated and folded by the aggregate but not shown yet.
 #   TEST_SUITE_NAME, COVERAGE_ENABLED, COVERAGE_THRESHOLD, JOB_RESULT,
 #   COMMENT_OUTPUT, GITHUB_*  Passed through to generate-test-summary.sh
 
