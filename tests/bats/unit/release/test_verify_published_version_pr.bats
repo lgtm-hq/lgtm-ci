@@ -392,3 +392,132 @@ SLOW
 	run cat "$RS_GH/calls.log"
 	refute_output --partial "pr close"
 }
+
+# --- #1870: ready needs GitHub's verified signature (REQUIRE_SIGNED) ----------
+
+# The commit list of PR 42 as GitHub would report it.
+# Usage: pr_commits <verification json or "absent"> [author] [committer]
+pr_commits() {
+	local verification="$1"
+	jq -n --arg sha "$HEAD_SHA" --arg author "${2:-$RS_BOT}" --arg committer "${3:-$RS_BOT}" \
+		--arg absent "$([[ "$verification" == absent ]] && echo yes || echo no)" \
+		--argjson verification "$([[ "$verification" == absent ]] && echo null || echo "$verification")" '[{
+			sha: $sha, author: {login: $author}, committer: {login: $committer},
+			commit: ({message: "chore(release): version 1.1.0"}
+				+ (if $absent == "yes" then {} else {verification: $verification} end))
+		}]' >"$RS_GH/commits-42.json"
+}
+
+# Red, not ready, and auto-merge turned off on the PR.
+assert_not_ready() {
+	assert_failure
+	refute_output --partial "ready=true"
+	refute_output --partial "outcome=ready"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+	assert_equal "$(grep -c -- 'pr merge 42 --repo .* --disable-auto' "$RS_GH/calls.log")" "1"
+}
+
+auto_merge_on() {
+	rs_pr_json 42 release/v1.1.0 "$HEAD_SHA" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+}
+
+@test "#1870 signed: the one release commit with GitHub's verified signature for the App is ready" {
+	run_verify REQUIRE_SIGNED=true
+	assert_success
+	assert_line "ready=true"
+	assert_line "head-sha=${HEAD_SHA}"
+	run gh_calls
+	assert_output --partial "api --paginate repos/${RS_REPO}/pulls/42/commits"
+}
+
+@test "#1870 signed: an unsigned head is never ready on github.com, and auto-merge is turned off" {
+	auto_merge_on
+	touch "$RS_GH/unsigned"
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "::error title=version PR modified::"
+	assert_output --partial "verified false, signature unsigned"
+	assert_equal "$(sed -n 's/^failure-reason=//p' "$GITHUB_OUTPUT" | tail -n 1)" "version-pr-modified"
+	assert_not_ready
+}
+
+@test "#1870 signed: an unsigned head is never ready on an instance that does not sign, whatever its events say" {
+	auto_merge_on
+	touch "$RS_GH/unsigned"
+	run_verify REQUIRE_SIGNED=true GITHUB_SERVER_URL=https://ghe.example.test
+	assert_output --partial "::error title=version PR modified::"
+	assert_not_ready
+	run gh_calls
+	refute_output --partial "/events"
+}
+
+@test "#1870 signed: a commit GitHub reports no verification for is never ready" {
+	auto_merge_on
+	pr_commits absent
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "verified false, signature not-reported"
+	assert_not_ready
+}
+
+@test "#1870 signed: a verified signature that is not the App's is never ready" {
+	auto_merge_on
+	pr_commits '{"verified": true, "reason": "valid"}' "$RS_BOT" mallory
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "::error title=version PR modified::"
+	assert_not_ready
+}
+
+@test "#1870 signed: a commit list that cannot be read is red, not ready" {
+	auto_merge_on
+	echo 1 >"$RS_GH/commits-42.rc"
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "::error title=version PR unreadable::"
+	assert_not_ready
+}
+
+@test "#1870 signed: a malformed commit list is red, not ready" {
+	auto_merge_on
+	echo '[{"sha": "nope"}]' >"$RS_GH/commits-42.json"
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "::error title=version PR unreadable::"
+	assert_not_ready
+}
+
+@test "#1870 signed: a second commit on the published PR is never ready" {
+	auto_merge_on
+	jq -n --arg sha "$HEAD_SHA" --arg bot "$RS_BOT" '[
+		{sha: $sha, author: {login: $bot}, committer: {login: $bot},
+			commit: {message: "chore(release): version 1.1.0", verification: {verified: true, reason: "valid"}}},
+		{sha: "1111111111111111111111111111111111111111", author: {login: "mallory"}, committer: {login: "mallory"},
+			commit: {message: "fix: by hand", verification: {verified: true, reason: "valid"}}}
+	]' >"$RS_GH/commits-42.json"
+	run_verify REQUIRE_SIGNED=true
+	assert_output --partial "holds 2 commits"
+	assert_not_ready
+}
+
+@test "#1870 signed: without the opt-in the check is not made and the commit list is not read" {
+	touch "$RS_GH/unsigned"
+	run_verify
+	assert_success
+	assert_line "ready=true"
+	run_verify REQUIRE_SIGNED=false
+	assert_success
+	assert_line "ready=true"
+	run gh_calls
+	refute_output --partial "/commits"
+}
+
+@test "#1870 signed: a value that is neither true nor false is refused" {
+	run_verify REQUIRE_SIGNED=yes
+	assert_failure
+	assert_output --partial "::error title=post-publication check misconfigured::REQUIRE_SIGNED"
+	refute_output --partial "ready=true"
+}
+
+@test "#1870 signed: a tag that landed meanwhile still closes the own PR green, signature or not" {
+	touch "$RS_GH/unsigned"
+	rs_land_tag v1.1.0 "$BASE"
+	run_verify REQUIRE_SIGNED=true
+	assert_success
+	assert_line "outcome=closed-tagged"
+}

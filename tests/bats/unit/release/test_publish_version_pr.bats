@@ -176,6 +176,65 @@ open_own_pr() {
 	assert_equal "$(jq 'length' "$RS_GH/pulls.json")" "1"
 }
 
+# Two publications of one tree on one base with one message, made in the same
+# second, are the same commit object. git then finds the branch already at
+# the commit it is asked to push, reports it "up to date", sends nothing,
+# asks the server for no lease and exits 0: the create-only condition was
+# never applied. commit.date pins the second, so both runs build one commit
+# every time (on a fast runner the test above did so by chance).
+@test "create-only: a second publication that builds the identical commit in the same second is refused, not read as written" {
+	echo "2026-01-01T00:00:00Z" >"$RS_GH/commit.date"
+	run_publish EXPECTED_HEAD=absent
+	assert_success
+	local first
+	first="$(branch_head)"
+	assert_line "pull-request-number=90"
+	run_publish EXPECTED_HEAD=absent
+	# The reproduction itself: GitHub created the very same commit twice.
+	assert_equal "$(sort -u "$RS_GH/api-commits")" "$first"
+	assert_equal "$(grep -c . "$RS_GH/api-commits")" "2"
+	assert_failure
+	assert_output --partial "::error title=release branch moved::${RELEASE_BRANCH} was absent when this run validated it and is ${first} now"
+	assert_output --partial "[up to date]"
+	assert_equal "$(failure_reason)" "release-branch-moved"
+	# The first publication stays, and the second one opened nothing.
+	assert_equal "$(branch_head)" "$first"
+	assert_equal "$(jq -r 'map("\(.number):\(.head.sha)") | join(" ")' "$RS_GH/pulls.json")" "90:${first}"
+	assert_equal "$(grep -c -- '--method POST repos/[^ ]*/pulls ' "$RS_GH/calls.log")" "1"
+	refute_output --partial "pull-request-number="
+	refute_output --partial "pull-request-head-sha="
+}
+
+@test "create-only: a second publication that builds another commit is refused by the server's lease" {
+	echo "2026-01-01T00:00:00Z" >"$RS_GH/commit.date"
+	run_publish EXPECTED_HEAD=absent
+	assert_success
+	local first
+	first="$(branch_head)"
+	echo "2026-01-01T00:00:07Z" >"$RS_GH/commit.date"
+	run_publish EXPECTED_HEAD=absent
+	assert_equal "$(sort -u "$RS_GH/api-commits" | grep -c .)" "2"
+	assert_failure
+	assert_output --partial "::error title=release branch moved::${RELEASE_BRANCH} was absent when this run validated it and is ${first} now"
+	assert_output --partial "stale info"
+	assert_equal "$(branch_head)" "$first"
+	assert_equal "$(jq 'length' "$RS_GH/pulls.json")" "1"
+}
+
+@test "expected head: a branch that already holds the identical commit is not read as moved by this run" {
+	# The other writer's commit is the one this run builds. Nothing was
+	# written by this run, so nothing is reported as published.
+	local was
+	was="$(open_own_pr)"
+	echo "2026-01-01T00:00:00Z" >"$RS_GH/commit.date"
+	meanwhile "git -C \"\$RS_REMOTE\" update-ref refs/heads/${RELEASE_BRANCH} \"\$(tail -n 1 \"\$RS_GH/api-commits\")\""
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43
+	assert_failure
+	assert_output --partial "::error title=release branch moved::${RELEASE_BRANCH} was at ${was} when this run validated it and is $(tail -n 1 "$RS_GH/api-commits") now"
+	assert_equal "$(calls '--method PATCH')" ""
+	refute_output --partial "pull-request-head-sha="
+}
+
 # --- expected head ------------------------------------------------------------
 
 @test "expected head: the own PR's branch moves from exactly the validated head and the PR is updated" {
@@ -340,22 +399,207 @@ open_own_pr() {
 	refute_output --partial "pull-request-number="
 }
 
-@test "an instance that does not sign: the commit is published with a warning and reported as not verified" {
+# --- the signature ------------------------------------------------------------
+
+# Nothing is written and nothing is opened: the branch does not exist
+# afterwards and no pull request call was made.
+assert_nothing_published() {
+	assert_failure
+	assert_equal "$(failure_reason)" "release-commit-not-signed"
+	assert_output --partial "${RELEASE_BRANCH} was not written and nothing was published"
+	assert_equal "$(branch_head)" ""
+	assert_equal "$(jq 'length' "$RS_GH/pulls.json")" "0"
+	assert_equal "$(calls ' repos/[^ ]+/pulls')" ""
+	refute_output --partial "::warning"
+	refute_output --partial "pull-request-head-sha="
+	refute_output --partial "pull-request-number="
+	refute_output --partial "pull-request-commits-verified="
+}
+
+@test "github.com reports the release commit unsigned: red before the branch is written, no warning and no push" {
+	touch "$RS_GH/unsigned"
+	run_publish EXPECTED_HEAD=absent
+	assert_output --partial "::error title=release commit not signed::GitHub did not report release commit $(tail -n 1 "$RS_GH/api-commits") as verified (verified: false, reason: unsigned)"
+	assert_nothing_published
+}
+
+@test "an instance that does not sign: the commit is not published there either" {
 	touch "$RS_GH/unsigned"
 	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
+	assert_output --partial "::error title=release commit not signed::"
+	assert_output --partial "on GitHub Enterprise Server turn on web commit signing"
+	assert_nothing_published
+}
+
+@test "an unsigned commit never replaces an own PR's head, on github.com or elsewhere" {
+	local was server
+	was="$(open_own_pr)"
+	touch "$RS_GH/unsigned"
+	for server in https://github.com https://ghe.example.test; do
+		run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 GITHUB_SERVER_URL="$server"
+		assert_failure
+		assert_equal "$(failure_reason)" "release-commit-not-signed"
+		assert_equal "$(branch_head)" "$was"
+	done
+	assert_equal "$(calls '--method PATCH')" ""
+}
+
+@test "the commit reply holds no verification: unreadable is not signed" {
+	echo absent >"$RS_GH/commit.verification"
+	run_publish EXPECTED_HEAD=absent
+	assert_output --partial "(verified: unreadable, reason: none given)"
+	assert_nothing_published
+}
+
+@test "a malformed verification is not signed: null, a string, a number, an object without the field" {
+	local value
+	for value in 'null' '"true"' '1' '{}' '{"verified": "true"}' '{"verified": null}' '{"verified": 1, "reason": "valid"}' '[true]'; do
+		echo "$value" >"$RS_GH/commit.verification"
+		run_publish EXPECTED_HEAD=absent
+		assert_output --partial "(verified: unreadable,"
+		assert_nothing_published
+	done
+}
+
+@test "a signature GitHub did not verify is not signed, whatever its reason" {
+	local reason
+	for reason in unknown_key bad_email unverified_email gpgverify_unavailable invalid; do
+		jq -n --arg reason "$reason" '{verified: false, reason: $reason}' >"$RS_GH/commit.verification"
+		run_publish EXPECTED_HEAD=absent
+		assert_output --partial "(verified: false, reason: ${reason})"
+		assert_nothing_published
+	done
+}
+
+@test "the script holds no way to publish an unverified commit: no warning path, no host exception" {
+	run grep -n -E 'github_annotation|GITHUB_SERVER_URL.*==|rs_host_signs' "$SCRIPT"
+	assert_failure
+	run grep -c 'VERIFIED" != "true"' "$SCRIPT"
+	assert_output "1"
+}
+
+# --- update by number ---------------------------------------------------------
+
+# Own PR #43 as a closed pull request (merged or not), its branch left behind.
+close_own_pr() {
+	rs_pr_json 43 "$RELEASE_BRANCH" "$1" | jq --argjson merged "${2:-false}" '.state = "closed" | .merged = $merged' \
+		>"$RS_GH/pr-43.json"
+	echo '[]' >"$RS_GH/pulls.json"
+}
+
+@test "update: the pull request was closed after the validation: red, its branch is not written and none is opened" {
+	local was
+	was="$(open_own_pr)"
+	close_own_pr "$was"
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43
+	assert_failure
+	assert_output --partial "::error title=version PR not open::version PR #43 is closed (merged=false) before its branch was written"
+	assert_output --partial "No pull request was created or reopened"
+	assert_equal "$(failure_reason)" "version-pr-not-open"
+	assert_equal "$(branch_head)" "$was"
+	assert_equal "$(calls '--method (PATCH|POST) repos/[^ ]+/pulls')" ""
+	assert_equal "$(jq 'length' "$RS_GH/pulls.json")" "0"
+	refute_output --partial "pull-request-head-sha="
+}
+
+@test "update outside the window: the candidate was closed before the write: release-candidate-changed, nothing recreated" {
+	local was
+	was="$(open_own_pr)"
+	close_own_pr "$was"
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 WINDOW_REASON=open-candidate
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::version PR #43 is closed"
+	assert_equal "$(failure_reason)" "release-candidate-changed"
+	assert_equal "$(branch_head)" "$was"
+	assert_equal "$(calls '--method (PATCH|POST) repos/[^ ]+/pulls')" ""
+	assert_equal "$(jq 'length' "$RS_GH/pulls.json")" "0"
+}
+
+@test "update outside the window: the candidate merged before the write: nothing is written or opened" {
+	local was
+	was="$(open_own_pr)"
+	close_own_pr "$was" true
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 WINDOW_REASON=open-candidate
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::version PR #43 is closed (merged=true)"
+	assert_equal "$(branch_head)" "$was"
+	assert_equal "$(calls '--method (PATCH|POST) repos/[^ ]+/pulls')" ""
+}
+
+@test "update: the pull request is at another head than the validated one: red, its branch is not written" {
+	local was other
+	was="$(open_own_pr)"
+	other="$(git -C "$RS_REMOTE" rev-parse "${BASE}^")"
+	rs_pr_json 43 "$RELEASE_BRANCH" "$other" >"$RS_GH/pr-43.json"
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43
+	assert_failure
+	assert_output --partial "::error title=release branch moved::version PR #43 is at ${other}, not at the head this run validated (${was})"
+	assert_equal "$(branch_head)" "$was"
+	assert_equal "$(calls '--method PATCH')" ""
+}
+
+@test "update: the pull request is closed while its branch is written: it is not reopened and none is opened in its place" {
+	local was
+	was="$(open_own_pr)"
+	# Open at the first read (before the write), closed at the next one.
+	rs_pr_json 43 "$RELEASE_BRANCH" "$was" >"$RS_GH/pr-43.json"
+	jq '.state = "closed"' "$RS_GH/pr-43.json" >"$RS_GH/pr-43.next.json"
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 WINDOW_REASON=open-candidate
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::version PR #43 is closed (merged=false) after ${RELEASE_BRANCH} was moved to"
+	assert_output --partial "No pull request was created or reopened"
+	assert_equal "$(calls '--method (PATCH|POST) repos/[^ ]+/pulls')" ""
+	refute_output --partial "pull-request-number="
+	refute_output --partial "pull-request-operation="
+}
+
+@test "outside the window with no PR to update and none retired: red before anything is sent" {
+	run_publish EXPECTED_HEAD=absent WINDOW_REASON=open-candidate
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::this run is outside the release window"
+	assert_output --partial "no pull request was created"
+	assert_equal "$(failure_reason)" "release-candidate-changed"
+	assert_equal "$(cat "$RS_GH/calls.log")" ""
+	assert_equal "$(branch_head)" ""
+}
+
+@test "outside the window: the open candidate is updated by its number and no pull request is opened" {
+	local was head
+	was="$(open_own_pr)"
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 WINDOW_REASON=open-candidate
 	assert_success
-	assert_output --partial "::warning title=release commit not signed::"
-	assert_line "pull-request-commits-verified=false"
-	assert_line "pull-request-url=https://ghe.example.test/${RS_REPO}/pull/90"
+	head="$(branch_head)"
+	[[ "$head" != "$was" ]]
+	assert_line "pull-request-number=43"
+	assert_line "pull-request-operation=updated"
+	assert_equal "$(jq -r 'map("\(.number):\(.head.sha)") | join(" ")' "$RS_GH/pulls.json")" "43:${head}"
+	assert_equal "$(calls '--method POST repos/[^ ]+/pulls ')" ""
+}
+
+@test "outside the window: the replacement of a PR this run retired is the one pull request it may open" {
+	run_publish EXPECTED_HEAD=absent WINDOW_REASON=open-candidate SUPERSEDED_PR=41
+	assert_success
+	assert_line "pull-request-operation=created"
+	assert_line "pull-request-number=90"
+}
+
+@test "a superseded PR that is not a number is refused" {
+	run_publish EXPECTED_HEAD=absent SUPERSEDED_PR="41 42"
+	assert_failure
+	assert_output --partial "::error title=publication misconfigured::SUPERSEDED_PR"
+	assert_equal "$(cat "$RS_GH/calls.log")" ""
 }
 
 @test "labels are trimmed and added; none are sent when the caller has none" {
+	echo "2026-01-01T00:00:00Z" >"$RS_GH/commit.date"
 	run_publish EXPECTED_HEAD=absent PR_LABELS=" release-bump , automerge ,"
 	assert_success
 	assert_equal "$(jq -c '.labels' "$RS_GH/labels.json")" '["release-bump","automerge"]'
 	rm -f "$RS_GH/labels.json"
 	local was
 	was="$(branch_head)"
+	# A later publication: another second, so another commit.
+	echo "2026-01-01T00:00:09Z" >"$RS_GH/commit.date"
 	run_publish EXPECTED_HEAD="$was" PR_NUMBER=90 PR_LABELS=""
 	assert_success
 	[[ ! -f "$RS_GH/labels.json" ]]

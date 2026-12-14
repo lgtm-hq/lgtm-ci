@@ -79,12 +79,124 @@ run_record() {
 	assert_line "baseline=v1.0.0@${FIRST}"
 }
 
-@test "another tag prefix reads its own family, slash included" {
+@test "another tag prefix reads its own family, slash included, when the version is given (bump: explicit)" {
+	rs_land_tag cli/v2.3.0
+	rs_sync_work
+	run_record TAG_PREFIX=cli/v BUMP_MODE=explicit
+	assert_success
+	assert_line "baseline=cli/v2.3.0@$(rs_remote_tip)"
+}
+
+# --- the tag the automatic version is computed from ---------------------------
+#
+# calculate-version.sh starts at the newest stable tag named vX.Y.Z or bare
+# X.Y.Z, whatever tag-prefix is. The baseline is that tag only when it is
+# also the family's newest; any other combination is refused.
+
+failure_reason() {
+	sed -n 's/^failure-reason=//p' "$GITHUB_OUTPUT" | tail -n 1
+}
+
+# The tag calculate-version.sh starts from in the run's checkout, by its own
+# function.
+calculation_tag() {
+	(cd "$RS_WORK" && bash -c 'source "$0/log.sh"; source "$0/github.sh"; source "$0/release.sh"; latest_stable_tag HEAD' \
+		"${PROJECT_ROOT}/scripts/ci/lib")
+}
+
+@test "the default prefix with v tags: the baseline is the tag the calculation starts from" {
+	run_record
+	assert_success
+	assert_line "baseline=v1.0.0@${FIRST}"
+	assert_equal "$(calculation_tag)" "v1.0.0"
+}
+
+@test "custom prefix beside v tags with the automatic bump: refused, never assumed to match" {
 	rs_land_tag cli/v2.3.0
 	rs_sync_work
 	run_record TAG_PREFIX=cli/v
+	assert_failure
+	assert_output --partial "::error title=release baseline unsupported::the automatic version is computed from v1.0.0@${FIRST}"
+	assert_output --partial "the newest release tag with tag-prefix 'cli/v' is cli/v2.3.0@$(rs_remote_tip)"
+	assert_output --partial "bump: explicit"
+	refute_output --partial "baseline="
+	assert_equal "$(failure_reason)" "release-baseline-unsupported"
+	# The calculation would indeed have started from the other family's tag.
+	assert_equal "$(calculation_tag)" "v1.0.0"
+}
+
+@test "custom prefix with no tag of its own beside v tags: refused, not recorded as none" {
+	run_record TAG_PREFIX=actions-v
+	assert_failure
+	assert_output --partial "::error title=release baseline unsupported::"
+	assert_output --partial "tag-prefix 'actions-v' is none"
+	refute_output --partial "baseline="
+}
+
+@test "custom prefix in a repository without any version tag: none for both, recorded" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_sync_work
+	run_record TAG_PREFIX=cli/v
 	assert_success
-	assert_line "baseline=cli/v2.3.0@$(rs_remote_tip)"
+	assert_line "baseline=none"
+	assert_equal "$(calculation_tag)" ""
+}
+
+@test "the default prefix where the only version tag is bare: refused, not recorded as none" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_land_tag 1.0.0 "$FIRST"
+	rs_sync_work
+	run_record
+	assert_failure
+	assert_output --partial "::error title=release baseline unsupported::the automatic version is computed from 1.0.0@${FIRST}"
+	assert_output --partial "tag-prefix 'v' is none"
+	refute_output --partial "baseline="
+	assert_equal "$(calculation_tag)" "1.0.0"
+}
+
+@test "the default prefix with a bare tag beside v tags: the calculation starts from the v tag, and so does the baseline" {
+	# A bare tag with a higher version does not win: v names sort first.
+	rs_land_tag 7.0.0
+	rs_sync_work
+	assert_equal "$(calculation_tag)" "v1.0.0"
+	run_record
+	assert_success
+	assert_line "baseline=v1.0.0@${FIRST}"
+}
+
+@test "an empty prefix (bare tags) with bare tags only: the baseline is the bare tag the calculation starts from" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_land_tag 1.0.0 "$FIRST"
+	rs_sync_work
+	run_record TAG_PREFIX=
+	assert_success
+	assert_line "baseline=1.0.0@${FIRST}"
+	assert_equal "$(calculation_tag)" "1.0.0"
+}
+
+@test "an empty prefix beside v tags: the calculation starts from the v tag: refused" {
+	rs_land_tag 1.5.0
+	rs_sync_work
+	run_record TAG_PREFIX=
+	assert_failure
+	assert_output --partial "::error title=release baseline unsupported::the automatic version is computed from v1.0.0@${FIRST}"
+	assert_output --partial "tag-prefix '' is 1.5.0@$(rs_remote_tip)"
+}
+
+@test "bump: explicit reads no calculation tag: a bare-only repository with the default prefix records none" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_land_tag 1.0.0 "$FIRST"
+	rs_sync_work
+	run_record BUMP_MODE=explicit
+	assert_success
+	assert_line "baseline=none"
+}
+
+@test "an unknown bump mode is refused" {
+	run_record BUMP_MODE=guess
+	assert_failure
+	assert_output --partial "::error title=bump mode unknown::bump 'guess' is not supported"
+	refute_output --partial "baseline="
 }
 
 @test "the baseline prepare recorded still holds: recorded again, green" {

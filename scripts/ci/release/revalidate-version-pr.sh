@@ -44,17 +44,27 @@
 #       history whose tag does not exist yet is a publish in flight: red
 #       ("publish in flight"), because a version computed beside it would
 #       repeat its changes. A release of another tag family is ignored.
+#       The scan covers the newest release commits of the history on both
+#       sides of the newest tag: an earlier release that still waits for its
+#       tag is found behind a later one that already has its own.
 #       RELEASE_BASELINE is then required: the newest release tag and its
 #       commit as record-release-baseline.sh saw them when the version was
 #       computed. A tag that appeared, moved or went away since is red
 #       ("release baseline changed"): the prepared files start from another
-#       release than the one that is newest now.
+#       release than the one that is newest now. With BUMP_MODE
+#       auto-from-commits that covers the tag the automatic version is
+#       computed from (vX.Y.Z or bare X.Y.Z, whatever TAG_PREFIX is): a bare
+#       tag that arrives while the run prepares is a change like any other.
 #   WINDOW_REASON=open-candidate - the run is outside its release window and
 #       went on only for the version PRs the window step saw
 #       (WINDOW_CANDIDATES). The open own PRs must still be exactly those;
 #       otherwise red ("release candidate changed") and nothing is created.
 #       Only this step's own retirement of that candidate is followed by a
-#       new pull request.
+#       new pull request. A refresh is an update of that one pull request by
+#       its number: it is proven unmodified first, exactly as with
+#       BUMP_CHANGE=supersede, and expected-head goes out so that
+#       publish-version-pr.sh writes its branch from that head only and
+#       never opens a pull request in its place.
 #
 # Everything else fails red with its own reason (failure-reason output). A
 # default branch that moved by an ordinary commit is red: the files were
@@ -79,11 +89,14 @@
 #                       (default false)
 #   RELEASE_BASELINE  - baseline output of record-release-baseline.sh;
 #                       required with PUBLISH_GUARD=true, checked when set
+#   BUMP_MODE         - The caller's bump input: auto-from-commits (default)
+#                       or explicit
 #   WINDOW_REASON     - reason output of decide-release-window.sh
 #   WINDOW_CANDIDATES - its candidates output
 #
-# Outputs: publish, outcome, pr-number, pr-head, failure-reason, and with
-# BUMP_CHANGE=supersede expected-head, superseded-pr, superseded-version
+# Outputs: publish, outcome, pr-number, pr-head, failure-reason; with
+# BUMP_CHANGE=supersede or WINDOW_REASON=open-candidate expected-head; with
+# BUMP_CHANGE=supersede superseded-pr, superseded-version
 
 set -euo pipefail
 
@@ -111,14 +124,24 @@ source "$LIB_DIR/release_supersede.sh"
 : "${BUMP_CHANGE:=refuse}"
 : "${PUBLISH_GUARD:=false}"
 : "${RELEASE_BASELINE:=}"
+: "${BUMP_MODE:=auto-from-commits}"
 : "${WINDOW_REASON:=}"
 : "${WINDOW_CANDIDATES:=}"
 TAG_PREFIX="${TAG_PREFIX-v}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
 
+# Publication from the validated state (#1870): a supersede caller, and a
+# run outside its release window. For these the release branch is read here,
+# an own PR is proven unmodified before it is refreshed, and the state the
+# branch must still be in when it is written goes out as expected-head.
+VALIDATED_WRITE="false"
+if [[ "$BUMP_CHANGE" == "supersede" || "$WINDOW_REASON" == "open-candidate" ]]; then
+	VALIDATED_WRITE="true"
+fi
+
 # The state the destination branch must still be in when it is written
-# (supersede only): "absent", or the commit it points at.
+# (VALIDATED_WRITE only): "absent", or the commit it points at.
 EXPECTED_HEAD=""
 
 emit() {
@@ -258,6 +281,25 @@ if [[ -n "$RELEASE_BASELINE" ]]; then
 			"a release was tagged, moved or removed while this run prepared, so its changelog and version start from the wrong release. ${RERUN}"
 		exit 1
 	fi
+	case "$BUMP_MODE" in
+	explicit) ;;
+	auto-from-commits)
+		# The tag the automatic version starts from is chosen by name (vX.Y.Z
+		# or bare X.Y.Z), not by TAG_PREFIX. It was that same baseline when
+		# the version was computed (record-release-baseline.sh refuses
+		# anything else), so it must be it still.
+		NOW_CALCULATION="$(rs_calculation_baseline "$BASE_SHA")" || exit 1
+		if [[ "$NOW_CALCULATION" != "$RELEASE_BASELINE" ]]; then
+			rs_fail "release baseline changed" "version ${NEXT_VERSION} was computed from release ${RELEASE_BASELINE}, and the automatic version in the history of ${BASE_SHA} would now be computed from ${NOW_CALCULATION}" \
+				"(the newest vX.Y.Z or bare X.Y.Z tag): a version tag arrived, moved or went away while this run prepared. ${RERUN}"
+			exit 1
+		fi
+		;;
+	*)
+		rs_fail "bump mode unknown" "bump '${BUMP_MODE}' is not supported; use auto-from-commits or explicit"
+		exit 1
+		;;
+	esac
 fi
 
 PENDING="$(rs_release_commits "$NEXT_VERSION" "$BASE_SHA" "$TAG_PREFIX")" || exit 1
@@ -295,10 +337,10 @@ if [[ "$WINDOW_REASON" == "open-candidate" ]]; then
 	rs_require_same_candidates "$WINDOW_CANDIDATES" "$OWN" || exit 1
 fi
 
-# The destination branch as it is on origin now (supersede only), read
+# The destination branch as it is on origin now (VALIDATED_WRITE only), read
 # before anything is retired or published. Empty: origin has no such branch.
 DESTINATION=""
-if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+if [[ "$VALIDATED_WRITE" == "true" ]]; then
 	rc=0
 	DESTINATION="$(rs_remote_branch_head "$BRANCH")" || rc=$?
 	((rc == 2)) && exit 1
@@ -308,7 +350,7 @@ fi
 # be opened from it): the branch must not exist, or hold nothing but an
 # earlier release commit of this workflow. Sets EXPECTED_HEAD.
 require_free_destination() {
-	[[ "$BUMP_CHANGE" == "supersede" ]] || return 0
+	[[ "$VALIDATED_WRITE" == "true" ]] || return 0
 	if [[ -z "$DESTINATION" ]]; then
 		EXPECTED_HEAD="absent"
 		return 0
@@ -368,7 +410,7 @@ if [[ "$(rs_local_git rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}^
 	rs_fail "release branch moved" "${BRANCH} changed while version PR #${PR_NUMBER} was read. ${RERUN}"
 	exit 1
 fi
-if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+if [[ "$VALIDATED_WRITE" == "true" ]]; then
 	if [[ "$DESTINATION" != "$PR_HEAD" ]]; then
 		rs_fail "release branch moved" "${BRANCH} was at ${DESTINATION:-no commit} and is at ${PR_HEAD} now: it changed while version PR #${PR_NUMBER} was read. ${RERUN}"
 		exit 1
@@ -376,7 +418,9 @@ if [[ "$BUMP_CHANGE" == "supersede" ]]; then
 	# Never overwrite what the workflow did not write (#1870), and never
 	# call it unchanged either: a head with this run's parent and tree can
 	# still be someone else's commit (an amended message, another author),
-	# and "unchanged" hands the PR to review and auto-merge as it is.
+	# and "unchanged" hands the PR to review and auto-merge as it is. The
+	# only proof is GitHub's verified signature for the release App; an
+	# unsigned commit is refused on every server.
 	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
 	EXPECTED_HEAD="$PR_HEAD"
 fi

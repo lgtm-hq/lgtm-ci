@@ -167,6 +167,125 @@ release_in_flight_then_feature() {
 	assert_line "publish=true"
 }
 
+# --- the tag the automatic version is computed from ---------------------------
+#
+# calculate-version.sh starts at the newest vX.Y.Z or bare X.Y.Z tag, whatever
+# TAG_PREFIX is. Each case keeps the default branch where it is (a fixed
+# base): only a tag arrives between the calculation and the revalidation.
+
+# What calculate-version.sh computes in the run's checkout right now.
+calculated_version() {
+	(cd "$RS_WORK" && GITHUB_OUTPUT=/dev/null MAX_BUMP=minor \
+		"${PROJECT_ROOT}/scripts/ci/release/calculate-version.sh" 2>/dev/null) | sed -n 's/^next-version=//p'
+}
+
+@test "fixed base, no tag at all, a bare tag arrives while the run prepares: red, although the v family still has none" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_sync_work
+	local computed_from before after
+	computed_from="$(rs_record_baseline)"
+	assert_equal "$computed_from" "none"
+	before="$(calculated_version)"
+	# A bare tag lands on a commit the base contains; main does not move.
+	rs_land_tag 1.0.1 "$PATCH_BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from"
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::version 1.1.0 was computed from release none, and the automatic version in the history of ${BASE} would now be computed from 1.0.1@${PATCH_BASE}"
+	assert_output --partial "a version tag arrived, moved or went away while this run prepared"
+	refute_output --partial "publish=true"
+	assert_equal "$(failure_reason)" "release-baseline-changed"
+	assert_equal "$(rs_remote_tip)" "$BASE"
+	# The reason it must stop: the same calculation now gives another version.
+	rs_sync_work
+	after="$(calculated_version)"
+	[[ -n "$before" && -n "$after" && "$before" != "$after" ]]
+}
+
+@test "fixed base, v tags, a bare tag arrives: the calculation does not change and neither does the baseline" {
+	local computed_from before
+	computed_from="$(rs_record_baseline)"
+	before="$(calculated_version)"
+	rs_land_tag 9.9.9 "$BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from"
+	assert_success
+	assert_line "publish=true"
+	rs_sync_work
+	assert_equal "$(calculated_version)" "$before"
+}
+
+@test "fixed base, bare tags only with an empty prefix, a newer bare tag arrives: red" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_land_tag 1.0.0 "$(git -C "$RS_REMOTE" rev-parse "${PATCH_BASE}^")"
+	rs_sync_work
+	local computed_from
+	computed_from="$(rs_record_baseline "")"
+	assert_equal "${computed_from%@*}" "1.0.0"
+	rs_land_tag 1.0.1 "$PATCH_BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from" TAG_PREFIX= BRANCH_PREFIX=release/ BRANCH=release/1.1.0
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::"
+	assert_output --partial "is now 1.0.1@${PATCH_BASE}"
+	refute_output --partial "publish=true"
+}
+
+@test "custom prefix with a given version: a v tag arriving is another family's and changes nothing" {
+	rs_land_tag cli/v0.9.0 "$PATCH_BASE"
+	rs_sync_work
+	local computed_from
+	computed_from="$(rs_record_baseline cli/v explicit)"
+	assert_equal "$computed_from" "cli/v0.9.0@${PATCH_BASE}"
+	rs_land_tag v1.0.1 "$BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from" BUMP_MODE=explicit \
+		TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	assert_success
+	assert_line "publish=true"
+}
+
+@test "custom prefix with a given version: its own tag arriving on the fixed base is red" {
+	rs_land_tag cli/v0.9.0 "$PATCH_BASE"
+	rs_sync_work
+	local computed_from
+	computed_from="$(rs_record_baseline cli/v explicit)"
+	rs_land_tag cli/v1.0.0 "$BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from" BUMP_MODE=explicit \
+		TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::"
+	assert_output --partial "is now cli/v1.0.0@${BASE}"
+}
+
+@test "custom prefix with the automatic bump, no version tag anywhere, a v tag arrives: red, the calculation would start there" {
+	git -C "$RS_REMOTE" tag -d v1.0.0 >/dev/null
+	rs_sync_work
+	local computed_from
+	computed_from="$(rs_record_baseline cli/v)"
+	assert_equal "$computed_from" "none"
+	rs_land_tag v0.5.0 "$PATCH_BASE"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$computed_from" \
+		TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::version 1.1.0 was computed from release none, and the automatic version in the history of ${BASE} would now be computed from v0.5.0@${PATCH_BASE}"
+	refute_output --partial "publish=true"
+}
+
+@test "custom prefix beside v tags with the automatic bump: no baseline is recorded, so the publish guard stops the run" {
+	rs_land_tag cli/v0.9.0 "$PATCH_BASE"
+	rs_sync_work
+	assert_equal "$(rs_record_baseline cli/v)" ""
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="" \
+		TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	assert_failure
+	assert_output --partial "::error title=release baseline unreadable::"
+	refute_output --partial "publish=true"
+}
+
+@test "an unknown bump mode in the revalidation is refused" {
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)" BUMP_MODE=guess
+	assert_failure
+	assert_output --partial "::error title=bump mode unknown::"
+	refute_output --partial "publish=true"
+}
+
 @test "the publish guard without a recorded baseline is red, never 'no release since'" {
 	run_revalidate PUBLISH_GUARD=true
 	assert_failure
@@ -218,7 +337,7 @@ release_in_flight_then_feature() {
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
 	assert_output --partial "::error title=release branch occupied::branch release/v1.1.0 exists at ${head}"
-	assert_output --partial "(author alice, committer alice, signature valid)"
+	assert_output --partial "(author alice, committer alice, verified true, signature valid)"
 	refute_output --partial "publish=true"
 	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
 }
@@ -231,7 +350,7 @@ release_in_flight_then_feature() {
 		>"$RS_GH/commit-${head}.json"
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "is not proven to be the release workflow's (author ${RS_BOT}, committer alice, signature unsigned)"
+	assert_output --partial "is not proven to be the release workflow's (author ${RS_BOT}, committer alice, verified false, signature unsigned)"
 	# A person's own verified signature.
 	rs_commit_json "$head" "chore(release): version 1.1.0" "$RS_BOT" alice true valid "$BASE" \
 		>"$RS_GH/commit-${head}.json"
@@ -343,7 +462,7 @@ release_in_flight_then_feature() {
 	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" "$RS_BOT" false unsigned
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "::error title=version PR modified::commit ${head} of version PR #43 names ${RS_BOT} as its author but is not signed"
+	assert_output --partial "::error title=version PR modified::commit ${head} of version PR #43 names ${RS_BOT} as its author, but GitHub does not report it as signed by the release App (committer ${RS_BOT}, verified false, signature unsigned)"
 	refute_output --partial "publish=true"
 	assert_equal "$(calls '/events')" ""
 	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
@@ -355,7 +474,7 @@ release_in_flight_then_feature() {
 	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" alice true valid
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "GitHub does not attribute it to the release App (committer alice, signature valid)"
+	assert_output --partial "GitHub does not report it as signed by the release App (committer alice, verified true, signature valid)"
 	refute_output --partial "publish=true"
 }
 
@@ -365,7 +484,7 @@ release_in_flight_then_feature() {
 	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" "$RS_BOT" false unknown_key
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "(committer ${RS_BOT}, signature unknown_key)"
+	assert_output --partial "(committer ${RS_BOT}, verified false, signature unknown_key)"
 }
 
 @test "spoofed provenance on the obsolete PR: it is not retired on an author name alone" {
@@ -437,54 +556,118 @@ release_in_flight_then_feature() {
 	assert_equal "$(calls '/commits')" ""
 }
 
-@test "GitHub Enterprise Server without commit signing: an unsigned own commit whose head only the App moved is refreshed" {
+# An instance that does not sign the commits an App creates reports them with
+# verification.reason "unsigned". Nothing else on such an instance proves who
+# wrote a commit, so nothing there is refreshed, overwritten or retired.
+
+@test "GitHub Enterprise Server without commit signing: an unsigned own commit is not refreshed, although only the App ever moved its head" {
 	local head
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
 	touch "$RS_GH/unsigned"
 	jq -n --arg bot "$RS_BOT" '[
 		{event: "head_ref_force_pushed", actor: {login: $bot}},
-		{event: "labeled", actor: {login: "alice"}},
-		{event: "closed", actor: null}
-	]' >"$RS_GH/events-43.json"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_success
-	assert_line "publish=true"
-	assert_line "expected-head=${head}"
-	[[ -n "$(calls '/issues/43/events')" ]]
-}
-
-@test "GitHub Enterprise Server without commit signing: a head someone else moved by force is refused" {
-	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on >/dev/null
-	touch "$RS_GH/unsigned"
-	jq -n --arg bot "$RS_BOT" '[
-		{event: "head_ref_force_pushed", actor: {login: $bot}},
-		{event: "head_ref_force_pushed", actor: {login: "alice"}}
+		{event: "labeled", actor: {login: "alice"}}
 	]' >"$RS_GH/events-43.json"
 	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
 	assert_failure
-	assert_output --partial "::error title=version PR modified::the head of version PR #43 was moved by someone other than ${RS_BOT} (head_ref_force_pushed by alice)"
+	assert_output --partial "::error title=version PR modified::commit ${head} of version PR #43 names ${RS_BOT} as its author, but GitHub does not report it as signed by the release App"
+	assert_output --partial "an unsigned commit that names the bot is refused on every server"
+	assert_equal "$(failure_reason)" "version-pr-modified"
 	refute_output --partial "publish=true"
-	# A deleted and restored head, and an event without an actor, count too.
-	jq -n '[{event: "head_ref_deleted", actor: {login: "bob"}}, {event: "head_ref_restored", actor: null}]' \
-		>"$RS_GH/events-43.json"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "head_ref_deleted by bob, head_ref_restored by an unknown actor"
+	refute_output --partial "expected-head="
+	# The event record is not evidence and is not even read.
+	assert_equal "$(calls '/events')" ""
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
 }
 
-@test "GitHub Enterprise Server without commit signing: an unreadable or malformed event list is red" {
-	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on >/dev/null
-	touch "$RS_GH/unsigned"
-	echo 1 >"$RS_GH/events-43.rc"
+@test "GitHub Enterprise Server without commit signing: a commit planted before the pull request existed has no event and is still refused" {
+	# The reviewed attack: between the workflow's branch write and its pull
+	# request, a writer replaces the branch with one unsigned commit that
+	# carries the bot's name and the release subject. The new pull request
+	# has no event for that push: its event history is empty.
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "planted by a writer" on)"
+	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" "$RS_BOT" false unsigned
+	echo '[]' >"$RS_GH/events-43.json"
 	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
 	assert_failure
-	assert_output --partial "::error title=version PR unreadable::could not list the events of pull request #43"
-	echo 0 >"$RS_GH/events-43.rc"
-	echo '[{"actor": 1}]' >"$RS_GH/events-43.json"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "the event list of pull request #43 has a malformed page or entry"
+	assert_output --partial "::error title=version PR modified::"
 	refute_output --partial "publish=true"
+	refute_output --partial "outcome=unchanged"
+	assert_equal "$(calls '/events')" ""
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+}
+
+@test "GitHub Enterprise Server without commit signing: an unsigned head with this run's parent and tree is not reported unchanged" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$BASE" "release 1.1.0" on)"
+	touch "$RS_GH/unsigned"
+	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	refute_output --partial "outcome=unchanged"
+	assert_equal "$(calls '/events')" ""
+}
+
+@test "GitHub Enterprise Server without commit signing: an unsigned obsolete PR is not retired" {
+	open_patch_pr on
+	touch "$RS_GH/unsigned"
+	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
+	assert_failure
+	assert_output --partial "::error title=version PR modified::commit ${PATCH_HEAD} of version PR #41"
+	refute_output --partial "publish=true"
+	assert_equal "$(calls '^pr close')" ""
+	assert_equal "$(calls '/events')" ""
+	assert_equal "$(jq -r '.[0].number' "$RS_GH/pulls.json")" "41"
+	# The red exit still leaves it disarmed.
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-41.json")" "null"
+}
+
+@test "GitHub Enterprise Server without commit signing: an unsigned leftover release branch is not overwritten" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE" "leftover")"
+	touch "$RS_GH/unsigned"
+	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
+	assert_failure
+	assert_output --partial "::error title=release branch occupied::branch release/v1.1.0 exists at ${head}"
+	assert_output --partial "verified false, signature unsigned"
+	refute_output --partial "publish=true"
+	refute_output --partial "expected-head="
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+}
+
+@test "a commit GitHub reports no verification for proves nothing: refresh, unchanged and retirement are refused" {
+	local head
+	# The own PR for this version: no verification object at all.
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	jq -n --arg sha "$head" --arg bot "$RS_BOT" '[{sha: $sha, author: {login: $bot}, committer: {login: $bot},
+		commit: {message: "chore(release): version 1.1.0"}}]' >"$RS_GH/commits-43.json"
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	assert_output --partial "verified false, signature not-reported"
+	refute_output --partial "publish=true"
+	# A null verification is the same.
+	jq '.[0].commit.verification = null' "$RS_GH/commits-43.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/commits-43.json"
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "signature not-reported"
+	# The obsolete PR, with the same gap in what GitHub reports.
+	open_patch_pr on
+	jq -n --arg sha "$PATCH_HEAD" --arg bot "$RS_BOT" '[{sha: $sha, author: {login: $bot}, committer: {login: $bot},
+		commit: {message: "chore(release): version 1.0.1"}}]' >"$RS_GH/commits-41.json"
+	git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.0
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=version PR modified::commit ${PATCH_HEAD} of version PR #41"
+	assert_equal "$(calls '^pr close')" ""
+}
+
+@test "the library holds no second kind of proof: no event read, no host exception" {
+	run grep -n -E 'issues/.*/events|rs_host_signs|rs_require_app_moved_head|GITHUB_SERVER_URL' \
+		"${PROJECT_ROOT}/scripts/ci/lib/release_supersede.sh"
+	assert_failure
 }
 
 @test "GitHub Enterprise Server with commit signing: the signature is the proof and no event list is read" {
@@ -570,4 +753,89 @@ release_in_flight_then_feature() {
 	run_revalidate WINDOW_REASON=urgent
 	assert_success
 	assert_line "publish=true"
+}
+
+# --- outside the window: an update of the candidate by number -----------------
+#
+# A run outside its window publishes through publish-version-pr.sh, whatever
+# bump-change is: the revalidation proves the candidate unmodified and hands
+# out the head its branch must still be at. The create-pull-request action,
+# which opens a pull request when it finds none, is not used for it.
+
+@test "outside the window, window-only caller: the stale candidate is to be updated by number from its validated head" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=43"
+	assert_line "pr-head=${head}"
+	assert_line "expected-head=${head}"
+	refute_output --partial "superseded-pr="
+	# Proven the workflow's own before it may be overwritten.
+	[[ -n "$(calls '/pulls/43/commits')" ]]
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "outside the window, window-only caller: a candidate that holds someone else's commit is not overwritten" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" alice true valid
+	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	refute_output --partial "publish=true"
+	refute_output --partial "expected-head="
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+}
+
+@test "outside the window, window-only caller: an unsigned candidate is not overwritten on any server" {
+	local head server
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	touch "$RS_GH/unsigned"
+	for server in https://github.com https://ghe.example.test; do
+		run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+			PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)" GITHUB_SERVER_URL="$server"
+		assert_failure
+		assert_output --partial "::error title=version PR modified::"
+		refute_output --partial "publish=true"
+	done
+	assert_equal "$(calls '/events')" ""
+}
+
+@test "outside the window, window-only caller: a candidate that already holds these changes is unchanged, after it was proven" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$BASE" "release 1.1.0")"
+	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=unchanged"
+	refute_output --partial "expected-head="
+	[[ -n "$(calls '/pulls/43/commits')" ]]
+}
+
+@test "outside the window, window-only caller: the candidate's branch moved while it was read: red" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0")"
+	# The open list still names the head the window step saw; the branch on
+	# origin is somewhere else by now.
+	rs_push_release_branch 1.1.0 "$PATCH_BASE" "moved by someone" >/dev/null
+	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=release branch moved::"
+	refute_output --partial "publish=true"
+}
+
+@test "inside the window a window-only caller publishes as before: no expected head, no commit list read" {
+	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" >/dev/null
+	run_revalidate WINDOW_REASON=scheduled PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number=43"
+	refute_output --partial "expected-head="
+	assert_equal "$(calls '/commits')" ""
 }

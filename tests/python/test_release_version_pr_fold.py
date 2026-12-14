@@ -435,7 +435,28 @@ CANDIDATE_ENV = {
 }
 BASELINE_OUTPUT = "steps.baseline.outputs.baseline"
 STASH_GUARD_STEP = "Refuse a tooling-ref without the tooling stash script"
-NOT_SUPERSEDE = "inputs.bump-change != 'supersede' && "
+# The second review round of #1870 bound a run outside its release window to
+# the version PR it saw. Such a run publishes through the script as well, so
+# the action and the steps around it carry one more clause; prepare hands its
+# window reason and candidates on; the revalidation learns the caller's bump
+# mode; and the post-publication check is told whether a verified signature
+# is required. Under the defaults the window step never runs, so its reason
+# is always empty: the clause is true, the two outputs are empty, the bump
+# mode is the input's unchanged default and the signature is not required.
+WINDOW_REASON_OUTPUT = "steps.window.outputs.reason"
+WINDOW_CANDIDATES_OUTPUT = "steps.window.outputs.candidates"
+NOT_OUTSIDE_WINDOW = (
+    f"(inputs.release-window == '' || {WINDOW_REASON_OUTPUT} != 'open-candidate')"
+)
+NOT_SUPERSEDE = f"inputs.bump-change != 'supersede' && {NOT_OUTSIDE_WINDOW} && "
+# The agent recheck in front of the action carries the clause too; this
+# projection does not hold the generated recheck steps
+# (test_harden_runner_verify_contract.py pins each to its publish step).
+ACTION_STEPS = (
+    "Move tooling checkout out of the workspace before PR creation",
+    "Create or update version PR",
+)
+VERIFY_STEP = "Verify published version PR"
 
 
 def _without_empty_column(table: list[str], path: str) -> list[str]:
@@ -476,6 +497,12 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     assert_that(outputs.pop("release-baseline")).is_equal_to(
         "${{ " + BASELINE_OUTPUT + " }}",
     )
+    assert_that(outputs.pop("window-reason")).is_equal_to(
+        "${{ " + WINDOW_REASON_OUTPUT + " }}",
+    )
+    assert_that(outputs.pop("window-candidates")).is_equal_to(
+        "${{ " + WINDOW_CANDIDATES_OUTPUT + " }}",
+    )
     steps = _steps(projection, "version-pr")
     assert_that(steps).does_not_contain_key(PUBLISH_STEP, PUBLISH_RECHECK)
     revalidate = steps[REVALIDATE_STEP]["env"]
@@ -486,6 +513,15 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     )
     for name, placeholder in CANDIDATE_ENV.items():
         assert_that(revalidate.pop(name)).is_equal_to(placeholder)
+    assert_that(revalidate.pop("BUMP_MODE")).is_equal_to("auto-from-commits")
+    assert_that(steps[VERIFY_STEP]["env"].pop("REQUIRE_SIGNED")).is_equal_to("false")
+    # The action and the steps around it run for every run that is not
+    # outside a release window; the reason is empty under the defaults.
+    for name in ACTION_STEPS:
+        steps[name]["if"] = _without_empty_column(
+            steps[name]["if"],
+            WINDOW_REASON_OUTPUT,
+        )
     for name in PUBLISH_READERS:
         steps[name]["if"] = _without_empty_column(steps[name]["if"], PUBLISH_NUMBER)
     # The stash-script guard renders raw (it calls hashFiles): its leading

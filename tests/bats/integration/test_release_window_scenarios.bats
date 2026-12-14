@@ -6,12 +6,17 @@
 # revalidation, publication.
 #
 # A real bare origin holds branches and tags, a stub gh holds the pull
-# requests and stores what the API is sent. A supersede caller publishes
-# through the real publish-version-pr.sh, so the release branch is written
-# by the script's own lease-protected update of that origin. Stand-ins
-# replace the rest: rs_publish_pr for the create-pull-request action of a
-# caller without supersede, arm_pr for "Enable auto-merge", and
-# merge_version_pr for a squash merge followed by the auto-tag workflow.
+# requests and stores what the API is sent. A supersede caller, and any run
+# outside its release window, publishes through the real
+# publish-version-pr.sh, so the release branch is written by the script's own
+# lease-protected update of that origin, and the published PR goes through
+# the real verify-published-version-pr.sh before it is armed. Stand-ins
+# replace the rest: rs_publish_pr for the create-pull-request action (a
+# caller without supersede, inside its window), arm_pr for "Enable
+# auto-merge", and merge_version_pr for a squash merge followed by the
+# auto-tag workflow. prepare_job runs the prepare job of a caller with a
+# version-update-script (read-only token); the run that follows it is the
+# version-pr job after the hook, bound to what prepare handed over.
 # Nothing here tags or writes to a real remote.
 
 load "../../helpers/common"
@@ -30,6 +35,10 @@ setup() {
 	OPT_ACTORS="alice"
 	# The next pull request number, for the API stub and the stand-in alike.
 	echo 41 >"$RS_GH/next-pr"
+	# No prepare job ran: a caller without a version-update-script.
+	PREP_RESULT=""
+	# Called between the revalidation and the publication, when set.
+	RUN_BEFORE_WRITE=""
 	# A stable starting point: everything so far is released as v1.1.0.
 	rs_land_tag v1.1.0
 }
@@ -49,24 +58,75 @@ in_work() {
 		TAG_PREFIX=v "$@" bash -c 'cd "$RS_WORK" && "$0" 2>&1' "$SCRIPT"
 }
 
+# The prepare job of a caller with a version-update-script: the same steps
+# with its read-only token, up to "Check existing version PR". Sets
+# PREP_RESULT to success or failed:<step>, and what the job hands on:
+# PREP_PROCEED, PREP_REASON, PREP_CANDIDATES, PREP_BASE, PREP_BASELINE,
+# PREP_VERSION, PREP_HOOK (true when the hook job would start), PREP_LOG.
+# Usage: prepare_job <event> [urgent] [actor]
+prepare_job() {
+	local event="$1" urgent="${2:-false}" actor="${3:-octocat}"
+	PREP_RESULT="" PREP_PROCEED="" PREP_REASON="" PREP_CANDIDATES="" PREP_BASE=""
+	PREP_BASELINE="" PREP_VERSION="" PREP_HOOK="false" PREP_LOG=""
+	SCRIPT="${RELEASE}/decide-release-window.sh" in_work RELEASE_WINDOW="$OPT_WINDOW" \
+		EVENT_NAME="$event" URGENT="$urgent" URGENT_ACTORS="$OPT_ACTORS" ACTOR="$actor"
+	PREP_LOG="$output"
+	((status == 0)) || { PREP_RESULT="failed:window" && return 0; }
+	PREP_PROCEED="$(out proceed)"
+	PREP_REASON="$(out reason)"
+	PREP_CANDIDATES="$(out candidates)"
+	PREP_RESULT="success"
+	[[ "$PREP_PROCEED" == "true" ]] || return 0
+	SCRIPT="${RELEASE}/resolve-release-base.sh" in_work
+	((status == 0)) || { PREP_LOG="$output" && PREP_RESULT="failed:base" && return 0; }
+	PREP_BASE="$(out base-sha)"
+	SCRIPT="${RELEASE}/checkout-release-base.sh" in_work BASE_SHA="$PREP_BASE"
+	((status == 0)) || { PREP_LOG="$output" && PREP_RESULT="failed:checkout" && return 0; }
+	SCRIPT="${RELEASE}/record-release-baseline.sh" in_work
+	((status == 0)) || { PREP_LOG="$output" && PREP_RESULT="failed:baseline" && return 0; }
+	PREP_BASELINE="$(out baseline)"
+	SCRIPT="${RELEASE}/calculate-version.sh" in_work MAX_BUMP=minor
+	[[ "$(out release-needed)" == "true" ]] || return 0
+	PREP_VERSION="$(out next-version)"
+	# Read-only token: no HOLD_AUTO_MERGE, conflicts are passed on.
+	SCRIPT="${RELEASE}/check-existing-version-pr.sh" in_work NEXT_VERSION="$PREP_VERSION" \
+		DEFER_CONFLICTS=true BUMP_CHANGE="$OPT_BUMP" WINDOW_REASON="$PREP_REASON" \
+		WINDOW_CANDIDATES="$PREP_CANDIDATES"
+	PREP_LOG="$output"
+	((status == 0)) || { PREP_RESULT="failed:check-pr" && return 0; }
+	# The workflow's hook-needed gate.
+	if [[ "$(out pr-exists)" == "false" && "$(out pr-conflict)" != "true" ]]; then
+		PREP_HOOK="true"
+	fi
+}
+
 # Everything a run does before it publishes. Sets RUN_RESULT to
 # failed:<step>, noop:<reason> or computed, and RUN_VERSION, RUN_BASE, RUN_TREE.
+# After prepare_job (PREP_RESULT=success) it is the version-pr job behind the
+# hook: it receives prepare's window decision, base and baseline.
 # Usage: release_compute <event> [urgent] [actor]
 release_compute() {
 	local event="$1" urgent="${2:-false}" actor="${3:-octocat}"
+	local -a handed=() base=() baseline=()
 	RUN_RESULT="" RUN_VERSION="" RUN_BASE="" RUN_TREE="" RUN_REASON=""
 	RUN_PR="" RUN_SUPERSEDED="" RUN_LOG="" RUN_CANDIDATES="" RUN_BASELINE=""
+	if [[ "$PREP_RESULT" == "success" ]]; then
+		handed=(PREPARE_RESULT=success PREPARE_PROCEED="$PREP_PROCEED" PREPARE_REASON="$PREP_REASON"
+			PREPARE_CANDIDATES="$PREP_CANDIDATES")
+		base=(EXPECTED_BASE="$PREP_BASE")
+		baseline=(EXPECTED_BASELINE="$PREP_BASELINE")
+	fi
 	git -C "$RS_WORK" clean -qfd
 	if [[ -n "$OPT_WINDOW" || "$urgent" == "true" ]]; then
 		SCRIPT="${RELEASE}/decide-release-window.sh" in_work RELEASE_WINDOW="$OPT_WINDOW" \
-			EVENT_NAME="$event" URGENT="$urgent" URGENT_ACTORS="$OPT_ACTORS" ACTOR="$actor"
+			EVENT_NAME="$event" URGENT="$urgent" URGENT_ACTORS="$OPT_ACTORS" ACTOR="$actor" "${handed[@]}"
 		RUN_LOG="$output"
 		((status == 0)) || { RUN_RESULT="failed:window" && return 0; }
 		RUN_REASON="$(out reason)"
 		RUN_CANDIDATES="$(out candidates)"
 		[[ "$(out proceed)" == "true" ]] || { RUN_RESULT="noop:outside-window" && return 0; }
 	fi
-	SCRIPT="${RELEASE}/resolve-release-base.sh" in_work
+	SCRIPT="${RELEASE}/resolve-release-base.sh" in_work "${base[@]}"
 	((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:base" && return 0; }
 	RUN_BASE="$(out base-sha)"
 	SCRIPT="${RELEASE}/checkout-release-base.sh" in_work BASE_SHA="$RUN_BASE"
@@ -75,7 +135,7 @@ release_compute() {
 	((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:guard" && return 0; }
 	[[ "$(out is-release-commit)" == "false" ]] || { RUN_RESULT="noop:release-commit" && return 0; }
 	if [[ -n "$OPT_WINDOW" || "$OPT_BUMP" == "supersede" ]]; then
-		SCRIPT="${RELEASE}/record-release-baseline.sh" in_work
+		SCRIPT="${RELEASE}/record-release-baseline.sh" in_work "${baseline[@]}"
 		((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:baseline" && return 0; }
 		RUN_BASELINE="$(out baseline)"
 	fi
@@ -102,13 +162,24 @@ arm_pr() {
 	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads"
 }
 
+# Auto-merge off on a PR, as a hold or a person leaves it.
+# Usage: disarm_pr <number>
+disarm_pr() {
+	jq --argjson n "$1" 'map(if .number == $n then .auto_merge = null else . end)' \
+		"$RS_GH/pulls.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads"
+}
+
 # The revalidation and, when it says so, the publication. Sets RUN_RESULT to
-# failed:revalidate, failed:publish, noop:<outcome> or published:<number>.
+# failed:revalidate, failed:publish, failed:verify, noop:<outcome> or
+# published:<number>. The workflow's rule for who publishes: the script for a
+# supersede caller and for a run outside its window, the action otherwise.
 # Usage: release_publish [interrupt]   (interrupt: the job dies before publication)
 release_publish() {
-	local guard="false" number expected
+	local guard="false" number expected by_script="false" head
 	[[ "$RUN_RESULT" == "computed" ]] || return 0
 	[[ -n "$OPT_WINDOW" || "$OPT_BUMP" == "supersede" ]] && guard="true"
+	[[ "$OPT_BUMP" == "supersede" || "$RUN_REASON" == "open-candidate" ]] && by_script="true"
 	SCRIPT="${RELEASE}/revalidate-version-pr.sh" in_work BASE_SHA="$RUN_BASE" PREPARED_TREE="$RUN_TREE" \
 		NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" BUMP_CHANGE="$OPT_BUMP" \
 		PUBLISH_GUARD="$guard" RELEASE_BASELINE="$RUN_BASELINE" WINDOW_REASON="$RUN_REASON" \
@@ -127,15 +198,29 @@ release_publish() {
 	fi
 	number="$(out pr-number)"
 	expected="$(out expected-head)"
-	if [[ "$OPT_BUMP" == "supersede" ]]; then
+	# Something happens between the validation and the write.
+	if [[ -n "$RUN_BEFORE_WRITE" ]]; then
+		"$RUN_BEFORE_WRITE"
+	fi
+	if [[ "$by_script" == "true" ]]; then
 		# The real publication: only from the branch state just validated.
 		SCRIPT="${RELEASE}/publish-version-pr.sh" in_work BASE_SHA="$RUN_BASE" PREPARED_TREE="$RUN_TREE" \
 			NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" EXPECTED_HEAD="$expected" \
-			PR_NUMBER="$number" PR_BODY="## Release v${RUN_VERSION}" PR_LABELS="release-bump"
+			PR_NUMBER="$number" PR_BODY="## Release v${RUN_VERSION}" PR_LABELS="release-bump" \
+			WINDOW_REASON="$RUN_REASON" SUPERSEDED_PR="$RUN_SUPERSEDED"
 		RUN_LOG="$output"
 		((status == 0)) || { RUN_RESULT="failed:publish" && return 0; }
 		number="$(out pull-request-number)"
-		arm_pr "$number"
+		head="$(out pull-request-head-sha)"
+		# "Verify published version PR": ready needs GitHub's verified
+		# signature. Only a ready PR is armed.
+		SCRIPT="${RELEASE}/verify-published-version-pr.sh" in_work PR_NUMBER="$number" EXPECTED_HEAD="$head" \
+			BASE_SHA="$RUN_BASE" NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" REQUIRE_SIGNED=true
+		RUN_LOG="$output"
+		((status == 0)) || { RUN_PR="$number" && RUN_RESULT="failed:verify" && return 0; }
+		if [[ "$(out ready)" == "true" ]]; then
+			arm_pr "$number"
+		fi
 	else
 		if [[ -z "$number" ]]; then
 			number="$(cat "$RS_GH/next-pr")"
@@ -547,14 +632,6 @@ auto_merge() {
 		"$RS_GH/pulls.json"
 }
 
-# The prepare job's "Check existing version PR": read-only token, before the
-# hook job. Usage: prepare_check <next-version>
-prepare_check() {
-	SCRIPT="${RELEASE}/check-existing-version-pr.sh" in_work NEXT_VERSION="$1" DEFER_CONFLICTS=true \
-		BUMP_CHANGE="$OPT_BUMP" WINDOW_REASON="open-candidate" \
-		WINDOW_CANDIDATES="$(jq -r 'map("\(.number):\(.head.ref | sub("^release/v"; "")):\(.head.sha)") | join(" ")' "$RS_GH/pulls.json")"
-}
-
 @test "a release is tagged while the window run prepares: nothing stale is published, and a re-run starts from the new tag" {
 	rs_land "fix: a fix"
 	release_run schedule
@@ -624,6 +701,12 @@ prepare_check() {
 	assert_equal "$(open_prs)" "42:release/v1.2.0"
 }
 
+# The red run of a caller with auto-merge: true starts the hold-auto-merge
+# job, with its own token.
+hold_job() {
+	SCRIPT="${RELEASE}/hold-version-pr-auto-merge.sh" in_work HOLD_ALL_OWN=true
+}
+
 @test "queued obsolete PR, seen early: prepare stops before the hook job and nothing is retired or published" {
 	rs_land "fix: a patch change"
 	release_run schedule
@@ -631,10 +714,10 @@ prepare_check() {
 	rs_land "feat: the bump grows"
 	queue_pr 41
 	: >"$RS_GH/calls.log"
-	prepare_check 1.2.0
-	assert_failure
-	assert_output --partial "::error title=version PR queued::obsolete version PR #41 for 1.1.1 is in the merge queue"
-	refute_output --partial "obsolete-pr-number="
+	prepare_job push
+	assert_equal "$PREP_RESULT" "failed:check-pr"
+	[[ "$PREP_LOG" == *"::error title=version PR queued::obsolete version PR #41 for 1.1.1 is in the merge queue"* ]]
+	assert_equal "$PREP_HOOK" "false"
 	# prepare failed, so no hook job and no version-pr job start; nothing was
 	# written with its read-only token.
 	assert_equal "$(writes)" ""
@@ -642,18 +725,52 @@ prepare_check() {
 	assert_equal "$(release_branches)" "release/v1.1.1 "
 }
 
-@test "obsolete PR enters the merge queue while a slow hook runs: version-pr stops before it builds anything" {
+@test "armed obsolete PR, seen early: prepare stops before the hook job; the hold disarms it and a re-run replaces it" {
 	rs_land "fix: a patch change"
 	release_run schedule
 	assert_equal "$RUN_RESULT" "published:41"
-	rs_land "feat: the bump grows"
-	# prepare: not queued, so the hook job starts. Its token cannot disarm.
-	prepare_check 1.2.0
-	assert_success
-	assert_line "obsolete-pr-number=41"
 	assert_equal "$(auto_merge 41)" "on"
-	# The hook takes its time; the armed PR is queued meanwhile.
+	rs_land "feat: the bump grows"
+	: >"$RS_GH/calls.log"
+	prepare_job push
+	# Auto-merge is on and this job cannot turn it off: the hook never starts
+	# beside a PR that could merge under 1.1.1 while it runs.
+	assert_equal "$PREP_RESULT" "failed:check-pr"
+	[[ "$PREP_LOG" == *"::error title=version PR armed::obsolete version PR #41 for 1.1.1 has auto-merge on"* ]]
+	assert_equal "$PREP_HOOK" "false"
+	assert_equal "$(writes)" ""
+	assert_equal "$(auto_merge 41)" "on"
+	assert_equal "$(open_prs)" "41:release/v1.1.1"
+	# The red run's hold-auto-merge job (its own token) turns it off.
+	hold_job
+	assert_success
+	assert_equal "$(writes)" "pr merge 41 --repo ${RS_REPO} --disable-auto"
+	disarm_pr 41
+	# "Re-run all jobs": prepare goes on, the hook runs, version-pr replaces.
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_HOOK" "true"
+	assert_equal "$PREP_REASON" "open-candidate"
+	release_run push
+	assert_equal "$RUN_SUPERSEDED" "41"
+	assert_equal "$RUN_RESULT" "published:42"
+	assert_equal "$(open_prs)" "42:release/v1.2.0"
+}
+
+@test "obsolete PR is armed and queued while a slow hook runs: version-pr stops before it builds anything" {
+	rs_land "fix: a patch change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	disarm_pr 41
+	rs_land "feat: the bump grows"
+	# prepare: neither queued nor armed, so the hook job starts.
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_HOOK" "true"
+	# The hook takes its time; someone arms the PR and it is queued meanwhile.
+	arm_pr 41
 	queue_pr 41
+	: >"$RS_GH/calls.log"
 	release_compute push
 	assert_equal "$RUN_RESULT" "failed:check-pr"
 	assert_run_log "::error title=version PR queued::version PR #41 is in the merge queue and can still merge from it"
@@ -664,19 +781,298 @@ prepare_check() {
 	assert_equal "$(release_branches)" "release/v1.1.1 "
 }
 
-@test "obsolete PR outside the queue after a slow hook: version-pr disarms it before it builds the replacement" {
+@test "delayed hook: the obsolete PR is armed while a slow hook runs: version-pr disarms it before it builds the replacement" {
 	rs_land "fix: a patch change"
 	release_run schedule
+	disarm_pr 41
 	rs_land "feat: the bump grows"
-	prepare_check 1.2.0
-	assert_success
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_HOOK" "true"
+	# While the hook runs, auto-merge is turned on again.
+	arm_pr 41
 	assert_equal "$(auto_merge 41)" "on"
+	: >"$RS_GH/calls.log"
 	release_compute push
 	assert_equal "$RUN_RESULT" "computed"
-	# Held at "Check existing version PR", before the changelog and updaters.
+	# Held at "Check existing version PR", before the changelog and updaters:
+	# the first write of the job is the hold.
+	assert_equal "$(writes | head -n 1)" "pr merge 41 --repo ${RS_REPO} --disable-auto"
 	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-41.json")" "null"
 	release_publish
+	assert_equal "$RUN_SUPERSEDED" "41"
 	assert_equal "$RUN_RESULT" "published:42"
+	assert_equal "$(open_prs)" "42:release/v1.2.0"
+}
+
+@test "delayed hook: the obsolete PR merges while the hook runs: nothing is published beside it" {
+	rs_land "fix: a patch change"
+	release_run schedule
+	disarm_pr 41
+	rs_land "feat: the bump grows"
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	# Someone merges the stale patch PR by hand while the hook runs.
+	merge_version_pr 41 1.1.1
+	: >"$RS_GH/calls.log"
+	release_run push
+	# The candidate the run went on for is gone: red at the window step.
+	assert_equal "$RUN_RESULT" "failed:window"
+	assert_run_log "::error title=release candidate changed::"
+	assert_equal "$(writes)" ""
+	assert_equal "$(open_prs)" ""
+	assert_equal "$(release_branches)" "release/v1.1.1 "
+}
+
+# --- the candidate of a run with a hook ---------------------------------------
+
+@test "hook path: the same candidate is still open after the hook: it is updated by its number" {
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	local before
+	before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change, same bump"
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_REASON" "open-candidate"
+	assert_equal "$PREP_CANDIDATES" "41:1.1.1:${before}"
+	: >"$RS_GH/calls.log"
+	release_run push
+	assert_equal "$RUN_RESULT" "published:41"
+	# version-pr went on with prepare's list, not one of its own.
+	assert_equal "$RUN_CANDIDATES" "$PREP_CANDIDATES"
+	assert_equal "$(open_prs)" "41:release/v1.1.1"
+	[[ "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" != "$before" ]]
+	run grep -c -- '--method POST repos/[^ ]*/pulls ' "$RS_GH/calls.log"
+	assert_output "0"
+	run grep -c -- "--method PATCH repos/${RS_REPO}/pulls/41 " "$RS_GH/calls.log"
+	assert_output "1"
+}
+
+@test "hook path: the candidate is closed and another PR opens while the hook runs: red, the new PR is not adopted" {
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	rs_land "fix: another change, same bump"
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_REASON" "open-candidate"
+	# While the hook runs: PR A (#41) is closed and its branch deleted, and
+	# PR B (#57) for the same version is opened from the same branch name.
+	close_pr_by_hand 41
+	git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.1
+	local b_head
+	b_head="$(rs_publish_pr 57 1.1.1 "$(rs_remote_tip)" "release 1.1.1, by another run" on)"
+	: >"$RS_GH/calls.log"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:window"
+	assert_run_log "::error title=release candidate changed::"
+	assert_run_log "the open version PRs are now: #57 (1.1.1 at ${b_head})"
+	# B was not refreshed, retired or disarmed by this step, and nothing
+	# was published.
+	assert_equal "$(writes)" ""
+	assert_equal "$(open_prs)" "57:release/v1.1.1"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$b_head"
+	run grep -c -- '--method' "$RS_GH/calls.log"
+	assert_output "0"
+	# The red run's hold job (auto-merge: true) then disarms what is open.
+	hold_job
+	assert_success
+	assert_equal "$(writes)" "pr merge 57 --repo ${RS_REPO} --disable-auto"
+}
+
+@test "hook path: the candidate disappears while the hook runs: red, no PR is created, the window opens the next one" {
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	rs_land "fix: another change, same bump"
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	local branch_before
+	branch_before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	# Closed by hand during the hook; its branch stays.
+	close_pr_by_hand 41
+	: >"$RS_GH/calls.log"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:window"
+	assert_run_log "::error title=release candidate changed::"
+	assert_run_log "the open version PRs are now: none"
+	assert_equal "$(open_prs)" ""
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$branch_before"
+	run grep -c -- '--method' "$RS_GH/calls.log"
+	assert_output "0"
+	# A later run of its own: outside the window, then the window.
+	PREP_RESULT=""
+	release_run push
+	assert_equal "$RUN_RESULT" "noop:outside-window"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:42"
+}
+
+@test "hook path: prepare decided outside the window: version-pr keeps the no-op although a PR appeared" {
+	rs_land "fix: a change"
+	prepare_job push
+	assert_equal "$PREP_RESULT" "success"
+	assert_equal "$PREP_PROCEED" "false"
+	# Another run opens the version PR while this one waits.
+	rs_publish_pr 57 1.1.1 "$(rs_remote_tip)" "release 1.1.1" on >/dev/null
+	: >"$RS_GH/calls.log"
+	release_run push
+	assert_equal "$RUN_RESULT" "noop:outside-window"
+	assert_equal "$(writes)" ""
+	assert_equal "$(open_prs)" "57:release/v1.1.1"
+}
+
+# --- outside the window without a hook: update only ---------------------------
+
+# The candidate is closed by hand between the validation and the write; its
+# branch is left behind.
+close_41_before_write() {
+	close_pr_by_hand 41
+	rs_pr_json 41 release/v1.1.1 "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" |
+		jq '.state = "closed"' >"$RS_GH/pr-41.json"
+}
+
+@test "window-only caller outside the window: the open PR is updated by its number through the script, never by the action" {
+	OPT_BUMP="refuse"
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	local before
+	before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change, same bump"
+	: >"$RS_GH/calls.log"
+	release_run push
+	assert_equal "$RUN_REASON" "open-candidate"
+	assert_equal "$RUN_RESULT" "published:41"
+	assert_equal "$(open_prs)" "41:release/v1.1.1"
+	[[ "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" != "$before" ]]
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse 'release/v1.1.1^')" "$(rs_remote_tip)"
+	run grep -c -- "--method PATCH repos/${RS_REPO}/pulls/41 " "$RS_GH/calls.log"
+	assert_output "1"
+	run grep -c -- '--method POST repos/[^ ]*/pulls ' "$RS_GH/calls.log"
+	assert_output "0"
+}
+
+@test "window-only caller outside the window: the candidate is closed right before the write, its branch left: nothing is recreated" {
+	OPT_BUMP="refuse"
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	local branch_before
+	branch_before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change, same bump"
+	release_compute push
+	assert_equal "$RUN_RESULT" "computed"
+	assert_equal "$RUN_REASON" "open-candidate"
+	: >"$RS_GH/calls.log"
+	# The revalidation still sees #41 open; then it is closed, branch kept.
+	RUN_BEFORE_WRITE="close_41_before_write"
+	release_publish
+	assert_equal "$RUN_RESULT" "failed:publish"
+	assert_run_log "::error title=release candidate changed::version PR #41 is closed"
+	assert_run_log "No pull request was created or reopened"
+	# No fresh pull request outside the window, and the branch is as it was.
+	assert_equal "$(open_prs)" ""
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$branch_before"
+	run grep -c -E -- '--method (POST|PATCH) repos/[^ ]*/pulls' "$RS_GH/calls.log"
+	assert_output "0"
+	# Later pushes stay outside the window; the window opens the PR again.
+	RUN_BEFORE_WRITE=""
+	release_run push
+	assert_equal "$RUN_RESULT" "noop:outside-window"
+}
+
+@test "supersede caller outside the window: the candidate is closed right before the write: nothing is recreated" {
+	rs_land "fix: a change"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	local branch_before
+	branch_before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change, same bump"
+	release_compute push
+	assert_equal "$RUN_RESULT" "computed"
+	: >"$RS_GH/calls.log"
+	RUN_BEFORE_WRITE="close_41_before_write"
+	release_publish
+	assert_equal "$RUN_RESULT" "failed:publish"
+	assert_run_log "::error title=release candidate changed::version PR #41 is closed"
+	assert_equal "$(open_prs)" ""
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$branch_before"
+	run grep -c -E -- '--method (POST|PATCH) repos/[^ ]*/pulls' "$RS_GH/calls.log"
+	assert_output "0"
+}
+
+@test "window-only caller inside the window keeps the action: the script and the commit list are not used" {
+	OPT_BUMP="refuse"
+	rs_land "fix: a change"
+	: >"$RS_GH/calls.log"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	run grep -c -E -- '--method|/commits' "$RS_GH/calls.log"
+	assert_output "0"
+}
+
+# --- the signature ------------------------------------------------------------
+
+@test "a server that does not sign the App's commits: nothing is published, and an existing PR is neither refreshed nor retired" {
+	rs_land "fix: a change"
+	touch "$RS_GH/unsigned"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "failed:publish"
+	assert_run_log "::error title=release commit not signed::"
+	assert_equal "$(open_prs)" ""
+	assert_equal "$(release_branches)" ""
+	# A version PR that exists there (opened while commits were still signed,
+	# or by hand) is left alone as soon as its commit cannot be proven.
+	rm -f "$RS_GH/unsigned"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	touch "$RS_GH/unsigned"
+	local before
+	before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change, same bump"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:revalidate"
+	assert_run_log "::error title=version PR modified::"
+	rs_land "feat: the bump grows"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:revalidate"
+	assert_run_log "::error title=version PR modified::"
+	assert_equal "$(open_prs)" "41:release/v1.1.1"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$before"
+	run grep -c '^pr close' "$RS_GH/calls.log"
+	assert_output "0"
+	run grep -c '/events' "$RS_GH/calls.log"
+	assert_output "0"
+}
+
+# --- an earlier release still in flight ---------------------------------------
+
+@test "an earlier release is merged and untagged behind a later tagged one: the window refuses, then recovers" {
+	rs_land "fix: a fix"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:41"
+	# 1.1.1 merges and its tag does not arrive. A later release is merged
+	# and tagged all the same (by hand, or by a caller without the opt-in).
+	merge_version_pr 41 1.1.1
+	local older
+	older="$(rs_remote_tip)"
+	rs_land "feat: the next feature"
+	rs_land "chore(release): version 1.2.0 (#77)"
+	rs_land_tag v1.2.0
+	rs_land "fix: after the later release"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "failed:revalidate"
+	assert_equal "${RUN_BASELINE%@*}" "v1.2.0"
+	assert_run_log "::error title=publish in flight::the release of v1.1.1 is merged and its tag does not exist yet"
+	assert_equal "$(open_prs)" ""
+	# The earlier release gets its tag: the same run input publishes.
+	rs_land_tag v1.1.1 "$older"
+	release_run schedule
+	assert_equal "$RUN_RESULT" "published:42"
+	assert_equal "$RUN_VERSION" "1.2.1"
 }
 
 @test "an unexpected branch under the replacement's name: refused before the patch PR is retired" {

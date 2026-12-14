@@ -259,7 +259,7 @@ run_check_pr() {
 }
 
 @test "#1870 supersede in prepare (read-only token): no conflict is deferred, so the hook is built" {
-	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main off)"
 	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
 	assert_success
 	assert_line "obsolete-pr-number=43"
@@ -399,15 +399,106 @@ queue_reads() {
 	assert_equal "$(writes)" ""
 }
 
-@test "#1870 supersede in prepare (read-only token): an obsolete PR outside the queue is read once and nothing is written" {
-	obsolete_pr_43
+@test "#1870 supersede in prepare (read-only token): an obsolete PR that is neither queued nor armed lets the hook start, and nothing is written" {
+	obsolete_pr_43 off
 	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
 	assert_success
 	assert_line "obsolete-pr-number=43"
 	assert_equal "$(queue_reads)" "1"
 	assert_equal "$(writes)" ""
-	# It stays armed until the version-pr job: this token cannot hold it.
+	# Both states were read before the hook: the queue, then auto-merge.
+	local queue detail
+	queue="$(grep -n '^api graphql ' "$RS_GH/calls.log" | cut -d: -f1)"
+	detail="$(grep -n "^api repos/${RS_REPO}/pulls/43$" "$RS_GH/calls.log" | cut -d: -f1)"
+	((queue < detail))
+}
+
+# The hook job runs next and can take as long as the caller's hook does. An
+# obsolete PR with auto-merge on can turn green and merge in that time, and
+# this job's token cannot turn it off: prepare stops, so the hook never
+# starts beside it.
+@test "#1870 supersede in prepare (read-only token): an armed obsolete PR stops the run before the hook job" {
+	obsolete_pr_43
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=version PR armed::obsolete version PR #43 for 1.0.1 has auto-merge on and could merge under its lower version while the version update hook runs; this run computed 1.1.0"
+	assert_output --partial "this job's read-only token cannot turn auto-merge off"
+	assert_output --partial "Nothing was built or published"
+	assert_output --partial "then re-run all jobs of this run"
+	# What the workflow's hook-needed gate reads: no output that starts the hook.
+	refute_output --partial "obsolete-pr-number="
+	refute_output --partial "pr-exists="
+	refute_output --partial "pr-conflict"
+	assert_equal "$(get_github_output pr-exists)" ""
+	run grep -c '^failure-reason=version-pr-armed$' "$GITHUB_OUTPUT"
+	assert_output "1"
+	# Read-only: it stopped, it did not hold.
+	assert_equal "$(writes)" ""
 	assert_equal "$(jq -r '.[0].auto_merge | tostring' "$RS_GH/pulls.json")" '{"merge_method":"squash"}'
+}
+
+@test "#1870 supersede in prepare (read-only token): an obsolete PR whose auto-merge cannot be read stops the run, never 'off'" {
+	obsolete_pr_43 off
+	# The detail read fails.
+	echo "api repos/${RS_REPO}/pulls/43|1|HTTP 500: Internal Server Error (https://api.github.com/repos/${RS_REPO}/pulls/43)" >"$RS_GH/flaky"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=version PR unreadable::could not read pull request #43"
+	refute_output --partial "obsolete-pr-number="
+	assert_equal "$(writes)" ""
+	# A reply without the auto_merge field is unreadable too, not "off".
+	rm -f "$RS_GH/flaky" "$RS_GH/flaky.1"
+	rs_pr_json 43 release/v1.0.1 "$SHA1" | jq 'del(.auto_merge)' >"$RS_GH/pr-43.json"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=version PR unreadable::pull request #43 came back without the expected fields"
+	refute_output --partial "obsolete-pr-number="
+}
+
+@test "#1870 supersede in prepare (read-only token): an obsolete PR that became someone else's between the reads stops the run" {
+	obsolete_pr_43 off
+	rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" develop >"$RS_GH/pr-43.json"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=not the workflow's own PR::"
+	refute_output --partial "obsolete-pr-number="
+}
+
+@test "#1870 supersede in prepare: after the red run's hold turned auto-merge off, re-running all jobs goes on" {
+	obsolete_pr_43
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=version PR armed::"
+	# The hold-auto-merge job of that red run (its own token).
+	run env GH_TOKEN=fake-token REPO="$RS_REPO" DEFAULT_BRANCH=main RELEASE_AUTHOR="$RS_BOT" \
+		BRANCH_PREFIX=release/v HOLD_ALL_OWN=true bash -c '"$0" 2>&1' \
+		"${PROJECT_ROOT}/scripts/ci/release/hold-version-pr-auto-merge.sh"
+	assert_success
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+	# "Re-run all jobs": prepare reads the same PR again.
+	jq '.[0].auto_merge = null' "$RS_GH/pulls.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_success
+	assert_line "obsolete-pr-number=43"
+}
+
+@test "#1870 supersede with the write token: an armed obsolete PR is held, not refused: version-pr goes on" {
+	obsolete_pr_43
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_success
+	assert_line "obsolete-pr-number=43"
+	refute_output --partial "version PR armed"
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "#1870 without supersede an armed PR for another version is deferred in prepare as before: no hook, no armed check" {
+	obsolete_pr_43
+	run_check_pr DEFER_CONFLICTS=true
+	assert_success
+	assert_line "pr-conflict=true"
+	refute_output --partial "version PR armed"
+	run grep -c "^api repos/${RS_REPO}/pulls/43$" "$RS_GH/calls.log"
+	assert_output "0"
 }
 
 @test "#1870 supersede: a merge queue that cannot be read is red with either token, never 'not queued'" {

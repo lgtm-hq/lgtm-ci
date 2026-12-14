@@ -339,6 +339,85 @@ rs_release_baseline() {
 	printf '%s@%s\n' "$tag" "$sha"
 }
 
+# Print the tag the automatic version is computed from at <ref>, or nothing:
+# the selection of calculate-version.sh (latest_stable_tag in lib/git.sh with
+# its default pattern), which is NOT the configured tag prefix: the newest
+# stable tag named vX.Y.Z or bare X.Y.Z among the tags merged into <ref>, in
+# git's descending version order of the names. Kept in step with that
+# function by tests/bats/unit/release/test_record_release_baseline.bats. Fails
+# on a read error, where the calculation itself reads an error as "no tag".
+# Usage: tag="$(rs_calculation_tag <ref>)" || exit 1
+rs_calculation_tag() {
+	local ref="$1" tags tag
+	if ! tags="$(rs_local_git tag --merged "$ref" --sort=-v:refname 2>&1)"; then
+		rs_fail "history unreadable" "could not list the tags merged into ${ref}: ${tags}"
+		return 1
+	fi
+	while IFS= read -r tag; do
+		if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+			printf '%s\n' "$tag"
+			return 0
+		fi
+	done <<<"$tags"
+}
+
+# Print the calculation baseline of <ref> (#1870): "<tag>@<commit>" for the
+# tag rs_calculation_tag selects, with the commit it peels to, or "none".
+# Fails on a read error.
+# Usage: baseline="$(rs_calculation_baseline <ref>)" || exit 1
+rs_calculation_baseline() {
+	local ref="$1" tag sha rc=0
+	tag="$(rs_calculation_tag "$ref")" || return 1
+	if [[ -z "$tag" ]]; then
+		echo none
+		return 0
+	fi
+	sha="$(rs_tag_commit "$tag")" || rc=$?
+	if ((rc == 1)); then
+		rs_fail "release tag unreadable" "tag ${tag} went away while it was read"
+	fi
+	((rc == 0)) || return 1
+	printf '%s@%s\n' "$tag" "$sha"
+}
+
+# Print the one baseline a run with a release window or bump-change:
+# supersede computes from (#1870), or fail. <bump> is the caller's bump
+# input:
+#   explicit          - the version is given, no tag enters it: the baseline
+#                       is the tag family's (rs_release_baseline).
+#   auto-from-commits - the version is computed from the calculation tag
+#                       (rs_calculation_tag), while the changelog and every
+#                       release check start at the family's newest tag. The
+#                       two must be the same tag at the same commit (or both
+#                       absent); that one value is the baseline. Anything else
+#                       is refused ("release baseline unsupported"): the
+#                       version and the checks would start from different
+#                       releases, and a tag arriving in one set would not
+#                       show in the other. It is never assumed that the
+#                       prefix makes them equal.
+# Usage: baseline="$(rs_run_baseline <ref> <tag-prefix> <bump>)" || exit 1
+rs_run_baseline() {
+	local ref="$1" prefix="$2" bump="$3" family calculation
+	family="$(rs_release_baseline "$ref" "$prefix")" || return 1
+	case "$bump" in
+	explicit) ;;
+	auto-from-commits)
+		calculation="$(rs_calculation_baseline "$ref")" || return 1
+		if [[ "$calculation" != "$family" ]]; then
+			rs_fail "release baseline unsupported" "the automatic version is computed from ${calculation} (the newest vX.Y.Z or bare X.Y.Z tag)," \
+				"and the newest release tag with tag-prefix '${prefix}' is ${family}: with a release window or bump-change: supersede" \
+				"both must be the same tag. Nothing was published. Tag releases as ${prefix}X.Y.Z only when the prefix is v, or give the version with bump: explicit"
+			return 1
+		fi
+		;;
+	*)
+		rs_fail "bump mode unknown" "bump '${bump}' is not supported; use auto-from-commits or explicit"
+		return 1
+		;;
+	esac
+	printf '%s\n' "$family"
+}
+
 # Return 0 when the value is a release baseline as rs_release_baseline prints
 # it: "none", or "<tag>@<full commit SHA>".
 rs_valid_baseline() {
@@ -385,25 +464,39 @@ rs_release_commits() {
 	done <<<"$history"
 }
 
-# Print "<sha> <version>" for every release commit after the newest stable
-# tag up to and including <ref> whose tag <prefix><version> does not exist:
-# a release whose publication has not finished (#1870). A release commit
+# How many of the newest release commits in a history rs_unpublished_releases
+# looks at. A bound, so that a history of any length costs the same and an
+# old release from before the tags were named this way stays out of it.
+readonly RS_RELEASE_SCAN_LIMIT=10
+
+# Print "<sha> <version>" for each of the newest RS_RELEASE_SCAN_LIMIT release
+# commits in the history of <ref> whose tag <prefix><version> does not exist:
+# a release whose publication has not finished (#1870). The newest stable tag
+# is no cutoff: a later release that is tagged proves nothing about an
+# earlier one, which can still be waiting for its tag. A release commit
 # whose tag exists is published, wherever the tag is: a tag outside this
-# history is the other checks' finding. Fails on a read error.
+# history is the other checks' finding. A release commit older than the
+# newest RS_RELEASE_SCAN_LIMIT is not looked at. Fails on a read error.
 # Usage: list="$(rs_unpublished_releases <ref> <tag-prefix>)" || exit 1
 rs_unpublished_releases() {
-	local ref="$1" prefix="$2" last range history sha subject version rc
-	last="$(rs_latest_stable_tag "$ref" "$prefix")" || return 1
-	range="$ref"
-	[[ -n "$last" ]] && range="${last}..${ref}"
-	if ! history="$(rs_local_git log --format='%H %s' "$range" 2>&1)"; then
-		rs_fail "history unreadable" "could not read the history ${range}: ${history}"
+	local ref="$1" prefix="$2" history sha subject version rc seen=0
+	# Subjects only, read whole before anything is filtered: a pipe that is
+	# closed early would turn a short read into "no more release commits".
+	if ! history="$(rs_local_git log --format='%H %s' "$ref" 2>&1)"; then
+		rs_fail "history unreadable" "could not read the history of ${ref}: ${history}"
 		return 1
 	fi
 	while IFS=' ' read -r sha subject; do
-		[[ -n "$sha" ]] || continue
-		version="$(rs_release_version "$subject")"
-		[[ -n "$version" ]] || continue
+		# Matched here, not through rs_release_version: one subshell per
+		# commit of a long history would take seconds.
+		[[ "$subject" =~ $RS_RELEASE_TITLE_RE ]] || continue
+		version="${BASH_REMATCH[1]}"
+		if ! rs_valid_sha "$sha"; then
+			rs_fail "history unreadable" "the history of ${ref} holds '${sha}' where a commit was expected"
+			return 1
+		fi
+		seen=$((seen + 1))
+		((seen > RS_RELEASE_SCAN_LIMIT)) && break
 		rc=0
 		rs_tag_commit "${prefix}${version}" >/dev/null || rc=$?
 		((rc == 2)) && return 1

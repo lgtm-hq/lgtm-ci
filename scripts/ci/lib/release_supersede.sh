@@ -3,26 +3,29 @@
 # Purpose: Verify that a version PR still holds only what the workflow
 # published, and retire one that a higher bump made obsolete (#1870).
 #
-# Only for callers that set bump-change: supersede. Fail closed like
+# For callers that set bump-change: supersede, and for a run outside its
+# release window that keeps an open version PR current. Fail closed like
 # release_prs.sh: an API error, a malformed reply or a state that cannot be
 # proven is red (rs_fail) and never read as "unmodified" or "retired".
 #
 # "Unmodified" is what GitHub reports, not a local guess, and it is more than
 # an author name: the author of a commit is whatever its writer typed, and a
-# person can type the bot's. A commit is the workflow's own only with one of:
+# person can type the bot's. A commit is the workflow's own only when GitHub
+# verified its signature and its author and committer are the release App's
+# bot (the committer may be GitHub's web-flow). GitHub signs a commit like
+# that only when it was created through the API with the App's token and no
+# custom author or committer, which is how the workflow publishes.
 #
-#   signed   - GitHub verified its signature, and its author and committer
-#              are the release App's bot (the committer may be GitHub's
-#              web-flow). GitHub signs a commit like that only when it was
-#              created through the API with the App's token and no custom
-#              author or committer, which is how the workflow publishes.
-#   recorded - for an instance that does not sign web commits (GitHub
-#              Enterprise Server without web commit signing; never
-#              github.com): the commit is unsigned, and GitHub's own event
-#              record of the pull request shows that nobody but the App ever
-#              moved its head by force, deleted it or restored it. A branch
-#              without a pull request has no such record and is never proven
-#              there.
+# There is no second kind of proof, on any server. An unsigned commit, a
+# commit whose verification GitHub did not report, and a pull request with
+# an empty or clean event history prove nothing about who wrote the head: a
+# writer can put an unsigned commit with the bot's name and the release
+# subject on the branch before the pull request exists, and no event of that
+# pull request records it. A server that does not sign the commits an App
+# creates (GitHub Enterprise Server without web commit signing) therefore
+# cannot have a version PR refreshed, overwritten or retired by this
+# workflow: each of those is refused ("version PR modified", "release branch
+# occupied") and left to a person.
 #
 # Usage:
 #   source "$LIB_DIR/release_state.sh"
@@ -48,83 +51,39 @@ readonly RS_COMMIT_SHAPE='
 
 # jq: one commit object as a TSV row: sha, author login, committer login,
 # verified, verification reason, parent count, first parent, message without
-# trailing whitespace. No field but the last can be empty.
+# trailing whitespace. No field but the last can be empty. Only an explicit
+# "verified": true prints true; a commit without a verification object is
+# "false" with the reason "not-reported", never something that counts.
 # shellcheck disable=SC2016 # jq program, not shell
 readonly RS_COMMIT_ROW='[.sha, (.author.login // "-"), (.committer.login // "-"),
-	((.commit.verification.verified // false) | tostring), (.commit.verification.reason // "unsigned"),
+	((.commit.verification.verified == true) | tostring),
+	(if .commit.verification == null then "not-reported" else (.commit.verification.reason // "no-reason") end),
 	((.parents // []) | length | tostring), ((.parents // [])[0].sha // "-"),
 	(.commit.message | sub("[ \t\r\n]+$"; ""))] | @tsv'
-
-# jq predicate for one issue event.
-# shellcheck disable=SC2016 # jq program, not shell
-readonly RS_EVENT_SHAPE='
-	type == "object" and (.event | type == "string")
-	and (.actor == null or ((.actor | type == "object") and (.actor.login | type == "string")))'
 
 # What to do with a version PR the workflow will not write to.
 readonly RS_MODIFIED_RECOVERY="Its branch was not changed. Move the changes it holds to the default branch through their own pull request, close it, then re-run all jobs of this run"
 
-# Print what GitHub's record of one commit proves about who wrote it: signed,
-# unsigned (no signature at all, the bot as author) or foreign (anything
-# else: another author, a signature GitHub did not verify, or a verified
-# signature that is someone else's).
-# Usage: rs_commit_evidence <author-login> <committer-login> <verified> <reason> <bot>
-rs_commit_evidence() {
-	local login="$1" committer="$2" verified="$3" reason="$4" bot="$5"
-	if [[ "$login" != "$bot" ]]; then
-		echo foreign
-	elif [[ "$verified" == "true" && ("$committer" == "$bot" || "$committer" == "web-flow") ]]; then
-		echo signed
-	elif [[ "$verified" != "true" && "$reason" == "unsigned" ]]; then
-		echo unsigned
-	else
-		echo foreign
-	fi
-}
+# Why an unsigned commit is refused even where the server signs nothing.
+readonly RS_UNSIGNED_NOTE="Only GitHub's verified signature for the release App proves a commit the workflow's own: an unsigned commit that names the bot is refused on every server, also on one that does not sign the commits an App creates"
 
-# Return 0 when this server signs every commit an App creates through the
-# API: github.com. Elsewhere an unsigned commit of the App is possible.
-rs_host_signs_app_commits() {
-	[[ "${GITHUB_SERVER_URL:-https://github.com}" == "https://github.com" ]]
-}
-
-# Require that nobody but <author> ever moved the head of pull request
-# <number> by force, deleted it or restored it, from GitHub's event record of
-# the pull request. The proof for an unsigned commit on a server that does
-# not sign (see the header).
-# Usage: rs_require_app_moved_head <repo> <number> <author>
-rs_require_app_moved_head() {
-	local repo="$1" number="$2" author="$3" raw movers
-	raw="$(rs_gh_read "version PR unreadable" "could not list the events of pull request #${number}" \
-		api --paginate "repos/${repo}/issues/${number}/events?per_page=100")" || return
-	if ! jq -e --slurp "length > 0 and all(.[]; type == \"array\" and all(.[]; ${RS_EVENT_SHAPE}))" \
-		<<<"$raw" >/dev/null 2>&1; then
-		rs_fail "version PR unreadable" "the event list of pull request #${number} has a malformed page or entry"
-		return 1
-	fi
-	# shellcheck disable=SC2016 # jq program, not shell
-	if ! movers="$(jq -r --slurp --arg bot "$author" '
-		[add | .[]
-			| select(.event == "head_ref_force_pushed" or .event == "head_ref_deleted" or .event == "head_ref_restored")
-			| select((.actor.login // "-") != $bot)
-			| "\(.event) by \(.actor.login // "an unknown actor")"] | unique | join(", ")
-		' <<<"$raw")"; then
-		rs_fail "version PR unreadable" "could not read the event list of pull request #${number}"
-		return 1
-	fi
-	if [[ -n "$movers" ]]; then
-		rs_fail "version PR modified" "the head of version PR #${number} was moved by someone other than ${author} (${movers})," \
-			"and its commit carries no signature that proves the workflow wrote it. ${RS_MODIFIED_RECOVERY}"
-		return 1
-	fi
+# Return 0 only when GitHub's record of one commit proves that the release
+# App <bot> wrote it: the signature is verified, the author is <bot> and the
+# committer is <bot> or GitHub's web-flow. Everything else returns 1: another
+# author, no signature, a verification GitHub did not report, a signature it
+# did not verify, or a verified signature that is someone else's.
+# Usage: rs_commit_is_apps <author-login> <committer-login> <verified> <bot>
+rs_commit_is_apps() {
+	local login="$1" committer="$2" verified="$3" bot="$4"
+	[[ "$login" == "$bot" && "$verified" == "true" && ("$committer" == "$bot" || "$committer" == "web-flow") ]]
 }
 
 # Require that own PR <number> holds exactly the one commit this workflow
 # publishes for <version>: its head <head-sha>, with the release message and
-# nothing after it, and proven to be the App's (signed, or recorded; see the
-# header). A PR with a second commit, another message, or a commit that only
-# names the bot as author holds changes the workflow did not write and is
-# never refreshed, retired or reported as unchanged.
+# nothing after it, and proven to be the App's by GitHub's verified signature
+# (see the header). A PR with a second commit, another message, or a commit
+# that only names the bot as author holds changes the workflow did not write
+# and is never refreshed, retired or reported as unchanged.
 # Usage: rs_require_unmodified_own_pr <repo> <number> <head-sha> <author> <version>
 rs_require_unmodified_own_pr() {
 	local repo="$1" number="$2" head="$3" author="$4" version="$5"
@@ -160,22 +119,11 @@ rs_require_unmodified_own_pr() {
 			"not ${author}'s release commit for ${version} with the message '${expected}' alone. ${RS_MODIFIED_RECOVERY}"
 		return 1
 	fi
-	case "$(rs_commit_evidence "$login" "$committer" "$verified" "$reason" "$author")" in
-	signed) return 0 ;;
-	unsigned)
-		if rs_host_signs_app_commits; then
-			rs_fail "version PR modified" "commit ${sha} of version PR #${number} names ${author} as its author but is not signed," \
-				"and every commit this workflow publishes carries GitHub's verified signature: someone else wrote it. ${RS_MODIFIED_RECOVERY}"
-			return 1
-		fi
-		rs_require_app_moved_head "$repo" "$number" "$author" || return 1
-		;;
-	*)
-		rs_fail "version PR modified" "commit ${sha} of version PR #${number} names ${author} as its author, but GitHub does not attribute it to the release App" \
-			"(committer ${committer}, signature ${reason}): someone else wrote it. ${RS_MODIFIED_RECOVERY}"
+	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author"; then
+		rs_fail "version PR modified" "commit ${sha} of version PR #${number} names ${author} as its author, but GitHub does not report it as signed by the release App" \
+			"(committer ${committer}, verified ${verified}, signature ${reason}): it is not proven to be the workflow's. ${RS_UNSIGNED_NOTE}. ${RS_MODIFIED_RECOVERY}"
 		return 1
-		;;
-	esac
+	fi
 }
 
 # Require that commit <sha>, the head of release branch <branch> that no open
@@ -205,8 +153,8 @@ rs_require_own_release_commit() {
 		rs_fail "release branch unreadable" "asked for commit ${sha} and got ${csha}"
 		return 1
 	fi
-	if [[ "$(rs_commit_evidence "$login" "$committer" "$verified" "$reason" "$author")" != "signed" ]]; then
-		why="its head commit is not proven to be the release workflow's (author ${login}, committer ${committer}, signature ${reason})"
+	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author"; then
+		why="its head commit is not proven to be the release workflow's (author ${login}, committer ${committer}, verified ${verified}, signature ${reason}). ${RS_UNSIGNED_NOTE}"
 	elif [[ "$message" != "chore(release): version ${version}" ]]; then
 		# @tsv writes a line break inside the message as the two characters \n.
 		why="its head commit is not the release commit for ${version} ('${message%%\\n*}')"
@@ -228,8 +176,11 @@ rs_require_own_release_commit() {
 }
 
 # Print "<sha> <version>" for every release of THIS tag family that is merged
-# and not tagged yet: a publish in flight. Starts from the release commits
-# without a <tag-prefix><version> tag (rs_unpublished_releases) and asks
+# and not tagged yet: a publish in flight. Starts from the newest release
+# commits in the history that have no <tag-prefix><version> tag
+# (rs_unpublished_releases: a bounded number, on either side of the newest
+# tag, so an earlier release that is still waiting for its tag is found
+# behind a later one that already has its own) and asks
 # GitHub which pull request each one came from, because the subject
 # "chore(release): version X" does not say which family it belongs to:
 #   - a pull request from <branch-prefix><version>  -> this family, in flight

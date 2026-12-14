@@ -27,7 +27,8 @@
 #   unsigned              - when present, GitHub reports the App's commits
 #                           without a signature (no web commit signing)
 #   events-<n>.json / .rc - reply and exit code of the event list of PR <n>
-#                           (default: no events)
+#                           (default: no events). Nothing reads it any more:
+#                           the stub answers so that a test can show that
 #   commit-<sha>.json / commit.read.rc - reply and exit code of one commit
 #                           (default: the commit on origin as the App's own)
 #   commit-pulls[-<sha>].json / commit-pulls.rc - reply and exit code of the
@@ -42,6 +43,10 @@
 # default 90) or patched (patched-<n>.json); labels land in labels.json.
 #   blob.corrupt / tree.corrupt - GitHub stores another object than was sent
 #   commit.rc             - exit code of the commit creation (it then fails)
+#   commit.date           - time of the commit GitHub creates; with it two
+#                           publications of one tree build the identical commit
+#   commit.verification   - what the commit creation says about the signature:
+#                           a JSON value, or "absent" for a reply without it
 #   on-commit             - script run on origin right after the commit was
 #                           created, before the branch is written
 #   create.rc             - exit code of the pull request creation
@@ -228,12 +233,28 @@ case "$*" in
 	[[ -f "$RS_GH/commit.rc" ]] && { echo "HTTP 500: Internal Server Error" >&2; exit "$(cat "$RS_GH/commit.rc")"; }
 	tree="$(jq -r '.tree' "$body")"
 	parent="$(jq -r '.parents[0]' "$body")"
+	# commit.date pins the commit's time: two commits of one tree, parent and
+	# message made in the same second are one and the same object.
+	if [[ -f "$RS_GH/commit.date" ]]; then
+		GIT_AUTHOR_DATE="$(cat "$RS_GH/commit.date")"
+		GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+		export GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+	fi
 	sha="$(jq -r '.message' "$body" | GIT_AUTHOR_NAME="$RS_BOT" GIT_AUTHOR_EMAIL=bot@example.invalid \
 		GIT_COMMITTER_NAME="$RS_BOT" GIT_COMMITTER_EMAIL=bot@example.invalid \
 		git -C "$RS_REMOTE" commit-tree "$tree" -p "$parent")"
 	echo "$sha" >>"$RS_GH/api-commits"
-	jq -n --arg sha "$sha" --arg tree "$tree" --arg parent "$parent" --argjson signature "$(signature)" \
-		'{sha: $sha, tree: {sha: $tree}, parents: [{sha: $parent}], verification: $signature}'
+	# commit.verification replaces what GitHub says about the signature: any
+	# JSON value, or the word "absent" for a reply without the field.
+	verification="$(signature)"
+	[[ -f "$RS_GH/commit.verification" ]] && verification="$(cat "$RS_GH/commit.verification")"
+	if [[ "$verification" == "absent" ]]; then
+		jq -n --arg sha "$sha" --arg tree "$tree" --arg parent "$parent" \
+			'{sha: $sha, tree: {sha: $tree}, parents: [{sha: $parent}]}'
+	else
+		jq -n --arg sha "$sha" --arg tree "$tree" --arg parent "$parent" --argjson signature "$verification" \
+			'{sha: $sha, tree: {sha: $tree}, parents: [{sha: $parent}], verification: $signature}'
+	fi
 	# on-commit: something happens on origin between the validation and the
 	# branch write (a test's script; its output is not part of the reply).
 	if [[ -f "$RS_GH/on-commit" ]]; then
@@ -471,9 +492,9 @@ rs_prepared_tree() {
 
 # Run record-release-baseline.sh in the run's checkout as it is now and print
 # the baseline: what the "Record release baseline" step hands the
-# revalidation. Usage: rs_record_baseline [tag-prefix]
+# revalidation. Usage: rs_record_baseline [tag-prefix] [bump]
 rs_record_baseline() {
-	(cd "$RS_WORK" && GITHUB_OUTPUT=/dev/null TAG_PREFIX="${1-v}" \
+	(cd "$RS_WORK" && GITHUB_OUTPUT=/dev/null TAG_PREFIX="${1-v}" BUMP_MODE="${2:-auto-from-commits}" \
 		"${PROJECT_ROOT}/scripts/ci/release/record-release-baseline.sh" 2>/dev/null) |
 		sed -n 's/^baseline=//p'
 }

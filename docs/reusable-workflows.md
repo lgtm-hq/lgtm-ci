@@ -2172,6 +2172,20 @@ belongs to the window. The one exception is the run's own doing: with
 `bump-change: supersede` it retires that very PR and then publishes its
 replacement.
 
+Two things make that binding hold to the end. With a
+`version-update-script`, the `prepare` job hands the PR it saw (number,
+version and head) and its window decision to the `version-pr` job, which
+runs after the hook: that job does not read a list of its own. If the PR was
+closed while the hook ran, or another one was opened in its place, the run
+stops red at the window step (`release-candidate-changed`); it never adopts
+the other PR and never treats the loss as "nothing to do". And a refresh
+outside the window is an update of that one PR by its number: the run
+publishes through `publish-version-pr.sh` (see **Publication from the
+validated state only** below), which requires the PR to be open at the
+validated head right before it writes the branch and never opens a pull
+request in its place. A PR that is closed in that last moment, with its
+branch left behind, gets nothing written and nothing recreated.
+
 The refusal of an unlisted actor happens in the window step, which reads and
 writes nothing. The run is red all the same, and for a caller with
 `auto-merge: true` every red run starts the `hold-auto-merge` job: it turns
@@ -2220,8 +2234,20 @@ that is in the queue, or whose queue state cannot be read, stops the run red
 at once (`version-pr-queued`, `merge-queue-unreadable`): it can merge from
 the queue whatever its auto-merge says, and the workflow never removes a PR
 from the queue. In the `version-pr` job the step then turns auto-merge off,
-reads it back as off and reads the queue once more. **Merge-time
-protection** below says what this hold cannot cover.
+reads it back as off and reads the queue once more.
+
+With a `version-update-script` that first check runs in the `prepare` job,
+whose token is read-only, and the hook job runs after it for as long as the
+caller's hook takes. `prepare` cannot turn auto-merge off, so it stops
+instead: an obsolete PR whose auto-merge is on, or whose state cannot be
+read, ends the run red before the hook starts (`version-pr-armed`,
+`version-pr-unreadable`). The hook therefore only ever runs beside an
+obsolete PR that is neither queued nor armed. For a caller with
+`auto-merge: true` the red run starts the `hold-auto-merge` job, which turns
+auto-merge off with its own token; **re-run all jobs** and the run goes on.
+A caller without `auto-merge: true` whose PR was armed by hand turns it off
+by hand. **Merge-time protection** below says what these holds cannot
+cover.
 
 The retirement itself happens in "Revalidate before publishing", right
 before the replacement is published and after the live state was read again:
@@ -2257,31 +2283,75 @@ commit counts as the workflow's own only when GitHub reports its signature
 as verified and both its author and its committer are the release App's bot
 (or GitHub's `web-flow` as committer). GitHub signs a commit that way only
 when it was created through the API with the App's token and no custom
-author, which is how the workflow publishes. On github.com an unsigned
-commit that names the bot is therefore refused. A GitHub Enterprise Server
-instance without web commit signing reports no signature at all; there an
-unsigned own PR is accepted when GitHub's event record of the pull request
-shows that nobody but the App ever force-pushed, deleted or restored its
-head. A branch without a pull request has no such record: on such an
-instance a leftover release branch must be deleted by hand before its
-version can be published again.
+author, which is how the workflow publishes.
+
+That signature is the only proof, on every server. An unsigned commit that
+names the bot, a commit for which GitHub reports no verification at all, and
+a pull request whose event history is empty or clean prove nothing about who
+wrote the head: a writer can put an unsigned commit with the bot's name and
+the release subject on the branch before the pull request exists, and no
+event of that pull request records it. Without the verified signature the
+workflow does not refresh a version PR, does not overwrite a release branch,
+does not retire an obsolete PR and does not call a PR unchanged or ready; it
+stops red (`version-pr-modified`, `release-branch-occupied`) and leaves the
+PR or branch to a person.
+
+**GitHub Enterprise Server without web commit signing.** Such an instance
+signs nothing an App creates, so the proof above can never be given there.
+`bump-change: supersede`, and the refresh of an open version PR outside a
+release window, do not work on it: the publication step refuses to write a
+commit GitHub did not verify (`release-commit-not-signed`), and an existing
+version PR is refused as unproven. With `release-window: scheduled` alone,
+a scheduled run still publishes through the `create-pull-request` action as
+a caller without the inputs does, but every other run that finds a version
+PR open ends red (`version-pr-modified`) without touching it. Turn on web
+commit signing for the instance, or leave both inputs unset there.
 
 **Publication from the validated state only.** A `supersede` caller's
-version PR is published by `publish-version-pr.sh`, not by the
+version PR, and the refresh of an open version PR by a run outside its
+release window, are published by `publish-version-pr.sh`, not by the
 `create-pull-request` action, which writes the release branch with whatever
-is there at that moment. The script makes the same signed commit through the
-API and then moves the branch only if it is still in the state the
-revalidation saw: not there yet, or at exactly the head that was checked.
-GitHub applies that condition itself, under its own lock on the branch. A
-commit that reached the branch in between is not overwritten: the run stops
-red (`release-branch-moved`), and the next run sees a PR that holds more
-than the workflow's commit and refuses it. A caller without `supersede`
-keeps the action and its behaviour.
+is there at that moment and opens a pull request when it finds none. The
+script makes the same signed commit through the API and:
+
+- requires GitHub's reply to say the commit is verified before anything
+  points at it. A reply that says false, or holds no verification, stops the
+  step red (`release-commit-not-signed`) with the branch unwritten. There is
+  no warning-and-continue and no exception for any server;
+- for an update, reads the pull request right before the write: it must
+  still be the workflow's own, open, at the head that was validated;
+- moves the branch only if it is still in the state the revalidation saw:
+  not there yet, or at exactly the head that was checked. GitHub applies
+  that condition itself, under its own lock on the branch;
+- takes git's own report as the proof that the branch was written, not its
+  exit status. When the branch already points at the very commit being
+  pushed (two publications within one second build the same commit object),
+  git sends nothing, asks the server for no condition and exits 0; the
+  script reads that as a branch someone else wrote and stops
+  (`release-branch-moved`);
+- updates that pull request by its number, or opens one when there was none
+  to update. A run outside its window opens one only as the replacement of
+  a PR it retired itself.
+
+A commit that reached the branch in between is not overwritten: the run
+stops red (`release-branch-moved`), and the next run sees a PR that holds
+more than the workflow's commit and refuses it. The post-publication check
+then reads the PR's commits from GitHub once more and hands the PR to review
+and auto-merge only with the verified signature of the release App on its
+one commit. A caller without `supersede` keeps the action and its behaviour
+for every run inside its window, and a caller with neither input for every
+run.
 
 Both opt-ins also turn on two guards against publishing beside another
 release. **Publish in flight:** when a release commit of the same tag family
 is merged and its tag does not exist yet, the run stops red
-(`publish-in-flight`) instead of computing a version beside it. **Release
+(`publish-in-flight`) instead of computing a version beside it. The newest
+ten release commits of the default branch are looked at, on both sides of
+the newest tag: a later release that already has its tag proves nothing
+about an earlier one that is still waiting for its own, so `1.1.0` merged
+and untagged is found behind a tagged `1.2.0`. A release commit that no pull
+request explains counts as in flight. Recovery is the tag: finish that
+release, or tag its commit by hand if it was abandoned. **Release
 baseline:** the run records the newest release tag and its commit right
 before it computes the version, and compares them again before it publishes.
 A release that was tagged in between (its version PR merged earlier, the tag
@@ -2290,14 +2360,29 @@ this run's changelog, with every other check reading the new, shorter range
 as clean; the run stops red (`release-baseline-changed`) instead. Re-run all
 jobs in both cases: the version is computed again from the current tag.
 
+The baseline is also the tag the version is computed from, and that is
+checked, not assumed. The automatic version (`bump: auto-from-commits`)
+starts at the newest stable tag named `vX.Y.Z` or bare `X.Y.Z`, whatever
+`tag-prefix` is; the changelog and the release checks start at the newest
+`<tag-prefix>X.Y.Z` tag. With either opt-in the run requires both to be the
+same tag at the same commit (or both absent) and stops red otherwise
+(`release-baseline-unsupported`), before anything is computed. Before it
+publishes it reads both again: a bare tag that arrived while the run
+prepared changes what the version would be computed from and is red like
+any other change (`release-baseline-changed`).
+
 **Merge-time protection.** The holds above are the workflow's best effort,
 not a guarantee. Between a merge to the
 default branch and the moment a run turns auto-merge off, an open version PR
 is still armed, and it is stale from that merge on. With a
-`version-update-script` the gap is longer: the `prepare` job holds a
-read-only token, so it can stop on a queued PR but cannot turn auto-merge
-off, and the PR stays armed until the `version-pr` job, after the hook has
-run. Only the caller's branch rules close this gap:
+`version-update-script` the `prepare` job holds a read-only token: it stops
+the run before the hook when the obsolete PR is queued, armed or unreadable,
+so the hook does not run beside a PR that can merge on its own. What it
+cannot see is a PR that someone arms or queues after that read, while the
+hook runs; the `version-pr` job holds it again before it builds anything,
+but not sooner. A stale version PR for the same version (a refresh, not a
+bump change) is not stopped on in `prepare` either. Only the caller's branch
+rules close these gaps:
 
 - **Require branches to be up to date before merging** on the default
   branch. A version PR built on an older tip then cannot merge, by hand or
@@ -2322,9 +2407,14 @@ is computed from the newest stable `vX.Y.Z` (or bare `X.Y.Z`) tag whatever
 `tag-prefix` is set, so it follows a family's own tags only for the default
 `tag-prefix: v`. Tags with another prefix never enter it, which is what
 keeps a `v` family's version independent of an `actions-v` family's
-releases. A family with another prefix is not computed from its own tags:
-give it its version with `bump: explicit`, and do not combine a release
-window with the automatic bump for it.
+releases. A family with another prefix is not computed from its own tags,
+and with a release window or `bump-change: supersede` that combination is
+refused, not tolerated: the run stops red at "Record release baseline"
+(`release-baseline-unsupported`) whenever the tag the version would be
+computed from is not the family's newest tag. Give such a family its
+version with `bump: explicit`. The same refusal meets the default prefix
+`v` in a repository whose only version tags are bare (`1.0.0`): tag the
+releases `v1.0.0`, or use `tag-prefix: ""`.
 
 **Recovery.** Every state below is safe to leave: nothing wrong can merge or
 be tagged from it.
@@ -2337,8 +2427,13 @@ be tagged from it.
 | Interrupted between retirement and replacement                                            | old PR closed, no version PR open                                                | the next window or an urgent dispatch publishes the replacement; re-running a `push` run does not, it is outside the window |
 | `version-pr-modified`                                                                     | the PR untouched, auto-merge off                                                 | move its extra changes to the default branch through their own PR, close it and delete its branch, then re-run              |
 | `release-baseline-changed`                                                                | nothing published                                                                | a release was tagged while the run prepared: **re-run all jobs**, the version is computed again from that tag               |
-| `release-candidate-changed`                                                               | nothing published; no version PR was created                                     | the PR the run was keeping current was closed or replaced: the next window or an urgent dispatch opens one                  |
+| `release-candidate-changed`                                                               | nothing published; no version PR was created, also not after a hook              | the PR the run was keeping current was closed or replaced: the next window or an urgent dispatch opens one                  |
 | `version-pr-queued`                                                                       | the obsolete PR in the merge queue, untouched; nothing built                     | take it out of the queue by hand, then re-run all jobs                                                                      |
+| `version-pr-armed`                                                                        | the obsolete PR with auto-merge on, untouched; the hook did not start            | with `auto-merge: true` the red run's hold job turns it off; otherwise turn it off by hand. Then re-run all jobs            |
+| `release-commit-not-signed`                                                               | nothing published; the release branch was not written                            | the server did not verify the App's commit: turn on web commit signing, or use `bump-change: refuse` without the window     |
+| `release-baseline-unsupported`                                                            | nothing computed or published                                                    | the version would start at another tag than the family's newest: use `bump: explicit`, or tag with the family's prefix      |
+| `version-pr-not-open`                                                                     | the PR to update was closed; its branch was not written and none was opened      | re-run all jobs: the run computes again without that PR                                                                     |
+| `publish-in-flight`                                                                       | nothing published; a release of this family is merged and not tagged             | finish that release or tag its commit; then re-run all jobs                                                                 |
 | `release-branch-occupied`                                                                 | a release branch with no pull request that the workflow did not write; untouched | move what it holds elsewhere, delete or rename the branch, then re-run all jobs                                             |
 | `release-branch-moved`                                                                    | the release branch changed after the validation; it was not overwritten          | look at what is on the branch, then re-run all jobs: the run refuses a PR that holds more than its own commit               |
 | `obsolete-version-pr-merged`                                                              | the old version's release commit is on the default branch                        | let it be tagged, then re-run: the next version is computed from that tag                                                   |

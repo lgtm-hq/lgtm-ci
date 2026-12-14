@@ -34,10 +34,22 @@
 # the step summary repeats it. The actor is github.triggering_actor, so a
 # re-run by someone else is authorized again on its own.
 #
-# version-pr also receives prepare's decision (PREPARE_PROCEED) when the
-# hook path ran: a no-op there stays a no-op here, because no hook diff was
-# built for this run. An own PR that appeared in between belongs to the run
-# that opened it.
+# version-pr also receives prepare's decision when the hook path ran
+# (PREPARE_RESULT=success with PREPARE_PROCEED, PREPARE_REASON and
+# PREPARE_CANDIDATES), and is bound to it:
+#   - a no-op there stays a no-op here, because no hook diff was built for
+#     this run. An own PR that appeared in between belongs to the run that
+#     opened it.
+#   - reason=open-candidate there: the open own PRs must still be exactly
+#     the ones prepare saw (number, version and head). Then this job goes on
+#     with prepare's candidates, not with a list of its own. A candidate that
+#     was closed, merged, replaced or moved while the hook ran is red
+#     ("release candidate changed"): this job never adopts another pull
+#     request and never turns the loss of the candidate into a green no-op
+#     or a new pull request.
+#   - scheduled or urgent there: this job must reach the same decision.
+#   - a decision that is missing, malformed or contradicts itself is red
+#     ("release window unreadable").
 #
 # Required environment variables:
 #   RELEASE_WINDOW - "" (no window) or scheduled
@@ -51,14 +63,17 @@
 #   GH_TOKEN       - Token for gh
 #
 # Optional environment variables:
-#   URGENT          - true when the caller passed urgent-release (default false)
-#   URGENT_ACTORS   - Logins allowed to use it, separated by commas or spaces
-#   ACTOR           - github.triggering_actor
-#   PREPARE_PROCEED - prepare's proceed output ("" when prepare did not run)
-#   REPO            - owner/name (default: GITHUB_REPOSITORY)
+#   URGENT             - true when the caller passed urgent-release (default false)
+#   URGENT_ACTORS      - Logins allowed to use it, separated by commas or spaces
+#   ACTOR              - github.triggering_actor
+#   PREPARE_RESULT     - needs.prepare.result ("" or skipped: prepare did not run)
+#   PREPARE_PROCEED    - prepare's proceed output ("" when prepare did not run)
+#   PREPARE_REASON     - prepare's reason output
+#   PREPARE_CANDIDATES - prepare's candidates output
+#   REPO               - owner/name (default: GITHUB_REPOSITORY)
 #
-# Outputs: proceed, reason, candidates (with reason=open-candidate),
-# failure-reason (on failure)
+# Outputs: proceed, reason, candidates (with reason=open-candidate; in
+# version-pr after prepare, prepare's own list), failure-reason (on failure)
 
 set -euo pipefail
 
@@ -80,6 +95,9 @@ source "$LIB_DIR/release_prs.sh"
 : "${URGENT_ACTORS:=}"
 : "${ACTOR:=}"
 : "${PREPARE_PROCEED:=}"
+: "${PREPARE_REASON:=}"
+: "${PREPARE_CANDIDATES:=}"
+: "${PREPARE_RESULT:=}"
 : "${DEFAULT_BRANCH:=}"
 : "${RELEASE_AUTHOR:=}"
 : "${BRANCH_PREFIX:=}"
@@ -118,6 +136,20 @@ if [[ -z "$EVENT_NAME" ]]; then
 	rs_fail "release window unreadable" "the event name is empty"
 	exit 1
 fi
+case "$PREPARE_RESULT" in
+"" | success | skipped) ;;
+*)
+	rs_fail "release window unreadable" "the prepare job ended as '${PREPARE_RESULT}'; this job does not decide after it"
+	exit 1
+	;;
+esac
+# Whether the prepare job decided before this one (the hook path). Any value
+# it handed over counts, so a decision that arrives in part is not read as
+# "prepare did not run".
+HANDED="false"
+if [[ "$PREPARE_RESULT" == "success" || -n "${PREPARE_PROCEED}${PREPARE_REASON}${PREPARE_CANDIDATES}" ]]; then
+	HANDED="true"
+fi
 
 if [[ -z "$RELEASE_WINDOW" ]]; then
 	if [[ "$URGENT" == "true" ]]; then
@@ -136,6 +168,41 @@ if [[ -z "$DEFAULT_BRANCH" || -z "$BRANCH_PREFIX" ]]; then
 		"an empty default branch means the '${EVENT_NAME}' event carries no repository"
 	exit 1
 fi
+
+if [[ "$HANDED" == "true" ]]; then
+	# One entry per pull request: <number>:<version or ->:<head-sha>.
+	CANDIDATE_RE='[1-9][0-9]*:[^ :]+:([0-9a-f]{40}|[0-9a-f]{64})'
+	CANDIDATES_RE="^${CANDIDATE_RE}( ${CANDIDATE_RE})*$"
+	COMPLETE="false"
+	case "${PREPARE_RESULT:-success}/${PREPARE_PROCEED}/${PREPARE_REASON}" in
+	success/true/scheduled | success/true/urgent | success/false/outside-window)
+		if [[ -z "$PREPARE_CANDIDATES" ]]; then
+			COMPLETE="true"
+		fi
+		;;
+	success/true/open-candidate)
+		if [[ "$PREPARE_CANDIDATES" =~ $CANDIDATES_RE ]]; then
+			COMPLETE="true"
+		fi
+		;;
+	esac
+	if [[ "$COMPLETE" != "true" ]]; then
+		rs_fail "release window unreadable" "the prepare job (result '${PREPARE_RESULT}') handed over proceed='${PREPARE_PROCEED}', reason='${PREPARE_REASON}'," \
+			"candidates='${PREPARE_CANDIDATES}': not a window decision this job can be bound to. Nothing was done. Re-run all jobs of this run"
+		exit 1
+	fi
+fi
+
+# Stop unless this job's decision <reason> is the one prepare made.
+# Usage: require_prepare_decided <reason>
+require_prepare_decided() {
+	if [[ "$HANDED" != "true" || "$PREPARE_REASON" == "$1" ]]; then
+		return 0
+	fi
+	rs_fail "release window changed" "the prepare job decided '${PREPARE_REASON}' for this run and this job decides '$1' for event '${EVENT_NAME}'." \
+		"Nothing was done. Re-run all jobs of this run"
+	exit 1
+}
 
 if [[ "$URGENT" == "true" ]]; then
 	if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
@@ -169,11 +236,13 @@ if [[ "$URGENT" == "true" ]]; then
 	github_annotation --title "urgent release" notice \
 		"${ACTOR} bypassed the release window (${RUN_URL}); every other release check runs as on a scheduled run"
 	add_github_summary "**Urgent release:** \`${ACTOR}\` bypassed the release window in ${RUN_URL}. Only the timing is bypassed."
+	require_prepare_decided "urgent"
 	emit "true" "urgent"
 	exit 0
 fi
 
 if [[ "$EVENT_NAME" == "schedule" ]]; then
+	require_prepare_decided "scheduled"
 	log_info "Scheduled release window: this run may open a version PR"
 	emit "true" "scheduled"
 	exit 0
@@ -182,13 +251,24 @@ fi
 # "list": an own PR with an odd head still counts as open, so the checks
 # that follow refuse it by name instead of this step reading it as none.
 OWN="$(rs_own_version_prs "$REPO" "$DEFAULT_BRANCH" "$RELEASE_AUTHOR" "$BRANCH_PREFIX" list)" || exit 1
-if [[ -n "$OWN" && "$PREPARE_PROCEED" != "false" ]]; then
+CANDIDATES=""
+if [[ "$HANDED" != "true" ]]; then
+	CANDIDATES="$(rs_candidate_ids "$OWN")"
+elif [[ "$PREPARE_REASON" == "open-candidate" ]]; then
+	# Bound to what prepare saw (#1870): the hook built its changes for that
+	# pull request. Another one that is open now, or none, ends the run here.
+	rs_require_same_candidates "$PREPARE_CANDIDATES" "$OWN" || exit 1
+	CANDIDATES="$PREPARE_CANDIDATES"
+else
+	# Stops unless prepare decided this run is outside the window.
+	require_prepare_decided "outside-window"
+fi
+if [[ -n "$CANDIDATES" ]]; then
 	NUMBERS="$(cut -d' ' -f1 <<<"$OWN" | sed 's/^/#/' | tr '\n' ' ')"
 	log_info "Outside the release window, but version PR ${NUMBERS}is open: it is kept current"
 	emit "true" "open-candidate"
 	# The run goes on for these pull requests only: the later steps compare
 	# the open own PRs with this list and stop when it no longer matches.
-	CANDIDATES="$(rs_candidate_ids "$OWN")"
 	set_github_output "candidates" "$CANDIDATES"
 	echo "candidates=$CANDIDATES"
 	exit 0

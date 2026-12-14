@@ -8,8 +8,12 @@ through for (the window step's ``candidates``), the state the release branch
 must still be in when a supersede caller's publication writes it
 (``expected-head``), and the publication step itself, which for a supersede
 caller is ``publish-version-pr.sh`` in place of the create-pull-request
-action. These tests evaluate the workflow's real ``if:`` and env expressions;
-the scripts' behaviour is in the bats suites under ``tests/bats``.
+action. The second round bound the version-pr job to the candidate the
+prepare job saw, sent every run outside its release window through that
+script as an update by number, made a verified signature a condition of
+``ready``, and told the baseline how the version is computed. These tests
+evaluate the workflow's real ``if:`` and env expressions; the scripts'
+behaviour is in the bats suites under ``tests/bats``.
 """
 
 from __future__ import annotations
@@ -455,3 +459,200 @@ def test_the_event_table_names_the_hold_job_for_a_denied_dispatch() -> None:
         "nothing read or written",
     )
     assert_that(section).does_not_contain("nothing read or written")
+
+
+# --- second review round: bound to the candidate, the signature, the bump mode -
+
+WINDOW_REASONS = ["", "scheduled", "urgent", "open-candidate"]
+PREPARE_CHECK_ENV = "DEFER_CONFLICTS"
+
+
+def _outside_window(reason: str) -> dict[str, Any]:
+    return {"steps.window.outputs.reason": reason}
+
+
+@pytest.mark.parametrize("bump_change", ["refuse", "supersede"])
+@pytest.mark.parametrize("reason", WINDOW_REASONS)
+def test_a_run_outside_its_window_never_reaches_the_action(
+    bump_change: str,
+    reason: str,
+) -> None:
+    """Outside the window the script publishes, whatever ``bump-change`` is.
+
+    The action opens a pull request when it finds none; a run outside its
+    window may only update the one it went on for.
+
+    Args:
+        bump_change: The ``bump-change`` input.
+        reason: The window step's ``reason`` output.
+    """
+    context = _opted_in("scheduled", bump_change) | PUBLISHING | _outside_window(reason)
+    by_script = bump_change == "supersede" or reason == "open-candidate"
+    writer = SCRIPT if by_script else ACTION
+    ran = [name for name in (ACTION, SCRIPT) if _runs("version-pr", name, context)]
+    assert_that(ran).is_equal_to([writer])
+    # The tooling is moved out only for the action, which commits the work tree.
+    assert_that(_runs("version-pr", STASH, context)).is_equal_to(not by_script)
+
+
+def test_the_script_is_told_what_it_may_do_outside_the_window() -> None:
+    """It learns the window reason and whether this run retired a PR."""
+    env = _step("version-pr", SCRIPT)["env"]
+    assert_that(env["WINDOW_REASON"]).is_equal_to("${{ steps.window.outputs.reason }}")
+    assert_that(env["SUPERSEDED_PR"]).is_equal_to(
+        "${{ steps.revalidate.outputs.superseded-pr }}",
+    )
+    text = (RELEASE / "publish-version-pr.sh").read_text(encoding="utf-8")
+    assert_that(text).contains(
+        '"$OUTSIDE_WINDOW" == "true" && -z "$PR_NUMBER" && -z "$SUPERSEDED_PR"',
+    )
+
+
+def test_the_script_requires_a_verified_commit_before_it_writes_the_branch() -> None:
+    """The refusal of an unverified commit comes before the branch write."""
+    text = (RELEASE / "publish-version-pr.sh").read_text(encoding="utf-8")
+    refusal = text.index('rs_fail "release commit not signed"')
+    write = text.index('--force-with-lease="refs/heads/${BRANCH}:${LEASE}"')
+    assert_that(refusal).is_less_than(write)
+    # No warning path and no host exception are left.
+    assert_that(text).does_not_contain("github_annotation")
+    assert_that(text).does_not_contain("rs_host_signs_app_commits")
+    # The write is confirmed from git's own report, not from its exit status.
+    assert_that(text).contains("--porcelain")
+
+
+@pytest.mark.parametrize(
+    ("window", "bump_change", "reason", "expected"),
+    [
+        ("", "refuse", "", "false"),
+        ("scheduled", "refuse", "scheduled", "false"),
+        ("scheduled", "refuse", "urgent", "false"),
+        ("scheduled", "refuse", "open-candidate", "true"),
+        ("", "supersede", "", "true"),
+        ("scheduled", "supersede", "scheduled", "true"),
+        ("scheduled", "supersede", "open-candidate", "true"),
+    ],
+)
+def test_ready_needs_a_verified_signature_wherever_the_script_publishes(
+    window: str,
+    bump_change: str,
+    reason: str,
+    expected: str,
+) -> None:
+    """``REQUIRE_SIGNED`` follows the rule that picks the publication step.
+
+    Args:
+        window: The ``release-window`` input.
+        bump_change: The ``bump-change`` input.
+        reason: The window step's ``reason`` output.
+        expected: The rendered ``REQUIRE_SIGNED``.
+    """
+    context = _opted_in(window, bump_change) | _outside_window(reason)
+    env = _step("version-pr", VERIFY)["env"]
+    assert_that(_render(env["REQUIRE_SIGNED"], context)).is_equal_to(expected)
+    by_script = _runs("version-pr", SCRIPT, context | PUBLISHING)
+    assert_that(by_script).is_equal_to(expected == "true")
+
+
+def test_auto_merge_is_enabled_only_for_a_pr_the_check_called_ready() -> None:
+    """The signature check sits in the step whose ``ready`` gates auto-merge."""
+    condition = str(_step("version-pr", "Enable auto-merge")["if"])
+    assert_that(condition).contains("steps.verify-pr.outputs.ready == 'true'")
+    text = (RELEASE / "verify-published-version-pr.sh").read_text(encoding="utf-8")
+    proof = text.index("rs_require_unmodified_own_pr")
+    ready = text.index('emit "true" "ready"')
+    assert_that(proof).is_less_than(ready)
+
+
+def test_prepare_hands_its_window_reason_and_candidates_to_version_pr() -> None:
+    """version-pr is bound to what prepare saw, not to a list of its own."""
+    outputs = _workflow()["jobs"]["prepare"]["outputs"]
+    assert_that(outputs["window-reason"]).is_equal_to(
+        "${{ steps.window.outputs.reason }}",
+    )
+    assert_that(outputs["window-candidates"]).is_equal_to(
+        "${{ steps.window.outputs.candidates }}",
+    )
+    env = _step("version-pr", WINDOW)["env"]
+    assert_that(env["PREPARE_RESULT"]).is_equal_to("${{ needs.prepare.result }}")
+    assert_that(env["PREPARE_PROCEED"]).is_equal_to(
+        "${{ needs.prepare.outputs.window-proceed }}",
+    )
+    assert_that(env["PREPARE_REASON"]).is_equal_to(
+        "${{ needs.prepare.outputs.window-reason }}",
+    )
+    assert_that(env["PREPARE_CANDIDATES"]).is_equal_to(
+        "${{ needs.prepare.outputs.window-candidates }}",
+    )
+    # prepare decides first: it is handed nothing.
+    prepare_env = _step("prepare", WINDOW)["env"]
+    for name in env:
+        if name.startswith("PREPARE_"):
+            assert_that(prepare_env).does_not_contain_key(name)
+    # The later steps of version-pr read this job's window output, which for
+    # a bound run is prepare's list.
+    for name in (PR_CHECK, REVALIDATE):
+        later = _step("version-pr", name)["env"]
+        assert_that(later["WINDOW_CANDIDATES"]).is_equal_to(
+            "${{ steps.window.outputs.candidates }}",
+        )
+
+
+@pytest.mark.parametrize("job", COMPUTING_JOBS)
+def test_the_baseline_knows_how_the_version_is_computed(job: str) -> None:
+    """The bump mode reaches the baseline step of both jobs.
+
+    Args:
+        job: A job that computes a version.
+    """
+    env = _step(job, BASELINE)["env"]
+    assert_that(env["BUMP_MODE"]).is_equal_to("${{ inputs.bump }}")
+    assert_that(env["TAG_PREFIX"]).is_equal_to("${{ inputs.tag-prefix }}")
+
+
+def test_the_revalidation_reads_the_calculation_tag_again() -> None:
+    """It gets the same bump mode the baseline was recorded with."""
+    env = _step("version-pr", REVALIDATE)["env"]
+    assert_that(env["BUMP_MODE"]).is_equal_to("${{ inputs.bump }}")
+    text = (RELEASE / "revalidate-version-pr.sh").read_text(encoding="utf-8")
+    assert_that(text).contains('rs_calculation_baseline "$BASE_SHA"')
+    record = (RELEASE / "record-release-baseline.sh").read_text(encoding="utf-8")
+    assert_that(record).contains('rs_run_baseline HEAD "$TAG_PREFIX" "$BUMP_MODE"')
+
+
+def test_prepare_stops_on_an_armed_pr_with_a_read_only_token() -> None:
+    """The hook job starts only after prepare's PR check; prepare cannot write."""
+    job = _workflow()["jobs"]["prepare"]
+    assert_that(job["permissions"]).is_equal_to(
+        {"contents": "read", "pull-requests": "read"},
+    )
+    env = _step("prepare", PR_CHECK)["env"]
+    assert_that(env[PREPARE_CHECK_ENV]).is_equal_to("true")
+    assert_that(env).does_not_contain_key("HOLD_AUTO_MERGE")
+    hook = _workflow()["jobs"]["version-update-hook"]
+    assert_that(hook["needs"]).is_equal_to(["prepare"])
+    assert_that(str(hook["if"])).is_equal_to(
+        "needs.prepare.outputs.hook-needed == 'true'",
+    )
+    # A failed PR check leaves no output that could start the hook.
+    assert_that(str(job["outputs"]["hook-needed"])).contains(
+        "steps.check-pr.outputs.pr-exists == 'false'",
+    )
+    text = (RELEASE / "check-existing-version-pr.sh").read_text(encoding="utf-8")
+    armed = text.index('rs_fail "version PR armed"')
+    passed_on = text.index('set_github_output "obsolete-pr-number"')
+    assert_that(armed).is_less_than(passed_on)
+
+
+def test_a_red_prepare_starts_the_hold_job_for_an_auto_merge_caller() -> None:
+    """The existing hold job is what turns an armed obsolete PR off."""
+    condition = str(_workflow()["jobs"][HOLD_JOB]["if"])
+    context = {
+        "inputs.auto-merge": True,
+        "needs.prepare.result": "failure",
+        "needs.version-update-hook.result": "skipped",
+        "needs.version-pr.result": "skipped",
+    }
+    assert_that(bool(gha_expr.evaluate(condition, context))).is_true()
+    without = context | {"inputs.auto-merge": False}
+    assert_that(bool(gha_expr.evaluate(condition, without))).is_false()

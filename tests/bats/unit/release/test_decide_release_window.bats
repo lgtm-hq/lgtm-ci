@@ -220,24 +220,181 @@ writes() {
 	assert_output --partial "::error title=version PR lookup misconfigured::"
 }
 
+# --- version-pr after prepare (the hook path) ---------------------------------
+
+# What prepare hands over. Usage: after_prepare <proceed> <reason> [candidates]
+after_prepare() {
+	printf '%s\n' "PREPARE_RESULT=success" "PREPARE_PROCEED=$1" "PREPARE_REASON=$2" "PREPARE_CANDIDATES=${3:-}"
+}
+
+# run_window with prepare's hand-over. Usage: run_after <event> <proceed> <reason> <candidates> [NAME=VALUE...]
+run_after() {
+	local event="$1" proceed="$2" reason="$3" candidates="$4"
+	shift 4
+	run_window "$event" PREPARE_RESULT=success PREPARE_PROCEED="$proceed" PREPARE_REASON="$reason" \
+		PREPARE_CANDIDATES="$candidates" "$@"
+}
+
+failure_reason() {
+	sed -n 's/^failure-reason=//p' "$GITHUB_OUTPUT" | tail -n 1
+}
+
+OTHER_SHA="2222222222222222222222222222222222222222"
+
 @test "version-pr keeps prepare's no-op: a PR that appeared since belongs to the run that opened it" {
 	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
-	run_window push PREPARE_PROCEED=false
+	run_after push false outside-window ""
 	assert_success
 	assert_line "proceed=false"
 	assert_line "reason=outside-window"
+	refute_output --partial "candidates="
 }
 
-@test "version-pr decides again after prepare proceeded: the PR is gone, so it is a no-op" {
-	run_window push PREPARE_PROCEED=true
+@test "version-pr is bound to prepare's candidate: the same PR at the same head goes on with prepare's list" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
 	assert_success
-	assert_line "proceed=false"
+	assert_line "proceed=true"
+	assert_line "reason=open-candidate"
+	assert_line "candidates=42:1.0.1:${HEAD_SHA}"
+	assert_equal "$(writes)" ""
+}
+
+@test "the candidate was closed while the hook ran: red, not a green no-op and no new pull request" {
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::this run is outside the release window and went on only to keep version PR #42 (1.0.1 at ${HEAD_SHA}) current"
+	assert_output --partial "the open version PRs are now: none"
+	refute_output --partial "proceed="
+	refute_output --partial "candidates="
+	assert_equal "$(failure_reason)" "release-candidate-changed"
+	assert_equal "$(writes)" ""
+}
+
+@test "the candidate was closed and another PR opened while the hook ran: the new one is not adopted" {
+	# PR A (#42) is gone; PR B (#57) for the same version is open in its place.
+	rs_set_pulls "$(rs_pr_json 57 release/v1.0.1 "$OTHER_SHA")"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::"
+	assert_output --partial "the open version PRs are now: #57 (1.0.1 at ${OTHER_SHA})"
+	refute_output --partial "candidates="
+	refute_output --partial "proceed=true"
+	assert_equal "$(failure_reason)" "release-candidate-changed"
+}
+
+@test "the candidate's head moved while the hook ran: same number, another commit: red" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$OTHER_SHA")"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::"
+	refute_output --partial "proceed=true"
+}
+
+@test "a second version PR appeared beside the candidate while the hook ran: red" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")" "$(rs_pr_json 57 release/v1.1.0 "$OTHER_SHA")"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::"
+}
+
+@test "the open PRs cannot be read after prepare: red, the binding is not skipped" {
+	echo 1 >"$RS_GH/pulls.rc"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=pull request lookup failed::"
+	refute_output --partial "proceed="
+}
+
+@test "prepare proceeded on a schedule: version-pr reaches the same decision and reads no PR" {
+	run_after schedule true scheduled ""
+	assert_success
+	assert_line "reason=scheduled"
+	assert_equal "$(cat "$RS_GH/calls.log")" ""
+}
+
+@test "prepare decided for another event than this job sees: red" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_after push true scheduled ""
+	assert_failure
+	assert_output --partial "::error title=release window changed::the prepare job decided 'scheduled' for this run and this job decides 'outside-window' for event 'push'"
+	refute_output --partial "proceed="
+	run_after schedule true open-candidate "42:1.0.1:${HEAD_SHA}"
+	assert_failure
+	assert_output --partial "::error title=release window changed::the prepare job decided 'open-candidate' for this run and this job decides 'scheduled'"
+	run_after schedule false outside-window ""
+	assert_failure
+	assert_output --partial "::error title=release window changed::"
 }
 
 @test "prepare's decision does not weaken the urgent authorization in version-pr" {
-	run_window workflow_dispatch URGENT=true URGENT_ACTORS=alice ACTOR=mallory PREPARE_PROCEED=true
+	run_after workflow_dispatch true urgent "" URGENT=true URGENT_ACTORS=alice ACTOR=mallory
 	assert_failure
 	assert_output --partial "::error title=urgent release not authorized::"
+}
+
+@test "prepare's urgent decision holds for the authorized actor in version-pr" {
+	run_after workflow_dispatch true urgent "" URGENT=true URGENT_ACTORS=alice ACTOR=alice
+	assert_success
+	assert_line "reason=urgent"
+}
+
+@test "a hand-over that is incomplete or contradicts itself is red, never read as 'prepare did not run'" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	local case_
+	# proceed | reason | candidates
+	for case_ in \
+		"true||" \
+		"|open-candidate|42:1.0.1:${HEAD_SHA}" \
+		"||42:1.0.1:${HEAD_SHA}" \
+		"true|open-candidate|" \
+		"true|scheduled|42:1.0.1:${HEAD_SHA}" \
+		"false|open-candidate|42:1.0.1:${HEAD_SHA}" \
+		"true|outside-window|" \
+		"false|scheduled|" \
+		"true|window-disabled|" \
+		"true|open-candidate|42:1.0.1:abc" \
+		"true|open-candidate|42:1.0.1:${HEAD_SHA} " \
+		"true|open-candidate|x:1.0.1:${HEAD_SHA}" \
+		"true|open-candidate|42:1.0.1:${HEAD_SHA};57:1.0.1:${OTHER_SHA}"; do
+		IFS='|' read -r proceed reason candidates <<<"$case_"
+		run_window push PREPARE_PROCEED="$proceed" PREPARE_REASON="$reason" PREPARE_CANDIDATES="$candidates"
+		assert_failure
+		assert_output --partial "::error title=release window unreadable::"
+		refute_line --regexp '^proceed='
+	done
+}
+
+@test "prepare succeeded and handed over nothing: red, this job does not decide on its own" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_window push PREPARE_RESULT=success
+	assert_failure
+	assert_output --partial "::error title=release window unreadable::the prepare job (result 'success') handed over proceed='', reason='', candidates=''"
+	refute_line --regexp '^proceed='
+}
+
+@test "prepare was skipped (no hook): this job decides on its own, as before" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_window push PREPARE_RESULT=skipped
+	assert_success
+	assert_line "reason=open-candidate"
+	assert_line "candidates=42:1.0.1:${HEAD_SHA}"
+}
+
+@test "a skipped prepare that still hands something over, or a failed one, is refused" {
+	run_window push PREPARE_RESULT=skipped PREPARE_PROCEED=true PREPARE_REASON=scheduled
+	assert_failure
+	assert_output --partial "::error title=release window unreadable::"
+	run_window push PREPARE_RESULT=failure
+	assert_failure
+	assert_output --partial "::error title=release window unreadable::the prepare job ended as 'failure'"
+}
+
+@test "two candidates from prepare, both still open at the same heads: bound to both" {
+	rs_set_pulls "$(rs_pr_json 57 release/v1.1.0 "$OTHER_SHA")" "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_after push true open-candidate "42:1.0.1:${HEAD_SHA} 57:1.1.0:${OTHER_SHA}"
+	assert_success
+	assert_line "candidates=42:1.0.1:${HEAD_SHA} 57:1.1.0:${OTHER_SHA}"
 }
 
 @test "a malformed decision from prepare fails" {

@@ -31,11 +31,16 @@
 # unreadable"), because it can merge from the queue whatever its auto-merge
 # says and the workflow never removes one from it. With HOLD_AUTO_MERGE=true
 # (the write token) its auto-merge is then turned off, read back as off, and
-# the queue is read once more. prepare holds a read-only token: it can stop
-# on a queued PR but cannot turn auto-merge off, so with a hook the PR stays
-# armed until the version-pr job, after the hook. Only the caller's branch
-# rule closes that gap; see "Merge-time protection" in
-# docs/reusable-workflows.md.
+# the queue is read once more. prepare holds a read-only token and the hook
+# job runs after it: it cannot turn auto-merge off, so it also stops red
+# ("version PR armed") when that PR's auto-merge is on or cannot be read. The
+# hook job therefore only ever starts beside an obsolete PR that is neither
+# queued nor armed. The red run starts the hold-auto-merge job for a caller
+# with auto-merge: true, which turns auto-merge off with its own token;
+# "Re-run all jobs" then goes on. What is left is a PR armed or queued by
+# someone after this read; the version-pr job holds it before it builds
+# anything, and only the caller's branch rule covers the time in between.
+# See "Merge-time protection" in docs/reusable-workflows.md.
 #
 # With WINDOW_REASON=open-candidate (#1870) the run is outside its release
 # window and goes on only for the version PRs the window step saw
@@ -164,11 +169,25 @@ elif [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
 				exit 1
 			fi
 		else
-			# Read-only token (prepare): it can stop, it cannot hold.
+			# Read-only token (prepare): it can stop, it cannot hold. So it
+			# stops on everything a hold would have to undo: the hook job
+			# runs next, for as long as the caller's hook takes, and a PR
+			# that is queued or armed can merge in that time.
 			QUEUED="$(rs_pr_queued "$REPO" "$PR_NUMBER")" || exit 1
 			if [[ "$QUEUED" != "false" ]]; then
 				rs_fail "version PR queued" "obsolete version PR #${PR_NUMBER} for ${PR_VERSION} is in the merge queue and can still merge from it" \
 					"under its lower version; this run computed ${NEXT_VERSION}. ${STOPPED}"
+				exit 1
+			fi
+			# Auto-merge, read after the queue: a PR that is neither queued
+			# nor armed cannot merge on its own. An unreadable state is red
+			# (rs_own_pr_detail), never "off".
+			DETAIL="$(rs_own_pr_detail "$REPO" "$PR_NUMBER" "$RELEASE_AUTHOR" \
+				"${BRANCH_PREFIX}${PR_VERSION}" "$DEFAULT_BRANCH")" || exit 1
+			if [[ "${DETAIL##* }" != "off" ]]; then
+				rs_fail "version PR armed" "obsolete version PR #${PR_NUMBER} for ${PR_VERSION} has auto-merge on and could merge under its lower version" \
+					"while the version update hook runs; this run computed ${NEXT_VERSION}, and this job's read-only token cannot turn auto-merge off." \
+					"Nothing was built or published. Turn auto-merge off on #${PR_NUMBER} (with auto-merge: true the hold-auto-merge job of this red run does it), then re-run all jobs of this run"
 				exit 1
 			fi
 		fi

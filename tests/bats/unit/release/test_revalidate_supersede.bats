@@ -449,7 +449,10 @@ call_line() {
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
 	jq -n '[{number: 41, head: {ref: "release/cli/v1.0.1"}}]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline cli/v)" TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	# A family with its own prefix beside v tags gives its version (bump:
+	# explicit); the automatic bump is refused for it.
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline cli/v explicit)" BUMP_MODE=explicit \
+		TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
 	assert_failure
 	assert_output --partial "::error title=publish in flight::the release of cli/v1.0.1 is merged and its tag does not exist yet, so version 1.1.0 would repeat its changes."
 	refute_output --partial "publish=true"
@@ -467,6 +470,161 @@ call_line() {
 	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_success
 	assert_line "publish=true"
+}
+
+# An earlier release whose tag is still missing, behind a later release that
+# already has its own: v1.0.0, then 1.0.1 merged and not tagged, then 1.1.0
+# merged and tagged, then the fix this run releases as 1.1.1. The newest tag
+# (v1.1.0) is reachable and hides nothing. Sets BASE and TREE; prints the
+# 1.0.1 release commit.
+older_untagged_newer_tagged() {
+	local older
+	rs_land "chore(release): version 1.0.1 (#41)"
+	older="$(rs_remote_tip)"
+	rs_land "feat: the next feature"
+	rs_land "chore(release): version 1.1.0 (#42)"
+	rs_land_tag v1.1.0
+	rs_land "fix: after the newer release"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	printf '%s\n' "$older"
+}
+
+# This run's own version in that history. Usage: run_next <args...>
+run_next() {
+	run_revalidate NEXT_VERSION=1.1.1 BRANCH=release/v1.1.1 PUBLISH_GUARD=true "$@"
+}
+
+@test "publish in flight: an earlier release is still untagged behind a newer tagged one: red, nothing published" {
+	local older
+	older="$(older_untagged_newer_tagged)"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	# The newest stable tag is the newer release's, and it is reachable.
+	assert_equal "$(record_baseline)" "v1.1.0@$(git -C "$RS_REMOTE" rev-parse 'v1.1.0^{commit}')"
+	run_next RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of v1.0.1 is merged and its tag does not exist yet"
+	refute_output --partial "publish=true"
+	run grep -c '^failure-reason=publish-in-flight$' "$GITHUB_OUTPUT"
+	assert_output "1"
+	# The older release commit is the one that was looked up.
+	assert_equal "$(calls "repos/${RS_REPO}/commits/${older}/pulls" | grep -c .)" "1"
+}
+
+@test "publish in flight: the earlier release gets its tag: the same history publishes" {
+	local older
+	older="$(older_untagged_newer_tagged)"
+	rs_land_tag v1.0.1 "$older"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	run_next RELEASE_BASELINE="$(record_baseline)"
+	assert_success
+	assert_line "publish=true"
+	assert_equal "$(calls '/commits/[0-9a-f]+/pulls')" ""
+}
+
+@test "publish in flight: an earlier untagged release of another tag family behind a newer tag is not this family's" {
+	local older
+	older="$(older_untagged_newer_tagged)"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	jq -n '[{number: 41, head: {ref: "release/actions-v1.0.1"}}]' >"$RS_GH/commit-pulls-${older}.json"
+	run_next RELEASE_BASELINE="$(record_baseline)"
+	assert_success
+	assert_line "publish=true"
+}
+
+@test "publish in flight: an earlier untagged release that no pull request explains is in flight (fail closed)" {
+	local older
+	older="$(older_untagged_newer_tagged)"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	echo '[]' >"$RS_GH/commit-pulls-${older}.json"
+	run_next RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of v1.0.1"
+	refute_output --partial "publish=true"
+}
+
+@test "publish in flight: the earlier release's pull requests cannot be read: red, never 'nothing in flight'" {
+	older_untagged_newer_tagged >/dev/null
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	echo 1 >"$RS_GH/commit-pulls.rc"
+	run_next RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=release lookup failed::"
+	refute_output --partial "publish=true"
+}
+
+@test "publish in flight: two unfinished releases on both sides of the newest tag are both named" {
+	older_untagged_newer_tagged >/dev/null
+	rs_land "chore(release): version 1.1.1 (#43)"
+	rs_land "fix: after both"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	run_revalidate NEXT_VERSION=1.1.2 BRANCH=release/v1.1.2 PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of v1.1.1 v1.0.1 is merged"
+}
+
+# Land <count> releases after the history so far, each one tagged:
+# 2.0.<n> for n = 1..<count>.
+land_tagged_releases() {
+	local n
+	for ((n = 1; n <= $1; n++)); do
+		rs_land "chore(release): version 2.0.${n} (#$((100 + n)))"
+		rs_land_tag "v2.0.${n}"
+	done
+}
+
+@test "publish in flight: the scan is bounded: the tenth-newest release commit is still seen, the eleventh is not" {
+	rs_land "chore(release): version 1.0.1 (#41)"
+	# Nine newer releases, all tagged: the untagged one is the tenth-newest.
+	land_tagged_releases 9
+	rs_land "fix: after nine releases"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	run_revalidate NEXT_VERSION=2.0.10 BRANCH=release/v2.0.10 PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of v1.0.1"
+	# One more tagged release pushes it out of the bound.
+	rs_land "chore(release): version 2.0.10 (#110)"
+	rs_land_tag v2.0.10
+	rs_land "fix: after ten releases"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	: >"$RS_GH/calls.log"
+	run_revalidate NEXT_VERSION=2.0.11 BRANCH=release/v2.0.11 PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_success
+	assert_line "publish=true"
+	assert_equal "$(calls '/commits/[0-9a-f]+/pulls')" ""
+}
+
+@test "publish in flight: a commit that only quotes a release subject in its body is not a release" {
+	(
+		cd "$RS_OTHER" || exit 1
+		git pull -q --no-rebase origin main
+		git commit -q --allow-empty -m "docs: explain the release commit" -m "chore(release): version 9.9.9"
+		git push -q origin main
+	)
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_success
+	assert_line "publish=true"
+	assert_equal "$(calls '/commits/[0-9a-f]+/pulls')" ""
 }
 
 @test "publish guard: a late duplicate release commit of a tagged version is not in flight" {
