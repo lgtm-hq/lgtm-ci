@@ -21,8 +21,10 @@
 # With BUMP_CHANGE=supersede (#1870) one own PR for a LOWER stable version is
 # not a conflict: the run goes on (pr-number empty, obsolete-pr-number and
 # obsolete-pr-version set) and revalidate-version-pr.sh retires that PR right
-# before it publishes the replacement. Nothing is written here. A PR for a
-# higher version, or a prerelease on either side, is refused as before.
+# before it publishes the replacement. The only write here is with
+# HOLD_AUTO_MERGE=true: auto-merge is turned off on that PR and read back as
+# off, so it cannot merge while the replacement is built. A PR for a higher
+# version, or a prerelease on either side, is refused as before.
 #
 # Conflicts (another version, several) and the token:
 #   HOLD_AUTO_MERGE=true - (write token) turn auto-merge off and read it
@@ -118,8 +120,13 @@ if ((COUNT > 1)); then
 	CONFLICT="several"
 elif [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
 	if [[ "$BUMP_CHANGE" == "supersede" ]] && rs_stable_version_higher "$NEXT_VERSION" "$PR_VERSION"; then
-		# Not decided here (#1870): the retirement is a write and belongs
-		# right before publication, after the live state was read again.
+		# Not retired here (#1870): the close belongs right before
+		# publication, after the live state was read again. With the write
+		# token its auto-merge is turned off now, so it cannot merge under
+		# its lower version while this run builds the replacement.
+		if [[ "${HOLD_AUTO_MERGE:-false}" == "true" ]]; then
+			rs_hold_own_prs "$REPO" "$MATCHES" "$RELEASE_AUTHOR" "$BRANCH_PREFIX" "$DEFAULT_BRANCH" || exit 1
+		fi
 		log_info "Version PR #${PR_NUMBER} for ${PR_VERSION} is obsolete: this run computed ${NEXT_VERSION}; it is retired before the replacement is published"
 		emit "" "" ""
 		set_github_output "obsolete-pr-number" "$PR_NUMBER"

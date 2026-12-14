@@ -2082,7 +2082,8 @@ name: Release Version PR
   schedule:
     # The daily window: 06:00 UTC. GitHub evaluates cron in UTC only.
     - cron: "0 6 * * *"
-  # Keeps an open version PR current between windows; creates none.
+  # Keeps an open version PR current between windows (refreshes it, or
+  # retires and replaces it when the bump grew); opens none when none is open.
   push:
     branches: [main]
   workflow_dispatch:
@@ -2162,14 +2163,18 @@ until the next green run enables it again.
 **Bump changes (`bump-change: supersede`).** A version PR for `0.120.1` is
 open and a feature lands: the next run computes `0.121.0`. With the default
 `refuse` the run stops red (`other-version-pr-open`) and someone closes the
-PR by hand. With `supersede` the run does it, in "Revalidate before
-publishing", right before the replacement is published and after the live
-state was read again:
+PR by hand. With `supersede` the run does it. As soon as the `version-pr`
+job finds the obsolete PR ("Check existing version PR") it turns auto-merge
+off on it, so it cannot merge under its lower version while the replacement
+is built. The retirement itself happens in "Revalidate before publishing",
+right before the replacement is published and after the live state was read
+again:
 
 1. it proves the open PR unmodified: exactly one commit, the PR head,
    authored by the release App's bot, with the release subject;
 2. it refuses a PR in the merge queue, which could still merge from there;
-3. it turns auto-merge off and reads it back as off;
+3. it turns auto-merge off, reads it back as off, and reads the merge queue
+   once more;
 4. it closes the PR with a comment that names the new version and links the
    replacement's branch, and reads it back as closed and not merged;
 5. only then is one PR for the new version published, verified and (when
@@ -2207,7 +2212,7 @@ be tagged from it.
 | Interrupted between retirement and replacement                                            | old PR closed, no version PR open                         | the next window or an urgent dispatch publishes the replacement; re-running a `push` run does not, it is outside the window |
 | `version-pr-modified`                                                                     | the PR untouched, auto-merge off                          | move its extra changes to the default branch through their own PR, close it, then re-run                                    |
 | `obsolete-version-pr-merged`                                                              | the old version's release commit is on the default branch | let it be tagged, then re-run: the next version is computed from that tag                                                   |
-| Unauthorized urgent dispatch                                                              | nothing changed                                           | a listed actor dispatches, or wait for the window                                                                           |
+| Unauthorized urgent dispatch                                                              | nothing published; auto-merge off with `auto-merge: true` | a listed actor dispatches, or wait for the window                                                                           |
 
 **Rollback.** Remove `release-window` and `bump-change` (and the `schedule`
 trigger and dispatch input, if nothing else uses them). The next run behaves

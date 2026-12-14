@@ -76,7 +76,8 @@ quietly() {
 	local log rc=0
 	log="$(GITHUB_OUTPUT="" "$@" 2>&1 >/dev/null)" || rc=$?
 	if [[ -n "$log" ]]; then
-		printf '%s\n' "${log//::error /error: }" >&2
+		# "::error" without the space: the untitled form ::error:: too.
+		printf '%s\n' "${log//::error/error:}" >&2
 	fi
 	return "$rc"
 }

@@ -158,7 +158,8 @@ case "$*" in
 "api repos/"*"/commits/"*"/pulls"*)
 	# Pull requests of a commit (#1870): commit-pulls-<sha>.json, else
 	# commit-pulls.json for any commit, else the release branch the
-	# commit's subject names (this tag family's own release).
+	# commit's subject names (this tag family's own release). A commit
+	# that is not a release commit came from no pull request: [].
 	all="$*"
 	sha="${all##*/commits/}"
 	sha="${sha%%/*}"
@@ -169,7 +170,11 @@ case "$*" in
 	else
 		subject="$(git -C "$RS_REMOTE" log -1 --format=%s "$sha" 2>/dev/null)"
 		version="$(sed -n -E 's/^chore\(release\): version ([^ ]+).*$/\1/p' <<<"$subject")"
-		jq -n --arg ref "release/v$version" '[{number: 1, head: {ref: $ref}}]'
+		if [[ -n "$version" ]]; then
+			jq -n --arg ref "release/v$version" '[{number: 1, head: {ref: $ref}}]'
+		else
+			echo '[]'
+		fi
 	fi
 	exit "$(cat "$RS_GH/commit-pulls.rc" 2>/dev/null || echo 0)"
 	;;
@@ -282,14 +287,18 @@ rs_push_release_branch() {
 
 # Stand in for the publication step (#1870): push the release branch for
 # <version> on <parent> and make it open own PR <number>, replacing an
-# earlier entry with that number and keeping every other open PR. Prints
-# the head SHA.
+# earlier entry with that number and keeping every other open PR. Every
+# staged reply for that number (detail, retarget, queue, commits) is
+# cleared, so one phase's fixture never answers the next. Prints the head
+# SHA.
 # Usage: rs_publish_pr <number> <version> <parent> [content] [auto]
 rs_publish_pr() {
 	local head entry
 	head="$(rs_push_release_branch "$2" "$3" "${4:-release $2}")"
 	entry="$(rs_pr_json "$1" "release/v$2" "$head" "" "" "" "${5:-off}")"
-	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads"
+	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads" "$RS_GH/pr-$1.next.json" \
+		"$RS_GH/pr-$1.swap-after" "$RS_GH/queue-$1.json" "$RS_GH/queue-$1.next.json" \
+		"$RS_GH/commits-$1.json"
 	jq --argjson pr "$entry" 'map(select(.number != $pr.number)) + [$pr]' "$RS_GH/pulls.json" \
 		>"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
 	printf '%s\n' "$head"

@@ -204,6 +204,20 @@ call_line() {
 	assert_equal "$(calls '^pr close')" ""
 }
 
+@test "overlapping publish: the patch PR enters the merge queue while auto-merge is turned off: red, not closed" {
+	open_patch_pr on
+	# Not queued at the first read; queued right after the write.
+	jq -n '{data: {repository: {pullRequest: {number: 41, mergeQueueEntry: {position: 1, state: "QUEUED"}}}}}' \
+		>"$RS_GH/queue-41.next.json"
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=version PR queued::obsolete version PR #41 for 1.0.1 entered the merge queue while it was being retired"
+	refute_output --partial "publish=true"
+	assert_equal "$(calls '^pr close')" ""
+	# The hold itself took effect before the second queue read.
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-41.json")" "null"
+}
+
 @test "overlapping publish: the merge queue cannot be read: red, never 'not queued'" {
 	open_patch_pr
 	echo 1 >"$RS_GH/queue-41.rc"
@@ -409,6 +423,22 @@ call_line() {
 	assert_failure
 	assert_output --partial "::error title=publish in flight::the release of v1.0.1 is merged and its tag does not exist yet"
 	assert_output --partial "Re-run all jobs of this run once the tag exists"
+	refute_output --partial "publish=true"
+	run grep -c '^failure-reason=publish-in-flight$' "$GITHUB_OUTPUT"
+	assert_output "1"
+}
+
+@test "publish in flight: a tag prefix that holds a slash is named whole in the refusal" {
+	rs_land_tag cli/v1.0.0 "$PATCH_BASE"
+	rs_land "chore(release): version 1.0.1 (#41)"
+	rs_land "feat: lands while cli/v1.0.1 is being tagged"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	jq -n '[{number: 41, head: {ref: "release/cli/v1.0.1"}}]' >"$RS_GH/commit-pulls.json"
+	run_revalidate PUBLISH_GUARD=true TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of cli/v1.0.1 is merged and its tag does not exist yet, so version 1.1.0 would repeat its changes."
 	refute_output --partial "publish=true"
 	run grep -c '^failure-reason=publish-in-flight$' "$GITHUB_OUTPUT"
 	assert_output "1"

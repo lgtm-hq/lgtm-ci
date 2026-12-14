@@ -232,7 +232,7 @@ run_check_pr() {
 # #1870: bump-change: supersede
 # =============================================================================
 
-@test "#1870 supersede: an own PR for a lower version is named as obsolete and nothing is written" {
+@test "#1870 supersede: an own PR for a lower version is named as obsolete, held off auto-merge and left open" {
 	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
 	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
 	assert_success
@@ -241,17 +241,32 @@ run_check_pr() {
 	assert_line "obsolete-pr-number=43"
 	assert_line "obsolete-pr-version=1.0.1"
 	refute_output --partial "pr-conflict"
-	# The retirement belongs to the revalidation: no write here, not even a hold.
+	# It cannot merge under its lower version while the replacement is built.
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+	# The retirement belongs to the revalidation: the hold is the only write.
 	run grep -E '^pr ' "$RS_GH/calls.log"
+	assert_success
+	assert_output "pr merge 43 --repo ${RS_REPO} --disable-auto"
+}
+
+@test "#1870 supersede: auto-merge cannot be turned off on the obsolete PR: red, not named as obsolete" {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
+	touch "$RS_GH/sticky-auto"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
 	assert_failure
+	assert_output --partial "::error title=auto-merge still on::"
+	refute_output --partial "obsolete-pr-number="
 }
 
 @test "#1870 supersede in prepare (read-only token): no conflict is deferred, so the hook is built" {
-	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1")"
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main on)"
 	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
 	assert_success
 	assert_line "obsolete-pr-number=43"
 	refute_output --partial "pr-conflict=true"
+	# No write token here: nothing is written, not even a hold.
+	run grep -E '^pr ' "$RS_GH/calls.log"
+	assert_failure
 }
 
 @test "#1870 supersede: an own PR for a HIGHER version is still refused and held" {

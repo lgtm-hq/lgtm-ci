@@ -208,6 +208,16 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	refute_output --partial "no releasable commits"
 }
 
+@test "#1870 summary: the push that lands a release commit reports loop prevention, not the window" {
+	# Both hold on that run: the merged version PR is closed, so the window
+	# step finds no open PR, and the guard finds the release commit.
+	run env WINDOW_STEP=success WINDOW_PROCEED=false WINDOW_REASON=outside-window IS_RELEASE=true bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: last commit is a release commit (loop prevention)"
+	refute_output --partial "outside the release window"
+}
+
 @test "#1870 summary: a refused urgent release is FAILED, never a skip" {
 	run env WINDOW_STEP=failure WINDOW_FAILURE_REASON=urgent-release-not-authorized bash "$SCRIPT"
 	assert_success

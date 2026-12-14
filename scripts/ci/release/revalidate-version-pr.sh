@@ -218,7 +218,12 @@ if [[ "$PUBLISH_GUARD" == "true" ]]; then
 	# family's release (its own prefix and schedule) is not looked at.
 	IN_FLIGHT="$(rs_releases_in_flight "$REPO" "$BASE_SHA" "$TAG_PREFIX" "$BRANCH_PREFIX")" || exit 1
 	if [[ -n "$IN_FLIGHT" ]]; then
-		VERSIONS="$(cut -d' ' -f2 <<<"$IN_FLIGHT" | sed "s/^/${TAG_PREFIX}/" | tr '\n' ' ')"
+		# Joined in the shell: a tag prefix may hold "/" (cli/v), which a
+		# sed replacement would read as its delimiter.
+		VERSIONS=""
+		while read -r _ IN_FLIGHT_VERSION; do
+			[[ -n "$IN_FLIGHT_VERSION" ]] && VERSIONS+="${TAG_PREFIX}${IN_FLIGHT_VERSION} "
+		done <<<"$IN_FLIGHT"
 		rs_fail "publish in flight" "the release of ${VERSIONS}is merged and its tag does not exist yet, so version ${NEXT_VERSION} would repeat its changes." \
 			"Nothing was published. Re-run all jobs of this run once the tag exists"
 		exit 1

@@ -110,7 +110,8 @@ rs_releases_in_flight() {
 # Retire own PR <number> for <version>, which a higher bump made obsolete, in
 # this order: prove it unmodified, refuse it while it is in the merge queue
 # (it can still merge from there), turn auto-merge off and read it back as
-# off, check it is still open at <head-sha>, close it with <comment>, and read
+# off, read the queue once more, check it is still open at <head-sha>, close
+# it with <comment>, and read
 # it back as closed and not merged. Nothing is published before every step
 # passed, so an obsolete PR can never merge beside its replacement. Repeating
 # it after an interruption is safe: every write is preceded by a fresh read.
@@ -126,6 +127,15 @@ rs_retire_obsolete_pr() {
 		return 1
 	fi
 	rs_hold_auto_merge_off "$repo" "$number" "$author" "$branch" "$base" || return 1
+	# Read again, as rs_hold_one_outside_queue does: auto-merge may have
+	# queued it between the first read and the write, and turning auto-merge
+	# off does not take a pull request out of the queue.
+	queued="$(rs_pr_queued "$repo" "$number")" || return 1
+	if [[ "$queued" != "false" ]]; then
+		rs_fail "version PR queued" "obsolete version PR #${number} for ${version} entered the merge queue while it was being retired and can still merge from it;" \
+			"auto-merge is off and it was not closed. Remove it from the queue by hand, then re-run all jobs of this run"
+		return 1
+	fi
 	detail="$(rs_own_pr_detail "$repo" "$number" "$author" "$branch" "$base")" || return 1
 	read -r _ _ _ _ state merged now _ <<<"$detail"
 	if [[ "$state" != "open" || "$now" != "$head" ]]; then

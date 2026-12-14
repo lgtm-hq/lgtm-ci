@@ -76,10 +76,12 @@ if [[ "$WINDOW_STEP" == "failure" ]]; then
 elif [[ "$EARLY_FAILURE" == "true" ]]; then
 	# A red run never reads as a skip.
 	add_github_summary "FAILED before publishing: ${FAILURE_REASON:-see the failed step}. Nothing was published; the step's error says what to re-run."
+elif [[ "$IS_RELEASE" == "true" ]]; then
+	# Before the window: the push that lands a release commit is also
+	# outside the window, and loop prevention is why it did nothing.
+	add_github_summary "Skipped: last commit is a release commit (loop prevention)"
 elif [[ "$WINDOW_PROCEED" == "false" ]]; then
 	add_github_summary "Skipped: outside the release window and no version PR is open. The next scheduled window, or an authorized urgent dispatch, creates it."
-elif [[ "$IS_RELEASE" == "true" ]]; then
-	add_github_summary "Skipped: last commit is a release commit (loop prevention)"
 elif [[ "$PR_EXISTS" == "true" ]]; then
 	add_github_summary "Skipped: version PR already exists"
 elif [[ "$RELEASE_NEEDED" != "true" ]]; then

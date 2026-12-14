@@ -221,7 +221,9 @@ name: "Reusable: Release Version PR"
           With release-window: bypass the window for this workflow_dispatch
           run (#1870). Only the timing is bypassed; every release check
           still runs. Refused unless github.triggering_actor is listed in
-          urgent-release-actors. Pass the caller's own dispatch input.
+          urgent-release-actors. Set without release-window, the run fails
+          (urgent-release-misconfigured) instead of ignoring it. Pass the
+          caller's own dispatch input.
         required: false
         type: boolean
         default: false

@@ -5,9 +5,10 @@
 # them: window, base, guard, version, PR check, prepared tree, revalidation.
 #
 # A real bare origin holds branches and tags, a stub gh holds the pull
-# requests. Two stand-ins replace what GitHub does: publish_pr for the
-# create-pull-request action, and merge_and_tag for a squash merge followed
-# by the auto-tag workflow. Nothing here tags or pushes to a real remote.
+# requests. Two stand-ins replace what GitHub does: rs_publish_pr (with
+# auto-merge on, as the "Enable auto-merge" step leaves a published PR) for
+# the create-pull-request action, and merge_version_pr for a squash merge
+# followed by the auto-tag workflow. Nothing here tags or pushes to a real remote.
 
 load "../../helpers/common"
 load "../../helpers/github_env"
@@ -49,6 +50,7 @@ in_work() {
 release_compute() {
 	local event="$1" urgent="${2:-false}" actor="${3:-octocat}"
 	RUN_RESULT="" RUN_VERSION="" RUN_BASE="" RUN_TREE="" RUN_REASON=""
+	RUN_PR="" RUN_SUPERSEDED="" RUN_LOG=""
 	git -C "$RS_WORK" clean -qfd
 	if [[ -n "$OPT_WINDOW" || "$urgent" == "true" ]]; then
 		SCRIPT="${RELEASE}/decide-release-window.sh" in_work RELEASE_WINDOW="$OPT_WINDOW" \
@@ -107,9 +109,18 @@ release_publish() {
 		NEXT_PR=$((NEXT_PR + 1))
 		number="$NEXT_PR"
 	fi
-	rs_publish_pr "$number" "$RUN_VERSION" "$RUN_BASE" "release ${RUN_VERSION}" >/dev/null
+	rs_publish_pr "$number" "$RUN_VERSION" "$RUN_BASE" "release ${RUN_VERSION}" on >/dev/null
 	RUN_PR="$number"
 	RUN_RESULT="published:${number}"
+}
+
+# Require <text> in the log of the step that decided the run, and print the
+# log when it is missing. Usage: assert_run_log "<text>"
+assert_run_log() {
+	if [[ "$RUN_LOG" != *"$1"* ]]; then
+		printf 'expected the run log to contain: %s\n--- run log ---\n%s\n' "$1" "$RUN_LOG" >&2
+		return 1
+	fi
 }
 
 # One whole run. Usage: release_run <event> [urgent] [actor]
@@ -318,7 +329,7 @@ writes() {
 	rs_land "fix: lands during the run"
 	release_publish
 	assert_equal "$RUN_RESULT" "failed:revalidate"
-	[[ "$RUN_LOG" == *"::error title=default branch moved::"* ]]
+	assert_run_log "::error title=default branch moved::"
 	assert_equal "$(open_prs)" ""
 	assert_equal "$(release_branches)" ""
 	# Recovery: re-run all jobs of the scheduled run.
@@ -333,7 +344,7 @@ writes() {
 	rs_land "feat: lands while v1.1.1 is being tagged"
 	release_run schedule
 	assert_equal "$RUN_RESULT" "failed:revalidate"
-	[[ "$RUN_LOG" == *"::error title=publish in flight::the release of v1.1.1 "* ]]
+	assert_run_log "::error title=publish in flight::the release of v1.1.1 "
 	assert_equal "$(open_prs)" ""
 	assert_equal "$(release_branches)" "release/v1.1.1 "
 	# The tag lands; re-running the same scheduled run publishes the next one.
@@ -358,7 +369,7 @@ writes() {
 	rs_land "feat: the bump grows"
 	release_run push
 	assert_equal "$RUN_RESULT" "failed:revalidate"
-	[[ "$RUN_LOG" == *"::error title=version PR modified::"* ]]
+	assert_run_log "::error title=version PR modified::"
 	assert_equal "$(open_prs)" "41:release/v1.1.1"
 	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$head"
 	run grep -c '^pr close' "$RS_GH/calls.log"
@@ -400,7 +411,7 @@ writes() {
 	rs_land "fix: a change"
 	release_run workflow_dispatch true mallory
 	assert_equal "$RUN_RESULT" "failed:window"
-	[[ "$RUN_LOG" == *"::error title=urgent release not authorized::"* ]]
+	assert_run_log "::error title=urgent release not authorized::"
 	assert_equal "$(open_prs)" ""
 	assert_equal "$(release_branches)" ""
 	assert_equal "$(cat "$RS_GH/calls.log")" ""
