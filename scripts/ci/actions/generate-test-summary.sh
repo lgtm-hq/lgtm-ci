@@ -390,7 +390,7 @@ fi
 # group first (ties in report order), then by file (the id before its first
 # "::") in report order. The directory prefix every file shares is dropped,
 # and so is a parametrize id ("[...]" at the end) that two or more listed
-# tests all share. An id without "::" is listed under its reason as is.
+# file-qualified tests all share. Bare ids are listed unchanged and excluded from the comparison.
 XFAIL_LIST=""
 XFAIL_MAX_TESTS=50
 XFAIL_SHOW_CHARS=200
@@ -421,11 +421,12 @@ def lcp: if length == 0 then "" else
 		else {file: "", name: .} end))
 | ([.[].file | select(. != "")] | lcp) as $common
 | ($common | if rindex("/") then .[:rindex("/") + 1] else "" end) as $prefix
-| ([.[].name | capture("(?<p>\\[[^\\[]*\\])$").p // null] | unique) as $params
-| (if length >= 2 and ($params | length) == 1 and $params[0] != null then $params[0] else "" end) as $param
+| [ .[] | select(.file != "") | .name
+	| if index("[") and endswith("]") then .[index("["):] else null end ] as $params
+| (if ($params | length) >= 2 and ($params | unique | length) == 1 then $params[0] // "" else "" end) as $param
 | map(if .file != "" and ($prefix | length) > 0 and (.file | length) > ($prefix | length)
 		then .file |= .[($prefix | length):] else . end
-	| if $param != "" and (.name | endswith($param)) and (.name | length) > ($param | length)
+	| if .file != "" and $param != "" and (.name | endswith($param)) and (.name | length) > ($param | length)
 		then .name |= .[:(length - ($param | length))] else . end)
 | group_by(.reason)
 | map({first: (map(.order) | min), count: length, entries: .})

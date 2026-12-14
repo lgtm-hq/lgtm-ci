@@ -965,6 +965,35 @@ The same test failing as expected on several matrix legs is listed once.
 	assert_output --partial "  - \`test_x.py\`: \`test_a[1]\`, \`test_b[2]\`, \`test_c\`"
 }
 
+@test "generate-test-summary: nested parameter ids compare the entire outer suffix (#1831)" {
+	jq -n '{tests: [{id: "a.py::test[foo[1]]", reason: "r"}, {id: "a.py::test[bar[1]]", reason: "r"}], omitted: 0}' \
+		>"$BATS_TEST_TMPDIR/xf.json"
+	_summary TESTS_PASSED=5 TESTS_TOTAL=7 TESTS_XFAILED=2 JOB_RESULT=success \
+		RESULTS_EXPECTED_FAILURES_FILE="$BATS_TEST_TMPDIR/xf.json"
+	assert_success
+	assert_output --partial '  - `a.py`: `test[foo[1]]`, `test[bar[1]]`'
+}
+
+@test "generate-test-summary: bare ids cannot trigger shared parameter removal (#1831)" {
+	jq -n '{tests: [{id: "test_alpha[1]", reason: "r"}, {id: "test_beta[1]", reason: "r"},
+		{id: "a.py::test_gamma[1]", reason: "r"}], omitted: 0}' >"$BATS_TEST_TMPDIR/xf.json"
+	_summary TESTS_PASSED=5 TESTS_TOTAL=8 TESTS_XFAILED=3 JOB_RESULT=success \
+		RESULTS_EXPECTED_FAILURES_FILE="$BATS_TEST_TMPDIR/xf.json"
+	assert_success
+	assert_output --partial '  - `test_alpha[1]`, `test_beta[1]`'
+	assert_output --partial '  - `a.py`: `test_gamma[1]`'
+}
+
+@test "generate-test-summary: strip shared nested parameters only from file-qualified ids (#1831)" {
+	jq -n '{tests: [{id: "bare[x[1]]", reason: "r"}, {id: "other[2]", reason: "r"},
+		{id: "a.py::one[x[1]]", reason: "r"}, {id: "a.py::two[x[1]]", reason: "r"}], omitted: 0}' >"$BATS_TEST_TMPDIR/xf.json"
+	_summary TESTS_PASSED=5 TESTS_TOTAL=9 TESTS_XFAILED=4 JOB_RESULT=success \
+		RESULTS_EXPECTED_FAILURES_FILE="$BATS_TEST_TMPDIR/xf.json"
+	assert_success
+	assert_output --partial '  - `bare[x[1]]`, `other[2]`'
+	assert_output --partial '  - `a.py`: `one`, `two`'
+}
+
 @test "generate-test-summary: an id without a file is listed under its reason as is (#1831)" {
 	jq -n '{tests: [{id: "test_alpha[1]", reason: ""}, {id: "test_beta[2]", reason: ""}], omitted: 0}' \
 		>"$BATS_TEST_TMPDIR/xf.json"

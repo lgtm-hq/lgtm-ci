@@ -335,6 +335,17 @@ _amend_leg() {
 # Unexpected passes by id (#1831, release A)
 # =============================================================================
 
+@test "aggregate-results: coverage insertion preserves unexpected pass ids (#1831)" {
+	_write_leg legs pytest python-version "3.12" 1 0 0 2 85.25 passed
+	_amend_leg legs pytest "3.12" \
+		'.counts.xpassed = 1 | .unexpected_passes = {"tests": [{"id": "@@COVERAGE@@"}], "omitted": 0}'
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '[.coverage.lines, .unexpected_passes.tests[0].id]' agg.json
+	assert_output '[85.25,"@@COVERAGE@@"]'
+}
+
 @test "aggregate-results: joins unexpected pass lists by id, drops repeats and cuts at 50 (#1831)" {
 	_write_leg legs pytest python-version "3.12" 1 0 0 31 - passed
 	_write_leg legs pytest python-version "3.13" 1 0 0 41 - passed

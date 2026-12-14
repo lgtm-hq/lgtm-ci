@@ -198,7 +198,7 @@ if aggregate_output:
         "duration_ms": duration,
     }
     if coverage_value is not None:
-        doc["coverage"] = {"lines": "@@COVERAGE@@"}
+        doc["coverage"] = {"lines": None}
     doc["artifacts"] = artifacts
     doc["source"] = {
         "runner": "aggregate-results",
@@ -213,7 +213,8 @@ if aggregate_output:
         doc["unexpected_passes"] = unexpected_passes
     text = json.dumps(doc, indent=2)
     if coverage_value is not None:
-        text = text.replace('"@@COVERAGE@@"', str(coverage_value))
+        # Only coverage.lines has this key. JSON escapes quotes inside test ids.
+        text = text.replace('"lines": null', f'"lines": {coverage_value}', 1)
     out = Path(aggregate_output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8")
