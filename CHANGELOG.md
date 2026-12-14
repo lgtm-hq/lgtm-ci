@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.122.1] - 2026-12-14
+
+### Fixed
+
+- **test-summary**: keep the producer result when its results artifact is missing
+  (#1871) (b4ac0a8)
+- **log**: print log messages literally on one line and forbid echo -e in CI scripts
+  (#1863) (fc8c753)
+
 ## [0.122.0] - 2026-12-12
 
 ### Added
@@ -4031,7 +4040,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.1...HEAD
+[0.122.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.122.1
 [0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
 [0.121.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...v0.121.1
 [0.121.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...v0.121.0
