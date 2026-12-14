@@ -66,7 +66,32 @@ _stage() {
 	[ -f "${root}/scripts/ci/actions/tool.sh" ]
 }
 
-@test "stage-action-tooling.sh: copies only .github/actions and scripts" {
+@test "stage-action-tooling.sh: copies schemas when the repository has them (#1834)" {
+	local root="${BATS_TEST_TMPDIR}/work/_actions/mirror-owner/ci-mirror/0123abc"
+	local action_dir
+	action_dir="$(_make_tooling "$root" mirror)"
+	mkdir -p "${root}/schemas"
+	echo '{"title": "mirror"}' >"${root}/schemas/results.v1.json"
+
+	_stage "$action_dir"
+	assert_success
+	run cat "${WORKSPACE}/.lgtm-ci-tooling/schemas/results.v1.json"
+	assert_output '{"title": "mirror"}'
+	# Where results.sh looks for it: <scripts>/ci/lib/testing/../../../../schemas.
+	[ -f "${WORKSPACE}/.lgtm-ci-tooling/scripts/ci/lib/../../../schemas/results.v1.json" ]
+}
+
+@test "stage-action-tooling.sh: a repository without schemas stages without them" {
+	local root="${BATS_TEST_TMPDIR}/work/_actions/mirror-owner/ci-mirror/0123abc"
+	local action_dir
+	action_dir="$(_make_tooling "$root")"
+
+	_stage "$action_dir"
+	assert_success
+	[ ! -e "${WORKSPACE}/.lgtm-ci-tooling/schemas" ]
+}
+
+@test "stage-action-tooling.sh: copies only .github/actions, scripts and schemas" {
 	local root="${BATS_TEST_TMPDIR}/work/_actions/mirror-owner/ci-mirror/0123abc"
 	local action_dir
 	action_dir="$(_make_tooling "$root")"

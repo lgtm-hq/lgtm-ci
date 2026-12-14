@@ -1,0 +1,54 @@
+{
+  "created": 1765700000.0,
+  "duration": 0.05,
+  "exitcode": 2,
+  "root": "/work",
+  "summary": {
+    "total": 0,
+    "collected": 1
+  },
+  "collectors": [
+    {
+      "nodeid": "",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "t",
+          "type": "Dir"
+        }
+      ]
+    },
+    {
+      "nodeid": "t/test_bad.py",
+      "outcome": "failed",
+      "result": [],
+      "longrepr": "ImportError while importing test module '/work/t/test_bad.py'.\nE   ModuleNotFoundError: No module named 'nope_missing'"
+    },
+    {
+      "nodeid": "t/test_ok.py",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "t/test_ok.py::test_ok",
+          "type": "Function",
+          "lineno": 0
+        }
+      ]
+    },
+    {
+      "nodeid": "t",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "t/test_bad.py",
+          "type": "Module"
+        },
+        {
+          "nodeid": "t/test_ok.py",
+          "type": "Module"
+        }
+      ]
+    }
+  ],
+  "tests": []
+}

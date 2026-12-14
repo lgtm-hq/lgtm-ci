@@ -1,0 +1,12 @@
+{
+  "created": 1765700000.0,
+  "duration": 0.05,
+  "exitcode": 5,
+  "root": "/work",
+  "summary": {
+    "total": 0,
+    "collected": 9,
+    "deselected": 9
+  },
+  "tests": []
+}

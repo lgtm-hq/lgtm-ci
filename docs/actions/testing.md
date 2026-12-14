@@ -16,6 +16,8 @@ their toolchain actions directly and take a required `package-manager`
 [the Node package-manager contract](../workflow-contract.md#node-package-manager-contract-1077).
 `install-playwright-browsers` sets up nothing: it installs Playwright's
 browsers through the launcher you pass, for example `pipenv run playwright`.
+`pytest-results` sets up nothing either: it turns the pytest JSON report your
+own job wrote into a results.v1 document.
 
 ## detect-changes
 
@@ -146,6 +148,97 @@ pytest configuration file mention JUnit settings; a plain `--junitxml` of your
 own is read instead. The one case it cannot see is a plugin of yours that adds
 `--junitxml` while pytest starts: set `junit-reasons: "false"` there. Details in
 [the workflow contract](../workflow-contract.md#expected-failure-reasons-from-pytest).
+
+## pytest-results
+
+Turn a pytest JSON report that your own job wrote into a validated
+[results.v1](../../schemas/results.v1.json) document, for a project that
+cannot use `run-pytest` or `reusable-test-python.yml`: pipenv or poetry, or
+services that must start before pytest (#1834). It sets up no Python,
+installs nothing and runs no test; the document is written by the same parse
+step as `run-pytest`'s.
+
+```yaml
+- name: Run pytest
+  id: pytest
+  # pytest-json-report must be among the project's test dependencies.
+  run: bash scripts/run-tests.sh # writes reports/pytest.json and exit-code
+  continue-on-error: true
+- id: results
+  uses: lgtm-hq/lgtm-ci/.github/actions/pytest-results@<sha> # vX.Y.Z
+  with:
+    report: reports/pytest.json # required: --json-report-file of the run
+    junit: reports/junit.xml # optional: marker reasons of expected failures
+    coverage: coverage.json # optional: coverage.py JSON, Cobertura XML or LCOV
+    exit-code: ${{ steps.pytest.outputs.exit-code }} # optional
+    matrix-key: python-version # optional, with matrix-value
+    matrix-value: "3.12"
+- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  with:
+    name: pytest-results
+    path: ${{ steps.results.outputs.results-json }}
+    if-no-files-found: error
+```
+
+**Outputs:** `results-json` (workspace-relative path of the document,
+`results/pytest/<matrix-value or default>/results.json`), `status`,
+`tests-passed`, `tests-failed`, `tests-skipped`, `tests-total`,
+`tests-xfailed`, `tests-xpassed`, `coverage-percent`.
+
+**Fails closed.** These fail the action with an error that names the file:
+
+- a missing report, or one that is not exactly one pytest-json-report
+  document: no `summary` object, no summary `total`, counts that are not
+  whole numbers, or a `total` that is not the sum of the outcome counts
+  (or of the `tests` listed). A run of no tests (`{"total": 0, ...}`) and
+  deselected tests are fine. An outcome a plugin adds, such as
+  pytest-rerunfailures' `rerun`, fails, because the document has no count
+  for it;
+- a `junit` file that is missing or that the JUnit reader cannot read whole,
+  checked on every run, not only when expected failures need its reasons;
+- a `coverage` file that is missing, is not coverage.py JSON, Cobertura XML
+  or LCOV, or holds a metric that is not a percentage;
+- a `report`, `junit` or `coverage` path with a line break in it;
+- an `exit-code` outside 0 to 255 or with leading zeros (`00`), or an unsafe
+  `matrix-value`;
+- a report `exitcode` that is not a whole number from 0 to 255, or
+  `collectors` that is not a list;
+- a report that lists a collector whose outcome is `failed` (a collection
+  error) but records `exitcode` 0, 5 or none, and no `exit-code` input;
+  `exit-code: 0` or `exit-code: 5` with a failed collector or a failing report `exitcode`; and
+  exit code 5 from either source with tests in the `total`.
+
+**Exit code and collection errors.** pytest reports a collection error with
+exit code 2 (1 with `--continue-on-collection-errors`), a collector whose
+outcome is `failed`, and counts that hold no failure: zero tests, or only the
+tests that did run. So the status cannot come from the counts alone. When
+`exit-code` is given, it is recorded except for 5, which leaves an empty
+run as `no-tests`. When it is empty, the report's own
+`exitcode` is recorded unless it is 0 or 5, and any other value records the
+run as `failed`. `exitcode` 5 (pytest collected no test) leaves a run of no
+tests as `no-tests`; a report without `exitcode`, such as a hand-written
+summary, keeps its status from the counts. No count is added for a
+collection error: the document of a run that collected nothing reads
+`failed` with zero tests. After the parse step the action also fails if a
+report that records a failed collector or a failing `exitcode` was written
+with any status other than `failed`.
+
+A valid report of a failing run does not fail the action: the document records status `failed` and
+the action succeeds, so the job can still publish it. Fail the job on the
+test result in a later step of your own. `run-pytest` and the Python reusable
+keep their behavior: their parse step warns about a missing report and
+records the run as `error`.
+
+**Publishing.** The action uploads nothing. Upload `results-json` and call
+`reusable-publish-test-summary.yml` with `results-artifact-pattern` set to
+the artifact name. A whole job: [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
+
+Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and
+`schemas` of its own repository into `.lgtm-ci-tooling` in the workspace,
+replacing a directory already there
+([the workflow contract](../workflow-contract.md#composite-actions-calling-sibling-lgtm-ci-actions)).
+It reads the report with `bash` and `jq`; a `junit` file or Cobertura XML
+coverage is read with the runner's `python3`.
 
 ## run-vitest
 

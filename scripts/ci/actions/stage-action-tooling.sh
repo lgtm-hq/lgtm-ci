@@ -8,8 +8,11 @@
 # the caller's workspace) and `$/` is not available on every runner or on
 # GitHub Enterprise Server. The runner has already downloaded the action's
 # whole repository at the pinned ref, so this script copies `.github/actions`
-# and `scripts` from there into `<workspace>/.lgtm-ci-tooling`. No repository
-# is named and nothing is cloned: a fork or mirror serves its own copy.
+# and `scripts` from there into `<workspace>/.lgtm-ci-tooling`, and `schemas`
+# when the repository has it: scripts that write a results.v1 document
+# validate it against `schemas/results.v1.json` beside `scripts` (#1834).
+# No repository is named and nothing is cloned: a fork or mirror serves its
+# own copy.
 #
 # Bash on purpose (exception to "logic in Python", #1421): this runs before
 # the action sets Python up, and a self-hosted or container runner is not
@@ -167,6 +170,11 @@ trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "${staging}/.github"
 cp -Rp "${source_root}/.github/actions" "${staging}/.github/actions"
 cp -Rp "${source_root}/scripts" "${staging}/scripts"
+# Optional: a checkout the action was loaded from may hold no schemas; the
+# results.v1 writers then fail with "schema not found" rather than here.
+if [[ -d "${source_root}/schemas" ]]; then
+	cp -Rp "${source_root}/schemas" "${staging}/schemas"
+fi
 printf '%s\n' "$source_root" >"${staging}/${MARKER}"
 
 if [[ -e "$dest" || -L "$dest" ]]; then

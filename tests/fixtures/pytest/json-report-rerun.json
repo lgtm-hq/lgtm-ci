@@ -1,0 +1,42 @@
+{
+  "created": 1765700000.0,
+  "duration": 0.05,
+  "exitcode": 0,
+  "root": "/work",
+  "summary": {
+    "rerun": 1,
+    "passed": 1,
+    "total": 2,
+    "collected": 2
+  },
+  "tests": [
+    {
+      "nodeid": "test_flaky.py::test_flaky",
+      "lineno": 1,
+      "outcome": "rerun",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "passed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_flaky.py::test_ok",
+      "lineno": 5,
+      "outcome": "passed",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "passed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    }
+  ]
+}
