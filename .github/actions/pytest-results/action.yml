@@ -48,11 +48,10 @@ inputs:
     default: ""
   exit-code:
     description: >-
-      Optional pytest exit code (0 to 255, no leading zeros); a non-zero code
-      records the run as failed. Empty: the report's own exitcode is used, so
-      a collection error (exitcode 2, or a collector that failed) is recorded
-      as failed, and exitcode 0 or 5 (no tests collected) leaves the status to
-      the report's counts. 0 is refused when the report records a failure
+      Optional pytest exit code (0 to 255, no leading zeros). Defaults to the
+      report's exitcode. Code 5 means no tests and requires a zero total.
+      Other non-zero codes record a failed run. Neither 0 nor 5 can override
+      a failed collector or a failing report exitcode.
     required: false
     default: ""
 

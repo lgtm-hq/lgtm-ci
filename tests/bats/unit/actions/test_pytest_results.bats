@@ -237,7 +237,7 @@ _output() {
 		assert_failure
 		assert_output --partial "is not a whole number from 0 to 255 without leading zeros (report 'report.json')"
 	done
-	for code in 0 1 2 5 255; do
+	for code in 0 1 2 4 255; do
 		_step check REPORT=report.json EXIT_CODE="$code"
 		assert_success
 	done
@@ -662,6 +662,22 @@ _document() {
 	assert_success
 	run _document
 	assert_output "failed 2 5 1 10 null"
+}
+
+@test "pytest-results action: explicit exit 5 means no tests only for a clean empty run" {
+	local scripts name
+	scripts="$(_stage)"
+	_action_on "$scripts" json-report-no-tests INPUT_EXIT_CODE=5
+	assert_success
+	run _document
+	assert_output "no-tests 0 0 0 0 null"
+
+	for name in all-passing json-report-collection-error json-report-collection-error-summary; do
+		_action_on "$scripts" "$name" INPUT_EXIT_CODE=5
+		assert_failure
+		assert_output --partial "exit-code is 5"
+		[[ ! -e "$WORK/results" ]]
+	done
 }
 
 @test "pytest-results action: an exit-code input is recorded as given, and 0 cannot hide a collection error" {

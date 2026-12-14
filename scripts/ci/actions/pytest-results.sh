@@ -241,7 +241,8 @@ read_ending() {
 # exitcode 2 (1 with --continue-on-collection-errors) and a collector whose
 # outcome is `failed`, so a status taken from the counts alone would publish
 # it as no-tests or passed. The rule:
-#   - exit-code given: it wins, but 0 is refused when the report lists a
+#   - explicit 5 means no tests and is cleared after checking the report;
+#   - other explicit codes win, but 0 is refused when the report lists a
 #     failed collector or records a failing exitcode (neither 0 nor 5);
 #   - otherwise the report's exitcode, unless it is 0 (the counts decide) or
 #     5 (pytest collected no test: the counts give `no-tests`);
@@ -254,13 +255,18 @@ resolve_exit_code() {
 	local given="$1" effective=""
 	read_ending "$REPORT"
 	if [[ -n "$given" ]]; then
-		if [[ "$given" == "0" && $failed_count -gt 0 ]]; then
-			fail "exit-code is 0 but pytest JSON report '${REPORT}' lists collectors that failed: ${ended_failed}"
+		if [[ ("$given" == "0" || "$given" == "5") && $failed_count -gt 0 ]]; then
+			fail "exit-code is ${given} but pytest JSON report '${REPORT}' lists collectors that failed: ${ended_failed}"
 		fi
-		if [[ "$given" == "0" && -n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5" ]]; then
-			fail "exit-code is 0 but pytest JSON report '${REPORT}' records exitcode ${ended_code}"
+		if [[ ("$given" == "0" || "$given" == "5") && -n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5" ]]; then
+			fail "exit-code is ${given} but pytest JSON report '${REPORT}' records exitcode ${ended_code}"
 		fi
-		effective="$given"
+		if [[ "$given" == "5" ]]; then
+			[[ "$ended_total" == "0" ]] ||
+				fail "exit-code is 5 (no tests collected) but pytest JSON report '${REPORT}' has a summary total of ${ended_total}"
+		else
+			effective="$given"
+		fi
 	elif [[ -n "$ended_code" ]]; then
 		if [[ $failed_count -gt 0 && ("$ended_code" == "0" || "$ended_code" == "5") ]]; then
 			fail "pytest JSON report '${REPORT}' lists collectors that failed (${ended_failed}) but records exitcode ${ended_code}"
