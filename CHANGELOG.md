@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.123.0] - 2026-12-14
+
+### Added
+
+- **test-summary**: verdict-first comment layout; results.v1 readers accept
+  unexpected_passes (release A) (#1874) (390d50d)
+- **actions**: add pytest-results to publish a pytest report without installing anything
+  (#1873) (f57b532)
+- **catalog**: `pytest-results` added as `preview`
+
+### Fixed
+
+- **junit**: name a teardown pytest.skip as the cause of a refused report (#1875)
+  (7ef8fbd)
+- **test-summary**: keep the producer result when its results artifact is missing
+  (#1871) (b4ac0a8)
+- **log**: print log messages literally on one line and forbid echo -e in CI scripts
+  (#1863) (fc8c753)
+
 ## [0.122.0] - 2026-12-12
 
 ### Added
@@ -4031,7 +4050,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...HEAD
+[0.123.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.123.0
 [0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
 [0.121.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...v0.121.1
 [0.121.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.120.0...v0.121.0
