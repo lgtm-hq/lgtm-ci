@@ -826,3 +826,21 @@ The same test failing as expected on several matrix legs is listed once.
 	assert_success
 	assert_output --partial "Target met (>=80%)"
 }
+
+@test "generate-test-summary: RESULTS_UNAVAILABLE keeps the job result, shows no counts and sanitises its reason (#1787)" {
+	local outputs="${BATS_TEST_TMPDIR}/github_output"
+	: >"$outputs"
+	run env GITHUB_OUTPUT="$outputs" TESTS_PASSED=7 TESTS_FAILED=0 TESTS_TOTAL=7 COVERAGE_ENABLED=true \
+		COVERAGE_PERCENT=90 RESULTS_UNAVAILABLE='the test job was cancelled @org/team <img src=x>' JOB_RESULT=cancelled \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+	assert_success
+	assert_output --partial "Status: ⏭️ CANCELLED"
+	assert_output --partial "**Build:** ⚠️ Test results unavailable"
+	assert_output --partial "No test results are available: the test job was cancelled"
+	assert_output --partial "**Coverage:** ⚠️ unavailable"
+	refute_output --partial "Total Tests"
+	refute_output --partial "90%"
+	refute_output --partial "<img"
+	refute_output --partial "@org/team"
+	assert_file_contains_literal "$outputs" "results unavailable"
+}

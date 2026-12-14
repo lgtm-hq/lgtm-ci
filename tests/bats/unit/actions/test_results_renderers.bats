@@ -64,6 +64,17 @@ EOF
 	assert_output "1"
 }
 
+@test "render-test-summary: reject a symlink to populated results without posting a comment" {
+	_leg legs/a 3 1 0 - failed
+	ln -s legs linked-results
+
+	run env RESULTS_DIR=linked-results JOB_RESULT=failure COMMENT_OUTPUT=comment.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_failure
+	assert_output --partial "results directory unreadable"
+	assert_file_not_exists comment.md
+}
+
 @test "render-test-summary: RESULTS_DIR folds several legs before rendering" {
 	_leg legs/python-results-3.12 5 0 0 80.0 passed
 	_leg legs/python-results-3.13 7 0 1 90.0 passed
@@ -98,10 +109,24 @@ EOF
 	assert_output --partial '$.status: must be one of'
 }
 
-@test "render-test-summary: missing RESULTS_DIR is an error" {
-	run env RESULTS_DIR=absent TEST_SUITE_NAME=x JOB_RESULT=success bash "$ACTIONS/render-test-summary.sh"
+@test "render-test-summary: missing RESULTS_DIR after a successful job fails by artifact, run and commit (#1787)" {
+	run env RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=node-results-* GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=1 \
+		GITHUB_SHA=abcdef1 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
 	assert_failure
-	assert_output --partial "RESULTS_DIR does not exist"
+	assert_output --partial "::error title=test results missing::the test job's result is success"
+	assert_output --partial "run 42 (attempt 1) at commit abcdef1 has no artifact matching node-results-*"
+	assert_file_not_exists out.md
+}
+
+@test "render-test-summary: missing RESULTS_DIR after a failed job keeps FAILED and shows no counts (#1787)" {
+	run env RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=node-results-* TESTS_PASSED=5 TESTS_TOTAL=5 \
+		TEST_SUITE_NAME=x JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_output --partial "::warning title=test results unavailable::the test job failed"
+	assert_file_contains_literal out.md 'Status: ❌ FAILED'
+	assert_file_contains_literal out.md 'No test results are available: the test job failed'
+	assert_file_not_contains out.md 'Total Tests'
 }
 
 @test "render-test-summary: with neither RESULTS_FILE nor RESULTS_DIR the legacy env path renders" {
