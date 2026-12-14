@@ -185,11 +185,24 @@ step as `run-pytest`'s.
 `tests-passed`, `tests-failed`, `tests-skipped`, `tests-total`,
 `tests-xfailed`, `tests-xpassed`, `coverage-percent`.
 
-**Fails closed.** A missing report, a file that is not a pytest-json-report
-document (no `summary` object, counts that are not whole numbers), a missing
-`junit` or `coverage` file, an `exit-code` outside 0 to 255 or an unsafe
-`matrix-value` fails the action with an error that names the file. A valid
-report of a failing run does not: the document records status `failed` and
+**Fails closed.** These fail the action with an error that names the file:
+
+- a missing report, or one that is not exactly one pytest-json-report
+  document: no `summary` object, no summary `total`, counts that are not
+  whole numbers, or a `total` that is not the sum of the outcome counts
+  (or of the `tests` listed). A run of no tests (`{"total": 0, ...}`) and
+  deselected tests are fine. An outcome a plugin adds, such as
+  pytest-rerunfailures' `rerun`, fails, because the document has no count
+  for it;
+- a `junit` file that is missing or that the JUnit reader cannot read whole,
+  checked on every run, not only when expected failures need its reasons;
+- a `coverage` file that is missing, is not coverage.py JSON, Cobertura XML
+  or LCOV, or holds a metric that is not a percentage;
+- a `report`, `junit` or `coverage` path with a line break in it;
+- an `exit-code` outside 0 to 255 or with leading zeros (`00`), or an unsafe
+  `matrix-value`.
+
+A valid report of a failing run does not: the document records status `failed` and
 the action succeeds, so the job can still publish it. Fail the job on the
 test result in a later step of your own. `run-pytest` and the Python reusable
 keep their behavior: their parse step warns about a missing report and

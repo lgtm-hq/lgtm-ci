@@ -1902,7 +1902,8 @@ Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into 
 
 **Limitations:**
 
-- Fails on a missing or unusable report, JUnit or coverage file, naming the file; a valid report of a failing run still yields a document with status `failed` (#1834)
+- Fails on a missing or unusable report, JUnit or coverage file, naming the file: the report must be one pytest-json-report document whose summary `total` is the sum of its outcome counts, the JUnit file must read whole, and coverage must be coverage.py JSON, Cobertura XML or LCOV that reads whole. A valid report of a failing run still yields a document with status `failed` (#1834)
+- A report with an outcome a plugin adds, such as pytest-rerunfailures' `rerun`, fails: the results document has no count for it
 - Uploads nothing: upload `results-json` yourself and pass the artifact to `reusable-publish-test-summary.yml` with `results-artifact-pattern`
 - Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two calls in one job need distinct `matrix-value`s
 - Copies `.github/actions`, `scripts` and `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)

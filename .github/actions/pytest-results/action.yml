@@ -23,13 +23,14 @@ inputs:
     description: >-
       Optional path of a pytest JUnit report of the same run
       (`--junitxml=<path>`); its marker reasons replace the JSON report's for
-      expected failures
+      expected failures. The action fails when it cannot read the file whole
     required: false
     default: ""
   coverage:
     description: >-
       Optional path of a coverage report of the same run (coverage.py JSON,
-      Cobertura XML or LCOV); its rates are recorded in the document
+      Cobertura XML or LCOV); its rates are recorded in the document. The
+      action fails on another format or a metric that is not a percentage
     required: false
     default: ""
   matrix-key:
@@ -47,8 +48,9 @@ inputs:
     default: ""
   exit-code:
     description: >-
-      Optional pytest exit code (0 to 255); a non-zero code records the run as
-      failed. Empty: the status comes from the report's counts
+      Optional pytest exit code (0 to 255, no leading zeros); a non-zero code
+      records the run as failed. Empty: the status comes from the report's
+      counts
     required: false
     default: ""
 

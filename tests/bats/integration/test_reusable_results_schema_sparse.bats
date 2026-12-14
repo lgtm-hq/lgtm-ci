@@ -72,8 +72,10 @@ YAML
 }
 
 # A fixture repo whose composite stages its tooling and then runs a
-# results.sh consumer from the staged copy (#1834). $1 is the staging
-# script's copy line for schemas/ (empty: it copies none).
+# results.sh consumer from the staged copy (#1834). The staging script is a
+# runnable stand-in: the validator runs it on a scratch repository. $1 is its
+# line for schemas/ (empty: it copies none); ${scratch} is a directory beside
+# the staged tree.
 _write_staged_fixture() {
 	local schemas_copy="$1"
 	local root
@@ -81,8 +83,14 @@ _write_staged_fixture() {
 	mkdir -p "${root}/.github/actions/staged-thing"
 	{
 		printf '#!/usr/bin/env bash\n'
+		printf 'set -euo pipefail\n'
+		printf 'source_root="${GITHUB_ACTION_PATH%%/.github/actions/*}"\n'
+		printf 'staging="${GITHUB_WORKSPACE}/.lgtm-ci-tooling"\n'
+		printf 'scratch="${GITHUB_WORKSPACE}/scratch"\n'
+		printf 'mkdir -p "$staging" "$scratch"\n'
 		printf 'cp -Rp "${source_root}/scripts" "${staging}/scripts"\n'
 		printf '%s\n' "$schemas_copy"
+		printf 'printf "SCRIPTS_DIR=%%s\\n" "${staging}/scripts" >>"$GITHUB_ENV"\n'
 	} >"${root}/scripts/ci/actions/stage-action-tooling.sh"
 	cat >"${root}/.github/actions/staged-thing/action.yml" <<'YAML'
 ---
@@ -108,6 +116,31 @@ YAML
 	refute_output --partial "action run-thing"
 }
 
+@test "results-schema sparse: a schemas/ copy to another destination does not count (#1834)" {
+	local root
+	root="$(_write_staged_fixture 'cp -R "${source_root}/schemas" "${scratch}/unused"')"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "action staged-thing: stages its tooling"
+	assert_output --partial "does not copy 'schemas/' beside the staged scripts"
+}
+
+@test "results-schema sparse: a schemas/ copy that never runs does not count (#1834)" {
+	local root
+	root="$(_write_staged_fixture 'if false; then cp -Rp "${source_root}/schemas" "${staging}/schemas"; fi')"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "does not copy 'schemas/' beside the staged scripts"
+}
+
+@test "results-schema sparse: a staging script that fails is reported (#1834)" {
+	local root
+	root="$(_write_staged_fixture 'cp -Rp "${source_root}/schemas" "${staging}/schemas"; exit 3')"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "the staging script failed on a scratch repository (exit 3)"
+}
+
 @test "results-schema sparse: accepts a staged action once staging copies schemas/ (#1834)" {
 	local root
 	root="$(_write_staged_fixture $'\tcp -Rp "${source_root}/schemas" "${staging}/schemas"')"
@@ -126,4 +159,21 @@ YAML
 	assert_failure
 	assert_output --partial "action pytest-results: stages its tooling"
 	refute_output --partial "action prepare-pypi-upload"
+}
+
+@test "results-schema sparse: the repository's staging script really stages the schema (#1834)" {
+	# The validator ran the real script on a scratch repository; check the
+	# same thing directly so a pass is not an artefact of the validator.
+	local work="${BATS_TEST_TMPDIR}/stage" env_file
+	mkdir -p "${work}/workspace"
+	env_file="${work}/github-env"
+	: >"$env_file"
+	GITHUB_ACTION_PATH="${PROJECT_ROOT}/.github/actions/pytest-results" \
+		GITHUB_WORKSPACE="${work}/workspace" GITHUB_ENV="$env_file" \
+		run bash "${PROJECT_ROOT}/scripts/ci/actions/stage-action-tooling.sh"
+	assert_success
+	run sed -n 's/^SCRIPTS_DIR=//p' "$env_file"
+	assert_output "${work}/workspace/.lgtm-ci-tooling/scripts"
+	run cmp "${PROJECT_ROOT}/schemas/results.v1.json" "${work}/workspace/.lgtm-ci-tooling/schemas/results.v1.json"
+	assert_success
 }

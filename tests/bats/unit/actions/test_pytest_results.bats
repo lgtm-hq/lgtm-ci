@@ -123,6 +123,56 @@ _output() {
 	refute_output --partial "collected"
 }
 
+@test "pytest-results check: an empty summary fails and names the file" {
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/empty-summary.json" "${WORK}/empty-summary.json"
+	_step check REPORT=empty-summary.json
+	assert_failure
+	assert_output --partial "::error title=pytest-results::pytest JSON report 'empty-summary.json' has no summary total"
+}
+
+@test "pytest-results check: a total that is not the sum of the outcome counts fails" {
+	printf '{"summary": {"total": 2, "passed": 1}}\n' >"${WORK}/short.json"
+	_step check REPORT=short.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'short.json' has a summary total of 2 that is not the sum of its outcome counts (1:"
+	printf '{"summary": {"total": 1, "passed": 1, "error": 1}}\n' >"${WORK}/over.json"
+	_step check REPORT=over.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'over.json' has a summary total of 1 that is not the sum of its outcome counts (2:"
+}
+
+@test "pytest-results check: a tests list that disagrees with the total fails" {
+	printf '{"summary": {"total": 2, "passed": 2}, "tests": [{"nodeid": "t.py::a", "outcome": "passed"}]}\n' \
+		>"${WORK}/listed.json"
+	_step check REPORT=listed.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'listed.json' lists 1 tests but has a summary total of 2"
+}
+
+@test "pytest-results check: an outcome a plugin adds (pytest-rerunfailures' rerun) fails" {
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/json-report-rerun.json" "${WORK}/rerun.json"
+	_step check REPORT=rerun.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'rerun.json' has summary entries the results document cannot count: rerun"
+}
+
+@test "pytest-results check: a file holding two report documents fails" {
+	printf '{"summary": {"total": 0}} {"summary": {"total": 1, "failed": 1}}\n' >"${WORK}/two.json"
+	_step check REPORT=two.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'two.json' holds 2 JSON documents; a pytest JSON report is exactly one"
+}
+
+@test "pytest-results check: real pytest-json-report 1.5.0 reports pass (deselection, setup and teardown errors, no tests)" {
+	local name
+	for name in json-report-deselected-errors json-report-all-deselected json-report-no-tests; do
+		cp "${PROJECT_ROOT}/tests/fixtures/pytest/${name}.json" "${WORK}/${name}.json"
+		_step check REPORT="${name}.json"
+		assert_success
+		assert_output --partial "pytest JSON report '${name}.json' is usable"
+	done
+}
+
 @test "pytest-results check: a missing JUnit report fails and names the file" {
 	_step check REPORT=report.json JUNIT=junit.xml
 	assert_failure
@@ -135,6 +185,44 @@ _output() {
 	assert_output --partial "coverage report 'coverage.json' does not exist"
 }
 
+@test "pytest-results check: a JUnit file the case reader cannot read fails and names the file" {
+	printf '<html/>\n' >"${WORK}/page.xml"
+	_step check REPORT=report.json JUNIT=page.xml
+	assert_failure
+	assert_output --partial "JUnit report 'page.xml' is not a usable JUnit report: root element <html> is not a test suite"
+	printf 'not xml\n' >"${WORK}/junit.xml"
+	_step check REPORT=report.json JUNIT=junit.xml
+	assert_failure
+	assert_output --partial "JUnit report 'junit.xml' is not a usable JUnit report: not well-formed XML"
+}
+
+@test "pytest-results check: a coverage file in no recorded format fails and names the file" {
+	printf 'garbage\n' >"${WORK}/coverage.json"
+	_step check REPORT=report.json COVERAGE=coverage.json
+	assert_failure
+	assert_output --partial "coverage report 'coverage.json' is not one coverage.py JSON document with totals.percent_covered"
+	printf 'garbage\n' >"${WORK}/coverage.txt"
+	_step check REPORT=report.json COVERAGE=coverage.txt
+	assert_failure
+	assert_output --partial "coverage report 'coverage.txt' is not coverage.py JSON, Cobertura XML or LCOV"
+}
+
+@test "pytest-results check: a coverage file the readers cannot read whole fails and names the file" {
+	printf 'SF:a.py\nLF:oops\nLH:1\nend_of_record\n' >"${WORK}/coverage.lcov"
+	_step check REPORT=report.json COVERAGE=coverage.lcov
+	assert_failure
+	assert_output --partial "coverage report 'coverage.lcov' is unreadable (lines"
+}
+
+@test "pytest-results check: Cobertura XML and LCOV coverage pass" {
+	printf '<coverage line-rate="0.5" branch-rate="0.25"><packages/></coverage>\n' >"${WORK}/coverage.xml"
+	_step check REPORT=report.json COVERAGE=coverage.xml
+	assert_success
+	printf 'SF:a.py\nLF:2\nLH:1\nend_of_record\n' >"${WORK}/coverage.lcov"
+	_step check REPORT=report.json COVERAGE=coverage.lcov
+	assert_success
+}
+
 @test "pytest-results check: present JUnit and coverage reports pass" {
 	cp "${PROJECT_ROOT}/tests/fixtures/junit/pytest-xfail.xml" "${WORK}/junit.xml"
 	cp "${PROJECT_ROOT}/tests/fixtures/pytest/coverage-standard.json" "${WORK}/coverage.json"
@@ -144,15 +232,21 @@ _output() {
 
 @test "pytest-results check: exit codes outside 0 to 255 fail" {
 	local code
-	for code in 256 -1 1x 0001 " "; do
+	for code in 256 -1 1x 0001 00 000 01 " "; do
 		_step check REPORT=report.json EXIT_CODE="$code"
 		assert_failure
-		assert_output --partial "is not a whole number from 0 to 255 (report 'report.json')"
+		assert_output --partial "is not a whole number from 0 to 255 without leading zeros (report 'report.json')"
 	done
 	for code in 0 1 2 5 255; do
 		_step check REPORT=report.json EXIT_CODE="$code"
 		assert_success
 	done
+}
+
+@test "pytest-results check: a zero-padded exit code is refused, not read as a failure" {
+	_step check REPORT=report.json EXIT_CODE=00
+	assert_failure
+	assert_output --partial "exit-code '00' is not a whole number from 0 to 255 without leading zeros (report 'report.json')"
 }
 
 @test "pytest-results check: matrix-key and matrix-value go together" {
@@ -178,11 +272,28 @@ _output() {
 	assert_output --partial "matrix-key 'bad key' may hold only"
 }
 
-@test "pytest-results check: a file name with a line break stays in one annotation" {
-	_step check REPORT=$'a\n::warning::x.json'
+@test "pytest-results check: an existing report whose name holds LF or CR fails, in one annotation" {
+	local name
+	for name in $'a\n::warning::x.json' $'a\r::warning::x.json'; do
+		cp "${WORK}/report.json" "${WORK}/${name}"
+		_step check REPORT="$name"
+		assert_failure
+		assert_output --partial "::error title=pytest-results::pytest JSON report path 'a%0"
+		assert_output --partial "::warning::x.json' contains a line break (CR or LF); rename the file"
+		refute_line --regexp '^::warning::'
+		refute_output --partial "is usable"
+	done
+}
+
+@test "pytest-results check: existing JUnit and coverage files whose names hold a line break fail" {
+	cp "${PROJECT_ROOT}/tests/fixtures/junit/pytest-xfail.xml" "${WORK}/"$'j\nunit.xml'
+	_step check REPORT=report.json JUNIT=$'j\nunit.xml'
 	assert_failure
-	assert_output --partial "%0A::warning::x.json' does not exist"
-	refute_line "::warning::x.json' does not exist"
+	assert_output --partial "JUnit report path 'j%0Aunit.xml' contains a line break"
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/coverage-standard.json" "${WORK}/"$'cov\rerage.json'
+	_step check REPORT=report.json COVERAGE=$'cov\rerage.json'
+	assert_failure
+	assert_output --partial "coverage report path 'cov%0Derage.json' contains a line break"
 }
 
 @test "pytest-results: an unknown step fails" {
@@ -262,6 +373,64 @@ _output() {
 	assert_failure
 	assert_output --partial "pytest JSON report 'pytest.json' is not valid JSON"
 	[[ ! -e "${WORK}/results" ]]
+}
+
+@test "pytest-results action: a line break in an existing report name stops before any document" {
+	local scripts name=$'pytest.json\ncoverage=other.json'
+	scripts="$(_stage)"
+	cp "${WORK}/report.json" "${WORK}/${name}"
+	run _in_work INPUT_REPORT="$name" bash "$DRIVER" "$scripts"
+	assert_failure
+	assert_output --partial "contains a line break"
+	[[ ! -e "${WORK}/results" ]]
+}
+
+@test "pytest-results action: two report documents in one file stop before any document" {
+	local scripts
+	scripts="$(_stage)"
+	cat "${WORK}/report.json" "${WORK}/report.json" >"${WORK}/pytest.json"
+	run _in_work INPUT_REPORT=pytest.json bash "$DRIVER" "$scripts"
+	assert_failure
+	assert_output --partial "pytest JSON report 'pytest.json' holds 2 JSON documents"
+	[[ ! -e "${WORK}/results" ]]
+}
+
+@test "pytest-results action: an unusable JUnit file fails a passing run without expected failures" {
+	local scripts
+	scripts="$(_stage)"
+	printf '<testsuite tests="2"><testcase name="t"/></testsuite>\n' >"${WORK}/junit.xml"
+	run _in_work INPUT_REPORT=report.json INPUT_JUNIT=junit.xml bash "$DRIVER" "$scripts"
+	assert_failure
+	assert_output --partial "JUnit report 'junit.xml' is not a usable JUnit report: tests=2 but the report holds 1 test(s)"
+	[[ ! -e "${WORK}/results" ]]
+}
+
+@test "pytest-results action: a real report with deselection and setup and teardown errors publishes its counts" {
+	local scripts
+	scripts="$(_stage)"
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/json-report-deselected-errors.json" "${WORK}/pytest.json"
+	run _in_work INPUT_REPORT=pytest.json INPUT_EXIT_CODE=1 bash "$DRIVER" "$scripts"
+	assert_success
+	[[ "$(_output status)" == "failed" ]]
+	[[ "$(_output tests-passed)" == "1" ]]
+	[[ "$(_output tests-failed)" == "4" ]]
+	[[ "$(_output tests-skipped)" == "1" ]]
+	[[ "$(_output tests-xfailed)" == "1" ]]
+	[[ "$(_output tests-xpassed)" == "1" ]]
+	[[ "$(_output tests-total)" == "8" ]]
+}
+
+@test "pytest-results action: a real run of no tests publishes status no-tests" {
+	local scripts name
+	scripts="$(_stage)"
+	for name in json-report-no-tests json-report-all-deselected; do
+		cp "${PROJECT_ROOT}/tests/fixtures/pytest/${name}.json" "${WORK}/pytest.json"
+		: >"$GITHUB_OUTPUT"
+		run _in_work INPUT_REPORT=pytest.json bash "$DRIVER" "$scripts"
+		assert_success
+		[[ "$(_output status)" == "no-tests" ]]
+		[[ "$(_output tests-total)" == "0" ]]
+	done
 }
 
 @test "pytest-results action: staged tooling without schemas fails instead of publishing" {

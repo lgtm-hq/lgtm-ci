@@ -11,11 +11,14 @@
 # `error`; this action must fail instead. The two steps here run before and
 # after it:
 #
-#   check  - every input names a usable file: the report exists, is a JSON
+#   check  - every input names a usable file: the report is exactly one JSON
 #            object with a pytest-json-report `summary` whose counts are whole
-#            numbers, and the optional JUnit and coverage files exist. Also
-#            checks EXIT_CODE and the matrix coordinate (used as a path
-#            segment of the document).
+#            numbers and whose `total` is the sum of its outcome counts; the
+#            optional JUnit report is a JUnit file the case reader can read;
+#            the optional coverage report is coverage.py JSON, Cobertura XML
+#            or LCOV that the coverage readers can read whole. No path holds a
+#            line break. Also checks EXIT_CODE and the matrix coordinate (used
+#            as a path segment of the document).
 #   verify - the written document does not carry status `error`, so a report
 #            the parser could not use never passes as a published result.
 #            A run with failing tests (status `failed`) passes: publishing it
@@ -29,8 +32,8 @@
 #
 # Optional environment variables (check):
 #   JUNIT        - pytest JUnit report of the same run
-#   COVERAGE     - coverage report (coverage.py JSON, XML or LCOV)
-#   EXIT_CODE    - pytest's exit code, 0 to 255
+#   COVERAGE     - coverage report (coverage.py JSON, Cobertura XML or LCOV)
+#   EXIT_CODE    - pytest's exit code, 0 to 255, without leading zeros
 #   MATRIX_KEY   - matrix field name; set together with MATRIX_VALUE
 #   MATRIX_VALUE - matrix value; letters, digits, '.', '_' and '-'
 #
@@ -46,16 +49,31 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/annotation.sh
 source "$SCRIPT_DIR/../lib/annotation.sh"
+# The readers the parse step uses for coverage (#1692), so the check accepts
+# exactly what the parse step can record.
+# shellcheck source=../lib/testing/coverage/extract.sh
+source "$SCRIPT_DIR/../lib/testing/coverage/extract.sh"
 
-# Report one problem and stop.
+# The case-level JUnit reader the parse step uses for marker reasons (#1686):
+# standard library only, run as python3 -I.
+JUNIT_READER="$SCRIPT_DIR/../lib/testing/junit_reader.py"
+
+# Report one problem and stop. github_annotation escapes line breaks, so a
+# file name cannot start a second workflow command.
 fail() {
 	github_annotation "::error title=pytest-results::$*"
 	exit 1
 }
 
 # Fail unless $2 names a readable regular file; $1 says which input it is.
+# A line break is refused before anything else: the parse step records the
+# report and coverage paths as newline-separated artifact entries, so one
+# name could add a second entry (#1834 review).
 require_file() {
 	local what="$1" path="$2"
+	if [[ "$path" == *$'\n'* || "$path" == *$'\r'* ]]; then
+		fail "${what} path '${path}' contains a line break (CR or LF); rename the file"
+	fi
 	if [[ ! -e "$path" ]]; then
 		fail "${what} '${path}' does not exist"
 	fi
@@ -67,45 +85,120 @@ require_file() {
 	fi
 }
 
-# jq program: the reason the report is not a pytest-json-report document, or
-# nothing. Counts are the summary keys pytest-json-report writes; each one
-# present must be a whole number of at most nine digits, the bound the
-# results.v1 builder holds counts to.
+# jq program over the one report document: the reason it is not a
+# pytest-json-report document, or nothing.
+#
+# pytest-json-report 1.5.0 gives every test one outcome (an error in setup or
+# teardown makes it `error`, whatever the call did) and writes the summary as
+# one count per outcome present, `total` (always, the number of tests run,
+# their sum), `collected` (always) and `deselected` (when any were). A run
+# that runs no test still writes {"total": 0, "collected": N}. So:
+#   - every count is a whole number of at most nine digits, the bound the
+#     results.v1 builder holds counts to;
+#   - `total` is present: an empty summary is not a report;
+#   - no other key: an outcome a plugin adds (pytest-rerunfailures' `rerun`)
+#     would sit in `total` and in no count the document records;
+#   - `total` is the sum of the outcome counts, and the number of `tests`
+#     entries when the report lists them.
 # shellcheck disable=SC2016 # jq program, not shell expansion
 read -r -d '' REPORT_PROBLEM <<'JQ' || true
+def outcomes: ["passed", "failed", "error", "skipped", "xfailed", "xpassed"];
+def counts: outcomes + ["total", "collected", "deselected"];
+def whole: type == "number" and . >= 0 and . == floor and . <= 999999999;
 if type != "object" then "is not a JSON object"
 elif (.summary | type) != "object" then "has no pytest-json-report summary object"
 elif (has("tests") and (.tests | type) != "array") then "has a tests entry that is not a list"
 else
-  [ "passed", "failed", "error", "skipped", "xfailed", "xpassed", "total", "collected", "deselected" ]
-  | map(select(. as $key | ($report.summary | has($key))))
-  | map(select(. as $key
-      | ($report.summary[$key] | type) != "number"
-        or $report.summary[$key] < 0
-        or $report.summary[$key] != ($report.summary[$key] | floor)
-        or $report.summary[$key] > 999999999))
-  | if length > 0 then "has a summary count that is not a whole number from 0 to 999999999: \(join(", "))"
-    else empty end
+  .summary as $summary
+  | [counts[] | select(. as $key | $summary | has($key)) | select(. as $key | $summary[$key] | whole | not)] as $bad
+  | [$summary | keys_unsorted[] | select(. as $key | counts | any(. == $key) | not)] as $other
+  | if ($bad | length) > 0 then
+      "has a summary count that is not a whole number from 0 to 999999999: \($bad | join(", "))"
+    elif ($summary | has("total") | not) then
+      "has no summary total: pytest-json-report always writes one, also for a run of no tests"
+    elif ($other | length) > 0 then
+      "has summary entries the results document cannot count: \($other | join(", ")) (outcomes a plugin such as pytest-rerunfailures adds)"
+    else
+      ([outcomes[] as $key | $summary[$key] // 0] | add) as $sum
+      | if $sum != $summary.total then
+          "has a summary total of \($summary.total) that is not the sum of its outcome counts (\($sum): passed, failed, error, skipped, xfailed and xpassed)"
+        elif has("tests") and (.tests | length) != $summary.total then
+          "lists \(.tests | length) tests but has a summary total of \($summary.total)"
+        else empty end
+    end
 end
 JQ
 
 check_report() {
-	local report="$1" problem
+	local report="$1" documents problem
 	require_file "pytest JSON report" "$report"
-	if ! jq -e 'true' "$report" >/dev/null 2>&1; then
+	# jq reads a stream of documents one by one; slurping counts them, so a
+	# file holding two reports is refused rather than read twice.
+	documents="$(jq -s 'length' "$report" 2>/dev/null)" ||
 		fail "pytest JSON report '${report}' is not valid JSON"
-	fi
-	problem="$(jq -r '. as $report | '"$REPORT_PROBLEM" "$report")"
+	case "$documents" in
+	1) ;;
+	0) fail "pytest JSON report '${report}' is not valid JSON: it holds no JSON value" ;;
+	*) fail "pytest JSON report '${report}' holds ${documents} JSON documents; a pytest JSON report is exactly one" ;;
+	esac
+	problem="$(jq -rs '.[0] | '"$REPORT_PROBLEM" "$report")"
 	if [[ -n "$problem" ]]; then
 		fail "pytest JSON report '${report}' ${problem}"
 	fi
 }
 
+# The JUnit report must be one the case reader reads whole: the parse step
+# reads it for marker reasons only when the run has expected failures, and
+# then falls back silently, so an unusable file is caught here for every run.
+check_junit() {
+	local junit="$1" answer reason
+	require_file "JUnit report" "$junit"
+	command -v python3 >/dev/null 2>&1 ||
+		fail "JUnit report '${junit}' cannot be checked: python3 is not on the runner"
+	answer="$(python3 -I "$JUNIT_READER" reasons "$junit" 2>/dev/null)" || answer=""
+	if jq -e '.status == "ok"' <<<"$answer" >/dev/null 2>&1; then
+		return 0
+	fi
+	reason="$(jq -r '.reason // empty' <<<"$answer" 2>/dev/null || true)"
+	fail "JUnit report '${junit}' is not a usable JUnit report: ${reason:-the reader gave no answer}"
+}
+
+# The coverage report must be in a format the parse step records and be
+# readable as a whole (#1692); otherwise the parse step records 0% or fails
+# without naming the file.
+check_coverage() {
+	local coverage="$1" format verdict=0 unreadable
+	require_file "coverage report" "$coverage"
+	format="$(detect_coverage_format "$coverage" 2>/dev/null)" || format="unknown"
+	case "$format" in
+	coverage-py | json)
+		# The parse step reads totals.percent_covered of coverage.py JSON.
+		jq -s -e 'length == 1 and (.[0].totals.percent_covered? | type) == "number"' \
+			"$coverage" >/dev/null 2>&1 ||
+			fail "coverage report '${coverage}' is not one coverage.py JSON document with totals.percent_covered"
+		format="json"
+		;;
+	cobertura | lcov) ;;
+	*)
+		fail "coverage report '${coverage}' is not coverage.py JSON, Cobertura XML or LCOV"
+		;;
+	esac
+	unreadable="$(coverage_report_readable "$coverage" "$format" 2>/dev/null)" || verdict=$?
+	case "$verdict" in
+	0) ;;
+	1) fail "coverage report '${coverage}' is unreadable (${unreadable//$'\n'/, }: not a percentage from 0 to 100)" ;;
+	*) fail "coverage report '${coverage}' could not be read as ${format}" ;;
+	esac
+}
+
+# pytest's exit code as the parse step compares it: a plain decimal. A
+# padded "00" would not equal "0" there and would record a passing run as
+# failed, so it is refused.
 check_exit_code() {
 	local code="$1"
 	[[ -n "$code" ]] || return 0
-	if [[ ! "$code" =~ ^[0-9]{1,3}$ ]] || ((10#$code > 255)); then
-		fail "exit-code '${code}' is not a whole number from 0 to 255 (report '${REPORT}')"
+	if [[ ! "$code" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((code > 255)); then
+		fail "exit-code '${code}' is not a whole number from 0 to 255 without leading zeros (report '${REPORT}')"
 	fi
 }
 
@@ -132,10 +225,10 @@ case "$STEP" in
 check)
 	check_report "$REPORT"
 	if [[ -n "${JUNIT:-}" ]]; then
-		require_file "JUnit report" "$JUNIT"
+		check_junit "$JUNIT"
 	fi
 	if [[ -n "${COVERAGE:-}" ]]; then
-		require_file "coverage report" "$COVERAGE"
+		check_coverage "$COVERAGE"
 	fi
 	check_exit_code "${EXIT_CODE:-}"
 	check_matrix "${MATRIX_KEY:-}" "${MATRIX_VALUE:-}"
