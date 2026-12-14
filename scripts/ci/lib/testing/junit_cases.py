@@ -29,7 +29,9 @@ its last child (#1832). So a suite's ``tests`` may exceed the cases it holds
 such an element; the suite that holds the cases must declare ``tests``, and an
 enclosing suite's ``tests`` must count the same extras. The case keeps its
 outcome rank: a passing call becomes an expected failure, a failed call stays
-failed. Any other mismatch is unreadable.
+failed. Any other mismatch is unreadable. When a case ends in a ``pytest.skip``
+(a skip raised in teardown, which pytest counts twice), the reason names it
+(#1853); the report is refused all the same.
 
 Safety, in two layers. First, before parsing: the file is read only up to a
 size limit, must be strict UTF-8 without a NUL byte (so UTF-16 and UTF-32 are
@@ -46,10 +48,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 from xml.parsers import expat
+
+from junit_case import FAILED, SKIPPED, XFAILED, Case, teardown_skip_cause
 
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_DEPTH = 32
@@ -61,8 +64,6 @@ _COUNT = re.compile(r"[0-9]{1,9}")
 _ENCODING_DECL = re.compile(r"""^<\?xml[^>]*\bencoding\s*=\s*["']([^"']*)["']""")
 _UTF8_NAMES = {"utf-8", "utf8", "us-ascii", "ascii"}
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._/ +@=:<>()-]")
-#: Outcome ranks; the highest seen in one test case wins.
-PASSED, SKIPPED, XFAILED, FAILED = 0, 1, 2, 3
 _SUITES = ("testsuite", "testsuites")
 _KINDS = ("failure", "error", "skipped")
 _TOTALS = (("failures", "failure"), ("errors", "error"), ("skipped", "skipped"))
@@ -70,7 +71,15 @@ _DECLARED = "the report declares a DOCTYPE or an entity"
 
 
 class Unreadable(Exception):
-    """The report cannot give trustworthy counts."""
+    """The report cannot give trustworthy counts.
+
+    ``cause`` is a fixed sentence naming a likely cause (#1853), kept apart so
+    the reader's length limit on the message does not cut it.
+    """
+
+    def __init__(self, message: str, cause: str = "") -> None:
+        super().__init__(message)
+        self.cause = cause
 
 
 def safe_name(text: str) -> str:
@@ -88,39 +97,12 @@ def _count_attr(attrs: dict[str, str], name: str) -> int | None:
     return int(value)
 
 
-@dataclass
-class _Case:
-    """One ``<testcase>``: id, outcome rank, reason and the child kinds seen."""
-
-    case_id: str
-    rank: int = PASSED
-    reason: str = ""
-    kinds: set[str] = field(default_factory=set)
-    #: pytest's teardown error of the test case just before it.
-    teardown: bool = False
-    #: The last child is ``<skipped type="pytest.xfail">``: it may be pytest's
-    #: teardown expected failure, which ``tests`` counts as one more test.
-    last_xfail: bool = False
-    #: How many failure, error and skipped children the case holds.
-    elements: int = 0
-
-    @property
-    def teardown_xfail(self) -> bool:
-        """Whether the last child can only be a teardown expected failure.
-
-        pytest writes a passing call's teardown expected failure exactly like
-        a plain expected failure, so one child says nothing. After an earlier
-        outcome it can only come from teardown.
-        """
-        return self.last_xfail and self.elements > 1
-
-
 class _Suite:
     """Counts of one ``<testsuite>``/``<testsuites>`` element and its subtree."""
 
     def __init__(self, attrs: dict[str, str]) -> None:
         self.attrs = attrs
-        self.cases: list[_Case] = []
+        self.cases: list[Case] = []
         self.child_elements = dict.fromkeys(_KINDS, 0)
         self.child_cases = dict.fromkeys(_KINDS, 0)
         self.nested_tests = 0
@@ -129,7 +111,7 @@ class _Suite:
         #: this suite's own and its nested suites'.
         self.extra = 0
 
-    def add_case(self, case: _Case) -> None:
+    def add_case(self, case: Case) -> None:
         """Record a closed test case, marking pytest's teardown-error repeat."""
         for kind in case.kinds:
             self.child_cases[kind] += 1
@@ -144,7 +126,7 @@ class _Suite:
         )
         self.cases.append(case)
 
-    def close(self) -> list[_Case]:
+    def close(self) -> list[Case]:
         """Check the totals and return the tests, pytest pairs merged."""
         tests = _count_attr(self.attrs, "tests")
         merged = [case for case in self.cases if not case.teardown]
@@ -164,7 +146,11 @@ class _Suite:
         # merged is refused like any other mismatch: accepting it would
         # report fewer failures than the report declares.
         if extra and not self._teardown_extras(merged, extra):
-            raise Unreadable(f"tests={tests} but the report holds {counted} test(s)")
+            cause = teardown_skip_cause(merged, extra, safe_name)
+            raise Unreadable(
+                f"tests={tests} but the report holds {counted} test(s)",
+                cause,
+            )
         self.extra += extra
         for attr, kind in _TOTALS:
             value = _count_attr(self.attrs, attr)
@@ -176,7 +162,7 @@ class _Suite:
                 )
         return merged
 
-    def _teardown_extras(self, cases: list[_Case], extra: int) -> bool:
+    def _teardown_extras(self, cases: list[Case], extra: int) -> bool:
         """Return whether ``extra`` can be pytest's teardown expected failures.
 
         Args:
@@ -195,7 +181,7 @@ class _Suite:
         possible = sum(case.last_xfail for case in cases)
         return by_element and certain <= extra <= possible
 
-    def absorb(self, child: _Suite, tests: list[_Case]) -> None:
+    def absorb(self, child: _Suite, tests: list[Case]) -> None:
         """Add a closed nested suite's counts to this one."""
         self.nested_tests += len(tests) + child.nested_tests
         self.extra += child.extra
@@ -216,7 +202,7 @@ class _Reader:
         self.budget = budget
         self.stack: list[str] = []
         self.suites: list[_Suite] = []
-        self.case: _Case | None = None
+        self.case: Case | None = None
         self.root_seen = False
         self.result = [0, 0, 0, 0]
         self.xfails: list[tuple[str, str]] = []
@@ -243,18 +229,18 @@ class _Reader:
             if self.budget[0] < 0:
                 raise Unreadable(f"more than {MAX_CASES} test cases")
             classname, case_name = attrs.get("classname", ""), attrs.get("name", "")
-            self.case = _Case(f"{classname}::{case_name}" if classname else case_name)
+            self.case = Case(f"{classname}::{case_name}" if classname else case_name)
         elif parent == "testcase" and name in _KINDS and self.case is not None:
             self._case_child(self.case, name, attrs)
 
-    def _case_child(self, case: _Case, name: str, attrs: dict[str, str]) -> None:
+    def _case_child(self, case: Case, name: str, attrs: dict[str, str]) -> None:
         """Record a failure, error or skipped child of the open test case."""
         self.suites[-1].child_elements[name] += 1
         case.kinds.add(name)
         case.elements += 1
         rank, reason = FAILED, ""
         xfail = name == "skipped" and attrs.get("type") == "pytest.xfail"
-        case.last_xfail = xfail
+        case.last_type = attrs.get("type", "") if name == "skipped" else ""
         if name == "skipped":
             rank = XFAILED if xfail else SKIPPED
             reason = attrs.get("message", "")[:MAX_TEXT_CHARS] if xfail else ""

@@ -240,11 +240,15 @@ export _LGTM_CI_JUNIT_READER_PY
 # and 4 when the glob itself is not acceptable; the reader's reason is then in
 # <scratch-file> (.reason).
 # Reads: MATRIX_KEY, MATRIX_VALUE, RESULTS_SOURCE_VERSION
+# Sets: JUNIT_UNREADABLE_REASON, "<artifact>: <reason>" of an unreadable leg
+#       (the text of the job-log warning, cause included, #1853), else empty.
+#       It is set in the calling shell, never written into results.v1.
 junit_artifact_results_v1() {
 	local dir="${1:?artifact directory is required}"
 	local pattern="${2:?glob is required}"
 	local scratch="${3:?scratch file is required}"
 	local status reason shown
+	JUNIT_UNREADABLE_REASON=""
 	python3 -I "$_LGTM_CI_JUNIT_READER_PY" leg "$dir" "$pattern" >"$scratch" || return 2
 	status="$(jq -r '.status' "$scratch")"
 	case "$status" in
@@ -273,13 +277,15 @@ junit_artifact_results_v1() {
 		return 4
 		;;
 	*)
-		# The reason names a file and a rule; the reader keeps it to a safe
-		# character set, and the artifact name is cut to one too, so neither
-		# can start a workflow command.
+		# The reason names a file and a rule; the reader keeps file names and
+		# test ids to a safe character set, its own sentences hold no newline,
+		# and the artifact name is cut to a safe set too, so none of them can
+		# start a workflow command.
 		reason="$(jq -r '.reason // "unknown"' "$scratch")"
 		shown="${MATRIX_VALUE:-artifact}"
 		shown="${shown//[^A-Za-z0-9._ +@=-]/?}"
 		github_annotation "::warning title=JUnit report unreadable::${shown}: ${reason}" >&2
+		JUNIT_UNREADABLE_REASON="${shown}: ${reason}"
 		RESULTS_TOOL=junit RESULTS_RUNNER=junit-artifact RESULTS_PARSE_STATUS=invalid \
 			TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" \
 			TESTS_XPASSED="" TESTS_DURATION_MS=0 COVERAGE_LINES="" COVERAGE_BRANCHES="" \

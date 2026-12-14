@@ -49,6 +49,11 @@
 #   file RESULTS_EXPECTED_FAILURES_FILE (a file: the list can be larger than
 #   one environment variable may hold). A document's unexpected_passes list
 #   (#1831) is validated and folded by the aggregate but not shown yet.
+#   An unreadable JUnit artifact (#1853): the reader's reason (what is wrong
+#   and, for a teardown pytest.skip(), its likely cause and the test ids)
+#   reaches the job log as a warning, GITHUB_STEP_SUMMARY when set, and the
+#   comment as RESULTS_UNREADABLE_REASON (first reason plus a count). None of
+#   it is written into results.v1.
 #   TEST_SUITE_NAME, COVERAGE_ENABLED, COVERAGE_THRESHOLD, JOB_RESULT,
 #   COMMENT_OUTPUT, GITHUB_*  Passed through to generate-test-summary.sh
 
@@ -62,6 +67,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/testing/results.sh"
 # shellcheck source=../lib/testing/parse/junit.sh
 source "$SCRIPT_DIR/../lib/testing/parse/junit.sh"
+# shellcheck source=../lib/github/comment_sanitize.sh
+source "$SCRIPT_DIR/../lib/github/comment_sanitize.sh"
 
 : "${RESULTS_FILE:=}"
 : "${RESULTS_DIR:=}"
@@ -69,6 +76,9 @@ source "$SCRIPT_DIR/../lib/testing/parse/junit.sh"
 : "${JUNIT_PATH:=}"
 : "${EXPECTED_COUNT:=}"
 [[ -z "$JUNIT_PATH" ]] && JUNIT_PATH='**/*.xml'
+# Only this script's own reading of a JUnit artifact may set it (#1853): a
+# value an earlier step left in the environment must not reach the comment.
+unset RESULTS_UNREADABLE_REASON
 
 if [[ -n "$JUNIT_DIR" && (-n "$RESULTS_DIR" || -n "$RESULTS_FILE") ]]; then
 	echo "::error title=conflicting test summary sources::junit-artifact and" \
@@ -147,6 +157,35 @@ render_unavailable() {
 	exit 0
 }
 
+# Why a JUnit artifact was refused (#1853), for the job summary and the comment.
+# The reasons come in-process from junit.sh, never from results.v1. Job summary:
+# one line per unreadable artifact, at most MAX_SUMMARY_REASONS. Comment: the
+# first reason and a count of the others, as RESULTS_UNREADABLE_REASON. The job
+# log already holds each reason as a warning. Untrusted text, so it goes through
+# the shared sanitiser.
+MAX_SUMMARY_REASONS=10
+publish_unreadable_reasons() {
+	local total="${#unreadable_reasons[@]}" shown_count line safe_line index
+	RESULTS_UNREADABLE_REASON=""
+	((total > 0)) || return 0
+	RESULTS_UNREADABLE_REASON="${unreadable_reasons[0]}"
+	if ((total > 1)); then
+		RESULTS_UNREADABLE_REASON+="; and $((total - 1)) more unreadable artifact(s)"
+	fi
+	export RESULTS_UNREADABLE_REASON
+	[[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+	shown_count=$((total < MAX_SUMMARY_REASONS ? total : MAX_SUMMARY_REASONS))
+	for ((index = 0; index < shown_count; index++)); do
+		line="${unreadable_reasons[index]}"
+		safe_line="$(printf '%s' "$line" | comment_sanitize text)"
+		printf '⚠️ JUnit report unreadable: %s\n\n' "$safe_line" >>"$GITHUB_STEP_SUMMARY"
+	done
+	if ((total > shown_count)); then
+		printf '⚠️ And %d more unreadable JUnit artifact(s), see the job log.\n\n' \
+			"$((total - shown_count))" >>"$GITHUB_STEP_SUMMARY"
+	fi
+}
+
 # JUnit artifacts (#1686): one results.v1 leg per artifact, then the
 # RESULTS_DIR path below. A missing or empty artifact fails the job by name.
 junit_coverage=""
@@ -162,6 +201,8 @@ if [[ -n "$JUNIT_DIR" ]]; then
 		exit 1
 	fi
 	leg_index=0
+	# "<artifact>: <reason>" of each unreadable leg, from junit.sh (#1853).
+	unreadable_reasons=()
 	for artifact in "${artifacts[@]}"; do
 		leg_index=$((leg_index + 1))
 		# Zero-padded: aggregate-results.sh sorts the legs by path, so 10
@@ -172,6 +213,9 @@ if [[ -n "$JUNIT_DIR" ]]; then
 		MATRIX_KEY=artifact MATRIX_VALUE="${artifact##*/}" \
 			junit_artifact_results_v1 "$artifact" "$JUNIT_PATH" "${work_dir}/junit-reader.json" \
 			>"${leg_dir}/results.json" || leg_status=$?
+		if [[ -n "${JUNIT_UNREADABLE_REASON:-}" ]]; then
+			unreadable_reasons+=("$JUNIT_UNREADABLE_REASON")
+		fi
 		if ((leg_status == 3)); then
 			# Job log only. Characters outside a safe set become "?", so a
 			# name cannot end the line and start a workflow command.
@@ -191,6 +235,7 @@ if [[ -n "$JUNIT_DIR" ]]; then
 		fi
 	done
 	RESULTS_DIR="${work_dir}/junit-legs"
+	publish_unreadable_reasons
 fi
 
 if [[ -z "$RESULTS_FILE" ]]; then

@@ -30,6 +30,9 @@
 #   RESULTS_UNAVAILABLE - Why no test results exist for this run (optional,
 #     #1787): the comment shows no counts and no coverage percentage, only
 #     this sanitised reason; the status still follows JOB_RESULT
+#   RESULTS_UNREADABLE_REASON - Why the counts could not be read (optional,
+#     #1853): shown, sanitised, in place of "No test counts were parsed" when
+#     RESULTS_PARSE_STATUS is not ok; ignored otherwise
 #   COVERAGE_ENABLED - Whether coverage was requested (true|false; default false)
 #   COVERAGE_PERCENT - Coverage percentage (optional, numeric without %)
 #   COVERAGE_THRESHOLD - Coverage threshold (optional)
@@ -96,16 +99,19 @@ TEST_SUITE_NAME="${TEST_SUITE_NAME:-Shell Tests}"
 RESULTS_PARSE_STATUS="${RESULTS_PARSE_STATUS:-ok}"
 RESULTS_INCOMPLETE="${RESULTS_INCOMPLETE:-}"
 RESULTS_UNAVAILABLE="${RESULTS_UNAVAILABLE:-}"
+RESULTS_UNREADABLE_REASON="${RESULTS_UNREADABLE_REASON:-}"
 
 # Untrusted text (#1676): the suite name is a caller input and the incomplete
 # reason comes from a results document a test job wrote; the unavailable
 # reason names a caller's artifact pattern. Only the sanitised copies are
 # inserted into the comment.
-mapfile -d '' _safe_text < <(printf '%s\0' "$TEST_SUITE_NAME" "$RESULTS_INCOMPLETE" "$RESULTS_UNAVAILABLE" |
+mapfile -d '' _safe_text < <(printf '%s\0' "$TEST_SUITE_NAME" "$RESULTS_INCOMPLETE" "$RESULTS_UNAVAILABLE" \
+	"$RESULTS_UNREADABLE_REASON" |
 	comment_sanitize text --nul)
 SUITE_NAME_TEXT="${_safe_text[0]-}"
 INCOMPLETE_TEXT="${_safe_text[1]-}"
 UNAVAILABLE_TEXT="${_safe_text[2]-}"
+UNREADABLE_REASON_TEXT="${_safe_text[3]-}"
 
 # Normalize COVERAGE_ENABLED to true|false (GitHub boolean inputs are strings)
 case "${COVERAGE_ENABLED,,}" in
@@ -544,6 +550,8 @@ if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
 	RESULTS_SECTION="No test results are available: ${UNAVAILABLE_TEXT}. No counts are shown (see the job log)"
 elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 	RESULTS_SECTION="No totals shown: ${INCOMPLETE_TEXT} (see the job log)"
+elif [[ "$COUNTS_AVAILABLE" != "true" && -n "$UNREADABLE_REASON_TEXT" ]]; then
+	RESULTS_SECTION="No test counts were parsed for this run: ${UNREADABLE_REASON_TEXT} (see the job log)"
 elif [[ "$COUNTS_AVAILABLE" != "true" ]]; then
 	RESULTS_SECTION="No test counts were parsed for this run (see the job log)"
 else

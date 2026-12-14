@@ -41,6 +41,7 @@ if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
     sys.path.insert(0, HERE)
 
 # pylint: disable=wrong-import-position
+import junit_case  # noqa: E402
 import junit_cases  # noqa: E402
 from junit_cases import Unreadable, safe_name  # noqa: E402
 
@@ -171,12 +172,25 @@ def _sum_reports(
                 raise Unreadable(f"the reports exceed {MAX_LEG_BYTES} bytes together")
             reader = junit_cases.read_report(path, budget)
         except (Unreadable, OSError) as error:
-            raise Unreadable(f"{name}: {error}") from None
+            cause = getattr(error, "cause", "")
+            raise Unreadable(f"{name}: {error}", cause) from None
         totals = [a + b for a, b in zip(totals, reader.result, strict=True)]
         limit = junit_cases.MAX_TEXT_CHARS
         for case_id, reason in reader.xfails:
             xfails.append({"id": case_id[:limit], "reason": reason})
     return totals, xfails
+
+
+def _reason(error: Exception) -> str:
+    """Return the reason of an unreadable leg: the message, then its cause (#1853).
+
+    The message keeps to the character set and length of ``safe_name``. The
+    cause is one fixed sentence with ids already made safe and at most
+    ``MAX_NAMED_IDS`` of them, so it needs no cut of its own.
+    """
+    text = safe_name(str(error))
+    cause = getattr(error, "cause", "")
+    return f"{text}. {cause}" if cause else text
 
 
 def leg(root: Path, pattern: str) -> dict[str, object]:
@@ -190,15 +204,15 @@ def leg(root: Path, pattern: str) -> dict[str, object]:
     except BadPath as error:
         return {"status": "bad-path", "reason": str(error)}
     except (Unreadable, OSError) as error:
-        return {"status": "unreadable", "reason": safe_name(str(error))}
+        return {"status": "unreadable", "reason": _reason(error)}
     # A case with no id cannot be listed; it is counted as omitted, and the
     # cap applies to the named ones, so an unnamed case never pushes one out.
     named = [entry for entry in xfails if entry["id"]]
     passed, skipped, xfailed, failed = (
-        totals[junit_cases.PASSED],
-        totals[junit_cases.SKIPPED],
-        totals[junit_cases.XFAILED],
-        totals[junit_cases.FAILED],
+        totals[junit_case.PASSED],
+        totals[junit_case.SKIPPED],
+        totals[junit_case.XFAILED],
+        totals[junit_case.FAILED],
     )
     return {
         "status": "ok",

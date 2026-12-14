@@ -98,6 +98,46 @@ listed with the first `pytest.xfail` element's `message` (the marker's reason wh
 marked), and a failed call stays failed. Any other difference is unreadable. A report that carries
 totals without its test cases cannot be counted from: list the test cases in it.
 
+### A `pytest.skip()` in teardown is refused and named
+
+A fixture that calls `pytest.skip()` after its `yield` makes pytest count the test twice: the
+`<testcase>` gains a `<skipped type="pytest.skip">` as its last child, and the suite's `tests`
+counts the teardown report as one more test. For a passing test, a failing test and an
+expected-failure test, each with such a fixture, pytest 9.2 writes `tests="6" skipped="4"
+failures="1"` over three test cases. The report is **refused**, unlike the teardown expected failure
+above: the slack would equal the number of skipped tests, and a suite can have dozens, so a report
+missing dozens of passing tests would be accepted. The JSON report is no guide either:
+`pytest-json-report` labels all three tests `skipped`, including the one whose call failed. Which
+reports are readable does not change.
+
+What changes is the reason. When `tests` exceeds the test cases and either some case's last child is
+a `pytest.skip` after another outcome child (which only a teardown skip produces), or the excess
+equals the number of cases whose last child is a `pytest.skip`, the reason adds:
+
+```text
+r.xml: tests=6 but the report holds 3 test(s). Likely cause: a pytest.skip() raised in fixture
+teardown (after a yield) makes pytest count a test twice, so tests counts one more test than the
+report holds. Test cases concerned: a::test_pass, a::test_fail, a::test_xfail. Move the skip out of
+teardown, to the test or to fixture setup
+```
+
+At most five ids are named, then `and N more`. When the shape names fewer cases than the excess
+(a plain skip looks like a passing call with a teardown skip), the list reads `Test cases concerned
+(at least)`. Each id is cut to the same safe character set as the file name (any other character,
+a line break included, becomes `?`) and to 60 characters. Nothing else about the report changes:
+no counts are read, and the leg is an `error` leg, as for any unreadable report.
+
+The reason is shown where an unreadable report already is, and is never written into `results.v1`:
+
+| Where                | What it shows                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| Job log              | the `JUnit report unreadable` warning, with the whole reason                        |
+| Job summary          | one line per unreadable artifact (ten at most), when `GITHUB_STEP_SUMMARY` is set   |
+| Test summary comment | the first reason and a count of the others, instead of `No test counts were parsed` |
+
+The job summary and the comment take the text through the shared sanitiser
+([comment-sanitize.md](comment-sanitize.md)). Any other unreadable reason is shown the same way.
+
 ## Limits and untrusted XML
 
 A JUnit report is written by the code under test, so the reader treats it as hostile. It is
@@ -139,8 +179,9 @@ layers:
 
 Test ids and reasons reach the comment only through the shared sanitiser
 ([comment-sanitize.md](comment-sanitize.md)), as every expected-failure reason does. The reason
-in the job-log warning for an unreadable file is the reader's own text, with any character outside
-a small safe set replaced by `?`.
+in the job-log warning for an unreadable file is the reader's own text: file names and test ids
+have any character outside a small safe set replaced by `?`, and its own sentences hold no line
+break.
 
 No permission or egress host is added: the artifact download uses the pinned
 `actions/download-artifact` the workflow already uses for `results-artifact-pattern`, under the
