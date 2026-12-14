@@ -22,6 +22,9 @@
 #   RESULTS_INCOMPLETE - Reason the run was cut short (optional, #1531): the
 #     comment says the results are incomplete instead of showing totals or a
 #     coverage percentage
+#   RESULTS_UNAVAILABLE - Why no test results exist for this run (optional,
+#     #1787): the comment shows no counts and no coverage percentage, only
+#     this sanitised reason; the status still follows JOB_RESULT
 #   COVERAGE_ENABLED - Whether coverage was requested (true|false; default false)
 #   COVERAGE_PERCENT - Coverage percentage (optional, numeric without %)
 #   COVERAGE_THRESHOLD - Coverage threshold (optional)
@@ -87,13 +90,17 @@ JOB_RESULT="${JOB_RESULT:-unknown}"
 TEST_SUITE_NAME="${TEST_SUITE_NAME:-Shell Tests}"
 RESULTS_PARSE_STATUS="${RESULTS_PARSE_STATUS:-ok}"
 RESULTS_INCOMPLETE="${RESULTS_INCOMPLETE:-}"
+RESULTS_UNAVAILABLE="${RESULTS_UNAVAILABLE:-}"
 
 # Untrusted text (#1676): the suite name is a caller input and the incomplete
-# reason comes from a results document a test job wrote. Only the sanitised
-# copies are inserted into the comment.
-mapfile -d '' _safe_text < <(printf '%s\0' "$TEST_SUITE_NAME" "$RESULTS_INCOMPLETE" | comment_sanitize text --nul)
+# reason comes from a results document a test job wrote; the unavailable
+# reason names a caller's artifact pattern. Only the sanitised copies are
+# inserted into the comment.
+mapfile -d '' _safe_text < <(printf '%s\0' "$TEST_SUITE_NAME" "$RESULTS_INCOMPLETE" "$RESULTS_UNAVAILABLE" |
+	comment_sanitize text --nul)
 SUITE_NAME_TEXT="${_safe_text[0]-}"
 INCOMPLETE_TEXT="${_safe_text[1]-}"
+UNAVAILABLE_TEXT="${_safe_text[2]-}"
 
 # Normalize COVERAGE_ENABLED to true|false (GitHub boolean inputs are strings)
 case "${COVERAGE_ENABLED,,}" in
@@ -179,6 +186,12 @@ if [[ -n "$RESULTS_INCOMPLETE" ]]; then
 	COVERAGE_NA="false"
 	COVERAGE_DISPLAY="incomplete"
 fi
+# #1787: no results at all means no percentage either.
+if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+	COVERAGE_PROVIDED="false"
+	COVERAGE_NA="false"
+	COVERAGE_DISPLAY="unavailable"
+fi
 
 # comment_read_count (above) leaves every count in plain decimal with at most
 # nine digits (#1684, #1676): no later test reads 08 as octal, the comment
@@ -201,9 +214,11 @@ fi
 
 # Counts are only trustworthy when the parser produced them (#1371). A parser
 # that ran and found nothing on a green job is "no tests", not a pass. A
-# cut-short run (#1531) counted only part of its tests.
+# cut-short run (#1531) counted only part of its tests. A run without any
+# results (#1787) counted nothing.
 COUNTS_AVAILABLE="true"
-if [[ "$RESULTS_PARSE_STATUS" != "ok" || -n "$RESULTS_INCOMPLETE" ]] || ((COUNTS_UNREADABLE > 0)); then
+if [[ "$RESULTS_PARSE_STATUS" != "ok" || -n "$RESULTS_INCOMPLETE" || -n "$RESULTS_UNAVAILABLE" ]] ||
+	((COUNTS_UNREADABLE > 0)); then
 	COUNTS_AVAILABLE="false"
 fi
 NO_TESTS="false"
@@ -213,7 +228,9 @@ if [[ "$COUNTS_AVAILABLE" == "true" && "$TESTS_TOTAL" -eq 0 &&
 fi
 
 # Determine basic test status
-if ((COUNTS_UNREADABLE > 0)); then
+if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+	TEST_STATUS_TEXT="⚠️ Test results unavailable"
+elif ((COUNTS_UNREADABLE > 0)); then
 	TEST_STATUS_TEXT="⚠️ Test counts unreadable"
 elif [[ "$TESTS_FAILED" -gt 0 ]]; then
 	TEST_STATUS_TEXT="❌ Tests failed"
@@ -262,6 +279,8 @@ if [[ "$COVERAGE_ENABLED" == "true" ]]; then
 			COVERAGE_STATUS="Coverage recorded"
 			COVERAGE_EMOJI="ℹ️"
 		fi
+	elif [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+		COVERAGE_STATUS="No percentage published: test results unavailable"
 	elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 		COVERAGE_STATUS="No percentage published: ${INCOMPLETE_TEXT}"
 	elif [[ "$COVERAGE_NA" == "true" ]]; then
@@ -430,7 +449,9 @@ if [[ "$COVERAGE_NA" == "true" ]]; then
 fi
 
 # Metrics table: omitted without parsed counts; no Pass Rate row without tests.
-if [[ -n "$RESULTS_INCOMPLETE" ]]; then
+if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+	RESULTS_SECTION="No test results are available: ${UNAVAILABLE_TEXT}. No counts are shown (see the job log)"
+elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 	RESULTS_SECTION="No totals shown: ${INCOMPLETE_TEXT} (see the job log)"
 elif [[ "$COUNTS_AVAILABLE" != "true" ]]; then
 	RESULTS_SECTION="No test counts were parsed for this run (see the job log)"
@@ -547,7 +568,9 @@ EOF
 )"
 
 # Totals line shown on this run's entry once the comment archives it (#1346).
-if [[ -n "$RESULTS_INCOMPLETE" ]]; then
+if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+	HISTORY_SUMMARY="results unavailable"
+elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 	HISTORY_SUMMARY="incomplete"
 elif [[ "$COUNTS_AVAILABLE" != "true" ]]; then
 	HISTORY_SUMMARY="no counts"

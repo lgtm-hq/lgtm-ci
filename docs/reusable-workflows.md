@@ -465,7 +465,18 @@ jobs:
         && 'success' || 'failure' }}
 ```
 
-This posts the plain results table. For the facade's rich coverage comment
+This posts the plain results table. When `results-artifact-pattern` matches no
+artifact, `job-result` decides what happens. With `failure`, `cancelled` or
+`skipped`, the comment keeps that status and says the results are unavailable,
+with no counts and no coverage percentage. With `success`, or any other value,
+the job fails and names the pattern, the run and the commit, because a test
+job that did not fail must have uploaded its results. A miscounted or malformed
+document fails the job whatever the result. Pass the producer's own
+`needs.<job>.result` to keep a cancelled or skipped status. The publisher only
+runs when its job's `if:` admits it: after the whole workflow run is cancelled,
+a job guarded by `!cancelled()` does not run, so that run posts no comment.
+
+For the facade's rich coverage comment
 (`coverage: true`, single Node version), also pass what the facade's own
 comment job passes: `coverage-enabled: true`, `rich-coverage-comment: true`,
 `coverage-threshold`, `coverage-artifact-name: node-coverage`

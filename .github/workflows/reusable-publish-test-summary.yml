@@ -76,6 +76,11 @@ on:
           tests-passed / tests-failed / tests-total / tests-skipped /
           tests-xfailed / tests-xpassed / coverage-percent inputs
           are ignored and the comment is rendered from results.json alone.
+          When no artifact matches, job-result decides (#1787): failure,
+          cancelled or skipped posts a comment that keeps that result and
+          says the results are unavailable, with no counts; any other value
+          fails the job, naming the pattern, the run and the commit. A
+          miscounted or malformed document fails the job whatever the result
         required: false
         type: string
         default: ""
@@ -127,7 +132,13 @@ on:
         type: string
         default: "0"
       job-result:
-        description: "Result of the upstream test job (success, failure, etc.)"
+        description: >-
+          Result of the upstream test job: success, failure, cancelled or
+          skipped (needs.<job>.result). With results-artifact-pattern it
+          decides what a run without results posts; see that input. This job
+          runs only when the caller's if: admits it: after the whole workflow
+          run is cancelled, a caller job guarded by !cancelled() does not run,
+          so a cancelled run may post no comment at all
         required: false
         type: string
         default: "unknown"
@@ -798,8 +809,9 @@ jobs:
           threshold-functions: "0"
           test-suite-name: ${{ inputs.test-suite-name }}
       # results.v1 documents (#1080): the only test data the totals summary
-      # reads when results-artifact-pattern is set. A missing or malformed
-      # document fails this job instead of posting an empty comment.
+      # reads when results-artifact-pattern is set. A malformed or miscounted
+      # document fails this job instead of posting an empty comment; no
+      # matching artifact at all is decided by job-result (#1787).
       - name: Download results documents
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
@@ -835,6 +847,9 @@ jobs:
           JUNIT_DIR: ${{ inputs.junit-artifact != '' && 'junit-download' || '' }}
           JUNIT_PATH: ${{ inputs.junit-path }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
+          # Identity of the expected results artifact, named when it is
+          # missing (#1787).
+          RESULTS_ARTIFACT_PATTERN: ${{ inputs.results-artifact-pattern }}
           TESTS_TOTAL_EXCLUDES_SKIPPED: ${{ inputs.tests-total-excludes-skipped }}
           TEST_SUITE_NAME: ${{ inputs.test-suite-name }}
           TESTS_PASSED: ${{ inputs.tests-passed }}
@@ -848,6 +863,8 @@ jobs:
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SERVER_URL: ${{ github.server_url }}
           COMMENT_OUTPUT: test-summary.md

@@ -23,6 +23,16 @@
 #                       COVERAGE_PERCENT environment is rendered as before
 #   EXPECTED_COUNT      (optional) Number of legs RESULTS_DIR (or JUNIT_DIR
 #                       artifacts) must contain
+#   RESULTS_ARTIFACT_PATTERN, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA
+#                       Identity of the expected results artifact and the run
+#                       and commit it should come from (#1787). When RESULTS_DIR
+#                       is absent or empty (no artifact matched), a JOB_RESULT
+#                       of failure, cancelled or skipped renders a summary that
+#                       says the results are unavailable, keeps that result and
+#                       shows no counts; any other JOB_RESULT (success included)
+#                       fails, naming the artifact, run and commit. A directory
+#                       with the wrong number of legs or a malformed leg still
+#                       fails whatever the result
 #   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": Total Tests uses passed + failed
 #                       (the Rust reusable's historical total); the pass rate
 #                       is passed / (passed + failed) either way (#1684)
@@ -72,6 +82,52 @@ fi
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
+# Keep to a safe character set (#1787): the values reach the job log as
+# workflow-command text and the comment as text. Prints "unknown" when empty.
+_shown() {
+	local value="${1//[^A-Za-z0-9._ +@=\/\*\?\[\]\{\},-]/?}"
+	printf '%s' "${value:-unknown}"
+}
+
+# No results artifact was downloaded (#1787). A test job that failed, was
+# cancelled or never ran gets a summary that keeps its result and shows no
+# counts; any other result means evidence that should exist is missing, so
+# the job fails by artifact, run and commit instead of posting anything.
+render_unavailable() {
+	local artifact run attempt sha result why where
+	artifact="$(_shown "${RESULTS_ARTIFACT_PATTERN:-}")"
+	[[ -z "${RESULTS_ARTIFACT_PATTERN:-}" ]] && artifact="results.json under $(_shown "$RESULTS_DIR")"
+	run="${GITHUB_RUN_ID:-}"
+	[[ "$run" =~ ^[0-9]+$ ]] || run="unknown"
+	attempt="${GITHUB_RUN_ATTEMPT:-}"
+	[[ "$attempt" =~ ^[0-9]+$ ]] || attempt="unknown"
+	sha="${GITHUB_SHA:-}"
+	[[ "$sha" =~ ^[0-9a-f]{7,64}$ ]] || sha="unknown"
+	result="${JOB_RESULT:-}"
+	[[ "$result" =~ ^[a-z_]{1,32}$ ]] || result="unknown"
+	where="run ${run} (attempt ${attempt}) at commit ${sha} has no artifact matching ${artifact}"
+	case "$result" in
+	failure) why="the test job failed" ;;
+	cancelled) why="the test job was cancelled" ;;
+	skipped) why="the test job did not run" ;;
+	*)
+		github_annotation "::error title=test results missing::the test job's result is ${result} but" \
+			"${where}; a test job that did not fail must publish its results, so no summary is posted" >&2
+		exit 1
+		;;
+	esac
+	github_annotation "::warning title=test results unavailable::${why} and ${where};" \
+		"the summary keeps the ${result} result and shows no counts" >&2
+	# Nothing from the caller's simple inputs or an earlier step may stand in
+	# for the missing counts.
+	unset RESULTS_EXPECTED_FAILURES_FILE
+	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
+		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
+		RESULTS_UNAVAILABLE="${why} and ${where}" JOB_RESULT="$result" \
+		bash "$SCRIPT_DIR/generate-test-summary.sh"
+	exit 0
+}
+
 # JUnit artifacts (#1686): one results.v1 leg per artifact, then the
 # RESULTS_DIR path below. A missing or empty artifact fails the job by name.
 junit_coverage=""
@@ -119,9 +175,10 @@ if [[ -n "$JUNIT_DIR" ]]; then
 fi
 
 if [[ -z "$RESULTS_FILE" ]]; then
-	if [[ ! -d "$RESULTS_DIR" ]]; then
-		github_annotation "::error::render-test-summary: RESULTS_DIR does not exist: ${RESULTS_DIR}" >&2
-		exit 1
+	# Absent or empty: the download matched no artifact (#1787). A JUnit
+	# directory never gets here empty; its block above fails first.
+	if [[ ! -d "$RESULTS_DIR" || -z "$(find "$RESULTS_DIR" -mindepth 1 -print -quit)" ]]; then
+		render_unavailable
 	fi
 	leg_count="$(find "$RESULTS_DIR" -type f -name 'results.json' | wc -l | tr -d ' ')"
 	if [[ -n "$EXPECTED_COUNT" && "$leg_count" != "$EXPECTED_COUNT" ]]; then
