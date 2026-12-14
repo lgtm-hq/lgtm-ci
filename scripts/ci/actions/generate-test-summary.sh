@@ -7,16 +7,21 @@
 #   TESTS_FAILED - Number of tests failed
 #   TESTS_TOTAL - Total number of tests
 #   TESTS_SKIPPED - Number of tests skipped (optional; digits only, anything
-#     else is ignored with a warning). The pass rate is passed / (passed +
-#     failed), with "(of N run)" when that is not the total; any rest of the
-#     total beyond passed, failed and skipped is shown as "Other" (#1684)
+#     else is ignored with a warning). Any rest of the total beyond passed,
+#     failed and skipped is shown as "Other" (#1684)
 #   TESTS_XFAILED, TESTS_XPASSED - Expected failures and unexpected passes
 #     (optional, #1685; digits only, handled as TESTS_SKIPPED). Each has its
 #     own row when above 0, and Other shows only what the total holds beyond
 #     them; unexpected passes add a line under the table
 #   RESULTS_EXPECTED_FAILURES_FILE - A results.v1 expected_failures object
-#     (optional, #1685): listed in a collapsed block under the table, test ids
-#     and reasons sanitised (docs/comment-sanitize.md)
+#     (optional, #1685): listed in a collapsed block under the table, grouped
+#     by reason and then by file (#1831), test ids and reasons sanitised
+#     (docs/comment-sanitize.md)
+#
+# Layout (#1831): the results heading states the verdict over the tests that
+# ran (passed + failed), "85 of 85 run passed (100%)", "3 of 88 run failed"
+# or "No tests ran"; the table lists the outcome rows and ends with Total,
+# their sum.
 #   RESULTS_PARSE_STATUS - ok (default) when the counts were parsed; any other
 #     value (missing, invalid, error) omits the metrics table (#1371)
 #   RESULTS_INCOMPLETE - Reason the run was cut short (optional, #1531): the
@@ -346,19 +351,12 @@ if [[ -n "$BUILD_URL" ]]; then
 [View full build details](${BUILD_URL})"
 fi
 
-# Compute failed emoji based on numeric check (not string non-empty)
-if [[ "$TESTS_FAILED" -gt 0 ]]; then
-	FAILED_EMOJI="❌"
-else
-	FAILED_EMOJI=""
-fi
-
-# Calculate pass rate over the tests that passed or failed (#1684); Total
-# Tests stays the caller's total. When the two differ the rate names its
-# denominator, so 2 passed out of 1000 reads "100% (of 2 run)".
+# Tests that ran are those that passed or failed (#1684); the heading states
+# the verdict over them (#1831).
 TESTS_RAN=0
 PASS_RATE=0
 TESTS_OTHER=0
+TESTS_ROWS_TOTAL=0
 if [[ "$COUNTS_BOUNDED" == "true" ]]; then
 	TESTS_RAN=$((TESTS_PASSED + TESTS_FAILED))
 	if [[ "$TESTS_RAN" -gt 0 ]]; then
@@ -370,10 +368,10 @@ if [[ "$COUNTS_BOUNDED" == "true" ]]; then
 	if [[ "$TESTS_OTHER" -lt 0 ]]; then
 		TESTS_OTHER=0
 	fi
-fi
-PASS_RATE_DISPLAY="${PASS_RATE}%"
-if [[ "$TESTS_RAN" -ne "$TESTS_TOTAL" ]]; then
-	PASS_RATE_DISPLAY="${PASS_RATE}% (of ${TESTS_RAN} run)"
+	# The Total row is the sum of the rows above it (#1831): the caller's
+	# total plus nothing, unless the rows hold more than it (a total that
+	# leaves out skipped tests, tests-total-excludes-skipped).
+	TESTS_ROWS_TOTAL=$((TESTS_RAN + TESTS_SKIPPED + TESTS_XFAILED + TESTS_XPASSED + TESTS_OTHER))
 fi
 
 # Expected failures with their reasons (#1685), from a results.v1 document.
@@ -383,10 +381,16 @@ fi
 # sanitising expands text (`<` becomes `&lt;`, `@a` gains an entity), and a
 # body over GitHub's limit (262,144 bytes) is replaced by a notice with no
 # result (#1705). So the comment shows at most XFAIL_SHOW_CHARS of each
-# id and reason (the document keeps 500), and stops adding lines once the
-# rendered list would pass XFAIL_BUDGET_BYTES, measured after sanitising;
-# every entry not shown is counted in "and N more". The table, the status
-# and the closing </details> are never cut.
+# file, test name and reason (the document keeps 500), and stops adding tests
+# once the rendered list would pass XFAIL_BUDGET_BYTES, measured after
+# sanitising; every entry not shown is counted in "and N more". The table,
+# the status and the closing </details> are never cut.
+#
+# Grouping (#1831): the entries are grouped by exact reason, the largest
+# group first (ties in report order), then by file (the id before its first
+# "::") in report order. The directory prefix every file shares is dropped,
+# and so is a parametrize id ("[...]" at the end) that two or more listed
+# tests all share. An id without "::" is listed under its reason as is.
 XFAIL_LIST=""
 XFAIL_MAX_TESTS=50
 XFAIL_SHOW_CHARS=200
@@ -397,37 +401,107 @@ XFAIL_BUDGET_BYTES=20000
 _xfail_bytes() {
 	printf '%s' "$1" | wc -c | tr -d ' '
 }
+# The listed entries in render order, as a JSON array of
+# {group, count, reason, file, name}: group numbers the reason groups from 0
+# and count is the size of the entry's group.
+# shellcheck disable=SC2016 # jq program, $max is a jq variable
+_XFAIL_GROUP_JQ='
+def text: if type == "string" then gsub("\u0000"; "") else "" end;
+def lcp: if length == 0 then "" else
+	reduce .[1:][] as $s (.[0];
+		. as $p
+		| ([($p | length), ($s | length)] | min) as $n
+		| (first(range(0; $n) | select($p[.:. + 1] != $s[.:. + 1])) // $n) as $k
+		| $p[:$k])
+	end;
+[(.tests // [])[:$max][] | {id: (.id | text), reason: (.reason | text)}]
+| to_entries
+| map({order: .key, reason: .value.reason}
+	+ (.value.id | if index("::") then {file: .[:index("::")], name: .[index("::") + 2:]}
+		else {file: "", name: .} end))
+| ([.[].file | select(. != "")] | lcp) as $common
+| ($common | if rindex("/") then .[:rindex("/") + 1] else "" end) as $prefix
+| ([.[].name | capture("(?<p>\\[[^\\[]*\\])$").p // null] | unique) as $params
+| (if length >= 2 and ($params | length) == 1 and $params[0] != null then $params[0] else "" end) as $param
+| map(if .file != "" and ($prefix | length) > 0 and (.file | length) > ($prefix | length)
+		then .file |= .[($prefix | length):] else . end
+	| if $param != "" and (.name | endswith($param)) and (.name | length) > ($param | length)
+		then .name |= .[:(length - ($param | length))] else . end)
+| group_by(.reason)
+| map({first: (map(.order) | min), count: length, entries: .})
+| sort_by(-.count, .first)
+| to_entries
+| map(.key as $group | .value.count as $count
+	| .value.entries
+	| (map(.file) | reduce .[] as $f ([]; if index([$f]) then . else . + [$f] end)) as $files
+	| sort_by(.file as $f | ($files | index($f)), .order)
+	| map({group: $group, count: $count, reason, file, name}))
+| add // []'
 if [[ -n "$RESULTS_EXPECTED_FAILURES_FILE" && -f "$RESULTS_EXPECTED_FAILURES_FILE" ]]; then
-	mapfile -d '' XFAIL_IDS < <(jq -j --argjson max "$XFAIL_MAX_TESTS" '
-		(.tests // [])[:$max][]
-		| (.id | if type == "string" then gsub("\u0000"; "") else "" end) + "\u0000"' \
-		"$RESULTS_EXPECTED_FAILURES_FILE" 2>/dev/null | comment_sanitize code --nul --max "$XFAIL_SHOW_CHARS")
-	mapfile -d '' XFAIL_REASONS < <(jq -j --argjson max "$XFAIL_MAX_TESTS" '
-		(.tests // [])[:$max][]
-		| (.reason | if type == "string" then gsub("\u0000"; "") else "" end) + "\u0000"' \
-		"$RESULTS_EXPECTED_FAILURES_FILE" 2>/dev/null | comment_sanitize text --nul --max "$XFAIL_SHOW_CHARS")
-	XFAIL_LISTED=${#XFAIL_IDS[@]}
+	# A variable, not a file: the list reaches jq only through a pipe (#1702).
+	XFAIL_ORDERED="$(jq -c --argjson max "$XFAIL_MAX_TESTS" "$_XFAIL_GROUP_JQ" \
+		"$RESULTS_EXPECTED_FAILURES_FILE" 2>/dev/null)" || XFAIL_ORDERED='[]'
+	mapfile -t XFAIL_GROUPS < <(jq -r '.[] | "\(.group) \(.count)"' <<<"$XFAIL_ORDERED")
+	mapfile -d '' XFAIL_REASONS < <(jq -j '.[] | .reason + "\u0000"' <<<"$XFAIL_ORDERED" |
+		comment_sanitize text --nul --max "$XFAIL_SHOW_CHARS")
+	mapfile -d '' XFAIL_FILES < <(jq -j '.[] | .file + "\u0000"' <<<"$XFAIL_ORDERED")
+	mapfile -d '' XFAIL_FILES_SHOWN < <(jq -j '.[] | .file + "\u0000"' <<<"$XFAIL_ORDERED" |
+		comment_sanitize code --nul --max "$XFAIL_SHOW_CHARS")
+	mapfile -d '' XFAIL_NAMES < <(jq -j '.[] | .name + "\u0000"' <<<"$XFAIL_ORDERED" |
+		comment_sanitize code --nul --max "$XFAIL_SHOW_CHARS")
+	XFAIL_LISTED=${#XFAIL_NAMES[@]}
+	comment_read_count XFAIL_REASON_COUNT "expected_failures reasons" \
+		"$(jq -r 'map(.group) | unique | length' <<<"$XFAIL_ORDERED")"
 	comment_read_count XFAIL_OMITTED "expected_failures.omitted" \
 		"$(jq -r --argjson max "$XFAIL_MAX_TESTS" '(.omitted // 0) + ([((.tests // []) | length) - $max, 0] | max)' \
 			"$RESULTS_EXPECTED_FAILURES_FILE" 2>/dev/null)"
 	if ((XFAIL_LISTED > 0 || XFAIL_OMITTED > 0)); then
+		XFAIL_ENTRIES=$((XFAIL_LISTED + XFAIL_OMITTED))
+		XFAIL_SUMMARY="Expected failures: ${XFAIL_ENTRIES} test"
+		((XFAIL_ENTRIES == 1)) || XFAIL_SUMMARY+="s"
+		if ((XFAIL_REASON_COUNT > 0)); then
+			XFAIL_SUMMARY+=", ${XFAIL_REASON_COUNT} reason"
+			((XFAIL_REASON_COUNT == 1)) || XFAIL_SUMMARY+="s"
+			if ((XFAIL_OMITTED > 0)); then
+				XFAIL_SUMMARY+=" in the ${XFAIL_LISTED} listed"
+			fi
+		fi
 		XFAIL_LIST="<details>
-<summary>Expected failures and their reasons</summary>
+<summary>${XFAIL_SUMMARY}</summary>
 "
 		XFAIL_USED=$(_xfail_bytes "$XFAIL_LIST")
 		XFAIL_SHOWN=0
+		XFAIL_LAST_GROUP=""
+		XFAIL_LAST_FILE=""
 		for ((i = 0; i < XFAIL_LISTED; i++)); do
-			XFAIL_LINE="- ${XFAIL_IDS[i]}"
-			if [[ -n "${XFAIL_REASONS[i]-}" ]]; then
-				XFAIL_LINE+=": ${XFAIL_REASONS[i]}"
+			XFAIL_GROUP="${XFAIL_GROUPS[i]%% *}"
+			XFAIL_PIECE=""
+			if [[ "$XFAIL_GROUP" != "$XFAIL_LAST_GROUP" ]]; then
+				XFAIL_REASON_SHOWN="*No reason given*"
+				if [[ -n "${XFAIL_REASONS[i]-}" ]]; then
+					XFAIL_REASON_SHOWN="**${XFAIL_REASONS[i]}**"
+				fi
+				comment_read_count XFAIL_GROUP_SIZE "expected_failures group size" "${XFAIL_GROUPS[i]#* }"
+				XFAIL_PIECE+=$'\n'"- ${XFAIL_REASON_SHOWN} (${XFAIL_GROUP_SIZE})"
 			fi
-			XFAIL_LINE_BYTES=$(_xfail_bytes "$XFAIL_LINE")
-			if ((XFAIL_USED + XFAIL_LINE_BYTES + 1 > XFAIL_BUDGET_BYTES)); then
+			if [[ "$XFAIL_GROUP" != "$XFAIL_LAST_GROUP" || "${XFAIL_FILES[i]-}" != "$XFAIL_LAST_FILE" ]]; then
+				XFAIL_PIECE+=$'\n'"  - "
+				if [[ -n "${XFAIL_FILES[i]-}" ]]; then
+					XFAIL_PIECE+="${XFAIL_FILES_SHOWN[i]-}: "
+				fi
+			else
+				XFAIL_PIECE+=", "
+			fi
+			XFAIL_PIECE+="${XFAIL_NAMES[i]-}"
+			XFAIL_PIECE_BYTES=$(_xfail_bytes "$XFAIL_PIECE")
+			if ((XFAIL_USED + XFAIL_PIECE_BYTES > XFAIL_BUDGET_BYTES)); then
 				break
 			fi
-			XFAIL_LIST+=$'\n'"$XFAIL_LINE"
-			XFAIL_USED=$((XFAIL_USED + XFAIL_LINE_BYTES + 1))
+			XFAIL_LIST+="$XFAIL_PIECE"
+			XFAIL_USED=$((XFAIL_USED + XFAIL_PIECE_BYTES))
 			XFAIL_SHOWN=$((XFAIL_SHOWN + 1))
+			XFAIL_LAST_GROUP="$XFAIL_GROUP"
+			XFAIL_LAST_FILE="${XFAIL_FILES[i]-}"
 		done
 		XFAIL_MORE=$((XFAIL_OMITTED + XFAIL_LISTED - XFAIL_SHOWN))
 		if ((XFAIL_MORE > 0)); then
@@ -448,7 +522,23 @@ if [[ "$COVERAGE_NA" == "true" ]]; then
 	COVERAGE_THRESHOLD_DISPLAY="n/a"
 fi
 
-# Metrics table: omitted without parsed counts; no Pass Rate row without tests.
+# Results heading (#1831): the verdict over the tests that ran, or why there
+# are no counts. The table is omitted without parsed counts.
+if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
+	RESULTS_HEADING="Test results unavailable"
+elif ((COUNTS_UNREADABLE > 0)); then
+	RESULTS_HEADING="Test counts unreadable"
+elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
+	RESULTS_HEADING="Test results incomplete"
+elif [[ "$COUNTS_AVAILABLE" != "true" ]]; then
+	RESULTS_HEADING="Test counts unavailable"
+elif [[ "$TESTS_RAN" -eq 0 ]]; then
+	RESULTS_HEADING="No tests ran"
+elif [[ "$TESTS_FAILED" -gt 0 ]]; then
+	RESULTS_HEADING="${TESTS_FAILED} of ${TESTS_RAN} run failed"
+else
+	RESULTS_HEADING="${TESTS_PASSED} of ${TESTS_RAN} run passed (${PASS_RATE}%)"
+fi
 if [[ -n "$RESULTS_UNAVAILABLE" ]]; then
 	RESULTS_SECTION="No test results are available: ${UNAVAILABLE_TEXT}. No counts are shown (see the job log)"
 elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
@@ -456,40 +546,32 @@ elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 elif [[ "$COUNTS_AVAILABLE" != "true" ]]; then
 	RESULTS_SECTION="No test counts were parsed for this run (see the job log)"
 else
-	XFAIL_ROWS=""
+	# Outcome rows, then Total as their sum (#1831). Passed, Failed and
+	# Skipped always show; the others only when above 0.
+	OPTIONAL_ROWS=""
 	if [[ "$TESTS_XFAILED" -gt 0 ]]; then
-		XFAIL_ROWS+="
-| **Expected failures** | ${TESTS_XFAILED} |"
+		OPTIONAL_ROWS+=$'\n'"| Expected failures | ${TESTS_XFAILED} |"
 	fi
 	if [[ "$TESTS_XPASSED" -gt 0 ]]; then
-		XFAIL_ROWS+="
-| **Unexpected passes** | ${TESTS_XPASSED} ⚠️ |"
+		OPTIONAL_ROWS+=$'\n'"| Unexpected passes | ${TESTS_XPASSED} |"
 	fi
-	OTHER_ROW=""
 	if [[ "$TESTS_OTHER" -gt 0 ]]; then
-		OTHER_ROW="
-| **Other** | ${TESTS_OTHER} |"
-	fi
-	PASS_RATE_ROW=""
-	# No rate beside the NO TESTS status (a total of 0), as before.
-	if [[ "$TESTS_RAN" -gt 0 && "$NO_TESTS" != "true" ]]; then
-		PASS_RATE_ROW="
-| **Pass Rate** | ${PASS_RATE_DISPLAY} |"
+		OPTIONAL_ROWS+=$'\n'"| Other | ${TESTS_OTHER} |"
 	fi
 	RESULTS_SECTION="$(
 		cat <<EOF
-| Metric | Value |
-|--------|-------|
-| **Total Tests** | ${TESTS_TOTAL} |
-| **Passed** | ${TESTS_PASSED} ✅ |
-| **Failed** | ${TESTS_FAILED} ${FAILED_EMOJI} |
-| **Skipped** | ${TESTS_SKIPPED} |${XFAIL_ROWS}${OTHER_ROW}${PASS_RATE_ROW}
+| Outcome | Tests |
+|---------|-------|
+| Passed | ${TESTS_PASSED} |
+| Failed | ${TESTS_FAILED} |
+| Skipped | ${TESTS_SKIPPED} |${OPTIONAL_ROWS}
+| **Total** | **${TESTS_ROWS_TOTAL}** |
 EOF
 	)"
 	if [[ "$TESTS_XPASSED" -eq 1 ]]; then
-		RESULTS_SECTION+=$'\n\n'"⚠️ 1 test marked as an expected failure passed: remove the marker from it."
+		RESULTS_SECTION+=$'\n\n'"⚠️ 1 test marked as an expected failure passed. If it passes consistently, remove its marker."
 	elif [[ "$TESTS_XPASSED" -gt 1 ]]; then
-		RESULTS_SECTION+=$'\n\n'"⚠️ ${TESTS_XPASSED} tests marked as expected failures passed: remove the marker from them."
+		RESULTS_SECTION+=$'\n\n'"⚠️ ${TESTS_XPASSED} tests marked as expected failures passed. If one passes consistently, remove its marker."
 	fi
 	if [[ -n "$XFAIL_LIST" ]]; then
 		RESULTS_SECTION+=$'\n\n'"$XFAIL_LIST"
@@ -557,7 +639,7 @@ This PR has been analyzed using **lgtm-ci** - our reusable test workflow.
 
 **Build:** ${TEST_STATUS_TEXT}${COVERAGE_SECTION}
 
-### 🧪 Test Results
+### 🧪 ${RESULTS_HEADING}
 
 ${RESULTS_SECTION}
 ${COVERAGE_TABLE_SECTION}

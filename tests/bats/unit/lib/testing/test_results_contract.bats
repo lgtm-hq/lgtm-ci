@@ -955,3 +955,100 @@ XML
 		assert_output '["error",null]'
 	done
 }
+
+# =============================================================================
+# Unexpected passes by id (#1831, release A: readers accept, producers do not write)
+# =============================================================================
+
+RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.json"
+
+@test "results.v1 schema: unexpected_passes is optional, bounded like expected_failures (#1831)" {
+	run jq -c '[(.required | index("unexpected_passes")), .properties.unexpected_passes.required, .properties.unexpected_passes.additionalProperties, .properties.unexpected_passes.properties.tests.maxItems, .["$defs"].unexpected_pass.required, .["$defs"].unexpected_pass.additionalProperties, (.["$defs"].unexpected_pass.properties.id | .minLength, .maxLength)]' "$SCHEMA"
+	assert_success
+	assert_output '[null,["tests","omitted"],false,50,["id"],false,1,500]'
+	# Documents written before #1831 still validate.
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$FIXTURES_DIR/results/valid-minimal.json" && results_v1_validate "$FIXTURES_DIR/results/valid-full.json"'
+	assert_success
+}
+
+@test "results_v1_validate: accepts a document that names its unexpected passes (#1831)" {
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "$RELEASE_B_DOC"
+	assert_success
+	assert_output ""
+	# An empty list with only an omitted count is valid too.
+	jq '.unexpected_passes = {"tests": [], "omitted": 3}' "$RELEASE_B_DOC" >"${BATS_TEST_TMPDIR}/doc.json"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "${BATS_TEST_TMPDIR}/doc.json"
+	assert_success
+}
+
+@test "results_v1_validate: rejects a malformed unexpected_passes object (#1831)" {
+	jq '.unexpected_passes = {"tests": ([range(51) | {"id": "t"}] + [{"id": ""}, {"id": ("i" * 501)}, {"id": "t", "reason": "x"}, {}]), "omitted": "3", "extra": 1}' \
+		"$RELEASE_B_DOC" >"${BATS_TEST_TMPDIR}/doc.json"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "${BATS_TEST_TMPDIR}/doc.json"
+	assert_failure 1
+	assert_output --partial '$.unexpected_passes.tests: must have at most 50 item(s)'
+	assert_output --partial '$.unexpected_passes.tests[51].id: must be at least 1 character(s)'
+	assert_output --partial '$.unexpected_passes.tests[52].id: must be at most 500 character(s)'
+	assert_output --partial '$.unexpected_passes.tests[53]: unexpected property reason'
+	assert_output --partial '$.unexpected_passes.tests[54]: missing required property id'
+	assert_output --partial '$.unexpected_passes.omitted: expected integer, got string'
+	assert_output --partial '$.unexpected_passes: unexpected property extra'
+	# omitted is required, and the property is an object, not a bare list.
+	jq '.unexpected_passes = {"tests": []}' "$RELEASE_B_DOC" >"${BATS_TEST_TMPDIR}/doc2.json"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "${BATS_TEST_TMPDIR}/doc2.json"
+	assert_failure 1
+	assert_output --partial '$.unexpected_passes: missing required property omitted'
+	jq '.unexpected_passes = [{"id": "t"}]' "$RELEASE_B_DOC" >"${BATS_TEST_TMPDIR}/doc3.json"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "${BATS_TEST_TMPDIR}/doc3.json"
+	assert_failure 1
+	assert_output --partial '$.unexpected_passes: expected object'
+}
+
+@test "results_v1 amenders and outputs keep a document that names its unexpected passes (#1831)" {
+	cp "$RELEASE_B_DOC" "${BATS_TEST_TMPDIR}/doc.json"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_set_status "$1" failed && results_v1_set_coverage "$1" 80.5 && results_v1_github_outputs "$1"' _ "${BATS_TEST_TMPDIR}/doc.json"
+	assert_success
+	run jq -c '[.status, .coverage.lines, .unexpected_passes]' "${BATS_TEST_TMPDIR}/doc.json"
+	assert_output '["failed",80.5,{"tests":[{"id":"tests/test_x.py::test_fixed_upstream"},{"id":"tests/test_x.py::test_flaky[py3.12]"}],"omitted":0}]'
+	assert_file_contains "$GITHUB_OUTPUT" "tests-xpassed=2"
+}
+
+@test "results_v1_build: never writes unexpected_passes in release A, even with unexpected passes counted (#1831)" {
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; RESULTS_TOOL=x RESULTS_RUNNER=y TESTS_PASSED=3 TESTS_TOTAL=5 TESTS_XPASSED=2 results_v1_build | jq -c "[.counts.xpassed, has(\"unexpected_passes\")]"'
+	assert_success
+	assert_output '[2,false]'
+}
+
+@test "conformance: no parser writes unexpected_passes in release A (#1831)" {
+	local doc="${BATS_TEST_TMPDIR}/doc.json"
+	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/xfail-outcomes.json"
+	assert_success
+	run jq -c '[.counts.xpassed, has("unexpected_passes")]' "$doc"
+	assert_output '[1,false]'
+	local fixture
+	for fixture in "$FIXTURES_DIR"/junit/pytest-mixed.xml "$FIXTURES_DIR"/junit/pytest-xfail.xml; do
+		run _convert junit_results_v1 "$fixture"
+		assert_success
+		run jq -c 'has("unexpected_passes")' "$doc"
+		assert_output "false"
+	done
+	for fixture in "$FIXTURES_DIR"/playwright/*.json "$FIXTURES_DIR"/playwright/reports/*.json; do
+		run _convert playwright_results_v1 "$fixture"
+		assert_success
+		run jq -c 'has("unexpected_passes")' "$doc"
+		assert_output "false"
+	done
+	run _convert vitest_results_v1 "$FIXTURES_DIR/vitest/with-todo.json"
+	assert_success
+	run jq -c 'has("unexpected_passes")' "$doc"
+	assert_output "false"
+	printf 'ok 1 a\nnot ok 2 b\n' >"${BATS_TEST_TMPDIR}/a.tap"
+	run _convert tap_results_v1 "${BATS_TEST_TMPDIR}/a.tap"
+	assert_success
+	run jq -c 'has("unexpected_passes")' "$doc"
+	assert_output "false"
+	run _convert osv_results_v1 "$FIXTURES_DIR/security/osv-results-with-vuln.json"
+	assert_success
+	run jq -c 'has("unexpected_passes")' "$doc"
+	assert_output "false"
+}

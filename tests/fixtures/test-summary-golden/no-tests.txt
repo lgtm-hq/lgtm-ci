@@ -6,14 +6,14 @@ This PR has been analyzed using **lgtm-ci** - our reusable test workflow.
 
 **Build:** ⚠️ No tests ran
 
-### 🧪 Test Results
+### 🧪 No tests ran
 
-| Metric | Value |
-|--------|-------|
-| **Total Tests** | 0 |
-| **Passed** | 0 ✅ |
-| **Failed** | 0  |
-| **Skipped** | 0 |
+| Outcome | Tests |
+|---------|-------|
+| Passed | 0 |
+| Failed | 0 |
+| Skipped | 0 |
+| **Total** | **0** |
 
 ### 📋 Run Details
 - **Generated:** 2026-01-01

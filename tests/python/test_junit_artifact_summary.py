@@ -81,13 +81,14 @@ def test_shard_matrix_is_summed_and_reasons_are_sanitised(tmp_path: Path) -> Non
     completed, comment = _render(tmp_path, JUNIT_DIR=str(download), EXPECTED_COUNT="2")
     assert_that(completed.returncode).described_as(completed.stderr).is_equal_to(0)
     assert_that(comment).contains(
-        "| **Total Tests** | 16 |",
-        "| **Passed** | 4 ✅ |",
-        "| **Failed** | 4 ❌ |",
-        "| **Skipped** | 1 |",
-        "| **Expected failures** | 7 |",
+        "| **Total** | **16** |",
+        "| Passed | 4 |",
+        "| Failed | 4 |",
+        "| Skipped | 1 |",
+        "| Expected failures | 7 |",
         "Status: ❌ FAILED",
-        "`pkg.test_x::test_xfail_raises`: TICKET-12",
+        "- **TICKET-12 ",
+        "  - `pkg.test_x`: `test_xfail_raises`",
     )
     assert_that(comment).does_not_contain(
         "<img",
@@ -160,7 +161,7 @@ def test_junit_path_selects_files(tmp_path: Path) -> None:
         JUNIT_PATH="reports/pytest-xfail.xml",
     )
     assert_that(completed.returncode).is_equal_to(0)
-    assert_that(comment).contains("| **Total Tests** | 7 |")
+    assert_that(comment).contains("| **Total** | **7** |")
 
 
 def test_both_sources_fail(tmp_path: Path) -> None:
@@ -193,9 +194,10 @@ def test_expected_failures_follow_artifact_order_past_nine(tmp_path: Path) -> No
         (download / name / "r.xml").write_text(_xfail_report(f"t{name}"))
     completed, comment = _render(tmp_path, JUNIT_DIR=str(download))
     assert_that(completed.returncode).described_as(completed.stderr).is_equal_to(0)
-    listed = [line for line in comment.splitlines() if line.startswith("- `m::")]
+    # Each reason is its own group of one (#1831): "  - `m`: `tshard-01`".
+    listed = [line for line in comment.splitlines() if line.startswith("  - `m`: ")]
     assert_that(listed).is_length(12)
-    order = [line.split("`")[1].removeprefix("m::t") for line in listed]
+    order = [line.split("`")[3].removeprefix("t") for line in listed]
     assert_that(order).is_equal_to(names)
 
 

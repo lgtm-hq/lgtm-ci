@@ -136,7 +136,7 @@ def test_unsuccessful_producer_keeps_its_result(
         "**Line Coverage** | unavailable",
     )
     assert_that(rendered.comment).does_not_contain(
-        "| **Total Tests**",
+        "| **Total** |",
         "319",
         "91.5",
         "PASSED",
@@ -340,7 +340,7 @@ def test_zero_matches_ignore_results_committed_in_the_checkout(
         RESULTS_DIR="results-download",
         EXPECTED_COUNT="1",
     )
-    assert_that(stale.comment).contains("| **Total Tests** | 13 |")
+    assert_that(stale.comment).contains("| **Total** | **13** |")
     (tmp_path / "comment.md").unlink()
 
     download_dir = _make_download_dir(tmp_path)
@@ -355,7 +355,7 @@ def test_zero_matches_ignore_results_committed_in_the_checkout(
         RESULTS_DIR=str(download_dir),
         EXPECTED_COUNT="1",
     )
-    assert_that(rendered.comment).does_not_contain("| **Total Tests**", "13", "85.5")
+    assert_that(rendered.comment).does_not_contain("| **Total** |", "13", "85.5")
     if job_result == "success":
         assert_that(rendered.returncode).is_equal_to(1)
         assert_that(rendered.stderr).contains("::error title=test results missing::")
@@ -380,9 +380,9 @@ def test_valid_documents_keep_their_counts(tmp_path: Path) -> None:
     rendered = _render(tmp_path, "failure", EXPECTED_COUNT="1")
     assert_that(rendered.returncode).described_as(rendered.stderr).is_equal_to(0)
     assert_that(rendered.comment).contains(
-        "| **Total Tests** | 13 |",
-        "| **Passed** | 10 ✅ |",
-        "| **Failed** | 2 ❌ |",
+        "| **Total** | **13** |",
+        "| Passed | 10 |",
+        "| Failed | 2 |",
         "Status: ❌ FAILED",
         "85.5%",
     )

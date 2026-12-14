@@ -1,0 +1,28 @@
+{
+  "tool": "pytest",
+  "status": "passed",
+  "counts": {
+    "passed": 10,
+    "failed": 0,
+    "skipped": 1,
+    "total": 14,
+    "xfailed": 1,
+    "xpassed": 2
+  },
+  "duration_ms": 5250,
+  "artifacts": [{ "kind": "report", "path": "python/pytest-results.json" }],
+  "source": { "runner": "run-pytest", "version": "f29da756f9f1673d6d10c5b956480807e5dc8a9b" },
+  "matrix": { "key": "python-version", "value": "3.12" },
+  "exit_code": 0,
+  "expected_failures": {
+    "tests": [{ "id": "tests/test_x.py::test_known", "reason": "known bug" }],
+    "omitted": 0
+  },
+  "unexpected_passes": {
+    "tests": [
+      { "id": "tests/test_x.py::test_fixed_upstream" },
+      { "id": "tests/test_x.py::test_flaky[py3.12]" }
+    ],
+    "omitted": 0
+  }
+}
