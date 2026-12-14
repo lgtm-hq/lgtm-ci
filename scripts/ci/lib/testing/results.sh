@@ -43,6 +43,17 @@
 #   RESULTS_EXPECTED_FAILURES_OMITTED  entries the producer already left out
 #                           of that file (optional, digits; #1686); added to
 #                           omitted.
+#   RESULTS_UNEXPECTED_PASSES_FILE  JSON file (or readable stream) holding an
+#                           array of {"id": ...}: the tests counted in
+#                           TESTS_XPASSED, in report order (optional, #1831).
+#                           Bounded into "unexpected_passes" as the expected
+#                           failures are: the first 50 entries with a
+#                           non-empty string id, the id cut to 500
+#                           characters, the rest counted in omitted. A file
+#                           that is missing, empty, not such an array or
+#                           without one usable entry writes no property, so
+#                           a producer that knows only the count stays
+#                           count-only.
 #   TESTS_DURATION_MS       whole milliseconds (default 0)
 #   EXIT_CODE               native tool exit code (optional; feeds status)
 #   COVERAGE_LINES, COVERAGE_BRANCHES, COVERAGE_FUNCTIONS
@@ -268,6 +279,36 @@ _results_v1_xfail_json() {
 		"$_RESULTS_V1_JQ_XFAIL_BOUND" "$file" 2>/dev/null || printf 'null'
 }
 
+# jq program: bound a raw array of {id} entries into the unexpected_passes
+# object (#1831), by the rules of _RESULTS_V1_JQ_XFAIL_BOUND.
+# shellcheck disable=SC2016 # jq program, not shell expansion
+read -r -d '' _RESULTS_V1_JQ_XPASS_BOUND <<'JQ' || true
+def cut($n): if length > $n then .[0:($n - 1)] + "\u2026" else . end;
+if type != "array" then null
+else
+  [ .[] | objects
+    | select((.id | type) == "string" and (.id | length) > 0)
+    | {id: (.id | cut($chars))} ]
+  | if length == 0 then null
+    else {tests: .[0:$max], omitted: ([length - $max, 0] | max)} end
+end
+JQ
+export _RESULTS_V1_JQ_XPASS_BOUND
+
+# Internal: unexpected_passes object as JSON from RESULTS_UNEXPECTED_PASSES_FILE,
+# or null (no file, empty, not an array). Usage: _results_v1_xpass_json
+_results_v1_xpass_json() {
+	local file="${RESULTS_UNEXPECTED_PASSES_FILE:-}"
+	if [[ -z "$file" || -d "$file" || ! -r "$file" ]]; then
+		printf 'null'
+		return 0
+	fi
+	local doc
+	doc="$(jq -c --argjson max "$RESULTS_V1_XFAIL_MAX_TESTS" --argjson chars "$RESULTS_V1_XFAIL_MAX_CHARS" \
+		"$_RESULTS_V1_JQ_XPASS_BOUND" "$file" 2>/dev/null)" || doc=""
+	printf '%s' "${doc:-null}"
+}
+
 # Internal: a count as JSON when it was given as a whole number of at most
 # nine digits, or null (unset, empty, malformed or longer: the status is
 # error then, see above). Checked as text first, so 10#$value never wraps.
@@ -327,7 +368,9 @@ results_v1_build() {
 		--argjson xfailed "$(_results_v1_opt_uint "${TESTS_XFAILED:-}")" \
 		--argjson xpassed "$(_results_v1_opt_uint "${TESTS_XPASSED:-}")" \
 		--slurpfile xfail_doc <(_results_v1_xfail_json) \
+		--slurpfile xpass_doc <(_results_v1_xpass_json) \
 		'($xfail_doc[0] // null) as $xfail
+		| ($xpass_doc[0] // null) as $xpass
 		| {
 			tool: $tool,
 			status: $status,
@@ -342,7 +385,8 @@ results_v1_build() {
 		+ (if $exit_code == null then {} else {exit_code: $exit_code} end)
 		+ (if $incomplete == "" then {} else {incomplete: $incomplete} end)
 		+ (if $tap_plan == null then {} else {tap_plan: $tap_plan} end)
-		+ (if $xfail == null then {} else {expected_failures: $xfail} end)' || return 1
+		+ (if $xfail == null then {} else {expected_failures: $xfail} end)
+		+ (if $xpass == null then {} else {unexpected_passes: $xpass} end)' || return 1
 	[[ "$coverage_unreadable" == false ]]
 }
 
@@ -663,5 +707,5 @@ export -f results_v1_write results_v1_github_outputs results_v1_set_status resul
 export -f _results_v1_rewrite
 export -f _results_v1_status _results_v1_num_or_null _results_v1_uint _results_v1_percent_or_null
 export -f _results_v1_coverage_value_unreadable _results_v1_coverage_unreadable
-export -f _results_v1_xfail_json _results_v1_opt_uint
+export -f _results_v1_xfail_json _results_v1_xpass_json _results_v1_opt_uint
 export -f _results_v1_tap_plan_json _results_v1_coverage_json _results_v1_artifacts_json

@@ -578,6 +578,25 @@ _xfail_doc() {
 	assert_success
 }
 
+@test "render-test-summary: a pytest run with unexpected passes renders its golden comment (#1831)" {
+	# Real pytest 8.4.2 and pytest-json-report 1.5.0 output, parsed by the
+	# producer and rendered by the publisher.
+	local golden="${PROJECT_ROOT}/tests/fixtures/test-summary-golden"
+	mkdir -p bin legs/a
+	printf '#!/bin/sh\necho 2026-01-01\n' >bin/date
+	chmod +x bin/date
+	run bash -c 'source "$1/scripts/ci/lib/testing.sh"; RESULTS_SOURCE_VERSION=abc pytest_results_v1 "$1/tests/fixtures/pytest/json-report-xpass.json" "" "$1/tests/fixtures/junit/pytest-xpass.xml" >legs/a/results.json' _ "$PROJECT_ROOT"
+	assert_success
+	: >"$GITHUB_OUTPUT"
+	run env PATH="$PWD/bin:$PATH" RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME="Python Tests" \
+		JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cmp "$golden/results-v1-xpass.txt" out.md
+	assert_success
+	run cmp "$golden/results-v1-xpass.output" "$GITHUB_OUTPUT"
+	assert_success
+}
+
 @test "render-test-summary: unexpected passes from a document; a strict xpass stays failed (#1685)" {
 	mkdir -p legs/a
 	cat >legs/a/results.json <<'JSON'
@@ -723,12 +742,25 @@ JSON
 }
 
 # =============================================================================
-# Release A readers accept a release B document (#1831)
+# Documents that name their unexpected passes (#1831)
 # =============================================================================
 
 RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.json"
 
-@test "render-test-summary: a release B document renders; the unexpected pass ids are not shown yet (#1831)" {
+# Write a pytest results.v1 leg that names the given unexpected passes.
+# Usage: _xpass_leg DIR ID...
+_xpass_leg() {
+	local dir="$1"
+	shift
+	mkdir -p "$dir"
+	jq -n --args '{tool: "pytest", status: "passed",
+		counts: {passed: 1, failed: 0, skipped: 0, total: (1 + ($ARGS.positional | length)),
+			xpassed: ($ARGS.positional | length)},
+		duration_ms: 1, artifacts: [], source: {runner: "run-pytest", version: "abc"},
+		unexpected_passes: {tests: [$ARGS.positional[] | {id: .}], omitted: 0}}' "$@" >"${dir}/results.json"
+}
+
+@test "render-test-summary: names the unexpected passes under the warning (#1831)" {
 	mkdir -p legs/b
 	cp "$RELEASE_B_DOC" legs/b/results.json
 	run env RESULTS_FILE=legs/b/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
@@ -736,17 +768,149 @@ RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.js
 	assert_success
 	assert_file_contains_literal out.md '### 🧪 10 of 10 run passed (100%)'
 	assert_file_contains_literal out.md '| Unexpected passes | 2 |'
-	assert_file_contains_literal out.md '⚠️ 2 tests marked as expected failures passed. If one passes consistently, remove its marker.'
-	assert_file_not_contains out.md 'test_fixed_upstream'
-	assert_file_not_contains out.md 'test_flaky'
+	assert_file_contains_literal out.md '| **Total** | **14** |'
+	run sed -n '/^⚠️ 2 tests/,/^<details>/p' out.md
+	assert_output "$(printf '%s\n' \
+		'⚠️ 2 tests marked as expected failures passed. If one passes consistently, remove its marker.' '' \
+		'- `tests/test_x.py::test_fixed_upstream`' \
+		'- `tests/test_x.py::test_flaky[py3.12]`' '' '<details>')"
+	# Grouped expected failures still follow, unchanged.
+	assert_file_contains_literal out.md '<summary>Expected failures: 1 test, 1 reason</summary>'
 
-	# Folded with a release A leg through the aggregate.
+	# Folded with a count-only leg through the aggregate: its ids stay.
 	_leg legs/a 5 0 0 - passed
 	run env RESULTS_DIR=legs EXPECTED_COUNT=2 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out2.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	assert_file_contains_literal out2.md '| Unexpected passes | 2 |'
-	assert_file_not_contains out2.md 'test_fixed_upstream'
+	assert_file_contains_literal out2.md '- `tests/test_x.py::test_fixed_upstream`'
+	assert_file_not_contains out2.md 'several matrix legs'
+}
+
+@test "render-test-summary: a document without unexpected_passes keeps the count-only warning (#1831)" {
+	jq 'del(.unexpected_passes)' "$RELEASE_B_DOC" >doc.json
+	run env RESULTS_FILE=doc.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run sed -n '/^⚠️ 2 tests/,/^<details>/p' out.md
+	assert_output "$(printf '%s\n' \
+		'⚠️ 2 tests marked as expected failures passed. If one passes consistently, remove its marker.' '' '<details>')"
+	# Legacy count inputs never pick up a list an earlier step left behind.
+	printf '{"tests": [{"id": "stale::id"}], "omitted": 0}' >stale.json
+	run env TESTS_PASSED=1 TESTS_FAILED=0 TESTS_TOTAL=2 TESTS_XPASSED=1 \
+		RESULTS_UNEXPECTED_PASSES_FILE=stale.json TEST_SUITE_NAME=x JOB_RESULT=success \
+		COMMENT_OUTPUT=legacy.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal legacy.md '⚠️ 1 test marked as an expected failure passed. If it passes consistently, remove its marker.'
+	assert_file_not_contains legacy.md 'stale'
+}
+
+@test "render-test-summary: the matrix aggregate names a test passing on several legs once (#1831)" {
+	_xpass_leg legs/a 'tests/test_x.py::test_one' 'tests/test_x.py::test_two'
+	_xpass_leg legs/b 'tests/test_x.py::test_one'
+	run env RESULTS_DIR=legs EXPECTED_COUNT=2 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md '| Unexpected passes | 3 |'
+	run grep -c '^- `tests/test_x.py::test_one`$' out.md
+	assert_output "1"
+	assert_file_contains_literal out.md '- `tests/test_x.py::test_two`'
+	assert_file_contains_literal out.md '1 more counted but not listed: a test passing on several matrix legs is listed once, and a report that only counts them names none.'
+	# A leg that only counts its unexpected passes adds to the same line.
+	mkdir -p legs/c
+	jq '.counts.xpassed = 2 | .counts.total = 3 | del(.unexpected_passes)' legs/b/results.json >legs/c/results.json
+	run env RESULTS_DIR=legs EXPECTED_COUNT=3 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out2.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out2.md '| Unexpected passes | 5 |'
+	assert_file_contains_literal out2.md '3 more counted but not listed:'
+	run grep -c '^- `' out2.md
+	assert_output "2"
+}
+
+@test "render-test-summary: unexpected pass ids are sanitised (#1831)" {
+	_xpass_leg legs/a 'tests/t.py::test_p[a`b]' 'tests/t.py::test_p[<img src=x>]' \
+		'tests/t.py::test_p[@org/team]' 'x <!-- lgtm-ci:history:start --> y' $'line\nbreak'
+	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md '- ``tests/t.py::test_p[a`b]``'
+	assert_file_contains_literal out.md '- `tests/t.py::test_p[<img src=x>]`'
+	assert_file_contains_literal out.md '- `tests/t.py::test_p[@org/team]`'
+	# The sanitiser breaks the HTML comment opener the history markers use.
+	assert_file_not_contains out.md '<!-- lgtm-ci'
+	# Every listed id is one line: a newline in an id cannot start a new one.
+	run grep -c '^- `' out.md
+	assert_output "5"
+}
+
+@test "render-test-summary: unexpected pass ids stay within their byte budget (#1831)" {
+	local ids=() i
+	for ((i = 0; i < 50; i++)); do
+		ids+=("tests/test_x.py::test_$(printf '%03d' "$i")_$(printf 'y%.0s' {1..470})")
+	done
+	_xpass_leg legs/a "${ids[@]}"
+	jq '.unexpected_passes.omitted = 7 | .counts.xpassed = 57 | .counts.total = 58' legs/a/results.json >legs/a/tmp.json
+	mv legs/a/tmp.json legs/a/results.json
+	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	local shown list_bytes
+	shown=$(grep -c '^- `tests/test_x.py::test_' out.md)
+	# Each id is shown cut to 200 characters (about 205 bytes a line), so the
+	# 10,000-byte budget lists fewer than 50 and counts the rest.
+	[[ "$shown" -gt 0 && "$shown" -lt 50 ]]
+	list_bytes=$(grep '^- `tests/test_x.py::test_' out.md | wc -c | tr -d ' ')
+	[[ "$list_bytes" -le 10000 ]]
+	assert_file_contains_literal out.md "- and $((57 - shown)) more"
+	assert_file_contains_literal out.md '| **Total** | **58** |'
+}
+
+@test "render-test-summary: unexpected pass ids show only with the warning (#1831)" {
+	# Counts that cannot all fit in the total drop the unexpected passes,
+	# warning and list together.
+	_xpass_leg legs/a 'tests/test_x.py::test_one'
+	jq '.counts.total = 1' legs/a/results.json >doc.json
+	run env RESULTS_FILE=doc.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_not_contains out.md 'test_one'
+	assert_file_not_contains out.md 'marked as an expected failure'
+	# An errored document shows no table, so no list either.
+	jq '.status = "error"' legs/a/results.json >err.json
+	run env RESULTS_FILE=err.json TEST_SUITE_NAME=x COMMENT_OUTPUT=err.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_not_contains err.md 'test_one'
+}
+
+@test "results.v1 readers: a document from the pytest parser renders and validates in every reader (#1831)" {
+	# Real pytest 8.4.2 and pytest-json-report 1.5.0 output, parsed by the
+	# producer, then read by the comment, step summary, Pages, required-check
+	# and amender paths.
+	mkdir -p legs/real
+	run bash -c 'source "$1/scripts/ci/lib/testing.sh"; pytest_results_v1 "$1/tests/fixtures/pytest/json-report-xpass.json" "" "$1/tests/fixtures/junit/pytest-xpass.xml" >legs/real/results.json' _ "$PROJECT_ROOT"
+	assert_success
+	run jq -c '[(.unexpected_passes.tests | length), .unexpected_passes.omitted]' legs/real/results.json
+	assert_output '[5,0]'
+	run env RESULTS_FILE=legs/real/results.json TEST_SUITE_NAME=x COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md '### 🧪 1 of 2 run failed'
+	assert_file_contains_literal out.md '⚠️ 5 tests marked as expected failures passed. If one passes consistently, remove its marker.'
+	assert_file_contains_literal out.md '- `tests/test_xpass.py::TestGroup::test_method`'
+	assert_file_not_contains out.md 'test_strict_xpass'
+	assert_file_not_contains out.md 'test_plain_pass'
+
+	run env RESULTS_FILE=legs/real/results.json TITLE="pytest Results" bash "$ACTIONS/render-step-summary.sh"
+	assert_success
+	run env RESULTS_FILE=legs/real/results.json OUTPUT_DIR=site TITLE=t bash "$ACTIONS/render-pages-results.sh"
+	assert_success
+	run env UPSTREAM_RESULT=failure RESULTS_DIR=legs EXPECTED_COUNT=1 bash "$ACTIONS/assert-required-check.sh"
+	assert_file_contains "$GITHUB_OUTPUT" "status=failed"
+	run env RESULTS_FILE=legs/real/results.json STATUS=failed COVERAGE_LINES=90 bash "$ACTIONS/results-update.sh"
+	assert_success
+	run jq -c '.unexpected_passes.tests | length' legs/real/results.json
+	assert_output "5"
 }
 
 @test "render-step-summary and render-pages-results: a release B document renders (#1831)" {

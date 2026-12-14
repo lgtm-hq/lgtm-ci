@@ -957,7 +957,8 @@ XML
 }
 
 # =============================================================================
-# Unexpected passes by id (#1831, release A: readers accept, producers do not write)
+# Unexpected passes by id (#1831: readers accept since release A, the pytest
+# JSON parser writes since release B)
 # =============================================================================
 
 RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.json"
@@ -1013,21 +1014,103 @@ RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.js
 	assert_file_contains "$GITHUB_OUTPUT" "tests-xpassed=2"
 }
 
-@test "results_v1_build: never writes unexpected_passes in release A, even with unexpected passes counted (#1831)" {
+@test "results_v1_build: a count-only producer writes no unexpected_passes (#1831)" {
 	run bash -c 'source "$LIB_DIR/testing/results.sh"; RESULTS_TOOL=x RESULTS_RUNNER=y TESTS_PASSED=3 TESTS_TOTAL=5 TESTS_XPASSED=2 results_v1_build | jq -c "[.counts.xpassed, has(\"unexpected_passes\")]"'
 	assert_success
 	assert_output '[2,false]'
 }
 
-@test "conformance: no parser writes unexpected_passes in release A (#1831)" {
+@test "results_v1_build: bounds RESULTS_UNEXPECTED_PASSES_FILE into unexpected_passes (#1831)" {
+	local list="${BATS_TEST_TMPDIR}/xpass.json"
+	jq -n '[{"id": ("i" * 501)}, {"id": ""}, {"reason": "no id"}, "bare", {"id": 7}]
+		+ [range(55) | {"id": "tests/test_x.py::t\(.)", "extra": 1}]' >"$list"
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; RESULTS_TOOL=x RESULTS_RUNNER=y TESTS_PASSED=1 TESTS_TOTAL=57 TESTS_XPASSED=56 RESULTS_UNEXPECTED_PASSES_FILE="$1" results_v1_build >"$2"' _ "$list" "${BATS_TEST_TMPDIR}/doc.json"
+	assert_success
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; results_v1_validate "$1"' _ "${BATS_TEST_TMPDIR}/doc.json"
+	assert_success
+	# Entries without a non-empty string id are dropped and not counted; the
+	# 501-character id is cut to 500 with an ellipsis; 56 usable entries keep
+	# the first 50 and count 6 as omitted; only the id is kept.
+	run jq -c '.unexpected_passes | [(.tests | length), (.tests[0].id | length), (.tests[0].id | endswith("…")), .tests[1], .tests[49].id, .omitted]' "${BATS_TEST_TMPDIR}/doc.json"
+	assert_output '[50,500,true,{"id":"tests/test_x.py::t0"},"tests/test_x.py::t48",6]'
+}
+
+@test "results_v1_build: an unusable unexpected-pass list writes no property (#1831)" {
+	local value
+	for value in '' '[]' '{}' 'null' '[{"id": ""}]' 'not json'; do
+		printf '%s' "$value" >"${BATS_TEST_TMPDIR}/xpass.json"
+		run bash -c 'source "$LIB_DIR/testing/results.sh"; RESULTS_TOOL=x RESULTS_RUNNER=y TESTS_PASSED=1 TESTS_TOTAL=2 TESTS_XPASSED=1 RESULTS_UNEXPECTED_PASSES_FILE="$1" results_v1_build | jq -c "[.status, .counts.xpassed, has(\"unexpected_passes\")]"' _ "${BATS_TEST_TMPDIR}/xpass.json"
+		assert_success
+		assert_output '["passed",1,false]'
+	done
+	run bash -c 'source "$LIB_DIR/testing/results.sh"; RESULTS_TOOL=x RESULTS_RUNNER=y TESTS_PASSED=1 TESTS_TOTAL=2 TESTS_XPASSED=1 RESULTS_UNEXPECTED_PASSES_FILE="$1" results_v1_build | jq -c "has(\"unexpected_passes\")"' _ "${BATS_TEST_TMPDIR}/missing.json"
+	assert_success
+	assert_output 'false'
+}
+
+@test "pytest_results_v1: names the unexpected passes of a real pytest JSON report (#1831)" {
+	# pytest 8.4.2 with pytest-json-report 1.5.0: one pass, one expected
+	# failure, one strict xpass (outcome failed) and five non-strict xpasses,
+	# three of them parametrized with ids that need escaping.
 	local doc="${BATS_TEST_TMPDIR}/doc.json"
-	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/xfail-outcomes.json"
+	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/json-report-xpass.json"
+	assert_success
+	run jq -c '[.status, .counts, .unexpected_passes]' "$doc"
+	assert_output '["failed",{"passed":1,"failed":1,"skipped":0,"total":8,"xfailed":1,"xpassed":5},{"tests":[{"id":"tests/test_xpass.py::test_fixed_upstream"},{"id":"tests/test_xpass.py::test_param[a`b]"},{"id":"tests/test_xpass.py::test_param[<img src=x>]"},{"id":"tests/test_xpass.py::test_param[@org/team]"},{"id":"tests/test_xpass.py::TestGroup::test_method"}],"omitted":0}]'
+	# With the JUnit report of the same run the ids are the same: JUnit writes
+	# a non-strict xpass as a plain pass, so it adds none.
+	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/json-report-xpass.json" "" "$FIXTURES_DIR/junit/pytest-xpass.xml"
+	assert_success
+	run jq -c '[.unexpected_passes.tests[].id] | length' "$doc"
+	assert_output '5'
+}
+
+@test "pytest_results_v1: over 50 unexpected passes keeps 50 and counts the rest (#1831)" {
+	local report="${BATS_TEST_TMPDIR}/report.json"
+	jq -n '{duration: 1, summary: {xpassed: 53, total: 53, collected: 53},
+		tests: [range(53) | {nodeid: "tests/test_x.py::t\(.)", outcome: "xpassed"}]}' >"$report"
+	local doc="${BATS_TEST_TMPDIR}/doc.json"
+	run _convert pytest_results_v1 "$report"
+	assert_success
+	run jq -c '.unexpected_passes | [(.tests | length), .tests[49].id, .omitted]' "$doc"
+	assert_output '[50,"tests/test_x.py::t49",3]'
+}
+
+@test "pytest_results_v1: never names unexpected passes the report does not list as xpassed (#1831)" {
+	local doc="${BATS_TEST_TMPDIR}/doc.json"
+	# all-outcomes.json counts one xpass but lists no test with that outcome:
+	# the document stays count-only, no pass is taken for one.
+	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/all-outcomes.json"
 	assert_success
 	run jq -c '[.counts.xpassed, has("unexpected_passes")]' "$doc"
 	assert_output '[1,false]'
+	# A test listed as xpassed beside a summary that counts none is not named.
+	jq '.summary.xpassed = 0 | .summary.passed += 5 | .summary.total = 8' \
+		"$FIXTURES_DIR/pytest/json-report-xpass.json" >"${BATS_TEST_TMPDIR}/report.json"
+	run _convert pytest_results_v1 "${BATS_TEST_TMPDIR}/report.json"
+	assert_success
+	run jq -c '[.counts.xpassed, has("unexpected_passes")]' "$doc"
+	assert_output '[0,false]'
+	# A previous step's RESULTS_UNEXPECTED_PASSES_FILE never leaks in.
+	printf '[{"id": "stale"}]' >"${BATS_TEST_TMPDIR}/stale.json"
+	RESULTS_UNEXPECTED_PASSES_FILE="${BATS_TEST_TMPDIR}/stale.json" run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/all-passing.json"
+	assert_success
+	run jq -c 'has("unexpected_passes")' "$doc"
+	assert_output 'false'
+}
+
+@test "conformance: only the pytest JSON parser writes unexpected_passes (#1831)" {
+	local doc="${BATS_TEST_TMPDIR}/doc.json"
+	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/xfail-outcomes.json"
+	assert_success
+	run jq -c '[.counts.xpassed, .unexpected_passes]' "$doc"
+	assert_output '[1,{"tests":[{"id":"tests/test_x.py::test_xpass"}],"omitted":0}]'
 	local fixture
-	for fixture in "$FIXTURES_DIR"/junit/pytest-mixed.xml "$FIXTURES_DIR"/junit/pytest-xfail.xml; do
-		run _convert junit_results_v1 "$fixture"
+	# JUnit cannot tell a non-strict xpass from a pass, even pytest's own.
+	for fixture in "$FIXTURES_DIR"/junit/pytest-mixed.xml "$FIXTURES_DIR"/junit/pytest-xfail.xml \
+		"$FIXTURES_DIR"/junit/pytest-xpass.xml; do
+		printf '[{"id": "stale"}]' >"${BATS_TEST_TMPDIR}/stale.json"
+		RESULTS_UNEXPECTED_PASSES_FILE="${BATS_TEST_TMPDIR}/stale.json" run _convert junit_results_v1 "$fixture"
 		assert_success
 		run jq -c 'has("unexpected_passes")' "$doc"
 		assert_output "false"

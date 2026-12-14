@@ -218,6 +218,7 @@ junit_results_v1() {
 
 	RESULTS_TOOL="${RESULTS_TOOL:-junit}" RESULTS_RUNNER="${RESULTS_RUNNER:-run-junit}" \
 		RESULTS_PARSE_STATUS="$parse_status" TESTS_XFAILED="$xfailed" TESTS_XPASSED="" \
+		RESULTS_UNEXPECTED_PASSES_FILE="" \
 		results_v1_build
 }
 
@@ -259,7 +260,8 @@ junit_artifact_results_v1() {
 		)
 		# No expected failures keeps a document without the field, as
 		# junit_results_v1 does. JUnit cannot tell a non-strict unexpected
-		# pass from a pass, so counts.xpassed is never written.
+		# pass from a pass, so counts.xpassed and unexpected_passes (#1831)
+		# are never written.
 		[[ "$xfailed" == "0" ]] && xfailed=""
 		RESULTS_TOOL=junit RESULTS_RUNNER=junit-artifact RESULTS_PARSE_STATUS=ok \
 			TESTS_PASSED="$passed" TESTS_FAILED="$failed" TESTS_SKIPPED="$skipped" \
@@ -268,6 +270,7 @@ junit_artifact_results_v1() {
 			RESULTS_ARTIFACTS="" RESULTS_INCOMPLETE="" RESULTS_STATUS="" \
 			RESULTS_EXPECTED_FAILURES_FILE=<(jq -c '.expected_failures' "$scratch") \
 			RESULTS_EXPECTED_FAILURES_OMITTED="$(jq -r '.expected_failures_omitted // 0' "$scratch")" \
+			RESULTS_UNEXPECTED_PASSES_FILE="" \
 			results_v1_build
 		;;
 	missing)
@@ -290,7 +293,7 @@ junit_artifact_results_v1() {
 			TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" \
 			TESTS_XPASSED="" TESTS_DURATION_MS=0 COVERAGE_LINES="" COVERAGE_BRANCHES="" \
 			COVERAGE_FUNCTIONS="" EXIT_CODE="" RESULTS_ARTIFACTS="" RESULTS_INCOMPLETE="" \
-			RESULTS_STATUS="" RESULTS_EXPECTED_FAILURES_FILE="" \
+			RESULTS_STATUS="" RESULTS_EXPECTED_FAILURES_FILE="" RESULTS_UNEXPECTED_PASSES_FILE="" \
 			results_v1_build
 		;;
 	esac
