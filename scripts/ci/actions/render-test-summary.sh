@@ -32,7 +32,11 @@
 #                       shows no counts; any other JOB_RESULT (success included)
 #                       fails, naming the artifact, run and commit. A directory
 #                       with the wrong number of legs or a malformed leg still
-#                       fails whatever the result
+#                       fails whatever the result. The comment links only a
+#                       numeric run id and a hexadecimal commit; others are
+#                       dropped. RESULTS_ARTIFACT_PATTERN with no RESULTS_DIR,
+#                       RESULTS_FILE or JUNIT_DIR fails instead of rendering
+#                       the legacy TESTS_* inputs
 #   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": Total Tests uses passed + failed
 #                       (the Rust reusable's historical total); the pass rate
 #                       is passed / (passed + failed) either way (#1684)
@@ -71,6 +75,13 @@ if [[ -n "$JUNIT_DIR" && (-n "$RESULTS_DIR" || -n "$RESULTS_FILE") ]]; then
 fi
 
 if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
+	# A results pattern names documents to render (#1787): without a directory
+	# to read them from, the caller's simple inputs must not stand in.
+	if [[ -n "${RESULTS_ARTIFACT_PATTERN:-}" ]]; then
+		echo "::error title=results directory missing::results-artifact-pattern is set" \
+			"but RESULTS_DIR is empty: the results download directory was not created" >&2
+		exit 1
+	fi
 	# Legacy direct callers of reusable-publish-test-summary.yml still pass
 	# counts as inputs; render those unchanged. The inputs carry no list, so
 	# a RESULTS_EXPECTED_FAILURES_FILE an earlier step left in the
@@ -94,15 +105,20 @@ _shown() {
 # counts; any other result means evidence that should exist is missing, so
 # the job fails by artifact, run and commit instead of posting anything.
 render_unavailable() {
-	local artifact run attempt sha result why where
+	local artifact run_id commit run attempt sha result why where
 	artifact="$(_shown "${RESULTS_ARTIFACT_PATTERN:-}")"
 	[[ -z "${RESULTS_ARTIFACT_PATTERN:-}" ]] && artifact="results.json under $(_shown "$RESULTS_DIR")"
-	run="${GITHUB_RUN_ID:-}"
-	[[ "$run" =~ ^[0-9]+$ ]] || run="unknown"
+	# The generator links the run and the commit from GITHUB_RUN_ID and
+	# GITHUB_SHA, so it gets these checked copies: empty when malformed, which
+	# drops the build link and shows the commit as unknown.
+	run_id="${GITHUB_RUN_ID:-}"
+	[[ "$run_id" =~ ^[0-9]{1,20}$ ]] || run_id=""
+	commit="${GITHUB_SHA:-}"
+	[[ "$commit" =~ ^[0-9a-f]{7,64}$ ]] || commit=""
+	run="${run_id:-unknown}"
+	sha="${commit:-unknown}"
 	attempt="${GITHUB_RUN_ATTEMPT:-}"
-	[[ "$attempt" =~ ^[0-9]+$ ]] || attempt="unknown"
-	sha="${GITHUB_SHA:-}"
-	[[ "$sha" =~ ^[0-9a-f]{7,64}$ ]] || sha="unknown"
+	[[ "$attempt" =~ ^[0-9]{1,10}$ ]] || attempt="unknown"
 	result="${JOB_RESULT:-}"
 	[[ "$result" =~ ^[a-z_]{1,32}$ ]] || result="unknown"
 	where="run ${run} (attempt ${attempt}) at commit ${sha} has no artifact matching ${artifact}"
@@ -124,6 +140,7 @@ render_unavailable() {
 	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
 		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
 		RESULTS_UNAVAILABLE="${why} and ${where}" JOB_RESULT="$result" \
+		GITHUB_RUN_ID="$run_id" GITHUB_SHA="$commit" \
 		bash "$SCRIPT_DIR/generate-test-summary.sh"
 	exit 0
 }
@@ -176,8 +193,26 @@ fi
 
 if [[ -z "$RESULTS_FILE" ]]; then
 	# Absent or empty: the download matched no artifact (#1787). A JUnit
-	# directory never gets here empty; its block above fails first.
-	if [[ ! -d "$RESULTS_DIR" || -z "$(find "$RESULTS_DIR" -mindepth 1 -print -quit)" ]]; then
+	# directory never gets here empty; its block above fails first. Only a
+	# directory that is missing, or one find read and found empty, counts as
+	# no artifact: anything else that is not a directory, or a probe that
+	# fails, stops here rather than reading as missing results.
+	if [[ ! -e "$RESULTS_DIR" && ! -L "$RESULTS_DIR" ]]; then
+		render_unavailable
+	fi
+	if [[ ! -d "$RESULTS_DIR" ]]; then
+		github_annotation "::error title=results directory unreadable::$(_shown "$RESULTS_DIR")" \
+			"is not a directory" >&2
+		exit 1
+	fi
+	probe_status=0
+	first_entry="$(find "$RESULTS_DIR" -mindepth 1 -print -quit)" || probe_status=$?
+	if ((probe_status != 0)); then
+		github_annotation "::error title=results directory unreadable::could not list" \
+			"$(_shown "$RESULTS_DIR") (find exited ${probe_status}), so no summary is posted" >&2
+		exit 1
+	fi
+	if [[ -z "$first_entry" ]]; then
 		render_unavailable
 	fi
 	leg_count="$(find "$RESULTS_DIR" -type f -name 'results.json' | wc -l | tr -d ' ')"

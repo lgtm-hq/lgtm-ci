@@ -471,7 +471,9 @@ artifact, `job-result` decides what happens. With `failure`, `cancelled` or
 with no counts and no coverage percentage. With `success`, or any other value,
 the job fails and names the pattern, the run and the commit, because a test
 job that did not fail must have uploaded its results. A miscounted or malformed
-document fails the job whatever the result. Pass the producer's own
+document fails the job whatever the result. The publisher downloads into a new
+directory under the runner's temporary directory, so a `results.json` committed
+in the caller's checkout is never read. Pass the producer's own
 `needs.<job>.result` to keep a cancelled or skipped status. The publisher only
 runs when its job's `if:` admits it: after the whole workflow run is cancelled,
 a job guarded by `!cancelled()` does not run, so that run posts no comment.
