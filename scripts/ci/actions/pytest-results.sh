@@ -216,25 +216,24 @@ check_exit_code() {
 	fi
 }
 
-# How the report says pytest ended, as one line of three fields split by the
-# ASCII unit separator (not a tab: read merges empty leading tab fields):
-# its exitcode (empty when absent), its summary total, and the node ids of
-# collectors whose outcome is `failed` (comma-separated, empty when none).
+# Count failed collectors separately: a root collector may have no node id.
+# The unit separator keeps empty fields distinct when read by Bash.
 # shellcheck disable=SC2016 # jq program, not shell expansion
 read -r -d '' REPORT_ENDING <<'JQ' || true
-[
+[.collectors[]? | select(type == "object" and .outcome == "failed")] as $failed
+| [
   (if has("exitcode") then .exitcode | tostring else "" end),
   (.summary.total | tostring),
-  ([.collectors[]? | select(type == "object" and .outcome == "failed") | .nodeid // "" | tostring | gsub("[\t\r\n\u001f]"; " ")] | join(", "))
+  ($failed | length | tostring),
+  ($failed | map(.nodeid // "" | tostring | gsub("[\t\r\n\u001f]"; " ")
+    | if . == "" then "<unnamed>" else . end) | join(", "))
 ] | join("\u001f")
 JQ
 
-# Read REPORT_ENDING of $1 into the globals ended_code, ended_total and
-# ended_failed.
 read_ending() {
 	local ending
 	ending="$(jq -r "$REPORT_ENDING" "$1")" || return 1
-	IFS=$'\x1f' read -r ended_code ended_total ended_failed <<<"$ending"
+	IFS=$'\x1f' read -r ended_code ended_total failed_count ended_failed <<<"$ending"
 }
 
 # The exit code the parse step records (#1834 review). A collection error
@@ -255,7 +254,7 @@ resolve_exit_code() {
 	local given="$1" effective=""
 	read_ending "$REPORT"
 	if [[ -n "$given" ]]; then
-		if [[ "$given" == "0" && -n "$ended_failed" ]]; then
+		if [[ "$given" == "0" && $failed_count -gt 0 ]]; then
 			fail "exit-code is 0 but pytest JSON report '${REPORT}' lists collectors that failed: ${ended_failed}"
 		fi
 		if [[ "$given" == "0" && -n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5" ]]; then
@@ -263,7 +262,7 @@ resolve_exit_code() {
 		fi
 		effective="$given"
 	elif [[ -n "$ended_code" ]]; then
-		if [[ -n "$ended_failed" && ("$ended_code" == "0" || "$ended_code" == "5") ]]; then
+		if [[ $failed_count -gt 0 && ("$ended_code" == "0" || "$ended_code" == "5") ]]; then
 			fail "pytest JSON report '${REPORT}' lists collectors that failed (${ended_failed}) but records exitcode ${ended_code}"
 		fi
 		if [[ "$ended_code" == "5" && "$ended_total" != "0" ]]; then
@@ -273,7 +272,7 @@ resolve_exit_code() {
 			effective="$ended_code"
 			log_info "pytest JSON report '${REPORT}' records exitcode ${ended_code}; the run is recorded as failed"
 		fi
-	elif [[ -n "$ended_failed" ]]; then
+	elif [[ $failed_count -gt 0 ]]; then
 		fail "pytest JSON report '${REPORT}' lists collectors that failed (${ended_failed}) but has no exitcode; pass pytest's exit code as exit-code"
 	fi
 	set_github_output "exit-code" "$effective"
@@ -284,7 +283,7 @@ resolve_exit_code() {
 verify_failure_recorded() {
 	local status="$1"
 	read_ending "$REPORT" 2>/dev/null || return 0
-	if [[ -n "$ended_failed" || (-n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5") ]]; then
+	if [[ $failed_count -gt 0 || (-n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5") ]]; then
 		[[ "$status" == "failed" ]] ||
 			fail "pytest JSON report '${REPORT}' records a failed run (exitcode ${ended_code:-none}, failed collectors: ${ended_failed:-none}) but document '${RESULTS_JSON}' has status '${status}'"
 	fi
@@ -309,8 +308,13 @@ check_matrix() {
 : "${REPORT:=}"
 [[ -n "$REPORT" ]] || fail "the report input is empty: pass the path of pytest's JSON report (pytest --json-report-file)"
 
+# Give option-like filenames a path component before invoking any reader.
+if [[ "$REPORT" == -* ]]; then REPORT="./$REPORT"; fi
+
 case "$STEP" in
 check)
+	if [[ "${JUNIT:-}" == -* ]]; then JUNIT="./$JUNIT"; fi
+	if [[ "${COVERAGE:-}" == -* ]]; then COVERAGE="./$COVERAGE"; fi
 	check_report "$REPORT"
 	if [[ -n "${JUNIT:-}" ]]; then
 		check_junit "$JUNIT"
@@ -321,6 +325,9 @@ check)
 	check_exit_code "${EXIT_CODE:-}"
 	check_matrix "${MATRIX_KEY:-}" "${MATRIX_VALUE:-}"
 	resolve_exit_code "${EXIT_CODE:-}"
+	set_github_output "report" "$REPORT"
+	set_github_output "junit" "${JUNIT:-}"
+	set_github_output "coverage" "${COVERAGE:-}"
 	log_info "pytest JSON report '${REPORT}' is usable"
 	;;
 verify)

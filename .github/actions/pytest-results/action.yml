@@ -122,9 +122,9 @@ runs:
       shell: bash
       env:
         STEP: parse
-        RESULTS_FILE: ${{ inputs.report }}
-        COVERAGE_FILE: ${{ inputs.coverage }}
-        JUNIT_FILE: ${{ inputs.junit }}
+        RESULTS_FILE: ${{ steps.check.outputs.report }}
+        COVERAGE_FILE: ${{ steps.check.outputs.coverage }}
+        JUNIT_FILE: ${{ steps.check.outputs.junit }}
         EXIT_CODE: ${{ steps.check.outputs.exit-code }}
         MATRIX_KEY: ${{ inputs.matrix-key }}
         MATRIX_VALUE: ${{ inputs.matrix-value }}
@@ -135,7 +135,7 @@ runs:
       shell: bash
       env:
         STEP: verify
-        REPORT: ${{ inputs.report }}
+        REPORT: ${{ steps.check.outputs.report }}
         RESULTS_JSON: ${{ steps.parse.outputs.results-json }}
       run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
 

@@ -467,6 +467,35 @@ _edit_report() {
 
 # --- the whole action on staged tooling -----------------------------------------
 
+@test "pytest-results action: leading-dash paths reach all readers as files" {
+	local scripts
+	scripts="$(_stage)"
+	mv "$WORK/report.json" "$WORK/-report.json"
+	cp "$PROJECT_ROOT/tests/fixtures/pytest/coverage-standard.json" "$WORK/-coverage.json"
+	printf '<testsuite><testcase name="t"/></testsuite>\n' >"$WORK/-junit.xml"
+	run _in_work INPUT_REPORT=-report.json INPUT_JUNIT=-junit.xml INPUT_COVERAGE=-coverage.json \
+		bash "$DRIVER" "$scripts"
+	assert_success
+	[[ "$(_output status)" == "passed" ]]
+	[[ -n "$(_output coverage-percent)" ]]
+}
+
+@test "pytest-results action: unnamed failed collectors block publication and verification" {
+	local scripts collector
+	scripts="$(_stage)"
+	printf '{"status":"no-tests"}\n' >"$WORK/results.json"
+	for collector in '{"nodeid":"","outcome":"failed"}' '{"outcome":"failed"}'; do
+		printf '{"summary":{"total":0},"collectors":[%s]}\n' "$collector" >"$WORK/report.json"
+		run _in_work INPUT_REPORT=report.json bash "$DRIVER" "$scripts"
+		assert_failure
+		assert_output --partial "lists collectors that failed"
+		[[ ! -e "$WORK/results" ]]
+		_step verify REPORT=report.json RESULTS_JSON=results.json
+		assert_failure
+		assert_output --partial "records a failed run"
+	done
+}
+
 @test "pytest-results action: a failing but valid run is published with its counts" {
 	local scripts
 	scripts="$(_stage)"

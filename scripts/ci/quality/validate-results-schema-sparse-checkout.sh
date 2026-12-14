@@ -180,7 +180,7 @@ code_text = {
     rel: "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
     for rel, path in all_scripts.items()
 }
-staging_scripts = {STAGE_SCRIPT} if STAGE_SCRIPT in all_scripts else set()
+staging_scripts = {STAGE_SCRIPT}
 while True:
     names = {Path(rel).name for rel in staging_scripts}
     grown = {rel for rel, text in code_text.items() if any(name in text for name in names)}

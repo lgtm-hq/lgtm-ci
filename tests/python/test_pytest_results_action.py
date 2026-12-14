@@ -52,8 +52,9 @@ def _driver_value(value: str) -> str:
         return '"${INPUT_' + match.group(1).upper().replace("-", "_") + ':-}"'
     if value == "${{ steps.parse.outputs.results-json }}":
         return '"$results_json"'
-    if value == "${{ steps.check.outputs.exit-code }}":
-        return '"$exit_code"'
+    if value.startswith("${{ steps.check.outputs."):
+        name = value.removeprefix("${{ steps.check.outputs.").removesuffix(" }}")
+        return '"$' + name.replace("-", "_") + '"'
     return value
 
 
@@ -109,9 +110,9 @@ def test_parse_step_is_run_pytest_parse_with_its_own_runner_id() -> None:
     assert_that(parse["env"]).is_equal_to(
         {
             "STEP": "parse",
-            "RESULTS_FILE": "${{ inputs.report }}",
-            "COVERAGE_FILE": "${{ inputs.coverage }}",
-            "JUNIT_FILE": "${{ inputs.junit }}",
+            "RESULTS_FILE": "${{ steps.check.outputs.report }}",
+            "COVERAGE_FILE": "${{ steps.check.outputs.coverage }}",
+            "JUNIT_FILE": "${{ steps.check.outputs.junit }}",
             "EXIT_CODE": "${{ steps.check.outputs.exit-code }}",
             "MATRIX_KEY": "${{ inputs.matrix-key }}",
             "MATRIX_VALUE": "${{ inputs.matrix-value }}",

@@ -198,6 +198,16 @@ YAML
 	refute_output --partial "action run-thing"
 }
 
+@test "results-schema sparse: a missing staging script reached through a sibling is reported" {
+	local root
+	root="$(_write_nested_staged_fixture "")"
+	rm "$root/scripts/ci/actions/stage-action-tooling.sh"
+	REPO_ROOT="$root" run "$VALIDATOR"
+	assert_failure
+	assert_output --partial "action parent-thing: stages its tooling"
+	assert_output --partial "scripts/ci/actions/stage-action-tooling.sh is missing"
+}
+
 @test "results-schema sparse: a failing staging script reached through a sibling composite is reported" {
 	local root
 	root="$(_write_nested_staged_fixture 'cp -Rp "${source_root}/schemas" "${staging}/schemas"; exit 3')"

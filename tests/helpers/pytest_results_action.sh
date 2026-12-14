@@ -29,12 +29,16 @@ STEP=check GITHUB_OUTPUT="$check_output" REPORT="${INPUT_REPORT:-}" JUNIT="${INP
 	MATRIX_VALUE="${INPUT_MATRIX_VALUE:-}" bash "${actions}/pytest-results.sh"
 exit_code="$(sed -n 's/^exit-code=//p' "$check_output" | tail -n 1)"
 
-STEP=parse GITHUB_OUTPUT="$parse_output" RESULTS_FILE="${INPUT_REPORT:-}" \
-	COVERAGE_FILE="${INPUT_COVERAGE:-}" JUNIT_FILE="${INPUT_JUNIT:-}" \
+report="$(sed -n 's/^report=//p' "$check_output")"
+junit="$(sed -n 's/^junit=//p' "$check_output")"
+coverage="$(sed -n 's/^coverage=//p' "$check_output")"
+
+STEP=parse GITHUB_OUTPUT="$parse_output" RESULTS_FILE="$report" \
+	COVERAGE_FILE="$coverage" JUNIT_FILE="$junit" \
 	EXIT_CODE="$exit_code" MATRIX_KEY="${INPUT_MATRIX_KEY:-}" \
 	MATRIX_VALUE="${INPUT_MATRIX_VALUE:-}" RESULTS_RUNNER=pytest-results \
 	bash "${actions}/run-pytest.sh"
 cat "$parse_output" >>"$GITHUB_OUTPUT"
 results_json="$(sed -n 's/^results-json=//p' "$parse_output" | tail -n 1)"
 
-STEP=verify REPORT="${INPUT_REPORT:-}" RESULTS_JSON="$results_json" bash "${actions}/pytest-results.sh"
+STEP=verify REPORT="$report" RESULTS_JSON="$results_json" bash "${actions}/pytest-results.sh"
