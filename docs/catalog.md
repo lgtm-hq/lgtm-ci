@@ -1903,6 +1903,7 @@ Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into 
 **Limitations:**
 
 - Fails on a missing or unusable report, JUnit or coverage file, naming the file: the report must be one pytest-json-report document whose summary `total` is the sum of its outcome counts, the JUnit file must read whole, and coverage must be coverage.py JSON, Cobertura XML or LCOV that reads whole. A valid report of a failing run still yields a document with status `failed` (#1834)
+- Without an `exit-code` input the report's own `exitcode` is recorded (except 0, and 5 for a run of no tests), so a collection error is published as `failed`, never `no-tests` or `passed`; a failed collector with no failing exit code fails the action, and so does `exit-code: 0` with a failed collector
 - A report with an outcome a plugin adds, such as pytest-rerunfailures' `rerun`, fails: the results document has no count for it
 - Uploads nothing: upload `results-json` yourself and pass the artifact to `reusable-publish-test-summary.yml` with `results-artifact-pattern`
 - Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two calls in one job need distinct `matrix-value`s

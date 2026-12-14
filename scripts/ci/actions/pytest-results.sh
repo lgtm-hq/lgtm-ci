@@ -18,11 +18,14 @@
 #            the optional coverage report is coverage.py JSON, Cobertura XML
 #            or LCOV that the coverage readers can read whole. No path holds a
 #            line break. Also checks EXIT_CODE and the matrix coordinate (used
-#            as a path segment of the document).
+#            as a path segment of the document), and sets the `exit-code`
+#            output the parse step records (see resolve_exit_code), so a
+#            collection error never publishes as `no-tests` or `passed`.
 #   verify - the written document does not carry status `error`, so a report
 #            the parser could not use never passes as a published result.
 #            A run with failing tests (status `failed`) passes: publishing it
-#            is the point of the action.
+#            is the point of the action. A report that records a collection
+#            error or a failing pytest exit code must yield status `failed`.
 #
 # Every failure names the file it is about.
 #
@@ -36,6 +39,11 @@
 #   EXIT_CODE    - pytest's exit code, 0 to 255, without leading zeros
 #   MATRIX_KEY   - matrix field name; set together with MATRIX_VALUE
 #   MATRIX_VALUE - matrix value; letters, digits, '.', '_' and '-'
+#
+# Outputs (check):
+#   exit-code - the exit code the parse step records: EXIT_CODE when given,
+#               else the report's own `exitcode` unless that is 0 or 5 (no
+#               tests collected), else empty (the status comes from counts)
 #
 # Required environment variables (verify):
 #   RESULTS_JSON - path of the results.v1 document the parse step wrote
@@ -99,7 +107,10 @@ require_file() {
 #   - no other key: an outcome a plugin adds (pytest-rerunfailures' `rerun`)
 #     would sit in `total` and in no count the document records;
 #   - `total` is the sum of the outcome counts, and the number of `tests`
-#     entries when the report lists them.
+#     entries when the report lists them;
+#   - the top-level `exitcode`, when present, is pytest's exit code (a whole
+#     number from 0 to 255), and `collectors`, when present, is a list. A
+#     summary-only report (--json-report-summary) has no collectors.
 # shellcheck disable=SC2016 # jq program, not shell expansion
 read -r -d '' REPORT_PROBLEM <<'JQ' || true
 def outcomes: ["passed", "failed", "error", "skipped", "xfailed", "xpassed"];
@@ -108,6 +119,9 @@ def whole: type == "number" and . >= 0 and . == floor and . <= 999999999;
 if type != "object" then "is not a JSON object"
 elif (.summary | type) != "object" then "has no pytest-json-report summary object"
 elif (has("tests") and (.tests | type) != "array") then "has a tests entry that is not a list"
+elif (has("collectors") and (.collectors | type) != "array") then "has a collectors entry that is not a list"
+elif (has("exitcode") and (.exitcode | whole and . <= 255 | not)) then
+  "has an exitcode that is not a whole number from 0 to 255: \(.exitcode | tojson)"
 else
   .summary as $summary
   | [counts[] | select(. as $key | $summary | has($key)) | select(. as $key | $summary[$key] | whole | not)] as $bad
@@ -202,6 +216,80 @@ check_exit_code() {
 	fi
 }
 
+# How the report says pytest ended, as one line of three fields split by the
+# ASCII unit separator (not a tab: read merges empty leading tab fields):
+# its exitcode (empty when absent), its summary total, and the node ids of
+# collectors whose outcome is `failed` (comma-separated, empty when none).
+# shellcheck disable=SC2016 # jq program, not shell expansion
+read -r -d '' REPORT_ENDING <<'JQ' || true
+[
+  (if has("exitcode") then .exitcode | tostring else "" end),
+  (.summary.total | tostring),
+  ([.collectors[]? | select(type == "object" and .outcome == "failed") | .nodeid // "" | tostring | gsub("[\t\r\n\u001f]"; " ")] | join(", "))
+] | join("\u001f")
+JQ
+
+# Read REPORT_ENDING of $1 into the globals ended_code, ended_total and
+# ended_failed.
+read_ending() {
+	local ending
+	ending="$(jq -r "$REPORT_ENDING" "$1")" || return 1
+	IFS=$'\x1f' read -r ended_code ended_total ended_failed <<<"$ending"
+}
+
+# The exit code the parse step records (#1834 review). A collection error
+# leaves zero or only passing tests in the counts: pytest-json-report writes
+# exitcode 2 (1 with --continue-on-collection-errors) and a collector whose
+# outcome is `failed`, so a status taken from the counts alone would publish
+# it as no-tests or passed. The rule:
+#   - exit-code given: it wins, but 0 is refused when the report lists a
+#     failed collector or records a failing exitcode (neither 0 nor 5);
+#   - otherwise the report's exitcode, unless it is 0 (the counts decide) or
+#     5 (pytest collected no test: the counts give `no-tests`);
+#   - a failed collector with exitcode 0, 5 or none fails the check: no
+#     count records the failure, and no exit code can be taken from the
+#     report.
+# A summary-only report has no collectors; its exitcode alone carries a
+# collection error. Sets the `exit-code` output.
+resolve_exit_code() {
+	local given="$1" effective=""
+	read_ending "$REPORT"
+	if [[ -n "$given" ]]; then
+		if [[ "$given" == "0" && -n "$ended_failed" ]]; then
+			fail "exit-code is 0 but pytest JSON report '${REPORT}' lists collectors that failed: ${ended_failed}"
+		fi
+		if [[ "$given" == "0" && -n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5" ]]; then
+			fail "exit-code is 0 but pytest JSON report '${REPORT}' records exitcode ${ended_code}"
+		fi
+		effective="$given"
+	elif [[ -n "$ended_code" ]]; then
+		if [[ -n "$ended_failed" && ("$ended_code" == "0" || "$ended_code" == "5") ]]; then
+			fail "pytest JSON report '${REPORT}' lists collectors that failed (${ended_failed}) but records exitcode ${ended_code}"
+		fi
+		if [[ "$ended_code" == "5" && "$ended_total" != "0" ]]; then
+			fail "pytest JSON report '${REPORT}' records exitcode 5 (no tests collected) but a summary total of ${ended_total}"
+		fi
+		if [[ "$ended_code" != "0" && "$ended_code" != "5" ]]; then
+			effective="$ended_code"
+			log_info "pytest JSON report '${REPORT}' records exitcode ${ended_code}; the run is recorded as failed"
+		fi
+	elif [[ -n "$ended_failed" ]]; then
+		fail "pytest JSON report '${REPORT}' lists collectors that failed (${ended_failed}) but has no exitcode; pass pytest's exit code as exit-code"
+	fi
+	set_github_output "exit-code" "$effective"
+}
+
+# After the parse step: a report that records a collection error or a
+# failing exit code must not be published as anything but failed.
+verify_failure_recorded() {
+	local status="$1"
+	read_ending "$REPORT" 2>/dev/null || return 0
+	if [[ -n "$ended_failed" || (-n "$ended_code" && "$ended_code" != "0" && "$ended_code" != "5") ]]; then
+		[[ "$status" == "failed" ]] ||
+			fail "pytest JSON report '${REPORT}' records a failed run (exitcode ${ended_code:-none}, failed collectors: ${ended_failed:-none}) but document '${RESULTS_JSON}' has status '${status}'"
+	fi
+}
+
 check_matrix() {
 	local key="$1" value="$2"
 	if [[ -z "$key" && -z "$value" ]]; then
@@ -232,6 +320,7 @@ check)
 	fi
 	check_exit_code "${EXIT_CODE:-}"
 	check_matrix "${MATRIX_KEY:-}" "${MATRIX_VALUE:-}"
+	resolve_exit_code "${EXIT_CODE:-}"
 	log_info "pytest JSON report '${REPORT}' is usable"
 	;;
 verify)
@@ -241,6 +330,7 @@ verify)
 	status="$(jq -r '.status // ""' "$RESULTS_JSON" 2>/dev/null || true)"
 	case "$status" in
 	passed | failed | no-tests)
+		verify_failure_recorded "$status"
 		log_info "results.v1 document '${RESULTS_JSON}' written (status ${status})"
 		;;
 	*)

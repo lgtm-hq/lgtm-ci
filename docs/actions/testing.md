@@ -200,9 +200,29 @@ step as `run-pytest`'s.
   or LCOV, or holds a metric that is not a percentage;
 - a `report`, `junit` or `coverage` path with a line break in it;
 - an `exit-code` outside 0 to 255 or with leading zeros (`00`), or an unsafe
-  `matrix-value`.
+  `matrix-value`;
+- a report `exitcode` that is not a whole number from 0 to 255, or
+  `collectors` that is not a list;
+- a report that lists a collector whose outcome is `failed` (a collection
+  error) but records `exitcode` 0, 5 or none, and no `exit-code` input;
+  `exit-code: 0` with a failed collector or a failing report `exitcode`; and
+  `exitcode` 5 with tests in the `total`.
 
-A valid report of a failing run does not: the document records status `failed` and
+**Exit code and collection errors.** pytest reports a collection error with
+exit code 2 (1 with `--continue-on-collection-errors`), a collector whose
+outcome is `failed`, and counts that hold no failure: zero tests, or only the
+tests that did run. So the status cannot come from the counts alone. When
+`exit-code` is given, it is recorded. When it is empty, the report's own
+`exitcode` is recorded unless it is 0 or 5, and any other value records the
+run as `failed`. `exitcode` 5 (pytest collected no test) leaves a run of no
+tests as `no-tests`; a report without `exitcode`, such as a hand-written
+summary, keeps its status from the counts. No count is added for a
+collection error: the document of a run that collected nothing reads
+`failed` with zero tests. After the parse step the action also fails if a
+report that records a failed collector or a failing `exitcode` was written
+with any status other than `failed`.
+
+A valid report of a failing run does not fail the action: the document records status `failed` and
 the action succeeds, so the job can still publish it. Fail the job on the
 test result in a later step of your own. `run-pytest` and the Python reusable
 keep their behavior: their parse step warns about a missing report and

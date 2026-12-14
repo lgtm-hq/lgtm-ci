@@ -249,6 +249,114 @@ _output() {
 	assert_output --partial "exit-code '00' is not a whole number from 0 to 255 without leading zeros (report 'report.json')"
 }
 
+# --- check: how pytest ended (collection errors, #1834 review) ----------------
+
+# Copy a fixture report into the work directory as report.json.
+_report() {
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/$1.json" "${WORK}/report.json"
+}
+
+# Rewrite report.json with a jq filter.
+_edit_report() {
+	jq "$1" "${WORK}/report.json" >"${WORK}/report.tmp" && mv "${WORK}/report.tmp" "${WORK}/report.json"
+}
+
+@test "pytest-results check: a report exitcode that is not 0 to 255 fails and names the file" {
+	local code
+	for code in '"2"' -1 256 1.5 null true; do
+		_report json-report-collection-error
+		_edit_report ".exitcode = ${code}"
+		_step check REPORT=report.json
+		assert_failure
+		assert_output --partial "pytest JSON report 'report.json' has an exitcode that is not a whole number from 0 to 255: ${code}"
+	done
+}
+
+@test "pytest-results check: a collectors entry that is not a list fails" {
+	_report json-report-collection-error
+	_edit_report '.collectors = {}'
+	_step check REPORT=report.json
+	assert_failure
+	assert_output --partial "pytest JSON report 'report.json' has a collectors entry that is not a list"
+}
+
+@test "pytest-results check: without exit-code, a failing report exitcode becomes the exit code" {
+	local name
+	for name in json-report-collection-error json-report-collection-error-summary; do
+		_report "$name"
+		: >"$GITHUB_OUTPUT"
+		_step check REPORT=report.json
+		assert_success
+		assert_output --partial "records exitcode 2; the run is recorded as failed"
+		[[ "$(_output exit-code)" == "2" ]]
+	done
+	_report json-report-partial-collection
+	: >"$GITHUB_OUTPUT"
+	_step check REPORT=report.json
+	assert_success
+	[[ "$(_output exit-code)" == "1" ]]
+}
+
+@test "pytest-results check: without exit-code, exitcode 0 or 5 and no exitcode leave the status to the counts" {
+	local name
+	# exitcode 5, 5, 0 with collectors, none (a summary-only report)
+	for name in json-report-no-tests json-report-all-deselected xfail-over-cap all-passing; do
+		_report "$name"
+		: >"$GITHUB_OUTPUT"
+		_step check REPORT=report.json
+		assert_success
+		run grep -c '^exit-code=$' "$GITHUB_OUTPUT"
+		assert_output "1"
+	done
+}
+
+@test "pytest-results check: an exit-code input wins over the report's exitcode" {
+	_report json-report-collection-error
+	_step check REPORT=report.json EXIT_CODE=3
+	assert_success
+	[[ "$(_output exit-code)" == "3" ]]
+	_report json-report-no-tests
+	: >"$GITHUB_OUTPUT"
+	_step check REPORT=report.json EXIT_CODE=0
+	assert_success
+	[[ "$(_output exit-code)" == "0" ]]
+}
+
+@test "pytest-results check: exit-code 0 is refused when the report records a failure" {
+	_report json-report-partial-collection
+	_step check REPORT=report.json EXIT_CODE=0
+	assert_failure
+	assert_output --partial "exit-code is 0 but pytest JSON report 'report.json' lists collectors that failed: t/test_bad.py"
+	_report json-report-collection-error-summary
+	_step check REPORT=report.json EXIT_CODE=0
+	assert_failure
+	assert_output --partial "exit-code is 0 but pytest JSON report 'report.json' records exitcode 2"
+}
+
+@test "pytest-results check: a failed collector without a failing exitcode fails" {
+	_report json-report-partial-collection
+	_edit_report 'del(.exitcode)'
+	_step check REPORT=report.json
+	assert_failure
+	assert_output --partial "lists collectors that failed (t/test_bad.py) but has no exitcode; pass pytest's exit code as exit-code"
+	local code
+	for code in 0 5; do
+		_report json-report-collection-error
+		_edit_report ".exitcode = ${code}"
+		_step check REPORT=report.json
+		assert_failure
+		assert_output --partial "lists collectors that failed (t/test_bad.py) but records exitcode ${code}"
+	done
+}
+
+@test "pytest-results check: exitcode 5 with tests in the total fails" {
+	_report all-passing
+	_edit_report '.exitcode = 5'
+	_step check REPORT=report.json
+	assert_failure
+	assert_output --partial "records exitcode 5 (no tests collected) but a summary total of 25"
+}
+
 @test "pytest-results check: matrix-key and matrix-value go together" {
 	_step check REPORT=report.json MATRIX_KEY=python-version
 	assert_failure
@@ -331,6 +439,30 @@ _output() {
 	_step verify REPORT=report.json RESULTS_JSON=report.json
 	assert_failure
 	assert_output --partial "status ''"
+}
+
+@test "pytest-results verify: a report recording a failed run must yield status failed" {
+	local name verdict
+	for name in json-report-collection-error json-report-collection-error-summary json-report-partial-collection; do
+		_report "$name"
+		for verdict in passed no-tests; do
+			printf '{"status": "%s"}\n' "$verdict" >"${WORK}/results.json"
+			_step verify REPORT=report.json RESULTS_JSON=results.json
+			assert_failure
+			assert_output --partial "records a failed run"
+			assert_output --partial "has status '${verdict}'"
+		done
+		printf '{"status": "failed"}\n' >"${WORK}/results.json"
+		_step verify REPORT=report.json RESULTS_JSON=results.json
+		assert_success
+	done
+}
+
+@test "pytest-results verify: a genuine empty run (exitcode 5) may be no-tests" {
+	_report json-report-no-tests
+	printf '{"status": "no-tests"}\n' >"${WORK}/results.json"
+	_step verify REPORT=report.json RESULTS_JSON=results.json
+	assert_success
 }
 
 # --- the whole action on staged tooling -----------------------------------------
@@ -430,7 +562,98 @@ _output() {
 		assert_success
 		[[ "$(_output status)" == "no-tests" ]]
 		[[ "$(_output tests-total)" == "0" ]]
+		run jq -r '.status, .exit_code' "${WORK}/results/pytest/default/results.json"
+		assert_output "$(printf '%s\n' no-tests null)"
 	done
+}
+
+# Run the action on a fixture report copied to pytest.json; extra NAME=VALUE
+# inputs follow. Leaves the driver's run in $status and $output.
+_action_on() {
+	local scripts="$1" name="$2"
+	shift 2
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/${name}.json" "${WORK}/pytest.json"
+	: >"$GITHUB_OUTPUT"
+	rm -rf "${WORK}/results"
+	run _in_work INPUT_REPORT=pytest.json "$@" bash "$DRIVER" "$scripts"
+}
+
+# The document's status, counts and exit code on one line.
+_document() {
+	jq -r '[.status, .counts.passed, .counts.failed, .counts.skipped, .counts.total, .exit_code] | map(tostring) | join(" ")' \
+		"${WORK}/results/pytest/default/results.json"
+}
+
+@test "pytest-results action: a collection error with no tests (exitcode 2) publishes failed, not no-tests" {
+	local scripts name
+	scripts="$(_stage)"
+	# Full report (a failed collector) and summary-only (no collectors).
+	for name in json-report-collection-error json-report-collection-error-summary; do
+		_action_on "$scripts" "$name"
+		assert_success
+		[[ "$(_output status)" == "failed" ]]
+		[[ "$(_output tests-total)" == "0" ]]
+		[[ "$(_output tests-failed)" == "0" ]]
+		run _document
+		assert_output "failed 0 0 0 0 2"
+	done
+}
+
+@test "pytest-results action: a partial run with passing tests and a failed collector publishes failed" {
+	local scripts
+	scripts="$(_stage)"
+	_action_on "$scripts" json-report-partial-collection
+	assert_success
+	[[ "$(_output status)" == "failed" ]]
+	[[ "$(_output tests-passed)" == "1" ]]
+	[[ "$(_output tests-failed)" == "0" ]]
+	run _document
+	assert_output "failed 1 0 0 1 1"
+}
+
+@test "pytest-results action: a failed collector without an exitcode stops before any document" {
+	local scripts
+	scripts="$(_stage)"
+	cp "${PROJECT_ROOT}/tests/fixtures/pytest/json-report-partial-collection.json" "${WORK}/partial.json"
+	jq 'del(.exitcode)' "${WORK}/partial.json" >"${WORK}/pytest.json"
+	run _in_work INPUT_REPORT=pytest.json bash "$DRIVER" "$scripts"
+	assert_failure
+	assert_output --partial "but has no exitcode; pass pytest's exit code as exit-code"
+	[[ ! -e "${WORK}/results" ]]
+}
+
+@test "pytest-results action: a report with no exitcode and no collectors keeps its status from the counts" {
+	local scripts
+	scripts="$(_stage)"
+	_action_on "$scripts" all-passing
+	assert_success
+	run _document
+	assert_output "passed 25 0 0 25 null"
+	_action_on "$scripts" all-outcomes
+	assert_success
+	run _document
+	assert_output "failed 2 5 1 10 null"
+}
+
+@test "pytest-results action: an exit-code input is recorded as given, and 0 cannot hide a collection error" {
+	local scripts
+	scripts="$(_stage)"
+	_action_on "$scripts" all-passing INPUT_EXIT_CODE=3
+	assert_success
+	run _document
+	assert_output "failed 25 0 0 25 3"
+	_action_on "$scripts" json-report-collection-error INPUT_EXIT_CODE=2
+	assert_success
+	run _document
+	assert_output "failed 0 0 0 0 2"
+	_action_on "$scripts" json-report-no-tests INPUT_EXIT_CODE=0
+	assert_success
+	run _document
+	assert_output "no-tests 0 0 0 0 0"
+	_action_on "$scripts" json-report-collection-error INPUT_EXIT_CODE=0
+	assert_failure
+	assert_output --partial "exit-code is 0 but pytest JSON report 'pytest.json' lists collectors that failed"
+	[[ ! -e "${WORK}/results" ]]
 }
 
 @test "pytest-results action: staged tooling without schemas fails instead of publishing" {

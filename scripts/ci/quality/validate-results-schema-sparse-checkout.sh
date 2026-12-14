@@ -3,6 +3,7 @@
 # Purpose: Fail when a reusable job runs a script that (transitively) sources
 #          lib/testing/results.sh without checking out schemas/ with the tooling,
 #          or when a composite action that reaches it stages its own tooling
+#          (itself, through a wrapper script or through a nested composite)
 #          with a stage-action-tooling.sh that does not copy schemas/.
 #
 # results_v1_validate reads schemas/results.v1.json from the tooling
@@ -172,10 +173,39 @@ def staging_problem(stage: Path) -> str | None:
     return None
 
 
+# Scripts that run the staging script, directly or through another such
+# script (a wrapper), to a fixpoint like needs_schema_scripts above. A script
+# counts when a line that is not a comment names a staging script's file.
+code_text = {
+    rel: "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+    for rel, path in all_scripts.items()
+}
+staging_scripts = {STAGE_SCRIPT} if STAGE_SCRIPT in all_scripts else set()
+while True:
+    names = {Path(rel).name for rel in staging_scripts}
+    grown = {rel for rel, text in code_text.items() if any(name in text for name in names)}
+    if grown <= staging_scripts:
+        break
+    staging_scripts |= grown
+
+
+def action_stages(name: str, seen: frozenset[str] = frozenset()) -> bool:
+    """Whether `name` stages its tooling itself, through a script, or through a nested composite.
+
+    Follows nested composites the way action_needs_schema does, so a parent that
+    invokes a staging-only sibling and then runs a results consumer itself is
+    probed (lintro review on #1873). `seen` stops a cycle of composites.
+    """
+    text = action_text.get(name)
+    if text is None or name in seen:
+        return False
+    if script_refs(text) & staging_scripts:
+        return True
+    return any(action_stages(n, seen | {name}) for n in NESTED_RE.findall(text))
+
+
 stage_path = all_scripts.get(STAGE_SCRIPT)
-staged_actions = [
-    name for name in sorted(needs_schema_actions) if STAGE_SCRIPT in script_refs(action_text[name])
-]
+staged_actions = [name for name in sorted(needs_schema_actions) if action_stages(name)]
 if staged_actions:
     problem = staging_problem(stage_path) if stage_path else f"scripts/ci/{STAGE_SCRIPT} is missing"
     if problem:

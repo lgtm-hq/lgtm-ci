@@ -18,16 +18,20 @@ scripts="${1:?SCRIPTS_DIR is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 actions="${scripts}/ci/actions"
 
-STEP=check REPORT="${INPUT_REPORT:-}" JUNIT="${INPUT_JUNIT:-}" COVERAGE="${INPUT_COVERAGE:-}" \
-	EXIT_CODE="${INPUT_EXIT_CODE:-}" MATRIX_KEY="${INPUT_MATRIX_KEY:-}" \
-	MATRIX_VALUE="${INPUT_MATRIX_VALUE:-}" bash "${actions}/pytest-results.sh"
-
-# The parse step's outputs, kept apart so the verify step reads only its own.
+# Each step's outputs are kept apart, as the runner keeps them: the check
+# step's exit-code output feeds the parse step, and only the parse step's
+# outputs are the action's.
+check_output="$(mktemp)"
 parse_output="$(mktemp)"
-trap 'rm -f -- "$parse_output"' EXIT
+trap 'rm -f -- "$check_output" "$parse_output"' EXIT
+STEP=check GITHUB_OUTPUT="$check_output" REPORT="${INPUT_REPORT:-}" JUNIT="${INPUT_JUNIT:-}" \
+	COVERAGE="${INPUT_COVERAGE:-}" EXIT_CODE="${INPUT_EXIT_CODE:-}" MATRIX_KEY="${INPUT_MATRIX_KEY:-}" \
+	MATRIX_VALUE="${INPUT_MATRIX_VALUE:-}" bash "${actions}/pytest-results.sh"
+exit_code="$(sed -n 's/^exit-code=//p' "$check_output" | tail -n 1)"
+
 STEP=parse GITHUB_OUTPUT="$parse_output" RESULTS_FILE="${INPUT_REPORT:-}" \
 	COVERAGE_FILE="${INPUT_COVERAGE:-}" JUNIT_FILE="${INPUT_JUNIT:-}" \
-	EXIT_CODE="${INPUT_EXIT_CODE:-}" MATRIX_KEY="${INPUT_MATRIX_KEY:-}" \
+	EXIT_CODE="$exit_code" MATRIX_KEY="${INPUT_MATRIX_KEY:-}" \
 	MATRIX_VALUE="${INPUT_MATRIX_VALUE:-}" RESULTS_RUNNER=pytest-results \
 	bash "${actions}/run-pytest.sh"
 cat "$parse_output" >>"$GITHUB_OUTPUT"

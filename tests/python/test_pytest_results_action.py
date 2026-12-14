@@ -52,6 +52,8 @@ def _driver_value(value: str) -> str:
         return '"${INPUT_' + match.group(1).upper().replace("-", "_") + ':-}"'
     if value == "${{ steps.parse.outputs.results-json }}":
         return '"$results_json"'
+    if value == "${{ steps.check.outputs.exit-code }}":
+        return '"$exit_code"'
     return value
 
 
@@ -110,11 +112,25 @@ def test_parse_step_is_run_pytest_parse_with_its_own_runner_id() -> None:
             "RESULTS_FILE": "${{ inputs.report }}",
             "COVERAGE_FILE": "${{ inputs.coverage }}",
             "JUNIT_FILE": "${{ inputs.junit }}",
-            "EXIT_CODE": "${{ inputs.exit-code }}",
+            "EXIT_CODE": "${{ steps.check.outputs.exit-code }}",
             "MATRIX_KEY": "${{ inputs.matrix-key }}",
             "MATRIX_VALUE": "${{ inputs.matrix-value }}",
             "RESULTS_RUNNER": "pytest-results",
         },
+    )
+
+
+def test_parse_step_records_the_exit_code_the_check_step_resolves() -> None:
+    """The check step has the id the parse step reads its exit code from.
+
+    The check step passes the exit-code input through, or falls back to the
+    report's own exitcode, so a collection error is not recorded as no-tests.
+    """
+    check = _steps()[1]
+    assert_that(check["id"]).is_equal_to("check")
+    assert_that(check["env"]["EXIT_CODE"]).is_equal_to("${{ inputs.exit-code }}")
+    assert_that(_steps()[2]["env"]["EXIT_CODE"]).is_equal_to(
+        "${{ steps.check.outputs.exit-code }}",
     )
 
 
@@ -169,7 +185,7 @@ def test_driver_passes_the_actions_environment(
     assert_that(env.pop("STEP")).is_equal_to(step)
     expected = {name: _driver_value(str(value)) for name, value in env.items()}
     driver = _driver_env(step, script)
-    if step == "parse":
-        # The driver keeps the parse step's outputs apart; the runner does too.
-        assert_that(driver.pop("GITHUB_OUTPUT")).is_equal_to('"$parse_output"')
+    if step in {"check", "parse"}:
+        # The driver keeps each step's outputs apart; the runner does too.
+        assert_that(driver.pop("GITHUB_OUTPUT")).is_equal_to(f'"${step}_output"')
     assert_that(driver).is_equal_to(expected)

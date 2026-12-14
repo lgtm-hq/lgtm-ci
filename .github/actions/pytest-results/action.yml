@@ -49,8 +49,10 @@ inputs:
   exit-code:
     description: >-
       Optional pytest exit code (0 to 255, no leading zeros); a non-zero code
-      records the run as failed. Empty: the status comes from the report's
-      counts
+      records the run as failed. Empty: the report's own exitcode is used, so
+      a collection error (exitcode 2, or a collector that failed) is recorded
+      as failed, and exitcode 0 or 5 (no tests collected) leaves the status to
+      the report's counts. 0 is refused when the report records a failure
     required: false
     default: ""
 
@@ -97,8 +99,11 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"
 
     # Fail closed (#1834): a missing or unusable report stops here, naming
-    # the file. The shared parse step below only warns about it.
+    # the file. The shared parse step below only warns about it. Its
+    # exit-code output is the exit-code input, or else the report's own
+    # exitcode, so a collection error is recorded as failed.
     - name: Check the report
+      id: check
       shell: bash
       env:
         STEP: check
@@ -120,7 +125,7 @@ runs:
         RESULTS_FILE: ${{ inputs.report }}
         COVERAGE_FILE: ${{ inputs.coverage }}
         JUNIT_FILE: ${{ inputs.junit }}
-        EXIT_CODE: ${{ inputs.exit-code }}
+        EXIT_CODE: ${{ steps.check.outputs.exit-code }}
         MATRIX_KEY: ${{ inputs.matrix-key }}
         MATRIX_VALUE: ${{ inputs.matrix-value }}
         RESULTS_RUNNER: pytest-results

@@ -149,6 +149,97 @@ YAML
 	assert_output --partial "OK:"
 }
 
+# The staged fixture with its staging moved into a sibling composite: the
+# parent invokes stage-only (which stages and consumes nothing) and then runs
+# the results.sh consumer itself, so the parent holds no direct staging
+# reference (lintro review on #1873). $1 as for _write_staged_fixture; $2,
+# when set, is a nested `uses:` line stage-only gets as its last step.
+_write_nested_staged_fixture() {
+	local schemas_copy="$1" back_reference="${2:-}"
+	local root
+	root="$(_write_staged_fixture "$schemas_copy")"
+	rm -r "${root}/.github/actions/staged-thing"
+	mkdir -p "${root}/.github/actions/stage-only" "${root}/.github/actions/parent-thing"
+	{
+		cat <<'YAML'
+---
+name: Stage only
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"
+YAML
+		if [[ -n "$back_reference" ]]; then
+			printf '    - %s\n' "$back_reference"
+		fi
+	} >"${root}/.github/actions/stage-only/action.yml"
+	cat >"${root}/.github/actions/parent-thing/action.yml" <<'YAML'
+---
+name: Parent thing
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/stage-only
+    - shell: bash
+      run: bash "$SCRIPTS_DIR/ci/actions/run-thing.sh"
+YAML
+	echo "${root}"
+}
+
+@test "results-schema sparse: flags a parent that stages through a sibling composite and consumes results itself" {
+	local root
+	root="$(_write_nested_staged_fixture "")"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "action parent-thing: stages its tooling"
+	assert_output --partial "does not copy 'schemas/' beside the staged scripts"
+	refute_output --partial "action stage-only"
+	refute_output --partial "action run-thing"
+}
+
+@test "results-schema sparse: a failing staging script reached through a sibling composite is reported" {
+	local root
+	root="$(_write_nested_staged_fixture 'cp -Rp "${source_root}/schemas" "${staging}/schemas"; exit 3')"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "action parent-thing: stages its tooling"
+	assert_output --partial "the staging script failed on a scratch repository (exit 3)"
+}
+
+@test "results-schema sparse: accepts a parent staging through a sibling once staging copies schemas/" {
+	local root
+	root="$(_write_nested_staged_fixture $'\tcp -Rp "${source_root}/schemas" "${staging}/schemas"')"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_success
+	assert_output --partial "OK:"
+}
+
+@test "results-schema sparse: a cycle of composites is followed once and still flagged" {
+	local root
+	root="$(_write_nested_staged_fixture "" "uses: ./.github/actions/parent-thing")"
+	REPO_ROOT="${root}" run timeout 60 "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "action parent-thing: stages its tooling"
+	# stage-only now reaches the consumer through parent-thing and stages
+	# itself, so it is probed too.
+	assert_output --partial "action stage-only: stages its tooling"
+}
+
+@test "results-schema sparse: a wrapper script that runs the staging script counts as staging" {
+	local root
+	root="$(_write_staged_fixture "")"
+	printf '#!/usr/bin/env bash\nbash "$(dirname "$0")/stage-action-tooling.sh"\n' \
+		>"${root}/scripts/ci/actions/stage-wrapper.sh"
+	sed -i.bak 's|actions/stage-action-tooling.sh"$|actions/stage-wrapper.sh"|' \
+		"${root}/.github/actions/staged-thing/action.yml"
+	run grep -c stage-wrapper.sh "${root}/.github/actions/staged-thing/action.yml"
+	assert_output "1"
+	REPO_ROOT="${root}" run "${VALIDATOR}"
+	assert_failure
+	assert_output --partial "action staged-thing: stages its tooling"
+}
+
 @test "results-schema sparse: the repository's pytest-results action is a staged results.sh consumer (#1834)" {
 	# Without the copy line the real tree must fail, naming the action, so the
 	# check above is not vacuous for it.
