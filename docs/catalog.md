@@ -46,7 +46,7 @@ the deprecation and removal rules are in [docs/governance.md](governance.md).
 | Kind | `stable` | `preview` | `internal` | `deprecated` | Total |
 | ---- | ---- | ---- | ---- | ---- | ---- |
 | Reusable workflows | 16 | 44 | 9 | 0 | 69 |
-| Composite actions | 4 | 44 | 3 | 0 | 51 |
+| Composite actions | 4 | 45 | 3 | 0 | 52 |
 
 ## Reusable workflows
 
@@ -1387,6 +1387,7 @@ Validate Lintro Version
 | [`prepare-pypi-upload`](#prepare-pypi-upload) | `preview` | Download a workflow artifact, optionally validate with twine, and expose dist metadata for a caller-level pypa/gh-action-pypi-publish step |
 | [`publish-gem`](#publish-gem) | `preview` | Build and publish Ruby gem to RubyGems using OIDC trusted publishing |
 | [`publish-test-results`](#publish-test-results) | `preview` | Publish test results and coverage to GitHub Pages |
+| [`pytest-results`](#pytest-results) | `preview` | Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a validated results.v1 document and expose its counts |
 | [`run-quality`](#run-quality) | `preview` | Run lintro via full ghcr.io/lgtm-hq/py-lintro image (all bundled tools) |
 | [`run-tests`](#run-tests) | `preview` | Generic test runner that delegates to language-specific runners |
 | [`scan-vulnerabilities`](#scan-vulnerabilities) | `preview` | Scan for vulnerabilities using Grype |
@@ -1852,7 +1853,7 @@ Download a workflow artifact, optionally validate with twine, and expose dist me
 
 **Limitations:**
 
-- Copies `.github/actions` and `scripts` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)
+- Copies `.github/actions`, `scripts` and `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)
 - `tooling-ref` is ignored: the tooling is always that of the `uses:` pin, and a differing value is reported as a warning (#1451)
 - Use from a fork or mirror and on GitHub Enterprise Server is covered by tests of the runner's `_actions` layout only; no live run from either yet (#1451)
 
@@ -1881,6 +1882,34 @@ Publish test results and coverage to GitHub Pages
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** —
 - **Package managers:** —
+
+#### `pytest-results`
+
+Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a validated results.v1 document and expose its counts
+
+> [!WARNING]
+> **Preview.** No external-fixture run yet
+
+- **Path:** [`.github/actions/pytest-results/action.yml`](../.github/actions/pytest-results/action.yml)
+- **Tier:** preview
+- **Permissions:** `contents: read`
+- **Runners:** —
+- **Package managers:** —
+
+**Prerequisites:**
+
+- pytest has already run in the job and written a pytest-json-report file (`--json-report --json-report-file=<path>`), with any installer (pipenv, poetry, pip, uv); the action sets up no Python, installs nothing and runs no test (#1834)
+- `bash` and `jq` on the runner; a `junit` or Cobertura XML `coverage` input is read with the runner's `python3`
+
+**Limitations:**
+
+- Fails on a missing or unusable report, JUnit or coverage file, naming the file: the report must be one pytest-json-report document whose summary `total` is the sum of its outcome counts, the JUnit file must read whole, and coverage must be coverage.py JSON, Cobertura XML or LCOV that reads whole. A valid report of a failing run still yields a document with status `failed` (#1834)
+- Without an `exit-code` input the report's own `exitcode` is recorded (except 0, and 5 for a run of no tests), so a collection error is published as `failed`, never `no-tests` or `passed`; a failed collector with no failing exit code fails the action, and so does `exit-code: 0` with a failed collector
+- A report with an outcome a plugin adds, such as pytest-rerunfailures' `rerun`, fails: the results document has no count for it
+- Uploads nothing: upload `results-json` yourself and pass the artifact to `reusable-publish-test-summary.yml` with `results-artifact-pattern`
+- Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two calls in one job need distinct `matrix-value`s
+- Copies `.github/actions`, `scripts` and `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)
+- pytest only; other test runners are out of scope
 
 #### `run-quality`
 

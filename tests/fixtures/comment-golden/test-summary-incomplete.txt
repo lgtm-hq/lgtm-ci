@@ -10,7 +10,7 @@ This PR has been analyzed using **lgtm-ci** - our reusable test workflow.
 
 **Status:** No percentage published: shard 3 timed out
 
-### 🧪 Test Results
+### 🧪 Test results incomplete
 
 No totals shown: shard 3 timed out (see the job log)
 

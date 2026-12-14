@@ -36,9 +36,9 @@ on:
       tests-skipped:
         description: >-
           Number of tests skipped, digits only (empty: 0; any other value is
-          ignored with a warning). The pass rate is passed / (passed +
-          failed); any rest of tests-total beyond passed, failed and skipped
-          is shown in an "Other" row. Ignored with results-artifact-pattern,
+          ignored with a warning). The heading counts only passed and
+          failed tests as run; any rest of tests-total beyond passed, failed
+          and skipped is shown in an "Other" row. Ignored with results-artifact-pattern,
           which reads counts.skipped, and with junit-artifact.
         required: false
         type: string
@@ -58,7 +58,7 @@ on:
           Number of unexpected passes (tests marked to fail that passed
           without a strict marker), digits only (empty: 0; any other value is
           ignored with a warning). Shown in an "Unexpected passes" row with a
-          note to remove the marker; part of tests-total. Ignored with
+          note on the marker; part of tests-total. Ignored with
           results-artifact-pattern, which reads counts.xpassed, and with
           junit-artifact.
         required: false
@@ -76,6 +76,11 @@ on:
           tests-passed / tests-failed / tests-total / tests-skipped /
           tests-xfailed / tests-xpassed / coverage-percent inputs
           are ignored and the comment is rendered from results.json alone.
+          When no artifact matches, job-result decides (#1787): failure,
+          cancelled or skipped posts a comment that keeps that result and
+          says the results are unavailable, with no counts; any other value
+          fails the job, naming the pattern, the run and the commit. A
+          miscounted or malformed document fails the job whatever the result
         required: false
         type: string
         default: ""
@@ -107,9 +112,10 @@ on:
         default: ""
       tests-total-excludes-skipped:
         description: >-
-          Render the Total Tests row from passed + failed instead of
-          counts.total (Rust has always excluded skipped tests). The pass
-          rate is passed / (passed + failed) either way
+          Read the total as passed + failed instead of counts.total (Rust
+          has always excluded skipped tests), so no Other row shows. The
+          comment's Total row is still the sum of its rows, skipped
+          included
         required: false
         type: boolean
         default: false
@@ -127,7 +133,13 @@ on:
         type: string
         default: "0"
       job-result:
-        description: "Result of the upstream test job (success, failure, etc.)"
+        description: >-
+          Result of the upstream test job: success, failure, cancelled or
+          skipped (needs.<job>.result). With results-artifact-pattern it
+          decides what a run without results posts; see that input. This job
+          runs only when the caller's if: admits it: after the whole workflow
+          run is cancelled, a caller job guarded by !cancelled() does not run,
+          so a cancelled run may post no comment at all
         required: false
         type: string
         default: "unknown"
@@ -797,9 +809,22 @@ jobs:
           threshold-branches: "0"
           threshold-functions: "0"
           test-suite-name: ${{ inputs.test-suite-name }}
+      # A new, empty directory under runner.temp for the results download
+      # (#1787): download-artifact leaves its path untouched when the pattern
+      # matches nothing, so a directory in the caller's checkout could hand the
+      # renderer a results.json the caller committed.
+      - name: Create results download directory
+        id: results-dir
+        if: >-
+          inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
+          !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
+          steps.download-coverage.conclusion != 'success')
+        shell: bash
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
       # results.v1 documents (#1080): the only test data the totals summary
-      # reads when results-artifact-pattern is set. A missing or malformed
-      # document fails this job instead of posting an empty comment.
+      # reads when results-artifact-pattern is set. A malformed or miscounted
+      # document fails this job instead of posting an empty comment; no
+      # matching artifact at all is decided by job-result (#1787).
       - name: Download results documents
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
@@ -808,7 +833,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
-          path: results-download
+          path: ${{ steps.results-dir.outputs.path }}
           merge-multiple: false
       # JUnit reports (#1686): one sub-directory per artifact, each read into
       # one results.v1 leg by render-test-summary.sh.
@@ -831,10 +856,15 @@ jobs:
           steps.download-coverage.conclusion != 'success')
         shell: bash
         env:
-          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && 'results-download' || '' }}
+          # The directory the download step wrote into, never a path in the
+          # caller's checkout (#1787).
+          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path || '' }}
           JUNIT_DIR: ${{ inputs.junit-artifact != '' && 'junit-download' || '' }}
           JUNIT_PATH: ${{ inputs.junit-path }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
+          # Identity of the expected results artifact, named when it is
+          # missing (#1787).
+          RESULTS_ARTIFACT_PATTERN: ${{ inputs.results-artifact-pattern }}
           TESTS_TOTAL_EXCLUDES_SKIPPED: ${{ inputs.tests-total-excludes-skipped }}
           TEST_SUITE_NAME: ${{ inputs.test-suite-name }}
           TESTS_PASSED: ${{ inputs.tests-passed }}
@@ -848,6 +878,8 @@ jobs:
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SERVER_URL: ${{ github.server_url }}
           COMMENT_OUTPUT: test-summary.md

@@ -60,8 +60,19 @@ EOF
 
 	run cmp from-results.md from-env.md
 	assert_success
-	run grep -c 'Total Tests\*\* | 12' from-results.md
+	run grep -cF '| **Total** | **12** |' from-results.md
 	assert_output "1"
+}
+
+@test "render-test-summary: reject a symlink to populated results without posting a comment" {
+	_leg legs/a 3 1 0 - failed
+	ln -s legs linked-results
+
+	run env RESULTS_DIR=linked-results JOB_RESULT=failure COMMENT_OUTPUT=comment.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_failure
+	assert_output --partial "results directory unreadable"
+	assert_file_not_exists comment.md
 }
 
 @test "render-test-summary: RESULTS_DIR folds several legs before rendering" {
@@ -71,9 +82,9 @@ EOF
 	run env RESULTS_DIR=legs EXPECTED_COUNT=2 TEST_SUITE_NAME="Compat" COVERAGE_ENABLED=true \
 		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 13 |'
-	assert_file_contains_literal out.md '| **Passed** | 12 ✅ |'
-	assert_file_contains_literal out.md '| **Skipped** | 1 |'
+	assert_file_contains_literal out.md '| **Total** | **13** |'
+	assert_file_contains_literal out.md '| Passed | 12 |'
+	assert_file_contains_literal out.md '| Skipped | 1 |'
 	assert_file_contains_literal out.md '85.00%'
 	assert_file_contains_literal out.md 'Status: ✅ PASSED'
 }
@@ -98,17 +109,32 @@ EOF
 	assert_output --partial '$.status: must be one of'
 }
 
-@test "render-test-summary: missing RESULTS_DIR is an error" {
-	run env RESULTS_DIR=absent TEST_SUITE_NAME=x JOB_RESULT=success bash "$ACTIONS/render-test-summary.sh"
+@test "render-test-summary: missing RESULTS_DIR after a successful job fails by artifact, run and commit (#1787)" {
+	run env RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=node-results-* GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=1 \
+		GITHUB_SHA=abcdef1 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
 	assert_failure
-	assert_output --partial "RESULTS_DIR does not exist"
+	assert_output --partial "::error title=test results missing::the test job's result is success"
+	assert_output --partial "run 42 (attempt 1) at commit abcdef1 has no artifact matching node-results-*"
+	assert_file_not_exists out.md
+}
+
+@test "render-test-summary: missing RESULTS_DIR after a failed job keeps FAILED and shows no counts (#1787)" {
+	run env RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=node-results-* TESTS_PASSED=5 TESTS_TOTAL=5 \
+		TEST_SUITE_NAME=x JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_output --partial "::warning title=test results unavailable::the test job failed"
+	assert_file_contains_literal out.md 'Status: ❌ FAILED'
+	assert_file_contains_literal out.md 'No test results are available: the test job failed'
+	assert_file_not_contains out.md '| **Total** |'
+	assert_file_contains_literal out.md '### 🧪 Test results unavailable'
 }
 
 @test "render-test-summary: with neither RESULTS_FILE nor RESULTS_DIR the legacy env path renders" {
 	run env TESTS_PASSED=3 TESTS_FAILED=0 TESTS_TOTAL=3 TEST_SUITE_NAME="Legacy" JOB_RESULT=success \
 		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 3 |'
+	assert_file_contains_literal out.md '| **Total** | **3** |'
 }
 
 # =============================================================================
@@ -301,23 +327,24 @@ EOF
 	assert_file_contains_literal out2.md 'Status: ✅ PASSED'
 }
 
-@test "render-test-summary: TESTS_TOTAL_EXCLUDES_SKIPPED renders the Rust total as passed + failed" {
+@test "render-test-summary: TESTS_TOTAL_EXCLUDES_SKIPPED still shows a Total that adds up its rows (#1831)" {
 	_leg legs/a 5 2 3 - failed
 	run env RESULTS_FILE=legs/a/results.json TESTS_TOTAL_EXCLUDES_SKIPPED=true TEST_SUITE_NAME=x \
 		JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 7 |'
-	assert_file_contains_literal out.md '| **Pass Rate** | 71% |'
+	assert_file_contains_literal out.md '### 🧪 2 of 7 run failed'
+	assert_file_contains_literal out.md '| Skipped | 3 |
+| **Total** | **10** |'
 }
 
-@test "render-test-summary: counts.skipped is left out of the pass rate, the total stays inclusive (#1684)" {
+@test "render-test-summary: counts.skipped is left out of the verdict, the total stays inclusive (#1684, #1831)" {
 	_leg legs/a 229 0 13 - passed
 	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 242 |'
-	assert_file_contains_literal out.md '| **Skipped** | 13 |'
-	assert_file_contains_literal out.md '| **Pass Rate** | 100% (of 229 run) |'
+	assert_file_contains_literal out.md '### 🧪 229 of 229 run passed (100%)'
+	assert_file_contains_literal out.md '| Skipped | 13 |
+| **Total** | **242** |'
 	run grep -c 'Other' out.md
 	assert_output "0"
 	run cat "$GITHUB_OUTPUT"
@@ -327,18 +354,18 @@ EOF
 	run env RESULTS_FILE=legs/b/results.json TEST_SUITE_NAME=x JOB_RESULT=failure COMMENT_OUTPUT=out2.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out2.md '| **Total Tests** | 10 |'
-	assert_file_contains_literal out2.md '| **Pass Rate** | 71% (of 7 run) |'
+	assert_file_contains_literal out2.md '| **Total** | **10** |'
+	assert_file_contains_literal out2.md '### 🧪 2 of 7 run failed'
 }
 
-@test "render-test-summary: TESTS_TOTAL_EXCLUDES_SKIPPED with counts.skipped shows Skipped and no Other row (#1684)" {
+@test "render-test-summary: TESTS_TOTAL_EXCLUDES_SKIPPED with counts.skipped shows Skipped, no Other row, a Total that adds up (#1684, #1831)" {
 	_leg legs/a 229 0 13 - passed
 	run env RESULTS_FILE=legs/a/results.json TESTS_TOTAL_EXCLUDES_SKIPPED=true TEST_SUITE_NAME=x \
 		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 229 |'
-	assert_file_contains_literal out.md '| **Skipped** | 13 |'
-	assert_file_contains_literal out.md '| **Pass Rate** | 100% |'
+	assert_file_contains_literal out.md '### 🧪 229 of 229 run passed (100%)'
+	assert_file_contains_literal out.md '| Skipped | 13 |
+| **Total** | **242** |'
 	run grep -c 'Other' out.md
 	assert_output "0"
 }
@@ -354,25 +381,26 @@ JSON
 	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 255 |'
-	assert_file_contains_literal out.md '| **Skipped** | 13 |'
-	assert_file_contains_literal out.md '| **Other** | 13 |'
-	assert_file_contains_literal out.md '| **Pass Rate** | 100% (of 229 run) |'
+	assert_file_contains_literal out.md '### 🧪 229 of 229 run passed (100%)'
+	assert_file_contains_literal out.md '| Skipped | 13 |
+| Other | 13 |
+| **Total** | **255** |'
 	run cat "$GITHUB_OUTPUT"
 	assert_output "history-summary=229 passed, 0 failed, 13 skipped, 13 other"
 
-	# The Rust flag replaces the total with passed + failed: no Other row.
+	# The Rust flag replaces the total with passed + failed: no Other row, and
+	# the Total row adds the skipped tests back so the rows add up (#1831).
 	: >"$GITHUB_OUTPUT"
 	run env RESULTS_FILE=legs/a/results.json TESTS_TOTAL_EXCLUDES_SKIPPED=true TEST_SUITE_NAME=x \
 		JOB_RESULT=success COMMENT_OUTPUT=out2.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out2.md '| **Total Tests** | 229 |'
-	assert_file_contains_literal out2.md '| **Pass Rate** | 100% |'
+	assert_file_contains_literal out2.md '| **Total** | **242** |'
+	assert_file_contains_literal out2.md '### 🧪 229 of 229 run passed (100%)'
 	run grep -c 'Other' out2.md
 	assert_output "0"
 }
 
-@test "render-test-summary: a document with no skipped tests renders byte-identical to before (#1684)" {
+@test "render-test-summary: a document with no skipped tests renders its golden comment (#1684, #1831)" {
 	local golden="${PROJECT_ROOT}/tests/fixtures/test-summary-golden"
 	mkdir -p bin
 	printf '#!/bin/sh\necho 2026-01-01\n' >bin/date
@@ -449,8 +477,9 @@ JSON
 	assert_success
 	assert_file_contains_literal out.md 'No test counts were parsed for this run (see the job log)'
 	assert_file_contains_literal out.md 'Status: ❌ FAILED'
-	run grep -c 'Total Tests' out.md
+	run grep -cF '| **Total** |' out.md
 	assert_output "0"
+	assert_file_contains_literal out.md '### 🧪 Test counts unavailable'
 }
 
 @test "render-test-summary: a no-tests document on a green job renders NO TESTS (#1371)" {
@@ -477,7 +506,8 @@ JSON
 	assert_file_contains_literal out.md "No percentage published: ${reason}"
 	assert_file_contains_literal out.md "No totals shown: ${reason} (see the job log)"
 	assert_file_contains_literal out.md 'Status: ❌ FAILED'
-	run grep -cE 'Total Tests|3968|69%' out.md
+	assert_file_contains_literal out.md '### 🧪 Test results incomplete'
+	run grep -cE '\*\*Total\*\*|3968|69%' out.md
 	assert_output "0"
 	grep -qx 'history-summary=incomplete' "$GITHUB_OUTPUT"
 }
@@ -527,8 +557,8 @@ JSON
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	assert_file_contains_literal out.md 'Status: ❌ FAILED'
-	assert_file_contains_literal out.md '| **Unexpected passes** | 2 ⚠️ |'
-	assert_file_contains_literal out.md '⚠️ 2 tests marked as expected failures passed: remove the marker from them.'
+	assert_file_contains_literal out.md '| Unexpected passes | 2 |'
+	assert_file_contains_literal out.md '⚠️ 2 tests marked as expected failures passed. If one passes consistently, remove its marker.'
 	run grep -c 'Other' out.md
 	assert_output "0"
 }
@@ -542,11 +572,12 @@ JSON
 	run env RESULTS_DIR=legs TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Total Tests** | 497 |'
-	assert_file_contains_literal out.md '| **Skipped** | 26 |'
-	assert_file_contains_literal out.md '| **Expected failures** | 13 |'
-	assert_file_contains_literal out.md '| **Pass Rate** | 100% (of 458 run) |'
-	assert_file_contains_literal out.md '- `tests/test_api.py::test_known_bug_11`: known bug: upstream fix pending'
+	assert_file_contains_literal out.md '### 🧪 458 of 458 run passed (100%)'
+	assert_file_contains_literal out.md '| Skipped | 26 |
+| Expected failures | 13 |
+| **Total** | **497** |'
+	assert_file_contains_literal out.md '- **known bug: upstream fix pending** (12)'
+	assert_file_contains_literal out.md ', `test_known_bug_11`'
 	run grep -c 'Other' out.md
 	assert_output "0"
 	run cat "$GITHUB_OUTPUT"
@@ -563,7 +594,8 @@ JSON
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	assert_file_contains_literal out.md '- and 20 more'
-	run grep -c '^- `t::' out.md
+	assert_file_contains_literal out.md '- **r** (50)'
+	run bash -c "grep -o '\`[0-9]*\`' out.md | wc -l | tr -d ' '"
 	assert_output "50"
 }
 
@@ -571,7 +603,7 @@ JSON
 	run env TESTS_PASSED=229 TESTS_FAILED=0 TESTS_TOTAL=255 TESTS_SKIPPED=13 TESTS_XFAILED=13 \
 		TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Expected failures** | 13 |'
+	assert_file_contains_literal out.md '| Expected failures | 13 |'
 
 	# With a document, stray inputs are ignored and a malformed one does not warn.
 	_leg legs/a 229 0 13 - passed
@@ -602,7 +634,7 @@ JSON
 	run env RESULTS_EXPECTED_FAILURES_FILE="$PWD/leak.json" TESTS_PASSED=5 TESTS_TOTAL=6 TESTS_XFAILED=1 \
 		TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out.md '| **Expected failures** | 1 |'
+	assert_file_contains_literal out.md '| Expected failures | 1 |'
 	run grep -c 'LEAKED-FROM-ENV\|<details>' out.md
 	assert_output "0"
 }
@@ -646,14 +678,84 @@ JSON
 	jq -n '{tool: "pytest", status: "passed",
 		counts: {passed: 1, failed: 0, skipped: 0, total: 51, xfailed: 50},
 		duration_ms: 1, artifacts: [], source: {runner: "run-pytest", version: "x"},
-		expected_failures: {tests: [range(50) | {id: ("<" * 500), reason: ("<" * 500)}], omitted: 0}}' >legs/a/results.json
+		expected_failures: {tests: [range(50) | {id: ("<" * 500), reason: (("\(.) " + ("<" * 500))[0:500])}], omitted: 0}}' >legs/a/results.json
 	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	run bash -c '[ "$(wc -c <out.md)" -lt 25000 ]'
 	assert_success
 	local shown
-	shown=$(grep -c '^- `' out.md)
+	shown=$(grep -c '^  - `' out.md)
 	assert_file_contains_literal out.md "- and $((50 - shown)) more"
 	assert_file_contains_literal out.md "</details>"
+}
+
+# =============================================================================
+# Release A readers accept a release B document (#1831)
+# =============================================================================
+
+RELEASE_B_DOC="${PROJECT_ROOT}/tests/fixtures/results/valid-unexpected-passes.json"
+
+@test "render-test-summary: a release B document renders; the unexpected pass ids are not shown yet (#1831)" {
+	mkdir -p legs/b
+	cp "$RELEASE_B_DOC" legs/b/results.json
+	run env RESULTS_FILE=legs/b/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md '### 🧪 10 of 10 run passed (100%)'
+	assert_file_contains_literal out.md '| Unexpected passes | 2 |'
+	assert_file_contains_literal out.md '⚠️ 2 tests marked as expected failures passed. If one passes consistently, remove its marker.'
+	assert_file_not_contains out.md 'test_fixed_upstream'
+	assert_file_not_contains out.md 'test_flaky'
+
+	# Folded with a release A leg through the aggregate.
+	_leg legs/a 5 0 0 - passed
+	run env RESULTS_DIR=legs EXPECTED_COUNT=2 TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out2.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out2.md '| Unexpected passes | 2 |'
+	assert_file_not_contains out2.md 'test_fixed_upstream'
+}
+
+@test "render-step-summary and render-pages-results: a release B document renders (#1831)" {
+	run env RESULTS_FILE="$RELEASE_B_DOC" TITLE="pytest Results" bash "$ACTIONS/render-step-summary.sh"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_line "| Unexpected passes | 2 ⚠️ |"
+
+	run env RESULTS_FILE="$RELEASE_B_DOC" OUTPUT_DIR=site TITLE=t bash "$ACTIONS/render-pages-results.sh"
+	assert_success
+	run cmp "$RELEASE_B_DOC" site/results.json
+	assert_success
+	assert_file_contains_literal site/index.html '<tr><td>Unexpected passes</td><td>2</td></tr>'
+
+	mkdir -p legs/b
+	cp "$RELEASE_B_DOC" legs/b/results.json
+	_leg legs/a 5 0 0 - passed
+	run env RESULTS_DIR=legs OUTPUT_DIR=site2 bash "$ACTIONS/render-pages-results.sh"
+	assert_success
+	run jq -c '.unexpected_passes.tests | length' site2/results.json
+	assert_output "2"
+}
+
+@test "assert-required-check and results-update: a release B document passes and keeps its list (#1831)" {
+	mkdir -p legs/b
+	cp "$RELEASE_B_DOC" legs/b/results.json
+	_leg legs/a 3 0 0 - passed
+	run env UPSTREAM_RESULT=success RESULTS_DIR=legs EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "status=passed"
+
+	run env RESULTS_FILE=legs/b/results.json STATUS=failed COVERAGE_LINES=84.21 bash "$ACTIONS/results-update.sh"
+	assert_success
+	run jq -c '[.status, .coverage.lines, (.unexpected_passes.tests | length)]' legs/b/results.json
+	assert_output '["failed",84.21,2]'
+}
+
+@test "write-coverage-results: the coverage producer writes no unexpected_passes (#1831)" {
+	run env COVERAGE_PERCENT=85.5 THRESHOLD_PASSED=true RESULTS_OUTPUT=cov/results.json \
+		bash "$ACTIONS/write-coverage-results.sh"
+	assert_success
+	run jq -c 'has("unexpected_passes")' cov/results.json
+	assert_output "false"
 }

@@ -1,0 +1,125 @@
+{
+  "created": 1765700000.0,
+  "duration": 0.05,
+  "exitcode": 1,
+  "root": "/work",
+  "summary": {
+    "passed": 1,
+    "failed": 1,
+    "error": 3,
+    "skipped": 1,
+    "xfailed": 1,
+    "xpassed": 1,
+    "total": 8,
+    "collected": 9,
+    "deselected": 1
+  },
+  "tests": [
+    {
+      "nodeid": "test_mix.py::test_pass",
+      "lineno": 11,
+      "outcome": "passed",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "passed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_fail",
+      "lineno": 12,
+      "outcome": "failed",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "failed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_setup_err",
+      "lineno": 13,
+      "outcome": "error",
+      "setup": {
+        "outcome": "failed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_teardown_err",
+      "lineno": 14,
+      "outcome": "error",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "passed"
+      },
+      "teardown": {
+        "outcome": "failed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_fail_and_teardown_err",
+      "lineno": 15,
+      "outcome": "error",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "failed"
+      },
+      "teardown": {
+        "outcome": "failed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_skip",
+      "lineno": 16,
+      "outcome": "skipped",
+      "setup": {
+        "outcome": "skipped"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_xf",
+      "lineno": 18,
+      "outcome": "xfailed",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "skipped"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "test_mix.py::test_xp",
+      "lineno": 20,
+      "outcome": "xpassed",
+      "setup": {
+        "outcome": "passed"
+      },
+      "call": {
+        "outcome": "passed"
+      },
+      "teardown": {
+        "outcome": "passed"
+      }
+    }
+  ]
+}

@@ -10,15 +10,14 @@ This PR has been analyzed using **lgtm-ci** - our reusable test workflow.
 
 **Status:** Target met (>=80%)
 
-### 🧪 Test Results
+### 🧪 10 of 10 run passed (100%)
 
-| Metric | Value |
-|--------|-------|
-| **Total Tests** | 10 |
-| **Passed** | 10 ✅ |
-| **Failed** | 0  |
-| **Skipped** | 0 |
-| **Pass Rate** | 100% |
+| Outcome | Tests |
+|---------|-------|
+| Passed | 10 |
+| Failed | 0 |
+| Skipped | 0 |
+| **Total** | **10** |
 
 ### 📊 Code Coverage
 

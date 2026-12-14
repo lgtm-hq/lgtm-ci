@@ -31,6 +31,7 @@ want a drop-in job without wiring these composites by hand.
 | `run-quality`                 | [testing](testing.md#run-quality)                         | Lintro via full py-lintro Docker image                       |
 | `run-tests`                   | [testing](testing.md#run-tests)                           | Generic test runner (auto-detect)                            |
 | `run-pytest`                  | [testing](testing.md#run-pytest)                          | Pytest execution                                             |
+| `pytest-results`              | [testing](testing.md#pytest-results)                      | results.v1 from a pytest JSON report your job wrote          |
 | `run-vitest`                  | [testing](testing.md#run-vitest)                          | Vitest execution                                             |
 | `run-playwright`              | [testing](testing.md#run-playwright)                      | Playwright E2E execution                                     |
 | `install-playwright-browsers` | [testing](testing.md#install-playwright-browsers)         | Playwright browsers and system packages via any launcher     |

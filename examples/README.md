@@ -23,6 +23,7 @@ Sample caller layouts for lgtm-hq repositories. Copy and adapt into your
 | [publish-npm-set.yml](publish-npm-set.yml)                                     | Ordered npm package-set release (trusted publishing, idempotent, verified) |
 | [release-recover.yml](release-recover.yml)                                     | Resume a partially published release from the original attested artifacts  |
 | [playwright-pipenv.yml](playwright-pipenv.yml)                                 | Playwright browsers and system packages for a pipenv project's own tests   |
+| [pytest-pipenv.yml](pytest-pipenv.yml)                                         | Test summary for a pipenv project that runs pytest itself, after services  |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -75,3 +76,18 @@ Playwright (#1800), then run the project's own tests. Its project commands
 as the [inline shell rule](../docs/inline-shell.md) asks: copy that script into
 your own repository at the same path (the workflow runs it from your
 checkout) and edit its commands to your project's.
+
+## pytest results for a pipenv project
+
+[pytest-pipenv.yml](pytest-pipenv.yml) is a test job for a project that runs
+pytest itself, with pipenv and after starting the services its tests need:
+install the project, start the services, run pytest with a JSON report, let
+[`pytest-results`](../docs/actions/testing.md#pytest-results) turn the report
+into a results.v1 document (#1834), upload it, and render it with
+`reusable-publish-test-summary.yml` (`results-artifact-pattern`). A failing
+run still publishes its summary; a missing or unusable report fails the
+`pytest-results` step. Its project commands (`pipenv sync -d`,
+`docker compose up`, the pytest command) live in
+[`scripts/examples/pytest-pipenv.sh`](../scripts/examples/pytest-pipenv.sh):
+copy that script into your own repository at the same path and edit its
+commands to your project's.

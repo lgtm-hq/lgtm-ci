@@ -141,8 +141,8 @@ Use the same `artifact-name` for `reusable-build-python-dist.yml` and
 `reusable-github-release.yml`.
 
 `prepare-pypi-upload` clones nothing and names no repository. It copies the
-tooling of its own repository (`.github/actions` and `scripts`) from the
-runner's download of the action into `.lgtm-ci-tooling` in the workspace, runs
+tooling of its own repository (`.github/actions`, `scripts` and `schemas`) from
+the runner's download of the action into `.lgtm-ci-tooling` in the workspace, runs
 its scripts from that copy and calls `setup-python` by that local path. The
 tooling is therefore always the commit of the `uses:` pin, a fork or mirror
 serves its own copy, and the action does not need `$/` self-repository

@@ -111,6 +111,20 @@
         "omitted": { "type": "integer", "minimum": 0 }
       }
     },
+    "unexpected_passes": {
+      "description": "Optional (#1831): the first unexpected passes (counts.xpassed) by test id, in report order, for the comment's warning. At most 50 entries; omitted is how many more the report held. Test ids are untrusted text (renderers sanitise them). A reader without the property names none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tests", "omitted"],
+      "properties": {
+        "tests": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/unexpected_pass" }
+        },
+        "omitted": { "type": "integer", "minimum": 0 }
+      }
+    },
     "tap_plan": {
       "description": "Informational only: present when the TAP streams' result lines differ from their summed 1..N plans, so the counts are approximate. Never changes the status; under kcov the console stream also carries trace output, so it cannot prove a run finished.",
       "type": "object",
@@ -131,6 +145,15 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 500 },
         "reason": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "unexpected_pass": {
+      "description": "One unexpected pass: the test id, cut to 500 characters, a cut one ending in an ellipsis.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 500 }
       }
     },
     "artifact": {

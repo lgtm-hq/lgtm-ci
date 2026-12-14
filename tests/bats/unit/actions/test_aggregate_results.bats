@@ -330,3 +330,66 @@ _amend_leg() {
 	assert_file_contains "$GITHUB_OUTPUT" "tests-xfailed=0"
 	assert_file_contains "$GITHUB_OUTPUT" "tests-xpassed=0"
 }
+
+# =============================================================================
+# Unexpected passes by id (#1831, release A)
+# =============================================================================
+
+@test "aggregate-results: coverage insertion preserves unexpected pass ids (#1831)" {
+	_write_leg legs pytest python-version "3.12" 1 0 0 2 85.25 passed
+	_amend_leg legs pytest "3.12" \
+		'.counts.xpassed = 1 | .unexpected_passes = {"tests": [{"id": "@@COVERAGE@@"}], "omitted": 0}'
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '[.coverage.lines, .unexpected_passes.tests[0].id]' agg.json
+	assert_output '[85.25,"@@COVERAGE@@"]'
+}
+
+@test "aggregate-results: joins unexpected pass lists by id, drops repeats and cuts at 50 (#1831)" {
+	_write_leg legs pytest python-version "3.12" 1 0 0 31 - passed
+	_write_leg legs pytest python-version "3.13" 1 0 0 41 - passed
+	_write_leg legs pytest python-version "3.14" 1 0 0 21 - passed
+	# 3.12: 30 entries + 2 omitted; 3.13: the same 30 again plus 10 new.
+	_amend_leg legs pytest "3.12" \
+		'.counts.xpassed = 30 | .unexpected_passes = {"tests": [range(30) | {"id": "t::\(.)"}], "omitted": 2}'
+	_amend_leg legs pytest "3.13" \
+		'.counts.xpassed = 40 | .unexpected_passes = {"tests": [range(40) | {"id": "t::\(.)"}], "omitted": 0}'
+
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '[.counts.xpassed, (.unexpected_passes | (.tests | length), .omitted, .tests[0], .tests[39].id)]' agg.json
+	assert_output '[70,40,2,{"id":"t::0"},"t::39"]'
+
+	# Over the cap: 3.14 adds 20 more distinct ids, 10 of which do not fit.
+	_amend_leg legs pytest "3.14" \
+		'.counts.xpassed = 20 | .unexpected_passes = {"tests": [range(20) | {"id": "u::\(.)"}], "omitted": 0}'
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg2.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '.unexpected_passes | [(.tests | length), .omitted, .tests[49].id]' agg2.json
+	assert_output '[50,12,"u::9"]'
+}
+
+@test "aggregate-results: a release B leg next to a release A leg aggregates; none means no property (#1831)" {
+	_write_leg legs pytest python-version "3.12" 10 0 0 12 - passed
+	_write_leg legs pytest python-version "3.14" 10 0 0 12 - passed
+	_amend_leg legs pytest "3.12" '.counts.xpassed = 2'
+	_amend_leg legs pytest "3.14" \
+		'.counts.xpassed = 2 | .unexpected_passes = {"tests": [{"id": "t::a"}, {"id": "t::b"}], "omitted": 0}'
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '[.counts.xpassed, .unexpected_passes]' agg.json
+	assert_output '[4,{"tests":[{"id":"t::a"},{"id":"t::b"}],"omitted":0}]'
+	assert_file_contains "$GITHUB_OUTPUT" "tests-xpassed=4"
+
+	# Counted unexpected passes without a list: the aggregate invents none.
+	_amend_leg legs pytest "3.14" 'del(.unexpected_passes)'
+	run env RESULTS_DIR=legs AGGREGATE_OUTPUT=agg2.json \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
+	assert_success
+	run jq -c '[.counts.xpassed, has("unexpected_passes")]' agg2.json
+	assert_output '[4,false]'
+}

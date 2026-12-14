@@ -28,7 +28,9 @@
 #   counting 0; the aggregate carries each only when some leg has it. The
 #   legs' expected_failures lists are joined in leg order, an entry equal to
 #   one already listed dropped, and cut at 50 again; omitted is the legs'
-#   own omitted counts plus what the cut dropped.
+#   own omitted counts plus what the cut dropped. The legs' unexpected_passes
+#   lists (#1831) are merged the same way, an id already listed dropped; the
+#   aggregate carries the property only when some leg has it.
 
 set -euo pipefail
 
@@ -116,6 +118,24 @@ if xfail_docs:
         else:
             omitted += 1
     expected_failures = {"tests": listed, "omitted": omitted}
+# Unexpected passes by id (#1831), merged as expected_failures is; no leg
+# with the property means no property in the aggregate.
+XPASS_MAX_TESTS = 50  # schemas/results.v1.json unexpected_passes.tests maxItems
+xpass_docs = [d["unexpected_passes"] for d in docs if "unexpected_passes" in d]
+unexpected_passes: dict | None = None
+if xpass_docs:
+    xpass_listed: list[dict] = []
+    xpass_seen: set[str] = set()
+    xpass_omitted = sum(as_int(x["omitted"]) for x in xpass_docs)
+    for entry in (t for x in xpass_docs for t in x["tests"]):
+        if entry["id"] in xpass_seen:
+            continue
+        xpass_seen.add(entry["id"])
+        if len(xpass_listed) < XPASS_MAX_TESTS:
+            xpass_listed.append({"id": entry["id"]})
+        else:
+            xpass_omitted += 1
+    unexpected_passes = {"tests": xpass_listed, "omitted": xpass_omitted}
 duration = sum(as_int(d["duration_ms"]) for d in docs)
 total_output = total
 if os.environ.get("TESTS_TOTAL_EXCLUDES_SKIPPED", "") == "true":
@@ -178,7 +198,7 @@ if aggregate_output:
         "duration_ms": duration,
     }
     if coverage_value is not None:
-        doc["coverage"] = {"lines": "@@COVERAGE@@"}
+        doc["coverage"] = {"lines": None}
     doc["artifacts"] = artifacts
     doc["source"] = {
         "runner": "aggregate-results",
@@ -189,9 +209,12 @@ if aggregate_output:
         doc["incomplete"] = "; ".join(incomplete)
     if expected_failures is not None:
         doc["expected_failures"] = expected_failures
+    if unexpected_passes is not None:
+        doc["unexpected_passes"] = unexpected_passes
     text = json.dumps(doc, indent=2)
     if coverage_value is not None:
-        text = text.replace('"@@COVERAGE@@"', str(coverage_value))
+        # Only coverage.lines has this key. JSON escapes quotes inside test ids.
+        text = text.replace('"lines": null', f'"lines": {coverage_value}', 1)
     out = Path(aggregate_output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8")
