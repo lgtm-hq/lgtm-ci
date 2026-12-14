@@ -18,6 +18,12 @@ the floating major version tag. Both accept `report-failures` (default
 main-branch workflow (Docker publish, Pages deploy, …), one open issue per
 `workflow-key` + branch.
 
+A caller that prefers one version PR per day over one per merge sets
+`release-window: scheduled` and triggers the workflow from a cron line;
+`bump-change: supersede` retires a version PR that a higher bump made
+obsolete (#1870). Both are opt-in; see
+[Release window and bump changes](../reusable-workflows.md#release-window).
+
 Repos that bump several ecosystem manifests in one PR (for example
 `package.json`, `VERSION`, a gemspec, and `pyproject.toml`) pass a
 `manifests` JSON map to `reusable-release-version-pr.yml`. The former

@@ -3297,8 +3297,95 @@ pointers. A self-hosted runner whose workspace was checked out earlier with
 `lfs: true` (`git lfs install --local`) keeps `filter.lfs.*` in the
 repository config; this workflow then stops red with `git-filter-configured`.
 
-`DEFAULT_BRANCH` comes from `github.event.repository.default_branch`, which a
-`schedule` event does not carry; such a run fails red (`default-branch-unknown`).
+`DEFAULT_BRANCH` comes from `github.event.repository.default_branch`. On
+github.com every event this workflow is started on carries the repository,
+`schedule` included (scheduled run 49159145415 of this repository rendered
+`github.event.repository.private`). An event that carries none leaves it
+empty, and such a run fails red: `default-branch-unknown`, or
+`version-pr-lookup-misconfigured` at "Decide release window" for a caller
+that sets `release-window`.
+
+#### Release window and bump changes (#1870) {#version-pr-release-window}
+
+Opt-in through `release-window` and `bump-change`
+([usage](reusable-workflows.md#release-window)). Under the default inputs the
+two added steps ("Decide release window", "Link superseded version PR") can
+never run, and what the existing steps gained is neutral: the version step's
+extra clause is true for an empty output, the PR check and the revalidation
+receive `BUMP_CHANGE=refuse` and `PUBLISH_GUARD=false`, and the summary
+receives empty values. `tests/python/test_release_version_pr_fold.py` compares
+the workflow rendered with the defaults against the frozen pre-change
+projection, step by step.
+
+**Window decision.** `decide-release-window.sh` runs in `prepare` and in
+`version-pr`, before the release base is resolved, and writes nothing. It
+decides from `github.event_name`, the inputs, `github.triggering_actor` and,
+for an event that is neither `schedule` nor an authorized urgent dispatch, the
+open own version PRs (release App author, head
+`<release-branch-prefix><tag-prefix><version>` in this repository, base the
+default branch). `proceed=false` skips "Calculate next version"; every later
+step needs a computed version, so nothing is built, no hook job starts and no
+candidate exists. `version-pr` keeps a no-op that `prepare` decided
+(`needs.prepare.outputs.window-proceed`), because no hook diff was built for
+that run; an own PR that appeared in between belongs to the run that opened
+it.
+
+**Serialization.** Unchanged: `version-pr` runs in the per-repository group
+`reusable-release-version-pr-<repository>` with `cancel-in-progress: false`.
+A run that waited in the group reads the live tip, the tags and the open PRs
+again before it writes.
+
+**One candidate.** A caller with `bump-change: supersede` retires an obsolete
+own PR in "Revalidate before publishing", after the default branch, the tags,
+the release branch and the open PRs were read again and before
+`create-pull-request` runs. The sequence (`rs_retire_obsolete_pr`) is: commit
+list read and checked, merge-queue read, auto-merge off and read back,
+identity and head re-read, close, read back as closed and not merged. Two own
+version PRs open at once are never resolved by the workflow: that state is red
+(`several-version-prs-open`), as before.
+
+**Ownership proof.** "Unmodified" is what GitHub reports for the pull
+request's commits (`GET /repos/{owner}/{repo}/pulls/{n}/commits`): exactly
+one, equal to the PR head, with `author.login` the release App's bot and the
+subject `chore(release): version <version>`. No signature and no committer are
+required, so the check behaves the same on GitHub Enterprise Server instances
+without web commit signing. Someone with write access who forges the bot as
+commit author is outside what this proves; the check keeps the workflow from
+overwriting or closing a PR that holds another person's work.
+
+**Publish in flight.** With either opt-in, the revalidation lists the release
+commits after the newest stable tag of this family whose
+`<tag-prefix><version>` tag does not exist, and asks GitHub which pull request
+each came from (`GET /repos/{owner}/{repo}/commits/{sha}/pulls`). One that
+came from this family's release branch, or from no pull request at all, is a
+publish in flight and stops the run red. One that came only from other
+branches is another tag family's release and is ignored.
+
+| `failure-reason`                                          | Meaning                                                                                                                               | Recovery                                                                        |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `urgent-release-not-authorized`                           | `urgent-release` was passed by an actor who is not in `urgent-release-actors`, or the list is empty. Nothing was read or written      | a listed actor dispatches, or wait for the window                               |
+| `urgent-release-refused`                                  | `urgent-release` on an event other than `workflow_dispatch`, or with no triggering actor                                              | pass the caller's dispatch input only                                           |
+| `urgent-release-misconfigured`                            | `urgent-release` without `release-window`, a value that is not a boolean, or an entry of `urgent-release-actors` that is not a login  | fix the caller's inputs                                                         |
+| `release-window-unknown`, `bump-change-unknown`           | an input value the workflow does not support                                                                                          | use `scheduled` or leave empty; use `refuse` or `supersede`                     |
+| `version-pr-modified`                                     | with `supersede`: the own version PR holds a commit the workflow did not write. Its branch was not changed; auto-merge was turned off | move those changes to the default branch through their own PR, close it, re-run |
+| `version-pr-queued` (from "Revalidate before publishing") | the obsolete PR is in the merge queue and can still merge from it. It was not closed or dequeued                                      | remove it from the queue, then re-run all jobs                                  |
+| `obsolete-version-pr-merged`                              | the obsolete PR merged while it was being retired. Nothing was published                                                              | re-run all jobs once its tag exists                                             |
+| `version-pr-close-failed`                                 | GitHub refused to close the obsolete PR, or it is still open after the close. Auto-merge is off on it; nothing was published          | re-run all jobs                                                                 |
+| `publish-in-flight`                                       | a release of this tag family is merged and not tagged yet. Nothing was published                                                      | re-run all jobs once the tag exists                                             |
+| `release-lookup-failed`, `release-lookup-unreadable`      | the pull requests of an untagged release commit could not be read; never read as "nothing in flight"                                  | re-run all jobs                                                                 |
+
+Green outcomes added: `outside-window` (no version PR is created), and a
+publication that reports `superseded-pr` with the retired PR's number. A
+failed "Link superseded version PR" is a warning (`superseded PR not
+linked`), not a red run: the closing comment already links the replacement's
+branch.
+
+**Not covered.** As in the section above, the read and the write of the hold
+and of the close are separate requests, so a PR retargeted in between cannot
+be excluded. Between the retirement and the publication no version PR is
+open; a run killed there leaves that state until the next window or an urgent
+dispatch. The retired PR's branch is not deleted, and nothing stops a person
+from reopening and merging a retired PR by hand.
 
 <!-- markdownlint-enable MD013 -->
 

@@ -276,6 +276,7 @@ Release Version PR
 
 - Proven with `ecosystems: python` only; the other ecosystems have no fixture run
 - The optional inputs taken over from the removed `reusable-release-multi-ecosystem` (`manifests`, `bump`, `version`, `prerelease-tag`, `changelog`, #1356) have no fixture run; their defaults keep the proven path
+- The opt-in release window and bump-change inputs (`release-window`, `urgent-release`, `urgent-release-actors`, `bump-change`, #1870) have no fixture run; their defaults keep the proven path
 - Stable covers calls without `version-update-script`. The hook path FAILS at `ea934b16` (fixture `release-benign-hook.yml`, run 37756136378): the hook job's `git add` exits 1 when the consumer's `.gitignore` lists `.lgtm-ci-tooling`. It was last green at the #1097 head `2339aa8a`
 - `uv.lock` and `Gemfile.lock` are not re-resolved: only the project's own version entry is rewritten, and `uv` and Bundler never run, since both would execute caller code in the token-holding job (#1545)
 - `Cargo.lock` is regenerated without the caller's `.cargo/config.toml` (source replacement, private registries, `[env]`, `[resolver]`) or the runner's cargo home, since that config can run caller code in the token-holding job (#1545)
