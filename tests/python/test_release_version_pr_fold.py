@@ -76,6 +76,15 @@ HOOK_INPUTS = {
     "hook-bun-version-file": ("string", ""),
     "hook-node-version": ("string", ""),
 }
+# Optional inputs #1870 added for the release window and bump changes. Each
+# default leaves a caller's run as it was: no window, no urgent override,
+# nobody authorized for one, and a version PR for another version refused.
+WINDOW_INPUTS = {
+    "release-window": ("string", ""),
+    "urgent-release": ("boolean", False),
+    "urgent-release-actors": ("string", ""),
+    "bump-change": ("string", "refuse"),
+}
 # Env the version step gained: the selector (resolved into ``run``) and the
 # resolver's inputs, which calculate-version.sh never reads (checked below).
 VERSION_STEP = "Calculate next version"
@@ -381,6 +390,151 @@ def _strip_hold_job(
     return projection
 
 
+# The release window and bump-change handling (#1870) are opt-in. Under the
+# default inputs the two steps they add cannot run, so their outputs are
+# always empty; what the existing steps gained is neutral there: the version
+# step's extra clause is true for an empty output, the PR check and the
+# revalidation get the default "refuse" and a guard that is off, the summary
+# gets empty values and prepare one more output. The frozen baseline carries
+# none of it; tests/python/test_release_window_wiring.py and the bats suites
+# hold the opt-in behaviour.
+WINDOW_STEP = "Decide release window"
+LINK_STEP = "Link superseded version PR"
+WINDOW_PROCEED = "steps.window.outputs.proceed"
+COMPUTING_JOBS = ("prepare", "version-pr")
+PR_CHECK_STEP = "Check existing version PR"
+REVALIDATE_STEP = "Revalidate before publishing"
+SUMMARY_STEP = "Write summary"
+SUMMARY_WINDOW_ENV = {
+    "WINDOW_STEP": "<steps.window.outcome>",
+    "WINDOW_PROCEED": "<steps.window.outputs.proceed>",
+    "WINDOW_REASON": "<steps.window.outputs.reason>",
+    "WINDOW_FAILURE_REASON": "<steps.window.outputs.failure-reason>",
+    "SUPERSEDED_PR": "<steps.revalidate.outputs.superseded-pr>",
+    "SUPERSEDED_VERSION": "<steps.revalidate.outputs.superseded-version>",
+    "PUBLISH_STEP": "<steps.publish-pr.outcome>",
+}
+
+
+# The review round of #1870 added three more opt-in steps, none of which can
+# run under the defaults: "Record release baseline" in both computing jobs,
+# and for a supersede caller the publication script with its agent recheck,
+# in place of the create-pull-request action. What they hand on is empty
+# there: the baseline and the window's candidates reach the PR check and the
+# revalidation as empty values, prepare gains one more output, and the steps
+# that read the publication's pull request number read the action's first
+# and the script's second, which is always empty.
+BASELINE_STEP = "Record release baseline"
+PUBLISH_STEP = "Publish version PR from the validated head"
+PUBLISH_RECHECK = f"Recheck harden-runner agent before {PUBLISH_STEP}"
+PUBLISH_NUMBER = "steps.publish-pr.outputs.pull-request-number"
+PUBLISH_READERS = ("Verify published version PR", "Hold auto-merge off after a failure")
+CANDIDATE_ENV = {
+    "WINDOW_REASON": "<steps.window.outputs.reason>",
+    "WINDOW_CANDIDATES": "<steps.window.outputs.candidates>",
+}
+BASELINE_OUTPUT = "steps.baseline.outputs.baseline"
+STASH_GUARD_STEP = "Refuse a tooling-ref without the tooling stash script"
+# The second review round of #1870 bound a run outside its release window to
+# the version PR it saw. Such a run publishes through the script as well, so
+# the action and the steps around it carry one more clause; prepare hands its
+# window reason and candidates on; the revalidation learns the caller's bump
+# mode; and the post-publication check is told whether a verified signature
+# is required. Under the defaults the window step never runs, so its reason
+# is always empty: the clause is true, the two outputs are empty, the bump
+# mode is the input's unchanged default and the signature is not required.
+WINDOW_REASON_OUTPUT = "steps.window.outputs.reason"
+WINDOW_CANDIDATES_OUTPUT = "steps.window.outputs.candidates"
+NOT_OUTSIDE_WINDOW = (
+    f"(inputs.release-window == '' || {WINDOW_REASON_OUTPUT} != 'open-candidate')"
+)
+NOT_SUPERSEDE = f"inputs.bump-change != 'supersede' && {NOT_OUTSIDE_WINDOW} && "
+# The agent recheck in front of the action carries the clause too; this
+# projection does not hold the generated recheck steps
+# (test_harden_runner_verify_contract.py pins each to its publish step).
+ACTION_STEPS = (
+    "Move tooling checkout out of the workspace before PR creation",
+    "Create or update version PR",
+)
+VERIFY_STEP = "Verify published version PR"
+
+
+def _without_empty_column(table: list[str], path: str) -> list[str]:
+    """Return the rows of an ``if:`` table where ``path`` is empty, without it.
+
+    The step that sets ``path`` never runs under the defaults, so only the
+    rows with an empty value can occur; that column is then dropped.
+
+    Args:
+        table: The truth table of one step.
+        path: The output of an opt-in step.
+
+    Returns:
+        The rows that can occur under the defaults, without that column.
+    """
+    empty = f"{path}="
+    assert_that(",".join(table)).contains(empty)
+    rows = [row.split(",") for row in table]
+    return [
+        ",".join(cell for cell in row if cell != empty) for row in rows if empty in row
+    ]
+
+
+def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
+    for job in COMPUTING_JOBS:
+        steps = _steps(projection, job)
+        assert_that(steps).does_not_contain_key(WINDOW_STEP, LINK_STEP, BASELINE_STEP)
+        version = steps[VERSION_STEP]
+        version["if"] = _without_empty_column(version["if"], WINDOW_PROCEED)
+        check = steps[PR_CHECK_STEP]["env"]
+        assert_that(check.pop("BUMP_CHANGE")).is_equal_to("refuse")
+        for name, placeholder in CANDIDATE_ENV.items():
+            assert_that(check.pop(name)).is_equal_to(placeholder)
+    outputs = projection["jobs"]["prepare"]["outputs"]
+    assert_that(outputs.pop("window-proceed")).is_equal_to(
+        "${{ " + WINDOW_PROCEED + " }}",
+    )
+    assert_that(outputs.pop("release-baseline")).is_equal_to(
+        "${{ " + BASELINE_OUTPUT + " }}",
+    )
+    assert_that(outputs.pop("window-reason")).is_equal_to(
+        "${{ " + WINDOW_REASON_OUTPUT + " }}",
+    )
+    assert_that(outputs.pop("window-candidates")).is_equal_to(
+        "${{ " + WINDOW_CANDIDATES_OUTPUT + " }}",
+    )
+    steps = _steps(projection, "version-pr")
+    assert_that(steps).does_not_contain_key(PUBLISH_STEP, PUBLISH_RECHECK)
+    revalidate = steps[REVALIDATE_STEP]["env"]
+    assert_that(revalidate.pop("BUMP_CHANGE")).is_equal_to("refuse")
+    assert_that(revalidate.pop("PUBLISH_GUARD")).is_equal_to("false")
+    assert_that(revalidate.pop("RELEASE_BASELINE")).is_equal_to(
+        f"<{BASELINE_OUTPUT}>",
+    )
+    for name, placeholder in CANDIDATE_ENV.items():
+        assert_that(revalidate.pop(name)).is_equal_to(placeholder)
+    assert_that(revalidate.pop("BUMP_MODE")).is_equal_to("auto-from-commits")
+    assert_that(steps[VERIFY_STEP]["env"].pop("REQUIRE_SIGNED")).is_equal_to("false")
+    # The action and the steps around it run for every run that is not
+    # outside a release window; the reason is empty under the defaults.
+    for name in ACTION_STEPS:
+        steps[name]["if"] = _without_empty_column(
+            steps[name]["if"],
+            WINDOW_REASON_OUTPUT,
+        )
+    for name in PUBLISH_READERS:
+        steps[name]["if"] = _without_empty_column(steps[name]["if"], PUBLISH_NUMBER)
+    # The stash-script guard renders raw (it calls hashFiles): its leading
+    # clause, true for every caller but a supersede one, is dropped as text.
+    guard = steps[STASH_GUARD_STEP]
+    assert_that(guard["if"]).starts_with(f"raw: {NOT_SUPERSEDE}")
+    guard["if"] = guard["if"].replace(NOT_SUPERSEDE, "", 1)
+    summary = steps[SUMMARY_STEP]["env"]
+    for name, placeholder in SUMMARY_WINDOW_ENV.items():
+        assert_that(summary.pop(name)).is_equal_to(placeholder)
+    return projection
+
+
 def _steps(projection: Mapping[str, Any], job: str) -> dict[str, dict[str, Any]]:
     return {step["name"]: step for step in projection["jobs"][job]["steps"]}
 
@@ -409,7 +563,7 @@ def _baseline() -> dict[str, Any]:
 def test_new_inputs_are_optional_with_neutral_defaults(current: dict[str, Any]) -> None:
     """Each folded input is optional, typed, and defaults to today's path."""
     inputs = _inputs(current)
-    for name, (kind, default) in (NEW_INPUTS | HOOK_INPUTS).items():
+    for name, (kind, default) in (NEW_INPUTS | HOOK_INPUTS | WINDOW_INPUTS).items():
         assert inputs[name]["required"] is False, name
         assert inputs[name]["type"] == kind, name
         assert inputs[name]["default"] == default, name
@@ -422,7 +576,8 @@ def test_existing_inputs_keep_type_default_and_required(
     """No pre-fold input changed or disappeared (descriptions may)."""
     before, after = _inputs(baseline), _inputs(current)
     assert set(before) <= set(after)
-    assert set(after) - set(before) == set(NEW_INPUTS) | set(HOOK_INPUTS)
+    added = set(NEW_INPUTS) | set(HOOK_INPUTS) | set(WINDOW_INPUTS)
+    assert_that(set(after) - set(before)).is_equal_to(added)
     for name, spec in before.items():
         for field in ("type", "default", "required"):
             assert after[name].get(field) == spec.get(field), (name, field)
@@ -440,7 +595,9 @@ def test_default_projection_matches_the_pre_fold_workflow(
         _strip_hook_endpoints(
             _strip_harden_verify(
                 _strip_version_step_env(
-                    project(evaluator, _without_tooling_app(current)),
+                    _strip_release_window(
+                        project(evaluator, _without_tooling_app(current)),
+                    ),
                 ),
             ),
         ),

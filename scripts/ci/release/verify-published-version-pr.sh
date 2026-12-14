@@ -37,9 +37,19 @@
 #   RELEASE_AUTHOR - Login of the release App's bot
 #
 # Optional environment variables:
-#   TAG_PREFIX - Tag prefix (default: v)
-#   REPO       - owner/name (default: GITHUB_REPOSITORY)
-#   GH_TOKEN   - Token for git fetch and gh
+#   TAG_PREFIX     - Tag prefix (default: v)
+#   REPO           - owner/name (default: GITHUB_REPOSITORY)
+#   GH_TOKEN       - Token for git fetch and gh
+#   REQUIRE_SIGNED - true (#1870, a bump-change: supersede caller or a run
+#                    outside its release window): ready=true also needs
+#                    GitHub's own record that the PR holds exactly the one
+#                    release commit and that its signature is verified for
+#                    the release App. An unsigned commit, a verification
+#                    GitHub does not report or a commit list that cannot be
+#                    read is red ("version PR modified", "version PR
+#                    unreadable") on every server, auto-merge is turned off
+#                    and no review is requested. Default false: the check is
+#                    not made and the outputs are as before.
 #
 # Outputs: ready, outcome, pr-number, head-sha, failure-reason
 
@@ -59,7 +69,10 @@ source "$LIB_DIR/github.sh"
 source "$LIB_DIR/release_state.sh"
 # shellcheck source=../lib/release_prs.sh
 source "$LIB_DIR/release_prs.sh"
+# shellcheck source=../lib/release_supersede.sh
+source "$LIB_DIR/release_supersede.sh"
 
+: "${REQUIRE_SIGNED:=false}"
 : "${PR_NUMBER:=}"
 : "${EXPECTED_HEAD:=}"
 : "${BASE_SHA:=}"
@@ -96,6 +109,10 @@ fi
 	rs_fail "release identity unknown" "'${RELEASE_AUTHOR}' is not a release App bot login"
 	exit 1
 }
+if [[ "$REQUIRE_SIGNED" != "true" && "$REQUIRE_SIGNED" != "false" ]]; then
+	rs_fail "post-publication check misconfigured" "REQUIRE_SIGNED must be true or false, not '${REQUIRE_SIGNED}'"
+	exit 1
+fi
 
 DETAIL="$(rs_pr_detail "$REPO" "$PR_NUMBER")" || exit 1
 read -r AUTHOR HEAD_REPO HEAD_REF BASE_REF PR_STATE MERGED PR_HEAD _ <<<"$DETAIL"
@@ -212,6 +229,14 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 	fi
 	rs_fail "default branch moved" "${DEFAULT_BRANCH} moved from ${BASE_SHA} to ${TIP} after version PR #${PR_NUMBER} was published. ${RERUN}"
 	exit 1
+fi
+
+if [[ "$REQUIRE_SIGNED" == "true" ]]; then
+	# Last, right before the PR is handed to review and auto-merge (#1870):
+	# what GitHub itself reports for the PR's commits must be the one release
+	# commit, verified as signed by the release App. A failure here is red
+	# and the trap turns auto-merge off; nothing is read as "ready".
+	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
 fi
 
 SETTLED="true"

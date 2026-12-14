@@ -21,7 +21,44 @@
 #                           <times> calls containing <substring> fail, with
 #                           <stderr> as gh's message (default: a 502; \n
 #                           starts a new line)
+#   commits-<n>.json / .rc - reply and exit code of the commit list of PR <n>
+#                           (default: the one commit the workflow publishes,
+#                           the PR head, by the release bot, signed by GitHub)
+#   unsigned              - when present, GitHub reports the App's commits
+#                           without a signature (no web commit signing)
+#   events-<n>.json / .rc - reply and exit code of the event list of PR <n>
+#                           (default: no events). Nothing reads it any more:
+#                           the stub answers so that a test can show that
+#   commit-<sha>.json / commit.read.rc - reply and exit code of one commit
+#                           (default: the commit on origin as the App's own)
+#   commit-pulls[-<sha>].json / commit-pulls.rc - reply and exit code of the
+#                           pull requests of a commit (default: one PR from
+#                           the release branch the commit's subject names);
+#                           several JSON arrays in the file are several pages
+#
+# Publication through the API (#1870, publish-version-pr.sh) writes real
+# objects to origin: blobs, the tree and a commit nothing points at; the
+# script's own fetch and lease-protected branch write then run against
+# origin. A pull request is opened into pulls.json (numbers from next-pr,
+# default 90) or patched (patched-<n>.json); labels land in labels.json.
+#   blob.corrupt / tree.corrupt - GitHub stores another object than was sent
+#   commit.rc             - exit code of the commit creation (it then fails)
+#   commit.date           - time of the commit GitHub creates; with it two
+#                           publications of one tree build the identical commit
+#   commit.verification   - what the commit creation says about the signature:
+#                           a JSON value, or "absent" for a reply without it
+#   on-commit             - script run on origin right after the commit was
+#                           created, before the branch is written
+#   create.rc             - exit code of the pull request creation
+#   close.rc              - exit code of `gh pr close` (non-zero: no effect)
+#   close.noop            - `gh pr close` succeeds but the PR stays open
+#   close.merged          - the PR merges while it is closed: it ends closed
+#                           and merged
+#   comment.rc            - exit code of `gh pr comment`
 #   calls.log             - every gh invocation, one per line
+#
+# A successful `gh pr close` (#1870) marks pr-<n>.json closed and drops the
+# PR from the open list, as GitHub does.
 
 RS_REPO="acme/widget"
 RS_BOT="release-app[bot]"
@@ -45,6 +82,9 @@ rs_setup_world() {
 	RS_GH="${BATS_TEST_TMPDIR}/gh-stub"
 	export RS_REMOTE RS_WORK RS_OTHER RS_GH RS_REPO RS_BOT
 	git init -q --bare "$RS_REMOTE"
+	# As on GitHub: a commit made through the API can be fetched by its SHA
+	# before any branch points at it.
+	git -C "$RS_REMOTE" config uploadpack.allowAnySHA1InWant true
 	git clone -q "$RS_REMOTE" "$RS_OTHER" 2>/dev/null
 	(
 		cd "$RS_OTHER" || exit 1
@@ -113,19 +153,196 @@ if [[ -f "$RS_GH/flaky" ]]; then
 		fi
 	done <"$RS_GH/flaky"
 fi
+# GitHub's verification of a commit the App created: signed, or with the
+# "unsigned" flag none at all (an instance without web commit signing).
+signature() {
+	if [[ -f "$RS_GH/unsigned" ]]; then
+		echo '{"verified": false, "reason": "unsigned"}'
+	else
+		echo '{"verified": true, "reason": "valid"}'
+	fi
+}
+# Write pr-<n>.json from the open list when a test gave no detail file.
+detail_file() {
+	[[ -f "$RS_GH/pr-$1.json" ]] && return 0
+	jq -e --argjson n "$1" 'map(select(.number == $n)) | first' "$RS_GH/pulls.json" \
+		>"$RS_GH/pr-$1.json" 2>/dev/null || { rm -f "$RS_GH/pr-$1.json"; return 1; }
+}
 case "$*" in
 "api --paginate repos/"*"/pulls?state=open"*)
 	cat "$RS_GH/pulls.json"
 	exit "$(cat "$RS_GH/pulls.rc")"
 	;;
+"api --paginate repos/"*"/pulls/"*"/commits"*)
+	all="$*"
+	n="${all##*/pulls/}"
+	n="${n%%/*}"
+	if [[ -f "$RS_GH/commits-$n.json" ]]; then
+		cat "$RS_GH/commits-$n.json"
+	else
+		# The one commit the workflow publishes: the PR head, by the bot,
+		# signed by GitHub for it (unsigned with the "unsigned" flag), with
+		# the release subject for the version in the head branch.
+		detail_file "$n" || { echo "HTTP 404" >&2; exit 1; }
+		jq --arg bot "$RS_BOT" --argjson signature "$(signature)" '[{
+			sha: .head.sha, author: {login: $bot}, committer: {login: $bot},
+			commit: {
+				message: ("chore(release): version " + (.head.ref | sub("^.*v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+.*)$"; "\(.v)"))),
+				verification: $signature
+			}
+		}]' "$RS_GH/pr-$n.json"
+	fi
+	exit "$(cat "$RS_GH/commits-$n.rc" 2>/dev/null || echo 0)"
+	;;
+"api --paginate repos/"*"/issues/"*"/events"*)
+	# GitHub's event record of a pull request: events-<n>.json, else none.
+	all="$*"
+	n="${all##*/issues/}"
+	n="${n%%/*}"
+	if [[ -f "$RS_GH/events-$n.json" ]]; then
+		cat "$RS_GH/events-$n.json"
+	else
+		echo '[]'
+	fi
+	exit "$(cat "$RS_GH/events-$n.rc" 2>/dev/null || echo 0)"
+	;;
+"api --method POST repos/"*"/git/blobs --input "*)
+	body="${*: -1}"
+	sha="$(jq -r '.content' "$body" | base64 --decode | git -C "$RS_REMOTE" hash-object -w --stdin)"
+	# blob.corrupt: GitHub stores something else than was sent.
+	[[ -f "$RS_GH/blob.corrupt" ]] && sha="0000000000000000000000000000000000000000"
+	jq -n --arg sha "$sha" '{sha: $sha}'
+	;;
+"api --method POST repos/"*"/git/trees --input "*)
+	# base_tree plus the entries, as GitHub builds it; a null sha deletes.
+	body="${*: -1}"
+	export GIT_INDEX_FILE="$RS_GH/tree-index"
+	rm -f "$GIT_INDEX_FILE"
+	git -C "$RS_REMOTE" read-tree "$(jq -r '.base_tree' "$body")"
+	# Mode 0 removes the path, as --index-info reads it.
+	jq -r '.tree[]
+		| (if .sha == null then "0 0000000000000000000000000000000000000000" else "\(.mode) \(.sha)" end)
+			+ "\t" + .path' "$body" | git -C "$RS_REMOTE" update-index --index-info
+	sha="$(git -C "$RS_REMOTE" write-tree)"
+	[[ -f "$RS_GH/tree.corrupt" ]] && sha="0000000000000000000000000000000000000000"
+	jq -n --arg sha "$sha" '{sha: $sha}'
+	;;
+"api --method POST repos/"*"/git/commits --input "*)
+	# A commit nothing points at yet, signed for the App unless "unsigned".
+	body="${*: -1}"
+	[[ -f "$RS_GH/commit.rc" ]] && { echo "HTTP 500: Internal Server Error" >&2; exit "$(cat "$RS_GH/commit.rc")"; }
+	tree="$(jq -r '.tree' "$body")"
+	parent="$(jq -r '.parents[0]' "$body")"
+	# commit.date pins the commit's time: two commits of one tree, parent and
+	# message made in the same second are one and the same object.
+	if [[ -f "$RS_GH/commit.date" ]]; then
+		GIT_AUTHOR_DATE="$(cat "$RS_GH/commit.date")"
+		GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+		export GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+	fi
+	sha="$(jq -r '.message' "$body" | GIT_AUTHOR_NAME="$RS_BOT" GIT_AUTHOR_EMAIL=bot@example.invalid \
+		GIT_COMMITTER_NAME="$RS_BOT" GIT_COMMITTER_EMAIL=bot@example.invalid \
+		git -C "$RS_REMOTE" commit-tree "$tree" -p "$parent")"
+	echo "$sha" >>"$RS_GH/api-commits"
+	# commit.verification replaces what GitHub says about the signature: any
+	# JSON value, or the word "absent" for a reply without the field.
+	verification="$(signature)"
+	[[ -f "$RS_GH/commit.verification" ]] && verification="$(cat "$RS_GH/commit.verification")"
+	if [[ "$verification" == "absent" ]]; then
+		jq -n --arg sha "$sha" --arg tree "$tree" --arg parent "$parent" \
+			'{sha: $sha, tree: {sha: $tree}, parents: [{sha: $parent}]}'
+	else
+		jq -n --arg sha "$sha" --arg tree "$tree" --arg parent "$parent" --argjson signature "$verification" \
+			'{sha: $sha, tree: {sha: $tree}, parents: [{sha: $parent}], verification: $signature}'
+	fi
+	# on-commit: something happens on origin between the validation and the
+	# branch write (a test's script; its output is not part of the reply).
+	if [[ -f "$RS_GH/on-commit" ]]; then
+		bash "$RS_GH/on-commit" >/dev/null 2>&1 || true
+	fi
+	;;
+"api --method POST repos/"*"/pulls --input "*)
+	# Open a pull request from the branch as it is on origin now.
+	body="${*: -1}"
+	[[ -f "$RS_GH/create.rc" ]] && { echo "HTTP 422: Validation Failed" >&2; exit "$(cat "$RS_GH/create.rc")"; }
+	n="$(cat "$RS_GH/next-pr" 2>/dev/null || echo 90)"
+	echo $((n + 1)) >"$RS_GH/next-pr"
+	ref="$(jq -r '.head' "$body")"
+	sha="$(git -C "$RS_REMOTE" rev-parse "refs/heads/$ref")"
+	jq --argjson n "$n" --arg sha "$sha" --arg bot "$RS_BOT" --arg repo "$RS_REPO" '{
+		number: $n, state: "open", merged: false, user: {login: $bot}, title: .title, body: .body,
+		head: {ref: .head, sha: $sha, repo: {full_name: $repo}}, base: {ref: .base}, auto_merge: null
+	}' "$body" >"$RS_GH/created.json"
+	jq --slurpfile pr "$RS_GH/created.json" '. + $pr' "$RS_GH/pulls.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	cat "$RS_GH/created.json"
+	;;
+"api --method PATCH repos/"*"/pulls/"*" --input "*)
+	# Title and body of an open pull request; its head follows the branch.
+	body="${*: -1}"
+	all="$*"
+	n="${all##*/pulls/}"
+	n="${n%% *}"
+	cp "$body" "$RS_GH/patched-$n.json"
+	ref="$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .head.ref' "$RS_GH/pulls.json")"
+	sha="$(git -C "$RS_REMOTE" rev-parse "refs/heads/$ref")"
+	jq --argjson n "$n" --arg sha "$sha" 'map(if .number == $n then .head.sha = $sha else . end)' \
+		"$RS_GH/pulls.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	rm -f "$RS_GH/pr-$n.json"
+	jq -n --argjson n "$n" '{number: $n}'
+	;;
+"api --method POST repos/"*"/issues/"*"/labels --input "*)
+	body="${*: -1}"
+	cp "$body" "$RS_GH/labels.json"
+	echo '[]'
+	;;
+"api repos/"*"/commits/"*"/pulls"* | "api --paginate repos/"*"/commits/"*"/pulls"*)
+	# Pull requests of a commit (#1870): commit-pulls-<sha>.json, else
+	# commit-pulls.json for any commit, else the release branch the
+	# commit's subject names (this tag family's own release). A commit
+	# that is not a release commit came from no pull request: [].
+	all="$*"
+	sha="${all##*/commits/}"
+	sha="${sha%%/*}"
+	if [[ -f "$RS_GH/commit-pulls-$sha.json" ]]; then
+		cat "$RS_GH/commit-pulls-$sha.json"
+	elif [[ -f "$RS_GH/commit-pulls.json" ]]; then
+		cat "$RS_GH/commit-pulls.json"
+	else
+		subject="$(git -C "$RS_REMOTE" log -1 --format=%s "$sha" 2>/dev/null)"
+		version="$(sed -n -E 's/^chore\(release\): version ([^ ]+).*$/\1/p' <<<"$subject")"
+		if [[ -n "$version" ]]; then
+			jq -n --arg ref "release/v$version" '[{number: 1, head: {ref: $ref}}]'
+		else
+			echo '[]'
+		fi
+	fi
+	exit "$(cat "$RS_GH/commit-pulls.rc" 2>/dev/null || echo 0)"
+	;;
+"api repos/"*"/commits/"*)
+	# One commit as GitHub reports it: commit-<sha>.json, else the commit on
+	# origin as the App's own (author and committer the bot, signed by
+	# GitHub unless "unsigned").
+	all="$*"
+	sha="${all##*/commits/}"
+	if [[ -f "$RS_GH/commit-$sha.json" ]]; then
+		cat "$RS_GH/commit-$sha.json"
+	else
+		message="$(git -C "$RS_REMOTE" log -1 --format=%B "$sha" 2>/dev/null)" || { echo "HTTP 404" >&2; exit 1; }
+		parents="$(git -C "$RS_REMOTE" log -1 --format=%P "$sha")"
+		jq -n --arg sha "$sha" --arg bot "$RS_BOT" --arg message "$message" --arg parents "$parents" \
+			--argjson signature "$(signature)" '{
+			sha: $sha, author: {login: $bot}, committer: {login: $bot},
+			parents: ($parents | split(" ") | map(select(length > 0) | {sha: .})),
+			commit: {message: $message, verification: $signature}
+		}'
+	fi
+	exit "$(cat "$RS_GH/commit.read.rc" 2>/dev/null || echo 0)"
+	;;
 "api repos/"*"/pulls/"*)
 	all="$*"
 	n="${all##*/}"
 	# Without a detail file, the list entry is the detail.
-	if [[ ! -f "$RS_GH/pr-$n.json" ]]; then
-		jq -e --argjson n "$n" 'map(select(.number == $n)) | first' "$RS_GH/pulls.json" \
-			>"$RS_GH/pr-$n.json" 2>/dev/null || { rm -f "$RS_GH/pr-$n.json"; echo "HTTP 404" >&2; exit 1; }
-	fi
+	detail_file "$n" || { echo "HTTP 404" >&2; exit 1; }
 	cat "$RS_GH/pr-$n.json"
 	# A retarget between reads: pr-<n>.next.json replaces the reply after the
 	# first read, or after the read count in pr-<n>.swap-after.
@@ -170,7 +387,21 @@ case "$*" in
 		exit 1
 	fi
 	;;
-"pr close "*) exit "$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)" ;;
+"pr close "*)
+	rc="$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)"
+	[[ "$rc" == 0 ]] || exit "$rc"
+	[[ -f "$RS_GH/close.noop" ]] && exit 0
+	n="$(cut -d' ' -f3 <<<"$*")"
+	merged=false
+	[[ -f "$RS_GH/close.merged" ]] && merged=true
+	if detail_file "$n"; then
+		jq --argjson merged "$merged" '.state = "closed" | .merged = $merged | .auto_merge = null' \
+			"$RS_GH/pr-$n.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pr-$n.json"
+	fi
+	jq --argjson n "$n" 'map(select(.number != $n))' "$RS_GH/pulls.json" >"$RS_GH/tmp" &&
+		mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	;;
+"pr comment "*) exit "$(cat "$RS_GH/comment.rc" 2>/dev/null || echo 0)" ;;
 *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 STUB
@@ -214,6 +445,25 @@ rs_push_release_branch() {
 	)
 }
 
+# Stand in for the publication step (#1870): push the release branch for
+# <version> on <parent> and make it open own PR <number>, replacing an
+# earlier entry with that number and keeping every other open PR. Every
+# staged reply for that number (detail, retarget, queue, commits) is
+# cleared, so one phase's fixture never answers the next. Prints the head
+# SHA.
+# Usage: rs_publish_pr <number> <version> <parent> [content] [auto]
+rs_publish_pr() {
+	local head entry
+	head="$(rs_push_release_branch "$2" "$3" "${4:-release $2}")"
+	entry="$(rs_pr_json "$1" "release/v$2" "$head" "" "" "" "${5:-off}")"
+	rm -f "$RS_GH/pr-$1.json" "$RS_GH/pr-$1.reads" "$RS_GH/pr-$1.next.json" \
+		"$RS_GH/pr-$1.swap-after" "$RS_GH/queue-$1.json" "$RS_GH/queue-$1.next.json" \
+		"$RS_GH/commits-$1.json"
+	jq --argjson pr "$entry" 'map(select(.number != $pr.number)) + [$pr]' "$RS_GH/pulls.json" \
+		>"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pulls.json"
+	printf '%s\n' "$head"
+}
+
 # Merge-DAG history: from <fork-point>, commit "<subject>" on a side branch,
 # then merge it into main with a merge commit (no fast-forward) and push.
 # Prints the side commit's SHA.
@@ -238,6 +488,29 @@ rs_land_side_merge() {
 rs_prepared_tree() {
 	(cd "$RS_WORK" && GITHUB_OUTPUT=/dev/null "${PROJECT_ROOT}/scripts/ci/release/record-prepared-tree.sh" 2>/dev/null) |
 		sed -n 's/^tree=//p'
+}
+
+# Run record-release-baseline.sh in the run's checkout as it is now and print
+# the baseline: what the "Record release baseline" step hands the
+# revalidation. Usage: rs_record_baseline [tag-prefix] [bump]
+rs_record_baseline() {
+	(cd "$RS_WORK" && GITHUB_OUTPUT=/dev/null TAG_PREFIX="${1-v}" BUMP_MODE="${2:-auto-from-commits}" \
+		"${PROJECT_ROOT}/scripts/ci/release/record-release-baseline.sh" 2>/dev/null) |
+		sed -n 's/^baseline=//p'
+}
+
+# Print one commit object as GitHub reports it, for commits-<n>.json (inside
+# an array) or commit-<sha>.json.
+# Usage: rs_commit_json <sha> <message> [author] [committer] [verified] [reason] [parent]
+rs_commit_json() {
+	jq -n --arg sha "$1" --arg message "$2" --arg author "${3-$RS_BOT}" --arg committer "${4-$RS_BOT}" \
+		--argjson verified "${5:-true}" --arg reason "${6:-valid}" --arg parent "${7:-}" '{
+		sha: $sha,
+		author: (if $author == "" then null else {login: $author} end),
+		committer: (if $committer == "" then null else {login: $committer} end),
+		parents: (if $parent == "" then [] else [{sha: $parent}] end),
+		commit: {message: $message, verification: {verified: $verified, reason: $reason}}
+	}'
 }
 
 # Land '*.txt text eol=crlf' on origin main (committed blobs stay LF; a

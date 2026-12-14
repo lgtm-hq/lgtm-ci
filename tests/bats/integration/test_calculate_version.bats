@@ -136,3 +136,89 @@ run_calculate_version() {
 	assert_line --partial "next-version=0.1.1"
 	assert_line --partial "release-needed=true"
 }
+
+# =============================================================================
+# Several tag families in one repository (#1870)
+# =============================================================================
+#
+# The automatic calculation bumps from the newest stable vX.Y.Z (or bare
+# X.Y.Z) tag whatever tag-prefix the caller sets: it follows a family's own
+# tags only for the default prefix v. docs/reusable-workflows.md says so;
+# these tests hold both halves of that sentence.
+
+@test "calculate-version: CLI (v) tags beside a newer tag of another family: the CLI version comes from the v tags" {
+	setup_mock_git_repo
+	(
+		cd "$MOCK_GIT_REPO"
+		git commit -q --allow-empty -m "feat: initial feature"
+		git tag "v1.2.0"
+		git commit -q --allow-empty -m "feat: an action"
+		git tag "actions-v7.0.0"
+		git commit -q --allow-empty -m "feat: a CLI feature"
+	)
+
+	run_calculate_version "minor"
+	assert_success
+	assert_line --partial "current-version=1.2.0"
+	assert_line --partial "next-version=1.3.0"
+	refute_output --partial "version=7."
+}
+
+@test "calculate-version: another family's tag after the last v tag does not shorten the CLI range" {
+	setup_mock_git_repo
+	(
+		cd "$MOCK_GIT_REPO"
+		git commit -q --allow-empty -m "feat: initial feature"
+		git tag "v1.2.0"
+		git commit -q --allow-empty -m "fix: a CLI fix"
+		# Tagged for the Actions family on the commit of the CLI fix.
+		git tag "actions-v7.0.1"
+		git commit -q --allow-empty -m "docs: nothing releasable"
+	)
+
+	# Read from actions-v7.0.1 the range would hold no releasable commit.
+	run_calculate_version "minor"
+	assert_success
+	assert_line --partial "current-version=1.2.0"
+	assert_line --partial "next-version=1.2.1"
+	assert_line --partial "release-needed=true"
+}
+
+@test "calculate-version: a custom tag prefix is not followed: the version is still computed from the v tags" {
+	setup_mock_git_repo
+	(
+		cd "$MOCK_GIT_REPO"
+		git commit -q --allow-empty -m "feat: initial feature"
+		git tag "v1.2.0"
+		git tag "actions-v7.0.0"
+		git commit -q --allow-empty -m "feat: an action"
+	)
+
+	# What a caller with tag-prefix: actions-v gets from the automatic bump,
+	# with the prefix in the environment or not: 1.3.0, never 7.1.0.
+	run bash -c "
+		cd '$MOCK_GIT_REPO'
+		export GITHUB_OUTPUT='$GITHUB_OUTPUT'
+		export MAX_BUMP=minor FROM_REF= TO_REF=HEAD TAG_PREFIX=actions-v
+		'$PROJECT_ROOT/scripts/ci/release/calculate-version.sh' 2>&1
+	"
+	assert_success
+	assert_line --partial "current-version=1.2.0"
+	assert_line --partial "next-version=1.3.0"
+	refute_output --partial "7.1.0"
+}
+
+@test "calculate-version: with only another family's tags the automatic bump starts from 0.0.0" {
+	setup_mock_git_repo
+	(
+		cd "$MOCK_GIT_REPO"
+		git commit -q --allow-empty -m "feat: initial feature"
+		git tag "actions-v7.0.0"
+		git commit -q --allow-empty -m "fix: a bug"
+	)
+
+	run_calculate_version "minor"
+	assert_success
+	assert_line --partial "current-version=0.0.0"
+	refute_output --partial "next-version=7."
+}

@@ -271,6 +271,10 @@ def test_workflow_file_check_runs_only_without_the_permission(workflow: str) -> 
     assert_that(references).is_equal_to([CHECK_STEP])
 
 
+# The publication step of a supersede caller (#1870).
+SCRIPT_PUBLICATION = "Publish version PR from the validated head"
+
+
 @pytest.mark.parametrize("workflow", VERSION_PR_WORKFLOWS)
 def test_workflow_file_check_sits_between_updates_and_publish(workflow: str) -> None:
     """Every writer runs before the check; the tooling and the PR come after.
@@ -306,6 +310,13 @@ def test_workflow_file_check_sits_between_updates_and_publish(workflow: str) -> 
             "Revalidate before publishing",
             "Check version PR merge queue",
             "Notice skipped queued version PR update",
+            # Supersede callers only (#1870), in place of the action below:
+            # the generated agent recheck, then the publication script. It
+            # reads the prepared tree from the object store and fetches one
+            # commit into .git; it never touches the work tree or the index
+            # (test_publish_version_pr.bats).
+            f"Recheck harden-runner agent before {SCRIPT_PUBLICATION}",
+            SCRIPT_PUBLICATION,
             # Fails on a tooling-ref older than the stash script (#1622):
             # one echo, writes nothing.
             "Refuse a tooling-ref without the tooling stash script",

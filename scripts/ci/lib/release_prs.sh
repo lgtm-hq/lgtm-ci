@@ -216,6 +216,53 @@ rs_own_version_prs() {
 	done <<<"$rows"
 }
 
+# Print the identity of the own version PRs in <rows> (lines of
+# "<number> <version> <head-sha>", as rs_own_version_prs prints them) on one
+# line: "<number>:<version>:<head-sha>" entries in number order, separated by
+# spaces. Empty for no rows. A row with an odd head keeps its "-" version.
+# Usage: ids="$(rs_candidate_ids "<rows>")"
+rs_candidate_ids() {
+	local rows="$1" number version sha ids=""
+	while read -r number version sha; do
+		[[ -n "$number" ]] || continue
+		ids+="${ids:+ }${number}:${version}:${sha}"
+	done < <(sort -n <<<"$rows")
+	printf '%s\n' "$ids"
+}
+
+# Print candidate identities (rs_candidate_ids) for a message:
+# "#41 (1.0.1 at <sha>)", or "none".
+rs_describe_candidates() {
+	local ids="$1" id text=""
+	for id in $ids; do
+		text+="${text:+, }#${id%%:*} ($(cut -d: -f2 <<<"$id") at ${id##*:})"
+	done
+	printf '%s\n' "${text:-none}"
+}
+
+# A run outside its release window may go on only to keep the version PR it
+# saw open current (#1870): require that the own version PRs open now (<rows>)
+# are exactly the ones the window step observed (<observed>, from
+# rs_candidate_ids): same numbers, versions and heads. A candidate that was
+# closed, merged, replaced or moved in between ends the run: creating a
+# version PR is the window's, and only this run's own retirement of the
+# observed candidate may be followed by its replacement.
+# Usage: rs_require_same_candidates "<observed>" "<rows>"
+rs_require_same_candidates() {
+	local observed="$1" rows="$2" now
+	if [[ -z "$observed" ]]; then
+		rs_fail "release candidate unknown" "this run is outside the release window and was handed no open version PR to keep current." \
+			"Nothing was published"
+		return 1
+	fi
+	now="$(rs_candidate_ids "$rows")"
+	[[ "$now" == "$observed" ]] && return 0
+	rs_fail "release candidate changed" "this run is outside the release window and went on only to keep version PR $(rs_describe_candidates "$observed") current;" \
+		"the open version PRs are now: $(rs_describe_candidates "$now"). Nothing was published and none was created:" \
+		"the next scheduled window, or an authorized urgent dispatch, opens the version PR"
+	return 1
+}
+
 # Fail when a pull request that is not the workflow's own sits on the
 # release branch of this repository into <base>: the publication action
 # would update it regardless of its author.
