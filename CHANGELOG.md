@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.124.0] - 2026-12-14
+
+### Added
+
+- **release**: add an opt-in daily version PR window and safe bump changes (#1872)
+  (02a7d6f)
+- **test-summary**: name unexpected passes in results.v1 and the comment (release B)
+  (#1880) (381bb1c)
+
 ## [0.123.0] - 2026-12-14
 
 ### Added
@@ -4050,7 +4059,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...HEAD
+[0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
 [0.123.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.123.0
 [0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
 [0.121.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.0...v0.121.1
