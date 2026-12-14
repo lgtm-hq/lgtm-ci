@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+---
+name: "pytest results"
+description: >-
+  Turn a pytest JSON report (pytest-json-report) that the caller's job wrote
+  into a validated results.v1 document and expose its counts. Sets up no
+  Python, installs nothing and runs no test: use it after a job that runs
+  pytest itself, with pipenv, poetry or after starting services. Fails when
+  the report is missing or unusable; a run with failing tests still yields a
+  document. Copies its own repository's tooling from the runner's download
+  of the action into .lgtm-ci-tooling in the workspace, replacing any
+  directory already there; it names no repository and clones nothing.
+author: "lgtm-hq"
+
+inputs:
+  report:
+    description: >-
+      Path of the pytest JSON report, relative to the workspace (written by
+      pytest-json-report: `pytest --json-report --json-report-file=<path>`)
+    required: true
+  junit:
+    description: >-
+      Optional path of a pytest JUnit report of the same run
+      (`--junitxml=<path>`); its marker reasons replace the JSON report's for
+      expected failures
+    required: false
+    default: ""
+  coverage:
+    description: >-
+      Optional path of a coverage report of the same run (coverage.py JSON,
+      Cobertura XML or LCOV); its rates are recorded in the document
+    required: false
+    default: ""
+  matrix-key:
+    description: >-
+      Matrix field this leg belongs to (for example python-version); set
+      together with matrix-value
+    required: false
+    default: ""
+  matrix-value:
+    description: >-
+      Matrix value of this leg (for example 3.12): letters, digits, '.', '_'
+      and '-'. It names the document's directory,
+      results/pytest/<matrix-value>/results.json (default when empty)
+    required: false
+    default: ""
+  exit-code:
+    description: >-
+      Optional pytest exit code (0 to 255); a non-zero code records the run as
+      failed. Empty: the status comes from the report's counts
+    required: false
+    default: ""
+
+outputs:
+  results-json:
+    description: "Workspace-relative path of the results.v1 document"
+    value: ${{ steps.parse.outputs.results-json }}
+  status:
+    description: "Status recorded in the document: passed, failed or no-tests"
+    value: ${{ steps.parse.outputs.status }}
+  tests-passed:
+    description: "Number of tests passed"
+    value: ${{ steps.parse.outputs.tests-passed }}
+  tests-failed:
+    description: "Number of tests failed (errors included)"
+    value: ${{ steps.parse.outputs.tests-failed }}
+  tests-skipped:
+    description: "Number of tests skipped"
+    value: ${{ steps.parse.outputs.tests-skipped }}
+  tests-total:
+    description: "Total number of tests"
+    value: ${{ steps.parse.outputs.tests-total }}
+  tests-xfailed:
+    description: "Number of expected failures (tests marked to fail that failed; not in tests-passed)"
+    value: ${{ steps.parse.outputs.tests-xfailed }}
+  tests-xpassed:
+    description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
+    value: ${{ steps.parse.outputs.tests-xpassed }}
+  coverage-percent:
+    description: "Line coverage percentage, empty without a coverage report"
+    value: ${{ steps.parse.outputs.coverage-percent }}
+
+runs:
+  using: "composite"
+  steps:
+    # The runner has already downloaded this action's whole repository at the
+    # pinned ref. Its .github/actions, scripts and schemas are copied from
+    # there into .lgtm-ci-tooling in the workspace, so no repository is named
+    # or cloned and a fork or mirror serves its own copy (#1451). The script
+    # runs from the action's own path because the staged copy does not exist
+    # yet; it exports SCRIPTS_DIR.
+    - name: Stage tooling from the action's own repository
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"
+
+    # Fail closed (#1834): a missing or unusable report stops here, naming
+    # the file. The shared parse step below only warns about it.
+    - name: Check the report
+      shell: bash
+      env:
+        STEP: check
+        REPORT: ${{ inputs.report }}
+        JUNIT: ${{ inputs.junit }}
+        COVERAGE: ${{ inputs.coverage }}
+        EXIT_CODE: ${{ inputs.exit-code }}
+        MATRIX_KEY: ${{ inputs.matrix-key }}
+        MATRIX_VALUE: ${{ inputs.matrix-value }}
+      run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
+
+    # The parse step of run-pytest and reusable-test-python.yml, unchanged:
+    # one code path writes and validates every pytest results.v1 document.
+    - name: Write results
+      id: parse
+      shell: bash
+      env:
+        STEP: parse
+        RESULTS_FILE: ${{ inputs.report }}
+        COVERAGE_FILE: ${{ inputs.coverage }}
+        JUNIT_FILE: ${{ inputs.junit }}
+        EXIT_CODE: ${{ inputs.exit-code }}
+        MATRIX_KEY: ${{ inputs.matrix-key }}
+        MATRIX_VALUE: ${{ inputs.matrix-value }}
+        RESULTS_RUNNER: pytest-results
+      run: bash "$SCRIPTS_DIR/ci/actions/run-pytest.sh"
+
+    - name: Verify results
+      shell: bash
+      env:
+        STEP: verify
+        REPORT: ${{ inputs.report }}
+        RESULTS_JSON: ${{ steps.parse.outputs.results-json }}
+      run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
+
+branding:
+  icon: "check-circle"
+  color: "yellow"

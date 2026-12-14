@@ -16,6 +16,8 @@ their toolchain actions directly and take a required `package-manager`
 [the Node package-manager contract](../workflow-contract.md#node-package-manager-contract-1077).
 `install-playwright-browsers` sets up nothing: it installs Playwright's
 browsers through the launcher you pass, for example `pipenv run playwright`.
+`pytest-results` sets up nothing either: it turns the pytest JSON report your
+own job wrote into a results.v1 document.
 
 ## detect-changes
 
@@ -146,6 +148,63 @@ pytest configuration file mention JUnit settings; a plain `--junitxml` of your
 own is read instead. The one case it cannot see is a plugin of yours that adds
 `--junitxml` while pytest starts: set `junit-reasons: "false"` there. Details in
 [the workflow contract](../workflow-contract.md#expected-failure-reasons-from-pytest).
+
+## pytest-results
+
+Turn a pytest JSON report that your own job wrote into a validated
+[results.v1](../../schemas/results.v1.json) document, for a project that
+cannot use `run-pytest` or `reusable-test-python.yml`: pipenv or poetry, or
+services that must start before pytest (#1834). It sets up no Python,
+installs nothing and runs no test; the document is written by the same parse
+step as `run-pytest`'s.
+
+```yaml
+- name: Run pytest
+  id: pytest
+  # pytest-json-report must be among the project's test dependencies.
+  run: bash scripts/run-tests.sh # writes reports/pytest.json and exit-code
+  continue-on-error: true
+- id: results
+  uses: lgtm-hq/lgtm-ci/.github/actions/pytest-results@<sha> # vX.Y.Z
+  with:
+    report: reports/pytest.json # required: --json-report-file of the run
+    junit: reports/junit.xml # optional: marker reasons of expected failures
+    coverage: coverage.json # optional: coverage.py JSON, Cobertura XML or LCOV
+    exit-code: ${{ steps.pytest.outputs.exit-code }} # optional
+    matrix-key: python-version # optional, with matrix-value
+    matrix-value: "3.12"
+- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  with:
+    name: pytest-results
+    path: ${{ steps.results.outputs.results-json }}
+    if-no-files-found: error
+```
+
+**Outputs:** `results-json` (workspace-relative path of the document,
+`results/pytest/<matrix-value or default>/results.json`), `status`,
+`tests-passed`, `tests-failed`, `tests-skipped`, `tests-total`,
+`tests-xfailed`, `tests-xpassed`, `coverage-percent`.
+
+**Fails closed.** A missing report, a file that is not a pytest-json-report
+document (no `summary` object, counts that are not whole numbers), a missing
+`junit` or `coverage` file, an `exit-code` outside 0 to 255 or an unsafe
+`matrix-value` fails the action with an error that names the file. A valid
+report of a failing run does not: the document records status `failed` and
+the action succeeds, so the job can still publish it. Fail the job on the
+test result in a later step of your own. `run-pytest` and the Python reusable
+keep their behavior: their parse step warns about a missing report and
+records the run as `error`.
+
+**Publishing.** The action uploads nothing. Upload `results-json` and call
+`reusable-publish-test-summary.yml` with `results-artifact-pattern` set to
+the artifact name. A whole job: [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
+
+Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and
+`schemas` of its own repository into `.lgtm-ci-tooling` in the workspace,
+replacing a directory already there
+([the workflow contract](../workflow-contract.md#composite-actions-calling-sibling-lgtm-ci-actions)).
+It reads the report with `bash` and `jq`; a `junit` file or Cobertura XML
+coverage is read with the runner's `python3`.
 
 ## run-vitest
 

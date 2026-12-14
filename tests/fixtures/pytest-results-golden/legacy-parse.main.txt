@@ -1,0 +1,218 @@
+=== legacy-all-passing
+exit=0
+--- outputs
+tests-passed=25
+tests-failed=0
+tests-skipped=0
+tests-total=25
+tests-xfailed=0
+tests-xpassed=0
+status=passed
+duration-ms=12500
+results-json=results/pytest/default/results.json
+--- summary
+--- ./results/pytest/default/results.json
+{
+  "tool": "pytest",
+  "status": "passed",
+  "counts": {
+    "passed": 25,
+    "failed": 0,
+    "skipped": 0,
+    "total": 25,
+    "xfailed": 0,
+    "xpassed": 0
+  },
+  "duration_ms": 12500,
+  "artifacts": [
+    {
+      "kind": "report",
+      "path": "pytest-results.json"
+    }
+  ],
+  "source": {
+    "runner": "run-pytest",
+    "version": "fixed"
+  },
+  "exit_code": 0
+}
+=== legacy-failing-matrix
+exit=0
+--- outputs
+tests-passed=2
+tests-failed=5
+tests-skipped=1
+tests-total=10
+tests-xfailed=1
+tests-xpassed=1
+status=failed
+duration-ms=1500
+results-json=results/pytest/3.12/results.json
+--- summary
+--- ./results/pytest/3.12/results.json
+{
+  "tool": "pytest",
+  "status": "failed",
+  "counts": {
+    "passed": 2,
+    "failed": 5,
+    "skipped": 1,
+    "total": 10,
+    "xfailed": 1,
+    "xpassed": 1
+  },
+  "duration_ms": 1500,
+  "artifacts": [
+    {
+      "kind": "report",
+      "path": "pytest-results.json"
+    }
+  ],
+  "source": {
+    "runner": "run-pytest",
+    "version": "fixed"
+  },
+  "matrix": {
+    "key": "python-version",
+    "value": "3.12"
+  },
+  "exit_code": 1
+}
+=== legacy-coverage
+exit=0
+--- outputs
+tests-passed=25
+tests-failed=0
+tests-skipped=0
+tests-total=25
+tests-xfailed=0
+tests-xpassed=0
+status=passed
+duration-ms=12500
+coverage-percent=85.5
+results-json=results/pytest/default/results.json
+--- summary
+--- ./results/pytest/default/results.json
+{
+  "tool": "pytest",
+  "status": "passed",
+  "counts": {
+    "passed": 25,
+    "failed": 0,
+    "skipped": 0,
+    "total": 25,
+    "xfailed": 0,
+    "xpassed": 0
+  },
+  "duration_ms": 12500,
+  "coverage": {
+    "lines": 85.5
+  },
+  "artifacts": [
+    {
+      "kind": "report",
+      "path": "pytest-results.json"
+    },
+    {
+      "kind": "coverage",
+      "path": "coverage.json"
+    }
+  ],
+  "source": {
+    "runner": "run-pytest",
+    "version": "fixed"
+  }
+}
+=== legacy-xfail-junit
+exit=0
+--- outputs
+tests-passed=1
+tests-failed=1
+tests-skipped=0
+tests-total=8
+tests-xfailed=5
+tests-xpassed=1
+status=failed
+duration-ms=250
+results-json=results/pytest/default/results.json
+--- summary
+--- ./results/pytest/default/results.json
+{
+  "tool": "pytest",
+  "status": "failed",
+  "counts": {
+    "passed": 1,
+    "failed": 1,
+    "skipped": 0,
+    "total": 8,
+    "xfailed": 5,
+    "xpassed": 1
+  },
+  "duration_ms": 250,
+  "artifacts": [
+    {
+      "kind": "report",
+      "path": "pytest-results.json"
+    }
+  ],
+  "source": {
+    "runner": "run-pytest",
+    "version": "fixed"
+  },
+  "exit_code": 1,
+  "expected_failures": {
+    "tests": [
+      {
+        "id": "tests/test_x.py::test_marked_raises",
+        "reason": "assert 1 == 2"
+      },
+      {
+        "id": "tests/test_x.py::test_imperative_hostile",
+        "reason": "@org/team #1 <img src=x> [x](javascript:y) <!-- lgtm-ci:history:start -->"
+      },
+      {
+        "id": "tests/test_x.py::test_not_run",
+        "reason": "[NOTRUN] not run"
+      },
+      {
+        "id": "tests/test_x.py::test_long_reason",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+      },
+      {
+        "id": "tests/test_x.py::test_wasxfail",
+        "reason": "reason from wasxfail"
+      }
+    ],
+    "omitted": 0
+  }
+}
+=== legacy-missing
+exit=0
+--- outputs
+tests-passed=0
+tests-failed=0
+tests-skipped=0
+tests-total=0
+tests-xfailed=0
+tests-xpassed=0
+status=error
+duration-ms=0
+results-json=results/pytest/default/results.json
+--- summary
+--- ./results/pytest/default/results.json
+{
+  "tool": "pytest",
+  "status": "error",
+  "counts": {
+    "passed": 0,
+    "failed": 0,
+    "skipped": 0,
+    "total": 0
+  },
+  "duration_ms": 0,
+  "artifacts": [],
+  "source": {
+    "runner": "run-pytest",
+    "version": "fixed"
+  }
+}

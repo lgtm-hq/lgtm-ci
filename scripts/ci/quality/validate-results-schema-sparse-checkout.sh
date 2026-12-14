@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Purpose: Fail when a reusable job runs a script that (transitively) sources
-#          lib/testing/results.sh without checking out schemas/ with the tooling.
+#          lib/testing/results.sh without checking out schemas/ with the tooling,
+#          or when a composite action that reaches it stages its own tooling
+#          with a stage-action-tooling.sh that does not copy schemas/.
 #
 # results_v1_validate reads schemas/results.v1.json from the tooling
 # checkout, so every job that reaches it must list `schemas/` in its tooling
-# sparse-checkout (sparse-checkout-extra of checkout-and-harden).
+# sparse-checkout (sparse-checkout-extra of checkout-and-harden). A composite
+# action that runs scripts/ci/actions/stage-action-tooling.sh runs the staged
+# copy instead, so that script must copy schemas/ beside scripts/ (#1834).
 
 set -euo pipefail
 
@@ -96,6 +100,22 @@ def action_needs_schema(name: str, seen: frozenset[str] = frozenset()) -> bool:
 
 needs_schema_actions = {name for name in action_text if action_needs_schema(name)}
 
+violations: list[str] = []
+
+# --- Composite actions that stage their own tooling (#1834) ------------------
+# They run the copy stage-action-tooling.sh puts in .lgtm-ci-tooling, which
+# holds schemas/ only when the staging script copies it.
+STAGE_SCRIPT = "actions/stage-action-tooling.sh"
+STAGE_COPIES_SCHEMAS = re.compile(r'^\s*cp\b[^\n]*/schemas"?\s', re.M)
+stage_path = all_scripts.get(STAGE_SCRIPT)
+stages_schemas = bool(stage_path and STAGE_COPIES_SCHEMAS.search(stage_path.read_text()))
+for name in sorted(needs_schema_actions):
+    if STAGE_SCRIPT in script_refs(action_text[name]) and not stages_schemas:
+        violations.append(
+            f"action {name}: stages its tooling with scripts/ci/{STAGE_SCRIPT} and reaches "
+            "lib/testing/results.sh, but the staging script does not copy 'schemas/'"
+        )
+
 
 # --- Workflow jobs -----------------------------------------------------------
 def tooling_paths(job: str) -> list[str]:
@@ -106,7 +126,6 @@ def tooling_paths(job: str) -> list[str]:
     return paths
 
 
-violations: list[str] = []
 for workflow in sorted(workflows_dir.glob("reusable-*.yml")):
     content = workflow.read_text()
     if ".lgtm-ci-tooling" not in content:
@@ -137,10 +156,10 @@ for workflow in sorted(workflows_dir.glob("reusable-*.yml")):
             )
 
 if violations:
-    print("ERROR: results.sh consumers need schemas/ in the tooling checkout:", file=sys.stderr)
+    print("ERROR: results.sh consumers need schemas/ with the tooling:", file=sys.stderr)
     for violation in violations:
         print(f"  - {violation}", file=sys.stderr)
     sys.exit(1)
 
-print("OK: every job reaching lib/testing/results.sh checks out schemas/")
+print("OK: every job and staged action reaching lib/testing/results.sh has schemas/")
 PY

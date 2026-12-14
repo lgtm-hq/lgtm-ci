@@ -1799,9 +1799,9 @@ entries:
     package-managers: []
     prerequisites: []
     limitations:
-      - "Copies `.github/actions` and `scripts` of its own repository into `.lgtm-ci-tooling` in
-          the workspace and replaces any directory already at that path as a whole; a warning is
-          logged when the action did not stage it (#1451)"
+      - "Copies `.github/actions`, `scripts` and `schemas` of its own repository into
+          `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a
+          whole; a warning is logged when the action did not stage it (#1451)"
       - "`tooling-ref` is ignored: the tooling is always that of the `uses:` pin, and a differing
           value is reported as a warning (#1451)"
       - "Use from a fork or mirror and on GitHub Enterprise Server is covered by tests of the
@@ -1832,6 +1832,32 @@ entries:
     package-managers: []
     prerequisites: []
     limitations: []
+
+  - id: pytest-results
+    kind: composite-action
+    tier: preview
+    reason: "No external-fixture run yet"
+    permissions:
+      contents: read
+    runners: []
+    package-managers: []
+    prerequisites:
+      - "pytest has already run in the job and written a pytest-json-report file
+          (`--json-report --json-report-file=<path>`), with any installer (pipenv, poetry, pip,
+          uv); the action sets up no Python, installs nothing and runs no test (#1834)"
+      - "`bash` and `jq` on the runner; a `junit` or Cobertura XML `coverage` input is read with
+          the runner's `python3`"
+    limitations:
+      - "Fails on a missing or unusable report, JUnit or coverage file, naming the file; a valid
+          report of a failing run still yields a document with status `failed` (#1834)"
+      - "Uploads nothing: upload `results-json` yourself and pass the artifact to
+          `reusable-publish-test-summary.yml` with `results-artifact-pattern`"
+      - "Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two
+          calls in one job need distinct `matrix-value`s"
+      - "Copies `.github/actions`, `scripts` and `schemas` of its own repository into
+          `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a
+          whole; a warning is logged when the action did not stage it (#1451)"
+      - "pytest only; other test runners are out of scope"
 
   - id: run-lighthouse
     kind: composite-action

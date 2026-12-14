@@ -4541,11 +4541,17 @@ A composite action that needs a whole sibling action stages its own
 repository's tooling into the workspace and calls the sibling by that local
 path. The runner has already downloaded the action's whole repository for the
 `uses:` pin, so `scripts/ci/actions/stage-action-tooling.sh` copies
-`.github/actions` and `scripts` from there into `.lgtm-ci-tooling` and exports
-`SCRIPTS_DIR`. `prepare-pypi-upload` does this: it names no owner or
-repository, clones nothing, a fork or mirror serves its own copy, and it
-carries no `$/` ref, so it runs on GitHub Enterprise Server and on self-hosted
-runners older than 2.336.0 (#1451). Its
+`.github/actions`, `scripts` and (when the repository has it) `schemas` from
+there into `.lgtm-ci-tooling` and exports `SCRIPTS_DIR`. `prepare-pypi-upload`
+does this: it names no owner or repository, clones nothing, a fork or mirror
+serves its own copy, and it carries no `$/` ref, so it runs on GitHub
+Enterprise Server and on self-hosted runners older than 2.336.0 (#1451).
+`pytest-results` stages the same way and runs the staged scripts directly,
+with no sibling action; the staged `schemas/results.v1.json` is what its
+results.v1 document is validated against (#1834).
+`scripts/ci/quality/validate-results-schema-sparse-checkout.sh` fails when an
+action that reaches `lib/testing/results.sh` stages its tooling and the
+staging script does not copy `schemas`. `prepare-pypi-upload`'s
 `tooling-ref` input is deprecated and ignored:
 
 ```yaml

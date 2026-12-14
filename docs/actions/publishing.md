@@ -82,8 +82,8 @@ the step fails if twine check cannot run. Do **not** nest
 `pypa/gh-action-pypi-publish` inside lgtm-ci composites.
 
 **Tooling.** The action clones nothing and names no repository. Its first step
-copies `.github/actions` and `scripts` of its own repository from the runner's
-download of the action into `.lgtm-ci-tooling` in the workspace
+copies `.github/actions`, `scripts` and `schemas` of its own repository from
+the runner's download of the action into `.lgtm-ci-tooling` in the workspace
 (`scripts/ci/actions/stage-action-tooling.sh`), then runs its scripts and the
 `setup-python` sibling from that copy. The tooling is always the commit of the
 `uses:` pin, including from a fork or mirror, and no `$/` self-repository
