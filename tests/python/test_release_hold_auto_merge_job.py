@@ -44,9 +44,12 @@ RESULTS = ("success", "failure", "cancelled", "skipped")
 # updates this pin in the same pull request: #1830 added "Refuse files under
 # the reserved tooling path" after the first checkout; #1870 added "Decide
 # release window" before the release base and "Link superseded version PR"
-# after the post-publication check, both skipped without their opt-in inputs.
-_DIGEST_HEAD = "b9cfe34cae2fc254217e5dc572f835b3"
-_DIGEST_TAIL = "567939481daba3dceaaaee33aedaface"
+# after the post-publication check, "Record release baseline" before the
+# version and, before the stash-script guard, the recheck and "Publish
+# version PR from the validated head" of a supersede caller; all of them are
+# skipped without their opt-in inputs.
+_DIGEST_HEAD = "2c87e249df6943898dbe3cf007ececa1"
+_DIGEST_TAIL = "c7a6e5fba797f231e0d7529543e9be71"
 VERSION_PR_STEPS_SHA256 = _DIGEST_HEAD + _DIGEST_TAIL
 
 

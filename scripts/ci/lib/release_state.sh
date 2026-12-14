@@ -254,9 +254,34 @@ rs_valid_sha() {
 	[[ "$1" =~ $RS_SHA_RE ]]
 }
 
+# Compare two digit-only strings as decimal numbers of any length. Prints gt,
+# lt or eq. No shell arithmetic on the values: a component beyond the signed
+# 64-bit range would wrap there. Leading zeros are dropped, the longer number
+# is the greater, and numbers of one length compare digit by digit, which for
+# ASCII digits in the C locale is their numeric order.
+# Usage: order="$(rs_decimal_order <a> <b>)"
+rs_decimal_order() {
+	local a="$1" b="$2"
+	local LC_ALL=C
+	while [[ "$a" == 0?* ]]; do a="${a#0}"; done
+	while [[ "$b" == 0?* ]]; do b="${b#0}"; done
+	if ((${#a} > ${#b})); then
+		echo gt
+	elif ((${#a} < ${#b})); then
+		echo lt
+	elif [[ "$a" > "$b" ]]; then
+		echo gt
+	elif [[ "$a" < "$b" ]]; then
+		echo lt
+	else
+		echo eq
+	fi
+}
+
 # Return 0 when stable version <a> is higher than stable version <b>, 1 when
 # it is not. A version with a prerelease on either side is never "higher": a
-# prerelease is not a bump of the stable line (#1870).
+# prerelease is not a bump of the stable line (#1870). Components of any
+# length compare correctly (rs_decimal_order).
 # Usage: rs_stable_version_higher <a> <b>
 rs_stable_version_higher() {
 	local a="$1" b="$2" i
@@ -266,12 +291,10 @@ rs_stable_version_higher() {
 	IFS=. read -r -a x <<<"$a"
 	IFS=. read -r -a y <<<"$b"
 	for i in 0 1 2; do
-		# Base 10: a component with a leading zero is not octal.
-		if ((10#${x[i]} > 10#${y[i]})); then
-			return 0
-		elif ((10#${x[i]} < 10#${y[i]})); then
-			return 1
-		fi
+		case "$(rs_decimal_order "${x[i]}" "${y[i]}")" in
+		gt) return 0 ;;
+		lt) return 1 ;;
+		esac
 	done
 	return 1
 }
@@ -291,6 +314,55 @@ rs_latest_stable_tag() {
 			return 0
 		fi
 	done <<<"$tags"
+}
+
+# Print the release baseline of <ref> (#1870): "<tag>@<commit>" for the newest
+# stable <prefix>X.Y.Z tag reachable from it, with the commit the tag peels
+# to, or "none" when no such tag is reachable. The version, the changelog and
+# every "since the last release" range of a run start at this tag, so a run
+# records it when it computes and compares it again before it publishes: a
+# tag that appeared, moved or went away in between means the prepared content
+# was built from another starting point. Fails on a read error.
+# Usage: baseline="$(rs_release_baseline <ref> <tag-prefix>)" || exit 1
+rs_release_baseline() {
+	local ref="$1" prefix="$2" tag sha rc=0
+	tag="$(rs_latest_stable_tag "$ref" "$prefix")" || return 1
+	if [[ -z "$tag" ]]; then
+		echo none
+		return 0
+	fi
+	sha="$(rs_tag_commit "$tag")" || rc=$?
+	if ((rc == 1)); then
+		rs_fail "release tag unreadable" "tag ${tag} went away while it was read"
+	fi
+	((rc == 0)) || return 1
+	printf '%s@%s\n' "$tag" "$sha"
+}
+
+# Return 0 when the value is a release baseline as rs_release_baseline prints
+# it: "none", or "<tag>@<full commit SHA>".
+rs_valid_baseline() {
+	[[ "$1" == "none" ]] && return 0
+	[[ "$1" == ?*@* ]] && rs_valid_sha "${1##*@}"
+}
+
+# Print the commit branch <branch> points at on origin, read live. Returns 0
+# with the SHA, 1 when origin has no such branch, 2 (after a failure) when
+# origin or its reply cannot be read.
+# Usage: head="$(rs_remote_branch_head <branch>)"; rc=$?
+rs_remote_branch_head() {
+	local branch="$1" listing sha rc=0
+	if ! listing="$(rs_git ls-remote origin "refs/heads/${branch}" 2>&1)"; then
+		rs_fail "remote unreadable" "could not read refs/heads/${branch} from origin: ${listing}"
+		return 2
+	fi
+	sha="$(rs_listing_sha "$listing" "refs/heads/${branch}")" || rc=$?
+	((rc == 1)) && return 1
+	if ((rc != 0)); then
+		rs_fail "remote unreadable" "unexpected ls-remote listing for refs/heads/${branch}"
+		return 2
+	fi
+	printf '%s\n' "$sha"
 }
 
 # Print the commits after the newest stable tag up to and including <ref>

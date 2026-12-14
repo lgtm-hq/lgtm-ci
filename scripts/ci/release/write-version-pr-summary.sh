@@ -60,12 +60,15 @@ source "$LIB_DIR/github.sh"
 #   WINDOW_FAILURE_REASON - its failure-reason output
 #   SUPERSEDED_PR         - obsolete version PR the run retired
 #   SUPERSEDED_VERSION    - version that PR carried
+#   PUBLISH_STEP          - outcome of the supersede caller's publication
+#                           step (publish-version-pr.sh)
 : "${WINDOW_STEP:=}"
 : "${WINDOW_PROCEED:=}"
 : "${WINDOW_REASON:=}"
 : "${WINDOW_FAILURE_REASON:=}"
 : "${SUPERSEDED_PR:=}"
 : "${SUPERSEDED_VERSION:=}"
+: "${PUBLISH_STEP:=}"
 
 add_github_summary "## Version PR Summary"
 add_github_summary ""
@@ -115,6 +118,8 @@ else
 	fi
 	if [[ "$REVALIDATE_STEP" == "failure" ]]; then
 		add_github_summary "- **Pre-publication check:** FAILED (${FAILURE_REASON:-see the error of the step}): nothing was published"
+	elif [[ "$PUBLISH_STEP" == "failure" ]]; then
+		add_github_summary "- **Publication:** FAILED (${FAILURE_REASON:-see the error of the step}): a release branch that changed after the check was left as it is"
 	elif [[ "$VERIFY_STEP" == "failure" && -n "$FAILURE_REASON" ]]; then
 		add_github_summary "- **Failure reason:** ${FAILURE_REASON}"
 	fi

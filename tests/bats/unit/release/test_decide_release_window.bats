@@ -253,3 +253,49 @@ writes() {
 	assert_output --partial "https://ghe.example.test/${RS_REPO}/actions/runs/77"
 	refute_output --partial "github.com"
 }
+
+# --- the candidates a run outside the window goes on for ------------------------
+
+@test "open-candidate names the pull request the run goes on for: number, version and head" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_window push
+	assert_success
+	assert_line "reason=open-candidate"
+	assert_line "candidates=42:1.0.1:${HEAD_SHA}"
+	run grep -c "^candidates=42:1.0.1:${HEAD_SHA}$" "$GITHUB_OUTPUT"
+	assert_output "1"
+}
+
+@test "several open own PRs are all named, in number order, so a later change of any is seen" {
+	local other="2222222222222222222222222222222222222222"
+	rs_set_pulls "$(rs_pr_json 43 release/v1.1.0 "$other")" "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")" \
+		"$(rs_pr_json 44 release/v1.0.1 "$HEAD_SHA" mallory)"
+	run_window push
+	assert_success
+	assert_line "candidates=42:1.0.1:${HEAD_SHA} 43:1.1.0:${other}"
+}
+
+@test "an own PR with a head that is not a version is named with no version" {
+	rs_set_pulls "$(rs_pr_json 42 release/vnext "$HEAD_SHA")"
+	run_window push
+	assert_success
+	assert_line "candidates=42:-:${HEAD_SHA}"
+}
+
+@test "a scheduled, an urgent and a no-op run name no candidate: they are not bound to one" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.0.1 "$HEAD_SHA")"
+	run_window schedule
+	assert_success
+	refute_output --partial "candidates="
+	run_window workflow_dispatch URGENT=true URGENT_ACTORS=alice ACTOR=alice
+	assert_success
+	assert_line "reason=urgent"
+	refute_output --partial "candidates="
+	echo '[]' >"$RS_GH/pulls.json"
+	run_window push
+	assert_success
+	assert_line "reason=outside-window"
+	refute_output --partial "candidates="
+	run grep -c '^candidates=' "$GITHUB_OUTPUT"
+	assert_output "0"
+}

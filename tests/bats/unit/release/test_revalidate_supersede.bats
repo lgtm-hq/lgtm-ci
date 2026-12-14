@@ -43,7 +43,20 @@ open_patch_pr() {
 }
 
 calls() {
-	grep -E "$1" "$RS_GH/calls.log" || true
+	grep -E -- "$1" "$RS_GH/calls.log" || true
+}
+
+# The baseline the run recorded when it computed, for the checkout as it is.
+record_baseline() {
+	rs_record_baseline "$@"
+}
+
+# The commit list of own PR <number>: one commit <sha> as GitHub reports it.
+# Usage: pr_commit <number> <sha> <message> [author] [committer] [verified] [reason]
+pr_commit() {
+	local number="$1"
+	shift
+	rs_commit_json "$@" | jq -s '.' >"$RS_GH/commits-${number}.json"
 }
 
 # Line number of the first call matching <pattern>, or nothing.
@@ -419,7 +432,7 @@ call_line() {
 	rs_sync_work
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=publish in flight::the release of v1.0.1 is merged and its tag does not exist yet"
 	assert_output --partial "Re-run all jobs of this run once the tag exists"
@@ -436,7 +449,7 @@ call_line() {
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
 	jq -n '[{number: 41, head: {ref: "release/cli/v1.0.1"}}]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline cli/v)" TAG_PREFIX=cli/v BRANCH_PREFIX=release/cli/v BRANCH=release/cli/v1.1.0
 	assert_failure
 	assert_output --partial "::error title=publish in flight::the release of cli/v1.0.1 is merged and its tag does not exist yet, so version 1.1.0 would repeat its changes."
 	refute_output --partial "publish=true"
@@ -451,7 +464,7 @@ call_line() {
 	rs_sync_work
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_success
 	assert_line "publish=true"
 }
@@ -464,7 +477,7 @@ call_line() {
 	rs_sync_work
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_success
 	assert_line "publish=true"
 }
@@ -477,12 +490,12 @@ call_line() {
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
 	jq -n '[{number: 50, head: {ref: "release/actions-v2.0.1"}}]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_success
 	assert_line "publish=true"
 	# The same commit read as this family's own release would be in flight.
 	jq -n '[{number: 50, head: {ref: "release/v2.0.1"}}]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=publish in flight::the release of v2.0.1 "
 }
@@ -494,7 +507,7 @@ call_line() {
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
 	echo '[]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=publish in flight::"
 }
@@ -506,19 +519,19 @@ call_line() {
 	BASE="$(rs_remote_tip)"
 	TREE="$(rs_prepared_tree)"
 	echo 1 >"$RS_GH/commit-pulls.rc"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=release lookup failed::"
 	refute_output --partial "publish=true"
 	echo 0 >"$RS_GH/commit-pulls.rc"
 	echo '[{"number": 41}]' >"$RS_GH/commit-pulls.json"
-	run_revalidate PUBLISH_GUARD=true
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=release lookup unreadable::"
 }
 
 @test "publish guard: with nothing in flight the ordinary publish is unchanged" {
-	run_revalidate PUBLISH_GUARD=true BUMP_CHANGE=supersede
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)" BUMP_CHANGE=supersede
 	assert_success
 	assert_line "publish=true"
 	assert_line "outcome=publish"
@@ -546,4 +559,69 @@ call_line() {
 	run grep -F "pr close 41" "$RS_GH/calls.log"
 	assert_output --partial "https://ghe.example.test/${RS_REPO}/pulls?q=is%3Apr+head%3Arelease%2Fv1.1.0"
 	refute_output --partial "https://github.com"
+}
+
+# --- publish guard: every page of a release commit's pull requests ------------
+
+# 1.0.1 is merged and not tagged yet; a feature landed after it.
+untagged_release_then_feature() {
+	rs_land "chore(release): version 1.0.1 (#41)"
+	rs_land "feat: lands while 1.0.1 is being tagged"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+}
+
+# A full first page of associations with other branches.
+other_branches_page() {
+	jq -n '[range(0; 100) | {number: (. + 100), head: {ref: "backport/\(.)"}}]'
+}
+
+@test "publish guard: this family's release branch on a later page is still found: in flight" {
+	untagged_release_then_feature
+	{
+		other_branches_page
+		jq -n '[{number: 41, head: {ref: "release/v1.0.1"}}]'
+	} >"$RS_GH/commit-pulls.json"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::the release of v1.0.1 is merged and its tag does not exist yet"
+	refute_output --partial "publish=true"
+	# The whole list was asked for, not its first page.
+	[[ -n "$(calls '^api --paginate repos/[^ ]+/commits/[0-9a-f]+/pulls\?per_page=100$')" ]]
+}
+
+@test "publish guard: every page names other branches only: another family's release, not in flight" {
+	untagged_release_then_feature
+	{
+		other_branches_page
+		jq -n '[{number: 300, head: {ref: "release/actions-v1.0.1"}}]'
+	} >"$RS_GH/commit-pulls.json"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_success
+	assert_line "publish=true"
+}
+
+@test "publish guard: a malformed later page is red, never 'another family'" {
+	untagged_release_then_feature
+	{
+		other_branches_page
+		echo '[{"number": 41}]'
+	} >"$RS_GH/commit-pulls.json"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=release lookup unreadable::the pull request list of release commit"
+	assert_output --partial "has a malformed page or entry"
+	refute_output --partial "publish=true"
+}
+
+@test "publish guard: a request that fails after its first page is red, never 'another family'" {
+	untagged_release_then_feature
+	# gh printed one page and then failed on the next.
+	other_branches_page >"$RS_GH/commit-pulls.json"
+	echo 1 >"$RS_GH/commit-pulls.rc"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$(record_baseline)"
+	assert_failure
+	assert_output --partial "::error title=release lookup failed::"
+	refute_output --partial "publish=true"
 }

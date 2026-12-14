@@ -412,16 +412,47 @@ SUMMARY_WINDOW_ENV = {
     "WINDOW_FAILURE_REASON": "<steps.window.outputs.failure-reason>",
     "SUPERSEDED_PR": "<steps.revalidate.outputs.superseded-pr>",
     "SUPERSEDED_VERSION": "<steps.revalidate.outputs.superseded-version>",
+    "PUBLISH_STEP": "<steps.publish-pr.outcome>",
 }
 
 
-def _without_window_column(table: list[str]) -> list[str]:
-    """Return the rows of an ``if:`` table for an empty window decision.
+# The review round of #1870 added three more opt-in steps, none of which can
+# run under the defaults: "Record release baseline" in both computing jobs,
+# and for a supersede caller the publication script with its agent recheck,
+# in place of the create-pull-request action. What they hand on is empty
+# there: the baseline and the window's candidates reach the PR check and the
+# revalidation as empty values, prepare gains one more output, and the steps
+# that read the publication's pull request number read the action's first
+# and the script's second, which is always empty.
+BASELINE_STEP = "Record release baseline"
+PUBLISH_STEP = "Publish version PR from the validated head"
+PUBLISH_RECHECK = f"Recheck harden-runner agent before {PUBLISH_STEP}"
+PUBLISH_NUMBER = "steps.publish-pr.outputs.pull-request-number"
+PUBLISH_READERS = ("Verify published version PR", "Hold auto-merge off after a failure")
+CANDIDATE_ENV = {
+    "WINDOW_REASON": "<steps.window.outputs.reason>",
+    "WINDOW_CANDIDATES": "<steps.window.outputs.candidates>",
+}
+BASELINE_OUTPUT = "steps.baseline.outputs.baseline"
+STASH_GUARD_STEP = "Refuse a tooling-ref without the tooling stash script"
+NOT_SUPERSEDE = "inputs.bump-change != 'supersede' && "
 
-    The window step never runs under the defaults, so only the rows with an
-    empty ``proceed`` output can occur; that column is then dropped.
+
+def _without_empty_column(table: list[str], path: str) -> list[str]:
+    """Return the rows of an ``if:`` table where ``path`` is empty, without it.
+
+    The step that sets ``path`` never runs under the defaults, so only the
+    rows with an empty value can occur; that column is then dropped.
+
+    Args:
+        table: The truth table of one step.
+        path: The output of an opt-in step.
+
+    Returns:
+        The rows that can occur under the defaults, without that column.
     """
-    empty = f"{WINDOW_PROCEED}="
+    empty = f"{path}="
+    assert_that(",".join(table)).contains(empty)
     rows = [row.split(",") for row in table]
     return [
         ",".join(cell for cell in row if cell != empty) for row in rows if empty in row
@@ -431,21 +462,37 @@ def _without_window_column(table: list[str]) -> list[str]:
 def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     for job in COMPUTING_JOBS:
         steps = _steps(projection, job)
-        assert_that(steps).does_not_contain_key(WINDOW_STEP, LINK_STEP)
+        assert_that(steps).does_not_contain_key(WINDOW_STEP, LINK_STEP, BASELINE_STEP)
         version = steps[VERSION_STEP]
-        assert_that(",".join(version["if"])).contains(f"{WINDOW_PROCEED}=")
-        version["if"] = _without_window_column(version["if"])
-        assert_that(steps[PR_CHECK_STEP]["env"].pop("BUMP_CHANGE")).is_equal_to(
-            "refuse"
-        )
+        version["if"] = _without_empty_column(version["if"], WINDOW_PROCEED)
+        check = steps[PR_CHECK_STEP]["env"]
+        assert_that(check.pop("BUMP_CHANGE")).is_equal_to("refuse")
+        for name, placeholder in CANDIDATE_ENV.items():
+            assert_that(check.pop(name)).is_equal_to(placeholder)
     outputs = projection["jobs"]["prepare"]["outputs"]
     assert_that(outputs.pop("window-proceed")).is_equal_to(
         "${{ " + WINDOW_PROCEED + " }}",
     )
+    assert_that(outputs.pop("release-baseline")).is_equal_to(
+        "${{ " + BASELINE_OUTPUT + " }}",
+    )
     steps = _steps(projection, "version-pr")
+    assert_that(steps).does_not_contain_key(PUBLISH_STEP, PUBLISH_RECHECK)
     revalidate = steps[REVALIDATE_STEP]["env"]
     assert_that(revalidate.pop("BUMP_CHANGE")).is_equal_to("refuse")
     assert_that(revalidate.pop("PUBLISH_GUARD")).is_equal_to("false")
+    assert_that(revalidate.pop("RELEASE_BASELINE")).is_equal_to(
+        f"<{BASELINE_OUTPUT}>",
+    )
+    for name, placeholder in CANDIDATE_ENV.items():
+        assert_that(revalidate.pop(name)).is_equal_to(placeholder)
+    for name in PUBLISH_READERS:
+        steps[name]["if"] = _without_empty_column(steps[name]["if"], PUBLISH_NUMBER)
+    # The stash-script guard renders raw (it calls hashFiles): its leading
+    # clause, true for every caller but a supersede one, is dropped as text.
+    guard = steps[STASH_GUARD_STEP]
+    assert_that(guard["if"]).starts_with(f"raw: {NOT_SUPERSEDE}")
+    guard["if"] = guard["if"].replace(NOT_SUPERSEDE, "", 1)
     summary = steps[SUMMARY_STEP]["env"]
     for name, placeholder in SUMMARY_WINDOW_ENV.items():
         assert_that(summary.pop(name)).is_equal_to(placeholder)

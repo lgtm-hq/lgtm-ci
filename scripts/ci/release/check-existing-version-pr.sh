@@ -21,10 +21,26 @@
 # With BUMP_CHANGE=supersede (#1870) one own PR for a LOWER stable version is
 # not a conflict: the run goes on (pr-number empty, obsolete-pr-number and
 # obsolete-pr-version set) and revalidate-version-pr.sh retires that PR right
-# before it publishes the replacement. The only write here is with
-# HOLD_AUTO_MERGE=true: auto-merge is turned off on that PR and read back as
-# off, so it cannot merge while the replacement is built. A PR for a higher
-# version, or a prerelease on either side, is refused as before.
+# before it publishes the replacement. A PR for a higher version, or a
+# prerelease on either side, is refused as before.
+#
+# That PR must not merge while its replacement is built, so its merge queue
+# state is read here, before anything expensive (the hook job, the changelog,
+# the updaters): a PR that is in the queue, or whose queue state cannot be
+# read, stops the run red at once ("version PR queued", "merge queue
+# unreadable"), because it can merge from the queue whatever its auto-merge
+# says and the workflow never removes one from it. With HOLD_AUTO_MERGE=true
+# (the write token) its auto-merge is then turned off, read back as off, and
+# the queue is read once more. prepare holds a read-only token: it can stop
+# on a queued PR but cannot turn auto-merge off, so with a hook the PR stays
+# armed until the version-pr job, after the hook. Only the caller's branch
+# rule closes that gap; see "Merge-time protection" in
+# docs/reusable-workflows.md.
+#
+# With WINDOW_REASON=open-candidate (#1870) the run is outside its release
+# window and goes on only for the version PRs the window step saw
+# (WINDOW_CANDIDATES). When the open own PRs are no longer exactly those,
+# the run stops red ("release candidate changed"): it never creates one.
 #
 # Conflicts (another version, several) and the token:
 #   HOLD_AUTO_MERGE=true - (write token) turn auto-merge off and read it
@@ -44,8 +60,11 @@
 #   NEXT_VERSION   - Version this run computed
 #
 # Optional environment variables:
-#   REPO        - owner/name (default: GITHUB_REPOSITORY)
-#   BUMP_CHANGE - refuse (default) or supersede
+#   REPO              - owner/name (default: GITHUB_REPOSITORY)
+#   BUMP_CHANGE       - refuse (default) or supersede
+#   WINDOW_REASON     - reason output of decide-release-window.sh ("" without
+#                       a release window)
+#   WINDOW_CANDIDATES - its candidates output
 #
 # Outputs:
 #   pr-exists      - false (kept for the workflow's conditions)
@@ -77,6 +96,8 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 : "${BRANCH_PREFIX:=}"
 : "${NEXT_VERSION:=}"
 : "${BUMP_CHANGE:=refuse}"
+: "${WINDOW_REASON:=}"
+: "${WINDOW_CANDIDATES:=}"
 SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
 
 if [[ -z "$DEFAULT_BRANCH" || -z "$BRANCH_PREFIX" ]]; then
@@ -95,6 +116,16 @@ fi
 MATCHES="$(rs_own_version_prs "$REPO" "$DEFAULT_BRANCH" "$RELEASE_AUTHOR" "$BRANCH_PREFIX")" || exit 1
 COUNT=0
 [[ -n "$MATCHES" ]] && COUNT="$(grep -c . <<<"$MATCHES")"
+
+if [[ "$WINDOW_REASON" == "open-candidate" ]]; then
+	# Outside the window the run may only keep the PRs it saw current. A PR
+	# that took their place is not this run's to refresh or to leave armed.
+	if [[ -n "$MATCHES" && "${HOLD_AUTO_MERGE:-false}" == "true" &&
+		"$(rs_candidate_ids "$MATCHES")" != "$WINDOW_CANDIDATES" ]]; then
+		rs_hold_own_prs "$REPO" "$MATCHES" "$RELEASE_AUTHOR" "$BRANCH_PREFIX" "$DEFAULT_BRANCH" || exit 1
+	fi
+	rs_require_same_candidates "$WINDOW_CANDIDATES" "$MATCHES" || exit 1
+fi
 
 emit() {
 	set_github_output "pr-exists" "false"
@@ -121,11 +152,25 @@ if ((COUNT > 1)); then
 elif [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
 	if [[ "$BUMP_CHANGE" == "supersede" ]] && rs_stable_version_higher "$NEXT_VERSION" "$PR_VERSION"; then
 		# Not retired here (#1870): the close belongs right before
-		# publication, after the live state was read again. With the write
-		# token its auto-merge is turned off now, so it cannot merge under
-		# its lower version while this run builds the replacement.
+		# publication, after the live state was read again. But it must not
+		# merge under its lower version while this run builds the
+		# replacement, so the queue is read before anything is built.
+		STOPPED="Nothing was built or published. Remove #${PR_NUMBER} from the merge queue by hand, then re-run all jobs of this run"
 		if [[ "${HOLD_AUTO_MERGE:-false}" == "true" ]]; then
-			rs_hold_own_prs "$REPO" "$MATCHES" "$RELEASE_AUTHOR" "$BRANCH_PREFIX" "$DEFAULT_BRANCH" || exit 1
+			# Queue read, auto-merge off and read back, queue read again.
+			if ! rs_hold_one_outside_queue "$REPO" "$PR_NUMBER" "$RELEASE_AUTHOR" \
+				"${BRANCH_PREFIX}${PR_VERSION}" "$DEFAULT_BRANCH"; then
+				log_error "Obsolete version PR #${PR_NUMBER} for ${PR_VERSION} could not be held outside the merge queue. ${STOPPED}"
+				exit 1
+			fi
+		else
+			# Read-only token (prepare): it can stop, it cannot hold.
+			QUEUED="$(rs_pr_queued "$REPO" "$PR_NUMBER")" || exit 1
+			if [[ "$QUEUED" != "false" ]]; then
+				rs_fail "version PR queued" "obsolete version PR #${PR_NUMBER} for ${PR_VERSION} is in the merge queue and can still merge from it" \
+					"under its lower version; this run computed ${NEXT_VERSION}. ${STOPPED}"
+				exit 1
+			fi
 		fi
 		log_info "Version PR #${PR_NUMBER} for ${PR_VERSION} is obsolete: this run computed ${NEXT_VERSION}; it is retired before the replacement is published"
 		emit "" "" ""

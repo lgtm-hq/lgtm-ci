@@ -2116,12 +2116,12 @@ jobs:
 **What a run does with `release-window: scheduled`.** The step "Decide
 release window" runs first, before the release base is read:
 
-| Event                                                         | No own version PR open                | An own version PR is open                    |
-| ------------------------------------------------------------- | ------------------------------------- | -------------------------------------------- |
-| `schedule`                                                    | computes; opens the PR if one is due  | refreshes, supersedes or leaves it unchanged |
-| `workflow_dispatch` with `urgent-release`, actor listed       | as `schedule`                         | as `schedule`                                |
-| `workflow_dispatch` with `urgent-release`, actor not listed   | **red**, nothing read or written      | **red**, nothing read or written             |
-| any other (`push`, `workflow_run`, plain `workflow_dispatch`) | green no-op: "outside release window" | proceeds, to keep that PR current            |
+| Event                                                         | No own version PR open                      | An own version PR is open                                                                              |
+| ------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `schedule`                                                    | computes; opens the PR if one is due        | refreshes, supersedes or leaves it unchanged                                                           |
+| `workflow_dispatch` with `urgent-release`, actor listed       | as `schedule`                               | as `schedule`                                                                                          |
+| `workflow_dispatch` with `urgent-release`, actor not listed   | **red** at the window step; nothing to hold | **red** at the window step; with `auto-merge: true` the `hold-auto-merge` job turns its auto-merge off |
+| any other (`push`, `workflow_run`, plain `workflow_dispatch`) | green no-op: "outside release window"       | proceeds for that PR only: refreshes or supersedes it, and stops red if it is closed or replaced since |
 
 So several merges before the window produce no version PR and no release
 branch, and the window then opens exactly one PR on the current tip of the
@@ -2129,6 +2129,22 @@ default branch, holding all of them. A window with no releasable commit opens
 nothing ("no releasable commits found"). A run that proceeds goes through
 exactly the checks of a run without a window: the window decides when a PR is
 created and relaxes nothing.
+
+A run that proceeds on another event does so for the version PR the window
+step saw, and for nothing else. The step hands that PR's number, version and
+head to the later steps, and both "Check existing version PR" and
+"Revalidate before publishing" compare them with the open PRs again. When
+that PR was closed, merged, replaced or moved in between, the run stops red
+(`release-candidate-changed`) and creates nothing: opening a version PR
+belongs to the window. The one exception is the run's own doing: with
+`bump-change: supersede` it retires that very PR and then publishes its
+replacement.
+
+The refusal of an unlisted actor happens in the window step, which reads and
+writes nothing. The run is red all the same, and for a caller with
+`auto-merge: true` every red run starts the `hold-auto-merge` job: it turns
+auto-merge off on an open own version PR, and the next green run turns it on
+again.
 
 Keep the `push` trigger. Once a version PR is open, a later merge makes it
 stale: merged as it is, it would ship that commit outside its changelog and
@@ -2163,56 +2179,138 @@ until the next green run enables it again.
 **Bump changes (`bump-change: supersede`).** A version PR for `0.120.1` is
 open and a feature lands: the next run computes `0.121.0`. With the default
 `refuse` the run stops red (`other-version-pr-open`) and someone closes the
-PR by hand. With `supersede` the run does it. As soon as the `version-pr`
-job finds the obsolete PR ("Check existing version PR") it turns auto-merge
-off on it, so it cannot merge under its lower version while the replacement
-is built. The retirement itself happens in "Revalidate before publishing",
-right before the replacement is published and after the live state was read
-again:
+PR by hand. With `supersede` the run does it.
 
-1. it proves the open PR unmodified: exactly one commit, the PR head,
-   authored by the release App's bot, with the release subject;
-2. it refuses a PR in the merge queue, which could still merge from there;
-3. it turns auto-merge off, reads it back as off, and reads the merge queue
+First it keeps the obsolete PR from merging while the replacement is built.
+"Check existing version PR" reads that PR's merge queue state before
+anything expensive runs (the hook job, the changelog, the updaters). A PR
+that is in the queue, or whose queue state cannot be read, stops the run red
+at once (`version-pr-queued`, `merge-queue-unreadable`): it can merge from
+the queue whatever its auto-merge says, and the workflow never removes a PR
+from the queue. In the `version-pr` job the step then turns auto-merge off,
+reads it back as off and reads the queue once more. **Merge-time
+protection** below says what this hold cannot cover.
+
+The retirement itself happens in "Revalidate before publishing", right
+before the replacement is published and after the live state was read again:
+
+1. it reads the replacement's branch on the server. The branch must not
+   exist, or hold nothing but an earlier release commit of this workflow
+   (for example from a version PR someone closed by hand). A branch with
+   anything else on it, and no pull request to explain it, stops the run
+   (`release-branch-occupied`) before the open PR is touched;
+2. it proves the open PR unmodified: exactly one commit, the PR head, with
+   the release message and nothing after it, and proven to be the release
+   App's (see below);
+3. it refuses a PR in the merge queue, which could still merge from there;
+4. it turns auto-merge off, reads it back as off, and reads the merge queue
    once more;
-4. it closes the PR with a comment that names the new version and links the
+5. it closes the PR with a comment that names the new version and links the
    replacement's branch, and reads it back as closed and not merged;
-5. only then is one PR for the new version published, verified and (when
+6. only then is one PR for the new version published, verified and (when
    configured) given auto-merge. A later step adds the replacement's number
    to the retired PR.
 
 Any failure on the way leaves nothing published and the old PR with
 auto-merge off. Only a lower stable version is superseded: a PR for a higher
 version, or a prerelease on either side, is refused as before. With
-`supersede` an own PR for the same version is also refreshed only while it is
-unmodified; one that holds a commit the workflow did not write is refused
-(`version-pr-modified`) and its branch is never overwritten. The retired
-PR's branch is left in place.
+`supersede` an own PR for the same version is also refreshed, or reported
+unchanged, only while it is unmodified; one that holds a commit the workflow
+did not write is refused (`version-pr-modified`) and its branch is never
+overwritten. The retired PR's branch is left in place.
 
-Both opt-ins also turn on a guard against a **publish in flight**: when a
-release commit of the same tag family is merged and its tag does not exist
-yet, the run stops red (`publish-in-flight`) instead of computing a version
-beside it. Re-run it once the tag exists.
+**Whose commit it is.** A commit's author is whatever its writer typed, so
+the bot's name and the release subject prove nothing. With `supersede` a
+commit counts as the workflow's own only when GitHub reports its signature
+as verified and both its author and its committer are the release App's bot
+(or GitHub's `web-flow` as committer). GitHub signs a commit that way only
+when it was created through the API with the App's token and no custom
+author, which is how the workflow publishes. On github.com an unsigned
+commit that names the bot is therefore refused. A GitHub Enterprise Server
+instance without web commit signing reports no signature at all; there an
+unsigned own PR is accepted when GitHub's event record of the pull request
+shows that nobody but the App ever force-pushed, deleted or restored its
+head. A branch without a pull request has no such record: on such an
+instance a leftover release branch must be deleted by hand before its
+version can be published again.
+
+**Publication from the validated state only.** A `supersede` caller's
+version PR is published by `publish-version-pr.sh`, not by the
+`create-pull-request` action, which writes the release branch with whatever
+is there at that moment. The script makes the same signed commit through the
+API and then moves the branch only if it is still in the state the
+revalidation saw: not there yet, or at exactly the head that was checked.
+GitHub applies that condition itself, under its own lock on the branch. A
+commit that reached the branch in between is not overwritten: the run stops
+red (`release-branch-moved`), and the next run sees a PR that holds more
+than the workflow's commit and refuses it. A caller without `supersede`
+keeps the action and its behaviour.
+
+Both opt-ins also turn on two guards against publishing beside another
+release. **Publish in flight:** when a release commit of the same tag family
+is merged and its tag does not exist yet, the run stops red
+(`publish-in-flight`) instead of computing a version beside it. **Release
+baseline:** the run records the newest release tag and its commit right
+before it computes the version, and compares them again before it publishes.
+A release that was tagged in between (its version PR merged earlier, the tag
+arrived while this run prepared) would otherwise appear a second time in
+this run's changelog, with every other check reading the new, shorter range
+as clean; the run stops red (`release-baseline-changed`) instead. Re-run all
+jobs in both cases: the version is computed again from the current tag.
+
+**Merge-time protection.** The holds above are the workflow's best effort,
+not a guarantee. Between a merge to the
+default branch and the moment a run turns auto-merge off, an open version PR
+is still armed, and it is stale from that merge on. With a
+`version-update-script` the gap is longer: the `prepare` job holds a
+read-only token, so it can stop on a queued PR but cannot turn auto-merge
+off, and the PR stays armed until the `version-pr` job, after the hook has
+run. Only the caller's branch rules close this gap:
+
+- **Require branches to be up to date before merging** on the default
+  branch. A version PR built on an older tip then cannot merge, by hand or
+  by auto-merge, until a run has refreshed it. Callers that use
+  `auto-merge: true` with a release window or `supersede` should set it.
+- **A merge queue does not replace that rule.** The queue rebuilds a PR on
+  the newest tip without asking whether its version and changelog still fit,
+  and a PR already in the queue merges with auto-merge off. That is why a
+  queued obsolete PR stops the run instead of being retired, and why someone
+  has to take it out of the queue by hand.
 
 **Several tag families in one repository.** A caller that also releases
 another family (for example `tag-prefix: actions-v`) keeps that family's
 timing: own version PRs are matched by `<release-branch-prefix><tag-prefix>`,
-the version comes from this family's tags, and the publish guard ignores a
-release commit that came from another family's release branch. The window of
-one family never creates, refreshes, retires or delays the other's PR.
+the release baseline and the publish guard read this family's tags only, and
+the guard ignores a release commit that came from another family's release
+branch. The window of one family never creates, refreshes, retires or delays
+the other's PR.
+
+The automatic version (`bump: auto-from-commits`) is narrower than that: it
+is computed from the newest stable `vX.Y.Z` (or bare `X.Y.Z`) tag whatever
+`tag-prefix` is set, so it follows a family's own tags only for the default
+`tag-prefix: v`. Tags with another prefix never enter it, which is what
+keeps a `v` family's version independent of an `actions-v` family's
+releases. A family with another prefix is not computed from its own tags:
+give it its version with `bump: explicit`, and do not combine a release
+window with the automatic bump for it.
 
 **Recovery.** Every state below is safe to leave: nothing wrong can merge or
 be tagged from it.
 
-| State                                                                                     | What is there                                             | Recovery                                                                                                                    |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| A scheduled run failed before publishing (`default-branch-moved`, `publish-in-flight`, …) | nothing published                                         | **Re-run all jobs** of that run: the event is still `schedule`                                                              |
-| GitHub dropped the scheduled run                                                          | nothing; the commits wait                                 | the next window, or an urgent dispatch                                                                                      |
-| Interrupted after the old PR's auto-merge was turned off                                  | old PR open, auto-merge off                               | any next run: an open own PR makes every event proceed, and the retirement is repeated from a fresh read                    |
-| Interrupted between retirement and replacement                                            | old PR closed, no version PR open                         | the next window or an urgent dispatch publishes the replacement; re-running a `push` run does not, it is outside the window |
-| `version-pr-modified`                                                                     | the PR untouched, auto-merge off                          | move its extra changes to the default branch through their own PR, close it, then re-run                                    |
-| `obsolete-version-pr-merged`                                                              | the old version's release commit is on the default branch | let it be tagged, then re-run: the next version is computed from that tag                                                   |
-| Unauthorized urgent dispatch                                                              | nothing published; auto-merge off with `auto-merge: true` | a listed actor dispatches, or wait for the window                                                                           |
+| State                                                                                     | What is there                                                                    | Recovery                                                                                                                    |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A scheduled run failed before publishing (`default-branch-moved`, `publish-in-flight`, …) | nothing published                                                                | **Re-run all jobs** of that run: the event is still `schedule`                                                              |
+| GitHub dropped the scheduled run                                                          | nothing; the commits wait                                                        | the next window, or an urgent dispatch                                                                                      |
+| Interrupted after the old PR's auto-merge was turned off                                  | old PR open, auto-merge off                                                      | any next run: an open own PR makes every event proceed, and the retirement is repeated from a fresh read                    |
+| Interrupted between retirement and replacement                                            | old PR closed, no version PR open                                                | the next window or an urgent dispatch publishes the replacement; re-running a `push` run does not, it is outside the window |
+| `version-pr-modified`                                                                     | the PR untouched, auto-merge off                                                 | move its extra changes to the default branch through their own PR, close it and delete its branch, then re-run              |
+| `release-baseline-changed`                                                                | nothing published                                                                | a release was tagged while the run prepared: **re-run all jobs**, the version is computed again from that tag               |
+| `release-candidate-changed`                                                               | nothing published; no version PR was created                                     | the PR the run was keeping current was closed or replaced: the next window or an urgent dispatch opens one                  |
+| `version-pr-queued`                                                                       | the obsolete PR in the merge queue, untouched; nothing built                     | take it out of the queue by hand, then re-run all jobs                                                                      |
+| `release-branch-occupied`                                                                 | a release branch with no pull request that the workflow did not write; untouched | move what it holds elsewhere, delete or rename the branch, then re-run all jobs                                             |
+| `release-branch-moved`                                                                    | the release branch changed after the validation; it was not overwritten          | look at what is on the branch, then re-run all jobs: the run refuses a PR that holds more than its own commit               |
+| `obsolete-version-pr-merged`                                                              | the old version's release commit is on the default branch                        | let it be tagged, then re-run: the next version is computed from that tag                                                   |
+| Unauthorized urgent dispatch                                                              | nothing published; auto-merge off with `auto-merge: true`                        | a listed actor dispatches, or wait for the window                                                                           |
 
 **Rollback.** Remove `release-window` and `bump-change` (and the `schedule`
 trigger and dispatch input, if nothing else uses them). The next run behaves

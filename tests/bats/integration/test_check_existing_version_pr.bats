@@ -341,3 +341,170 @@ run_check_pr() {
 	assert_failure
 	assert_output --partial "::error title=bump-change unknown::"
 }
+
+# --- #1870: the obsolete PR and the merge queue ---------------------------------
+
+# The merge-queue reply for own PR #43 when it is queued.
+queued_43() {
+	jq -n '{data: {repository: {pullRequest: {number: 43, mergeQueueEntry: {position: 1, state: "QUEUED"}}}}}'
+}
+
+obsolete_pr_43() {
+	rs_set_pulls "$(rs_pr_json 43 release/v1.0.1 "$SHA1" "$RS_BOT" "$RS_REPO" main "${1:-on}")"
+}
+
+writes() {
+	grep -E '^pr ' "$RS_GH/calls.log" || true
+}
+
+queue_reads() {
+	grep -c '^api graphql ' "$RS_GH/calls.log" || true
+}
+
+@test "#1870 supersede: the queue is read before auto-merge is turned off on the obsolete PR, and once more after" {
+	obsolete_pr_43
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_success
+	assert_line "obsolete-pr-number=43"
+	local first write last
+	first="$(grep -n '^api graphql ' "$RS_GH/calls.log" | head -n 1 | cut -d: -f1)"
+	write="$(grep -n -- '--disable-auto' "$RS_GH/calls.log" | cut -d: -f1)"
+	last="$(grep -n '^api graphql ' "$RS_GH/calls.log" | tail -n 1 | cut -d: -f1)"
+	((first < write && write < last))
+}
+
+@test "#1870 supersede: an obsolete PR already in the merge queue stops the run before anything is built" {
+	obsolete_pr_43 off
+	queued_43 >"$RS_GH/queue-43.json"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=version PR queued::version PR #43 is in the merge queue and can still merge from it"
+	assert_output --partial "Obsolete version PR #43 for 1.0.1 could not be held outside the merge queue. Nothing was built or published. Remove #43 from the merge queue by hand"
+	refute_output --partial "obsolete-pr-number="
+	refute_output --partial "pr-exists="
+	assert_equal "$(writes)" ""
+	run grep -c '^failure-reason=version-pr-queued$' "$GITHUB_OUTPUT"
+	assert_output "1"
+}
+
+@test "#1870 supersede in prepare (read-only token): an obsolete PR in the merge queue stops the run before the hook job" {
+	obsolete_pr_43
+	queued_43 >"$RS_GH/queue-43.json"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=version PR queued::obsolete version PR #43 for 1.0.1 is in the merge queue and can still merge from it under its lower version; this run computed 1.1.0."
+	assert_output --partial "Nothing was built or published"
+	refute_output --partial "obsolete-pr-number="
+	refute_output --partial "pr-conflict"
+	assert_equal "$(writes)" ""
+}
+
+@test "#1870 supersede in prepare (read-only token): an obsolete PR outside the queue is read once and nothing is written" {
+	obsolete_pr_43
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_success
+	assert_line "obsolete-pr-number=43"
+	assert_equal "$(queue_reads)" "1"
+	assert_equal "$(writes)" ""
+	# It stays armed until the version-pr job: this token cannot hold it.
+	assert_equal "$(jq -r '.[0].auto_merge | tostring' "$RS_GH/pulls.json")" '{"merge_method":"squash"}'
+}
+
+@test "#1870 supersede: a merge queue that cannot be read is red with either token, never 'not queued'" {
+	obsolete_pr_43
+	echo 1 >"$RS_GH/queue-43.rc"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=merge queue unreadable::"
+	refute_output --partial "obsolete-pr-number="
+	assert_equal "$(writes)" ""
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=merge queue unreadable::"
+	echo 0 >"$RS_GH/queue-43.rc"
+	echo '{"data": {"repository": {"pullRequest": {"number": 43}}}}' >"$RS_GH/queue-43.json"
+	run_check_pr BUMP_CHANGE=supersede DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "the merge queue state of pull request #43 came back without the expected fields"
+	refute_output --partial "obsolete-pr-number="
+}
+
+@test "#1870 supersede: an obsolete PR that enters the queue while auto-merge is turned off stops the run" {
+	obsolete_pr_43
+	queued_43 >"$RS_GH/queue-43.next.json"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=version PR queued::"
+	refute_output --partial "obsolete-pr-number="
+	# The hold itself took effect before the second queue read.
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+}
+
+@test "#1870 without supersede the merge queue is not read here, as before" {
+	obsolete_pr_43
+	run_check_pr HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=other version PR open::"
+	assert_equal "$(queue_reads)" "0"
+}
+
+@test "#1870 supersede: an own PR for the same version is not an obsolete one: no queue read here" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
+	run_check_pr BUMP_CHANGE=supersede HOLD_AUTO_MERGE=true
+	assert_success
+	assert_line "pr-number=42"
+	assert_equal "$(queue_reads)" "0"
+}
+
+# --- #1870: the candidate of a run outside its window ---------------------------
+
+@test "#1870 outside the window: the PR the window step saw is still the open one: the run goes on" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA1")"
+	run_check_pr WINDOW_REASON=open-candidate WINDOW_CANDIDATES="42:1.1.0:${SHA1}"
+	assert_success
+	assert_line "pr-number=42"
+}
+
+@test "#1870 outside the window: the candidate was closed since the window step: red, nothing is created" {
+	run_check_pr WINDOW_REASON=open-candidate WINDOW_CANDIDATES="42:1.1.0:${SHA1}" HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::this run is outside the release window and went on only to keep version PR #42 (1.1.0 at ${SHA1}) current"
+	assert_output --partial "the open version PRs are now: none"
+	refute_output --partial "pr-exists="
+	run grep -c '^failure-reason=release-candidate-changed$' "$GITHUB_OUTPUT"
+	assert_output "1"
+}
+
+@test "#1870 outside the window: another PR took the candidate's place: it is disarmed with the write token, then red" {
+	rs_set_pulls "$(rs_pr_json 44 release/v1.1.0 "$SHA2" "$RS_BOT" "$RS_REPO" main on)"
+	run_check_pr WINDOW_REASON=open-candidate WINDOW_CANDIDATES="42:1.1.0:${SHA1}" HOLD_AUTO_MERGE=true
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::"
+	assert_output --partial "the open version PRs are now: #44 (1.1.0 at ${SHA2})"
+	refute_output --partial "pr-number="
+	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-44.json")" "null"
+}
+
+@test "#1870 outside the window: a moved candidate head is red in prepare without a write" {
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$SHA2" "$RS_BOT" "$RS_REPO" main on)"
+	run_check_pr WINDOW_REASON=open-candidate WINDOW_CANDIDATES="42:1.1.0:${SHA1}" DEFER_CONFLICTS=true
+	assert_failure
+	assert_output --partial "::error title=release candidate changed::"
+	assert_equal "$(writes)" ""
+}
+
+@test "#1870 outside the window without a candidate list is red, never 'free to create'" {
+	run_check_pr WINDOW_REASON=open-candidate
+	assert_failure
+	assert_output --partial "::error title=release candidate unknown::"
+	refute_output --partial "pr-exists="
+}
+
+@test "#1870 a scheduled or urgent run is not bound to a candidate" {
+	run_check_pr WINDOW_REASON=scheduled
+	assert_success
+	assert_line "pr-number="
+	run_check_pr WINDOW_REASON=urgent WINDOW_CANDIDATES="42:1.1.0:${SHA1}"
+	assert_success
+	assert_line "pr-number="
+}

@@ -829,7 +829,9 @@ entries:
           defaults keep the proven path"
       - "The opt-in release window and bump-change inputs (`release-window`, `urgent-release`,
           `urgent-release-actors`, `bump-change`, #1870) have no fixture run; their defaults keep
-          the proven path"
+          the proven path. `bump-change: supersede` publishes through `publish-version-pr.sh`
+          in place of the create-pull-request action; that publication has only run against
+          a local git remote and a stubbed API"
       - "Stable covers calls without `version-update-script`. The hook path FAILS at `ea934b16`
           (fixture `release-benign-hook.yml`, run 37756136378): the hook job's `git add` exits 1 when
           the consumer's `.gitignore` lists `.lgtm-ci-tooling`. It was last green at the #1097 head

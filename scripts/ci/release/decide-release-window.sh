@@ -13,13 +13,22 @@
 #     is open                            -> proceed=true  reason=open-candidate
 #       (the open PR is refreshed, superseded or refused as usual: a
 #        candidate that exists is never left stale until the next window)
+#       candidates=<number>:<version>:<head-sha> ... names the pull requests
+#       the run goes on for. That permission covers them and nothing else:
+#       check-existing-version-pr.sh and revalidate-version-pr.sh stop the
+#       run ("release candidate changed") when the open own PRs are no
+#       longer exactly these, so a candidate closed or replaced after this
+#       step never lets a run create a version PR outside the window.
 #   any other event, no own version PR   -> proceed=false reason=outside-window
 #       (green no-op: the commits wait for the next window)
 #
-# Red, with nothing written:
+# Red, with nothing written by this step:
 #   urgent-release without release-window, or on an event other than
 #   workflow_dispatch; an actor that is not listed; an empty or malformed
 #   urgent-release-actors; an unknown release-window; an unreadable PR list.
+# For a caller with auto-merge: true the red run then starts the workflow's
+# hold-auto-merge job, which turns auto-merge off on every open own version
+# PR, as after any red run.
 #
 # The urgent override is logged: a notice names the actor and the run, and
 # the step summary repeats it. The actor is github.triggering_actor, so a
@@ -48,7 +57,8 @@
 #   PREPARE_PROCEED - prepare's proceed output ("" when prepare did not run)
 #   REPO            - owner/name (default: GITHUB_REPOSITORY)
 #
-# Outputs: proceed, reason, failure-reason (on failure)
+# Outputs: proceed, reason, candidates (with reason=open-candidate),
+# failure-reason (on failure)
 
 set -euo pipefail
 
@@ -176,6 +186,11 @@ if [[ -n "$OWN" && "$PREPARE_PROCEED" != "false" ]]; then
 	NUMBERS="$(cut -d' ' -f1 <<<"$OWN" | sed 's/^/#/' | tr '\n' ' ')"
 	log_info "Outside the release window, but version PR ${NUMBERS}is open: it is kept current"
 	emit "true" "open-candidate"
+	# The run goes on for these pull requests only: the later steps compare
+	# the open own PRs with this list and stop when it no longer matches.
+	CANDIDATES="$(rs_candidate_ids "$OWN")"
+	set_github_output "candidates" "$CANDIDATES"
+	echo "candidates=$CANDIDATES"
 	exit 0
 fi
 if [[ -n "$OWN" ]]; then

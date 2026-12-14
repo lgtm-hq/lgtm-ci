@@ -102,6 +102,13 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
         "Create the release and upload only missing assets",
     ),
     ("reusable-release-version-pr.yml", "version-pr", "Create or update version PR"),
+    # The same signed commit, branch and pull request for a supersede caller
+    # (#1870), written only from the validated branch state.
+    (
+        "reusable-release-version-pr.yml",
+        "version-pr",
+        "Publish version PR from the validated head",
+    ),
     ("reusable-release-version-pr.yml", "version-pr", "Enable auto-merge"),
     (
         "reusable-sbom-release-upload.yml",

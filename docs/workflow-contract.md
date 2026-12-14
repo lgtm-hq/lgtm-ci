@@ -3309,13 +3309,15 @@ that sets `release-window`.
 
 Opt-in through `release-window` and `bump-change`
 ([usage](reusable-workflows.md#release-window)). Under the default inputs the
-two added steps ("Decide release window", "Link superseded version PR") can
-never run, and what the existing steps gained is neutral: the version step's
-extra clause is true for an empty output, the PR check and the revalidation
-receive `BUMP_CHANGE=refuse` and `PUBLISH_GUARD=false`, and the summary
-receives empty values. `tests/python/test_release_version_pr_fold.py` compares
-the workflow rendered with the defaults against the frozen pre-change
-projection, step by step.
+added steps ("Decide release window", "Record release baseline", "Publish
+version PR from the validated head" with its agent recheck, "Link superseded
+version PR") can never run, and what the existing steps gained is neutral:
+the version step's extra clause is true for an empty output, the PR check
+and the revalidation receive `BUMP_CHANGE=refuse`, `PUBLISH_GUARD=false` and
+an empty baseline and candidate list, the publication action's extra clause
+is true, and the summary receives empty values.
+`tests/python/test_release_version_pr_fold.py` compares the workflow rendered
+with the defaults against the frozen pre-change projection, step by step.
 
 **Window decision.** `decide-release-window.sh` runs in `prepare` and in
 `version-pr`, before the release base is resolved, and writes nothing. It
@@ -3330,6 +3332,28 @@ candidate exists. `version-pr` keeps a no-op that `prepare` decided
 that run; an own PR that appeared in between belongs to the run that opened
 it.
 
+**Bound to the candidate.** With `reason=open-candidate` the step also
+outputs `candidates`: `<number>:<version>:<head-sha>` for each open own PR.
+"Check existing version PR" (both jobs) and "Revalidate before publishing"
+receive the reason and the list and require the open own PRs to be exactly
+those (`rs_require_same_candidates`); otherwise the step is red
+(`release-candidate-changed`, or `release-candidate-unknown` for an empty
+list) and no pull request is created. A scheduled or urgent run is not
+bound. The only path from an open-candidate run to a new pull request is the
+revalidation's own retirement of that candidate.
+
+**Release baseline.** With either opt-in, `record-release-baseline.sh` runs
+right before "Calculate next version" in both jobs, with no token and no
+fetch in between, and outputs `baseline`: `<tag>@<commit>` for the newest
+stable `<tag-prefix>X.Y.Z` tag reachable from the release base, or `none`.
+`version-pr` refuses a baseline other than the one `prepare` recorded
+(`needs.prepare.outputs.release-baseline`), before it applies the hook's
+changes. The revalidation requires the baseline whenever `PUBLISH_GUARD` is
+on, mirrors the tags again and compares; a tag that appeared, moved or went
+away is red (`release-baseline-changed`). The comparison runs after the
+checks of the version's own tag and of the default-branch tip, so a tag that
+releases this very version is still the green `already-tagged`.
+
 **Serialization.** Unchanged: `version-pr` runs in the per-repository group
 `reusable-release-version-pr-<repository>` with `cancel-in-progress: false`.
 A run that waited in the group reads the live tip, the tags and the open PRs
@@ -3337,21 +3361,60 @@ again before it writes.
 
 **One candidate.** A caller with `bump-change: supersede` retires an obsolete
 own PR in "Revalidate before publishing", after the default branch, the tags,
-the release branch and the open PRs were read again and before
-`create-pull-request` runs. The sequence (`rs_retire_obsolete_pr`) is: commit
+the release branch and the open PRs were read again and before anything is
+published. The sequence is: the replacement's branch read from the server
+and required to be absent or an earlier release commit of this workflow
+(`rs_require_own_release_commit`), then (`rs_retire_obsolete_pr`) commit
 list read and checked, merge-queue read, auto-merge off and read back,
 identity and head re-read, close, read back as closed and not merged. Two own
 version PRs open at once are never resolved by the workflow: that state is red
 (`several-version-prs-open`), as before.
 
+**Early hold.** For that obsolete PR, "Check existing version PR" reads the
+merge queue before anything is built. Queued or unreadable is red in both
+jobs. In `version-pr` (write token) it then runs the same sequence as the
+`hold-auto-merge` job (`rs_hold_one_outside_queue`): queue read, auto-merge
+off and read back, queue read again. `prepare` (read-only token) only reads.
+
 **Ownership proof.** "Unmodified" is what GitHub reports for the pull
 request's commits (`GET /repos/{owner}/{repo}/pulls/{n}/commits`): exactly
-one, equal to the PR head, with `author.login` the release App's bot and the
-subject `chore(release): version <version>`. No signature and no committer are
-required, so the check behaves the same on GitHub Enterprise Server instances
-without web commit signing. Someone with write access who forges the bot as
-commit author is outside what this proves; the check keeps the workflow from
-overwriting or closing a PR that holds another person's work.
+one, equal to the PR head, whose message is `chore(release): version
+<version>` and nothing else, and which is proven to be the App's. It is
+checked before a PR is retired, before it is refreshed, and before it is
+reported `unchanged`. Proof is one of:
+
+- **signed:** `commit.verification.verified` is true, `author.login` is the
+  release App's bot and `committer.login` is the bot or `web-flow`. GitHub
+  verifies a signature against the committer, so a person's own signed
+  commit that names the bot as author has that person as committer and is
+  refused, and a commit created through the API with a custom author is not
+  signed at all.
+- **recorded:** only where `GITHUB_SERVER_URL` is not `https://github.com`,
+  for a commit with `verification.reason: unsigned` (an instance without web
+  commit signing): `GET /repos/{owner}/{repo}/issues/{n}/events` shows no
+  `head_ref_force_pushed`, `head_ref_deleted` or `head_ref_restored` event
+  by anyone but the App. On github.com an unsigned commit is refused.
+
+A release branch with no open pull request is checked through
+`GET /repos/{owner}/{repo}/commits/{sha}` and accepted only when signed, with
+the release message alone and exactly one parent that is in the history of
+the release base.
+
+**Publication.** A `supersede` caller publishes through
+`publish-version-pr.sh` ("Publish version PR from the validated head"), with
+its own pre-publish agent recheck; the `create-pull-request` step and the
+tooling stash before it are skipped for that caller. The script uploads the
+prepared tree through the Git data API (blobs, then the tree, whose SHA must
+equal the prepared tree), creates the commit through the API with no author
+or committer so GitHub signs it for the App, fetches that commit and moves
+the branch with `git push --force-with-lease=<branch>:<expected>`, where
+`<expected>` is the revalidation's `expected-head`: empty (the branch must
+not exist) or one commit. The server applies the condition under its lock on
+the ref. It then opens the pull request or updates the own one and adds the
+labels, and outputs what the action outputs (`pull-request-number`,
+`pull-request-head-sha`, `pull-request-url`, `pull-request-operation`). It
+uses the endpoints, the token and the hosts the action uses with
+`sign-commits: true`, plus a `git push` to the repository itself.
 
 **Publish in flight.** With either opt-in, the revalidation lists the release
 commits after the newest stable tag of this family whose
@@ -3361,18 +3424,25 @@ came from this family's release branch, or from no pull request at all, is a
 publish in flight and stops the run red. One that came only from other
 branches is another tag family's release and is ignored.
 
-| `failure-reason`                                          | Meaning                                                                                                                               | Recovery                                                                        |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `urgent-release-not-authorized`                           | `urgent-release` was passed by an actor who is not in `urgent-release-actors`, or the list is empty. Nothing was read or written      | a listed actor dispatches, or wait for the window                               |
-| `urgent-release-refused`                                  | `urgent-release` on an event other than `workflow_dispatch`, or with no triggering actor                                              | pass the caller's dispatch input only                                           |
-| `urgent-release-misconfigured`                            | `urgent-release` without `release-window`, a value that is not a boolean, or an entry of `urgent-release-actors` that is not a login  | fix the caller's inputs                                                         |
-| `release-window-unknown`, `bump-change-unknown`           | an input value the workflow does not support                                                                                          | use `scheduled` or leave empty; use `refuse` or `supersede`                     |
-| `version-pr-modified`                                     | with `supersede`: the own version PR holds a commit the workflow did not write. Its branch was not changed; auto-merge was turned off | move those changes to the default branch through their own PR, close it, re-run |
-| `version-pr-queued` (from "Revalidate before publishing") | the obsolete PR is in the merge queue and can still merge from it. It was not closed or dequeued                                      | remove it from the queue, then re-run all jobs                                  |
-| `obsolete-version-pr-merged`                              | the obsolete PR merged while it was being retired. Nothing was published                                                              | re-run all jobs once its tag exists                                             |
-| `version-pr-close-failed`                                 | GitHub refused to close the obsolete PR, or it is still open after the close. Auto-merge is off on it; nothing was published          | re-run all jobs                                                                 |
-| `publish-in-flight`                                       | a release of this tag family is merged and not tagged yet. Nothing was published                                                      | re-run all jobs once the tag exists                                             |
-| `release-lookup-failed`, `release-lookup-unreadable`      | the pull requests of an untagged release commit could not be read; never read as "nothing in flight"                                  | re-run all jobs                                                                 |
+| `failure-reason`                                                                                                 | Meaning                                                                                                                                                                                                                                                            | Recovery                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `urgent-release-not-authorized`                                                                                  | `urgent-release` was passed by an actor who is not in `urgent-release-actors`, or the list is empty. The step read and wrote nothing; with `auto-merge: true` the red run's `hold-auto-merge` job then turns auto-merge off on an open own version PR              | a listed actor dispatches, or wait for the window                                                     |
+| `urgent-release-refused`                                                                                         | `urgent-release` on an event other than `workflow_dispatch`, or with no triggering actor                                                                                                                                                                           | pass the caller's dispatch input only                                                                 |
+| `urgent-release-misconfigured`                                                                                   | `urgent-release` without `release-window`, a value that is not a boolean, or an entry of `urgent-release-actors` that is not a login                                                                                                                               | fix the caller's inputs                                                                               |
+| `release-window-unknown`, `bump-change-unknown`                                                                  | an input value the workflow does not support                                                                                                                                                                                                                       | use `scheduled` or leave empty; use `refuse` or `supersede`                                           |
+| `version-pr-modified`                                                                                            | with `supersede`: the own version PR holds a commit that is not proven to be the workflow's (a second commit, another message, another author, no valid signature of the App, or a head someone else moved). Its branch was not changed; auto-merge was turned off | move those changes to the default branch through their own PR, close it and delete its branch, re-run |
+| `version-pr-queued` (from "Check existing version PR" or "Revalidate before publishing")                         | the obsolete PR is in the merge queue and can still merge from it. It was not closed or dequeued, and nothing was built or published                                                                                                                               | remove it from the queue, then re-run all jobs                                                        |
+| `obsolete-version-pr-merged`                                                                                     | the obsolete PR merged while it was being retired. Nothing was published                                                                                                                                                                                           | re-run all jobs once its tag exists                                                                   |
+| `version-pr-close-failed`                                                                                        | GitHub refused to close the obsolete PR, or it is still open after the close. Auto-merge is off on it; nothing was published                                                                                                                                       | re-run all jobs                                                                                       |
+| `publish-in-flight`                                                                                              | a release of this tag family is merged and not tagged yet. Nothing was published                                                                                                                                                                                   | re-run all jobs once the tag exists                                                                   |
+| `release-lookup-failed`, `release-lookup-unreadable`                                                             | the pull requests of an untagged release commit could not be read; never read as "nothing in flight"                                                                                                                                                               | re-run all jobs                                                                                       |
+| `release-baseline-changed`                                                                                       | the newest release tag of this family, or the commit it points at, is not what it was when the version was computed. Nothing was published                                                                                                                         | re-run all jobs: the version is computed again from the current tag                                   |
+| `release-baseline-unreadable`                                                                                    | the publish guard is on and no baseline, or a malformed one, reached the step                                                                                                                                                                                      | re-run all jobs                                                                                       |
+| `release-candidate-changed`, `release-candidate-unknown`                                                         | the run is outside its window and the version PR it went on for is no longer the open one (or none was named). No pull request was created                                                                                                                         | the next window, or an urgent dispatch                                                                |
+| `release-branch-occupied`                                                                                        | with `supersede`: the release branch exists with no open version PR and its head is not provably an earlier release commit of the workflow. It was not overwritten and nothing was retired                                                                         | move what it holds elsewhere, delete or rename the branch, re-run all jobs                            |
+| `release-branch-moved`                                                                                           | the release branch is not in the state the revalidation saw (a commit was added, the branch was replaced, created or deleted). It was not overwritten and no pull request was opened or updated                                                                    | look at the branch, then re-run all jobs                                                              |
+| `prepared-tree-mismatch`, `release-commit-upload-failed`, `release-commit-failed`, `release-branch-write-failed` | the publication step could not store the prepared tree or the commit, or GitHub refused the branch update for another reason. The branch was not written                                                                                                           | re-run all jobs                                                                                       |
+| `version-pr-creation-failed`, `version-pr-update-failed`, `version-pr-label-failed`                              | the branch was written and the pull request could not be opened, updated or labelled. "Hold auto-merge off after a failure" holds an own PR on the branch                                                                                                          | re-run all jobs: the branch holds the workflow's own signed commit                                    |
 
 Green outcomes added: `outside-window` (no version PR is created), and a
 publication that reports `superseded-pr` with the retired PR's number. A
@@ -3386,6 +3456,27 @@ be excluded. Between the retirement and the publication no version PR is
 open; a run killed there leaves that state until the next window or an urgent
 dispatch. The retired PR's branch is not deleted, and nothing stops a person
 from reopening and merging a retired PR by hand.
+
+The hold on an obsolete PR starts when a run reaches it. From the merge that
+made the PR stale until then, and with a `version-update-script` until the
+`version-pr` job (the `prepare` job's token is read-only), the PR is still
+armed. Only a rule on the caller's default branch that requires branches to
+be up to date before merging keeps a stale version PR from merging in that
+time; a merge queue does not. See "Merge-time protection" in the
+[usage](reusable-workflows.md#release-window).
+
+The branch write is conditional; the pull request write after it is not part
+of the same operation. A commit that reaches the branch after the write is
+kept (nothing writes the branch again in that run) and shows up in the
+post-publication check as a head other than the published one. The release
+baseline is the newest tag of the configured `tag-prefix`; the automatic
+bump reads `vX.Y.Z` and bare `X.Y.Z` tags whatever the prefix, so the two
+are the same set only for the default prefix `v` in a repository without
+bare version tags. The "recorded" proof for an unsigned commit rests on the
+pull request's events from its creation on: a commit planted on the branch
+in the moment between the workflow's branch write and its pull request
+creation would not show there. It applies only to instances that do not sign
+web commits.
 
 <!-- markdownlint-enable MD013 -->
 

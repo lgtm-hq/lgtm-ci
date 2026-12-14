@@ -13,7 +13,6 @@ scripts' own behaviour is covered by the bats suites under
 
 from __future__ import annotations
 
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +20,17 @@ import gha_expr
 import pytest
 import yaml
 from assertpy import assert_that
+from release_version_pr_workflow import APP_TOKEN, COMPUTING_JOBS, RELEASE, TOOLING
+from release_version_pr_workflow import OPT_IN_DEFAULTS as DEFAULTS
+from release_version_pr_workflow import index as _index
+from release_version_pr_workflow import render as _render
+from release_version_pr_workflow import runs as _runs
+from release_version_pr_workflow import step as _step
+from release_version_pr_workflow import steps as _steps
+from release_version_pr_workflow import workflow as _workflow
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "reusable-release-version-pr.yml"
 CALLER = ROOT / ".github" / "workflows" / "release-version-pr.yml"
-RELEASE = ROOT / "scripts" / "ci" / "release"
-TOOLING = ".lgtm-ci-tooling/scripts/ci/release"
-COMPUTING_JOBS = ("prepare", "version-pr")
 WINDOW = "Decide release window"
 VERSION = "Calculate next version"
 PR_CHECK = "Check existing version PR"
@@ -37,57 +40,20 @@ VERIFY = "Verify published version PR"
 LINK = "Link superseded version PR"
 ENABLE = "Enable auto-merge"
 SUMMARY = "Write summary"
-APP_TOKEN = "${{ steps.app-token.outputs.token }}"
 OPT_IN_INPUTS = {
     "release-window": ("string", ""),
     "urgent-release": ("boolean", False),
     "urgent-release-actors": ("string", ""),
     "bump-change": ("string", "refuse"),
 }
-DEFAULTS: dict[str, Any] = {
-    "inputs.release-window": "",
-    "inputs.urgent-release": False,
-    "inputs.urgent-release-actors": "",
-    "inputs.bump-change": "refuse",
-}
 # Every event a caller can start the version PR workflow on.
 EVENTS = ("push", "schedule", "workflow_dispatch", "workflow_run")
-
-
-@cache
-def _workflow() -> dict[str, Any]:
-    document: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return document
 
 
 def _inputs() -> dict[str, Any]:
     # PyYAML reads the bare key ``on`` as a boolean; the workflow quotes it.
     inputs: dict[str, Any] = _workflow()["on"]["workflow_call"]["inputs"]
     return inputs
-
-
-def _steps(job: str) -> list[dict[str, Any]]:
-    steps: list[dict[str, Any]] = _workflow()["jobs"][job]["steps"]
-    return steps
-
-
-def _step(job: str, name: str) -> dict[str, Any]:
-    matches = [step for step in _steps(job) if step.get("name") == name]
-    assert_that(matches).described_as(f"{job}: {name}").is_length(1)
-    return matches[0]
-
-
-def _index(job: str, name: str) -> int:
-    return [step.get("name") for step in _steps(job)].index(name)
-
-
-def _runs(job: str, name: str, context: dict[str, Any]) -> bool:
-    condition = str(_step(job, name).get("if", "success()"))
-    return bool(gha_expr.evaluate(condition, context))
-
-
-def _render(value: str, context: dict[str, Any]) -> str:
-    return str(gha_expr.render(value, context))
 
 
 # --- inputs -------------------------------------------------------------------
@@ -174,7 +140,7 @@ def test_without_supersede_the_link_step_never_runs(superseded: str) -> None:
     """
     context = DEFAULTS | {
         "steps.revalidate.outputs.superseded-pr": superseded,
-        "steps.create-pr.outputs.pull-request-number": "43",
+        "steps.publish-pr.outputs.pull-request-number": "43",
         "steps.stash-tooling.outputs.digest": "",
     }
     assert_that(_runs("version-pr", LINK, context)).is_false()
@@ -264,10 +230,16 @@ def test_every_step_that_builds_or_publishes_needs_a_computed_version() -> None:
         if name.startswith(("Recheck harden-runner", "Notice skipped queued")):
             continue
         assert_that(condition).described_as(name).contains(needs_version)
-    # Review, auto-merge and the link all hang off a published or verified PR.
-    for name in (VERIFY, LINK):
-        condition = " ".join(str(_step("version-pr", name)["if"]).split())
-        assert_that(condition).contains("steps.create-pr.outputs.pull-request-number")
+    # Review, auto-merge and the link all hang off a published or verified PR:
+    # the action's for most callers, the publication script's for a
+    # supersede caller, who is the only one with a PR to link.
+    verify = " ".join(str(_step("version-pr", VERIFY)["if"]).split())
+    assert_that(verify).contains(
+        "steps.create-pr.outputs.pull-request-number",
+        "steps.publish-pr.outputs.pull-request-number",
+    )
+    link = " ".join(str(_step("version-pr", LINK)["if"]).split())
+    assert_that(link).contains("steps.publish-pr.outputs.pull-request-number")
     enable = " ".join(str(_step("version-pr", ENABLE)["if"]).split())
     assert_that(enable).contains("steps.verify-pr.outputs.ready == 'true'")
 
@@ -432,7 +404,7 @@ def test_the_link_step_runs_only_after_a_retirement_and_a_publication(
     context = DEFAULTS | {
         "inputs.bump-change": bump_change,
         "steps.revalidate.outputs.superseded-pr": superseded,
-        "steps.create-pr.outputs.pull-request-number": published,
+        "steps.publish-pr.outputs.pull-request-number": published,
         "steps.stash-tooling.outputs.digest": "",
     }
     assert_that(_runs("version-pr", LINK, context)).is_equal_to(expected)
@@ -443,7 +415,7 @@ def test_the_link_step_still_runs_after_a_failed_post_publication_check() -> Non
     context = DEFAULTS | {
         "inputs.bump-change": "supersede",
         "steps.revalidate.outputs.superseded-pr": "41",
-        "steps.create-pr.outputs.pull-request-number": "43",
+        "steps.publish-pr.outputs.pull-request-number": "43",
         "steps.stash-tooling.outputs.digest": "",
         "job.status": "failure",
     }
@@ -458,7 +430,7 @@ def test_the_link_step_needs_a_restored_tooling_checkout() -> None:
     context = DEFAULTS | {
         "inputs.bump-change": "supersede",
         "steps.revalidate.outputs.superseded-pr": "41",
-        "steps.create-pr.outputs.pull-request-number": "43",
+        "steps.publish-pr.outputs.pull-request-number": "43",
         "steps.stash-tooling.outputs.digest": "abc",
         "steps.restore-tooling.outcome": "failure",
     }
@@ -479,7 +451,7 @@ def test_the_link_step_sits_between_verification_and_auto_merge() -> None:
         "${{ steps.revalidate.outputs.superseded-pr }}",
     )
     assert_that(env["PR_NUMBER"]).is_equal_to(
-        "${{ steps.create-pr.outputs.pull-request-number }}",
+        "${{ steps.publish-pr.outputs.pull-request-number }}",
     )
 
 

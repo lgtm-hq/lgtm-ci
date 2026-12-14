@@ -266,3 +266,34 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
 	assert_success
 }
+
+@test "#1870 summary: a failed publication is named with its reason and never reads as created" {
+	run env WINDOW_STEP=success WINDOW_PROCEED=true WINDOW_REASON=open-candidate IS_RELEASE=false \
+		RELEASE_NEEDED=true NEXT_VERSION=1.1.0 BUMP_TYPE=minor REVALIDATE_STEP=success \
+		PUBLISH_OUTCOME=publish PUBLISH_STEP=failure FAILURE_REASON=release-branch-moved bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **PR:** not created"
+	assert_output --partial "- **Operation:** unknown"
+	assert_output --partial "- **Publication:** FAILED (release-branch-moved): a release branch that changed after the check was left as it is"
+}
+
+@test "#1870 summary: a release tagged before the hook's changes were applied is a failure before publishing" {
+	run env EARLY_FAILURE=true FAILURE_REASON=release-baseline-changed IS_RELEASE=false \
+		RELEASE_NEEDED=true NEXT_VERSION=1.1.0 bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "FAILED before publishing: release-baseline-changed."
+}
+
+@test "#1870 summary golden: an empty publication outcome leaves the created path byte for byte" {
+	run env PUBLISH_STEP= IS_RELEASE=false PR_EXISTS=false RELEASE_NEEDED=true NEXT_VERSION=1.4.0 \
+		BUMP_TYPE=minor PR_URL=https://github.com/org/repo/pull/99 PR_OP=created ECOSYSTEMS=python,npm \
+		bash "$SCRIPT"
+	assert_success
+	printf '%s\n' "## Version PR Summary" "" "- **Version:** 1.4.0" "- **Bump type:** minor" \
+		"- **PR:** https://github.com/org/repo/pull/99" "- **Operation:** created" \
+		"- **Ecosystems:** python,npm" >"${BATS_TEST_TMPDIR}/golden"
+	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
+	assert_success
+}

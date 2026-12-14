@@ -257,17 +257,27 @@ by_name = {step.get("name"): " ".join(str(step.get("if", "")).split()) for step 
 assert by_name["Write summary"].startswith("always() && ("), by_name["Write summary"]
 # Final fixes: the PR known last (publication, revalidation, first check),
 # or a publication that failed without a number.
-assert by_name["Hold auto-merge off after a failure"].startswith(
-    "failure() && ((steps.create-pr.outputs.pull-request-number"
-    " || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number) != ''"
-    " || steps.create-pr.outcome == 'failure') && ("
-), by_name["Hold auto-merge off after a failure"]
+# #1870: "publication" is the action's step or, for a supersede caller,
+# publish-pr; both are read wherever one was.
 # #910: review request and author lookup only after the post-publication check.
-assert by_name["Verify published version PR"].startswith(
-    "(steps.create-pr.outputs.pull-request-number != ''"
-    " || steps.revalidate.outputs.outcome == 'unchanged')"
-    " && steps.mq-check.outputs.queued != 'true' && !cancelled() && ("
-), by_name["Verify published version PR"]
+starts = {
+    "Hold auto-merge off after a failure": (
+        "failure() && ((steps.create-pr.outputs.pull-request-number"
+        " || steps.publish-pr.outputs.pull-request-number"
+        " || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number) != ''"
+        " || steps.create-pr.outcome == 'failure'"
+        " || steps.publish-pr.outcome == 'failure') && ("
+    ),
+    "Verify published version PR": (
+        "(steps.create-pr.outputs.pull-request-number != ''"
+        " || steps.publish-pr.outputs.pull-request-number != ''"
+        " || steps.revalidate.outputs.outcome == 'unchanged')"
+        " && steps.mq-check.outputs.queued != 'true' && !cancelled() && ("
+    ),
+}
+for name, start in starts.items():
+    if not by_name[name].startswith(start):
+        raise SystemExit(f"{name}: unexpected condition: {by_name[name]}")
 assert by_name["Request CODEOWNER review"].startswith(
     "steps.verify-pr.outputs.ready == 'true' && !cancelled() && ("
 ), by_name["Request CODEOWNER review"]
@@ -318,15 +328,29 @@ for job in ("prepare", "version-pr"):
     # #1870: also not outside a release window. The window step runs only
     # for callers that set release-window (or urgent-release); without it
     # the output is empty and the second clause is always true.
+    # tests/python/test_release_window_wiring.py evaluates these conditions;
+    # here they are pinned as text, with a message instead of a bare assert.
     version_if = " ".join(by_name["Calculate next version"]["if"].split())
-    assert version_if == (
-        "steps.guard.outputs.is-release-commit == 'false'"
-        " && steps.window.outputs.proceed != 'false'"
-    ), (job, version_if)
     window = by_name["Decide release window"]
-    assert window["id"] == "window", job
-    assert window["if"] == "inputs.release-window != '' || inputs.urgent-release", job
-    assert names.index("Decide release window") < names.index("Resolve release base"), job
+    pinned = {
+        "version step if": (
+            version_if,
+            "steps.guard.outputs.is-release-commit == 'false'"
+            " && steps.window.outputs.proceed != 'false'",
+        ),
+        "window step id": (window["id"], "window"),
+        "window step if": (
+            window["if"],
+            "inputs.release-window != '' || inputs.urgent-release",
+        ),
+        "window step before the release base": (
+            names.index("Decide release window") < names.index("Resolve release base"),
+            True,
+        ),
+    }
+    for what, (actual, expected) in pinned.items():
+        if actual != expected:
+            raise SystemExit(f"{job}: {what}: expected {expected!r}, got {actual!r}")
 
 # prepare chooses the base; the hook checks it out; version-pr is bound to it.
 assert jobs["prepare"]["outputs"]["base-sha"] == "${{ steps.base.outputs.base-sha }}"
@@ -417,9 +441,15 @@ for step in steps[:check]:
 # Fix round 1: the merge binds to the verified head; verify binds to the
 # head this run published or found unchanged.
 assert by_name["Enable auto-merge"]["env"]["HEAD_SHA"] == "${{ steps.verify-pr.outputs.head-sha }}"
-assert verify["env"]["EXPECTED_HEAD"] == (
-    "${{ steps.create-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}"
+# #1870: a supersede caller publishes through publish-pr; its head is read
+# after the action's (always empty for that caller) and before the PR's.
+expected_head = (
+    "${{ steps.create-pr.outputs.pull-request-head-sha"
+    " || steps.publish-pr.outputs.pull-request-head-sha"
+    " || steps.revalidate.outputs.pr-head }}"
 )
+if verify["env"]["EXPECTED_HEAD"] != expected_head:
+    raise SystemExit(f"Verify published version PR: EXPECTED_HEAD is {verify['env']['EXPECTED_HEAD']!r}")
 assert revalidate["env"]["PREPARED_TREE"] == "${{ steps.prepared-tree.outputs.tree }}"
 assert "skip-branch-update" not in cond("Revalidate before publishing")
 mq = by_name["Check version PR merge queue"]
@@ -525,10 +555,14 @@ assert names.index("Write summary") + 1 == names.index("Hold auto-merge off afte
 assert names[-1] == "Recheck harden-runner agent"
 assert names.index("Hold auto-merge off after a failure") == len(names) - 2
 assert hold["run"] == ".lgtm-ci-tooling/scripts/ci/release/hold-version-pr-auto-merge.sh"
-assert hold["env"]["PR_NUMBER"] == (
-    "${{ steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number"
-    " || steps.check-pr.outputs.pr-number }}"
+# #1870: the PR known last also counts when publish-pr published it.
+hold_number = (
+    "${{ steps.create-pr.outputs.pull-request-number"
+    " || steps.publish-pr.outputs.pull-request-number"
+    " || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}"
 )
+if hold["env"]["PR_NUMBER"] != hold_number:
+    raise SystemExit(f"Hold auto-merge off after a failure: PR_NUMBER is {hold['env']['PR_NUMBER']!r}")
 assert hold["env"]["BRANCH_PREFIX"] == "${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}"
 assert hold["env"]["GH_TOKEN"] == "${{ steps.app-token.outputs.token }}"
 # Final fixes (Opus F1): only a hook diff built in this run attempt.

@@ -29,13 +29,32 @@
 #       is in the merge queue, auto-merge turned off and read back, closed
 #       with a comment that points at the replacement, read back as closed
 #       and not merged. Then publish=true (superseded-pr, superseded-version).
-#       An own PR for the same version is refreshed only when it is proven
-#       unmodified; one that holds anything the workflow did not write is
-#       refused ("version PR modified") and its branch is never overwritten.
+#       An own PR for the same version is refreshed, or reported unchanged,
+#       only when it is proven unmodified; one that holds anything the
+#       workflow did not write is refused ("version PR modified") and its
+#       branch is never overwritten.
+#       The destination branch is read from origin before anything is
+#       retired or published. It must be absent, the head of the own PR that
+#       is refreshed, or (with no pull request on it) provably an earlier
+#       release commit of this workflow; anything else is refused ("release
+#       branch occupied"). What was found goes out as expected-head ("absent"
+#       or a SHA): publish-version-pr.sh moves the branch only from exactly
+#       that state, so a change after this step is never overwritten.
 #   PUBLISH_GUARD=true - a release commit of this tag family in the base's
 #       history whose tag does not exist yet is a publish in flight: red
 #       ("publish in flight"), because a version computed beside it would
 #       repeat its changes. A release of another tag family is ignored.
+#       RELEASE_BASELINE is then required: the newest release tag and its
+#       commit as record-release-baseline.sh saw them when the version was
+#       computed. A tag that appeared, moved or went away since is red
+#       ("release baseline changed"): the prepared files start from another
+#       release than the one that is newest now.
+#   WINDOW_REASON=open-candidate - the run is outside its release window and
+#       went on only for the version PRs the window step saw
+#       (WINDOW_CANDIDATES). The open own PRs must still be exactly those;
+#       otherwise red ("release candidate changed") and nothing is created.
+#       Only this step's own retirement of that candidate is followed by a
+#       new pull request.
 #
 # Everything else fails red with its own reason (failure-reason output). A
 # default branch that moved by an ordinary commit is red: the files were
@@ -52,15 +71,19 @@
 #   RELEASE_AUTHOR - Login of the release App's bot
 #
 # Optional environment variables:
-#   TAG_PREFIX    - Tag prefix (default: v)
-#   REPO          - owner/name (default: GITHUB_REPOSITORY)
-#   GH_TOKEN      - Token for git fetch and gh
-#   BUMP_CHANGE   - refuse (default) or supersede
-#   PUBLISH_GUARD - true refuses while another release is unpublished
-#                   (default false)
+#   TAG_PREFIX        - Tag prefix (default: v)
+#   REPO              - owner/name (default: GITHUB_REPOSITORY)
+#   GH_TOKEN          - Token for git fetch and gh
+#   BUMP_CHANGE       - refuse (default) or supersede
+#   PUBLISH_GUARD     - true refuses while another release is unpublished
+#                       (default false)
+#   RELEASE_BASELINE  - baseline output of record-release-baseline.sh;
+#                       required with PUBLISH_GUARD=true, checked when set
+#   WINDOW_REASON     - reason output of decide-release-window.sh
+#   WINDOW_CANDIDATES - its candidates output
 #
 # Outputs: publish, outcome, pr-number, pr-head, failure-reason, and with
-# BUMP_CHANGE=supersede superseded-pr, superseded-version
+# BUMP_CHANGE=supersede expected-head, superseded-pr, superseded-version
 
 set -euo pipefail
 
@@ -87,9 +110,16 @@ source "$LIB_DIR/release_supersede.sh"
 : "${RELEASE_AUTHOR:=}"
 : "${BUMP_CHANGE:=refuse}"
 : "${PUBLISH_GUARD:=false}"
+: "${RELEASE_BASELINE:=}"
+: "${WINDOW_REASON:=}"
+: "${WINDOW_CANDIDATES:=}"
 TAG_PREFIX="${TAG_PREFIX-v}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
+
+# The state the destination branch must still be in when it is written
+# (supersede only): "absent", or the commit it points at.
+EXPECTED_HEAD=""
 
 emit() {
 	set_github_output "publish" "$1"
@@ -100,6 +130,10 @@ emit() {
 	echo "outcome=$2"
 	echo "pr-number=$3"
 	echo "pr-head=$4"
+	if [[ "$1" == "true" && -n "$EXPECTED_HEAD" ]]; then
+		set_github_output "expected-head" "$EXPECTED_HEAD"
+		echo "expected-head=$EXPECTED_HEAD"
+	fi
 }
 
 RERUN="Nothing was published. Re-run all jobs of this run (not only the failed jobs): it recomputes on the current ${DEFAULT_BRANCH} tip."
@@ -131,6 +165,14 @@ if [[ "$BUMP_CHANGE" != "refuse" && "$BUMP_CHANGE" != "supersede" ]]; then
 fi
 if [[ "$PUBLISH_GUARD" != "true" && "$PUBLISH_GUARD" != "false" ]]; then
 	rs_fail "publish guard unknown" "PUBLISH_GUARD must be true or false, not '${PUBLISH_GUARD}'"
+	exit 1
+fi
+if [[ -n "$RELEASE_BASELINE" ]] && ! rs_valid_baseline "$RELEASE_BASELINE"; then
+	rs_fail "release baseline unreadable" "RELEASE_BASELINE '${RELEASE_BASELINE}' is neither none nor <tag>@<commit>"
+	exit 1
+fi
+if [[ "$PUBLISH_GUARD" == "true" && -z "$RELEASE_BASELINE" ]]; then
+	rs_fail "release baseline unreadable" "no release baseline was recorded when the version was computed, so a release tagged since cannot be told. ${RERUN}"
 	exit 1
 fi
 
@@ -204,6 +246,20 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 	exit 1
 fi
 
+if [[ -n "$RELEASE_BASELINE" ]]; then
+	# The tags were mirrored again above. Every range below starts at the
+	# newest release tag, so it must still be the tag the version and the
+	# changelog were computed from (#1870): with another one (a release
+	# tagged meanwhile, a tag moved or deleted) the ranges would look clean
+	# while the prepared files still hold what that release shipped.
+	NOW_BASELINE="$(rs_release_baseline "$BASE_SHA" "$TAG_PREFIX")" || exit 1
+	if [[ "$NOW_BASELINE" != "$RELEASE_BASELINE" ]]; then
+		rs_fail "release baseline changed" "version ${NEXT_VERSION} and its files were computed from release ${RELEASE_BASELINE}, and the newest ${TAG_PREFIX} release tag in the history of ${BASE_SHA} is now ${NOW_BASELINE}:" \
+			"a release was tagged, moved or removed while this run prepared, so its changelog and version start from the wrong release. ${RERUN}"
+		exit 1
+	fi
+fi
+
 PENDING="$(rs_release_commits "$NEXT_VERSION" "$BASE_SHA" "$TAG_PREFIX")" || exit 1
 if [[ -n "$PENDING" ]]; then
 	rs_fail "release pending" "commit $(tr '\n' ' ' <<<"$PENDING")already releases ${NEXT_VERSION} and ${TAG} does not exist yet." \
@@ -231,7 +287,38 @@ if [[ "$PUBLISH_GUARD" == "true" ]]; then
 fi
 
 rs_refuse_branch_collision "$REPO" "$DEFAULT_BRANCH" "$BRANCH" "$RELEASE_AUTHOR" || exit 1
+
+if [[ "$WINDOW_REASON" == "open-candidate" ]]; then
+	# Outside the window (#1870) this run may refresh or retire the version
+	# PR it was let through for, and nothing else. A candidate that was
+	# closed, merged or replaced since must not turn into a new pull request.
+	rs_require_same_candidates "$WINDOW_CANDIDATES" "$OWN" || exit 1
+fi
+
+# The destination branch as it is on origin now (supersede only), read
+# before anything is retired or published. Empty: origin has no such branch.
+DESTINATION=""
+if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+	rc=0
+	DESTINATION="$(rs_remote_branch_head "$BRANCH")" || rc=$?
+	((rc == 2)) && exit 1
+fi
+
+# With no own PR on the destination branch (a new pull request is about to
+# be opened from it): the branch must not exist, or hold nothing but an
+# earlier release commit of this workflow. Sets EXPECTED_HEAD.
+require_free_destination() {
+	[[ "$BUMP_CHANGE" == "supersede" ]] || return 0
+	if [[ -z "$DESTINATION" ]]; then
+		EXPECTED_HEAD="absent"
+		return 0
+	fi
+	rs_require_own_release_commit "$REPO" "$BRANCH" "$DESTINATION" "$RELEASE_AUTHOR" "$NEXT_VERSION" "$BASE_SHA" || exit 1
+	EXPECTED_HEAD="$DESTINATION"
+}
+
 if [[ -z "$OWN" ]]; then
+	require_free_destination
 	emit "true" "publish" "" ""
 	exit 0
 fi
@@ -246,7 +333,10 @@ if [[ "$PR_VERSION" != "$NEXT_VERSION" && "$BUMP_CHANGE" == "supersede" ]] &&
 	# The bump grew (#1870): the open PR would ship the newer commits under
 	# its lower version. It is retired first, and only then is one
 	# replacement published; a failure on the way leaves nothing published
-	# and the old PR with auto-merge off (hold_on_failure).
+	# and the old PR with auto-merge off (hold_on_failure). The replacement's
+	# branch is checked before the old PR is touched: a branch someone else
+	# holds must not cost the open PR its place.
+	require_free_destination
 	ENCODED_BRANCH="$(jq -rn --arg b "$BRANCH" '$b | @uri')" || ENCODED_BRANCH="$BRANCH"
 	RETIRED="Superseded by the release workflow: the changes on \`${DEFAULT_BRANCH}\` now need version ${NEXT_VERSION}, a higher bump than ${PR_VERSION}, so this pull request must not merge."
 	RETIRED+=" Auto-merge was turned off before it was closed. Its replacement is published from \`${BRANCH}\`: ${SERVER_URL}/${REPO}/pulls?q=is%3Apr+head%3A${ENCODED_BRANCH}"
@@ -278,6 +368,18 @@ if [[ "$(rs_local_git rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}^
 	rs_fail "release branch moved" "${BRANCH} changed while version PR #${PR_NUMBER} was read. ${RERUN}"
 	exit 1
 fi
+if [[ "$BUMP_CHANGE" == "supersede" ]]; then
+	if [[ "$DESTINATION" != "$PR_HEAD" ]]; then
+		rs_fail "release branch moved" "${BRANCH} was at ${DESTINATION:-no commit} and is at ${PR_HEAD} now: it changed while version PR #${PR_NUMBER} was read. ${RERUN}"
+		exit 1
+	fi
+	# Never overwrite what the workflow did not write (#1870), and never
+	# call it unchanged either: a head with this run's parent and tree can
+	# still be someone else's commit (an amended message, another author),
+	# and "unchanged" hands the PR to review and auto-merge as it is.
+	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
+	EXPECTED_HEAD="$PR_HEAD"
+fi
 PARENT="$(rs_local_git rev-parse --verify --quiet "${PR_HEAD}^1")" || PARENT=""
 if ! PR_TREE="$(rs_local_git rev-parse --verify --quiet "${PR_HEAD}^{tree}")"; then
 	rs_fail "release branch unreadable" "could not read the tree of ${PR_HEAD}"
@@ -287,10 +389,6 @@ if [[ "$PARENT" == "$BASE_SHA" && "$PR_TREE" == "$PREPARED_TREE" ]]; then
 	log_info "Version PR #${PR_NUMBER} already holds these changes on ${BASE_SHA}"
 	emit "false" "unchanged" "$PR_NUMBER" "$PR_HEAD"
 	exit 0
-fi
-if [[ "$BUMP_CHANGE" == "supersede" ]]; then
-	# Never overwrite what the workflow did not write (#1870).
-	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
 fi
 # The PR's branch is about to change: no earlier auto-merge may act on it.
 rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "$RELEASE_AUTHOR" "$BRANCH" "$DEFAULT_BRANCH" || exit 1
