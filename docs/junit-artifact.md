@@ -112,7 +112,8 @@ reports are readable does not change.
 
 What changes is the reason. When `tests` exceeds the test cases and either some case's last child is
 a `pytest.skip` after another outcome child (which only a teardown skip produces), or the excess
-equals the number of cases whose last child is a `pytest.skip`, the reason adds:
+matches all cases ending in `pytest.skip` alone or together with those ending in
+`pytest.xfail`, the reason names only the skips and adds:
 
 ```text
 r.xml: tests=6 but the report holds 3 test(s). Likely cause: a pytest.skip() raised in fixture

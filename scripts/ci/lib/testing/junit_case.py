@@ -91,12 +91,16 @@ def teardown_skip_cause(
     Returns:
         A sentence naming the cause, up to ``MAX_NAMED_IDS`` ids and the fix,
         when some case ends in a ``pytest.skip`` that follows another outcome
-        or the excess equals the number of cases that end in one; else "".
+        or the excess fits all final skips, alone or with final xfails; else "".
     """
     if extra <= 0:
         return ""
     ending = [case for case in cases if case.last_skip]
-    named = ending if extra == len(ending) else [c for c in ending if c.teardown_skip]
+    # A passing call can leave a single outcome for either teardown event.
+    # Count both kinds when they explain the entire excess, but name only skips.
+    possible_xfails = sum(case.last_xfail for case in cases)
+    all_skips = extra in (len(ending), len(ending) + possible_xfails)
+    named = ending if all_skips else [c for c in ending if c.teardown_skip]
     if not named:
         return ""
     ids = [shown(case.case_id)[:MAX_ID_CHARS] or "(no id)" for case in named]

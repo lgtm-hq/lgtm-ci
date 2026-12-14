@@ -533,6 +533,24 @@ def test_teardown_expected_failure_is_still_read_beside_the_new_reason(
     )
 
 
+def test_passing_calls_with_teardown_xfail_and_skip_name_only_the_skip(
+    reader: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Both teardown outcomes add a test, but only the skip needs moving."""
+    cases = (
+        '<testcase classname="t" name="x"><skipped type="pytest.xfail"/></testcase>'
+        '<testcase classname="t" name="s"><skipped type="pytest.skip"/></testcase>'
+    )
+    report = _suite(cases, tests=4, failures=0, errors=0, skipped=2)
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    result = reader.leg(tmp_path, "r.xml")
+    assert_that(result["status"]).is_equal_to("unreadable")
+    assert_that(result["reason"]).contains(
+        _TEARDOWN_SKIP_CAUSE, "t::s."
+    ).does_not_contain("t::x")
+
+
 def test_teardown_expected_failure_cannot_hide_a_teardown_skip(
     reader: ModuleType,
     tmp_path: Path,

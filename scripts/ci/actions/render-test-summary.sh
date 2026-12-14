@@ -177,12 +177,12 @@ publish_unreadable_reasons() {
 	shown_count=$((total < MAX_SUMMARY_REASONS ? total : MAX_SUMMARY_REASONS))
 	for ((index = 0; index < shown_count; index++)); do
 		line="${unreadable_reasons[index]}"
-		safe_line="$(printf '%s' "$line" | comment_sanitize text)"
-		printf '⚠️ JUnit report unreadable: %s\n\n' "$safe_line" >>"$GITHUB_STEP_SUMMARY"
+		safe_line="$(printf '%s' "$line" | comment_sanitize text)" || return 1
+		printf '⚠️ JUnit report unreadable: %s\n\n' "$safe_line" >>"$GITHUB_STEP_SUMMARY" || return 1
 	done
 	if ((total > shown_count)); then
 		printf '⚠️ And %d more unreadable JUnit artifact(s), see the job log.\n\n' \
-			"$((total - shown_count))" >>"$GITHUB_STEP_SUMMARY"
+			"$((total - shown_count))" >>"$GITHUB_STEP_SUMMARY" || return 1
 	fi
 }
 
@@ -235,7 +235,8 @@ if [[ -n "$JUNIT_DIR" ]]; then
 		fi
 	done
 	RESULTS_DIR="${work_dir}/junit-legs"
-	publish_unreadable_reasons
+	publish_unreadable_reasons ||
+		github_annotation "::warning title=JUnit job summary unavailable::Could not sanitize or write the JUnit job summary. Continuing with the comment." >&2
 fi
 
 if [[ -z "$RESULTS_FILE" ]]; then

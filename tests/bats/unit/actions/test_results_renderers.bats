@@ -64,6 +64,38 @@ EOF
 	assert_output "1"
 }
 
+@test "render-test-summary: an unwritable job summary still produces the JUnit comment" {
+	mkdir -p junit/leg
+	cp "$PROJECT_ROOT/tests/fixtures/junit/reader/pytest-teardown-skip.xml" junit/leg/report.xml
+	run env JUNIT_DIR=junit GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" COMMENT_OUTPUT=comment.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_output --partial "::warning title=JUnit job summary unavailable::"
+	assert_file_contains comment.md "Move the skip out of teardown"
+	assert_file_contains comment.md "Test counts unavailable"
+}
+
+@test "render-test-summary: a failed sanitizer leaves the job summary empty and the comment intact" {
+	mkdir -p junit/leg bin
+	cp "$PROJECT_ROOT/tests/fixtures/junit/reader/pytest-teardown-skip.xml" junit/leg/report.xml
+	cat >bin/python3 <<'SH'
+#!/usr/bin/env bash
+# Fail the job summary's single-line call, not the comment's --nul batch.
+if [[ "$3" == */comment_sanitize.py && "$4" == text && "$#" == 4 ]]; then
+	printf 'partial unsafe text'
+	exit 1
+fi
+exec "$REAL_PYTHON" "$@"
+SH
+	chmod +x bin/python3
+	run env REAL_PYTHON="$(command -v python3)" PATH="$PWD/bin:$PATH" JUNIT_DIR=junit COMMENT_OUTPUT=comment.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_output --partial "::warning title=JUnit job summary unavailable::"
+	[[ ! -s "$GITHUB_STEP_SUMMARY" ]]
+	assert_file_contains comment.md "Move the skip out of teardown"
+}
+
 @test "render-test-summary: reject a symlink to populated results without posting a comment" {
 	_leg legs/a 3 1 0 - failed
 	ln -s legs linked-results
