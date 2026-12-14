@@ -47,8 +47,10 @@
 #   (#1685) are passed on as TESTS_XFAILED and TESTS_XPASSED (empty when the
 #   document has none), and the document's expected_failures object as the
 #   file RESULTS_EXPECTED_FAILURES_FILE (a file: the list can be larger than
-#   one environment variable may hold). A document's unexpected_passes list
-#   (#1831) is validated and folded by the aggregate but not shown yet.
+#   one environment variable may hold). The document's unexpected_passes
+#   object (#1831) is passed on the same way, as the file
+#   RESULTS_UNEXPECTED_PASSES_FILE; a document without it renders the count
+#   only.
 #   An unreadable JUnit artifact (#1853): the reader's reason (what is wrong
 #   and, for a teardown pytest.skip(), its likely cause and the test ids)
 #   reaches the job log as a warning, GITHUB_STEP_SUMMARY when set, and the
@@ -97,8 +99,9 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 	# Legacy direct callers of reusable-publish-test-summary.yml still pass
 	# counts as inputs; render those unchanged. The inputs carry no list, so
 	# a RESULTS_EXPECTED_FAILURES_FILE an earlier step left in the
-	# environment (GITHUB_ENV) must not reach the generator (#1702).
-	unset RESULTS_EXPECTED_FAILURES_FILE
+	# environment (GITHUB_ENV) must not reach the generator (#1702), nor
+	# may a RESULTS_UNEXPECTED_PASSES_FILE (#1831).
+	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
 	exec bash "$SCRIPT_DIR/generate-test-summary.sh"
 fi
 
@@ -148,7 +151,7 @@ render_unavailable() {
 		"the summary keeps the ${result} result and shows no counts" >&2
 	# Nothing from the caller's simple inputs or an earlier step may stand in
 	# for the missing counts.
-	unset RESULTS_EXPECTED_FAILURES_FILE
+	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
 	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
 		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
 		RESULTS_UNAVAILABLE="${why} and ${where}" JOB_RESULT="$result" \
@@ -297,7 +300,12 @@ if jq -e 'has("expected_failures")' "$RESULTS_FILE" >/dev/null; then
 	RESULTS_EXPECTED_FAILURES_FILE="${work_dir}/expected-failures.json"
 	jq -c '.expected_failures' "$RESULTS_FILE" >"$RESULTS_EXPECTED_FAILURES_FILE"
 fi
-export TESTS_XFAILED TESTS_XPASSED RESULTS_EXPECTED_FAILURES_FILE
+RESULTS_UNEXPECTED_PASSES_FILE=""
+if jq -e 'has("unexpected_passes")' "$RESULTS_FILE" >/dev/null; then
+	RESULTS_UNEXPECTED_PASSES_FILE="${work_dir}/unexpected-passes.json"
+	jq -c '.unexpected_passes' "$RESULTS_FILE" >"$RESULTS_UNEXPECTED_PASSES_FILE"
+fi
+export TESTS_XFAILED TESTS_XPASSED RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
 # Rust has always reported passed + failed as its total; counts.total in the
 # document stays inclusive.
 if [[ "${TESTS_TOTAL_EXCLUDES_SKIPPED:-}" == "true" ]]; then

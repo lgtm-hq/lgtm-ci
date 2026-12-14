@@ -1,0 +1,322 @@
+{
+  "created": 1767225600.0,
+  "duration": 0.02,
+  "exitcode": 1,
+  "root": "/work",
+  "environment": {},
+  "summary": {
+    "passed": 1,
+    "xfailed": 1,
+    "xpassed": 5,
+    "failed": 1,
+    "total": 8,
+    "collected": 8
+  },
+  "collectors": [
+    {
+      "nodeid": "",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "tests",
+          "type": "Dir"
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_xpass.py::TestGroup",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "tests/test_xpass.py::TestGroup::test_method",
+          "type": "Function",
+          "lineno": 29
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_xpass.py",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "tests/test_xpass.py::test_plain_pass",
+          "type": "Function",
+          "lineno": 3
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_known_bug",
+          "type": "Function",
+          "lineno": 7
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_fixed_upstream",
+          "type": "Function",
+          "lineno": 12
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_strict_xpass",
+          "type": "Function",
+          "lineno": 17
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_param[a`b]",
+          "type": "Function",
+          "lineno": 22
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_param[<img src=x>]",
+          "type": "Function",
+          "lineno": 22
+        },
+        {
+          "nodeid": "tests/test_xpass.py::test_param[@org/team]",
+          "type": "Function",
+          "lineno": 22
+        },
+        {
+          "nodeid": "tests/test_xpass.py::TestGroup",
+          "type": "Class"
+        }
+      ]
+    },
+    {
+      "nodeid": "tests",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "tests/test_xpass.py",
+          "type": "Module"
+        }
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "nodeid": "tests/test_xpass.py::test_plain_pass",
+      "lineno": 3,
+      "outcome": "passed",
+      "keywords": [
+        "test_plain_pass",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_known_bug",
+      "lineno": 7,
+      "outcome": "xfailed",
+      "keywords": [
+        "test_known_bug",
+        "xfail",
+        "pytestmark",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "skipped",
+        "crash": {
+          "path": "/work/tests/test_xpass.py",
+          "lineno": 10,
+          "message": "assert 1 == 2"
+        },
+        "traceback": [
+          {
+            "path": "tests/test_xpass.py",
+            "lineno": 10,
+            "message": "AssertionError"
+          }
+        ],
+        "longrepr": "@pytest.mark.xfail(reason=\"known bug\")\n    def test_known_bug():\n>       assert 1 == 2\nE       assert 1 == 2\n\ntests/test_xpass.py:10: AssertionError"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_fixed_upstream",
+      "lineno": 12,
+      "outcome": "xpassed",
+      "keywords": [
+        "test_fixed_upstream",
+        "xfail",
+        "pytestmark",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_strict_xpass",
+      "lineno": 17,
+      "outcome": "failed",
+      "keywords": [
+        "test_strict_xpass",
+        "xfail",
+        "pytestmark",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "failed",
+        "longrepr": "[XPASS(strict)] strict marker"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_param[a`b]",
+      "lineno": 22,
+      "outcome": "xpassed",
+      "keywords": [
+        "test_param[a`b]",
+        "parametrize",
+        "xfail",
+        "pytestmark",
+        "a`b",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_param[<img src=x>]",
+      "lineno": 22,
+      "outcome": "xpassed",
+      "keywords": [
+        "test_param[<img src=x>]",
+        "parametrize",
+        "xfail",
+        "pytestmark",
+        "<img src=x>",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::test_param[@org/team]",
+      "lineno": 22,
+      "outcome": "xpassed",
+      "keywords": [
+        "test_param[@org/team]",
+        "parametrize",
+        "xfail",
+        "pytestmark",
+        "@org/team",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "tests/test_xpass.py::TestGroup::test_method",
+      "lineno": 29,
+      "outcome": "xpassed",
+      "keywords": [
+        "test_method",
+        "xfail",
+        "pytestmark",
+        "TestGroup",
+        "test_xpass.py",
+        "tests",
+        "work",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    }
+  ]
+}

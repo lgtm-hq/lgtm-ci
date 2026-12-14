@@ -5655,12 +5655,18 @@ derived from the same documents, so existing callers see identical values.
   aggregate joins the legs' lists in leg order, drops an id already listed,
   cuts at 50 again and adds the legs' `omitted` to what it cut; it writes
   the property only when some leg has it and never makes one up from
-  `counts.xpassed`. The property arrives in two releases, because the schema
+  `counts.xpassed`. The property arrived in two releases, because the schema
   rejects unknown properties and a reader pinned older than the producer
-  would refuse the document: in v0.123.0 every reader and validator accepts
-  it and no producer writes it; a later release fills it from the pytest
-  report and names the tests in the comment. Ids are untrusted text,
-  sanitised as `expected_failures` ids are.
+  would refuse the document: from v0.123.0 every reader and validator
+  accepts it; from v0.124.0 the pytest parser writes it and the PR comment
+  lists the ids under its unexpected-pass warning. Only the pytest JSON
+  report names unexpected passes (its tests with outcome `xpassed`), and the
+  parser writes the property only when `summary.xpassed` is above 0 and the
+  report lists at least one such test; a summary-only report, a count with
+  no listed test, and every other parser stay count-only. JUnit never fills
+  it: pytest writes a non-strict unexpected pass to JUnit as a plain passing
+  test case, so no id is taken from JUnit and none is guessed from a pass.
+  Ids are untrusted text, sanitised as `expected_failures` ids are.
 - `status` is one of `passed`, `failed`, `no-tests`, `error`. `error` means the
   native report was missing or unparseable, a count was not a whole number of
   at most nine digits (checked as text before any arithmetic, so a 2^64 count
@@ -5788,13 +5794,15 @@ what the aggregate and the publishers glob with `**/results.json`.
     per-test entries, with the marker reasons of a JUnit report of the same
     run when there is one; the sources and their order are in
     [Expected-failure reasons from pytest](#expected-failure-reasons-from-pytest).
+    The unexpected passes are named in `unexpected_passes` (#1831) from the
+    per-test entries with outcome `xpassed`, from the JSON report only.
     A summary-only report (`--json-report-summary`) gives counts and no list.
   - **JUnit**: pytest's `<skipped type="pytest.xfail">` elements move from
     skipped to `xfailed`. Only real elements count: CDATA sections (captured
     `<system-out>`) and comments are removed before counting, so a test log
     that quotes the tag does not turn a real skip into an expected failure
     (#1702). A non-strict unexpected pass is written as a plain passing test
-    case, so JUnit gives no `xpassed`. Other producers (cargo-nextest) write
+    case, so JUnit gives no `xpassed` and no `unexpected_passes`. Other producers (cargo-nextest) write
     neither, and their documents are unchanged. pytest writes an expected
     failure raised in teardown (`pytest.xfail()` after a fixture's `yield`)
     as one more `<skipped type="pytest.xfail">`, the last child of the

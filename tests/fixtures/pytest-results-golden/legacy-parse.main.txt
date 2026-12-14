@@ -184,6 +184,14 @@ results-json=results/pytest/default/results.json
       }
     ],
     "omitted": 0
+  },
+  "unexpected_passes": {
+    "tests": [
+      {
+        "id": "tests/test_x.py::test_xpass"
+      }
+    ],
+    "omitted": 0
   }
 }
 === legacy-missing

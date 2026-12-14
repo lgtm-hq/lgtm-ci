@@ -193,10 +193,36 @@ def junit_key:
 JQ
 export _PYTEST_JQ_JUNIT_REASONS
 
+# jq program: the unexpected passes of a pytest-json-report document as an
+# array of {id} in report order (#1831); results_v1_build bounds it into
+# unexpected_passes. Only tests whose outcome is "xpassed" are listed: a
+# non-strict xpass. A strict xpass is outcome "failed" and counted as failed.
+# Only the JSON report names them: pytest's JUnit XML writes a non-strict
+# xpass as a plain pass, so no id is ever taken from JUnit or guessed from a
+# pass.
+# shellcheck disable=SC2016 # jq program, not shell expansion
+read -r -d '' _PYTEST_JQ_XPASS_IDS <<'JQ' || true
+[ (.tests // [])
+  | if type == "array" then .[] else empty end
+  | objects
+  | select(.outcome == "xpassed")
+  | {id: (if (.nodeid | type) == "string" then .nodeid else "" end)} ]
+JQ
+export _PYTEST_JQ_XPASS_IDS
+
+# Internal: print the unexpected passes of a report (see above) when the
+# report counts any, else nothing, which results_v1_build reads as no list.
+# Usage: _pytest_xpass_ids "pytest-results.json" true|false
+_pytest_xpass_ids() {
+	[[ "${2:-}" == "true" ]] || return 0
+	jq -c "$_PYTEST_JQ_XPASS_IDS" "$1" 2>/dev/null || true
+}
+
 # Native pytest-json-report (plus optional coverage file) to results.v1 on stdout.
 # Usage: pytest_results_v1 "pytest-results.json" ["coverage.json"] ["junit.xml"]
 # A pytest JUnit report of the same run, when given, supplies the expected
-# failures' marker reasons (#1686); the counts still come from the JSON report.
+# failures' marker reasons (#1686); the counts still come from the JSON report,
+# and so do the ids of the unexpected passes (#1831).
 # Reads: EXIT_CODE, MATRIX_KEY, MATRIX_VALUE, RESULTS_ARTIFACTS,
 #        RESULTS_SOURCE_VERSION, RESULTS_RUNNER (default run-pytest)
 pytest_results_v1() {
@@ -212,7 +238,7 @@ pytest_results_v1() {
 	TESTS_DURATION_MS=0
 	TESTS_XFAILED=""
 	TESTS_XPASSED=""
-	local list_reasons="false"
+	local list_reasons="false" list_xpasses="false"
 	if [[ ! -f "$report" ]]; then
 		parse_status="missing"
 	elif ! jq -e 'true' "$report" >/dev/null 2>&1; then
@@ -227,6 +253,11 @@ pytest_results_v1() {
 		if [[ "$TESTS_XFAILED" =~ ^[0-9]{1,9}$ && "$((10#$TESTS_XFAILED))" -gt 0 ]]; then
 			list_reasons="true"
 		fi
+		# Named only when the summary counts them (#1831): a list is never
+		# written beside a count of 0.
+		if [[ "$TESTS_XPASSED" =~ ^[0-9]{1,9}$ && "$((10#$TESTS_XPASSED))" -gt 0 ]]; then
+			list_xpasses="true"
+		fi
 	fi
 
 	COVERAGE_LINES=""
@@ -236,26 +267,35 @@ pytest_results_v1() {
 		pytest_coverage_metrics "$coverage_file" || true
 	fi
 
-	# The reasons reach the builder through a pipe (process substitution), so
-	# no temporary file exists to leak on any exit path, signals included,
-	# and the list never travels as a command-line argument (#1702).
+	# The reasons and the unexpected passes reach the builder through pipes
+	# (process substitution), so no temporary file exists to leak on any exit
+	# path, signals included, and no list travels as a command-line argument
+	# (#1702).
 	if [[ "$list_reasons" == "true" && -n "$junit_file" && -f "$junit_file" ]]; then
 		RESULTS_TOOL="pytest" RESULTS_RUNNER="${RESULTS_RUNNER:-run-pytest}" \
 			RESULTS_PARSE_STATUS="$parse_status" \
 			RESULTS_EXPECTED_FAILURES_FILE=<(jq -c "$_PYTEST_JQ_XFAIL_REASONS" "$report" 2>/dev/null |
 				jq -c --slurpfile junit <(junit_xfail_reasons "$junit_file") \
 					"$_PYTEST_JQ_JUNIT_REASONS" 2>/dev/null) \
+			RESULTS_UNEXPECTED_PASSES_FILE=<(_pytest_xpass_ids "$report" "$list_xpasses") \
 			results_v1_build
 	elif [[ "$list_reasons" == "true" ]]; then
 		RESULTS_TOOL="pytest" RESULTS_RUNNER="${RESULTS_RUNNER:-run-pytest}" \
 			RESULTS_PARSE_STATUS="$parse_status" \
 			RESULTS_EXPECTED_FAILURES_FILE=<(jq -c "$_PYTEST_JQ_XFAIL_REASONS" "$report" 2>/dev/null) \
+			RESULTS_UNEXPECTED_PASSES_FILE=<(_pytest_xpass_ids "$report" "$list_xpasses") \
+			results_v1_build
+	elif [[ "$list_xpasses" == "true" ]]; then
+		RESULTS_TOOL="pytest" RESULTS_RUNNER="${RESULTS_RUNNER:-run-pytest}" \
+			RESULTS_PARSE_STATUS="$parse_status" RESULTS_EXPECTED_FAILURES_FILE="" \
+			RESULTS_UNEXPECTED_PASSES_FILE=<(_pytest_xpass_ids "$report" "$list_xpasses") \
 			results_v1_build
 	else
 		RESULTS_TOOL="pytest" RESULTS_RUNNER="${RESULTS_RUNNER:-run-pytest}" \
 			RESULTS_PARSE_STATUS="$parse_status" RESULTS_EXPECTED_FAILURES_FILE="" \
+			RESULTS_UNEXPECTED_PASSES_FILE="" \
 			results_v1_build
 	fi
 }
 
-export -f _pytest_coverage_verdict pytest_coverage_metrics pytest_results_v1
+export -f _pytest_coverage_verdict _pytest_xpass_ids pytest_coverage_metrics pytest_results_v1

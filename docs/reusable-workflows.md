@@ -1500,8 +1500,16 @@ the sum of the rows above it (#1684, #1685, #1831):
   is above 0: tests marked to fail that failed.
 - **Unexpected passes** follows when `tests-xpassed` (or `counts.xpassed`) is
   above 0, with one ⚠️ line under the table: `If it passes consistently,
-remove its marker` (`If one passes consistently, ...` for several). A strict
-  unexpected pass is reported by pytest as failed and stays under Failed.
+remove its marker` (`If one passes consistently, ...` for several). When
+  the document names them (`unexpected_passes`, written by the pytest
+  parser from v0.124.0, #1831), the test ids follow as a list, sanitised,
+  at most 50 and at most 10,000 bytes, the rest as `- and N more`. A test
+  that passed on several matrix legs is listed once, and a leg whose report
+  only counts them names none; a line under the list gives how many are
+  counted but not listed.
+  Without the list (simple inputs, JUnit, other parsers) the line gives the
+  count only. A strict unexpected pass is reported by pytest as failed and
+  stays under Failed.
 - **Other** appears next only when the total is larger than
   `passed + failed + skipped + xfailed + xpassed`, and shows the difference:
   tests the report counts in its total in none of those rows, for example

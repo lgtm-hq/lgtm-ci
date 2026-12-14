@@ -17,6 +17,10 @@
 #     (optional, #1685): listed in a collapsed block under the table, grouped
 #     by reason and then by file (#1831), test ids and reasons sanitised
 #     (docs/comment-sanitize.md)
+#   RESULTS_UNEXPECTED_PASSES_FILE - A results.v1 unexpected_passes object
+#     (optional, #1831): the test ids listed under the unexpected-pass
+#     warning, sanitised, within their own byte budget ("and N more"). Without
+#     it the warning gives the count only
 #
 # Layout (#1831): the results heading states the verdict over the tests that
 # ran (passed + failed), "85 of 85 run passed (100%)", "3 of 88 run failed"
@@ -91,6 +95,7 @@ if [[ ! "$TESTS_XPASSED" =~ ^[0-9]+$ ]]; then
 	TESTS_XPASSED=0
 fi
 RESULTS_EXPECTED_FAILURES_FILE="${RESULTS_EXPECTED_FAILURES_FILE:-}"
+RESULTS_UNEXPECTED_PASSES_FILE="${RESULTS_UNEXPECTED_PASSES_FILE:-}"
 COVERAGE_ENABLED="${COVERAGE_ENABLED:-false}"
 COVERAGE_PERCENT="${COVERAGE_PERCENT:-}"
 COVERAGE_THRESHOLD="${COVERAGE_THRESHOLD:-0}"
@@ -524,6 +529,56 @@ if [[ -n "$RESULTS_EXPECTED_FAILURES_FILE" && -f "$RESULTS_EXPECTED_FAILURES_FIL
 	fi
 fi
 
+# Unexpected passes by id (#1831), from a results.v1 document, listed under
+# the warning. The ids are untrusted and are sanitised as code spans. As for
+# the expected failures, at most the schema's 50 entries are read, each shown
+# to XPASS_SHOW_CHARS, and the list stops before it passes XPASS_BUDGET_BYTES,
+# measured after sanitising; every id not shown is counted in "and N more".
+# Only shown with the warning (TESTS_XPASSED above 0).
+XPASS_LIST=""
+XPASS_MAX_TESTS=50
+XPASS_SHOW_CHARS=200
+XPASS_BUDGET_BYTES=10000
+if [[ -n "$RESULTS_UNEXPECTED_PASSES_FILE" && -f "$RESULTS_UNEXPECTED_PASSES_FILE" ]] &&
+	((TESTS_XPASSED > 0)); then
+	mapfile -d '' XPASS_IDS < <(jq -j --argjson max "$XPASS_MAX_TESTS" '
+		(.tests // [])[:$max][]
+		| (.id | if type == "string" then gsub("\u0000"; "") else "" end)
+		| select(length > 0) | . + "\u0000"' "$RESULTS_UNEXPECTED_PASSES_FILE" 2>/dev/null |
+		comment_sanitize code --nul --max "$XPASS_SHOW_CHARS")
+	XPASS_LISTED=${#XPASS_IDS[@]}
+	comment_read_count XPASS_OMITTED "unexpected_passes.omitted" \
+		"$(jq -r --argjson max "$XPASS_MAX_TESTS" \
+			'(.omitted // 0) + ([((.tests // []) | length) - $max, 0] | max)' \
+			"$RESULTS_UNEXPECTED_PASSES_FILE" 2>/dev/null)"
+	if ((XPASS_LISTED > 0)); then
+		XPASS_USED=0
+		XPASS_SHOWN=0
+		for ((i = 0; i < XPASS_LISTED; i++)); do
+			XPASS_PIECE="- ${XPASS_IDS[i]}"$'\n'
+			XPASS_PIECE_BYTES=$(_xfail_bytes "$XPASS_PIECE")
+			if ((XPASS_USED + XPASS_PIECE_BYTES > XPASS_BUDGET_BYTES)); then
+				break
+			fi
+			XPASS_LIST+="$XPASS_PIECE"
+			XPASS_USED=$((XPASS_USED + XPASS_PIECE_BYTES))
+			XPASS_SHOWN=$((XPASS_SHOWN + 1))
+		done
+		XPASS_MORE=$((XPASS_OMITTED + XPASS_LISTED - XPASS_SHOWN))
+		if ((XPASS_MORE > 0)); then
+			XPASS_LIST+="- and ${XPASS_MORE} more"$'\n'
+		fi
+		XPASS_LIST="${XPASS_LIST%$'\n'}"
+		# Fewer named than counted: a matrix aggregate names a test that
+		# passed on several legs once, and a leg whose report only counts
+		# its unexpected passes names none.
+		if ((XPASS_LISTED + XPASS_OMITTED < TESTS_XPASSED)); then
+			XPASS_UNNAMED=$((TESTS_XPASSED - XPASS_LISTED - XPASS_OMITTED))
+			XPASS_LIST+=$'\n\n'"${XPASS_UNNAMED} more counted but not listed: a test passing on several matrix legs is listed once, and a report that only counts them names none."
+		fi
+	fi
+fi
+
 COVERAGE_THRESHOLD_DISPLAY="${COVERAGE_THRESHOLD}%"
 if [[ "$COVERAGE_NA" == "true" ]]; then
 	COVERAGE_THRESHOLD_DISPLAY="n/a"
@@ -581,6 +636,9 @@ EOF
 		RESULTS_SECTION+=$'\n\n'"⚠️ 1 test marked as an expected failure passed. If it passes consistently, remove its marker."
 	elif [[ "$TESTS_XPASSED" -gt 1 ]]; then
 		RESULTS_SECTION+=$'\n\n'"⚠️ ${TESTS_XPASSED} tests marked as expected failures passed. If one passes consistently, remove its marker."
+	fi
+	if [[ -n "$XPASS_LIST" ]]; then
+		RESULTS_SECTION+=$'\n\n'"$XPASS_LIST"
 	fi
 	if [[ -n "$XFAIL_LIST" ]]; then
 		RESULTS_SECTION+=$'\n\n'"$XFAIL_LIST"
