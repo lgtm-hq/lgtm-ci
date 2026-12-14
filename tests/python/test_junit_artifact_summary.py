@@ -134,6 +134,116 @@ def test_unreadable_report_never_renders_a_pass(tmp_path: Path) -> None:
     assert_that(comment).does_not_contain("PASSED")
 
 
+_TEARDOWN_SKIP_REASON = (
+    "Likely cause: a pytest.skip() raised in fixture teardown (after a yield) "
+    "makes pytest count a test twice"
+)
+
+
+def test_teardown_skip_reason_reaches_log_summary_and_comment(tmp_path: Path) -> None:
+    """A refused teardown skip says why in log, job summary and comment (#1853)."""
+    download = _artifacts(tmp_path, {"reports": ["reader/pytest-teardown-skip.xml"]})
+    step_summary = tmp_path / "step-summary.md"
+    completed, comment = _render(
+        tmp_path,
+        JUNIT_DIR=str(download),
+        GITHUB_STEP_SUMMARY=str(step_summary),
+    )
+    assert_that(completed.returncode).is_equal_to(0)
+    ids = "Test cases concerned: test_tdskip::test_body_ok_teardown_skip."
+    for where in (completed.stderr, comment, step_summary.read_text(encoding="utf-8")):
+        assert_that(where).contains("tests=2 but the report holds 1 test(s)")
+        assert_that(where).contains(_TEARDOWN_SKIP_REASON)
+        assert_that(where).contains(ids)
+        assert_that(where).contains("Move the skip out of teardown")
+    assert_that(completed.stderr).contains(
+        "::warning title=JUnit report unreadable::reports: "
+        "reports/pytest-teardown-skip.xml",
+    )
+    assert_that(comment).contains("No test counts were parsed for this run: reports:")
+    assert_that(comment).contains("Test counts unavailable").does_not_contain("PASSED")
+
+
+def test_teardown_skip_verdict_is_unchanged_without_a_job_summary(
+    tmp_path: Path,
+) -> None:
+    """Without GITHUB_STEP_SUMMARY the verdict and comment are the same."""
+    download = _artifacts(
+        tmp_path, {"reports": ["reader/pytest-teardown-skip-all.xml"]}
+    )
+    completed, comment = _render(tmp_path, JUNIT_DIR=str(download))
+    assert_that(completed.returncode).is_equal_to(0)
+    assert_that(comment).contains("tests=6 but the report holds 3 test(s)")
+    assert_that(comment).contains("test_tdskip::test_pass, test_tdskip::test_fail")
+    assert_that(comment).does_not_contain("Passed |")
+
+
+def test_unreadable_reasons_are_bounded_for_the_comment(tmp_path: Path) -> None:
+    """The comment names the first reason and counts the rest; the log has them all."""
+    legs = {f"leg-{n}": ["reader/pytest-teardown-skip.xml"] for n in range(3)}
+    download = _artifacts(tmp_path, legs)
+    step_summary = tmp_path / "step-summary.md"
+    completed, comment = _render(
+        tmp_path,
+        JUNIT_DIR=str(download),
+        GITHUB_STEP_SUMMARY=str(step_summary),
+    )
+    assert_that(comment).contains("leg-0: reports/pytest-teardown-skip.xml")
+    assert_that(comment).contains(
+        "; and 2 more unreadable artifact(s) (see the job log)"
+    )
+    assert_that(comment).does_not_contain("leg-1: reports/")
+    assert_that(
+        completed.stderr.count("::warning title=JUnit report unreadable")
+    ).is_equal_to(3)
+    assert_that(
+        step_summary.read_text(encoding="utf-8").count("JUnit report unreadable")
+    ).is_equal_to(3)
+
+
+def test_crafted_id_cannot_break_the_log_summary_or_comment(tmp_path: Path) -> None:
+    """A test id with a line break or a workflow command stays on one safe line."""
+    download = tmp_path / "junit-download" / "reports"
+    download.mkdir(parents=True)
+    case = (
+        '<testcase classname="t" name="a&#10;::error::boom &lt;!-- x --&gt;">'
+        '<failure message="x"/><skipped type="pytest.skip" message="s"/></testcase>'
+    )
+    (download / "r.xml").write_text(
+        '<testsuite tests="2" failures="1" errors="0" skipped="1">'
+        + case
+        + "</testsuite>",
+        encoding="utf-8",
+    )
+    step_summary = tmp_path / "step-summary.md"
+    completed, comment = _render(
+        tmp_path,
+        JUNIT_DIR=str(tmp_path / "junit-download"),
+        GITHUB_STEP_SUMMARY=str(step_summary),
+    )
+    assert_that(completed.returncode).is_equal_to(0)
+    warning = [line for line in completed.stderr.splitlines() if "tests=2" in line]
+    assert_that(warning).is_length(1)
+    assert_that(warning[0]).starts_with("::warning title=JUnit report unreadable::")
+    assert_that(warning[0]).contains("t::a?::error::boom <?-- x -->")
+    assert_that(comment).does_not_contain("<!-- x -->")
+    assert_that(step_summary.read_text(encoding="utf-8")).does_not_contain("<!-- x -->")
+    assert_that(
+        step_summary.read_text(encoding="utf-8").strip().splitlines()
+    ).is_length(1)
+
+
+def test_stale_reason_in_the_environment_is_not_shown(tmp_path: Path) -> None:
+    """Only the reader's own reason may reach the comment, not an inherited value."""
+    download = _artifacts(tmp_path, {"reports": ["pytest-xfail.xml"]})
+    _completed, comment = _render(
+        tmp_path,
+        JUNIT_DIR=str(download),
+        RESULTS_UNREADABLE_REASON="planted reason",
+    )
+    assert_that(comment).does_not_contain("planted reason")
+
+
 @pytest.mark.parametrize("layout", ["no-download", "no-artifact", "empty-artifact"])
 def test_missing_or_empty_artifact_fails(tmp_path: Path, layout: str) -> None:
     """No artifact, or one without a matching file, fails the job by name."""
@@ -230,6 +340,58 @@ def test_capped_list_keeps_its_omitted_count(tmp_path: Path) -> None:
     assert_that(document["counts"]["xfailed"]).is_equal_to(count)
     assert_that(document["expected_failures"]["tests"]).is_length(50)
     assert_that(document["expected_failures"]["omitted"]).is_equal_to(count - 50)
+
+
+def _refused_leg(tmp_path: Path, fixture: str) -> tuple[dict[str, Any], str]:
+    """Return junit_artifact_results_v1's document and in-process reason for a leg."""
+    artifact = tmp_path / fixture.replace("/", "-").removesuffix(".xml")
+    artifact.mkdir()
+    shutil.copy(JUNIT / fixture, artifact / "r.xml")
+    script = (
+        "source scripts/ci/lib/testing/parse.sh"
+        " && RESULTS_SOURCE_VERSION=t junit_artifact_results_v1"
+        ' "$1" "**/*.xml" "$2" >"$3"'
+        ' && printf "%s" "$JUNIT_UNREADABLE_REASON" >"$4"'
+    )
+    paths = [
+        artifact,
+        artifact / "s.json",
+        artifact / "doc.json",
+        artifact / "reason.txt",
+    ]
+    subprocess.run(
+        ["bash", "-c", script, "bash", *map(str, paths)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    document: dict[str, Any] = json.loads((artifact / "doc.json").read_text())
+    return document, (artifact / "reason.txt").read_text(encoding="utf-8")
+
+
+def test_teardown_skip_reason_is_in_process_and_never_in_the_document(
+    tmp_path: Path,
+) -> None:
+    """The reason is a shell variable; results.v1 gets no new property (#1853)."""
+    refused, reason = _refused_leg(tmp_path, "reader/pytest-teardown-skip-all.xml")
+    other, other_reason = _refused_leg(tmp_path, "reader/totals-disagree.xml")
+    assert_that(reason).contains(
+        "tests=6 but the report holds 3 test(s). Likely cause:"
+    )
+    assert_that(other_reason).contains("tests=3 but the report holds 2 test(s)")
+    assert_that(other_reason).does_not_contain("Likely cause")
+    assert_that(refused["status"]).is_equal_to("error")
+    assert_that(set(refused)).is_equal_to(set(other))
+    assert_that(json.dumps(refused)).does_not_contain("pytest.skip")
+    assert_that(refused["counts"]).is_equal_to(other["counts"])
+
+
+def test_reason_is_empty_when_the_report_is_readable(tmp_path: Path) -> None:
+    """A readable report leaves no reason behind from an earlier leg."""
+    document, reason = _refused_leg(tmp_path, "pytest-xfail.xml")
+    assert_that(document["status"]).is_not_equal_to("error")
+    assert_that(reason).is_empty()
 
 
 @pytest.mark.parametrize("junit_path", [".", "../x.xml", "/etc/*.xml"])

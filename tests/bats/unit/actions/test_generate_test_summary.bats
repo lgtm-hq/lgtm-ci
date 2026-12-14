@@ -872,6 +872,35 @@ The same test failing as expected on several matrix legs is listed once.
 	assert_file_contains_literal "$outputs" "results unavailable"
 }
 
+@test "generate-test-summary: RESULTS_UNREADABLE_REASON explains an unreadable report, sanitised (#1853)" {
+	run env RESULTS_PARSE_STATUS=error JOB_RESULT=failure \
+		RESULTS_UNREADABLE_REASON='r: tests=6 but the report holds 3 test(s). Likely cause: a pytest.skip() in teardown @org/team <img src=x>' \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+	assert_success
+	assert_output --partial "No test counts were parsed for this run: r: tests=6 but the report holds 3 test(s)"
+	assert_output --partial "Likely cause: a pytest.skip() in teardown"
+	assert_output --partial "(see the job log)"
+	refute_output --partial "<img"
+	refute_output --partial "@org/team"
+	refute_output --partial "| **Total** |"
+}
+
+@test "generate-test-summary: RESULTS_UNREADABLE_REASON is ignored when the counts were parsed (#1853)" {
+	run env RESULTS_PARSE_STATUS=ok TESTS_PASSED=2 TESTS_FAILED=0 TESTS_TOTAL=2 JOB_RESULT=success \
+		RESULTS_UNREADABLE_REASON='stale reason' \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+	assert_success
+	assert_output --partial "### 🧪 2 of 2 run passed (100%)"
+	refute_output --partial "stale reason"
+}
+
+@test "generate-test-summary: an unreadable report without a reason keeps its old text (#1853)" {
+	run env RESULTS_PARSE_STATUS=error JOB_RESULT=failure \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+	assert_success
+	assert_output --partial "No test counts were parsed for this run (see the job log)"
+}
+
 # =============================================================================
 # Verdict-first layout and grouped expected failures (#1831)
 # =============================================================================

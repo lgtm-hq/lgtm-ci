@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="5" tests="9"><testcase classname="test_mixed" name="test_plain_pass" /><testcase classname="test_mixed" name="test_plain_fail"><failure message="assert False">&gt;   def test_plain_fail(): assert False
+                           ^^^^^^^^^^^^
+E   assert False
+
+test_mixed.py:9: AssertionError</failure></testcase><testcase classname="test_mixed" name="test_plain_skip"><skipped type="pytest.skip" message="plain skip">test_mixed.py:11: plain skip</skipped></testcase><testcase classname="test_mixed" name="test_pass"><skipped type="pytest.skip" message="teardown skip">test_mixed.py:6: teardown skip</skipped></testcase><testcase classname="test_mixed" name="test_fail"><failure message="assert False">trap = None
+
+&gt;   def test_fail(trap): assert False
+                         ^^^^^^^^^^^^
+E   assert False
+
+test_mixed.py:15: AssertionError</failure><skipped type="pytest.skip" message="teardown skip">test_mixed.py:6: teardown skip</skipped></testcase><testcase classname="test_mixed" name="test_xfail"><skipped type="pytest.xfail" message="known" /><skipped type="pytest.skip" message="teardown skip">test_mixed.py:6: teardown skip</skipped></testcase></testsuite></testsuites>

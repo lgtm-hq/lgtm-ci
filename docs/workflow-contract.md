@@ -5807,6 +5807,23 @@ what the aggregate and the publishers glob with `**/results.json`.
     call is an expected failure, a failed call stays failed. The accepted
     shape is in
     [junit-artifact.md](junit-artifact.md#totals-must-agree-with-the-test-cases).
+    A `pytest.skip()` raised in a fixture's teardown is **not** accepted:
+    pytest counts it as one more test too, but the excess would equal the
+    number of skipped tests, so a report missing that many passing tests
+    would pass. That report stays unreadable (`status: error`, no counts).
+    Only the refusal's wording changes (#1853): when the excess fits the
+    shape, the reason adds that a `pytest.skip()` in teardown makes pytest
+    count a test twice, names up to five test ids (`and N more` after
+    them; ids are cut to the safe character set, 60 characters each) and
+    says to move the skip out of teardown. The reason is not part of
+    results.v1 (no property is added or changed). `render-test-summary.sh`
+    carries it in-process from the JUnit reader to the job log (the
+    `JUnit report unreadable` warning), the job summary (`GITHUB_STEP_SUMMARY`,
+    one line per unreadable artifact, ten at most) and, when commenting is
+    on, the test summary comment (the first reason and a count of the
+    others, in place of `No test counts were parsed`; sanitised like any
+    untrusted comment text). See
+    [junit-artifact.md](junit-artifact.md#a-pytestskip-in-teardown-is-refused-and-named).
   - **Playwright**: a `test.fail()` test that failed as declared
     (`expectedStatus: "failed"`, `status: "expected"`) moves from passed to
     `xfailed`. One that passed is `unexpected` and stays failed (Playwright

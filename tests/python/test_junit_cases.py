@@ -359,7 +359,13 @@ def test_other_tests_mismatch_stays_unreadable(
     (tmp_path / "r.xml").write_text(report, encoding="utf-8")
     result = reader.leg(tmp_path, "r.xml")
     assert_that(result["status"]).is_equal_to("unreadable")
-    assert_that(result["reason"]).ends_with(message)
+    # The refusal itself is the same; a lone pytest.skip is also named as the
+    # likely cause (#1853), no other shape is.
+    assert_that(result["reason"]).starts_with(f"r.xml: {message}")
+    if _SKIP in report:
+        assert_that(result["reason"]).contains(_TEARDOWN_SKIP_CAUSE)
+    else:
+        assert_that(result["reason"]).ends_with(message)
 
 
 @pytest.mark.parametrize(
@@ -395,6 +401,172 @@ def test_hostile_or_inconsistent_report_is_unreadable(
     assert_that(result["status"]).is_equal_to("unreadable")
     assert_that(result["reason"]).contains(why)
     assert_that(result).does_not_contain_key("counts")
+
+
+#: pytest 9.2 reports of tests whose fixture calls pytest.skip() in teardown
+#: (#1853), written by pytest: the file, then the tests it declares and the
+#: test cases it holds.
+TEARDOWN_SKIP = [
+    ("pytest-teardown-skip-pass.xml", 2, 1, ["test_tdskip::test_pass"]),
+    ("pytest-teardown-skip-fail.xml", 2, 1, ["test_tdskip::test_fail"]),
+    ("pytest-teardown-skip-xfail.xml", 2, 1, ["test_tdskip::test_xfail"]),
+    (
+        "pytest-teardown-skip-all.xml",
+        6,
+        3,
+        [
+            "test_tdskip::test_pass",
+            "test_tdskip::test_fail",
+            "test_tdskip::test_xfail",
+        ],
+    ),
+]
+_TEARDOWN_SKIP_CAUSE = "a pytest.skip() raised in fixture teardown"
+_SKIP_CASE = (
+    '<testcase classname="t" name="{name}"><failure message="x"/>'
+    '<skipped type="pytest.skip" message="teardown skip"/></testcase>'
+)
+
+
+@pytest.mark.parametrize(("name", "declared", "held", "ids"), TEARDOWN_SKIP)
+def test_teardown_skip_is_still_refused_and_named(
+    reader: ModuleType,
+    name: str,
+    declared: int,
+    held: int,
+    ids: list[str],
+) -> None:
+    """A teardown skip stays unreadable; its reason names the cause and the tests."""
+    result = reader.leg(HOSTILE, name)
+    assert_that(result["status"]).is_equal_to("unreadable")
+    assert_that(result).does_not_contain_key("counts")
+    reason = result["reason"]
+    assert_that(reason).starts_with(
+        f"{name}: tests={declared} but the report holds {held} test(s). ",
+    )
+    assert_that(reason).contains(_TEARDOWN_SKIP_CAUSE)
+    assert_that(reason).contains("count a test twice")
+    assert_that(reason).contains(f"Test cases concerned: {', '.join(ids)}.")
+    assert_that(reason).ends_with(
+        "Move the skip out of teardown, to the test or to fixture setup"
+    )
+    assert_that(reason).does_not_contain("\n")
+
+
+def test_teardown_skip_among_other_tests_names_the_certain_cases(
+    reader: ModuleType,
+) -> None:
+    """A mixed report names only what can be a teardown skip, and may be more."""
+    result = reader.leg(HOSTILE, "pytest-teardown-skip-mixed.xml")
+    assert_that(result["status"]).is_equal_to("unreadable")
+    reason = result["reason"]
+    assert_that(reason).contains("tests=9 but the report holds 6 test(s)")
+    assert_that(reason).contains(
+        "Test cases concerned (at least): "
+        "test_mixed::test_fail, test_mixed::test_xfail.",
+    )
+    # A plain skip, a plain pass and a plain failure are not named.
+    for plain in ("test_plain_pass", "test_plain_fail", "test_plain_skip"):
+        assert_that(reason).does_not_contain(plain)
+
+
+def test_teardown_skip_ids_are_bounded(reader: ModuleType, tmp_path: Path) -> None:
+    """At most five ids are named; the others are counted."""
+    names = [f"test_{number}" for number in range(8)]
+    body = "".join(_SKIP_CASE.format(name=name) for name in names)
+    report = _suite(body, tests=16, failures=8, errors=0, skipped=8)
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    reason = reader.leg(tmp_path, "r.xml")["reason"]
+    listed = "t::test_0, t::test_1, t::test_2, t::test_3, t::test_4 and 3 more."
+    assert_that(reason).contains(f"Test cases concerned: {listed}")
+    assert_that(reason).does_not_contain("test_5")
+    assert_that(len(reason)).is_less_than(900)
+
+
+def test_teardown_skip_id_is_made_safe_and_short(
+    reader: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """An id with a line break or markup is cut to the safe set; a long one is cut."""
+    crafted = "a&#10;::warning::b `x` &lt;img&gt;"
+    long_name = "n" * 300
+    body = _SKIP_CASE.format(name=crafted) + _SKIP_CASE.format(name=long_name)
+    report = _suite(body, tests=4, failures=2, errors=0, skipped=2)
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    reason = reader.leg(tmp_path, "r.xml")["reason"]
+    assert_that(reason).does_not_contain("\n").does_not_contain("`")
+    assert_that(reason).contains("t::a?::warning::b ?x? <img>, t::" + "n" * 57 + ".")
+
+
+def test_teardown_skip_cause_is_not_guessed_without_a_matching_shape(
+    reader: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The verdict is the same; no cause is named unless the shape fits."""
+    plain_skip = (
+        '<testcase classname="t" name="a"><skipped type="pytest.skip"/></testcase>'
+    )
+    path = tmp_path / "r.xml"
+    path.write_text(_suite(plain_skip, tests=1, skipped=1, failures=0, errors=0))
+    assert_that(reader.leg(tmp_path, "r.xml")["status"]).is_equal_to("ok")
+    # Fewer tests than cases, and more extra tests than skips that could be one.
+    for tests in (0, 3, 4):
+        report = _suite(plain_skip, tests=tests, failures=0, errors=0, skipped=1)
+        path.write_text(report, encoding="utf-8")
+        result = reader.leg(tmp_path, "r.xml")
+        assert_that(result["status"]).is_equal_to("unreadable")
+        assert_that(result["reason"]).contains(f"tests={tests} but the report holds 1")
+        assert_that(result["reason"]).does_not_contain("pytest.skip()")
+    other = reader.leg(HOSTILE, "totals-disagree.xml")
+    assert_that(other["reason"]).ends_with("tests=3 but the report holds 2 test(s)")
+
+
+def test_teardown_expected_failure_is_still_read_beside_the_new_reason(
+    reader: ModuleType,
+) -> None:
+    """A teardown pytest.xfail() stays valid (#1832) and carries no cause."""
+    result = reader.leg(HOSTILE, "pytest-teardown-xfail.xml")
+    assert_that(result["status"]).is_equal_to("ok")
+    assert_that(result).does_not_contain_key("reason")
+    assert_that(result["counts"]).is_equal_to(
+        {"passed": 0, "failed": 0, "skipped": 0, "xfailed": 2, "total": 2},
+    )
+
+
+def test_passing_calls_with_teardown_xfail_and_skip_name_only_the_skip(
+    reader: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """Both teardown outcomes add a test, but only the skip needs moving."""
+    cases = (
+        '<testcase classname="t" name="x"><skipped type="pytest.xfail"/></testcase>'
+        '<testcase classname="t" name="s"><skipped type="pytest.skip"/></testcase>'
+    )
+    report = _suite(cases, tests=4, failures=0, errors=0, skipped=2)
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    result = reader.leg(tmp_path, "r.xml")
+    assert_that(result["status"]).is_equal_to("unreadable")
+    assert_that(result["reason"]).contains(
+        _TEARDOWN_SKIP_CAUSE, "t::s."
+    ).does_not_contain("t::x")
+
+
+def test_teardown_expected_failure_cannot_hide_a_teardown_skip(
+    reader: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """One teardown xfail and one teardown skip raise tests by two: refused."""
+    xfail_case = (
+        '<testcase classname="t" name="x"><failure message="x"/>'
+        '<skipped type="pytest.xfail" message="known"/></testcase>'
+    )
+    skip_case = _SKIP_CASE.format(name="s")
+    report = _suite(xfail_case + skip_case, tests=4, failures=2, errors=0, skipped=2)
+    (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+    result = reader.leg(tmp_path, "r.xml")
+    assert_that(result["status"]).is_equal_to("unreadable")
+    assert_that(result["reason"]).contains("tests=4 but the report holds 2 test(s)")
+    assert_that(result["reason"]).contains("Test cases concerned (at least): t::s.")
 
 
 #: Files that are not UTF-8 text, built here: a committed copy would not be
