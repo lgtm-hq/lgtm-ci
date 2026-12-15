@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Create the empty directory reusable-publish-test-summary.yml
-#          downloads results.v1 artifacts into and render-test-summary.sh reads
-#          (#1787). actions/download-artifact leaves its path untouched when
-#          the pattern matches nothing, so a path inside the caller's checkout
-#          could hand the renderer a results.json the caller committed. A new
-#          directory under RUNNER_TEMP holds only what this run downloaded.
+# Purpose: Create an empty results.v1 download directory for the test summary
+#          and required check. actions/download-artifact leaves its path
+#          untouched when the pattern matches nothing. A fresh directory under
+#          RUNNER_TEMP holds only what this run downloaded.
 #
 # Environment:
 #   RUNNER_TEMP    the runner's temporary directory (required)

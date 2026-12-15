@@ -10,6 +10,7 @@
 #                                   (an empty leg is not a failure, matching
 #                                   the passed output); EXPECTED_COUNT pins
 #                                   how many legs must be present.
+#   RESULTS_ARTIFACT_PATTERN        when set, requires a resolved RESULTS_DIR.
 
 set -euo pipefail
 
@@ -52,6 +53,12 @@ fi
 
 if [[ -n "${STATUS_OUTPUT:-}" && "${STATUS_OUTPUT}" != "${STATUS_EXPECTED}" ]]; then
 	github_annotation "::error::Upstream status is not ${STATUS_EXPECTED} (status=${STATUS_OUTPUT})"
+	write_gate_outputs 1 failed
+	exit 1
+fi
+
+if [[ -n "${RESULTS_ARTIFACT_PATTERN:-}" && -z "${RESULTS_DIR:-}" ]]; then
+	github_annotation "::error::results-artifact-pattern is set but RESULTS_DIR is empty"
 	write_gate_outputs 1 failed
 	exit 1
 fi
