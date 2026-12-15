@@ -453,6 +453,34 @@ JSON
 # assert-required-check.sh with RESULTS_DIR (#1080)
 # =============================================================================
 
+@test "assert-required-check: workspace results cannot replace missing downloaded legs" {
+	local runner_temp="$BATS_TEST_TMPDIR/runner-temp" download
+	mkdir -p "$runner_temp" workspace
+	cd workspace || exit 1
+	_leg results-download/old 3 0 0 - passed
+	export UPSTREAM_RESULT=success RESULTS_ARTIFACT_PATTERN='results-*'
+	# The checked-in leg would satisfy the old workspace-relative gate.
+	run env RESULTS_DIR=results-download bash "$ACTIONS/assert-required-check.sh"
+	assert_success
+
+	RUNNER_TEMP="$runner_temp" GITHUB_OUTPUT="$runner_temp/output" bash "$ACTIONS/make-results-download-dir.sh"
+	download="$(sed -n 's/^path=//p' "$runner_temp/output")"
+	# A pattern with no matches leaves the fresh directory untouched.
+	run env RESULTS_DIR="$download" bash "$ACTIONS/assert-required-check.sh"
+	assert_failure 1
+	assert_output --partial "No results.json found under $download"
+
+	_leg "$download/results-a" 3 0 0 - passed
+	run env RESULTS_DIR="$download" EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
+	assert_failure 1
+	assert_output --partial "Expected 2 results.json legs under $download, found 1"
+
+	_leg "$download/results-b" 0 0 0 - no-tests
+	run env RESULTS_DIR="$download" EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
+	assert_success
+	assert_output --partial "2 leg(s) passed"
+}
+
 @test "assert-required-check: RESULTS_DIR passes when every leg is passed or no-tests" {
 	_leg legs/a 3 0 0 - passed
 	_leg legs/b 0 0 0 - no-tests

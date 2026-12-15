@@ -38,6 +38,23 @@ teardown() {
 	[[ "${lines[0]}" != "${lines[1]}" ]]
 }
 
+@test "make-results-download-dir.sh: ignores existing workspace and runner results" {
+	local workspace="${BATS_TEST_TMPDIR}/workspace"
+	mkdir -p "$workspace/results-download" "$RUNNER_TEMP/results-download"
+	touch "$workspace/results-download/results.json" "$RUNNER_TEMP/results-download/results.json"
+	cd "$workspace" || exit 1
+
+	run bash "$SCRIPT"
+	assert_success
+	local dir
+	dir="$(sed -n 's/^path=//p' "$GITHUB_OUTPUT")"
+	[[ -d "$dir" && "${dir%/*}" == "$RUNNER_TEMP" ]]
+	run find "$dir" -mindepth 1
+	assert_success
+	assert_output ""
+	[[ -f results-download/results.json && -f "$RUNNER_TEMP/results-download/results.json" ]]
+}
+
 @test "make-results-download-dir.sh: tolerates a trailing slash on RUNNER_TEMP" {
 	RUNNER_TEMP="${RUNNER_TEMP}/" run bash "$SCRIPT"
 	assert_success

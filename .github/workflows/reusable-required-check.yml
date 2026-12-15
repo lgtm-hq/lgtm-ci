@@ -639,12 +639,19 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      - name: Download results documents
+      # No matches leave the destination untouched. Start empty outside the
+      # caller's checkout so a committed results.json cannot satisfy the gate.
+      - name: Create results download directory
+        id: results-dir
         if: inputs.results-artifact-pattern != ''
+        shell: bash
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
+      - name: Download results documents
+        if: inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
-          path: results-download
+          path: ${{ steps.results-dir.outputs.path }}
           merge-multiple: false
       - name: Assert required check
         id: gate
@@ -654,7 +661,8 @@ jobs:
           PASSED_OUTPUT: ${{ inputs.passed-output }}
           STATUS_OUTPUT: ${{ inputs.status-output }}
           STATUS_EXPECTED: ${{ inputs.status-expected }}
-          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && 'results-download' || '' }}
+          RESULTS_ARTIFACT_PATTERN: ${{ inputs.results-artifact-pattern }}
+          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path || '' }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/assert-required-check.sh
       - name: Recheck harden-runner agent
