@@ -12,8 +12,31 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/ci.yml"
 }
 
 @test "ci.yml: notify-failure depends on main jobs" {
-	run grep -F "needs: [quality, shell-tests, python-tests, caller-permissions, support-catalog, deprecation-gate, doc-pins, inline-shell, test-standard, source-standard]" "$WORKFLOW"
+	run grep -F "needs: [quality, shell-tests, python-tests, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, inline-shell, test-standard, source-standard]" "$WORKFLOW"
 	assert_success
+}
+
+@test "ci.yml: notify-failure needs every reusable-validate job" {
+	# A validator missing from needs can fail on main without a notification
+	# (lintro-review on #1904).
+	require_python_yaml
+	run "$PY" - "$WORKFLOW" <<'PY'
+import sys
+
+import yaml
+
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+needs = set(jobs["notify-failure"]["needs"])
+validators = {
+    name
+    for name, job in jobs.items()
+    if job.get("uses") == "./.github/workflows/reusable-validate.yml"
+}
+missing = sorted(validators - needs)
+print(" ".join(missing) or "none")
+PY
+	assert_success
+	assert_output "none"
 }
 
 @test "ci.yml: notify-failure gates on failure and main branch" {

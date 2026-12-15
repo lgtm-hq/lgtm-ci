@@ -2169,7 +2169,9 @@ deprecations:
     name: concurrency-scope
     since: "0.125.0"
     issue: 1352
-    replacement: "None: delete the input and set the per-run group in docs/workflows/testing.md on the caller"
+    replacement: >-
+      None: delete the input and set concurrency on the caller (AI review: the
+      per-PR block in docs/reusable-workflows.md; Rust: docs/workflows/testing.md)
     entries: [reusable-ai-review, reusable-build-rust-binaries]
 
   - id: coverage-pages-url

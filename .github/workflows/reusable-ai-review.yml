@@ -40,7 +40,8 @@ name: Reusable AI Review
 #
 # Concurrency:
 #   Supersession is the caller's job; use the per-run group in
-#   docs/workflows/testing.md. This workflow declares no workflow-level group
+#   docs/workflows/testing.md in its per-PR form, as the AI review caller
+#   example in docs/reusable-workflows.md shows. This workflow declares no group
 #   (#1352): a callee group inherits the caller's `github` context, so it
 #   cannot be overridden and its `github.ref` fallback cancelled non-PR runs.
 #   A PR caller that cancels superseded runs also keeps two review runs of one
@@ -189,7 +190,7 @@ on:
         description: >-
           DEPRECATED (#1352), no effect: this workflow declares no concurrency
           group. Accepted so a caller that passes it still parses; set the
-          group on the caller (docs/workflows/testing.md).
+          per-PR group of the caller example in docs/reusable-workflows.md.
         required: false
         type: string
         default: ""
@@ -793,9 +794,9 @@ jobs:
           DEFAULT_VALUE: ""
           ISSUE: "1352"
           REPLACEMENT: >-
-            Delete the input. Supersession is the caller's job: set the
-            per-run concurrency group from docs/workflows/testing.md on the
-            calling workflow.
+            Delete the input. Supersession is the caller's job: give the
+            calling workflow the per-PR concurrency block from the AI review
+            caller example in docs/reusable-workflows.md.
         run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Preflight guards
         id: preflight

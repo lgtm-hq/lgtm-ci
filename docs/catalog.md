@@ -2179,7 +2179,7 @@ exception naming the approving issue is recorded
 
 - **Retires:** input `concurrency-scope`
 - **Deprecated since:** v0.125.0 (#1352)
-- **Replacement:** None: delete the input and set the per-run group in docs/workflows/testing.md on the caller
+- **Replacement:** None: delete the input and set concurrency on the caller (AI review: the per-PR block in docs/reusable-workflows.md; Rust: docs/workflows/testing.md)
 - **Entries (2):** [`reusable-ai-review`](#reusable-ai-review), [`reusable-build-rust-binaries`](#reusable-build-rust-binaries)
 
 ### Deprecation `coverage-pages-url`
