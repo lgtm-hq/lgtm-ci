@@ -115,18 +115,16 @@ on:
         default: 10
       concurrency-scope:
         description: >-
-          Optional suffix for the cleanup concurrency group. Empty (default)
-          serializes cleanup runs per repository. Set it only when runs on
-          different refs must not supersede each other's queued run and none
-          of them can open a cleanup PR concurrently with another, e.g. a test
-          fixture dispatching from throwaway branches (`github.ref`, #1134).
+          Override the automatic group suffix (per PR, per run for other
+          reports, empty for cleanup). Does not enable cleanup. Keep writers
+          in one group to avoid duplicate cleanup PRs (#1134, #1888).
         required: false
         type: string
         default: ""
       cleanup-app-token:
         description: >-
-          true opens the cleanup PR with a GitHub App token minted in the job
-          from RELEASE_APP_CLIENT_ID or RELEASE_APP_ID and
+          On cleanup runs, true opens the PR with a GitHub App token minted
+          in the job from RELEASE_APP_CLIENT_ID or RELEASE_APP_ID and
           RELEASE_APP_PRIVATE_KEY, which must all be complete; GH_TOKEN is then
           not used. false (default) uses GH_TOKEN and ignores the App secrets,
           even when `secrets: inherit` passes them. The App token starts
@@ -185,8 +183,8 @@ on:
           GitHub token with contents:write and pull-requests:write (typically
           secrets.GITHUB_TOKEN), used when cleanup-app-token is false (the
           default) for the checkout, the API-created, GitHub-signed cleanup
-          commit, the cleanup branch, and the cleanup PR. Required in that
-          mode, unused when cleanup-app-token is true (#1687).
+          commit, the cleanup branch, and the cleanup PR. Required only for
+          cleanup runs in that mode (#1687, #1888).
         required: false
 
 env:
@@ -212,20 +210,21 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    # One cleanup run per repository at a time: the next run then sees the
-    # previous run's open cleanup PR instead of racing it into a duplicate.
-    # A running cleanup is never cancelled. GitHub keeps only the newest
-    # pending run per group, so an older queued run can be superseded; that
-    # is harmless because the newer run scans the latest suppressions. A
-    # caller that dispatches from many refs at once and needs each run to
-    # conclude (the external fixture, #1134) scopes the group per ref with
-    # `concurrency-scope`; empty keeps the per-repository group unchanged.
-    # yamllint disable rule:line-length
+    # GitHub keeps only one pending run per group. Separate unrelated checks
+    # while keeping one repository lock for cleanup PR creation. Actions
+    # compares refs case-insensitively. Only the Bash gate can authorize writes.
     concurrency:
       group: >-
-        vuln-suppression-cleanup-${{ github.repository }}${{ inputs.concurrency-scope != '' && '-' || '' }}${{ inputs.concurrency-scope }}
+        vuln-suppression-cleanup-${{ github.repository }}${{ inputs.concurrency-scope != ''
+        && format('-{0}', inputs.concurrency-scope)
+        || (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        && format('-pr-{0}', github.event.pull_request.number || github.run_id)
+        || !(github.event_name == 'schedule'
+        || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && github.event.repository.default_branch != ''
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+        && format('-run-{0}', github.run_id) || '' }}
       cancel-in-progress: false
-    # yamllint enable rule:line-length
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -616,8 +615,24 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Determine cleanup eligibility
+        id: cleanup-policy
+        if: >-
+          github.event_name == 'schedule' || github.event_name == 'push'
+          || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        # Schedules can lack repository metadata. For branch events the
+        # comparison must be case-sensitive, before any cleanup credentials.
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] ||
+            [[ -n "$DEFAULT_BRANCH" && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check cleanup token credential
         id: cleanup-credential
+        if: steps.cleanup-policy.outputs.allowed == 'true'
         shell: bash
         # Which token opens the cleanup PR (#1687, #1691): the App token only
         # when cleanup-app-token is true and the App credential is complete
@@ -666,7 +681,9 @@ jobs:
           # lgtm-ci-inline:end select-cleanup-token
       - name: Select GitHub App credential
         id: app-cred
-        if: steps.cleanup-credential.outputs.mode == 'app'
+        if: >-
+          steps.cleanup-policy.outputs.allowed == 'true'
+          && steps.cleanup-credential.outputs.mode == 'app'
         shell: bash
         # The client ID wins when both IDs are set (e.g. `secrets: inherit`
         # callers), as in the release reusables. The choice is written to step
@@ -696,7 +713,9 @@ jobs:
           # lgtm-ci-inline:end select-app-credential
       - name: Create GitHub App installation token
         id: app-token
-        if: steps.cleanup-credential.outputs.mode == 'app'
+        if: >-
+          steps.cleanup-policy.outputs.allowed == 'true'
+          && steps.cleanup-credential.outputs.mode == 'app'
         # Minted in this job, which uses it (#1687); revoked by the action's
         # post step when the job ends.
         # yamllint disable-line rule:line-length
@@ -718,12 +737,12 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # cleanup-app-token true: the minted token or a sentinel that cannot
-          # authenticate, never GH_TOKEN (#1687, #1691).
+          # Reports use the job token even if the caller requested App mode.
           token: >-
-            ${{ inputs.cleanup-app-token
+            ${{ steps.cleanup-policy.outputs.allowed == 'true'
+            && (inputs.cleanup-app-token
             && (steps.app-token.outputs.token || 'no-cleanup-app-token')
-            || secrets.GH_TOKEN }}
+            || secrets.GH_TOKEN) || github.token }}
           # The cleanup commit goes through the GitHub API; git never pushes.
           persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
@@ -900,12 +919,13 @@ jobs:
       - name: Check suppression staleness
         shell: bash
         env:
-          # cleanup-app-token true: the minted App token (a sentinel if minting
-          # gave none), never GH_TOKEN; false: the caller's GH_TOKEN (#1691).
+          CLEANUP_MODE: ${{ steps.cleanup-policy.outputs.allowed == 'true' && 'pull-request' || 'report' }}
+          # Withhold the cleanup token from custom check scripts on reports too.
           GH_TOKEN: >-
-            ${{ inputs.cleanup-app-token
+            ${{ steps.cleanup-policy.outputs.allowed == 'true'
+            && (inputs.cleanup-app-token
             && (steps.app-token.outputs.token || 'no-cleanup-app-token')
-            || secrets.GH_TOKEN }}
+            || secrets.GH_TOKEN) || '' }}
           CONFIG_PATH: ${{ inputs.config-path }}
           WORKFLOW_FILE: ${{ inputs.workflow-file }}
           CLEANUP_PR_LABELS: ${{ inputs.cleanup-pr-labels }}

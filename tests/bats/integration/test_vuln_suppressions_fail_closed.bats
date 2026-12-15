@@ -646,3 +646,112 @@ EOF
 	unchanged_toml
 	no_cleanup_commit
 }
+
+# A failed gh command alone would look like the expected expired verdict.
+run_report() {
+	export CLEANUP_MODE=report
+	mock_command_record gh "unexpected gh call" 99
+	mock_osv_probe "$(probe_json)"
+	run_check_script
+	[ ! -s "$BATS_TEST_TMPDIR/mock_calls_gh" ]
+	unchanged_toml
+}
+
+@test "vuln-suppressions: report warns on stale without GH_TOKEN or writes" {
+	commit_and_keep <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-stale-2222"
+EOF
+	export GH_TOKEN=""
+	run_report
+	assert_success
+	assert_output --partial "::warning::"
+	assert_output --partial "[WARN] Stale: GHSA-stale-2222"
+	grep -qF '`GHSA-stale-2222`' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "vuln-suppressions: report fails expired without GH_TOKEN or writes" {
+	commit_and_keep <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-expired-3333"
+ignoreUntil = 2020-01-01
+EOF
+	export GH_TOKEN=""
+	run_report
+	assert_failure 1
+	assert_output --partial "Expired suppression(s) require manual review"
+	refute_output --partial "::warning::"
+	grep -qF '`GHSA-expired-3333`' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "vuln-suppressions: mixed report fails and shows both lists even with a token" {
+	commit_and_keep <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-expired-3333"
+ignoreUntil = 2020-01-01
+
+[[IgnoredVulns]]
+id = "GHSA-stale-2222"
+EOF
+	run_report
+	assert_failure 1
+	assert_output --partial "::warning::"
+	grep -qF '`GHSA-expired-3333`' "$GITHUB_STEP_SUMMARY"
+	grep -qF '`GHSA-stale-2222`' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "vuln-suppressions: report bounds and escapes the stale list" {
+	{
+		printf '[[IgnoredVulns]]\nid = "A`|##[error]::warning::%%0A"\n'
+		printf '[[IgnoredVulns]]\nid = "B%0800d"\n' 0
+		for i in {1..50}; do
+			printf '[[IgnoredVulns]]\nid = "C-%02d"\n' "$i"
+		done
+	} >"$BATS_TEST_TMPDIR/many.toml"
+	commit_and_keep <"$BATS_TEST_TMPDIR/many.toml"
+	run_report
+	assert_success
+	assert_output --partial "[WARN] Stale: C-50"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial '\u0060'
+	assert_output --partial 'more characters'
+	assert_output --partial 'and 2 more'
+	refute_output --partial '##['
+	refute_output --partial '::'
+	refute_output --partial '%0A'
+	refute_output --partial 'C-50'
+}
+
+@test "vuln-suppressions: unknown and empty CLEANUP_MODE fail before scanning" {
+	commit_and_keep <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-stale-2222"
+EOF
+	mock_command_record gh "unexpected gh call" 99
+	mock_osv_probe "$(probe_json)"
+	for mode in "" invalid; do
+		export CLEANUP_MODE="$mode"
+		run_check_script
+		assert_failure 1
+		assert_output --partial "CLEANUP_MODE"
+		[ ! -s "$BATS_TEST_TMPDIR/osv-args" ]
+		[ ! -s "$BATS_TEST_TMPDIR/mock_calls_gh" ]
+		unchanged_toml
+	done
+}
+
+@test "vuln-suppressions: unset and explicit pull-request mode still require GH_TOKEN" {
+	commit_and_keep <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-stale-2222"
+EOF
+	export GH_TOKEN=""
+	unset CLEANUP_MODE
+	run_check_script
+	assert_failure 1
+	assert_output --partial "GH_TOKEN is required"
+	export CLEANUP_MODE=pull-request
+	run_check_script
+	assert_failure 1
+	assert_output --partial "GH_TOKEN is required"
+}

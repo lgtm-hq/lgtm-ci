@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Contracts for the opt-in cleanup App token of the suppression check (#1687).
 
-``reusable-vuln-suppression-check.yml`` opens its cleanup PR with a GitHub App
+On cleanup runs, ``reusable-vuln-suppression-check.yml`` uses a GitHub App
 token only when the caller sets the ``cleanup-app-token`` input and passes
 ``RELEASE_APP_CLIENT_ID`` or ``RELEASE_APP_ID`` with ``RELEASE_APP_PRIVATE_KEY``
 (#1691); otherwise it uses ``GH_TOKEN`` and ignores the App secrets. These tests
@@ -29,6 +29,8 @@ WORKFLOW = ROOT / ".github" / "workflows" / "reusable-vuln-suppression-check.yml
 RELEASE = ROOT / ".github" / "workflows" / "reusable-release-version-pr.yml"
 JOB = "vuln-suppression-check"
 INPUT = "cleanup-app-token"
+POLICY = "Determine cleanup eligibility"
+ALLOWED = "steps.cleanup-policy.outputs.allowed"
 CHECK = "Check cleanup token credential"
 SELECT = "Select GitHub App credential"
 MINT = "Create GitHub App installation token"
@@ -457,15 +459,15 @@ def test_mint_runs_in_this_job_before_its_consumers(
     steps: list[dict[str, Any]],
 ) -> None:
     """Check, select and mint precede the checkout, the tooling and the check."""
-    names = (CHECK, SELECT, MINT, CHECKOUT, TOOLING, STALENESS)
+    names = (POLICY, CHECK, SELECT, MINT, CHECKOUT, TOOLING, STALENESS)
     order = [position(steps, name) for name in names]
 
     assert_that(order).is_equal_to(sorted(order))
     for name in (SELECT, MINT):
         assert_that(step(steps, name)["if"]).is_equal_to(
-            "steps.cleanup-credential.outputs.mode == 'app'",
+            f"{ALLOWED} == 'true' && steps.cleanup-credential.outputs.mode == 'app'",
         )
-    assert_that(step(steps, CHECK)).does_not_contain_key("if")
+    assert_that(step(steps, CHECK)["if"]).is_equal_to(f"{ALLOWED} == 'true'")
 
 
 def test_no_step_continues_on_error(workflow: dict[Any, Any]) -> None:
@@ -565,10 +567,29 @@ def test_consumers_follow_the_input(
 ) -> None:
     """Input on: the minted token or the placeholder; input off: GH_TOKEN."""
     context = secrets_context(*scenario)
+    context[ALLOWED] = "true"
     context["steps.app-token.outputs.token"] = minted
     for name, template in token_templates(steps).items():
         rendered = evaluator.render(template, context)
         assert_that(rendered).described_as(name).is_equal_to(expected)
+
+
+@pytest.mark.parametrize("app_mode", [True, False])
+def test_report_withholds_cleanup_credentials(
+    evaluator: ModuleType,
+    steps: list[dict[str, Any]],
+    app_mode: bool,
+) -> None:
+    """Even inherited secrets and a populated mint output cannot enable cleanup."""
+    context = secrets_context(app_mode, {**COMPLETE, "GH_TOKEN": CALLER})
+    context["github.token"] = "job"
+    context["steps.app-token.outputs.token"] = MINTED
+    context["steps.cleanup-credential.outputs.mode"] = "app"
+    for name in (CHECK, SELECT, MINT):
+        assert_that(evaluator.evaluate(step(steps, name)["if"], context)).is_false()
+    templates = token_templates(steps)
+    assert_that(evaluator.render(templates[CHECKOUT], context)).is_equal_to("job")
+    assert_that(evaluator.render(templates[STALENESS], context)).is_equal_to("")
 
 
 def test_checkout_does_not_persist_the_token(steps: list[dict[str, Any]]) -> None:

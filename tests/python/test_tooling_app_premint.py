@@ -129,6 +129,23 @@ def test_select_app_credential_block_passes(tree: Tree, ambient: ModuleType) -> 
     assert_that(tree.run()).is_empty()
 
 
+@pytest.mark.parametrize("extra_key", [False, True])
+def test_cleanup_policy_before_mint(tree: Tree, extra_key: bool) -> None:
+    """Only DEFAULT_BRANCH may accompany the shipped eligibility step."""
+    path = PILOT.with_name("reusable-vuln-suppression-check.yml")
+    job = yaml.safe_load(path.read_text())["jobs"]["vuln-suppression-check"]
+    gate = next(step for step in job["steps"] if step.get("id") == "cleanup-policy")
+    env = dict(gate["env"])
+    if extra_key:
+        env["GH_TOKEN"] = "${{ github.token }}"
+    insert(tree, run_step(gate["run"], env))
+
+    if extra_key:
+        assert_that(tree.findings()).contains("keys are not exactly ['DEFAULT_BRANCH']")
+    else:
+        assert_that(tree.run()).is_empty()
+
+
 def test_select_cleanup_token_block_passes(tree: Tree, ambient: ModuleType) -> None:
     """The cleanup token check, with its four boolean env keys, passes (#1691)."""
     env = {

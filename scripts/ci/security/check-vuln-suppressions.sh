@@ -3,7 +3,7 @@
 #
 # check-vuln-suppressions.sh — Detect stale or expired vulnerability
 # suppressions in .osv-scanner.toml. Stale entries (vulnerability resolved)
-# are auto-removed via a cleanup PR; expired entries (past ignoreUntil) are
+# are reported or removed via a cleanup PR; expired entries are
 # left untouched and flagged for manual review with a non-zero exit.
 #
 # The cleanup commit is created through the GitHub API
@@ -17,7 +17,8 @@
 #   check-vuln-suppressions.sh
 #
 # Environment:
-#   GH_TOKEN           - GitHub token with contents:write and pull-requests:write (required)
+#   CLEANUP_MODE       - pull-request (default when unset) or report (no edits or GitHub calls)
+#   GH_TOKEN           - GitHub token with contents:write and pull-requests:write (pull-request only)
 #   GITHUB_REPOSITORY  - Target repository (owner/repo); required to open a cleanup PR
 #   CONFIG_PATH        - Suppression TOML path (default: .osv-scanner.toml)
 #   WORKFLOW_FILE      - Caller workflow filename for PR footer link (optional)
@@ -63,8 +64,10 @@ Labels are added best-effort after the PR is created.
 Expired entries (past ignoreUntil) are left untouched and flagged for
 manual review, causing a non-zero exit.
 
-Requires GH_TOKEN (contents:write, pull-requests:write) and
-GITHUB_REPOSITORY for the cleanup commit and PR.
+CLEANUP_MODE=pull-request (default) requires GH_TOKEN (contents:write,
+pull-requests:write) and GITHUB_REPOSITORY for the cleanup commit and PR.
+CLEANUP_MODE=report warns about stale entries without editing the file
+or calling GitHub. Expired entries still fail the check.
 EOF
 	exit 0
 fi
@@ -102,12 +105,18 @@ OSV_TOML="${CONFIG_PATH:-.osv-scanner.toml}"
 # Default labels only when unset; explicit "" opts out of labeling.
 CLEANUP_PR_LABELS="${CLEANUP_PR_LABELS-security,dependencies,automation}"
 
+CLEANUP_MODE="${CLEANUP_MODE-pull-request}"
+if [[ "$CLEANUP_MODE" != pull-request && "$CLEANUP_MODE" != report ]]; then
+	log_error "CLEANUP_MODE must be pull-request or report"
+	exit 1
+fi
+
 if [[ ! -f "$OSV_TOML" ]]; then
 	log_plain "[SUCCESS] No $OSV_TOML found. Nothing to check."
 	exit 0
 fi
 
-if [[ -z "${GH_TOKEN:-}" ]]; then
+if [[ "$CLEANUP_MODE" == pull-request && -z "${GH_TOKEN:-}" ]]; then
 	log_error "GH_TOKEN is required"
 	exit 1
 fi
@@ -385,6 +394,31 @@ if [[ "$(<"$REMOVE_IDS_FILE")" == "[]" ]]; then
 	exit 0
 fi
 
+# Both the report and the cleanup PR use the same bounded, printable rows.
+STALE_LIST=""
+listed=0
+for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
+	if [[ "$listed" -ge "$LIST_LIMIT" ]]; then
+		STALE_LIST="${STALE_LIST}- ... and $((${#STALE_IDS[@]} - listed)) more; the job log lists every one
+"
+		break
+	fi
+	STALE_LIST="${STALE_LIST}- \`${id}\` (stale — vulnerability resolved)
+"
+	listed=$((listed + 1))
+done
+
+if [[ "$CLEANUP_MODE" == report ]]; then
+	github_annotation "::warning::Stale vulnerability suppressions found. This run only reports them and leaves the file unchanged."
+	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+		printf '## Stale vulnerability suppressions (report only)\n\n%s\n' "$STALE_LIST" >>"$GITHUB_STEP_SUMMARY"
+	fi
+	if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
+		exit 1
+	fi
+	exit 0
+fi
+
 # Check for an existing cleanup PR. Stale removal for one is already pending,
 # so skip re-opening it, but still flag any expired entries for manual review.
 PR_LIST_OUTPUT=""
@@ -478,20 +512,6 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 		exit 1
 	fi
 
-	STALE_LIST=""
-	listed=0
-	for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
-		if [[ "$listed" -ge "$LIST_LIMIT" ]]; then
-			STALE_LIST="${STALE_LIST}- ... and $((${#STALE_IDS[@]} - listed)) more; the job log lists every one
-"
-			break
-		fi
-		STALE_LIST="${STALE_LIST}- \`${id}\` (stale — vulnerability resolved)
-"
-		listed=$((listed + 1))
-	done
-	REMOVED_LIST="${STALE_LIST}"
-
 	# Base the commit on the default branch head as GitHub sees it, not on the
 	# local checkout: a workflow_dispatch run may be checked out on another ref.
 	DEFAULT_BRANCH=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch' || true)
@@ -520,7 +540,7 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 	COMPARE_URL="${SERVER_URL}/${REPO}/compare/${DEFAULT_BRANCH}...${BRANCH}?expand=1"
 	COMMIT_HEADLINE="chore(security): remove stale vulnerability suppressions"
 	COMMIT_BODY="The following suppressions are no longer needed:
-${REMOVED_LIST}
+${STALE_LIST}
 Detected by the weekly vuln-suppression-check workflow."
 
 	commit_args=(
