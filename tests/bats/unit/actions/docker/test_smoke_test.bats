@@ -25,7 +25,7 @@ teardown() {
 
 _write_digest_file() {
 	export DIGEST_FILE="${BATS_TEST_TMPDIR}/digest.txt"
-	printf '%s' "$VALID_DIGEST" >"$DIGEST_FILE"
+	printf '%s@%s\n' "$REGISTRY/${IMAGE_NAME:-org/repo}" "$VALID_DIGEST" >"$DIGEST_FILE"
 }
 
 # =============================================================================
@@ -86,11 +86,13 @@ _write_digest_file() {
 	export PLATFORM="linux/amd64"
 	export SMOKE_TEST="--version"
 	export DIGEST_FILE="${BATS_TEST_TMPDIR}/digest.txt"
-	printf '%s' "not-a-digest" >"$DIGEST_FILE"
+	printf '%s@bad\n' "$REGISTRY/$IMAGE_NAME" >"$DIGEST_FILE"
+	mock_command_record docker
 
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "Invalid digest"
+	[[ ! -s "$BATS_TEST_TMPDIR/mock_calls_docker" ]]
 }
 
 @test "smoke-test: fails when IMAGE_NAME is unset (LOCAL=false)" {
@@ -198,4 +200,33 @@ EOF
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "One of SMOKE_TEST or SMOKE_TEST_SCRIPT is required"
+}
+
+@test "smoke-test: rejects a swapped record before any registry pull" {
+	export REGISTRY=registry.example IMAGE_NAME=org/web PLATFORM=linux/amd64 SMOKE_TEST=--version
+	_write_digest_file
+	export IMAGE_NAME=org/api
+	mock_command_record docker
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "expected registry.example/org/api"
+	assert_output --partial "recorded registry.example/org/web"
+	[[ ! -s "$BATS_TEST_TMPDIR/mock_calls_docker" ]]
+}
+
+@test "smoke-test: rejects extra bytes, NULs and bare digests before pull" {
+	export REGISTRY=registry.example IMAGE_NAME=org/api PLATFORM=linux/amd64 SMOKE_TEST=--version
+	export DIGEST_FILE="$BATS_TEST_TMPDIR/digest.txt"
+	mock_command_record docker
+	local record="$REGISTRY/$IMAGE_NAME@$VALID_DIGEST"
+	printf '%s\n%s\n' "$record" "$record" >"$DIGEST_FILE"
+	run bash "$SCRIPT"
+	assert_failure
+	printf '%s\0\n' "$record" >"$DIGEST_FILE"
+	run bash "$SCRIPT"
+	assert_failure
+	printf '%s\n' "$VALID_DIGEST" >"$DIGEST_FILE"
+	run bash "$SCRIPT"
+	assert_failure
+	[[ ! -s "$BATS_TEST_TMPDIR/mock_calls_docker" ]]
 }

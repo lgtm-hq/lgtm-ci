@@ -703,6 +703,8 @@ jobs:
         shell: bash
         env:
           STEP: record-digest
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE_NAME: ${{ inputs.image-name || github.repository }}
           DIGEST: ${{ inputs.digest }}
           DIGEST_FILE: ${{ runner.temp }}/staging-digest/digest.txt
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh

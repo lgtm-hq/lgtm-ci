@@ -6,6 +6,9 @@
 #          internal reusable-docker-multiplatform-publish.yml it calls.
 
 load "../../helpers/common"
+load "../../helpers/github_env"
+load "../../helpers/health_mocks"
+load "../../helpers/mocks"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-docker-multiplatform.yml"
 VALIDATE="${PROJECT_ROOT}/.github/workflows/reusable-docker-multiplatform-validate.yml"
@@ -263,11 +266,124 @@ sys.exit(1 if errors else 0)
 	done
 }
 
-@test "reusable-docker-multiplatform-publish: staging digest artifacts flow between jobs" {
-	run grep -cF 'name: staging-digest-${{ matrix.slug }}' "$PUBLISH"
+# Render the actual name from each job with the record step's image ID.
+# The build matrix exports the same ID from every leg.
+_artifact_name() {
+	local job="$1" id="$2" slug="$3" template
+	template=$(_job "$PUBLISH" "$job" | sed -n 's/^          name: \(staging-digest-.*\)$/\1/p')
+	local step='${{ steps.record.outputs.image-id }}'
+	local needs='${{ needs.build-per-platform.outputs.image-id }}'
+	local platform='${{ matrix.slug }}'
+	if [[ "$job" == build-per-platform ]]; then
+		template=${template/"$step"/"$id"}
+	else
+		template=${template/"$needs"/"$id"}
+	fi
+	printf '%s\n' "${template/"$platform"/"$slug"}"
+}
+
+@test "reusable-docker-multiplatform-publish: upload and both readers agree per image and platform" {
+	local image id slug name job names=""
+	setup_github_env
+	# These two paths collapse to the same slug if "/" becomes "-".
+	for image in org/api-v2 org-api/v2; do
+		: >"$GITHUB_OUTPUT"
+		run env STEP=record-digest REGISTRY=registry.example:5000 IMAGE_NAME="$image" \
+			DIGEST="sha256:$(printf '%064d' 1)" DIGEST_FILE="$BATS_TEST_TMPDIR/digest.txt" \
+			bash "$PROJECT_ROOT/scripts/ci/actions/build-docker.sh"
+		assert_success
+		id=$(get_github_output image-id)
+		for slug in linux-amd64 linux-arm64; do
+			name=$(_artifact_name build-per-platform "$id" "$slug")
+			assert_equal "$name" "staging-digest-$id-$slug"
+			assert_equal "$(_artifact_name verify-per-platform "$id" "$slug")" "$name"
+			assert_equal "$(_artifact_name health-check-per-platform "$id" "$slug")" "$name"
+			[[ " $names " != *" $name "* ]]
+			names="$names $name"
+		done
+	done
+	run _job "$PUBLISH" build-per-platform
+	assert_output --partial 'id: record'
+	assert_output --partial 'REGISTRY: ${{ inputs.registry }}'
+	assert_output --partial 'IMAGE_NAME: ${{ inputs.image-name || github.repository }}'
+	assert_output --partial 'image-id: ${{ steps.record.outputs.image-id }}'
+	assert_output --partial 'overwrite: true'
+	assert_output --partial 'uses: actions/upload-artifact@'
+	for job in verify-per-platform health-check-per-platform; do
+		run _job "$PUBLISH" "$job"
+		assert_output --partial 'uses: actions/download-artifact@'
+	done
+}
+
+# One run-wide artifact store. Upload all four records before either caller
+# downloads, so a platform-only key deterministically loses the first image.
+_publish_two_images() {
+	local gate="$1" reader="$2" image slug name id
+	local script="$PROJECT_ROOT/scripts/ci/actions/build-docker.sh"
+	require_bash4
+	setup_github_env
+	_install_health_mocks
+	export REGISTRY=registry.example:5000 RUN_ID="$GITHUB_RUN_ID"
+	export PLATFORMS=linux/amd64,linux/arm64 PUSH=true
+	export DIGEST_FILE="$BATS_TEST_TMPDIR/digest.txt"
+	cd "$BATS_TEST_TMPDIR"
+	if [[ "$gate" == smoke-test ]]; then
+		export SMOKE_TEST_SCRIPT=smoke.sh
+		printf '%s\n' '#!/usr/bin/env bash' 'echo "$IMAGE $PLATFORM" >> checked' >smoke.sh
+	else
+		export HEALTH_CHECK_CMD='echo "$IMAGE $PLATFORM" >> checked' HEALTH_CHECK_PORT=8080
+	fi
+	run env STEP=classify "$MODERN_BASH" "$script"
 	assert_success
-	# One upload (build-per-platform) + two downloads (verify, health-check).
-	assert_output "3"
+	assert_github_output use-split true
+	MATRIX=$(get_github_output matrix)
+	export MATRIX
+	local n=0
+	for image in org/api org/web; do
+		for slug in linux-amd64 linux-arm64; do
+			n=$((n + 1))
+			: >"$GITHUB_OUTPUT"
+			run env STEP=record-digest IMAGE_NAME="$image" DIGEST="sha256:$(printf '%064d' "$n")" bash "$script"
+			assert_success
+			id=$(get_github_output image-id)
+			printf '%s' "$id" >"${image#*/}.id"
+			name=$(_artifact_name build-per-platform "$id" "$slug")
+			cp "$DIGEST_FILE" "$name"
+			printf 'pull --platform %s %s/%s@sha256:%064d\n' "${slug/-//}" "$REGISTRY" "$image" "$n" >>registry
+		done
+	done
+	# Reject a pull unless that repository owns the requested platform digest.
+	mock_command_multi docker '
+		pull*) grep -Fx "$*" registry ;;
+		run*) echo container ;;
+		logs*|rm*) exit 0 ;;
+		buildx\ imagetools\ create*) echo "$*" >> published ;;
+		*) exit 1 ;;'
+	for image in org/api org/web; do
+		export IMAGE_NAME="$image" TARGET_TAGS="$REGISTRY/$image:release"
+		id=$(cat "${image#*/}.id")
+		for slug in linux-amd64 linux-arm64; do
+			name=$(_artifact_name "$reader" "$id" "$slug")
+			cp "$name" "$DIGEST_FILE"
+			run env STEP="$gate" PLATFORM="${slug/-//}" bash "$script"
+			assert_success
+		done
+		run env STEP=merge-manifests bash "$script"
+		assert_success
+		run grep -Fx "buildx imagetools create --tag $TARGET_TAGS $REGISTRY/$image:build-$RUN_ID-linux-amd64 $REGISTRY/$image:build-$RUN_ID-linux-arm64" published
+		assert_success
+	done
+	run awk '{print $4, $3}' registry
+	assert_success
+	assert_equal "$(cat checked)" "$output"
+}
+
+@test "two images publish in one split run with smoke-test-script" {
+	_publish_two_images smoke-test verify-per-platform
+}
+
+@test "two images publish in one split run with health-check-cmd" {
+	_publish_two_images health-check health-check-per-platform
 }
 
 @test "reusable-docker-multiplatform-publish: scan job scans the merged digest" {

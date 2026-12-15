@@ -7,7 +7,7 @@
 #   REGISTRY           - Container registry URL
 #   IMAGE_NAME         - Registry-relative image name
 #   PLATFORM           - Target platform (e.g. linux/arm64)
-#   DIGEST_FILE        - Path to sha256 digest for the staging image
+#   DIGEST_FILE        - Path to the staging image reference from record-digest
 #   HEALTH_CHECK_CMD   - Command executed on the runner (requires port)
 #   HEALTH_CHECK_PORT  - Port published on 127.0.0.1 for the command
 #
@@ -22,6 +22,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../../lib/actions.sh"
 # shellcheck source=../../lib/docker.sh
 source "$SCRIPT_DIR/../../lib/docker.sh"
+# shellcheck source=digest-lib.sh
+source "$SCRIPT_DIR/digest-lib.sh"
 # shellcheck source=health-lib.sh
 source "$SCRIPT_DIR/health-lib.sh"
 
@@ -33,16 +35,7 @@ source "$SCRIPT_DIR/health-lib.sh"
 : "${HEALTH_CHECK_PORT:?HEALTH_CHECK_PORT is required}"
 : "${HEALTH_CHECK_TIMEOUT:=30s}"
 
-if [[ ! -s "$DIGEST_FILE" ]]; then
-	die "DIGEST_FILE missing or empty: ${DIGEST_FILE}"
-fi
-
-digest=$(<"$DIGEST_FILE")
-if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-	die "Invalid digest in ${DIGEST_FILE}: ${digest}"
-fi
-
-IMAGE="${REGISTRY}/${IMAGE_NAME}@${digest}"
+IMAGE=$(read_staging_image "$DIGEST_FILE" "$REGISTRY/$IMAGE_NAME")
 export IMAGE PLATFORM HEALTH_CHECK_CMD HEALTH_CHECK_PORT HEALTH_CHECK_TIMEOUT
 
 echo "::group::Pulling ${IMAGE} (${PLATFORM})"
