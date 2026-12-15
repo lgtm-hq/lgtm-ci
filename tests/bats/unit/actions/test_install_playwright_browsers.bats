@@ -22,6 +22,8 @@ setup() {
 	: >"$GITHUB_OUTPUT"
 	unset LAUNCHER INSTALL_BROWSERS CACHE_BROWSERS BROWSER_CACHE_HIT BROWSER_CACHE_PATH \
 		BROWSER_INSTALL_MODE BROWSER_SYSTEM_DEPS PLAYWRIGHT_DEPS_FELL_BACK INIT_CWD XDG_CACHE_HOME
+	unset INPUT_INSTALL_BUDGET_SECONDS INPUT_APT_CALL_TIMEOUT_SECONDS INPUT_APT_TOTAL_TIMEOUT_SECONDS \
+		PLAYWRIGHT_INSTALL_BUDGET_SECONDS LGTM_CI_APT_CALL_TIMEOUT_SECONDS LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS
 	export RUNNER_OS=Linux RUNNER_ARCH=X64 PLAYWRIGHT_BROWSERS_PATH=/nonexistent/ms-playwright
 	# Never read the host os-release (a 26.04 runner would trigger the #1313 check).
 	printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"${BATS_TEST_TMPDIR}/os-release"
@@ -45,6 +47,7 @@ _mock_tools() {
 #!/usr/bin/env bash
 if [[ "\$2" == */apt_helper.py ]]; then
 	echo "\${*:3}" >>"${BATS_TEST_TMPDIR}/calls_apt"
+	echo "\${LGTM_CI_APT_CALL_TIMEOUT_SECONDS:-unset} \$LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS" >>"${BATS_TEST_TMPDIR}/timeouts"
 	exit 0
 fi
 exec "${real_python}" "\$@"
@@ -354,6 +357,8 @@ _assert_no_injected_line() {
 	_run_step setup "pipenv run playwright"
 	assert_success
 	refute_output --partial "::warning"
+	assert_output --partial "remaining of 1380s install budget"
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/timeouts")" $'unset 300\nunset 300'
 	run _apt_calls
 	assert_line --index 0 "update"
 	assert_line --index 1 --regexp '^install --no-update --no-install-recommends fonts-freefont-ttf .* xvfb$'
@@ -435,4 +440,90 @@ _assert_no_injected_line() {
 	# No toolchain, dependency install or test run.
 	run grep -E 'setup-node|setup-python|setup-bun|pnpm/action-setup|setup-package-manager|run-playwright\.sh' "$ACTION"
 	assert_failure
+}
+
+@test "install-playwright-browsers: explicit timeouts override the environment for both apt runs" {
+	export DRY_RUN_FILE="${DEPS_FIXTURES}/dry-run-1.65.3-python-missing.txt" DRY_RUN_EXIT=1
+	export PLAYWRIGHT_INSTALL_BUDGET_SECONDS=wrong LGTM_CI_APT_CALL_TIMEOUT_SECONDS=310 LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS=120
+	export INPUT_INSTALL_BUDGET_SECONDS=540 INPUT_APT_CALL_TIMEOUT_SECONDS=60 INPUT_APT_TOTAL_TIMEOUT_SECONDS=180
+	_run_step cache-key "pipenv run playwright"
+	assert_success
+	_run_step setup "pipenv run playwright"
+	assert_success
+	assert_output --partial "remaining of 540s install budget"
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/timeouts")" $'60 180\n60 180'
+}
+
+@test "install-playwright-browsers: empty inputs keep each inherited timeout" {
+	export DRY_RUN_FILE="${DEPS_FIXTURES}/dry-run-1.65.3-python-missing.txt" DRY_RUN_EXIT=1
+	export PLAYWRIGHT_INSTALL_BUDGET_SECONDS=450 LGTM_CI_APT_CALL_TIMEOUT_SECONDS=9 LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS=90
+	export INPUT_INSTALL_BUDGET_SECONDS="" INPUT_APT_CALL_TIMEOUT_SECONDS="" INPUT_APT_TOTAL_TIMEOUT_SECONDS=""
+	_run_step setup "pipenv run playwright"
+	assert_success
+	assert_output --partial "remaining of 450s install budget"
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/timeouts")" $'9 90\n9 90'
+}
+
+@test "install-playwright-browsers: malformed seconds fail before any launcher or apt call" {
+	local input bad step
+	for input in INPUT_INSTALL_BUDGET_SECONDS INPUT_APT_CALL_TIMEOUT_SECONDS INPUT_APT_TOTAL_TIMEOUT_SECONDS; do
+		for bad in 0 -1 +60 060 08 1.5 " " " 120" "120 " 120s x120 18446744073709551736 $'120\n::warning::unexpected'; do
+			for step in cache-key setup; do
+				run env STEP="$step" LAUNCHER="pipenv run playwright" "$input=$bad" bash "$SCRIPT"
+				assert_failure 2
+				assert_output --partial "::error::"
+				assert_output --partial "must be a positive integer"
+				refute_output --partial "unexpected"
+			done
+		done
+	done
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
+}
+
+@test "install-playwright-browsers: invalid inherited timeouts fail even with caching disabled" {
+	local name
+	for name in PLAYWRIGHT_INSTALL_BUDGET_SECONDS LGTM_CI_APT_CALL_TIMEOUT_SECONDS LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS; do
+		run env STEP=cache-key CACHE_BROWSERS=false LAUNCHER="pipenv run playwright" "$name= " bash "$SCRIPT"
+		assert_failure 2
+		assert_output --partial "::error::"
+		assert_output --partial "$name"
+	done
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
+}
+
+@test "install-playwright-browsers: the effective apt call must fit the configured total" {
+	INPUT_APT_CALL_TIMEOUT_SECONDS=301 _run_step cache-key "pipenv run playwright"
+	assert_failure 2
+	assert_output --partial "::error::apt-call-timeout-seconds must not exceed apt-total-timeout-seconds"
+	INPUT_APT_TOTAL_TIMEOUT_SECONDS=99 _run_step setup "pipenv run playwright"
+	assert_failure 2
+	LGTM_CI_APT_CALL_TIMEOUT_SECONDS=140 INPUT_APT_TOTAL_TIMEOUT_SECONDS=120 _run_step setup "pipenv run playwright"
+	assert_failure 2
+	INPUT_APT_CALL_TIMEOUT_SECONDS=160 LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS=150 _run_step cache-key "pipenv run playwright"
+	assert_failure 2
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
+}
+
+@test "install-playwright-browsers: mixed apt limits at the minimum reach the helper" {
+	export LGTM_CI_APT_CALL_TIMEOUT_SECONDS=1 INPUT_APT_TOTAL_TIMEOUT_SECONDS=30
+	export DRY_RUN_FILE="${DEPS_FIXTURES}/dry-run-1.65.3-python-all-installed.txt"
+	_run_step setup "pipenv run playwright"
+	assert_success
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/timeouts")" "1 30"
+}
+
+@test "install-playwright-browsers: oversized timeouts fail before any install budget cut" {
+	local invalid
+	for invalid in INPUT_INSTALL_BUDGET_SECONDS=21601 INPUT_APT_CALL_TIMEOUT_SECONDS=3601 \
+		INPUT_APT_TOTAL_TIMEOUT_SECONDS=29 INPUT_APT_TOTAL_TIMEOUT_SECONDS=3601; do
+		run env STEP=setup LAUNCHER="pipenv run playwright" "$invalid" bash "$SCRIPT"
+		assert_failure 2
+		assert_output --partial "::error::"
+		assert_output --partial "must be a positive integer"
+	done
+	assert_equal "$(_launcher_calls)" ""
+	assert_equal "$(_apt_calls)" ""
 }

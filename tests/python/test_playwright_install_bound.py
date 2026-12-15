@@ -11,6 +11,7 @@ playwright-download signature.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -25,6 +26,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "reusable-test-e2e-playwright.yml"
 RUNNER_LIB = ROOT / "scripts" / "ci" / "lib" / "testing" / "playwright_runner.sh"
 SIGNATURES = ROOT / "scripts" / "ci" / "lib" / "infra-signatures.sh"
 LDD_PROBE = ROOT / "scripts" / "ci" / "lib" / "playwright_ldd.py"
+INSTALL_ACTION = ROOT / ".github/actions/install-playwright-browsers/action.yml"
+INSTALL_SCRIPT = ROOT / "scripts/ci/actions/install-playwright-browsers.sh"
+APT_HELPER = ROOT / "scripts/ci/lib/apt_helper.py"
 STEP_NAME = "Install Playwright browsers"
 # Two attempts plus the KILL grace must fit inside the step backstop.
 ATTEMPTS = 2
@@ -287,3 +291,82 @@ def test_the_readiness_check_runs_inside_the_install_budget() -> None:
     check = text.split("playwright_check_browsers_ready() {", 1)[1].split("\n}\n", 1)[0]
     assert_that(check).contains("playwright_install_locations")
     assert_that(check).contains("PLAYWRIGHT_STAGE_MIN_SECONDS")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["install-budget-seconds", "apt-call-timeout-seconds", "apt-total-timeout-seconds"],
+)
+def test_install_timeout_inputs_reach_both_steps_through_env(name: str) -> None:
+    """Empty defaults preserve inherited settings even during cache-key lookup."""
+    action = yaml.safe_load(INSTALL_ACTION.read_text(encoding="utf-8"))
+    assert_that(action["inputs"][name]["required"]).is_false()
+    assert_that(action["inputs"][name]["default"]).is_equal_to("")
+    variable = "INPUT_" + name.upper().replace("-", "_")
+    steps = {step.get("id"): step for step in action["runs"]["steps"]}
+    for step_id in ("browser-cache-key", "setup"):
+        step = steps[step_id]
+        assert_that(step["env"][variable]).is_equal_to("${{ inputs." + name + " }}")
+        assert_that(step["run"]).contains(INSTALL_SCRIPT.name).does_not_contain(
+            "inputs."
+        )
+
+
+@pytest.mark.parametrize(
+    ("budget", "call", "total", "invalid"),
+    [
+        (1, 1, 30, ""),
+        (21600, 3600, 3600, ""),
+        (21601, 1, 300, "install-budget-seconds"),
+        (540, 3601, 3600, "apt-call-timeout-seconds"),
+        (540, 1, 29, "apt-total-timeout-seconds"),
+        (540, 1, 3601, "apt-total-timeout-seconds"),
+    ],
+)
+def test_install_timeout_boundaries(
+    tmp_path: Path,
+    budget: int,
+    call: int,
+    total: int,
+    invalid: str,
+) -> None:
+    """Validate limits before a disabled cache can skip the launcher."""
+    result = subprocess.run(
+        ["bash", str(INSTALL_SCRIPT)],
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+            "STEP": "cache-key",
+            "CACHE_BROWSERS": "false",
+            "LAUNCHER": "playwright",
+            "INPUT_INSTALL_BUDGET_SECONDS": str(budget),
+            "INPUT_APT_CALL_TIMEOUT_SECONDS": str(call),
+            "INPUT_APT_TOTAL_TIMEOUT_SECONDS": str(total),
+        },
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(
+        2 if invalid else 0,
+    )
+    if invalid:
+        assert_that(result.stderr).contains(f"::error::{invalid}")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("MAX_CALL_TIMEOUT_SECONDS", 3600),
+        ("MIN_TOTAL_TIMEOUT_SECONDS", 30),
+        ("MAX_TOTAL_TIMEOUT_SECONDS", 3600),
+        ("DEFAULT_CALL_TIMEOUT_SECONDS", 100),
+        (
+            "DEFAULT_TOTAL_TIMEOUT_SECONDS",
+            _library_default("PLAYWRIGHT_APT_TIMEOUT_DEFAULT"),
+        ),
+    ],
+)
+def test_action_apt_limits_match_helper(name: str, expected: int) -> None:
+    """The bounds and defaults tested at the action must track the apt helper."""
+    assert_that(_library_default(name, APT_HELPER)).is_equal_to(expected)

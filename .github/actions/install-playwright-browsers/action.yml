@@ -39,6 +39,25 @@ inputs:
       pick always when tests need Playwright's font packages. Ignored off Linux.
     required: false
     default: "always"
+  install-budget-seconds:
+    description: >-
+      Shared install budget in seconds (1 to 21600). Set slightly below the
+      step timeout. Empty uses PLAYWRIGHT_INSTALL_BUDGET_SECONDS or 1380.
+    required: false
+    default: ""
+  apt-call-timeout-seconds:
+    description: >-
+      Seconds per apt attempt (1 to 3600, at most apt-total-timeout-seconds).
+      Empty uses LGTM_CI_APT_CALL_TIMEOUT_SECONDS or 100.
+    required: false
+    default: ""
+  apt-total-timeout-seconds:
+    description: >-
+      Seconds per apt helper run including retries (30 to 3600), limited by
+      the remaining install budget. Empty uses LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS
+      or 300.
+    required: false
+    default: ""
   cache-browsers:
     description: >-
       Cache the Playwright browsers (true/false). The key carries the OS and
@@ -81,6 +100,9 @@ runs:
       env:
         STEP: cache-key
         LAUNCHER: ${{ inputs.launcher }}
+        INPUT_INSTALL_BUDGET_SECONDS: ${{ inputs.install-budget-seconds }}
+        INPUT_APT_CALL_TIMEOUT_SECONDS: ${{ inputs.apt-call-timeout-seconds }}
+        INPUT_APT_TOTAL_TIMEOUT_SECONDS: ${{ inputs.apt-total-timeout-seconds }}
         INSTALL_BROWSERS: ${{ inputs.browsers }}
         BROWSER_INSTALL_MODE: ${{ inputs.install-mode }}
         CACHE_BROWSERS: ${{ inputs.cache-browsers }}
@@ -110,6 +132,9 @@ runs:
       env:
         STEP: setup
         LAUNCHER: ${{ inputs.launcher }}
+        INPUT_INSTALL_BUDGET_SECONDS: ${{ inputs.install-budget-seconds }}
+        INPUT_APT_CALL_TIMEOUT_SECONDS: ${{ inputs.apt-call-timeout-seconds }}
+        INPUT_APT_TOTAL_TIMEOUT_SECONDS: ${{ inputs.apt-total-timeout-seconds }}
         INSTALL_BROWSERS: ${{ inputs.browsers }}
         BROWSER_CACHE_HIT: ${{ steps.browser-cache.outputs.cache-hit }}
         BROWSER_CACHE_PATH: ${{ steps.browser-cache-key.outputs.cache-path }}
