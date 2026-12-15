@@ -85,16 +85,23 @@ from the lgtm-ci checkout.
 
 ## GitHub Pages
 
-Two models, see [pages-publishing.md](../pages-publishing.md) for the full
-comparison:
+Two site deployers live here. "Model A" and "Model B" are the names
+[pages-publishing.md](../pages-publishing.md) gives to the two ways of
+publishing CI reports; that document has the full comparison.
 
-- **Model A** (`reusable-deploy-pages.yml`): deploy-only — the caller
-  builds the site and uploads the Pages artifact; this workflow deploys it.
-- **Model B** (`reusable-deploy-site-with-reports.yml`): builds a site,
-  bundles HTML report artifacts from other workflow runs via a manifest,
-  and deploys once — for monorepos aggregating multiple CI reports.
+- **Deploy-only** (`reusable-deploy-pages.yml`): the caller builds the site
+  and uploads the Pages artifact; this workflow deploys it. It is neither
+  model.
+- **Model B, bundled site** (`reusable-deploy-site-with-reports.yml`): builds
+  a site, bundles HTML report artifacts from other workflow runs via a
+  manifest, and deploys once — for monorepos aggregating multiple CI reports.
 
-Both use official OIDC Pages actions and share the
+**Model A, report subtree**, is the `publish-test-results` action and the
+publish workflows built on it (`reusable-publish-test-results-pages.yml`,
+`reusable-test-python-publish.yml`, `reusable-test-node-publish.yml`); see
+[testing.md](testing.md).
+
+All of them use official OIDC Pages actions and share the
 `pages-${{ github.repository }}-${{ github.ref }}` concurrency group.
 
 ### reusable-deploy-pages.yml
@@ -109,8 +116,8 @@ then `LGTM_CI_RUNNER`, then `ubuntu-26.04`), `tooling-ref`, `egress-policy`,
 `allowed-endpoints`, `allowed-endpoints-mode`, `timeout-minutes` (default
 10).
 
-**Outputs:** `page-url`. Requires `pages: write` and `id-token: write`;
-`concurrency: { group: pages, cancel-in-progress: false }` serializes
+**Outputs:** `page-url`. Requires `pages: write` and `id-token: write`. The
+shared concurrency group above, with `cancel-in-progress: false`, serializes
 deploys.
 
 ### reusable-deploy-site-with-reports.yml
@@ -125,9 +132,17 @@ contract inputs (`tooling-ref`, `egress-policy`, `allowed-endpoints`,
 `runner-image`, `timeout-minutes`, `artifact-name`, `environment`).
 
 **Outputs:** `page-url`. Requires `contents: read`, `pages: write`,
-`id-token: write`, and `actions: read` (artifact download in the build
-job). Manifest schema and `workflow_run` caller patterns:
-[pages-publishing.md](../pages-publishing.md).
+`id-token: write`, and `actions: write`. The build job needs `actions: write`
+today: it reads other workflow runs' artifacts for the bundle, and it deletes
+a stale same-run Pages artifact so a re-run can deploy (#415).
+
+**Triggers:** the build job refuses, before its checkout, any trigger other
+than `push`, `workflow_dispatch`, `schedule`, or a `workflow_run` whose
+triggering run is from this repository and was started by one of those three
+events. On `workflow_run`, `commit-sha` must be empty or the triggering run's
+head commit. A refusal fails the build job, so nothing is deployed (#1739).
+The rules, the manifest schema and the `workflow_run` caller pattern:
+[pages-publishing.md](../pages-publishing.md#triggers-the-deployer-accepts).
 
 ## Supply chain
 

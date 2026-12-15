@@ -1,0 +1,39 @@
+{
+  "description": "A manually started CI run finished; no commit-sha, so the triggering run's head is built.",
+  "github": {
+    "event_name": "workflow_run",
+    "repository": "example-org/site",
+    "repository_id": "1296269",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "action": "completed",
+      "workflow_run": {
+        "name": "CI",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "main",
+        "head_sha": "2222222222222222222222222222222222222222",
+        "head_repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        },
+        "repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        }
+      },
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      }
+    }
+  }
+}

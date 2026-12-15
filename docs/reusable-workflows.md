@@ -3446,6 +3446,10 @@ deploy-site:
     tooling-ref: "<sha>"
 ```
 
+The workflow refuses, before its checkout, a trigger that is not `push`,
+`workflow_dispatch`, `schedule` or a `workflow_run` from this repository
+started by one of those; see
+[Triggers the deployer accepts](pages-publishing.md#triggers-the-deployer-accepts).
 See [pages-publishing.md](pages-publishing.md) for manifest schema, egress
 allowlist, and `workflow_run` caller patterns.
 

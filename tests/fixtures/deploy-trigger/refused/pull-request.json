@@ -1,0 +1,44 @@
+{
+  "description": "Called directly from a pull_request workflow.",
+  "github": {
+    "event_name": "pull_request",
+    "repository": "example-org/site",
+    "repository_id": "1296269",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      },
+      "action": "opened",
+      "number": 7,
+      "pull_request": {
+        "head": {
+          "sha": "3333333333333333333333333333333333333333",
+          "ref": "main",
+          "repo": {
+            "id": 2700159,
+            "full_name": "example-fork/site",
+            "private": false,
+            "fork": true
+          }
+        },
+        "base": {
+          "ref": "main",
+          "repo": {
+            "id": 1296269,
+            "full_name": "example-org/site",
+            "private": false,
+            "fork": false
+          }
+        }
+      }
+    }
+  },
+  "inputs": {
+    "commit-sha": "3333333333333333333333333333333333333333"
+  }
+}

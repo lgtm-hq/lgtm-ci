@@ -115,8 +115,8 @@ always empty — read `pages-url` off the publisher job instead.
 
 ## Model B caller example
 
-Deploy after CI completes (`workflow_run`), bundling turbo-themes-equivalent
-reports:
+Deploy when a CI workflow finishes on `main` (`workflow_run`), bundling
+turbo-themes-equivalent reports:
 
 ```yaml
 name: Deploy site with reports
@@ -137,9 +137,13 @@ permissions:
 
 jobs:
   deploy:
+    # A branch name and a conclusion do not say where a run came from: a fork
+    # can call its branch main. Require this repository and a push as well.
     if: >-
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.event == 'push'
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@<sha>
     with:
       site-root: apps/site/dist
@@ -161,6 +165,43 @@ jobs:
 See `examples/bundle-manifest-turbo-themes.json` for a manifest that mirrors
 turbo-themes report destinations. Workflow fields match workflow **display names**
 or file stems (for example `quality-ci-main` matches `.github/workflows/quality-ci-main.yml`).
+
+`workflow_run` fires once for **each** listed workflow that completes. It does
+not wait for all of them. With the two workflows above, one push to `main`
+starts two deploy runs, and the first one starts while the other workflow may
+still be running, so that workflow's artifacts for the commit may not exist
+yet. What a bundle does then is set by `strict`, `fallback-ref` and
+`require_success` (below). The shared concurrency group runs the deploys one
+at a time, and each one replaces the whole site.
+
+### Triggers the deployer accepts
+
+`reusable-deploy-site-with-reports` checks out the commit it is given and runs
+the caller's build command. A `workflow_run` workflow always runs from the
+default branch, with the repository's own token, while the run that triggered
+it may have built a fork's pull request. So the reusable judges the trigger
+itself, in the step `Refuse an untrusted deploy trigger`, before its checkout
+(#1739):
+
+<!-- Wide table kept so each event's conditions stay on one row. -->
+<!-- markdownlint-disable MD013 -->
+
+| Caller's event                          | Accepted when                                                                                                                                                                                                                                                              |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `push`, `workflow_dispatch`, `schedule` | Always. `commit-sha` is the caller's own choice and is not judged.                                                                                                                                                                                                         |
+| `workflow_run`                          | The triggering run's head repository is this repository (same full name and same id), the triggering run was started by `push`, `workflow_dispatch` or `schedule`, and `commit-sha` is empty or exactly `github.event.workflow_run.head_sha`.                              |
+| Any other event                         | Never. This includes `pull_request`, `pull_request_target`, `release` and a `workflow_run` whose triggering run was started by a pull request event or by another `workflow_run`. A missing or malformed repository name, repository id or head commit is refused as well. |
+
+<!-- markdownlint-enable MD013 -->
+
+A refused trigger fails the build job with the error
+`deploy trigger refused`, which names the reason. Nothing is checked out or
+built, and the deploy job, which needs the build job, does not start.
+
+For `workflow_run`, checkout and artifact lookup use the triggering run's
+head commit even when `commit-sha` is empty. Keep the example's branch and
+success conditions. The origin check alone allows a failed push run from
+the same repository, including one on another branch.
 
 ### Bundle manifest schema
 
@@ -203,9 +244,14 @@ artifact on the current run before uploading a fresh one. Without it, re-running
 a failed Pages deploy uploads a second artifact and `actions/deploy-pages`
 hard-fails with "Artifact count is 2", so the run can never self-heal (#415).
 
-Model B build jobs also require `actions: write` on the caller workflow: the
-bundle step reads artifacts from other workflow runs (read) and the upload step
-prunes stale same-run Pages artifacts (write).
+The Model B build job needs `actions: write` today, not only `actions: read`,
+for two different things. The bundle step lists other workflow runs and
+downloads their artifacts, which needs read. The upload step deletes a stale
+`github-pages` artifact of the same run before it uploads a new one, which
+needs write (#415). Both happen in the job that runs the caller's build
+command, so the caller grants `actions: write` to that job. This is one reason
+the workflow refuses an untrusted trigger before it checks anything out (see
+[Triggers the deployer accepts](#triggers-the-deployer-accepts)).
 
 In `reusable-deploy-site-with-reports`, `actions/configure-pages` runs in the
 deploy job, which holds `pages: write`. The build job has no Pages permission,
@@ -241,8 +287,8 @@ allowed-endpoints: >
 
 ## Concurrency
 
-The Model B publishers (`reusable-deploy-site-with-reports` and coverage/test
-publish workflows) share a per-ref group:
+The Model B publisher (`reusable-deploy-site-with-reports`) and the Model A
+publishers (the coverage and test publish workflows) share a per-ref group:
 
 ```text
 pages-${{ github.repository }}-${{ github.ref }}
@@ -295,8 +341,12 @@ artifact model cannot do that without an explicit merge step.
 
 ### Optional Model A merge (`merge-existing-site`)
 
+`reusable-test-python-publish` and `reusable-test-node-publish` do not pass
+`merge-existing-site` and have no input for it. The merge is available only to
+a job that calls the `publish-test-results` action itself.
+
 When a repository must keep **separate** Model A publish jobs (for example python
-then node on the same ref), enable merge on each job after the first:
+then node on the same ref), enable merge on each such job after the first:
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/publish-test-results@<sha>

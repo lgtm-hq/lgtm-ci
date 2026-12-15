@@ -1,0 +1,42 @@
+{
+  "description": "CI finished for a pull request from a branch of this repository.",
+  "github": {
+    "event_name": "workflow_run",
+    "repository": "example-org/site",
+    "repository_id": "1296269",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "action": "completed",
+      "workflow_run": {
+        "name": "CI",
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "feature",
+        "head_sha": "3333333333333333333333333333333333333333",
+        "head_repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        },
+        "repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        }
+      },
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      }
+    }
+  },
+  "inputs": {
+    "commit-sha": "3333333333333333333333333333333333333333"
+  }
+}

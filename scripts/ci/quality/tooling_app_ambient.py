@@ -196,6 +196,21 @@ PRE_MINT_BLOCKS = {
             "HOOK_NODE_VERSION",
         },
     ),
+    # reusable-deploy-site-with-reports.yml (#1739): judges the triggering
+    # event and repository and fails, before the caller checkout; reads no
+    # token. Every value is from the github context or the commit-sha input.
+    "refuse-untrusted-deploy-trigger": frozenset(
+        {
+            "EVENT_NAME",
+            "REPOSITORY",
+            "REPOSITORY_ID",
+            "RUN_HEAD_REPOSITORY",
+            "RUN_HEAD_REPOSITORY_ID",
+            "RUN_EVENT",
+            "RUN_HEAD_SHA",
+            "COMMIT_SHA",
+        },
+    ),
     # Right after the caller checkout of the lint job and the release jobs
     # (#1830): lists what the checked-out commit (HEAD)
     # tracks there with git ls-tree and fails by name, before the tooling
