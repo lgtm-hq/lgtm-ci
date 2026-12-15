@@ -219,7 +219,10 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-ai-review.yml"
 	assert_success
 	assert_output --partial 'DEPRECATED (#1352), no effect'
 	assert_output --partial 'default: ""'
-	run grep -F 'if: inputs.concurrency-scope != '"''" "$WORKFLOW"
+	run grep -F "inputs.concurrency-scope != ''" "$WORKFLOW"
+	assert_success
+	# An older tooling-ref without the warning script skips the step (no exit 127).
+	run grep -F "&& hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh') != ''" "$WORKFLOW"
 	assert_success
 	run grep -c 'inputs.concurrency-scope' "$WORKFLOW"
 	assert_output 2

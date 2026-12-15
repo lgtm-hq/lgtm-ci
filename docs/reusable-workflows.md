@@ -4220,6 +4220,14 @@ are hard failures, with no smoke-key fallback.
 "on":
   pull_request:
 
+# Caller-owned: cancel the superseded review of the same PR (#893, #1352).
+concurrency:
+  group: >-
+    ai-review-caller-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
+    github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ai-review:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -4243,6 +4251,26 @@ jobs:
       # provider/transport/model/max-cost-usd: input → Actions var → repo config
       # auth: input → LINTRO_AI_AUTH → static default (no repo ai.auth key)
 ```
+
+**Concurrency is part of the caller contract (#1352).** The reusable declares no
+concurrency group, so the `concurrency:` block above is what stops two quick
+pushes from starting two reviews of one PR. Without it both reviews run to the
+end, the provider is billed twice, and both runs read and then upload the
+PR's `lintro-review-state-pr-<N>-*` artifacts, so the next round resumes from
+whichever finished last rather than from the newest head (#893). The group keys
+a PR run on the PR number and cancels the one in progress; any other event gets
+its run ID and attempt, so it never cancels anything.
+
+This is deliberately not the [CI caller pattern](workflows/testing.md#caller-concurrency).
+CI gives each re-run attempt a group of its own so a re-run never cancels the
+current commit's run (#1706). Here a re-run joins the PR group: it cancels
+any review still running for that PR, and only one review per PR runs at a
+time. Re-run the latest head's review, not an older one.
+
+**Upgrading past #1352.** Before #1352 the reusable cancelled per PR itself.
+A caller with no `concurrency:` of its own must add the block above when it
+moves its pin to a release that includes #1352, or it loses that protection. A
+caller that already sets a per-PR group needs no change.
 
 Exactly one selected provider credential reaches the invocation, gated by literal
 expressions on the full `(provider, transport, auth)` tuple. OAuth has a separate
@@ -4395,10 +4423,10 @@ available if the review later fails or times out.
   on its own, INCOMPLETE) still fail. A review killed by the bound may not
   persist resume state for the next round.
 - **Concurrency is the caller's.** The reusable declares no concurrency
-  group (#1352). Give the calling workflow the per-run group from
-  [Caller concurrency](workflows/testing.md#caller-concurrency): it cancels a
-  superseded PR run, so overlapping pushes do not race on the review-state
-  artifacts (#893), and gives every non-PR run a group of its own.
+  group (#1352). Copy the per-PR `concurrency:` block from the caller example
+  above: it cancels a superseded PR review, so overlapping pushes do not race
+  on the review-state artifacts (#893), and gives every non-PR run a group of
+  its own. Callers upgrading from a pin without it must add it.
 - **Review resume.** `actions: read` on the caller job lets the reusable
   locate the newest completed trusted run that uploaded
   `lintro-review-state-pr-<N>-*` (conclusion irrelevant) and download it

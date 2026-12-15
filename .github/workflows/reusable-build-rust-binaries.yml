@@ -651,7 +651,11 @@ jobs:
             || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}
           persist-credentials: false
       - name: Warn on deprecated concurrency-scope
-        if: inputs.concurrency-scope != ''
+        # hashFiles guards callers that pin a tooling-ref predating the script:
+        # the input is inert, so a missing warning script must not fail the job.
+        if: >-
+          inputs.concurrency-scope != ''
+          && hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh') != ''
         shell: bash
         env:
           INPUT_NAME: concurrency-scope

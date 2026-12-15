@@ -13,10 +13,12 @@ every allowlisted group that remains.
 # pylint: disable=redefined-outer-name
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 import yaml
@@ -93,7 +95,7 @@ def test_rejects_workflow_level_group_with_file_and_line(
     assert_that(code).is_equal_to(1)
     assert_that(err).contains(".github/workflows/reusable-demo.yml:4:")
     assert_that(err).contains("supersession is the caller's job")
-    assert_that(err).contains("ERROR: 1 callee concurrency group(s)")
+    assert_that(err).contains("ERROR: 1 callee concurrency problem(s)")
 
 
 @pytest.mark.parametrize(
@@ -141,7 +143,7 @@ def test_accepts_job_level_group(
 def test_ignores_indented_and_block_scalar_mentions(
     validator: ModuleType,
 ) -> None:
-    """Only a column-0 key is workflow-level; prose and nested keys are not."""
+    """Only a root-mapping key is workflow-level; prose and nested keys are not."""
     text = (
         HEADER
         + "    inputs:\n"
@@ -152,6 +154,127 @@ def test_ignores_indented_and_block_scalar_mentions(
         + JOB_GROUP
     )
     assert_that(validator.workflow_level_lines(text=text)).is_empty()
+
+
+# Root forms a column-0 scan missed (R1 on #1904): each is valid YAML that
+# GitHub reads with `concurrency` on the root mapping.
+FLOW_ROOT = (
+    '{"on": workflow_call, concurrency: demo, '
+    'jobs: {build: {runs-on: ubuntu-latest, steps: [{run: "echo ok"}]}}}\n'
+)
+INDENTED_ROOT = "".join(
+    f"  {line}\n" for line in (HEADER + WORKFLOW_GROUP + JOBS).splitlines()
+)
+MERGED_ROOT = (
+    "x-defaults: &defaults\n"
+    "  concurrency: demo\n"
+    '"on":\n'
+    "  workflow_call:\n"
+    "<<: *defaults\n" + JOBS
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        (FLOW_ROOT, [1]),
+        (INDENTED_ROOT, [4]),
+        (MERGED_ROOT, [5]),
+    ],
+    ids=["flow-mapping", "indented-root", "merge-key"],
+)
+def test_rejects_every_root_mapping_form(
+    validator: ModuleType,
+    tmp_path: Path,
+    text: str,
+    lines: list[int],
+) -> None:
+    """A root ``concurrency`` fails however the root mapping is written."""
+    assert_that(validator.workflow_level_lines(text=text)).is_equal_to(lines)
+    path = write_workflow(root=tmp_path, name="reusable-demo.yml", text=text)
+    errors, _ = validator.check(paths=[path], repo_root=tmp_path)
+    assert_that(errors).is_length(1)
+    assert_that(errors[0]).starts_with(
+        f".github/workflows/reusable-demo.yml:{lines[0]}: workflow-level",
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        (
+            "x-a: &a {name: a}\nx-b: &b {concurrency: b}\n<<: [*a, *a, *b]\n" + JOBS,
+            [3],
+        ),
+        ("x-a: &a {name: a}\n<<: [*a, plain]\n" + JOBS, []),
+        ("? [concurrency]\n: demo\n" + JOBS, []),
+    ],
+    ids=["merge-list-repeats-an-alias", "merge-list-without-group", "non-scalar-key"],
+)
+def test_merge_lists_and_complex_keys(
+    validator: ModuleType,
+    text: str,
+    lines: list[int],
+) -> None:
+    """Merge lists count once per ``<<``; a non-scalar key is never the group."""
+    assert_that(validator.workflow_level_lines(text=text)).is_equal_to(lines)
+
+
+def test_reports_unreadable_characters_as_errors(
+    validator: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A reader error (no problem mark) still names the file, at line 1."""
+    path = write_workflow(
+        root=tmp_path,
+        name="reusable-demo.yml",
+        text=HEADER + "name: \x07\n",
+    )
+    errors, _ = validator.check(paths=[path], repo_root=tmp_path)
+    assert_that(errors).is_length(1)
+    assert_that(errors[0]).starts_with(".github/workflows/reusable-demo.yml:")
+    assert_that(errors[0]).contains("invalid YAML")
+
+
+def test_accepts_job_level_group_in_a_flow_mapping(
+    validator: ModuleType,
+) -> None:
+    """A flow-style job-level group is still job-level."""
+    text = '{"on": workflow_call, jobs: {build: {concurrency: demo, runs-on: x}}}\n'
+    assert_that(validator.workflow_level_lines(text=text)).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (HEADER + "concurrency: [demo\n" + JOBS, "5: invalid YAML"),
+        (HEADER + "jobs:\n  build: {runs-on: x\n", "6: invalid YAML"),
+        ("- concurrency: demo\n", "1: the root is not a mapping"),
+        ("", "1: the root is not a mapping"),
+        (HEADER + "---\n" + JOBS, "4: invalid YAML"),
+    ],
+    ids=[
+        "unclosed-sequence",
+        "unclosed-flow-mapping",
+        "sequence-root",
+        "empty",
+        "two-documents",
+    ],
+)
+def test_reports_unparsable_reusables_as_errors(
+    validator: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    expected: str,
+) -> None:
+    """A file the check cannot read fails with its line, never passes silently."""
+    write_workflow(root=tmp_path, name="reusable-demo.yml", text=text)
+    code = validator.main(argv=["--repo-root", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert_that(code).is_equal_to(1)
+    assert_that(err).contains(f".github/workflows/reusable-demo.yml:{expected}")
+    assert_that(err).contains("cannot check it")
 
 
 def test_skips_caller_workflows_given_explicitly(
@@ -209,10 +332,11 @@ def test_cleaned_reusables_keep_concurrency_scope_as_a_deprecated_no_op(
 ) -> None:
     """#1352: no group, and ``concurrency-scope`` still parses but does nothing."""
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    workflow = yaml.safe_load(text)
-    assert_that(workflow).does_not_contain_key("concurrency")
-    for job in workflow["jobs"].values():
-        assert_that(job).does_not_contain_key("concurrency")
+    workflow: dict[Any, Any] = yaml.safe_load(text)
+    assert_that(list(workflow)).does_not_contain("concurrency")
+    jobs: dict[str, dict[str, Any]] = workflow["jobs"]
+    for job in jobs.values():
+        assert_that(list(job)).does_not_contain("concurrency")
     scope = workflow[True]["workflow_call"]["inputs"]["concurrency-scope"]
     assert_that(scope["default"]).is_equal_to("")
     assert_that(scope["required"]).is_false()
@@ -263,3 +387,52 @@ def test_reports_a_path_outside_the_root_as_given(
     errors, _ = validator.check(paths=[path], repo_root=tmp_path / "root")
     assert_that(errors).is_length(1)
     assert_that(errors[0]).starts_with(f"{path.as_posix()}:4:")
+
+
+HASH_FILES = re.compile(r"hashFiles\('(?P<path>[^']+)'\)")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["reusable-ai-review.yml", "reusable-build-rust-binaries.yml"],
+)
+@pytest.mark.parametrize(
+    ("scope", "script_present", "runs"),
+    [
+        ("my-scope", True, True),
+        ("my-scope", False, False),
+        ("", True, False),
+        ("", False, False),
+    ],
+    ids=["set-present", "set-missing", "unset-present", "unset-missing"],
+)
+def test_concurrency_scope_warning_skips_when_the_script_is_missing(
+    load_script: Callable[[str], ModuleType],
+    name: str,
+    scope: str,
+    script_present: bool,
+    runs: bool,
+) -> None:
+    """An older tooling-ref lacking the warning script skips the step (no exit 127)."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    workflow: dict[Any, Any] = yaml.safe_load(
+        (WORKFLOWS / name).read_text(encoding="utf-8"),
+    )
+    steps: list[dict[str, Any]] = [
+        step for job in workflow["jobs"].values() for step in job["steps"]
+    ]
+    step = next(
+        s for s in steps if s.get("name") == "Warn on deprecated concurrency-scope"
+    )
+    guarded = HASH_FILES.search(step["if"])
+    if guarded is None:
+        pytest.fail(f"{name}: the warning step has no hashFiles guard")
+    # The guard hashes exactly the script the step runs.
+    assert_that(step["run"]).is_equal_to(f"bash {guarded['path']}")
+    digest = "'0123abcd'" if script_present else "''"
+    condition = HASH_FILES.sub(digest, step["if"])
+    result = evaluator.evaluate(
+        expression=condition,
+        context={"inputs.concurrency-scope": scope},
+    )
+    assert_that(bool(result)).is_equal_to(runs)
