@@ -39,7 +39,8 @@ def fixture_certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path,
     key_options = ["-newkey", "rsa:2048", "-nodes", "-keyout", str(key)]
     names = [
         "-addext",
-        "subjectAltName=DNS:localhost,DNS:notify.invalid,IP:10.1.2.3,IP:fd00::1",
+        "subjectAltName=DNS:localhost,DNS:notify.invalid,DNS:hooks.example.com,"
+        "IP:10.1.2.3,IP:fd00::1",
     ]
     subprocess.run(
         [
@@ -178,6 +179,12 @@ def test_no_proxy(
 @pytest.mark.parametrize(
     "case",
     [
+        ("hooks.example.com", "hooks.example.com:443", True),
+        ("hooks.example.com", "hooks.example.com:8443", False),
+        ("hooks.example.com", "hooks.example.com", True),
+        ("hooks.example.com", ".example.com", True),
+        ("hooks.example.com:8443", "hooks.example.com:443", False),
+        ("hooks.example.com:8443", "hooks.example.com:8443", True),
         ("10.1.2.3", "10.0.0.0/8", True),
         ("10.1.2.3", "invalid, fd00::/8, 10.1.2.99/24 ", True),
         ("10.1.2.3", "10.1.2.3:443", True),
@@ -200,20 +207,20 @@ def test_no_proxy(
         ("[fd00::1]", "*", True),
     ],
 )
-def test_ip_bypass(
+def test_proxy_bypass(
     cli: ModuleType,
     traffic: Traffic,
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[str, str | tuple[str, str], bool],
 ) -> None:
-    """Route excluded IPs to local TLS and all other requests to a denying proxy."""
+    """Route excluded hosts to local TLS and other requests to a denying proxy."""
     authority, exclusions, direct = case
     resolve = socket.getaddrinfo
     origin_port = urlsplit(traffic.origin).port
 
     def loopback(host: str, port: int, *args: Any, **kwargs: Any) -> object:
         """Keep both destinations on loopback while preserving TLS verification."""
-        if host in ("10.1.2.3", "fd00::1"):
+        if host in ("hooks.example.com", "10.1.2.3", "fd00::1"):
             return resolve("127.0.0.1", origin_port, *args, **kwargs)
         assert_that(host).is_equal_to("127.0.0.1")
         return resolve(host, port, *args, **kwargs)

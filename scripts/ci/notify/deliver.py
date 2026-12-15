@@ -13,7 +13,7 @@ import threading
 import time
 from concurrent.futures import Future
 from contextlib import closing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
 from time import monotonic
 from urllib.parse import SplitResult, unquote_to_bytes, urlsplit
@@ -86,7 +86,8 @@ def _bypass_proxy(target: SplitResult, proxies: dict[str, str]) -> bool:
     try:
         address = ipaddress.ip_address(target.hostname or "")
     except ValueError:
-        return bool(proxy_bypass_environment(target.netloc, proxies))
+        authority = f"{target.hostname}:{target.port or 443}"
+        return bool(proxy_bypass_environment(authority, proxies))
 
     if exclusions.strip() == "*":
         return True
@@ -135,25 +136,32 @@ def _connection(target: SplitResult, timeout: float | None) -> HTTPSConnection:
     return connection
 
 
+def _remaining(deadline: float | None) -> float | None:
+    """Allow an immediate poll for a result already available at the deadline."""
+    return None if deadline is None else max(0.0, deadline - monotonic())
+
+
 @dataclass
 class _Attempt:
-    """Share only this attempt's deadline and socket with the waiting caller."""
+    """Share one attempt's deadlines and socket with the waiting caller."""
 
     deadline: float | None
+    connect_deadline: float | None
+    connect_done: threading.Event = field(default_factory=threading.Event)
+    aborted: threading.Event = field(default_factory=threading.Event)
     connection: HTTPSConnection | None = None
     sock: socket.socket | None = None
 
-    def remaining(self) -> float | None:
-        """Refuse to start another operation once the total budget is spent."""
-        if self.deadline is None:
-            return None
-        seconds = self.deadline - monotonic()
-        if seconds <= 0:
+    def check_deadline(self, deadline: float | None) -> float | None:
+        """Refuse to start new I/O after cancellation or expiry."""
+        remaining = _remaining(deadline)
+        if self.aborted.is_set() or remaining == 0:
             raise TimeoutError
-        return seconds
+        return remaining
 
     def abort(self) -> None:
         """Interrupt active I/O even if getresponse detached the socket."""
+        self.aborted.set()
         sock = self.sock
         if sock is None and self.connection is not None:
             sock = self.connection.sock
@@ -163,27 +171,24 @@ class _Attempt:
                 socket.socket.shutdown(sock, socket.SHUT_RDWR)
 
     def exchange(
-        self, target: SplitResult, payload: str, policy: Policy
+        self, target: SplitResult, payload: str, timeout: float | None
     ) -> tuple[int, str, bytes]:
         """POST once without following redirects, retaining only rate-limit data."""
         path = target.path or "/"
         if target.query:
             path += "?" + target.query
-        timeout = policy.connect_timeout or None
-        remaining = self.remaining()
-        if remaining is not None:
-            timeout = min(timeout or remaining, remaining)
         with closing(_connection(target=target, timeout=timeout)) as connection:
             self.connection = connection
-            self.remaining()
+            self.check_deadline(self.connect_deadline)
             connection.connect()
             # A resolver can finish after the caller has timed out. Publish the
             # socket before checking the deadline so no late POST can escape.
             self.sock = connection.sock
-            remaining = self.remaining()
+            self.check_deadline(self.connect_deadline)
             if self.sock is None:
                 raise OSError
-            self.sock.settimeout(remaining)
+            self.connect_done.set()
+            self.sock.settimeout(self.check_deadline(self.deadline))
             connection.request(
                 "POST", path, payload.encode(), {"Content-Type": "application/json"}
             )
@@ -205,28 +210,38 @@ def _read_response(response: HTTPResponse) -> tuple[int, str, bytes]:
 
 def _post(target: SplitResult, payload: str, policy: Policy) -> tuple[int, str, bytes]:
     """Bound caller wait across DNS, CONNECT, TLS, upload and response reads."""
-    if not 0 <= policy.max_time <= threading.TIMEOUT_MAX:
+    limits = (policy.connect_timeout, policy.max_time)
+    if not all(0 <= limit <= threading.TIMEOUT_MAX for limit in limits):
         raise ValueError
-    if not policy.max_time:
-        return _Attempt(None).exchange(target=target, payload=payload, policy=policy)
-
-    attempt = _Attempt(deadline=monotonic() + policy.max_time)
+    timeout = min((limit for limit in limits if limit), default=None)
+    start = monotonic()
+    attempt = _Attempt(
+        deadline=start + policy.max_time if policy.max_time else None,
+        connect_deadline=start + timeout if timeout else None,
+    )
+    if timeout is None:
+        return attempt.exchange(target=target, payload=payload, timeout=None)
     result: Future[tuple[int, str, bytes]] = Future()
 
     def run() -> None:
         """Propagate failures to the caller without a worker traceback."""
         try:
-            reply = attempt.exchange(target=target, payload=payload, policy=policy)
+            reply = attempt.exchange(target=target, payload=payload, timeout=timeout)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             result.set_exception(exc)
         else:
             result.set_result(reply)
+        finally:
+            # Wake the caller even when connection setup itself failed.
+            attempt.connect_done.set()
 
     # A blocking system resolver cannot be cancelled by Python. Never join it
     # on timeout or interpreter exit. A late connection fails the pre-POST check.
     threading.Thread(target=run, daemon=True).start()
     try:
-        return result.result(timeout=attempt.remaining())
+        if not attempt.connect_done.wait(timeout=_remaining(attempt.connect_deadline)):
+            raise TimeoutError
+        return result.result(timeout=_remaining(attempt.deadline))
     except TimeoutError:
         attempt.abort()
         raise

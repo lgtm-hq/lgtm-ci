@@ -71,6 +71,8 @@ def fixture_hook(
             if not status:
                 finished.wait(timeout=5)
                 return
+            if status == 203:
+                finished.wait(timeout=0.4)
             self.send_response(status)
             if status == 202:
                 self.send_header("Transfer-Encoding", "chunked")
@@ -282,8 +284,11 @@ def test_transport_diagnostics(
     def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError(URL)
 
-    monkeypatch.setattr(cli.deliver, "HTTPSConnection", fail)
+    monkeypatch.setattr(socket, "getaddrinfo", fail)
+    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", "2")
+    start = time.monotonic()
     assert_that(cli.main(["--platform", "slack"])).is_equal_to(1)
+    assert_that(time.monotonic() - start).is_less_than(1.5)
     captured = capsys.readouterr()
     assert_that(captured.out).is_empty()
     assert_that(captured.err).contains("transport error").does_not_contain(URL)
@@ -344,34 +349,52 @@ def test_total_deadline(
         assert_that(worker.is_alive()).is_false()
 
 
-def test_expired_dns(
-    cli: ModuleType, hook: Webhook, monkeypatch: pytest.MonkeyPatch, activity: Activity
+def test_unbounded_transfer(
+    cli: ModuleType, hook: Webhook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Release stalled DNS after a successful retry and verify no late POST."""
+    """A connect-only limit permits a longer response after establishment."""
+    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", "0.2")
+    monkeypatch.setenv("NOTIFY_MAX_TIME", "0")
+    hook.statuses = [203]
+    assert_that(cli.deliver.send(url=URL, payload="{}")).is_true()
+    assert_that(hook.sleeps).is_empty()
+
+
+@pytest.mark.parametrize(
+    "limits", [(0.2, 5, 1), (0.2, 0, 1), (5, 0.2, 1), (0, 0.2, 2), (0.2, 5, 2)]
+)
+def test_expired_dns(
+    cli: ModuleType,
+    hook: Webhook,
+    monkeypatch: pytest.MonkeyPatch,
+    activity: Activity,
+    limits: tuple[float, float, int],
+) -> None:
+    """Enforce the shorter positive limit and prevent a late POST after DNS."""
+    connect, total, attempts = limits
     release = threading.Event()
-    resolving = threading.Event()
     resolve = socket.getaddrinfo
 
     def slow_first_lookup(*args: Any, **kwargs: Any) -> object:
         """Hold the first connection in name resolution past the attempt limit."""
-        if not resolving.is_set():
-            resolving.set()
+        if len(activity.workers) == 1:
             release.wait(timeout=3)
         return resolve(*args, **kwargs)
 
-    monkeypatch.delattr(signal, "setitimer", raising=False)
     monkeypatch.setattr(socket, "getaddrinfo", slow_first_lookup)
-    monkeypatch.setenv("NOTIFY_MAX_TIME", "0.3")
-    hook.statuses = [204, 204]
+    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", str(connect))
+    monkeypatch.setenv("NOTIFY_MAX_TIME", str(total))
+    monkeypatch.setenv("NOTIFY_MAX_ATTEMPTS", str(attempts))
+    hook.statuses = [204] * attempts
     start = time.monotonic()
     try:
-        assert_that(cli.deliver.send(url=URL, payload="{}")).is_true()
-        assert_that(time.monotonic() - start).is_between(0.25, 2.0)
-        assert_that(hook.sleeps).is_equal_to([2])
-        assert_that(hook.requests).is_length(1)
+        assert_that(cli.deliver.send(url=URL, payload="{}")).is_equal_to(attempts == 2)
+        assert_that(time.monotonic() - start).is_between(0.15, 1.5)
+        assert_that(hook.sleeps).is_equal_to([2] if attempts == 2 else [])
     finally:
         release.set()
+    assert_that(activity.workers).is_length(attempts)
     for worker in activity.workers:
         worker.join(timeout=1)
         assert_that(worker.is_alive()).is_false()
-    assert_that(hook.requests).is_length(1)
+    assert_that(hook.requests).is_length(attempts - 1)
