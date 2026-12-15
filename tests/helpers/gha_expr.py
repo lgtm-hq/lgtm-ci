@@ -6,7 +6,7 @@ Contract tests use this to check what a workflow condition *does* in a given
 scenario (prepare failed, draft PR, single-version call, ...) rather than
 which tokens it contains. It covers the subset of the expression language the
 workflows here use: literals, dotted context paths, `!`, `&&`, `||`,
-comparisons, parentheses, and the status functions.
+comparisons, parentheses, indexed `format()`, and the status functions.
 
 Usage:
     gha_expr.py [--value] EXPRESSION [KEY=STRING | KEY:=JSON]...
@@ -157,6 +157,17 @@ def equals(left: Value, right: Value) -> bool:
     return to_number(left) == to_number(right)
 
 
+def _string(value: Value) -> str:
+    """Render a scalar for interpolation or format()."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
 class Parser:
     """Recursive-descent evaluator over a token list.
 
@@ -298,11 +309,34 @@ class Parser:
             value = _LITERALS[token.text]
         elif self._at_op("("):
             self.take("(")
+            if token.text == "format":
+                value = self._format()
+            else:
+                value = self._status(token.text)
             self.take(")")
-            value = self._status(token.text)
         else:
             value = self.context.get(token.text) if self.evaluating else None
         return value
+
+    def _format(self) -> str:
+        """Parse format arguments and substitute numbered slots in one pass."""
+        template = _string(self.parse_or())
+        args = []
+        while self._at_op(","):
+            self.take(",")
+            args.append(_string(self.parse_or()))
+        if not self.evaluating:
+            return ""
+
+        def replace(match: re.Match[str]) -> str:
+            """Expand a slot or an escaped brace, rejecting malformed templates."""
+            if match[0] in ("{{", "}}"):
+                return match[0][0]
+            if match[1] is None or int(match[1]) >= len(args):
+                raise ExpressionError(f"invalid format slot {match[0]}")
+            return args[int(match[1])]
+
+        return re.sub(r"\{\{|\}\}|\{([0-9]+)\}|[{}]", replace, template)
 
     def _status(self, name: str) -> bool:
         if name not in _STATUS_FUNCTIONS:
@@ -389,12 +423,7 @@ def render(template: str, context: dict[str, Value]) -> Value:
         return Parser(tokens=tokenize(source.strip()), context=context).parse()
 
     def interpolate(match: re.Match[str]) -> str:
-        result = value(match[1])
-        if result is None:
-            return ""
-        if isinstance(result, float) and result.is_integer():
-            return str(int(result))
-        return str(result)
+        return _string(value(match[1]))
 
     lone = _EMBEDDED.fullmatch(template.strip())
     if lone and "${{" not in lone[1]:

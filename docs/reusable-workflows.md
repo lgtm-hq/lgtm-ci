@@ -4392,10 +4392,23 @@ See [the migration guide](migration/v0.79.md).
 ### Vulnerability suppression check (osv-scanner)
 
 `reusable-vuln-suppression-check.yml` installs `osv-scanner` directly (no Docker),
-probes the repository without suppressions, and opens a cleanup PR removing
-suppressions that are stale (vulnerability resolved upstream). Expired entries
-(past `ignoreUntil`) are left untouched and flagged for manual review, failing
-the job so a human re-evaluates each one. The probe sets
+probes the repository without suppressions and reports stale and expired
+entries. Only schedules and `push` or `workflow_dispatch` runs on the exact
+default branch can open a cleanup PR. A schedule needs no branch metadata.
+For pushes and dispatches, a missing default branch, a tag or even a
+difference in branch name case prevents cleanup.
+
+**Report-only runs.** PR-only callers (`pull_request` or `pull_request_target`),
+merge queues, feature-branch dispatches and all other events outside that
+list get a check without cleanup. A dependency upgrade on a PR can make a
+suppression look stale while the default branch still needs it. The bundled
+script warns and lists up to 50 stale IDs in the job summary without editing
+the file, creating a branch or opening a PR. Stale entries alone pass.
+Expired entries always require manual review and fail the check, including
+when stale entries are also present. To get automatic cleanup, add a schedule
+or run on the default branch with one of the cleanup triggers above.
+
+The probe sets
 `ScanGoModVersion = true` so osv-scanner 2.4.0 and later still find Go
 toolchain advisories from `go.mod`. Older releases reject that key as unknown,
 so on that error the probe runs again with an empty config.
@@ -4595,25 +4608,35 @@ the cleanup PR needs the repository (or organisation) setting "Allow GitHub
 Actions to create and approve pull requests". When it is off, GitHub refuses
 the PR; the job's error and summary name the setting and `cleanup-app-token:
 true` (App mode, below). A re-run fails the same way until one of the two
-changes, and until then every run that finds a stale entry fails.
+changes. This setting does not affect report-only runs.
 
-Cleanup runs are serialized per repository by a job-level `concurrency` group,
-so a later run sees an earlier run's open cleanup PR instead of opening a
-duplicate. This group never cancels a running cleanup (a caller's own
-`cancel-in-progress: true` group still can); if several runs queue, GitHub
-keeps only the newest pending one, which scans the latest suppressions.
-`concurrency-scope` suffixes the group (`vuln-suppression-cleanup-<repo>-<scope>`)
-for a caller that dispatches from many throwaway refs at once and needs every
-run to conclude rather than be superseded, such as the external fixture
-(`concurrency-scope: ${{ github.ref }}`, #1134). The fixture carries no
-`.osv-scanner.toml`, so its runs never reach the cleanup-PR path and cannot race
-each other into duplicate PRs. Leave it empty in a real repository so cleanup
-PRs stay serialized.
+**Concurrency.** By default, schedules and default-branch cleanup runs share
+`vuln-suppression-cleanup-<repo>` so the next run sees any open cleanup PR.
+Both PR events append `-pr-<number>` (the run ID if the number is missing).
+Other reports append `-run-<run_id>`. GitHub compares ref names without regard
+to case in expressions, so a branch differing only in case shares the cleanup
+queue. Bash still checks the exact ref before the job handles credentials.
+This group never cancels a running job, but GitHub keeps only the newest
+pending job in each group. A caller's own concurrency rules still apply.
 
-**Which token opens the cleanup PR (#1687, #1691).** The checkout, the signed
-cleanup commit, the branch and the PR all use one token, chosen at job start
-by the `cleanup-app-token` input (boolean, default `false`). App mode is never
-chosen from the secrets alone:
+A nonempty `concurrency-scope` replaces the automatic suffix with `-<scope>`
+on every event, as in the external fixture (`concurrency-scope: ${{ github.ref }}`,
+#1134). The override never enables cleanup. Leave it empty to keep cleanup
+runs serialized and checks for different PRs independent.
+
+**Credentials on reports.** The job skips cleanup credential validation and
+cleanup App token minting, even with `cleanup-app-token: true`. Fork PRs need
+no cleanup secrets. The repository checkout uses `github.token` with
+`persist-credentials: false`. Every `check-script`, including a custom one,
+gets `CLEANUP_MODE=report` and an empty `GH_TOKEN`. Custom scripts must
+honour that mode. The job still requests `contents: write` and
+`pull-requests: write` until the write job is separated (#1696). Withholding
+the cleanup token does not isolate the runner from the job token.
+
+**Which token opens the cleanup PR (#1687, #1691).** On eligible runs the
+check script gets `CLEANUP_MODE=pull-request`. The checkout, signed cleanup
+commit, branch and PR all use one token, chosen by the `cleanup-app-token`
+input (boolean, default `false`).
 
 | `cleanup-app-token` | Secrets passed                                                             | Result                                                                     |
 | ------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -4670,9 +4693,7 @@ Recommendations for App mode:
   that holds no permission beyond contents and pull requests write;
 - enable `cleanup-app-token` only for events that run a trusted ref, such as
   `schedule` and `workflow_dispatch` on the default branch, never for events
-  that run untrusted code;
-- fork pull requests get no secrets, so App mode fails there with "incomplete
-  App credential" rather than falling back.
+  that run untrusted code.
 
 In App mode the job's `GITHUB_TOKEN` still holds the `contents: write` and
 `pull-requests: write` the caller grants, unused for the cleanup; a reusable

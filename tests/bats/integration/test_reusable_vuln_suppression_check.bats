@@ -58,17 +58,98 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-vuln-suppression-check.yml"
 	assert_success
 }
 
-@test "reusable-vuln-suppression-check: checkout uses the App token, else caller GH_TOKEN" {
-	run awk '
-		/^  vuln-suppression-check:/ { in_job = 1 }
-		/^  [a-zA-Z0-9_-]+:/ && !/^  vuln-suppression-check:/ { in_job = 0 }
-		in_job && /- name: Checkout repository/ { checkout = 1; next }
-		checkout && /- name:/ { exit }
-		checkout && /steps\.app-token\.outputs\.token/ { app = 1 }
-		checkout && /\|\| secrets\.GH_TOKEN \}\}/ { fallback = 1 }
-		END { exit !(app && fallback) }
-	' "$WORKFLOW"
+# Render the job as parsed from YAML, including any spaces introduced by folding.
+# Run the actual Bash policy step before evaluating each credential consumer.
+_check_run() {
+	require_python_yaml
+	run "$PY" -B - "$WORKFLOW" "$PROJECT_ROOT" "$BATS_TEST_TMPDIR" "$@" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+import yaml
+
+workflow, root, tmp, event, ref, default, number, run_id, scope, app, caller = sys.argv[1:]
+sys.path.insert(0, str(Path(root) / "tests/helpers"))
+from gha_expr import evaluate, render
+
+job = yaml.safe_load(Path(workflow).read_text())["jobs"]["vuln-suppression-check"]
+steps = {step["name"]: step for step in job["steps"]}
+context = {
+    "github.repository": "owner/repo",
+    "github.event_name": event,
+    "github.ref": ref,
+    "github.run_id": run_id,
+    "github.token": "job",
+    "inputs.concurrency-scope": scope,
+    "inputs.cleanup-app-token": app == "true",
+    "inputs.check-script": "custom.sh",
+    "secrets.GH_TOKEN": caller,
+}
+if default:
+    context["github.event.repository.default_branch"] = default
+if number:
+    context["github.event.pull_request.number"] = float(number)
+policy = job["concurrency"]
+print(render(policy["group"], context), flush=True)
+print(policy["cancel-in-progress"], flush=True)
+gate = steps["Determine cleanup eligibility"]
+if evaluate(gate.get("if", "true"), context):
+    output = Path(tmp) / "outputs"
+    output.write_text("")
+    env = {key: render(value, context) or "" for key, value in gate["env"].items()}
+    env.update(GITHUB_OUTPUT=str(output), GITHUB_REF=ref, GITHUB_EVENT_NAME=event)
+    subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]], env=env, check=True)
+    for line in output.read_text().splitlines():
+        key, value = line.split("=", 1)
+        context[f"steps.{gate['id']}.outputs.{key}"] = value
+
+check = steps["Check cleanup token credential"]
+eligible = evaluate(check.get("if", "true"), context)
+if eligible:
+    context["steps.cleanup-credential.outputs.mode"] = "app" if app == "true" else "github-token"
+select = evaluate(steps["Select GitHub App credential"]["if"], context)
+mint = evaluate(steps["Create GitHub App installation token"]["if"], context)
+if mint:
+    context["steps.app-token.outputs.token"] = "minted"
+print(eligible, select, mint)
+print(render(steps["Checkout repository"]["with"]["token"], context))
+scan = steps["Check suppression staleness"]
+print(render(scan["env"]["CLEANUP_MODE"], context), repr(render(scan["env"]["GH_TOKEN"], context)))
+print(render(scan["env"]["CHECK_SCRIPT"], context))
+PY
+}
+
+_check_policy() {
+	local expected="vuln-suppression-cleanup-owner/repo$1" mode="$2"
+	shift 2
+	_check_run "$@" true ""
 	assert_success
+	assert_line --index 0 "$expected"
+	assert_line --index 1 "False"
+	assert_line --index 5 "custom.sh"
+	if [[ "$mode" == writer ]]; then
+		assert_line --index 2 "True True True"
+		assert_line --index 3 "minted"
+		assert_line --index 4 "pull-request 'minted'"
+	else
+		assert_line --index 2 "False False False"
+		assert_line --index 3 "job"
+		assert_line --index 4 "report ''"
+	fi
+}
+
+@test "reusable-vuln-suppression-check: checkout and script use caller GH_TOKEN only for cleanup" {
+	_check_run push refs/heads/main main "" 101 "" false caller
+	assert_success
+	assert_line "True False False"
+	assert_line "caller"
+	assert_line "pull-request 'caller'"
+	_check_run pull_request refs/pull/1/merge main 1 101 "" false caller
+	assert_success
+	assert_line "False False False"
+	assert_line "job"
+	assert_line "report ''"
 }
 
 @test "reusable-vuln-suppression-check: default check script points to tooling script" {
@@ -137,29 +218,57 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-vuln-suppression-check.yml"
 	assert_output --partial 'api.github.com:443'
 }
 
-@test "reusable-vuln-suppression-check: serializes cleanup runs per repository" {
-	run grep -A3 '^    concurrency:$' "$WORKFLOW"
-	assert_success
-	assert_output --partial 'vuln-suppression-cleanup-${{ github.repository }}${{ inputs.concurrency-scope'
-	assert_output --partial 'cancel-in-progress: false'
+@test "reusable-vuln-suppression-check: independent PRs report even without cleanup credentials" {
+	local event number
+	for event in pull_request pull_request_target; do
+		for number in 1 2 3 4; do
+			_check_policy "-pr-$number" report "$event" refs/heads/main main "$number" 101 ""
+		done
+		_check_policy -pr-101 report "$event" "" "" "" 101 ""
+	done
 }
 
-# Empty scope keeps the per-repository group exactly; a scope is appended
-# after a `-` separator that appears only when the scope is set (#1134).
-@test "reusable-vuln-suppression-check: concurrency-scope suffixes the group and defaults to per-repository" {
+@test "reusable-vuln-suppression-check: only schedules and exact default branches clean up" {
+	_check_policy "" writer schedule refs/heads/main "" "" 101 ""
+	local event
+	for event in push workflow_dispatch; do
+		_check_policy "" writer "$event" refs/heads/release/v1 release/v1 "" 123 ""
+		# Actions folds case in the group. Bash must still withhold credentials.
+		_check_policy "" report "$event" refs/heads/Main main "" 123 ""
+		_check_policy -run-123 report "$event" refs/heads/test main "" 123 ""
+		_check_policy -run-123 report "$event" refs/tags/main main "" 123 ""
+		_check_policy -run-123 report "$event" refs/heads/main "" "" 123 ""
+		_check_policy -run-123 report "$event" refs/heads/ "" "" 123 ""
+		_check_policy -run-123 report "$event" "" main "" 123 ""
+	done
+}
+
+@test "reusable-vuln-suppression-check: merge queue and unknown events report per run" {
+	_check_policy -run-101 report merge_group refs/heads/main main "" 101 ""
+	_check_policy -run-102 report merge_group refs/heads/main main "" 102 ""
+	_check_policy -run-103 report repository_dispatch refs/heads/main main "" 103 ""
+}
+
+@test "reusable-vuln-suppression-check: optional scope overrides every suffix without granting writes" {
 	run awk '/^      concurrency-scope:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$WORKFLOW"
 	assert_success
 	assert_output --partial 'required: false'
 	assert_output --partial 'type: string'
 	assert_output --partial 'default: ""'
-	run grep -A3 '^    concurrency:$' "$WORKFLOW"
-	assert_line "        vuln-suppression-cleanup-\${{ github.repository }}\${{ inputs.concurrency-scope != '' && '-' || '' }}\${{ inputs.concurrency-scope }}"
-	local eval="${PROJECT_ROOT}/tests/helpers/gha_expr.py"
-	# The evaluator prints truthiness, so compare the rendered separator.
-	run python3 "$eval" --value "(inputs.concurrency-scope != '' && '-' || '') == ''" "inputs.concurrency-scope="
-	assert_output "true"
-	run python3 "$eval" --value "(inputs.concurrency-scope != '' && '-' || '') == '-'" "inputs.concurrency-scope=refs/heads/canary/abc"
-	assert_output "true"
-	run python3 "$eval" --value "(inputs.concurrency-scope != '' && '-' || '') == '-'" "inputs.concurrency-scope="
-	assert_output "false"
+	local scope=refs/heads/canary/abc
+	_check_policy "-$scope" writer schedule "" "" "" 101 "$scope"
+	_check_policy "-$scope" report pull_request refs/pull/1/merge main 1 101 "$scope"
+	_check_policy "-$scope" report workflow_dispatch refs/heads/feature main "" 101 "$scope"
+}
+
+@test "gha_expr: format renders indexed values, parses skipped calls and rejects missing slots" {
+	local evaluator="$PROJECT_ROOT/tests/helpers/gha_expr.py"
+	run python3 "$evaluator" --value "format('{1}-{0}-{1}', 12, missing || 'pr') == 'pr-12-pr'"
+	assert_success
+	assert_output true
+	run python3 "$evaluator" --value "true || format('{1}', 'unused')"
+	assert_success
+	assert_output true
+	run python3 "$evaluator" --value "format('{1}', 'missing')"
+	assert_failure 2
 }

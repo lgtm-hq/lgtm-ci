@@ -5020,13 +5020,26 @@ treats the date as expired from midnight.
 
 ## Vulnerability suppression check (osv-scanner)
 
-`reusable-vuln-suppression-check.yml` centralizes the weekly stale/expired OSV
-suppression cleanup pattern used by Rustume, py-lintro, and turbo-themes. The job
-installs `osv-scanner` directly (no Docker), runs
-`scripts/ci/security/check-vuln-suppressions.sh`, and may open a cleanup PR
-removing stale entries (vulnerability resolved). Expired entries (past
-`ignoreUntil`) are left untouched and flagged for manual review with a
-non-zero exit.
+`reusable-vuln-suppression-check.yml` installs `osv-scanner` directly and
+runs `scripts/ci/security/check-vuln-suppressions.sh`. Only schedules and
+`push` or `workflow_dispatch` runs on the exact default branch can open a
+cleanup PR. Schedules need no repository payload. Pushes and dispatches
+require a nonempty default branch and a case-sensitive match against
+`refs/heads/<default_branch>` before any cleanup credential check.
+
+PR-only callers (`pull_request` and `pull_request_target`), merge queues,
+feature-branch dispatches, tags and all other ineligible runs only report.
+The bundled script warns and lists up to 50 stale IDs in the summary, leaves
+the file untouched and makes no `gh` calls. Stale entries alone pass in
+report mode. Expired entries always fail the check and stay in the file
+for manual review, even alongside stale entries.
+
+Cleanup runs share the repository concurrency group. Both PR events group
+by PR number (run ID if absent), and other reports group by run ID. Actions
+compares refs case-insensitively, so a case-only variant shares the cleanup
+queue but cannot write. A nonempty `concurrency-scope` replaces the group
+suffix on any event without changing cleanup eligibility. Running jobs are
+never cancelled by this group. Keep cleanup runs together to avoid duplicate PRs.
 
 The probe ignores the caller's config. It runs with `ScanGoModVersion = true`,
 so on osv-scanner 2.4.0 and later Go toolchain advisories from the `go`
@@ -5046,6 +5059,7 @@ again with an empty config, which already scans the `go` directive there.
 | `allowed-endpoints-mode` | `append`                                                          | Merge preset with caller-specific endpoints           |
 | `workflow-file`          | empty                                                             | Caller workflow filename for auto-PR footer           |
 | `runner-image`           | `ubuntu-26.04`                                                    | Linux runners only (`install-osv-scanner.sh`)         |
+| `concurrency-scope`      | empty                                                             | Override the automatic group suffix                   |
 | `cleanup-app-token`      | `false`                                                           | `true`: open the cleanup PR with an App token (below) |
 
 <!-- markdownlint-enable MD013 MD060 -->
@@ -5063,17 +5077,19 @@ be created, the new
 (or, when deletion fails or it cannot be verified that no PR exists, left in
 place with its compare URL in the job summary) and the job fails.
 
-Caller `on:` triggers are consumer-owned (`schedule`, `workflow_dispatch`).
-Grant `contents: write` and `pull-requests: write` on the caller job. Pass
-`GH_TOKEN` (typically `secrets.GITHUB_TOKEN`), or set `cleanup-app-token: true`
-and pass the App credential (`RELEASE_APP_CLIENT_ID` or `RELEASE_APP_ID`, with
-`RELEASE_APP_PRIVATE_KEY`).
-Use a Linux `runner-image`; the install script downloads `linux_*` release
-binaries only.
+The caller chooses triggers and must still grant `contents: write` and
+`pull-requests: write` on the caller job, including for reports, until the
+write job is separated (#1696). Use a Linux `runner-image` for the installer.
 
-Token modes (#1687, #1691). The secrets are all optional; the
-`cleanup-app-token` input (boolean, default `false`) chooses the mode, never
-the presence of the secrets:
+Reports skip cleanup credential validation and App minting, even with
+`cleanup-app-token: true` and no secrets on a fork PR. The checkout uses
+`github.token` with `persist-credentials: false`. The workflow passes
+`CLEANUP_MODE=report` and an empty `GH_TOKEN` to the check step. Custom
+`check-script` implementations must honour that mode. The job token is
+still available to actions in the job.
+
+Cleanup runs pass `CLEANUP_MODE=pull-request` to the check step. The
+`cleanup-app-token` input chooses the cleanup credential (#1687, #1691).
 
 - `cleanup-app-token: false` (fallback mode): `GH_TOKEN`, used exactly as
   before; the `RELEASE_APP_*` secrets are ignored even when present or
@@ -5104,10 +5120,8 @@ staleness" step, which runs the `check-script` input with the token in
 `persist-credentials: false` nor the job's `permissions:` sandbox a script
 handed the token, so the check script, the install script and the checked-out
 ref must be trusted. Use an App that is not a ruleset bypass actor, enable the
-input only on events that run a trusted ref (`schedule`, `workflow_dispatch`),
-and expect App mode to fail on fork pull requests, which get no secrets. The
-job's `GITHUB_TOKEN` keeps its write permissions in App mode, unused for the
-cleanup: a reusable job cannot change its permissions by input.
+input only for trusted refs and keep the App credentials restricted to the
+calling repository.
 
 ## GHCR cleanup
 

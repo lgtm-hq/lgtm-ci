@@ -239,7 +239,7 @@ def _pipeline_skip() -> str:
 
 
 # Hand-written scripts that may run before the mint, exactly, with their
-# env: keys. Each only prints a message and exits.
+# env: keys. They print messages or a fixed step output and exit.
 PRE_MINT_SCRIPTS = {
     (
         "echo \"::error::Matrix preparation concluded '${PREPARE_RESULT}'; "
@@ -257,6 +257,14 @@ PRE_MINT_SCRIPTS = {
         'echo "::error title=hook inputs without a hook::set version-update-script '
         'or remove the hook-* inputs"\nexit 1\n'
     ): frozenset(),
+    # Suppression cleanup (#1888): only a constant step output, before checkout.
+    (
+        'if [[ "$GITHUB_EVENT_NAME" == schedule ]] ||\n'
+        '  [[ -n "$DEFAULT_BRANCH" && '
+        '"$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then\n'
+        '  echo "allowed=true" >> "$GITHUB_OUTPUT"\n'
+        "fi\n"
+    ): frozenset({"DEFAULT_BRANCH"}),
 }
 USES_KEYS = frozenset({"name", "id", "if", "uses", "with"})
 RUN_KEYS = frozenset({"name", "id", "if", "shell", "env", "run"})
