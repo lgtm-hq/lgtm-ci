@@ -1,0 +1,32 @@
+{
+    "meta": {
+        "format": 3,
+        "version": "7.6.1",
+        "timestamp": "2026-10-04T10:00:00.000000",
+        "branch_coverage": false,
+        "show_contexts": false
+    },
+    "files": {
+        "src/fixture/__init__.py": {
+            "executed_lines": [1, 2, 4],
+            "summary": {
+                "covered_lines": 3,
+                "num_statements": 4,
+                "percent_covered": 75.0,
+                "percent_covered_display": "75",
+                "missing_lines": 1,
+                "excluded_lines": 0
+            },
+            "missing_lines": [7],
+            "excluded_lines": []
+        }
+    },
+    "totals": {
+        "covered_lines": 3,
+        "num_statements": 4,
+        "percent_covered": 75.0,
+        "percent_covered_display": "75",
+        "missing_lines": 1,
+        "excluded_lines": 0
+    }
+}

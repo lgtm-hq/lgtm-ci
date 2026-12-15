@@ -14,6 +14,10 @@
 #   MERGE_STRATEGY - How to merge: union, intersection (default: union)
 #   OUTPUT_FILE - Output file path (default: merged-coverage.<json|lcov|xml>)
 #   WORKING_DIRECTORY - Directory to run in
+#   COVERAGE_FORMAT - summary step: the format of COVERAGE_FILE, as the merge
+#                     step's merged-format output gives it (json, istanbul,
+#                     lcov, cobertura; coverage-py is accepted too). Empty or
+#                     auto detects it from the file (default: auto) (#1776).
 #
 # Exit codes:
 #   1 - invalid input (no files, mixed formats, unreadable content, tool failure)
@@ -294,8 +298,40 @@ merge)
 		MERGED_FORMAT="lcov"
 		;;
 	istanbul | json)
-		merge_istanbul_files "$temp_merged" "${existing_files[@]}"
-		MERGED_FORMAT="istanbul"
+		# Only per-file Istanbul reports go to the map merge (#1776), under
+		# either label. A coverage-summary.json holds percentages, not the
+		# counts a merge adds up, and nyc would read its "total" as a source
+		# file; under the json label the same holds for coverage.py JSON and
+		# {"coverage": n}. One such report is passed through unchanged;
+		# several cannot be merged. A report with a "total" is never a
+		# per-file report, whatever rows stand beside it.
+		single_layout=""
+		not_maps=()
+		for file in "${existing_files[@]}"; do
+			layout=$(coverage_json_layout "$file") || layout="unparsable"
+			if [[ "$layout" != istanbul-map ]]; then
+				not_maps+=("$file")
+				single_layout="$layout"
+			fi
+		done
+		if ((${#not_maps[@]} == 0)); then
+			merge_istanbul_files "$temp_merged" "${existing_files[@]}"
+			MERGED_FORMAT="istanbul"
+		elif ((${#existing_files[@]} == 1)); then
+			cp "${existing_files[0]}" "$temp_merged"
+			# A summary is an Istanbul report; any other JSON keeps the json
+			# label, which the readers resolve by the report's shape.
+			if [[ "$single_layout" == istanbul-summary ]]; then
+				MERGED_FORMAT="istanbul"
+			else
+				MERGED_FORMAT="json"
+			fi
+		else
+			log_error "Cannot merge ${#existing_files[@]} JSON coverage reports: ${not_maps[*]}"
+			log_error "A report of percentages (an Istanbul coverage-summary.json, coverage.py JSON) has no per-file data to merge"
+			log_error "Supply one such report, or per-file Istanbul reports (coverage-final.json)"
+			exit 1
+		fi
 		;;
 	coverage-py | cobertura)
 		# Check if files are .coverage binary data files (for coverage combine)
@@ -319,10 +355,12 @@ merge)
 			COVERAGE_FILE="${existing_files[0]}" render_coverage_py_data "$temp_merged"
 		elif [[ ${#existing_files[@]} -eq 1 ]]; then
 			cp "${existing_files[0]}" "$temp_merged"
-			# Detect actual format of the copied report (extensionless, so a
-			# coverage.py JSON report reads as plain json); only report
-			# formats the rest of the pipeline reads may leave this branch
+			# Detect actual format of the copied report; only report formats
+			# the rest of the pipeline reads may leave this branch. A
+			# coverage.py JSON report keeps the json label it has always
+			# merged to (the readers resolve json by the report's shape).
 			MERGED_FORMAT=$(detect_coverage_format "$temp_merged" 2>/dev/null) || MERGED_FORMAT="$INPUT_FORMAT"
+			[[ "$MERGED_FORMAT" == coverage-py ]] && MERGED_FORMAT="json"
 			case "$MERGED_FORMAT" in
 			json | istanbul | cobertura) ;;
 			*)
@@ -401,7 +439,9 @@ merge)
 
 		# Extract coverage percentage; an unreadable one is never a percentage
 		# (#1692): the step fails before the threshold check or the badge.
-		if ! coverage_percent=$(extract_coverage_percent "$OUTPUT_FILE"); then
+		# The file is read as the format this step reports for it (#1776),
+		# not detected again from a name the caller may have chosen.
+		if ! coverage_percent=$(extract_coverage_percent "$OUTPUT_FILE" "$OUTPUT_FORMAT"); then
 			refuse_unreadable_coverage "the merged report $OUTPUT_FILE"
 		fi
 		set_github_output "coverage-percent" "$coverage_percent"
@@ -448,6 +488,14 @@ convert)
 			log_error "Cannot detect coverage format: $INPUT_FILE"
 			exit 1
 		}
+		# A detected coverage.py JSON report is a JSON report: it converts
+		# under the json label the merge step gives it, whatever its
+		# whitespace, so json output is a validated copy (#1776). A SQLite
+		# data file and a declared coverage-py keep the coverage-py
+		# conversions.
+		if [[ "$INPUT_FORMAT" == coverage-py ]] && ! is_coverage_py_data_file "$INPUT_FILE"; then
+			INPUT_FORMAT="json"
+		fi
 	fi
 	require_conversion_supported "$INPUT_FORMAT" "$OUTPUT_FORMAT"
 
@@ -498,6 +546,16 @@ convert)
 summary)
 	: "${COVERAGE_FILE:=}"
 	: "${COVERAGE_PERCENT:=}"
+	# The merge step's merged-format: the summary reads the file as the merge
+	# did (#1776). Empty or auto (a direct call) detects the format.
+	: "${COVERAGE_FORMAT:=auto}"
+	case "$COVERAGE_FORMAT" in
+	auto | json | istanbul | coverage-py | cobertura | lcov) ;;
+	*)
+		log_error "Invalid COVERAGE_FORMAT: $COVERAGE_FORMAT (must be json, istanbul, coverage-py, cobertura, lcov, or auto)"
+		exit 1
+		;;
+	esac
 
 	add_github_summary "## Coverage Summary"
 	add_github_summary ""
@@ -509,19 +567,30 @@ summary)
 	COVERAGE_STATEMENTS=""
 
 	if [[ -n "$COVERAGE_FILE" ]] && [[ -f "$COVERAGE_FILE" ]]; then
-		# Extract detailed metrics
-		extract_coverage_details "$COVERAGE_FILE"
+		# Extract detailed metrics. A report no reader can read (a format
+		# without one, or an Istanbul report with neither a summary nor
+		# per-file totals) has no percentage: unreadable, never the 0 the
+		# values start from (#1776).
+		COVERAGE_READER=""
+		if ! extract_coverage_details "$COVERAGE_FILE" "$COVERAGE_FORMAT" || [[ -z "$COVERAGE_READER" ]]; then
+			COVERAGE_LINES="${COVERAGE_INVALID:-invalid}"
+		fi
 
 		add_github_summary "| Metric | Coverage |"
 		add_github_summary "|--------|----------|"
 
-		# A metric the file does not measure renders as n/a, not 0% (#1078).
+		# A metric the file does not measure renders as n/a, not 0% (#1078);
+		# istanbul's "Unknown" (an empty coverage map) is not measured either.
 		# Lines is always measured, so a 0 there is a real 0%; for the other
 		# rows a bare "0" is extract_coverage_details' initial value for a
-		# metric the format never set, and is hidden as before.
+		# metric the format never set, and is hidden as before. An Istanbul
+		# summary states all four metrics, so its 0 is a real 0% on every
+		# row (#1776).
+		summary_zero="false"
+		[[ "$COVERAGE_READER" == istanbul-summary ]] && summary_zero="true"
 		add_summary_metric() {
 			local label="$1" value="$2" show_zero="${3:-false}"
-			if [[ "$value" == "${COVERAGE_NOT_MEASURED:-n/a}" ]]; then
+			if [[ "$value" == "${COVERAGE_NOT_MEASURED:-n/a}" || "$value" == "${COVERAGE_UNKNOWN:-Unknown}" ]]; then
 				add_github_summary "| $label | ${COVERAGE_NOT_MEASURED:-n/a} |"
 			elif [[ "$value" == "${COVERAGE_INVALID:-invalid}" ]]; then
 				# A value the file holds but not as a number (#1692).
@@ -532,9 +601,9 @@ summary)
 			fi
 		}
 		add_summary_metric "Lines" "$COVERAGE_LINES" true
-		add_summary_metric "Branches" "$COVERAGE_BRANCHES"
-		add_summary_metric "Functions" "$COVERAGE_FUNCTIONS"
-		add_summary_metric "Statements" "$COVERAGE_STATEMENTS"
+		add_summary_metric "Branches" "$COVERAGE_BRANCHES" "$summary_zero"
+		add_summary_metric "Functions" "$COVERAGE_FUNCTIONS" "$summary_zero"
+		add_summary_metric "Statements" "$COVERAGE_STATEMENTS" "$summary_zero"
 
 		set_github_output "lines-coverage" "$COVERAGE_LINES"
 		set_github_output "branches-coverage" "$COVERAGE_BRANCHES"

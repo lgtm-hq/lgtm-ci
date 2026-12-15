@@ -34,6 +34,11 @@ readonly COVERAGE_NOT_MEASURED="n/a"
 # must treat it as unreadable: never 0, never n/a, never a pass.
 readonly COVERAGE_INVALID="invalid"
 
+# Value the Istanbul summary readers pass through for istanbul's blank metric
+# (an empty coverage map: "pct": "Unknown" beside a total and a covered count
+# of 0). Not measured, as n/a is: never 0, never a pass.
+readonly COVERAGE_UNKNOWN="Unknown"
+
 # Internal: read LCOV totals record by record, checking each record before it
 # is added (#1692).
 # Usage: _lcov_read_metrics "coverage.info"
@@ -210,12 +215,27 @@ def coverage_py_branches_ok:
 		else true end);
 '
 
+# Internal: the one value a jq program prints for a JSON report, or
+# COVERAGE_INVALID when jq fails or prints anything but one line. An empty
+# file prints nothing and a file of two documents prints two values; neither
+# is a report, and neither may pass as a percentage (#1776).
+# Usage: _json_one_value JQ_PROGRAM FILE [JQ_OPTION ...]
+_json_one_value() {
+	local program="$1" file="$2" value
+	shift 2
+	value=$(jq -r "$@" "$program" "$file" 2>/dev/null) || value=""
+	if [[ -z "$value" || "$value" == *$'\n'* ]]; then
+		value="$COVERAGE_INVALID"
+	fi
+	echo "$value"
+}
+
 # Internal: a JSON report's percentage, or COVERAGE_INVALID when it is not a
-# number from 0 to 100 (absent, null, a string, or the file is not JSON).
+# number from 0 to 100 (absent, null, a string, or the file is not one JSON
+# document).
 # Usage: _json_percent "coverage.json" JQ_PATH
 _json_percent() {
-	jq -r "${_COVERAGE_JQ_DEFS} $2"' | if pct_ok then . else "invalid" end' \
-		"$1" 2>/dev/null || echo "$COVERAGE_INVALID"
+	_json_one_value "${_COVERAGE_JQ_DEFS} $2"' | if pct_ok then . else "invalid" end' "$1"
 }
 
 # Internal: one istanbul summary metric (.total.<METRIC>.pct): a percentage
@@ -225,10 +245,10 @@ _json_percent() {
 # Usage: _summary_percent "coverage-summary.json" lines
 _summary_percent() {
 	# shellcheck disable=SC2016 # jq program, not shell
-	jq -r --arg m "$2" "${_COVERAGE_JQ_DEFS}"' .total[$m]
+	_json_one_value "${_COVERAGE_JQ_DEFS}"' .total[$m]
 		| if blank_metric then "Unknown"
 		else (.pct? // null) | if pct_ok then . else "invalid" end end' \
-		"$1" 2>/dev/null || echo "$COVERAGE_INVALID"
+		"$1" --arg m "$2"
 }
 
 # Internal: the branch percentage extract_coverage_details gives a coverage.py
@@ -258,6 +278,48 @@ def weighted(metric):
 	else "invalid" end;
 '
 
+# Internal: the reader for a report: the declared FORMAT, or the detected one
+# when it is empty or auto (#1776). "json" names a file type, not a layout, so
+# it is resolved by the report's shape (coverage_json_layout in detect.sh):
+# coverage-py or istanbul, and json only for {"coverage": n} and for JSON
+# that is no coverage report. A declared coverage-py, istanbul, cobertura or
+# lcov is a claim about the content and is returned as it is.
+# Usage: _coverage_reader "coverage.json" [FORMAT]
+# Output: coverage-py|istanbul|cobertura|lcov|json, or a format no reader
+#         knows (clover, xml, html, unknown)
+_coverage_reader() {
+	local file="$1" format="${2:-}"
+	if [[ -z "$format" || "$format" == auto ]]; then
+		format=$(detect_coverage_format "$file") || true
+	fi
+	if [[ "$format" == json ]]; then
+		case "$(coverage_json_layout "$file")" in
+		coverage-py) format="coverage-py" ;;
+		istanbul-summary | istanbul-map) format="istanbul" ;;
+		esac
+	fi
+	echo "${format:-unknown}"
+}
+
+# Internal: tell whether an Istanbul report is a json-summary (percentages
+# under "total") rather than a per-file report.
+# Usage: _istanbul_is_summary "coverage-summary.json"
+_istanbul_is_summary() {
+	[[ "$(coverage_json_layout "$1")" == istanbul-summary ]]
+}
+
+# Internal: tell whether an Istanbul report is a per-file report to read
+# (coverage_json_layout's istanbul-map): an entry with per-file totals
+# ("lines") or a coverage-final.json entry (a "statementMap" or a "path"),
+# and no "total" key. JSON that only happens to be an object of objects (a
+# coverage.py report under an istanbul label) is none, and is not read as 0%.
+# Neither is a summary whose "total" is empty or malformed: its per-file rows
+# are not a report in the aggregate's place (#1776).
+# Usage: _istanbul_has_file_entries "coverage-final.json"
+_istanbul_has_file_entries() {
+	[[ "$(coverage_json_layout "$1")" == istanbul-map ]]
+}
+
 # Extract coverage percentage from various coverage file formats
 # Usage: extract_coverage_percent "coverage.json" [FORMAT]
 #        FORMAT as for coverage_report_readable; detected when omitted.
@@ -268,7 +330,7 @@ def weighted(metric):
 #         badge never read a percentage the comment calls unreadable.
 #         "0" and exit status 1 for a missing file or an unknown format.
 extract_coverage_percent() {
-	local file="${1:-}" format="${2:-}"
+	local file="${1:-}" format
 
 	if [[ ! -f "$file" ]]; then
 		echo "0"
@@ -276,7 +338,7 @@ extract_coverage_percent() {
 	fi
 
 	local percent
-	[[ -n "$format" && "$format" != auto ]] || format=$(detect_coverage_format "$file")
+	format=$(_coverage_reader "$file" "${2:-}")
 
 	case "$format" in
 	coverage-py)
@@ -285,12 +347,11 @@ extract_coverage_percent() {
 		;;
 	istanbul)
 		# Istanbul/NYC JSON format (coverage-summary.json)
-		if jq -e '.total.lines.pct' "$file" &>/dev/null; then
+		if _istanbul_is_summary "$file"; then
 			percent=$(_summary_percent "$file" lines)
-		elif jq -e '[to_entries[] | select(.key != "total") | .value.lines] | length > 0' "$file" &>/dev/null; then
+		elif _istanbul_has_file_entries "$file"; then
 			# Full istanbul format with per-file coverage - calculate weighted average
-			percent=$(jq -r "${_ISTANBUL_WEIGHTED}"' weighted("lines")' "$file" 2>/dev/null ||
-				echo "$COVERAGE_INVALID")
+			percent=$(_istanbul_weighted "$file" lines)
 		else
 			# coverage-final.json format without .lines.pct - cannot extract coverage
 			echo "Error: Istanbul coverage file does not contain .total.lines.pct or per-file .lines.pct" >&2
@@ -314,16 +375,10 @@ extract_coverage_percent() {
 		percent=$(_lcov_percent "$lf" "$lh" "$COVERAGE_INVALID" 0)
 		;;
 	json)
-		# Try common JSON formats
-		if jq -e '.totals.percent_covered' "$file" &>/dev/null; then
-			percent=$(_json_percent "$file" '.totals.percent_covered')
-		elif jq -e '.total.lines.pct' "$file" &>/dev/null; then
-			percent=$(_summary_percent "$file" lines)
-		elif jq -e '.coverage' "$file" &>/dev/null; then
-			percent=$(_json_percent "$file" '.coverage')
-		else
-			percent="$COVERAGE_INVALID"
-		fi
+		# {"coverage": n}. coverage.py and Istanbul JSON were resolved to
+		# their own readers above; JSON that is no coverage report has no
+		# percentage and is unreadable.
+		percent=$(_json_percent "$file" '.coverage')
 		;;
 	*)
 		echo "0"
@@ -353,12 +408,12 @@ extract_coverage_percent() {
 # Returns: 0 readable; 1 unreadable; 2 missing file or a format no reader
 #          knows (left to the caller's own checks).
 coverage_report_readable() {
-	local file="${1:-}" format="${2:-}" metric value
-	local COVERAGE_LINES COVERAGE_BRANCHES COVERAGE_FUNCTIONS COVERAGE_STATEMENTS
+	local file="${1:-}" format metric value
+	local COVERAGE_LINES COVERAGE_BRANCHES COVERAGE_FUNCTIONS COVERAGE_STATEMENTS COVERAGE_READER
 	[[ -f "$file" ]] || return 2
-	[[ -n "$format" && "$format" != auto ]] || format=$(detect_coverage_format "$file")
+	format=$(_coverage_reader "$file" "${2:-}")
 	case "$format" in
-	coverage-py | istanbul | cobertura | lcov)
+	coverage-py | istanbul | cobertura | lcov | json)
 		# Per-file istanbul statements are read by the converters, not by
 		# extract_coverage_details: check them here (#1692).
 		if [[ "$format" == istanbul ]] &&
@@ -367,22 +422,6 @@ coverage_report_readable() {
 			return 1
 		fi
 		extract_coverage_details "$file" "$format" 2>/dev/null || return 2
-		;;
-	json)
-		# The summary shapes detection reads as plain json, which
-		# extract_coverage_details leaves at 0: read them here.
-		COVERAGE_LINES=0 COVERAGE_BRANCHES=0 COVERAGE_FUNCTIONS=0 COVERAGE_STATEMENTS=0
-		if jq -e '.total | type == "object"' "$file" &>/dev/null; then
-			COVERAGE_LINES=$(_summary_percent "$file" lines)
-			COVERAGE_BRANCHES=$(_summary_percent "$file" branches)
-			COVERAGE_FUNCTIONS=$(_summary_percent "$file" functions)
-			COVERAGE_STATEMENTS=$(_summary_percent "$file" statements)
-		elif jq -e '.totals | type == "object"' "$file" &>/dev/null; then
-			COVERAGE_LINES=$(_json_percent "$file" '.totals.percent_covered')
-			COVERAGE_BRANCHES=$(_coverage_py_branches "$file")
-		else
-			COVERAGE_LINES=$(_json_percent "$file" '.coverage')
-		fi
 		;;
 	*) return 2 ;;
 	esac
@@ -400,9 +439,16 @@ coverage_report_readable() {
 # Usage: extract_coverage_details "coverage.json" [FORMAT]
 #        FORMAT as for coverage_report_readable; detected when omitted.
 # Sets: COVERAGE_LINES, COVERAGE_BRANCHES, COVERAGE_FUNCTIONS, COVERAGE_STATEMENTS
-#       each a percentage, COVERAGE_NOT_MEASURED (LCOV) or COVERAGE_INVALID
+#       each a percentage, COVERAGE_NOT_MEASURED (LCOV), COVERAGE_UNKNOWN
+#       (istanbul's blank metric, an empty coverage map) or COVERAGE_INVALID
 #       (a value the report holds but not as a number, #1692). A metric the
-#       JSON and Cobertura formats leave out keeps its old initial 0.
+#       coverage.py, per-file Istanbul, generic JSON and Cobertura readers
+#       leave out keeps its old initial 0.
+#       COVERAGE_READER, the reader that read the report: coverage-py,
+#       istanbul-summary, istanbul-map, cobertura, lcov or json; empty when
+#       no reader knows the format, and every value is then the initial 0,
+#       which is no measurement. Under istanbul-summary all four values are
+#       the report's own (#1776): a 0 there is a real 0%.
 extract_coverage_details() {
 	local file="${1:-}"
 
@@ -410,32 +456,36 @@ extract_coverage_details() {
 	COVERAGE_BRANCHES="0"
 	COVERAGE_FUNCTIONS="0"
 	COVERAGE_STATEMENTS="0"
+	COVERAGE_READER=""
 
 	if [[ ! -f "$file" ]]; then
 		return 1
 	fi
 
-	local format="${2:-}"
-	[[ -n "$format" && "$format" != auto ]] || format=$(detect_coverage_format "$file")
+	local format
+	format=$(_coverage_reader "$file" "${2:-}")
 
 	case "$format" in
 	coverage-py)
 		COVERAGE_LINES=$(_json_percent "$file" '.totals.percent_covered')
 		COVERAGE_BRANCHES=$(_coverage_py_branches "$file")
+		COVERAGE_READER="coverage-py"
 		;;
 	istanbul)
-		# Check for coverage-summary.json format with .total
-		if jq -e '.total.lines.pct' "$file" &>/dev/null; then
+		# A coverage-summary.json: the four percentages under .total
+		if _istanbul_is_summary "$file"; then
 			COVERAGE_LINES=$(_summary_percent "$file" lines)
 			COVERAGE_BRANCHES=$(_summary_percent "$file" branches)
 			COVERAGE_FUNCTIONS=$(_summary_percent "$file" functions)
 			COVERAGE_STATEMENTS=$(_summary_percent "$file" statements)
-		elif jq -e '[to_entries[] | select(.key != "total") | .value.lines] | length > 0' "$file" &>/dev/null; then
+			COVERAGE_READER="istanbul-summary"
+		elif _istanbul_has_file_entries "$file"; then
 			# Full istanbul format with per-file coverage - calculate weighted averages
 			COVERAGE_LINES=$(_istanbul_weighted "$file" lines)
 			COVERAGE_BRANCHES=$(_istanbul_weighted "$file" branches)
 			COVERAGE_FUNCTIONS=$(_istanbul_weighted "$file" functions)
 			COVERAGE_STATEMENTS=$(_istanbul_weighted "$file" statements)
+			COVERAGE_READER="istanbul-map"
 		else
 			# coverage-final.json format - cannot extract detailed coverage
 			echo "Error: Istanbul coverage file does not contain coverage percentages" >&2
@@ -453,6 +503,7 @@ extract_coverage_details() {
 		COVERAGE_LINES="$line_rate"
 		[[ "$COVERAGE_LINES" == absent ]] && COVERAGE_LINES="$COVERAGE_INVALID"
 		[[ "$branch_rate" == absent ]] || COVERAGE_BRANCHES="$branch_rate"
+		COVERAGE_READER="cobertura"
 		;;
 	lcov)
 		# Totals checked record by record before they are added (#1692). A
@@ -471,9 +522,18 @@ extract_coverage_details() {
 		COVERAGE_BRANCHES=$(_lcov_percent "$bf" "$bh" "$COVERAGE_NOT_MEASURED" "$COVERAGE_NOT_MEASURED")
 		COVERAGE_FUNCTIONS=$(_lcov_percent "$ff" "$fh" "$COVERAGE_NOT_MEASURED" "$COVERAGE_NOT_MEASURED")
 
-		# LCOV does not report statements separately; line coverage is the
-		# closest compatible metric for consumers that expect statements.
-		COVERAGE_STATEMENTS=$COVERAGE_LINES
+		# LCOV has no statement data (#1776): not measured, never a copy of
+		# the line percentage, which is a different metric.
+		COVERAGE_STATEMENTS="$COVERAGE_NOT_MEASURED"
+		COVERAGE_READER="lcov"
+		;;
+	json)
+		# {"coverage": n}: one percentage, read as lines. coverage.py and
+		# Istanbul JSON were resolved to their own readers above (#1722);
+		# JSON that is no coverage report has no percentage and is
+		# unreadable, never the initial 0.
+		COVERAGE_LINES=$(_json_percent "$file" '.coverage')
+		COVERAGE_READER="json"
 		;;
 	esac
 
@@ -483,14 +543,17 @@ extract_coverage_details() {
 # Internal: one per-file istanbul metric through _ISTANBUL_WEIGHTED.
 # Usage: _istanbul_weighted "coverage.json" lines
 _istanbul_weighted() {
-	jq -r "${_ISTANBUL_WEIGHTED} weighted(\"$2\")" "$1" 2>/dev/null || echo "$COVERAGE_INVALID"
+	_json_one_value "${_ISTANBUL_WEIGHTED} weighted(\"$2\")" "$1"
 }
 
 # Export the functions and the values they read, for child shells
+export COVERAGE_NOT_MEASURED COVERAGE_INVALID COVERAGE_UNKNOWN _LGTM_CI_TESTING_COV_EXTRACT_DIR
 # shellcheck disable=SC2090 # _ISTANBUL_WEIGHTED is a jq program passed as one word
-export COVERAGE_NOT_MEASURED COVERAGE_INVALID _LGTM_CI_TESTING_COV_EXTRACT_DIR _ISTANBUL_WEIGHTED
+export _ISTANBUL_WEIGHTED
 # shellcheck disable=SC2090 # _COVERAGE_JQ_DEFS is a jq program passed as one word
 export _COVERAGE_JQ_DEFS
 export -f _lcov_read_metrics _lcov_percent _cobertura_rates _json_percent _istanbul_weighted
+export -f _json_one_value _summary_percent _coverage_reader _istanbul_is_summary
+export -f _istanbul_has_file_entries
 export -f extract_coverage_percent extract_coverage_details coverage_report_readable
 export -f _coverage_py_branches

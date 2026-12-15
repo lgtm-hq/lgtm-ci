@@ -9,7 +9,10 @@ sanitiser (``HEAD`` before #1676); ``validate.txt`` alone has since dropped
 its ``<!-- lgtm-ci:validation -->`` line, which the poster writes (#1680).
 A passing case shows the migration kept the default output byte for byte.
 The ``coverage-*`` format cases and ``playwright-suites`` were rendered by
-the renderers as they were before #1692 tightened the report parsers.
+the renderers as they were before #1692 tightened the report parsers; the
+two LCOV cases alone have since changed their statements row to ``n/a``,
+because LCOV holds no statement data and the row used to repeat the line
+percentage (#1776).
 Only the date line (``- **Generated:** YYYY-MM-DD``) is normalised.
 
 The renderers need bash 4 or newer and ``jq`` on ``PATH``, as in CI.
@@ -367,6 +370,36 @@ def test_renderer_output_unchanged_for_normal_input(case: Case, tmp_path: Path) 
     """The renderer writes the same comment as before the sanitiser, byte for byte."""
     expected = (GOLDEN_DIR / f"{case.name}.txt").read_text(encoding="utf-8")
     assert_that(render(case, PROJECT_ROOT, tmp_path)).is_equal_to(expected)
+
+
+STATEMENTS_ROW = re.compile(
+    r"^\| \*\*Statements\*\* \| (?P<cell>.+) \| - \|$", re.MULTILINE
+)
+
+
+@pytest.mark.parametrize("name", ["coverage-lcov", "coverage-lcov-lines"])
+def test_lcov_goldens_record_no_statement_percentage(name: str) -> None:
+    """LCOV has no statement data: the recorded row is n/a, never a number (#1776)."""
+    body = (GOLDEN_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    cells = [match.group("cell") for match in STATEMENTS_ROW.finditer(body)]
+    assert_that(cells).is_equal_to(["n/a"])
+
+
+@pytest.mark.parametrize(
+    ("name", "cell"),
+    [
+        ("coverage", "85%"),
+        ("coverage-py-branches", "87%"),
+        ("coverage-py-lines", "87%"),
+        ("coverage-cobertura", "85%"),
+        ("coverage-cobertura-lines", "75%"),
+    ],
+)
+def test_other_format_goldens_keep_their_statements_row(name: str, cell: str) -> None:
+    """Istanbul, coverage.py and Cobertura comments are unchanged by #1776."""
+    body = (GOLDEN_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    cells = [match.group("cell") for match in STATEMENTS_ROW.finditer(body)]
+    assert_that(cells).is_equal_to([cell])
 
 
 def test_every_golden_fixture_has_a_case() -> None:

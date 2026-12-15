@@ -192,7 +192,9 @@ lcov)
 	LINES_RAW=${COVERAGE_LINES:-invalid}
 	BRANCHES_RAW=${COVERAGE_BRANCHES:-invalid}
 	FUNCTIONS_RAW=${COVERAGE_FUNCTIONS:-invalid}
-	STATEMENTS_RAW=${COVERAGE_STATEMENTS:-$LINES_RAW}
+	# LCOV has no statement data: extract.sh gives n/a (#1776), never the
+	# line percentage.
+	STATEMENTS_RAW=${COVERAGE_STATEMENTS:-invalid}
 	;;
 cobertura)
 	if ! declare -f extract_coverage_details &>/dev/null; then

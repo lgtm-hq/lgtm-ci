@@ -35,6 +35,50 @@ coverage is single-runtime by design, #756). Line-only LCOV reports `branches-co
 `functions-coverage` as `n/a`; a valid LCOV file with no lines found merges
 to 0% with a `::warning::` annotation.
 
+JSON layouts (#1776): a JSON report is told apart by its shape, in one place
+(`coverage_json_layout` in `detect.sh`), not by the first lines of its text.
+
+| Layout                                        | Recognised by                                                                 | `merged-format` |
+| --------------------------------------------- | ----------------------------------------------------------------------------- | --------------- |
+| Istanbul summary (`coverage-summary.json`)    | a `total` object with a metric (`lines`, `statements`, …) that has a `pct`    | `istanbul`      |
+| Istanbul per-file map (`coverage-final.json`) | an entry with a `statementMap`, a `path` or `lines` totals, and no `total`    | `istanbul`      |
+| coverage.py JSON                              | a `totals` object, or a `meta` object with a `version`; pretty-printed or not | `json`          |
+| `{"coverage": n}`                             | a `coverage` key                                                              | `json`          |
+
+An Istanbul summary, as Vitest's `json-summary` reporter writes it, gives its
+four real percentages: the job summary shows lines, branches, functions and
+statements, a real 0% on any row included, and an empty coverage map shows
+`n/a` on every row with `lines-coverage`, `branches-coverage` and
+`functions-coverage` set to `Unknown`. A summary holds percentages, not the
+counts a merge adds up: one summary passes through unchanged and never reaches
+`nyc merge`, and two or more (or a summary beside a per-file map) fail with
+`Cannot merge N JSON coverage reports`. The same holds for coverage.py JSON
+and `{"coverage": n}` under `input-format: json`.
+
+The summary step reads the merged file as the `merged-format` the merge step
+reported, after any conversion, instead of detecting the format again from a
+file name the caller chose; `json` is resolved by the report's shape. A
+direct call of `collect-coverage.sh` with `STEP=summary` takes the format in
+`COVERAGE_FORMAT` (`json`, `istanbul`, `coverage-py`, `cobertura`, `lcov`;
+empty or `auto` detects it), and the merge step reads its own output the same
+way. A malformed summary, an empty file and JSON that is no coverage report
+are unreadable: the merge fails as below, and the summary step shows
+`⚠️ unreadable` with a `::warning::`, never 0%. A coverage.py or
+`{"coverage": n}` report under `input-format: istanbul` fails with
+`invalid istanbul: not an Istanbul report`.
+
+A `total` key is the summary's aggregate, and a report that has one is a
+summary or nothing. When `total` is empty or holds no percentage, the merge
+fails with `"total" is not an Istanbul summary total` under `auto`, `json`
+and `istanbul` alike; the per-file rows beside it are never read in its place
+and never reach the per-file map merge. A per-file report without a `total`
+key is read from its rows: `{"a.js": {"lines": {"total": 10, "covered": 8}}}`
+is 80%.
+
+LCOV has no statement data, so the statements row is `n/a` for LCOV input
+(it used to repeat the line percentage). The other formats are unchanged:
+Cobertura and coverage.py JSON show the rows they showed before.
+
 Unreadable reports (#1692): every input, and the merged report, is judged
 whole by the same check as the coverage comment (`coverage_report_readable`
 in `extract.sh`): a report is readable only when every metric it holds
