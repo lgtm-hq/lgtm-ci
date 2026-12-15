@@ -1665,7 +1665,7 @@ jobs:
       - name: Check coverage threshold
         id: coverage-gate
         if: >-
-          inputs.coverage && (inputs.coverage-threshold > 0
+          inputs.coverage && (inputs.coverage-threshold != 0
           || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
           || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
@@ -1720,6 +1720,20 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
           COVERAGE: ${{ inputs.coverage }}
+          # lgtm-ci-overlay:summary-gate-evidence:begin
+          # The report the coverage gate judged (#1775). With only the single
+          # line threshold the gate takes the parser's percentage, which the
+          # Parse results step reads from coverage/coverage-summary.json
+          # whatever coverage-summary-file says. The comment is staged from
+          # that report, so it never shows another file's numbers beside the
+          # gate's threshold. With a per-metric threshold the gate reads
+          # coverage-summary-file, and with no threshold nothing is gated.
+          GATE_EVIDENCE_FILE: >-
+            ${{ inputs.coverage-threshold != 0 && inputs.coverage-threshold-lines == ''
+            && inputs.coverage-threshold-branches == '' && inputs.coverage-threshold-functions == ''
+            && inputs.coverage-threshold-statements == ''
+            && 'coverage/coverage-summary.json' || inputs.coverage-summary-file }}
+          # lgtm-ci-overlay:summary-gate-evidence:end
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage-test-summary.sh
       # Convenience payload for the test-summary comment, never the test

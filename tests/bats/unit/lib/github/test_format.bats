@@ -169,6 +169,22 @@ teardown() {
 	assert_output "🟡"
 }
 
+@test "score_emoji: a zero-padded score or threshold is decimal, never octal (#1775)" {
+	local row score threshold expected
+	while IFS="," read -r score threshold expected; do
+		run bash -c 'source "$LIB_DIR/github/format.sh" && score_emoji "$1" "$2"' emoji "$score" "$threshold"
+		assert_success
+		assert_output "$expected"
+	done <<'ROWS'
+090,085,🟢
+085,085,🟢
+08,085,🔴
+076.5,085.9,🟡
+9,009,🟢
+000,0,🟢
+ROWS
+}
+
 @test "score_emoji: returns white for empty score" {
 	run bash -c 'source "$LIB_DIR/github/format.sh" && score_emoji ""'
 	assert_success

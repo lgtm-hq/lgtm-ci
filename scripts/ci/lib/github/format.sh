@@ -112,6 +112,14 @@ score_emoji() {
 	# Truncate to integers for bash comparison (handles fractional values)
 	score="${score%.*}"
 	threshold="${threshold%.*}"
+	# Plain decimal for the comparisons below: Bash reads a zero-padded
+	# number such as 085 as octal and stops on it (#1775).
+	if [[ "$score" =~ ^(-?)0+([0-9]+)$ ]]; then
+		score="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+	fi
+	if [[ "$threshold" =~ ^(-?)0+([0-9]+)$ ]]; then
+		threshold="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+	fi
 	local warn=$((threshold - 10))
 	((warn < 0)) && warn=0
 

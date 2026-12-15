@@ -977,10 +977,23 @@ jobs:
   `coverage-threshold` says.
 - Nothing is gated by default: with every input at its default the gate step
   does not run (inside `reusable-coverage.yml` it runs and skips the check).
+  Any other `coverage-threshold`, a negative one included, reaches the gate,
+  which refuses a value outside 0 to 100.
 - With any per-metric input set, the gate reads every metric from the report
   the PR comment reads: `coverage-summary-file` for Node, the run's coverage
   file for Python, `rust-coverage.lcov` for Rust and the merged report for
   `reusable-coverage.yml`.
+- With only `coverage-threshold`, the gate reads the line percentage the parse
+  step reports, as before. For Node that is `coverage/coverage-summary.json`
+  under `working-directory`, whatever `coverage-summary-file` says, so the
+  comment is staged from that report too: it shows the numbers the gate
+  judged. A caller whose summary is elsewhere sets
+  `coverage-threshold-lines`, which makes the gate read
+  `coverage-summary-file`.
+- A failed gate still leaves its evidence: `reusable-coverage.yml` uploads
+  the merged report once it was collected, and the comment names the missed
+  threshold. The job stays failed. When no report reaches the comment job,
+  it posts the totals summary instead of a table of missing values.
 - A threshold on a metric that report does not measure fails the gate and is
   shown as unavailable in the comment, never as met. Which formats measure
   which metric: [Coverage thresholds](../actions/coverage.md#coverage-thresholds).

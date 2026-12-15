@@ -296,17 +296,16 @@ if [[ "$COVERAGE_ENABLED" == "true" ]]; then
 			# The gate's verdict (#1775): the percentage as reported against
 			# the threshold as set, never truncated copies of either.
 			COVERAGE_MET="false"
-			if [[ "$(coverage_metric_verdict "$COVERAGE_PERCENT" "$COVERAGE_ENFORCED_LINES")" == "met" ]]; then
+			COVERAGE_VERDICT="$(coverage_metric_verdict "$COVERAGE_PERCENT" "$COVERAGE_ENFORCED_LINES")"
+			if [[ "$COVERAGE_VERDICT" == "met" ]]; then
 				COVERAGE_MET="true"
 			fi
-			# Use score_emoji from shared library if available
+			# The traffic light follows that verdict, compared as decimals:
+			# no shell arithmetic reads a threshold or a percentage (a
+			# zero-padded 085 is not octal), and a miss by a fraction is
+			# never green. With the shared library, as score_emoji was.
 			if declare -f score_emoji &>/dev/null; then
-				COVERAGE_EMOJI=$(score_emoji "$COVERAGE_NUMERIC" "$COVERAGE_ENFORCED_LINES")
-				# score_emoji compares whole numbers: a miss by a fraction is
-				# never green.
-				if [[ "$COVERAGE_MET" != "true" && "$COVERAGE_EMOJI" == "🟢" ]]; then
-					COVERAGE_EMOJI="🟡"
-				fi
+				COVERAGE_EMOJI="$(coverage_verdict_emoji "$COVERAGE_VERDICT" "$COVERAGE_PERCENT" "$COVERAGE_ENFORCED_LINES")"
 			else
 				# Fallback emoji logic
 				if [[ "$COVERAGE_MET" == "true" ]]; then

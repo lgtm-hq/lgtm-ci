@@ -803,8 +803,64 @@ ENFORCED_SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary
 	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_LINES=86
 	assert_success
 	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 85.50% | 86% |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "**Coverage:** 🟡 85.50%"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 85.5% | 86% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Coverage:** 🟡 85.5%"
+	# The outputs keep the rounded percentage they always carried.
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=86$"
+}
+
+@test "generate-coverage-comment: a pass that rounds down below its threshold is never shown as a miss (#1775)" {
+	# Branches are 72.28%: rounded for display it would read 72% against 72.28%.
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_BRANCHES=72.28
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟢 72.28% | 72.28% |"
+
+	# One hundredth higher and it is a miss, shown as one.
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_BRANCHES=72.29
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟡 72% | 72.29% |"
+}
+
+@test "generate-coverage-comment: a shown percentage never contradicts its verdict (#1775)" {
+	# coverage.py reports 86.66666666666667: under 86.7 it is a miss that
+	# would round to 87, and over 86.6 a pass that reads 87 anyway.
+	local report="${BATS_TEST_TMPDIR}/coverage.json"
+	echo '{"totals":{"percent_covered":86.66666666666667}}' >"$report"
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.7
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.7% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.6
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 87% | 86.6% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.6667
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	# The fewest decimals that agree with the verdict, cut and not rounded.
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.6667% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.67
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.67% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.66
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 87% | 86.66% |"
+}
+
+@test "generate-coverage-comment: a zero-padded or blank-padded threshold reads as the gate reads it (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=" 80 " THRESHOLD_BRANCHES=073
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟡 72% | 73% |"
 }
 
 @test "generate-coverage-comment: a threshold on a metric the report cannot measure is unavailable, never met (#1775)" {

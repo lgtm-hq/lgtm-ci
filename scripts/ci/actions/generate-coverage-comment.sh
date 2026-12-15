@@ -454,32 +454,44 @@ metric_cell() {
 	fi
 }
 
+# The percentage a judged metric is shown as: the rounded SHOWN, unless
+# rounding would contradict the verdict beside its threshold (72.28 met
+# against 72.28 would read 72%; 85.5 below 86 would read 86%). Then the value
+# is cut, not rounded, to the fewest decimals (one to six) that agree with the
+# verdict, and failing that it is shown as the report gives it.
+# Usage: verdict_percent RAW SHOWN VERDICT THRESHOLD
+verdict_percent() {
+	awk -v v="$1" -v s="$2" -v verdict="$3" -v t="$4" '
+		function agrees(x) { return verdict == "met" ? (x + 0 >= t + 0) : (x + 0 < t + 0) }
+		BEGIN {
+			if (agrees(s)) { printf "%s", s; exit }
+			for (n = 1; n <= 6; n++) {
+				scale = 10 ^ n
+				cut = sprintf("%.*f", n, int(v * scale) / scale)
+				if (agrees(cut)) { printf "%s", cut; exit }
+			}
+			printf "%s", v
+		}'
+}
+
 # Table cell for a metric under an enforced threshold (#1775), from the
 # gate's verdict on the value as read, never on the rounded one: green only
-# when met, yellow within 10 points below, red further below; unavailable
-# when a threshold is set on a metric the report does not measure; the bare
-# value when the metric has no threshold.
+# when met, yellow within 10 points below, red further below
+# (coverage_verdict_emoji); unavailable when a threshold is set on a metric
+# the report does not measure; the bare value when the metric has no
+# threshold.
 # Usage: enforced_cell LABEL RAW SHOWN VERDICT THRESHOLD   (sets ENFORCED_CELL)
 enforced_cell() {
-	local label="$1" raw="$2" shown="$3" verdict="$4" threshold="$5" emoji
+	local label="$1" raw="$2" shown="$3" verdict="$4" threshold="$5"
 	if unreadable "$label"; then
 		ENFORCED_CELL="$UNREADABLE_CELL"
 		return 0
 	fi
 	case "$verdict" in
-	met) ENFORCED_CELL="🟢 ${shown}%" ;;
-	below)
-		# A miss that rounds up to its threshold is shown to two decimals,
-		# cut and not rounded, so the cell never reads as met.
-		if awk -v s="$shown" -v t="$threshold" 'BEGIN { exit (s >= t ? 0 : 1) }'; then
-			# comment-safe: awk formats a number comment_read_decimal checked; it reads no file
-			shown="$(awk -v v="$raw" 'BEGIN { printf "%.2f", int(v * 100) / 100 }')"
-		fi
-		emoji="🔴"
-		if awk -v v="$raw" -v t="$threshold" 'BEGIN { exit (v >= t - 10 ? 0 : 1) }'; then
-			emoji="🟡"
-		fi
-		ENFORCED_CELL="${emoji} ${shown}%"
+	met | below)
+		# comment-safe: awk formats a number comment_read_decimal checked; it reads no file
+		shown="$(verdict_percent "$raw" "$shown" "$verdict" "$threshold")"
+		ENFORCED_CELL="$(coverage_verdict_emoji "$verdict" "$raw" "$threshold") ${shown}%"
 		;;
 	unavailable) ENFORCED_CELL="$UNAVAILABLE_CELL" ;;
 	*)

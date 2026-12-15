@@ -10,7 +10,9 @@ inputs:
     description: >-
       Current line coverage percentage (a number from 0 to 100). Not used
       when a per-metric threshold is set together with coverage-file: every
-      metric is then read from the report
+      metric is then read from the report. Empty reads as 0 for the single
+      threshold, as it always has; with a per-metric threshold and no
+      coverage-file it is no measurement, and a line threshold is not met
     required: false
     default: ""
   threshold:

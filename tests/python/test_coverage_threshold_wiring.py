@@ -162,7 +162,9 @@ def test_the_gate_receives_every_threshold_and_its_report(facade: Facade) -> Non
     if facade.always_gates:
         assert_that(condition).is_empty()
         return
-    assert_that(condition).contains(f"inputs.{facade.prefix} > 0")
+    # Not "> 0": a negative value must reach the gate, which refuses it.
+    assert_that(condition).contains(f"inputs.{facade.prefix} != 0")
+    assert_that(condition).does_not_contain(f"inputs.{facade.prefix} > 0")
     for metric in METRICS:
         assert_that(condition).contains(f"inputs.{facade.prefix}-{metric} != ''")
 
@@ -191,9 +193,26 @@ def test_the_gate_and_the_comment_read_the_same_report(facade: Facade) -> None:
     gate_format = " ".join(str(gate["coverage-format"]).split())
     comment_format = " ".join(str(publish["coverage-format"]).split())
     if facade.workflow == "reusable-test-node.yml":
-        # The same expression: coverage-summary-file under working-directory.
+        # With a per-metric threshold the gate reads coverage-summary-file
+        # under working-directory, the path the comment reads. With only the
+        # single threshold it reads the parser's percentage, so the staging
+        # step puts the parser's report at that path instead; what the two
+        # then judge is run for real in test_coverage_gate_evidence.py.
         assert_that(gate_file).is_equal_to(comment_file)
         assert_that(gate_format).is_equal_to(comment_format)
+        stage = next(
+            step
+            for job in document["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("name") == "Stage coverage for test summary"
+        )
+        evidence = " ".join(str(stage["env"]["GATE_EVIDENCE_FILE"]).split())
+        assert_that(evidence).contains("inputs.coverage-threshold != 0")
+        for metric in METRICS:
+            assert_that(evidence).contains(f"inputs.coverage-threshold-{metric} == ''")
+        assert_that(evidence).ends_with(
+            "&& 'coverage/coverage-summary.json' || inputs.coverage-summary-file }}",
+        )
     elif facade.workflow == "reusable-test-python.yml":
         # The run's own report, in the format the comment is told.
         assert_that(gate_file).contains("steps.run.outputs.coverage-file")
@@ -284,6 +303,36 @@ def test_the_totals_summary_receives_every_threshold() -> None:
         assert_that(env[f"COVERAGE_THRESHOLD_{metric.upper()}"]).is_equal_to(
             _ref(f"coverage-threshold-{metric}"),
         )
+
+
+def test_the_publisher_selects_its_path_by_the_download_outcome() -> None:
+    """A tolerated download concludes success even when it failed: only its
+    outcome says whether the report is there."""
+    text = (WORKFLOWS / PUBLISHER).read_text(encoding="utf-8")
+    assert_that(text).does_not_contain("steps.download-coverage.conclusion")
+    steps = _load(PUBLISHER)["jobs"]["publish-test-summary"]["steps"]
+    rich = next(step for step in steps if step.get("id") == "rich-coverage")
+    assert_that(str(rich["if"])).contains(
+        "steps.download-coverage.outcome == 'success'"
+    )
+    summary = next(step for step in steps if step.get("id") == "generate-test-summary")
+    assert_that(str(summary["if"])).contains(
+        "steps.download-coverage.outcome != 'success'",
+    )
+
+
+def test_the_merged_report_is_uploaded_after_a_failed_gate() -> None:
+    """The upload waits for the collection, not for the gate."""
+    steps = _load("reusable-coverage.yml")["jobs"]["coverage"]["steps"]
+    upload = next(
+        step for step in steps if step.get("name") == "Upload coverage report"
+    )
+    assert_that(" ".join(str(upload["if"]).split())).is_equal_to(
+        "always() && steps.collect.outcome == 'success'",
+    )
+    assert_that(upload).does_not_contain_key("continue-on-error")
+    gate = next(step for step in steps if step.get("id") == "threshold")
+    assert_that(gate).does_not_contain_key("continue-on-error")
 
 
 def test_the_history_line_never_reads_an_unmeasured_percentage() -> None:

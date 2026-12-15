@@ -819,7 +819,12 @@ jobs:
           format: svg
           output-path: coverage/badge.svg
           working-directory: ${{ inputs.working-directory }}
+      # After a failed threshold check too (#1775): the PR comment reads this
+      # report to say which threshold was missed. The failed step still fails
+      # the job; this only keeps its evidence.
       - name: Upload coverage report
+        id: upload-coverage
+        if: always() && steps.collect.outcome == 'success'
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

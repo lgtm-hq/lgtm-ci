@@ -248,9 +248,14 @@ _aggregate_requires_prepare_success() {
 	run grep -q 'continue-on-error: true' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
-	run grep -q 'steps.download-coverage.conclusion' \
+	# The tolerated step's outcome selects the path (#1775): its conclusion
+	# is success even when the download failed.
+	run grep -c 'steps.download-coverage.outcome' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
+	assert_output "5"
+	run grep -c 'steps.download-coverage.conclusion' \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
+	assert_output "0"
 }
 
 @test "reusable-security-audit: security-audit job has no pull-requests permission" {

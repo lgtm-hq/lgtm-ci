@@ -70,3 +70,54 @@ teardown() {
 	run test ! -e node-coverage-staged
 	assert_success
 }
+
+@test "stage-node-coverage-test-summary: stages the report the gate judged at the summary's path (#1775)" {
+	mkdir -p apps/web/coverage apps/web/custom
+	echo '{"total":{"lines":{"pct":0}}}' >apps/web/coverage/coverage-summary.json
+	echo '{"total":{"lines":{"pct":100}}}' >apps/web/custom/summary.json
+
+	WORKING_DIRECTORY=apps/web \
+		COVERAGE_SUMMARY_FILE=custom/summary.json \
+		GATE_EVIDENCE_FILE=coverage/coverage-summary.json \
+		COVERAGE=true \
+		run bash "$SCRIPT"
+	assert_success
+	run cat node-coverage-staged/apps/web/custom/summary.json
+	assert_output '{"total":{"lines":{"pct":0}}}'
+	run test ! -e node-coverage-staged/apps/web/coverage
+	assert_success
+}
+
+@test "stage-node-coverage-test-summary: stages nothing when the gate's report is absent (#1775)" {
+	mkdir -p apps/web/custom
+	echo '{"total":{"lines":{"pct":100}}}' >apps/web/custom/summary.json
+
+	WORKING_DIRECTORY=apps/web \
+		COVERAGE_SUMMARY_FILE=custom/summary.json \
+		GATE_EVIDENCE_FILE=coverage/coverage-summary.json \
+		COVERAGE=true \
+		run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "::notice::"
+	run test ! -e node-coverage-staged
+	assert_success
+}
+
+@test "stage-node-coverage-test-summary: an empty or equal gate report is the summary itself (#1775)" {
+	local evidence
+	mkdir -p coverage
+	echo '{"total":{}}' >coverage/coverage-summary.json
+	for evidence in "" coverage/coverage-summary.json; do
+		rm -rf node-coverage-staged
+		COVERAGE_SUMMARY_FILE=coverage/coverage-summary.json GATE_EVIDENCE_FILE="$evidence" \
+			COVERAGE=true run bash "$SCRIPT"
+		assert_success
+		assert_file_exists node-coverage-staged/./coverage/coverage-summary.json
+	done
+	# The summary is still required when it is the gate's own report.
+	rm -rf node-coverage-staged coverage
+	COVERAGE_SUMMARY_FILE=coverage/coverage-summary.json GATE_EVIDENCE_FILE="" \
+		COVERAGE=true run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "::error::"
+}

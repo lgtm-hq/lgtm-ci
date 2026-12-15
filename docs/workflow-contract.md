@@ -1508,7 +1508,10 @@ When `publish-test-summary: true` on a language test reusable or
   Code Coverage / Coverage Details sections and **no** “Unable to retrieve
   coverage…” warning (disabled coverage must not look like a broken run)
 - Coverage collected with a downloadable artifact (Rust LCOV, Python JSON when
-  `upload-coverage: true`): `generate-coverage-comment` (rich table)
+  `upload-coverage: true`): `generate-coverage-comment` (rich table). The
+  download is tolerated, so the publisher goes by its outcome, not its
+  conclusion (#1775): when the artifact did not arrive it posts the totals
+  summary below instead of a rich table with nothing in it
 - Coverage collected without an artifact (e.g. Python with `upload-coverage: false`):
   `generate-test-summary.sh` (pass/fail totals with coverage percent; requires
   `coverage-enabled: true`)

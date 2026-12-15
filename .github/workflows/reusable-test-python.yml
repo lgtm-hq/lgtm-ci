@@ -1569,7 +1569,7 @@ jobs:
       - name: Check coverage threshold
         id: coverage-gate
         if: >-
-          inputs.coverage && (inputs.coverage-threshold > 0
+          inputs.coverage && (inputs.coverage-threshold != 0
           || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
           || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
           && needs.prepare.outputs.pipeline-skip != 'true'

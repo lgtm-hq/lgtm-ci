@@ -1130,3 +1130,54 @@ threshold_summary() {
 		refute_output --partial "Target met"
 	done
 }
+
+@test "generate-test-summary: a zero-padded threshold passes the gate and renders, never as octal (#1775)" {
+	local outputs="${BATS_TEST_TMPDIR}/gate-output" percent
+	for percent in 90 84; do
+		: >"$outputs"
+		run env GITHUB_OUTPUT="$outputs" COVERAGE="$percent" THRESHOLD_LINES=085 FAIL_ON_ERROR=false \
+			bash "${PROJECT_ROOT}/scripts/ci/actions/check-coverage-threshold.sh"
+		assert_success
+		local gate_passed
+		gate_passed="$(sed -n 's/^passed=//p' "$outputs")"
+
+		# The publisher's own entry point, with the inputs the gate took.
+		run env TESTS_PASSED=5 TESTS_FAILED=0 TESTS_TOTAL=5 COVERAGE_ENABLED=true JOB_RESULT=success \
+			COVERAGE_PERCENT="$percent" COVERAGE_THRESHOLD_LINES=085 \
+			bash "${PROJECT_ROOT}/scripts/ci/actions/render-test-summary.sh"
+		assert_success
+		refute_output --partial "value too great for base"
+		assert_output --partial "| **Threshold** | 85% |"
+		if [[ "$gate_passed" == "true" ]]; then
+			assert_output --partial "| **Line Coverage** | 90% 🟢 |"
+			assert_output --partial "| **Status** | Target met (>=85%) |"
+		else
+			assert_output --partial "| **Line Coverage** | 84% 🟡 |"
+			assert_output --partial "| **Status** | Below target (<85%) |"
+		fi
+	done
+	[[ "$gate_passed" == "false" ]]
+}
+
+@test "generate-test-summary: the single threshold is zero-padded and blank-padded safely too (#1775)" {
+	threshold_summary COVERAGE_PERCENT=08.5 COVERAGE_THRESHOLD=" 009 "
+	assert_success
+	assert_output --partial "| **Threshold** | 9% |"
+	assert_output --partial "| **Status** | Below target (<9%) |"
+	assert_output --partial "🟡"
+}
+
+@test "generate-test-summary: the traffic light is the one the whole-number thresholds always had (#1775)" {
+	local row percent threshold emoji
+	while IFS="," read -r percent threshold emoji; do
+		threshold_summary COVERAGE_PERCENT="$percent" COVERAGE_THRESHOLD="$threshold"
+		assert_success
+		assert_output --partial "| **Line Coverage** | ${percent}% ${emoji} |"
+	done <<'ROWS'
+91.2,80,🟢
+80,80,🟢
+79.9,80,🟡
+70,80,🟡
+69.9,80,🔴
+ROWS
+}

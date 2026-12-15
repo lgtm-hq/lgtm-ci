@@ -23,6 +23,9 @@
 #     every measured value meets.
 #   - LINES, when configured, is the line threshold whatever LEGACY says.
 #   - Anything that is not a number from 0 to 100 is refused.
+#   - Blanks around any of the five are ignored, and a resolved threshold is
+#     plain decimal: zeros before its whole part are dropped (085 is 85), so
+#     no consumer's shell arithmetic reads it as octal.
 #
 # A metric value is a percentage, COVERAGE_NOT_MEASURED (the report does not
 # measure it) or anything else (unreadable). A configured threshold on a
@@ -91,19 +94,31 @@ coverage_is_percentage() {
 	[[ "${1-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v p="$1" 'BEGIN { exit (p <= 100 ? 0 : 1) }'
 }
 
-# Read one per-metric threshold into VAR: empty (after trimming blanks) is
-# not configured and leaves VAR empty; a percentage is kept as written, 0
-# included. Anything else is refused with an ::error naming the threshold,
-# never the value, which may carry a workflow command.
+# Print VALUE without the blanks around it.
+# Usage: coverage_threshold_trim VALUE
+coverage_threshold_trim() {
+	local value="${1-}"
+	value="${value#"${value%%[![:space:]]*}"}"
+	printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
+# Read one threshold into VAR: empty (after trimming blanks) is not
+# configured and leaves VAR empty; a percentage is kept as written, 0
+# included, less the zeros before its whole part (085 becomes 85 and 007.50
+# becomes 7.50), which Bash arithmetic would read as octal. Anything else is
+# refused with an ::error naming the threshold, never the value, which may
+# carry a workflow command.
 # Usage: coverage_threshold_read VAR NAME VALUE
 # Returns: 0; 1 when VALUE is neither empty nor a percentage.
 coverage_threshold_read() {
-	local _ctr_var="$1" _ctr_name="$2" _ctr_value="${3-}"
-	_ctr_value="${_ctr_value#"${_ctr_value%%[![:space:]]*}"}"
-	_ctr_value="${_ctr_value%"${_ctr_value##*[![:space:]]}"}"
+	local _ctr_var="$1" _ctr_name="$2" _ctr_value
+	_ctr_value="$(coverage_threshold_trim "${3-}")"
 	if [[ -n "$_ctr_value" ]] && ! coverage_is_percentage "$_ctr_value"; then
 		echo "::error::The ${_ctr_name} coverage threshold is not a number from 0 to 100"
 		return 1
+	fi
+	if [[ "$_ctr_value" =~ ^0+([0-9].*)$ ]]; then
+		_ctr_value="${BASH_REMATCH[1]}"
 	fi
 	printf -v "$_ctr_var" '%s' "$_ctr_value"
 }
@@ -155,6 +170,23 @@ coverage_metric_verdict() {
 	fi
 }
 
+# The traffic light for a judged metric, from the verdict and the values as
+# decimals, never through shell arithmetic: green when met, yellow when below
+# by at most 10 points, red further below; nothing for any other verdict.
+# Usage: coverage_verdict_emoji VERDICT VALUE THRESHOLD
+coverage_verdict_emoji() {
+	case "${1-}" in
+	met) printf '🟢' ;;
+	below)
+		if awk -v v="${2-}" -v t="${3-}" 'BEGIN { exit (v >= t - 10 ? 0 : 1) }'; then
+			printf '🟡'
+		else
+			printf '🔴'
+		fi
+		;;
+	esac
+}
+
 # The one enforcement decision: judge the four metrics against the thresholds
 # coverage_thresholds_resolve set.
 # Usage: coverage_threshold_decision LINES BRANCHES FUNCTIONS STATEMENTS
@@ -202,5 +234,6 @@ coverage_threshold_decision() {
 # Export functions
 export COVERAGE_THRESHOLD_METRICS
 export -f check_coverage_threshold get_coverage_delta
-export -f coverage_is_percentage coverage_threshold_read coverage_thresholds_resolve
-export -f coverage_metric_verdict coverage_threshold_decision
+export -f coverage_is_percentage coverage_threshold_trim coverage_threshold_read
+export -f coverage_thresholds_resolve coverage_metric_verdict coverage_verdict_emoji
+export -f coverage_threshold_decision

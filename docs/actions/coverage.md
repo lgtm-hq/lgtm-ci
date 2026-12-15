@@ -160,15 +160,24 @@ Precedence and rules:
 
 - `threshold-lines`, when it is not empty, is the line threshold whatever
   `threshold` says. Otherwise a `threshold` above 0 is.
-- A value that is not a plain number from 0 to 100 (`80%`, `eighty`, `100.5`)
-  fails the step. Blanks around a per-metric value are ignored.
+- A value that is not a plain number from 0 to 100 (`80%`, `eighty`, `100.5`,
+  `-1`) fails the step. Blanks around any threshold, the single one included,
+  are ignored. Zeros before the whole part are dropped, so `085` is 85 and is
+  never read as octal.
 - With no threshold configured the check is skipped and `passed` is `true`.
 - With only the single line threshold, the gate compares `coverage-percent`
   with it and writes the messages it always wrote.
 - With a per-metric threshold and a `coverage-file`, every metric, lines
   included, is read from the report and `coverage-percent` is not used.
   Without a `coverage-file` only `coverage-percent` is known: a branch,
-  function or statement threshold is then not met.
+  function or statement threshold is then not met. If `coverage-percent` is
+  empty too, nothing is measured and a line threshold is not met either, even
+  at 0. A `coverage-percent` of `0` is a measurement, and it meets a zero
+  threshold. The single line threshold alone still reads an empty
+  `coverage-percent` as 0, as it always has.
+- A per-metric input that is not the empty string selects the per-metric
+  check, blanks included: that is the test a workflow's `if:` can apply, so
+  the gate and the workflow never choose differently.
 - A threshold on a metric the report does not measure is **unavailable**: it
   is not met, at any value including 0, and the gate fails (or reports
   `passed=false` with `fail-on-error: false`). A missing report measures

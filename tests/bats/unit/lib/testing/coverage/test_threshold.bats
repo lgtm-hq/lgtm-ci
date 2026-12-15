@@ -345,3 +345,43 @@ ROWS
 	assert_success
 	assert_output "unreadable: none none none unreadable"
 }
+
+@test "coverage_thresholds_resolve: a zero-padded threshold is plain decimal, never octal (#1775)" {
+	run resolved 085 "" 007.50 000 0.5
+	assert_success
+	assert_output "85|7.50|0|0.5"
+	run resolved 0 085 "" "" ""
+	assert_success
+	assert_output "85|||"
+	# A padded zero is still the single threshold's "disabled".
+	run resolved 000 "" "" "" ""
+	assert_success
+	assert_output "|||"
+}
+
+@test "coverage_thresholds_resolve: blanks around the single threshold are ignored like the others (#1775)" {
+	run resolved " 80 " "" " 70" "" ""
+	assert_success
+	assert_output "80|70||"
+	run resolved "8 0" "" "" "" ""
+	assert_failure
+}
+
+@test "coverage_verdict_emoji: follows the verdict on decimals, without shell arithmetic (#1775)" {
+	local row verdict value threshold expected
+	while IFS="," read -r verdict value threshold expected; do
+		run bash -c 'source "$LIB_DIR/testing/coverage/threshold.sh" && coverage_verdict_emoji "$1" "$2" "$3"' \
+			emoji "$verdict" "$value" "$threshold"
+		assert_success
+		assert_output "$expected"
+	done <<'ROWS'
+met,90,85,🟢
+met,085,085,🟢
+below,84.99,85,🟡
+below,75,85,🟡
+below,74.99,85,🔴
+below,08,085,🔴
+none,90,,
+unavailable,n/a,85,
+ROWS
+}

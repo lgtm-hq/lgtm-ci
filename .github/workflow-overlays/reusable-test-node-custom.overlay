@@ -22,6 +22,7 @@
 #   test-job-id: Test job id.
 #   test-job-outputs: Test job outputs.
 #   run-tests: The custom command replaces build upload, vitest, parse, summary, gate and results upload.
+#   summary-gate-evidence: No coverage gate, so the staged summary is always coverage-summary-file.
 #   coverage-report-steps: upload-coverage: vitest only.
 #   fail-on-test-errors: Fail on the command's outcome and record the leg verdict.
 #   pages-status-needs: Test job id.
@@ -109,6 +110,8 @@ name: Reusable Node.js Custom Test Workflow
           COMMAND: ${{ inputs.test-command }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
+
+@@ summary-gate-evidence
 
 @@ coverage-report-steps
 

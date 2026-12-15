@@ -474,9 +474,12 @@ and the precedence are in
 A metric is never shown with a threshold of `0%` unless the caller set 0, and
 never as met when the report does not measure it. No metric stands in for
 another: a coverage.py or Cobertura report shows `n/a` for functions and
-statements, where the comment's own check repeats the line percentage. A
-miss that would round up to its threshold is shown to two decimals (`85.50%`
-against `86%`). `passed` is `true` when every configured threshold is met or
+statements, where the comment's own check repeats the line percentage.
+Percentages are rounded to whole numbers unless rounding would contradict the
+verdict beside the threshold: a miss that would round up to its threshold
+(`85.5%` against `86%`) and a pass that would round down below it (`72.28%`
+against `72.28%`) are cut, not rounded, to the fewest decimals that agree
+with the verdict. `passed` is `true` when every configured threshold is met or
 none is configured; the percentage outputs are `n/a` for a metric the report
 does not measure. A threshold that is not a number from 0 to 100 fails the
 step.

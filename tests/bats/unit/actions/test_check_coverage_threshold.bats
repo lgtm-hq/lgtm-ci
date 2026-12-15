@@ -142,7 +142,7 @@ SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct
 	gate COVERAGE=95 THRESHOLD=80 THRESHOLD_BRANCHES=70
 	assert_failure 1
 	assert_gate_output passed false
-	assert_gate_output message "Coverage does not meet its thresholds: branches not measured (threshold 70%): give coverage-file, the report these metrics are read from"
+	assert_gate_output message "Coverage does not meet its thresholds: branches not measured (threshold 70%): no evidence was given (coverage-file, or coverage-percent for lines)"
 }
 
 @test "check-coverage-threshold: a missing report measures nothing, so no threshold is met" {
@@ -183,4 +183,79 @@ SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct
 	gate THRESHOLD_BRANCHES=10 COVERAGE_FILE="$SUMMARY" COVERAGE_FORMAT=clover
 	assert_failure 1
 	assert_output --partial "Invalid COVERAGE_FORMAT"
+}
+
+@test "check-coverage-threshold: a missing line percentage does not meet an explicit line threshold of 0 (#1775)" {
+	# No coverage-percent and no report is no measurement: unset, empty and
+	# blank all read the same, with or without an empty coverage-file.
+	gate COVERAGE= COVERAGE_FILE= THRESHOLD_LINES=0
+	assert_failure 1
+	assert_gate_output passed false
+	assert_gate_output message "Coverage does not meet its thresholds: lines not measured (threshold 0%): no evidence was given (coverage-file, or coverage-percent for lines)"
+
+	gate THRESHOLD_LINES=0
+	assert_failure 1
+	assert_gate_output passed false
+
+	gate COVERAGE="  " THRESHOLD_LINES=50 FAIL_ON_ERROR=false
+	assert_success
+	assert_gate_output passed false
+}
+
+@test "check-coverage-threshold: a measured 0% still meets an explicit line threshold of 0 (#1775)" {
+	gate COVERAGE=0 THRESHOLD_LINES=0
+	assert_success
+	assert_gate_output passed true
+	assert_gate_output message "Coverage meets its thresholds: lines 0% >= 0%"
+}
+
+@test "check-coverage-threshold: the single threshold still reads a missing percentage as 0 (#1775)" {
+	gate COVERAGE= THRESHOLD=80
+	assert_failure 1
+	assert_gate_output passed false
+	assert_gate_output message "Coverage 0% is below threshold 80%"
+
+	gate THRESHOLD=0
+	assert_success
+	assert_gate_output message "Coverage check skipped (threshold is 0)"
+}
+
+@test "check-coverage-threshold: blanks around the single threshold are ignored, as around every threshold (#1775)" {
+	gate COVERAGE=90 THRESHOLD=" 80 "
+	assert_success
+	assert_gate_output message "Coverage 90% meets threshold 80%"
+
+	gate COVERAGE=70 THRESHOLD=" 80 "
+	assert_failure 1
+	assert_gate_output message "Coverage 70% is below threshold 80%"
+
+	gate COVERAGE=90 THRESHOLD="8 0"
+	assert_failure 1
+	assert_output --partial "Invalid THRESHOLD value"
+}
+
+@test "check-coverage-threshold: a negative single threshold is refused (#1775)" {
+	gate COVERAGE=90 THRESHOLD=-1
+	assert_failure 1
+	assert_output --partial "Invalid THRESHOLD value: -1"
+	run grep -c "passed=" "${BATS_TEST_TMPDIR}/github-output"
+	assert_output "0"
+}
+
+@test "check-coverage-threshold: a zero-padded threshold is decimal (#1775)" {
+	gate COVERAGE=90 THRESHOLD_LINES=085
+	assert_success
+	assert_gate_output message "Coverage meets its thresholds: lines 90% >= 85%"
+
+	gate COVERAGE=84 THRESHOLD=085
+	assert_failure 1
+	assert_gate_output message "Coverage 84% is below threshold 85%"
+}
+
+@test "check-coverage-threshold: a blank per-metric input selects the per-metric check, as the workflow condition does (#1775)" {
+	# inputs.<name> != '' is true for a blank, so the workflow stages
+	# coverage-summary-file for the comment; the gate reads that report too.
+	gate COVERAGE=1 THRESHOLD=80 THRESHOLD_LINES=" " COVERAGE_FILE="$SUMMARY" COVERAGE_FORMAT=istanbul
+	assert_success
+	assert_gate_output message "Coverage meets its thresholds: lines 85.5% >= 80%"
 }
