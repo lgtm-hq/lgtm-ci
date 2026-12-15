@@ -1,0 +1,30 @@
+---
+'on':
+  workflow_call:
+    outputs:
+      result:
+        value: ${{ jobs.verify.outputs.result }}
+  pull_request:
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    steps:
+      - name: Record result
+        id: record
+        if: |
+          success() &&
+          github.ref_name == 'two  spaces'
+        run: |
+          echo first
+          echo second
+      - name: Record result
+        run: echo again
+    outputs:
+      result: ${{ steps.record.outcome }}
+  call:
+    uses: ./.github/workflows/reusable.yml
+    if: false

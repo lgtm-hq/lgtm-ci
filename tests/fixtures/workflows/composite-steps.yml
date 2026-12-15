@@ -1,0 +1,17 @@
+---
+name: Example
+description: Exercise composite step queries
+runs:
+  using: composite
+  steps:
+    - name: Prepare
+      if: >-
+        always() &&
+        !cancelled()
+      shell: bash
+      run: echo preparing
+    - name: Finish
+      if: false
+      working-directory: ""
+      shell: bash
+      run: echo done

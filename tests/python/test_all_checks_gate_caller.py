@@ -5,63 +5,74 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import yaml
+import pytest
+from assertpy import assert_that
+from workflow_yaml import Workflow
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 
-def test_gate_covers_other_workflows_pull_request_events() -> None:
+@pytest.fixture(scope="module", name="workflows")
+def fixture_workflows() -> dict[str, Workflow]:
+    """Read each caller once for the cross-workflow contracts."""
+    return {path.name: Workflow(path) for path in WORKFLOWS.glob("*.yml")}
+
+
+def test_gate_covers_other_workflows_pull_request_events(
+    workflows: dict[str, Workflow],
+) -> None:
     """A later label/title event must invalidate the previous gate result."""
-    gate = yaml.safe_load((WORKFLOWS / "all-checks-gate.yml").read_text())
-    gate_events = set(gate["on"]["pull_request"]["types"])
-    for path in WORKFLOWS.glob("*.yml"):
-        workflow = yaml.safe_load(path.read_text())
-        triggers = workflow.get("on", workflow.get(True, {}))
-        if not isinstance(triggers, dict) or "pull_request" not in triggers:
-            continue
-        config = triggers["pull_request"] or {}
-        events = set(config.get("types", ["opened", "synchronize", "reopened"]))
-        assert events <= gate_events, f"{path.name}: missing {events - gate_events}"
+    gate_events = workflows["all-checks-gate.yml"].pull_request_types()
+    for name, workflow in workflows.items():
+        missing = workflow.pull_request_types() - gate_events
+        assert_that(missing).described_as(f"{name}: missing {missing}").is_empty()
 
 
-def test_gate_is_dedicated_read_only_and_fail_closed() -> None:
+def test_gate_is_dedicated_read_only_and_fail_closed(
+    workflows: dict[str, Workflow],
+) -> None:
     """Dogfood the current local reusable without hiding checks or empty heads."""
-    gate = yaml.safe_load((WORKFLOWS / "all-checks-gate.yml").read_text())
-    assert set(gate["jobs"]) == {"gate"}
-    job = gate["jobs"]["gate"]
-    assert job["uses"] == "./.github/workflows/reusable-all-checks-gate.yml"
-    assert gate["permissions"] == {}
-    assert job["permissions"] == dict.fromkeys(
-        ("actions", "checks", "contents", "statuses"), "read"
+    gate = workflows["all-checks-gate.yml"]
+    assert_that(gate.job_ids()).is_equal_to(("gate",))
+    assert_that(gate.job_uses("gate")).is_equal_to(
+        "./.github/workflows/reusable-all-checks-gate.yml"
     )
-    assert job["with"] == {
-        "allow-empty": False,
-        "fail-on-draft": True,
-        "egress-policy": "block",
-        "egress-preset": "github-results",
-        "timeout-minutes": 90,
-    }
+    assert_that(gate.permissions()).is_equal_to({})
+    assert_that(gate.job_field("gate", "permissions")).is_equal_to(
+        dict.fromkeys(("actions", "checks", "contents", "statuses"), "read")
+    )
+    assert_that(gate.job_field("gate", "with")).is_equal_to(
+        {
+            "allow-empty": False,
+            "fail-on-draft": True,
+            "egress-policy": "block",
+            "egress-preset": "github-results",
+            "timeout-minutes": 90,
+        }
+    )
     callers = []
-    for path in WORKFLOWS.glob("*.yml"):
-        workflow = yaml.safe_load(path.read_text())
-        for candidate in workflow.get("jobs", {}).values():
-            if "reusable-all-checks-gate.yml" in candidate.get("uses", ""):
-                callers.append(path.name)
-    assert callers == ["all-checks-gate.yml"]
+    for name, workflow in workflows.items():
+        for job in workflow.job_ids():
+            uses = workflow.job_uses(job)
+            if isinstance(uses, str) and "reusable-all-checks-gate.yml" in uses:
+                callers.append(name)
+    assert_that(callers).is_equal_to(["all-checks-gate.yml"])
 
 
-def test_gate_covers_merge_queue_and_isolates_concurrency() -> None:
+def test_gate_covers_merge_queue_and_isolates_concurrency(
+    workflows: dict[str, Workflow],
+) -> None:
     """PR and merge-queue only; label/title refreshes must not cancel each other."""
-    gate = yaml.safe_load((WORKFLOWS / "all-checks-gate.yml").read_text())
+    gate = workflows["all-checks-gate.yml"]
     # A push run on main gates nothing and only turns main red (#1289).
-    assert "push" not in gate["on"]
-    assert "merge_group" in gate["on"]
-    assert set(gate["on"]["pull_request"]["types"]) >= {"edited", "labeled"}
-    assert gate["concurrency"]["cancel-in-progress"] is False
-    group = gate["concurrency"]["group"]
-    assert "github.workflow" in group
-    assert "github.event_name" in group
-    assert "github.event.pull_request.head.sha || github.sha" in group
+    assert_that(gate.events()).does_not_contain("push").contains("merge_group")
+    assert_that(gate.pull_request_types()).contains("edited", "labeled")
+    assert_that(gate.concurrency_field("cancel-in-progress")).is_same_as(False)
+    assert_that(gate.concurrency_field("group")).contains(
+        "github.workflow",
+        "github.event_name",
+        "github.event.pull_request.head.sha || github.sha",
+    )
 
 
 PR_CANCELLING_CALLERS = (
@@ -96,10 +107,12 @@ def _identity(
         Case-folded group (GitHub compares groups case-insensitively) and the
         evaluated cancel-in-progress value.
     """
-    policy = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
-    group = evaluator.render(policy["group"], context)
-    assert "${{" not in group and group.strip(), (name, group)
-    return group.casefold(), evaluator.render(policy["cancel-in-progress"], context)
+    workflow = Workflow(WORKFLOWS / name)
+    group = evaluator.render(workflow.concurrency_field("group"), context)
+    assert_that(group).described_as(name).does_not_contain("${{")
+    assert_that(group.strip()).described_as(name).is_not_empty()
+    cancel = evaluator.render(workflow.concurrency_field("cancel-in-progress"), context)
+    return group.casefold(), cancel
 
 
 def _context(name: str, **overrides: Any) -> dict[str, Any]:
@@ -131,14 +144,18 @@ def test_callers_replace_superseded_pull_request_runs(
     evaluator = load_script("tests/helpers/gha_expr.py")
     for name in PR_CANCELLING_CALLERS:
         first = _identity(evaluator, name, _context(name))
-        assert first[1] is True, name
+        assert_that(first[1]).described_as(name).is_same_as(True)
         newer = _context(
             name,
             **{"github.sha": "new-head", "github.run_id": "1002"},
         )
-        assert _identity(evaluator, name, newer) == first, name
+        assert_that(_identity(evaluator, name, newer)).described_as(name).is_equal_to(
+            first
+        )
         other_pr = _context(name, **{"github.event.pull_request.number": 1290})
-        assert _identity(evaluator, name, other_pr)[0] != first[0], name
+        assert_that(_identity(evaluator, name, other_pr)[0]).described_as(
+            name
+        ).is_not_equal_to(first[0])
 
 
 def test_callers_never_cancel_or_replace_non_pull_request_runs(
@@ -153,7 +170,7 @@ def test_callers_never_cancel_or_replace_non_pull_request_runs(
     for name in PR_CANCELLING_CALLERS:
         pr_group = _identity(evaluator, name, _context(name))[0]
         for event, ref in NON_PR_EVENTS:
-            groups = set()
+            groups: set[str] = set()
             for run_id in ("1001", "1002", "1003"):
                 for attempt in (1, 2):
                     execution = _context(
@@ -167,9 +184,10 @@ def test_callers_never_cancel_or_replace_non_pull_request_runs(
                         },
                     )
                     group, cancel = _identity(evaluator, name, execution)
-                    assert cancel is False, (name, event)
-                    assert group not in groups, (name, event, group)
-                    assert group != pr_group, (name, event)
+                    case = f"{name} {event}"
+                    assert_that(cancel).described_as(case).is_same_as(False)
+                    assert_that(groups).described_as(case).does_not_contain(group)
+                    assert_that(group).described_as(case).is_not_equal_to(pr_group)
                     groups.add(group)
 
 
@@ -178,8 +196,8 @@ def test_ai_review_caller_group_differs_from_reusable_group(
 ) -> None:
     """Sharing the reusable's cancelling group would cancel the caller itself."""
     evaluator = load_script("tests/helpers/gha_expr.py")
-    reusable = yaml.safe_load((WORKFLOWS / "reusable-ai-review.yml").read_text())
+    reusable = Workflow(WORKFLOWS / "reusable-ai-review.yml")
     context = _context("ai-review.yml") | {"github.repository": "lgtm-hq/lgtm-ci"}
-    callee = evaluator.render(reusable["concurrency"]["group"], context)
+    callee = evaluator.render(reusable.concurrency_field("group"), context)
     caller = _identity(evaluator, "ai-review.yml", context)[0]
-    assert caller != callee.strip().casefold()
+    assert_that(caller).is_not_equal_to(callee.strip().casefold())
