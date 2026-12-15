@@ -240,6 +240,8 @@ _run_script_any_bash() {
 
 @test "build-docker record-digest: writes valid digest to file" {
 	export STEP="record-digest"
+	export REGISTRY="registry.example:5000"
+	export IMAGE_NAME="$GITHUB_REPOSITORY"
 	export DIGEST="sha256:$(printf '%0.s0' {1..64})"
 	export DIGEST_FILE="${BATS_TEST_TMPDIR}/staging-digest/digest.txt"
 
@@ -248,11 +250,38 @@ _run_script_any_bash() {
 
 	assert_file_exists "$DIGEST_FILE"
 	run cat "$DIGEST_FILE"
-	assert_output "$DIGEST"
+	assert_output "$REGISTRY/$IMAGE_NAME@$DIGEST"
+	local id
+	id=$(get_github_output image-id)
+	[[ "$id" =~ ^[0-9a-f]{64}$ ]]
+}
+
+@test "build-docker: a rerun keeps the artifact ID and checks only the new digest" {
+	export STEP=record-digest REGISTRY=registry.example IMAGE_NAME="$GITHUB_REPOSITORY"
+	export DIGEST_FILE="$BATS_TEST_TMPDIR/digest.txt"
+	export DIGEST="sha256:$(printf '%064d' 1)"
+	_run_script_any_bash
+	assert_success
+	local id
+	id=$(get_github_output image-id)
+	: >"$GITHUB_OUTPUT"
+	export GITHUB_RUN_ATTEMPT=2 DIGEST="sha256:$(printf '%064d' 2)"
+	_run_script_any_bash
+	assert_success
+	assert_github_output image-id "$id"
+
+	mock_command_record docker
+	export STEP=smoke-test PLATFORM=linux/arm64 SMOKE_TEST=--version
+	_run_script_any_bash
+	assert_success
+	run grep '^pull ' "$BATS_TEST_TMPDIR/mock_calls_docker"
+	assert_output "pull --platform $PLATFORM $REGISTRY/$IMAGE_NAME@$DIGEST"
 }
 
 @test "build-docker record-digest: creates parent directory" {
 	export STEP="record-digest"
+	export REGISTRY="registry.example:5000"
+	export IMAGE_NAME="$GITHUB_REPOSITORY"
 	export DIGEST="sha256:$(printf '%0.s0' {1..64})"
 	export DIGEST_FILE="${BATS_TEST_TMPDIR}/nested/dir/digest.txt"
 
@@ -263,6 +292,8 @@ _run_script_any_bash() {
 
 @test "build-docker record-digest: rejects invalid digest" {
 	export STEP="record-digest"
+	export REGISTRY="registry.example:5000"
+	export IMAGE_NAME="$GITHUB_REPOSITORY"
 	export DIGEST="not-a-digest"
 	export DIGEST_FILE="${BATS_TEST_TMPDIR}/digest.txt"
 

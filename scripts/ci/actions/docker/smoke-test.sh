@@ -14,8 +14,7 @@
 #   REGISTRY    - Container registry URL
 #   IMAGE_NAME  - Registry-relative image name
 #   PLATFORM    - Target platform (e.g. linux/arm64)
-#   DIGEST_FILE - Path to a file containing the sha256:... digest of the
-#                 staging image (produced by the `record-digest` step)
+#   DIGEST_FILE - Path to the staging image reference from record-digest
 #
 # Required environment variables (LOCAL=true):
 #   IMAGE     - Full local image reference (registry/name:tag)
@@ -38,6 +37,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../../lib/actions.sh"
 # shellcheck source=../../lib/docker.sh
 source "$SCRIPT_DIR/../../lib/docker.sh"
+# shellcheck source=digest-lib.sh
+source "$SCRIPT_DIR/digest-lib.sh"
 
 : "${LOCAL:=false}"
 : "${SMOKE_TEST:=}"
@@ -62,16 +63,7 @@ if [[ -z "$SMOKE_TEST" && -z "$SMOKE_TEST_SCRIPT" ]]; then
 fi
 
 if [[ "$LOCAL" != "true" ]]; then
-	if [[ ! -s "$DIGEST_FILE" ]]; then
-		die "DIGEST_FILE missing or empty: ${DIGEST_FILE}"
-	fi
-
-	digest=$(<"$DIGEST_FILE")
-	if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-		die "Invalid digest in ${DIGEST_FILE}: ${digest}"
-	fi
-
-	IMAGE="${REGISTRY}/${IMAGE_NAME}@${digest}"
+	IMAGE=$(read_staging_image "$DIGEST_FILE" "$REGISTRY/$IMAGE_NAME")
 fi
 
 export IMAGE PLATFORM REGISTRY

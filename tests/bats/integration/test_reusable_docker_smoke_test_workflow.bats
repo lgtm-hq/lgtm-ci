@@ -39,8 +39,10 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-docker-smoke-test.yml"
 @test "reusable-docker-smoke-test: records the digest before validating" {
 	# The digest input is persisted via record-digest (which validates the
 	# sha256 format) and the validation steps pull by that immutable digest.
-	run grep -F 'STEP: record-digest' "$WORKFLOW"
+	run grep -A4 -F 'STEP: record-digest' "$WORKFLOW"
 	assert_success
+	assert_output --partial 'REGISTRY: ${{ inputs.registry }}'
+	assert_output --partial 'IMAGE_NAME: ${{ inputs.image-name || github.repository }}'
 	run grep -F 'DIGEST: ${{ inputs.digest }}' "$WORKFLOW"
 	assert_success
 }

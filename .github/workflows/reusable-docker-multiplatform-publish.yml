@@ -298,6 +298,9 @@ jobs:
   # QEMU config resolved by the orchestrator's classify job.
   build-per-platform:
     name: Docker build per platform
+    # Every matrix leg computes the same image ID, independent of platform.
+    outputs:
+      image-id: ${{ steps.record.outputs.image-id }}
     strategy:
       fail-fast: false
       matrix:
@@ -998,9 +1001,12 @@ jobs:
           BUILD_LOG: ${{ runner.temp }}/docker-build.log
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
       - name: Record staging digest
+        id: record
         shell: bash
         env:
           STEP: record-digest
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE_NAME: ${{ inputs.image-name || github.repository }}
           DIGEST: ${{ steps.build.outputs.digest }}
           DIGEST_FILE: ${{ runner.temp }}/staging-digest/digest.txt
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
@@ -1008,13 +1014,12 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: staging-digest-${{ matrix.slug }}
+          name: staging-digest-${{ steps.record.outputs.image-id }}-${{ matrix.slug }}
           path: ${{ runner.temp }}/staging-digest/digest.txt
           if-no-files-found: error
           retention-days: 1
-          # The manifest merge consumes this digest, so no continue-on-error —
-          # overwrite only, so a repeated call in one run hands the merge its
-          # latest digest instead of 409ing.
+          # Smoke and health checks read this record. Merge uses staging tags.
+          # A rerun replaces only this image and platform's previous record.
           overwrite: true
       - name: Dump resource monitor
         if: always() && inputs.resource-monitor
@@ -1647,7 +1652,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: staging-digest-${{ matrix.slug }}
+          name: staging-digest-${{ needs.build-per-platform.outputs.image-id }}-${{ matrix.slug }}
           path: ${{ runner.temp }}/staging-digest
       - name: Smoke test (${{ matrix.platform }})
         shell: bash
@@ -2286,7 +2291,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: staging-digest-${{ matrix.slug }}
+          name: staging-digest-${{ needs.build-per-platform.outputs.image-id }}-${{ matrix.slug }}
           path: ${{ runner.temp }}/staging-digest
       - name: Health check (${{ matrix.platform }})
         shell: bash
