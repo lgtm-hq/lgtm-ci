@@ -3,6 +3,7 @@
 # Purpose: Contract tests for reusable-test-node-custom workflow
 
 load "../../helpers/common"
+load "../../helpers/node_cache"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-node-custom.yml"
 
@@ -121,4 +122,8 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-node-custom.yml"
 		END { exit bare }
 	' "$WORKFLOW"
 	assert_success
+}
+
+@test "reusable-test-node-custom: cache modes preserve frozen installs and restrict every cache writer" {
+	check_node_cache_contract "$WORKFLOW" test
 }

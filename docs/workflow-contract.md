@@ -1910,6 +1910,37 @@ Bun cache; the e2e reusables go through `run-playwright` and only cache
 Playwright browsers) or add their own `actions/cache` step in front and pass
 `install-dependencies: "false"`.
 
+### Node test cache mode
+
+`reusable-test-node.yml`, `reusable-test-node-custom.yml` and
+`reusable-test-node-run.yml` accept three literal values for `cache-mode`.
+The prepare job rejects any other value before tool setup. Every mode still
+runs the frozen install, including on a cache hit.
+
+- `read-write` (default) keeps the existing restores and post-job saves.
+  Bun caches its executable separately from its install cache and
+  `<working-directory>/node_modules`. The dependency key includes runner OS,
+  matrix Node version and the hash of all `bun.lock` and `bun.lockb` files.
+  On a miss it tries the OS and Node version prefix, then the OS prefix.
+- `restore-only` requests only the exact Bun dependency and eligible npm keys.
+  A miss proceeds to installation without a fallback or a save. Bun executable
+  caching is disabled because its setup action would save on a miss.
+- `"off"` skips all shared cache restores and saves by these workflows.
+  Quote the value so YAML readers treat it as a string.
+
+`setup-node` detects npm from the workspace root's `packageManager` or
+`devEngines.packageManager`, independently of the selected install manager.
+`restore-only` uses that same detection and the npm cache directory, runner OS,
+architecture and hash of the first root lockfile in order (`package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`). No npm declaration or no lockfile means
+no npm restore. The workflows do not cache pnpm or Yarn stores.
+
+Uploading Pages coverage leaves the default unchanged. A shared cache can
+contain files written by another run, possibly on another branch. An exact
+key does not establish who wrote those files. For published HTML that must
+be independent of shared caches, set `cache-mode: "off"` on the test call.
+The setting does not control caller commands or clean persistent runner disks.
+
 ### Migration (#1077)
 
 - `reusable-test-e2e.yml` and `reusable-test-e2e-matrix.yml` now honour
