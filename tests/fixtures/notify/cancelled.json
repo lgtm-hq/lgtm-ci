@@ -1,0 +1,97 @@
+{
+  "inputs": {
+    "GITHUB_REPOSITORY": "test-org/test-repo",
+    "GITHUB_RUN_ID": "12345",
+    "GITHUB_REF_NAME": "",
+    "GITHUB_ACTOR": "test-user",
+    "TITLE": "Build",
+    "STATUS": "cancelled",
+    "GITHUB_SERVER_URL": "https://git.example.org",
+    "GITHUB_REF": "refs/heads/topic",
+    "FIELDS": "\tOne = \r\nOne: two  \r\n",
+    "MESSAGE": " "
+  },
+  "slack": {
+    "attachments": [
+      {
+        "color": "#d4a72c",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "🚫 Build",
+              "emoji": true
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": " "
+            }
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "mrkdwn",
+                "text": "*One*\n"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*One*\ntwo"
+              }
+            ]
+          },
+          {
+            "type": "context",
+            "elements": [
+              {
+                "type": "mrkdwn",
+                "text": "<https://git.example.org/test-org/test-repo/actions/runs/12345|test-org/test-repo> • `refs/heads/topic` • by test-user"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "discord": {
+    "embeds": [
+      {
+        "title": "🚫 Build",
+        "url": "https://git.example.org/test-org/test-repo/actions/runs/12345",
+        "color": 13936428,
+        "fields": [
+          {
+            "name": "One",
+            "value": "",
+            "inline": true
+          },
+          {
+            "name": "One",
+            "value": "two",
+            "inline": true
+          },
+          {
+            "name": "Repository",
+            "value": "test-org/test-repo",
+            "inline": true
+          },
+          {
+            "name": "Ref",
+            "value": "refs/heads/topic",
+            "inline": true
+          },
+          {
+            "name": "Actor",
+            "value": "test-user",
+            "inline": true
+          }
+        ],
+        "description": " "
+      }
+    ]
+  }
+}

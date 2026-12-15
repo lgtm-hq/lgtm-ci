@@ -3,9 +3,9 @@
 Webhook notifications for CI/CD events with consistent formatting across
 repositories. Both actions share the same interface (`status`, `title`,
 `message`, `fields`, `webhook-url`, `dry-run`), auto-inject workflow
-context (repository, run URL, ref, actor), and deliver with `curl` only —
-transient failures (timeouts, HTTP 429, HTTP 5xx) are retried with
-backoff, while hard rejections fail immediately.
+context (repository, run URL, ref, actor), and use Python 3.11 or newer for delivery.
+The actions retry timeouts, HTTP 429 and HTTP 5xx with backoff. Hard
+rejections fail immediately.
 
 Set `dry-run: "true"` to print the JSON payload instead of POSTing it
 (useful in CI where no real webhook should be hit). Both actions expose a
@@ -65,10 +65,10 @@ tracks `status`.
 
 ## Retry and delivery behavior
 
-Delivery POSTs the JSON payload with `curl` (10s connect timeout, 30s
-total). The webhook URL is passed via a curl config file on stdin, not
-as a CLI argument, so it is not visible in the process table on shared
-runners. Up to 3 attempts are made; retries apply only to transport
+Python POSTs the JSON payload over HTTPS (10s connect timeout, 30s
+total). The webhook URL stays in the environment. The actions keep it
+out of command arguments and omit server response text from logs.
+Delivery makes up to 3 attempts. Retries apply only to transport
 errors, HTTP 429, and HTTP 5xx, with a linear backoff (2s, 4s). On HTTP
 429 the `Retry-After` header (or Discord's JSON `retry_after` body) is
 honored when present, capped at 30s. Other non-2xx responses (bad
@@ -76,6 +76,14 @@ webhook URL, malformed payload) fail immediately. Webhook URLs must use
 `https://`. Advanced tuning is available via environment variables
 (`NOTIFY_MAX_ATTEMPTS`, `NOTIFY_RETRY_BACKOFF`, `NOTIFY_RETRY_MAX_DELAY`,
 `NOTIFY_CONNECT_TIMEOUT`, `NOTIFY_MAX_TIME`).
+
+Each attempt has one deadline covering DNS, connection setup, the POST and
+response reads. Set `HTTPS_PROXY` or `https_proxy` to an HTTP forward proxy
+for CONNECT tunneling. Delivery falls back to `ALL_PROXY` or `all_proxy`.
+Use `NO_PROXY` or `no_proxy` for direct connections. Proxy credentials go
+only to the proxy during CONNECT. Unsupported proxy schemes, including
+`https://` and SOCKS, fail without sending a direct request. The webhook
+itself always uses HTTPS.
 
 Field limits: Slack section blocks hold at most 10 fields, so custom
 fields are chunked across additional section blocks automatically.

@@ -5,7 +5,7 @@ name: "Notify Discord"
 description: >-
   Send a Discord notification via webhook. Builds an embed payload with
   status-based colors and auto-injected workflow context (repository,
-  run URL, ref, actor). Delivery uses curl with retry and backoff on
+  run URL, ref, actor). Delivery uses Python with retry and backoff on
   transient failures; dry-run prints the payload instead.
 author: "lgtm-hq"
 

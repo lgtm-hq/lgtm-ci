@@ -1,0 +1,181 @@
+{
+  "inputs": {
+    "GITHUB_REPOSITORY": "test-org/test-repo",
+    "GITHUB_RUN_ID": "12345",
+    "GITHUB_REF_NAME": "main",
+    "GITHUB_ACTOR": "test-user",
+    "TITLE": "Build",
+    "STATUS": "cancelled",
+    "FIELDS": "k0=v\nk1=v\nk2=v\nk3=v\nk4=v\nk5=v\nk6=v\nk7=v\nk8=v\nk9=v\nk10=v",
+    "MESSAGE": "Passed"
+  },
+  "slack": {
+    "attachments": [
+      {
+        "color": "#d4a72c",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "🚫 Build",
+              "emoji": true
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "Passed"
+            }
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "mrkdwn",
+                "text": "*k0*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k1*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k2*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k3*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k4*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k5*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k6*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k7*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k8*\nv"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*k9*\nv"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "mrkdwn",
+                "text": "*k10*\nv"
+              }
+            ]
+          },
+          {
+            "type": "context",
+            "elements": [
+              {
+                "type": "mrkdwn",
+                "text": "<https://github.com/test-org/test-repo/actions/runs/12345|test-org/test-repo> • `main` • by test-user"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "discord": {
+    "embeds": [
+      {
+        "title": "🚫 Build",
+        "url": "https://github.com/test-org/test-repo/actions/runs/12345",
+        "color": 13936428,
+        "fields": [
+          {
+            "name": "k0",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k1",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k2",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k3",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k4",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k5",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k6",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k7",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k8",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k9",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "k10",
+            "value": "v",
+            "inline": true
+          },
+          {
+            "name": "Repository",
+            "value": "test-org/test-repo",
+            "inline": true
+          },
+          {
+            "name": "Ref",
+            "value": "main",
+            "inline": true
+          },
+          {
+            "name": "Actor",
+            "value": "test-user",
+            "inline": true
+          }
+        ],
+        "description": "Passed"
+      }
+    ]
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "inputs": {
+    "GITHUB_REPOSITORY": "test-org/test-repo",
+    "GITHUB_RUN_ID": "12345",
+    "GITHUB_REF_NAME": "",
+    "GITHUB_ACTOR": "",
+    "TITLE": "Build",
+    "STATUS": "success",
+    "FIELDS": "  # note\n \t"
+  },
+  "slack": {
+    "attachments": [
+      {
+        "color": "#2da44e",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "✅ Build",
+              "emoji": true
+            }
+          },
+          {
+            "type": "context",
+            "elements": [
+              {
+                "type": "mrkdwn",
+                "text": "<https://github.com/test-org/test-repo/actions/runs/12345|test-org/test-repo> • `` • by "
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "discord": {
+    "embeds": [
+      {
+        "title": "✅ Build",
+        "url": "https://github.com/test-org/test-repo/actions/runs/12345",
+        "color": 2991182,
+        "fields": [
+          {
+            "name": "Repository",
+            "value": "test-org/test-repo",
+            "inline": true
+          },
+          {
+            "name": "Ref",
+            "value": "",
+            "inline": true
+          },
+          {
+            "name": "Actor",
+            "value": "",
+            "inline": true
+          }
+        ]
+      }
+    ]
+  }
+}
