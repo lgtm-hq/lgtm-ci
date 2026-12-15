@@ -2,13 +2,18 @@
 """Exercise webhook delivery against a scripted loopback HTTP server."""
 
 import os
+import signal
+import socket
 import threading
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 from assertpy import assert_that
@@ -29,9 +34,23 @@ class Webhook:
     timeouts: list[float | None] = field(default_factory=list)
 
 
+@dataclass
+class Activity:
+    """Track socket shutdown and worker lifetimes during deadline tests."""
+
+    disconnected: threading.Event = field(default_factory=threading.Event)
+    workers: list[threading.Thread] = field(default_factory=list)
+
+
+@pytest.fixture(name="activity")
+def fixture_activity() -> Activity:
+    """Create independent worker and shutdown observations per test."""
+    return Activity()
+
+
 @pytest.fixture(name="hook")
 def fixture_hook(
-    cli: ModuleType, output: Path, monkeypatch: pytest.MonkeyPatch
+    cli: ModuleType, output: Path, monkeypatch: pytest.MonkeyPatch, activity: Activity
 ) -> Iterator[Webhook]:
     """Replace only the TLS connection with a local socket and record sleeps."""
     hook = Webhook(output=output)
@@ -53,6 +72,18 @@ def fixture_hook(
                 finished.wait(timeout=5)
                 return
             self.send_response(status)
+            if status == 202:
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                # Never leave the connection idle for a socket timeout.
+                try:
+                    for _ in range(300):
+                        self.wfile.write(b"1\r\nx\r\n")
+                        if finished.wait(0.01):
+                            break
+                except OSError:
+                    activity.disconnected.set()
+                return
             if status == 201:
                 # Close before sending all the bytes advertised by this response.
                 self.send_header("Content-Length", str(len(hook.body) + 1))
@@ -66,6 +97,7 @@ def fixture_hook(
         def connect(host: str, timeout: float | None) -> HTTPConnection:
             """Redirect the synthetic HTTPS endpoint to this test's server."""
             assert_that(host).is_equal_to("example.invalid")
+            activity.workers.append(threading.current_thread())
             hook.timeouts.append(timeout)
             return HTTPConnection("127.0.0.1", server.server_port, timeout=timeout)
 
@@ -257,3 +289,65 @@ def test_transport_diagnostics(
     assert_that(captured.err).contains("transport error").does_not_contain(URL)
     assert_that(hook.sleeps).is_equal_to([2, 4])
     assert_that(hook.output.read_bytes()).is_equal_to(b"delivered=false\n")
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_total_deadline(
+    cli: ModuleType,
+    hook: Webhook,
+    monkeypatch: pytest.MonkeyPatch,
+    background: bool,
+    activity: Activity,
+) -> None:
+    """Abort a continuously active read, then retry on a new socket exactly once."""
+    if not background:
+        monkeypatch.delattr(signal, "setitimer", raising=False)
+    monkeypatch.setenv("NOTIFY_MAX_TIME", "0.3")
+    hook.statuses = [202, 204]
+    start = time.monotonic()
+    if background:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            sent = pool.submit(cli.deliver.send, url=URL, payload="{}").result()
+    else:
+        sent = cli.deliver.send(url=URL, payload="{}")
+    assert_that(time.monotonic() - start).is_between(0.25, 2.0)
+    assert_that(sent).is_true()
+    assert_that(activity.disconnected.wait(timeout=1)).is_true()
+    assert_that(hook.sleeps).is_equal_to([2])
+    assert_that(hook.requests).is_length(2)
+    for worker in activity.workers:
+        worker.join(timeout=1)
+        assert_that(worker.is_alive()).is_false()
+
+
+def test_expired_dns(
+    cli: ModuleType, hook: Webhook, monkeypatch: pytest.MonkeyPatch, activity: Activity
+) -> None:
+    """Release stalled DNS after a successful retry and verify no late POST."""
+    release = threading.Event()
+    resolving = threading.Event()
+    resolve = socket.getaddrinfo
+
+    def slow_first_lookup(*args: Any, **kwargs: Any) -> object:
+        """Hold the first connection in name resolution past the attempt limit."""
+        if not resolving.is_set():
+            resolving.set()
+            release.wait(timeout=3)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.delattr(signal, "setitimer", raising=False)
+    monkeypatch.setattr(socket, "getaddrinfo", slow_first_lookup)
+    monkeypatch.setenv("NOTIFY_MAX_TIME", "0.3")
+    hook.statuses = [204, 204]
+    start = time.monotonic()
+    try:
+        assert_that(cli.deliver.send(url=URL, payload="{}")).is_true()
+        assert_that(time.monotonic() - start).is_between(0.25, 2.0)
+        assert_that(hook.sleeps).is_equal_to([2])
+        assert_that(hook.requests).is_length(1)
+    finally:
+        release.set()
+    for worker in activity.workers:
+        worker.join(timeout=1)
+        assert_that(worker.is_alive()).is_false()
+    assert_that(hook.requests).is_length(1)

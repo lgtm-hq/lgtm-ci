@@ -77,6 +77,14 @@ webhook URL, malformed payload) fail immediately. Webhook URLs must use
 (`NOTIFY_MAX_ATTEMPTS`, `NOTIFY_RETRY_BACKOFF`, `NOTIFY_RETRY_MAX_DELAY`,
 `NOTIFY_CONNECT_TIMEOUT`, `NOTIFY_MAX_TIME`).
 
+Each attempt has one deadline covering DNS, connection setup, the POST and
+response reads. Set `HTTPS_PROXY` or `https_proxy` to an HTTP forward proxy
+for CONNECT tunneling. Delivery falls back to `ALL_PROXY` or `all_proxy`.
+Use `NO_PROXY` or `no_proxy` for direct connections. Proxy credentials go
+only to the proxy during CONNECT. Unsupported proxy schemes, including
+`https://` and SOCKS, fail without sending a direct request. The webhook
+itself always uses HTTPS.
+
 Field limits: Slack section blocks hold at most 10 fields, so custom
 fields are chunked across additional section blocks automatically.
 Discord embeds cap at 25 fields; with 3 auto-injected context fields,

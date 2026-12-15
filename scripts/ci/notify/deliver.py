@@ -1,19 +1,27 @@
 # SPDX-License-Identifier: MIT
 """Post webhook JSON over HTTPS without exposing URLs or response text in logs."""
 
+import base64
 import json
 import math
 import os
 import re
-import signal
+import socket
 import sys
+import threading
 import time
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from concurrent.futures import Future
+from contextlib import closing, suppress
 from dataclasses import dataclass
-from http.client import HTTPException, HTTPSConnection, IncompleteRead
-from types import FrameType
-from urllib.parse import SplitResult, urlsplit
+from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
+from time import monotonic
+from urllib.parse import SplitResult, unquote_to_bytes, urlsplit
+
+# Available in CPython 3.11+, omitted from the bundled urllib stubs.
+from urllib.request import (  # type: ignore[attr-defined]
+    getproxies_environment,
+    proxy_bypass_environment,
+)
 
 
 @dataclass(frozen=True)
@@ -53,57 +61,135 @@ def retry_delay(header: str, body: bytes, fallback: int, cap: int) -> int:
     return min(fallback, cap)
 
 
-def _timeout(_signum: int, _frame: FrameType | None) -> None:
-    """Interrupt a request even when its socket keeps receiving data."""
-    raise TimeoutError
+def _connection(target: SplitResult, timeout: float | None) -> HTTPSConnection:
+    """Connect directly or tunnel through the configured HTTP forward proxy."""
+    proxies = getproxies_environment()
+    address = proxies.get("https") or proxies.get("all")
+    # Python 3.11+ verifies the target certificate and hostname in both cases.
+    if not address or proxy_bypass_environment(target.netloc, proxies):
+        return HTTPSConnection(  # nosemgrep: httpsconnection-detected
+            target.netloc, timeout=timeout
+        )
+
+    # HTTPSConnection wraps the socket in TLS *after* CONNECT. Never downgrade
+    # an encrypted proxy to plain HTTP, or bypass a malformed proxy setting.
+    proxy = urlsplit(address if "://" in address else "http://" + address)
+    if proxy.scheme != "http" or not proxy.hostname or proxy.port == 0:
+        raise ValueError
+    if proxy.path not in ("", "/") or proxy.query or proxy.fragment:
+        raise ValueError
+    if re.search(r"\s", address) or not target.hostname:
+        raise ValueError
+    headers = {}
+    if proxy.username is not None:
+        user = unquote_to_bytes(proxy.username)
+        password = unquote_to_bytes(proxy.password or "")
+        encoded = base64.b64encode(user + b":" + password).decode("ascii")
+        headers["Proxy-Authorization"] = f"Basic {encoded}"
+    connection = HTTPSConnection(  # nosemgrep: httpsconnection-detected
+        proxy.hostname, proxy.port or 80, timeout=timeout
+    )
+    connection.set_tunnel(target.hostname, target.port or 443, headers=headers)
+    return connection
 
 
-@contextmanager
-def _deadline(seconds: float) -> Iterator[None]:
-    """Bound the entire CLI attempt on POSIX, including DNS and body reads."""
-    if not seconds or not hasattr(signal, "setitimer"):
-        yield
-        return
-    previous = signal.signal(signal.SIGALRM, _timeout)
-    try:
-        signal.setitimer(signal.ITIMER_REAL, seconds)
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+@dataclass
+class _Attempt:
+    """Share only this attempt's deadline and socket with the waiting caller."""
+
+    deadline: float | None
+    connection: HTTPSConnection | None = None
+    sock: socket.socket | None = None
+
+    def remaining(self) -> float | None:
+        """Refuse to start another operation once the total budget is spent."""
+        if self.deadline is None:
+            return None
+        seconds = self.deadline - monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    def abort(self) -> None:
+        """Interrupt active I/O even if getresponse detached the socket."""
+        sock = self.sock
+        if sock is None and self.connection is not None:
+            sock = self.connection.sock
+        if sock is not None:
+            # Interrupt the underlying transport. The worker owns TLS cleanup.
+            with suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+    def exchange(
+        self, target: SplitResult, payload: str, policy: Policy
+    ) -> tuple[int, str, bytes]:
+        """POST once without following redirects, retaining only rate-limit data."""
+        path = target.path or "/"
+        if target.query:
+            path += "?" + target.query
+        timeout = policy.connect_timeout or None
+        remaining = self.remaining()
+        if remaining is not None:
+            timeout = min(timeout or remaining, remaining)
+        with closing(_connection(target=target, timeout=timeout)) as connection:
+            self.connection = connection
+            self.remaining()
+            connection.connect()
+            # A resolver can finish after the caller has timed out. Publish the
+            # socket before checking the deadline so no late POST can escape.
+            self.sock = connection.sock
+            remaining = self.remaining()
+            if self.sock is None:
+                raise OSError
+            self.sock.settimeout(remaining)
+            connection.request(
+                "POST", path, payload.encode(), {"Content-Type": "application/json"}
+            )
+            with connection.getresponse() as response:
+                return _read_response(response)
+
+
+def _read_response(response: HTTPResponse) -> tuple[int, str, bytes]:
+    """Drain the response and keep a bounded prefix for rate-limit JSON."""
+    body = response.read(65536) if response.status == 429 else b""
+    while response.read(65536):
+        pass
+    # Sized reads can return EOF without raising IncompleteRead.
+    if response.length:
+        raise IncompleteRead(b"", response.length)
+    headers = response.headers.get_all("Retry-After") or [""]
+    return response.status, headers[-1], body
 
 
 def _post(target: SplitResult, payload: str, policy: Policy) -> tuple[int, str, bytes]:
-    """POST once without following redirects, retaining only rate-limit data."""
-    path = target.path or "/"
-    if target.query:
-        path += "?" + target.query
-    with (
-        _deadline(policy.max_time),
-        closing(
-            # Python 3.11+ verifies certificates and hostnames by default.
-            HTTPSConnection(  # nosemgrep: httpsconnection-detected
-                target.netloc, timeout=policy.connect_timeout or None
-            )
-        ) as connection,
-    ):
-        connection.connect()
-        if connection.sock:
-            connection.sock.settimeout(policy.max_time or None)
-        connection.request(
-            "POST", path, payload.encode(), {"Content-Type": "application/json"}
-        )
-        with connection.getresponse() as response:
-            # Drain the response to detect interrupted transfers. Keep only a
-            # bounded prefix for Discord's small rate-limit JSON document.
-            body = response.read(65536) if response.status == 429 else b""
-            while response.read(65536):
-                pass
-            # Sized reads can return EOF without raising IncompleteRead.
-            if response.length:
-                raise IncompleteRead(b"", response.length)
-            headers = response.headers.get_all("Retry-After") or [""]
-            return response.status, headers[-1], body
+    """Bound caller wait across DNS, CONNECT, TLS, upload and response reads."""
+    if not 0 <= policy.max_time <= threading.TIMEOUT_MAX:
+        raise ValueError
+    if not policy.max_time:
+        return _Attempt(None).exchange(target=target, payload=payload, policy=policy)
+
+    attempt = _Attempt(deadline=monotonic() + policy.max_time)
+    result: Future[tuple[int, str, bytes]] = Future()
+
+    def run() -> None:
+        """Propagate failures to the caller without a worker traceback."""
+        try:
+            reply = attempt.exchange(target=target, payload=payload, policy=policy)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            result.set_exception(exc)
+        else:
+            result.set_result(reply)
+
+    # A blocking system resolver cannot be cancelled by Python. Never join it
+    # on timeout or interpreter exit. A late connection fails the pre-POST check.
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        reply = result.result(timeout=attempt.remaining())
+        attempt.remaining()
+        return reply
+    except TimeoutError:
+        attempt.abort()
+        raise
 
 
 def _attempts(target: SplitResult, payload: str, policy: Policy) -> bool:
@@ -164,6 +250,7 @@ def send(url: str, payload: str) -> bool:
         return _attempts(target=target, payload=payload, policy=_policy())
     except (ValueError, OverflowError):
         print(
-            "[ERROR] notify: invalid webhook URL or delivery settings", file=sys.stderr
+            "[ERROR] notify: invalid webhook URL, proxy or delivery settings",
+            file=sys.stderr,
         )
         return False

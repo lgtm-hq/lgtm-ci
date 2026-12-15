@@ -35,11 +35,10 @@ def output(
 ) -> Path:
     """Install only the action inputs specified by this test."""
     for name in list(os.environ):
-        if name.startswith(("NOTIFY_", "GITHUB_")) or name in (
-            "WEBHOOK_URL",
-            "MESSAGE",
-            "DRY_RUN",
-            "FIELDS",
+        if (
+            name.lower().endswith("_proxy")
+            or name.startswith(("NOTIFY_", "GITHUB_"))
+            or name in ("WEBHOOK_URL", "MESSAGE", "DRY_RUN", "FIELDS")
         ):
             monkeypatch.delenv(name)
     for name, value in inputs.items():

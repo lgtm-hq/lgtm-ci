@@ -1380,6 +1380,8 @@ which checks the version before anything runs. These scripts are covered:
   which run in the version-PR job;
 - `scripts/ci/release/generate-changelog.sh`, when `CATALOG_RELEASE_NOTES` is
   on;
+- the notification actions `scripts/ci/actions/notify-slack.sh` and
+  `scripts/ci/actions/notify-discord.sh`, including dry runs (#638);
 - the maintenance checks `egress-dns-check.sh`, `results-hosts-drift.sh` and
   `attestation-store-drift.sh`;
 - the repository checks `check-deprecations.sh` and
@@ -1400,6 +1402,11 @@ installed. They now stop with the error below on such a runner. The `rust`
 ecosystem already needed 3.11; on an older Python it now exits 69 with this
 error, where it used to exit 1 with its own message. The default runner
 images are not affected.
+
+The Slack and Discord actions used to need Bash, jq and curl. They now
+exit 69 before building or delivering a notification if Python 3.11 or
+newer is unavailable. On `ubuntu-22.04` or a self-hosted runner with an
+older Python, set up Python 3.11 or newer before either action.
 
 The two security checks changed the same way (#1591). The vulnerability
 suppression check already needed 3.11 (`tomllib`); on an older Python it
