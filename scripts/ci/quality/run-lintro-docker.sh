@@ -7,6 +7,7 @@
 #   LINTRO_IMAGE   Pinned reference (e.g. ghcr.io/lgtm-hq/py-lintro@sha256:...)
 #
 # Optional environment variables:
+#   LINTRO_SOURCE  caller override (direct invocation) or workflow default
 #   TOOLS          Comma-separated list passed to lintro --tools (empty = all)
 #   TOOL_OPTIONS   Comma-separated lintro --tool-options (check only; empty = none)
 #   FAIL_ON_ERROR  true|false (default: true) — only for STEP=check
@@ -68,16 +69,9 @@ if [[ -z "${MAP_HOST_USER}" ]] && [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
 	MAP_HOST_USER=true
 fi
 
-log_info "Pulling Lintro image: ${LINTRO_IMAGE}"
-set +e
-PULL_OUTPUT="$(docker pull "${LINTRO_IMAGE}" 2>&1)"
-PULL_EC=$?
-set -e
-if [[ "${PULL_EC}" -ne 0 ]]; then
-	log_error "Failed to pull Lintro image ${LINTRO_IMAGE}: ${PULL_OUTPUT}"
-	exit "${PULL_EC}"
-fi
-printf '%s\n' "${PULL_OUTPUT}"
+# shellcheck source=../lib/lintro-summary.sh
+source "$LIB_DIR/lintro-summary.sh"
+lintro_pull_image "$LINTRO_IMAGE" "${LINTRO_SOURCE-caller override}"
 
 # MAP_HOST_USER=true (default on GitHub Actions) maps the host UID/GID so bun install
 # and tool caches can write to the mounted checkout. Local runs omit --user so the

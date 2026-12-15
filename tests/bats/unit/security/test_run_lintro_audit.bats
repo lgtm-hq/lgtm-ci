@@ -39,7 +39,12 @@ if [[ "${1:-}" == "pull" ]]; then
 	printf 'mock pull %s\n' "${2:-}"
 	exit 0
 fi
+if [[ "${1:-}" == "image" ]]; then
+	echo "1.2.3"
+	exit 0
+fi
 if [[ "${1:-}" == "run" ]]; then
+	grep -Fxq "Lintro 1.2.3 · workflow default · $LINTRO_IMAGE" "$GITHUB_STEP_SUMMARY" || exit 1
 	workspace=""
 	for ((i = 1; i <= $#; i++)); do
 		if [[ "${!i}" == "-v" ]] && [[ $((i + 1)) -le $# ]]; then
@@ -71,9 +76,11 @@ exit 1
 EOF
 	chmod +x "${mock_bin}/docker"
 
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	export LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:$(printf '%064d' 1)"
 	run env \
 		PATH="${mock_bin}:${PATH}" \
-		LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:deadbeef" \
+		LINTRO_SOURCE="workflow default" \
 		GITHUB_OUTPUT="$GITHUB_OUTPUT" \
 		WORKSPACE="$workspace" \
 		COMMENT_FILE="security-audit-comment.txt" \
@@ -85,6 +92,12 @@ EOF
 	assert_success
 	assert_file_exists "${workspace}/security-audit-comment.txt"
 	assert_file_contains "${workspace}/security-audit-comment.txt" "Security Audit Report"
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · workflow default · $LINTRO_IMAGE"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=1.2.3"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=workflow default"
+	run cat "${workspace}/security-audit-comment.txt"
+	refute_output --partial "workflow default"
+	refute_output --partial "$LINTRO_IMAGE"
 	assert_file_contains "$GITHUB_OUTPUT" "status=passed"
 	assert_file_contains "$GITHUB_OUTPUT" "has-vulns=0"
 }

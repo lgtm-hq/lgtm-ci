@@ -222,4 +222,7 @@ set_github_output "resolved" "$resolved"
 
 summary="ai-review resolve: requested=${PROVIDER_INPUT:-${VAR_PROVIDER:-<config>}}/${TRANSPORT_INPUT:-${VAR_TRANSPORT:-<config>}}/${AUTH_INPUT:-${VAR_AUTH:-<default>}} resolved=$provider/$transport/$auth auth-source=$auth_source model=${model:-<CLI/provider default>} model-source=$model_source credential=$credential_env purpose=review"
 echo "$summary"
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$summary" >>"$GITHUB_STEP_SUMMARY"; fi
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+	printf '%s\n' "$summary" 2>/dev/null >>"$GITHUB_STEP_SUMMARY" ||
+		echo "::warning::Could not append to the job summary"
+fi

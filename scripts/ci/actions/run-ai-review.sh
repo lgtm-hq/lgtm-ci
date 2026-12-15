@@ -74,12 +74,9 @@
 
 set -euo pipefail
 
-# shellcheck source=../lib/annotation.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/github/output.sh
-source "${SCRIPT_DIR}/../lib/github/output.sh"
+# shellcheck source=../lib/lintro-summary.sh
+source "${SCRIPT_DIR}/../lib/lintro-summary.sh"
 
 : "${STEP:=run}"
 
@@ -143,9 +140,7 @@ notice_review_not_completed() {
 	fi
 	local body="AI review did not complete: ${reason}${size}. ${effect} ${hint}"
 	github_annotation "::warning::${body}"
-	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-		printf '%s\n' "> :warning: ${body}" >>"$GITHUB_STEP_SUMMARY"
-	fi
+	lintro_summary_append "> :warning: ${body}"
 	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
 	local comments="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
 	local comment_body="${REVIEW_NOTICE_MARKER}
@@ -176,6 +171,9 @@ notice_review_not_completed() {
 # no-budget path; a review that ran and timed out reports its real code.
 conclude_not_completed() {
 	local outcome="$1" reason="$2" diff_lines="${3:-}" blocking="${4:-false}" hint="${5:-}"
+	if [[ "$outcome" == skipped-size ]]; then
+		lintro_summary_append "Lintro not run (skipped)"
+	fi
 	emit_output "outcome" "$outcome"
 	emit_output "exit-code" "0"
 	emit_output "verdict" ""
@@ -245,6 +243,9 @@ if [[ "$STEP" == "preflight" ]]; then
 		skip_reason="not-a-pr"
 	fi
 
+	if [[ "$should_run" == false ]]; then
+		lintro_summary_append "Lintro not run (skipped)"
+	fi
 	emit_output "should-run" "$should_run"
 	emit_output "skip-reason" "$skip_reason"
 	# Epoch anchor for the run step's review budget (#1098): the job cap
@@ -315,23 +316,33 @@ fi
 
 # Credential-free installation. The auth wrapper never permits this dispatch.
 if [[ "$STEP" == install ]]; then
+	# shellcheck source=../versions.env
+	source "$SCRIPT_DIR/../versions.env"
+	lintro_source="caller override"
 	if [[ -z "${LINTRO_VERSION:-}" ]]; then
-		# shellcheck source=../versions.env
-		source "$SCRIPT_DIR/../versions.env"
 		LINTRO_VERSION="$DEFAULT_LINTRO_VERSION"
+		lintro_source="workflow default"
 	fi
-	if [[ ! "$LINTRO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	if ! lintro_valid_version "$LINTRO_VERSION"; then
+		lintro_summary_pypi "$LINTRO_VERSION" "$lintro_source" "$DEFAULT_LINTRO_VERSION" rejected
 		echo "::error::lintro-version must be an exact release >= 0.173.1" >&2
 		exit 1
 	fi
 	IFS=. read -r major minor patch <<<"$LINTRO_VERSION"
 	if ((10#$major == 0 && (10#$minor < 173 || (10#$minor == 173 && 10#$patch < 1)))); then
+		lintro_summary_pypi "$LINTRO_VERSION" "$lintro_source" "$DEFAULT_LINTRO_VERSION" rejected
 		echo "::error::lintro-version must be >= 0.173.1 (review auth/provenance floor)" >&2
 		exit 1
 	fi
 	venv_dir="${VENV_DIR:-${RUNNER_TEMP:-/tmp}/ai-review-venv}"
-	uv --no-config venv --python "${PYTHON_VERSION:-3.12}" "$venv_dir"
-	uv --no-config pip install --python "$venv_dir" "lintro[ai]==${LINTRO_VERSION}"
+	if uv --no-config venv --python "${PYTHON_VERSION:-3.12}" "$venv_dir" &&
+		uv --no-config pip install --python "$venv_dir" "lintro[ai]==${LINTRO_VERSION}"; then
+		lintro_summary_pypi "$LINTRO_VERSION" "$lintro_source" "$DEFAULT_LINTRO_VERSION"
+	else
+		install_status=$?
+		lintro_summary_pypi "$LINTRO_VERSION" "$lintro_source" "$DEFAULT_LINTRO_VERSION" rejected
+		exit "$install_status"
+	fi
 	if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		set_github_output node-bin "$(command -v node || true)"
 	fi

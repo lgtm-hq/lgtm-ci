@@ -719,3 +719,81 @@ JSON
     assert_line 'skip-size=false'
     [[ ! -s "${BATS_TEST_TMPDIR}/gh-calls" ]]
 }
+
+@test "install: reports the workflow default immediately after the pinned installation" {
+	mock_command_record uv
+	source "$PROJECT_ROOT/scripts/ci/versions.env"
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	STEP=install LINTRO_VERSION="" run bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::notice::"
+	assert_file_contains_literal "$BATS_TEST_TMPDIR/mock_calls_uv" "lintro[ai]==$DEFAULT_LINTRO_VERSION"
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro $DEFAULT_LINTRO_VERSION · workflow default"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=$DEFAULT_LINTRO_VERSION"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=workflow default"
+}
+
+@test "install: an older override survives a later timeout without entering the PR comment" {
+	mock_command_record uv
+	source "$PROJECT_ROOT/scripts/ci/versions.env"
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	STEP=install LINTRO_VERSION=0.178.1 run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "::notice::Lintro caller override 0.178.1 is older than workflow default $DEFAULT_LINTRO_VERSION"
+	assert_file_contains_literal "$BATS_TEST_TMPDIR/mock_calls_uv" 'lintro[ai]==0.178.1'
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=0.178.1"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=caller override"
+	local expected="Lintro 0.178.1 · caller override (workflow default $DEFAULT_LINTRO_VERSION)"
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "$expected"
+	_mock_gh_comment 1900
+	run run_review LINTRO_BIN="$(write_fake_lintro "" "" 1)" JOB_TIMEOUT_MINUTES=1 GITHUB_TOKEN=mock
+	assert_success
+	assert_file_contains_literal "$GITHUB_OUTPUT" "outcome=timed-out"
+	assert_equal "$(grep '^Lintro ' "$GITHUB_STEP_SUMMARY")" "$expected"
+	run cat "$BATS_TEST_TMPDIR/gh-calls"
+	assert_output --partial "AI review did not complete"
+	refute_output --partial "caller override"
+	refute_output --partial "workflow default"
+}
+
+@test "install: rejects below-floor and malformed versions without exposing unsafe data" {
+	mock_command_record uv
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	STEP=install LINTRO_VERSION=0.173.0 run bash "$SCRIPT"
+	assert_failure
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro requested 0.173.0 · caller override · rejected"
+	: >"$GITHUB_STEP_SUMMARY"
+	STEP=install LINTRO_VERSION=$'1.2.3\n::error::injected' run bash "$SCRIPT"
+	assert_failure
+	refute_output --partial injected
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro requested unknown · caller override · rejected"
+	[[ ! -s "$GITHUB_OUTPUT" && ! -s "$BATS_TEST_TMPDIR/mock_calls_uv" ]]
+}
+
+@test "install: a failed installation preserves its exit status without claiming an effective version" {
+	mock_command_multi uv '
+		*"pip install"*) exit 7 ;;
+		*) exit 0 ;;
+	'
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	STEP=install LINTRO_VERSION=1.2.3 run bash "$SCRIPT"
+	assert_equal "$status" 7
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro requested 1.2.3 · caller override · rejected"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}
+
+@test "preflight and size skips name no effective version and tolerate a broken summary" {
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	STEP=preflight EVENT_NAME=push run bash "$SCRIPT"
+	assert_success
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro not run (skipped)"
+	: >"$GITHUB_STEP_SUMMARY"
+	STEP=skipped-size MAX_DIFF_LINES=10 DIFF_LINES=11 GITHUB_TOKEN="" run bash "$SCRIPT"
+	assert_success
+	assert_equal "$(grep '^Lintro ' "$GITHUB_STEP_SUMMARY")" "Lintro not run (skipped)"
+	run cat "$GITHUB_OUTPUT"
+	refute_output --partial "lintro-version="
+	refute_output --partial "lintro-source="
+	GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" STEP=skipped-size GITHUB_TOKEN="" run bash "$SCRIPT"
+	assert_success
+}

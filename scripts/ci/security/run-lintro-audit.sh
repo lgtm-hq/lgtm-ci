@@ -6,6 +6,7 @@
 #   LINTRO_IMAGE   Pinned ghcr.io/lgtm-hq/py-lintro reference
 #
 # Optional environment variables:
+#   LINTRO_SOURCE  caller override (direct invocation) or workflow default
 #   WORKSPACE              Absolute path to mount at /code (default: pwd)
 #   OSV_RESULTS            JSON output path (default: osv-results.json)
 #   OSV_OUTPUT             Scanner log path (default: osv-output.txt)
@@ -127,17 +128,13 @@ if [[ "${PYTHON_RC}" -ne 0 ]]; then
 	exit "${PYTHON_RC}"
 fi
 
-log_info "Pulling Lintro image: ${LINTRO_IMAGE}"
-set +e
-PULL_OUTPUT="$(docker pull "${LINTRO_IMAGE}" 2>&1)"
-PULL_EC=$?
-set -e
-if [[ "${PULL_EC}" -ne 0 ]]; then
-	log_error "Failed to pull Lintro image ${LINTRO_IMAGE}: ${PULL_OUTPUT}"
+# shellcheck source=../lib/lintro-summary.sh
+source "$LIB_DIR/lintro-summary.sh"
+lintro_pull_image "$LINTRO_IMAGE" "${LINTRO_SOURCE-caller override}" || {
+	pull_status=$?
 	write_audit_github_output 0 1 0 1
-	exit "${PULL_EC}"
-fi
-printf '%s\n' "${PULL_OUTPUT}"
+	exit "$pull_status"
+}
 
 rm -f "${WORKSPACE}/${OSV_RESULTS}" "${WORKSPACE}/${OSV_OUTPUT}"
 
