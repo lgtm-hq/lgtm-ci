@@ -2,6 +2,7 @@
 """Post webhook JSON over HTTPS without exposing URLs or response text in logs."""
 
 import base64
+import ipaddress
 import json
 import math
 import os
@@ -61,12 +62,53 @@ def retry_delay(header: str, body: bytes, fallback: int, cap: int) -> int:
     return min(fallback, cap)
 
 
+def _ip_entry(entry: str, port: int) -> str | None:
+    """Unwrap a NO_PROXY network and discard entries for other ports."""
+    entry = entry.strip()
+    if entry.startswith("["):
+        match = re.fullmatch(r"\[([^]]+)\](/[0-9]+)?(?::([0-9]+))?", entry)
+        if not match:
+            return None
+        host, prefix, required = match.groups()
+        entry = host + (prefix or "")
+    elif entry.count(":") == 1 or ":" in entry.partition("/")[2]:
+        # A bare IPv6 address ends in a hextet, never a port. A colon
+        # following the CIDR prefix length is unambiguous in either family.
+        entry, _, required = entry.rpartition(":")
+    else:
+        return entry
+    return entry if required is None or required == str(port) else None
+
+
+def _bypass_proxy(target: SplitResult, proxies: dict[str, str]) -> bool:
+    """Match literal IPs without DNS and leave hostname rules to urllib."""
+    exclusions = proxies.get("no", "")
+    try:
+        address = ipaddress.ip_address(target.hostname or "")
+    except ValueError:
+        return bool(proxy_bypass_environment(target.netloc, proxies))
+
+    if exclusions.strip() == "*":
+        return True
+    for item in exclusions.split(","):
+        entry = _ip_entry(item, target.port or 443)
+        if not entry:
+            continue
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if network.version == address.version and address in network:
+            return True
+    return False
+
+
 def _connection(target: SplitResult, timeout: float | None) -> HTTPSConnection:
     """Connect directly or tunnel through the configured HTTP forward proxy."""
     proxies = getproxies_environment()
     address = proxies.get("https") or proxies.get("all")
     # Python 3.11+ verifies the target certificate and hostname in both cases.
-    if not address or proxy_bypass_environment(target.netloc, proxies):
+    if not address or _bypass_proxy(target, proxies):
         return HTTPSConnection(  # nosemgrep: httpsconnection-detected
             target.netloc, timeout=timeout
         )
@@ -184,9 +226,7 @@ def _post(target: SplitResult, payload: str, policy: Policy) -> tuple[int, str, 
     # on timeout or interpreter exit. A late connection fails the pre-POST check.
     threading.Thread(target=run, daemon=True).start()
     try:
-        reply = result.result(timeout=attempt.remaining())
-        attempt.remaining()
-        return reply
+        return result.result(timeout=attempt.remaining())
     except TimeoutError:
         attempt.abort()
         raise

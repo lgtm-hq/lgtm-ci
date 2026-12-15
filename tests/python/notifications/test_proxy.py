@@ -3,6 +3,7 @@
 
 import base64
 import shutil
+import socket
 import ssl
 import subprocess
 import threading
@@ -11,6 +12,8 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from assertpy import assert_that
@@ -30,11 +33,14 @@ class Traffic:
 
 @pytest.fixture(scope="module", name="certificate")
 def fixture_certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    """Trust only the two synthetic origin names, never the proxy IP."""
+    """Trust only the synthetic origin names and addresses, never the proxy IP."""
     folder = tmp_path_factory.mktemp("notify")
     cert, key = folder / "cert.pem", folder / "key.pem"
     key_options = ["-newkey", "rsa:2048", "-nodes", "-keyout", str(key)]
-    names = ["-addext", "subjectAltName=DNS:localhost,DNS:notify.invalid"]
+    names = [
+        "-addext",
+        "subjectAltName=DNS:localhost,DNS:notify.invalid,IP:10.1.2.3,IP:fd00::1",
+    ]
     subprocess.run(
         [
             shutil.which("openssl") or "openssl",
@@ -167,6 +173,64 @@ def test_no_proxy(
     assert_that(cli.deliver.send(url=traffic.origin, payload="{}")).is_true()
     assert_that(traffic.tunnels).is_empty()
     assert_that(traffic.posts).is_equal_to([("/direct", None)])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("10.1.2.3", "10.0.0.0/8", True),
+        ("10.1.2.3", "invalid, fd00::/8, 10.1.2.99/24 ", True),
+        ("10.1.2.3", "10.1.2.3:443", True),
+        ("10.1.2.3:8443", "10.0.0.0/8:8443", True),
+        ("10.1.2.3", "10.0.0.0/8:8443", False),
+        ("10.1.2.3:8443", "10.1.2.3:443", False),
+        ("10.1.2.3", "10.2.0.0/16,::/0", False),
+        ("10.1.2.3", ("10.0.0.0/8", "192.0.2.0/24"), False),
+        ("10.1.2.3", ("192.0.2.0/24", "10.0.0.0/8"), True),
+        ("[fd00::1]", "fd00::1", True),
+        ("[fd00::1]", "[fd00::1]", True),
+        ("[fd00::1]", "fd00::/8", True),
+        ("[fd00::1]", "[fd00::]/8", True),
+        ("[fd00::1]:8443", "[fd00::/8]:8443", True),
+        ("[fd00::1]", "fd00::/8:8443", False),
+        ("[fd00::1]:8443", "[fd00::1]:8443", True),
+        ("[fd00::1]:8443", "[fd00::1]:443", False),
+        ("[fd00::1]", "fd00::1:443", False),
+        ("[fd00::1]", "fd01::/16,0.0.0.0/0", False),
+        ("[fd00::1]", "*", True),
+    ],
+)
+def test_ip_bypass(
+    cli: ModuleType,
+    traffic: Traffic,
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, str | tuple[str, str], bool],
+) -> None:
+    """Route excluded IPs to local TLS and all other requests to a denying proxy."""
+    authority, exclusions, direct = case
+    resolve = socket.getaddrinfo
+    origin_port = urlsplit(traffic.origin).port
+
+    def loopback(host: str, port: int, *args: Any, **kwargs: Any) -> object:
+        """Keep both destinations on loopback while preserving TLS verification."""
+        if host in ("10.1.2.3", "fd00::1"):
+            return resolve("127.0.0.1", origin_port, *args, **kwargs)
+        assert_that(host).is_equal_to("127.0.0.1")
+        return resolve(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", loopback)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://{traffic.proxy}")
+    monkeypatch.setenv("NOTIFY_MAX_ATTEMPTS", "1")
+    if isinstance(exclusions, tuple):
+        monkeypatch.setenv("NO_PROXY", exclusions[0])
+        monkeypatch.setenv("no_proxy", exclusions[1])
+    else:
+        monkeypatch.setenv("NO_PROXY", exclusions)
+    traffic.reject = True
+    sent = cli.deliver.send(url=f"https://{authority}/direct", payload="{}")
+    assert_that(sent).is_equal_to(direct)
+    assert_that(traffic.tunnels).is_length(0 if direct else 1)
+    assert_that(traffic.posts).is_equal_to([("/direct", None)] if direct else [])
 
 
 def test_proxy_failure(

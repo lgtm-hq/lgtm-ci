@@ -7,7 +7,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -289,6 +289,30 @@ def test_transport_diagnostics(
     assert_that(captured.err).contains("transport error").does_not_contain(URL)
     assert_that(hook.sleeps).is_equal_to([2, 4])
     assert_that(hook.output.read_bytes()).is_equal_to(b"delivered=false\n")
+
+
+def test_completed_reply(
+    cli: ModuleType, hook: Webhook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep a timely 204 even if the caller resumes after the deadline."""
+    now = 0.0
+    result = Future.result
+
+    def resume_late(
+        future: Future[tuple[int, str, bytes]], timeout: float | None = None
+    ) -> tuple[int, str, bytes]:
+        """Advance the clock only after the real HTTP exchange has completed."""
+        nonlocal now
+        reply = result(future, timeout)
+        now += 31
+        return reply
+
+    monkeypatch.setattr(cli.deliver, "monotonic", lambda: now)
+    monkeypatch.setattr(Future, "result", resume_late)
+    hook.statuses = [204] * 3
+    assert_that(cli.deliver.send(url=URL, payload="{}")).is_true()
+    assert_that(hook.requests).is_length(1)
+    assert_that(hook.sleeps).is_empty()
 
 
 @pytest.mark.parametrize("background", [False, True])
