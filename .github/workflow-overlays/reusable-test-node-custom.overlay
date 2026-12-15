@@ -141,6 +141,8 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ aggregate-outputs
       passed: ${{ needs.test.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      # The test job's own result for the comment job (#1787).
+      test-result: ${{ needs.test.result }}
 
 @@ aggregate-steps
       - name: Aggregate matrix custom test results

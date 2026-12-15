@@ -2498,6 +2498,8 @@ jobs:
       tests-xpassed: ${{ steps.aggregate.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.aggregate.outputs.coverage-percent }}
       passed: ${{ needs.test-vitest.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      # The test job's own result for the comment job (#1787).
+      test-result: ${{ needs.test-vitest.result }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags

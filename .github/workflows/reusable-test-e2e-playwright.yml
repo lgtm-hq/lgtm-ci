@@ -1111,9 +1111,14 @@ jobs:
         || (inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
         || format('playwright-results-{0}', github.run_id)) }}
       results-expected-count: "1"
+      # The producer's own result (#1787): a cancelled or never-started test
+      # job stays cancelled or skipped, so a comment without results says
+      # what happened instead of FAILED.
       job-result: >-
         ${{ needs.test.result == 'success'
-        && needs.test.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        && (needs.test.outputs.passed == 'true' && 'success' || 'failure')
+        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
+        && needs.test.result
+        || 'failure' }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

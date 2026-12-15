@@ -2592,6 +2592,8 @@ jobs:
       tests-xpassed: ${{ steps.aggregate.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.aggregate.outputs.coverage-percent }}
       passed: ${{ needs.test-vitest.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      # The test job's own result for the comment job (#1787).
+      test-result: ${{ needs.test-vitest.result }}
       # lgtm-ci-overlay:aggregate-outputs:end
 
     env:
@@ -3246,10 +3248,20 @@ jobs:
       coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
       coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
       # lgtm-ci-overlay:summary-results-inputs:end
+      # The producer's own result (#1787): a failed or cancelled prepare job,
+      # then a cancelled or never-started test job, before the aggregate's
+      # verdict, which fails for both. A comment without results then says
+      # what happened instead of FAILED.
       job-result: >-
-        ${{ needs.aggregate-tests.result == 'success'
-        && needs.aggregate-tests.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || (needs.aggregate-tests.outputs.test-result == 'cancelled'
+        || needs.aggregate-tests.outputs.test-result == 'skipped')
+        && needs.aggregate-tests.outputs.test-result
+        || needs.aggregate-tests.result == 'success'
+        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
+        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
+        || 'failure' }}
       coverage-enabled: ${{ inputs.coverage }}
       rich-coverage-comment: ${{ inputs.coverage }}
       # Same resolution as the test job's upload (#1091): explicit

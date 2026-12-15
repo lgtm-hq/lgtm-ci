@@ -3454,7 +3454,8 @@ jobs:
   # lgtm-ci-readonly:omit:begin
 
   publish-test-summary:
-    needs: [test, aggregate]
+    # shard-setup and test-sharded are listed for job-result only (#1787).
+    needs: [test, shard-setup, test-sharded, aggregate]
     if: >-
       always()
       && github.event_name == 'pull_request'
@@ -3485,9 +3486,14 @@ jobs:
       results-expected-count: "1"
       coverage-enabled: ${{ inputs.coverage }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
+      # The producer's own result (#1787): with shards, a failed or cancelled
+      # shard-setup job, then a cancelled shard, before the aggregate's
+      # result, which fails for both; without shards, the test job's result.
       job-result: >-
-        ${{ needs.aggregate.result != 'skipped'
-        && needs.aggregate.result
+        ${{ (needs.shard-setup.result == 'failure' || needs.shard-setup.result == 'cancelled')
+        && needs.shard-setup.result
+        || needs.test-sharded.result == 'cancelled' && 'cancelled'
+        || needs.aggregate.result != 'skipped' && needs.aggregate.result
         || needs.test.result }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

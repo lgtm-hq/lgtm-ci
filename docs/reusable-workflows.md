@@ -458,11 +458,14 @@ jobs:
       comment-marker: node-test-results
       results-artifact-pattern: node-results-*
       # A job can go red after it set passed (e.g. the harden-runner
-      # recheck, #1203): require its result as well.
+      # recheck, #1203): require its result as well. A cancelled or skipped
+      # job keeps that result (#1787).
       job-result: >-
         ${{ needs.test.result == 'success'
-        && needs.test.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        && (needs.test.outputs.passed == 'true' && 'success' || 'failure')
+        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
+        && needs.test.result
+        || 'failure' }}
 ```
 
 This posts the plain results table. When `results-artifact-pattern` matches no
@@ -477,6 +480,8 @@ in the caller's checkout is never read. Pass the producer's own
 `needs.<job>.result` to keep a cancelled or skipped status. The publisher only
 runs when its job's `if:` admits it: after the whole workflow run is cancelled,
 a job guarded by `!cancelled()` does not run, so that run posts no comment.
+What each facade passes, and when its comment job runs:
+[Test summary without results](#test-summary-without-results-1787).
 
 For the facade's rich coverage comment
 (`coverage: true`, single Node version), also pass what the facade's own
@@ -1581,6 +1586,51 @@ status is `NO COUNTS`, never a pass.
 
 Quality lint-only checks use `reusable-quality-lint.yml`; PR lint summaries use
 `reusable-publish-quality-summary.yml` (called directly by the caller workflow).
+
+### Test summary without results (#1787)
+
+The test reusables pass the publisher the exact results artifact name (or
+the prefix glob of a matrix and its expected count) and their producer's
+own result. The publisher downloads that name from the same workflow run
+only, so the documents it reads come from the run and commit its error
+messages name. When no artifact matches:
+
+- `failure`, `cancelled` or `skipped`: the comment keeps that status, says the
+  results are unavailable, and shows no counts and no coverage percentage.
+- `success`: the publisher fails and names the artifact, the run and the
+  commit.
+
+A test job that fails before any test runs, for example while installing
+dependencies, may still upload a document (the Python facade's parser always
+writes one). That document has status `error` and no counts, so the comment
+says `FAILED` and `Test counts unavailable`, or `NO COUNTS` for a job that did
+not fail, and never shows a pass. A job that uploads nothing falls under the
+rules above. A document that breaks the schema, or a download with fewer or
+more documents than expected, fails the publisher whatever the result.
+
+Which producer states reach the comment job, and the `job-result` each
+facade passes:
+
+| Facade                                                      | The comment job runs when                                         | `job-result`                                                                                                                                                     |
+| ----------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reusable-test-python.yml`, `reusable-rust-test.yml`        | the test job succeeded or failed (not on `pipeline-skip`, Python) | `success` when the aggregate passed, otherwise `failure`                                                                                                         |
+| `reusable-test-node.yml`, `reusable-test-node-custom.yml`   | the aggregate job ran, whatever the test job did                  | `failure` or `cancelled` from `prepare`; then `cancelled` or `skipped` from the test job; then `success` when the aggregate passed, else its result or `failure` |
+| `reusable-test-shell.yml`                                   | always                                                            | with shards: `failure` or `cancelled` from `shard-setup`, then `cancelled` from a shard, then the aggregate's result; without: the test job's result             |
+| `reusable-test-e2e-playwright.yml`, `reusable-coverage.yml` | always                                                            | `success` when the job passed, `cancelled` or `skipped` as the job ended, otherwise `failure`                                                                    |
+| `reusable-site-quality.yml`                                 | always, with `vitest-json-path` set                               | the test job's result                                                                                                                                            |
+
+All of them also need a pull request from the same repository,
+`publish-test-summary: true`, and, with `draft-pr-skip`, a ready PR. So the
+Python and Rust facades post no comment when the test job was cancelled or
+never started (a failed `prepare` job).
+
+Cancelling the whole workflow run limits this further. On a cancel, GitHub
+evaluates each job's `if:` again and cancels the jobs whose condition no
+longer holds. The facades' comment jobs start with `always()`, so they can
+still run; a caller's own comment job guarded by `!cancelled()` or by the
+default `success()` does not. A force cancel stops every job. A comment after
+a cancelled run is therefore never guaranteed: the run may post a `CANCELLED`
+comment without results, or no comment at all.
 
 ### PR comment run history (`comment-history`, #1346)
 

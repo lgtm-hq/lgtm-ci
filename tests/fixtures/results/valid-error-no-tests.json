@@ -1,0 +1,9 @@
+{
+  "tool": "pytest",
+  "status": "error",
+  "counts": { "passed": 0, "failed": 0, "skipped": 0, "total": 0 },
+  "duration_ms": 0,
+  "artifacts": [],
+  "source": { "runner": "run-pytest", "version": "unknown" },
+  "matrix": { "key": "python-version", "value": "3.12" }
+}

@@ -2268,6 +2268,8 @@ jobs:
       contents: read
     outputs:
       passed: ${{ needs.test.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      # The test job's own result for the comment job (#1787).
+      test-result: ${{ needs.test.result }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -2884,10 +2886,20 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      # The producer's own result (#1787): a failed or cancelled prepare job,
+      # then a cancelled or never-started test job, before the aggregate's
+      # verdict, which fails for both. A comment without results then says
+      # what happened instead of FAILED.
       job-result: >-
-        ${{ needs.aggregate-tests.result == 'success'
-        && needs.aggregate-tests.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || (needs.aggregate-tests.outputs.test-result == 'cancelled'
+        || needs.aggregate-tests.outputs.test-result == 'skipped')
+        && needs.aggregate-tests.outputs.test-result
+        || needs.aggregate-tests.result == 'success'
+        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
+        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
+        || 'failure' }}
       coverage-enabled: ${{ inputs.coverage }}
       rich-coverage-comment: ${{ inputs.coverage }}
       # Same resolution as the test job's upload (#1091): explicit

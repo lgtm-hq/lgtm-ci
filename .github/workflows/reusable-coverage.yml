@@ -969,10 +969,15 @@ jobs:
       coverage-threshold-branches: ${{ inputs.threshold-branches }}
       coverage-threshold-functions: ${{ inputs.threshold-functions }}
       coverage-threshold-statements: ${{ inputs.threshold-statements }}
+      # The producer's own result (#1787): a cancelled or never-started test
+      # job stays cancelled or skipped, so a comment without results says
+      # what happened instead of FAILED.
       job-result: >-
         ${{ needs.coverage.result == 'success'
-        && needs.coverage.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        && (needs.coverage.outputs.passed == 'true' && 'success' || 'failure')
+        || (needs.coverage.result == 'cancelled' || needs.coverage.result == 'skipped')
+        && needs.coverage.result
+        || 'failure' }}
       rich-coverage-comment: true
       coverage-artifact-name: ${{ inputs.coverage-artifact-name }}
       coverage-file: ${{ needs.coverage.outputs.merged-coverage-file }}
