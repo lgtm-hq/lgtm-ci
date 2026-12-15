@@ -1,0 +1,13 @@
+name: Null containers
+
+on:
+  workflow_call:
+    outputs: null
+
+concurrency: null
+
+jobs:
+  empty:
+    runs-on: ubuntu-latest
+    if: null
+    steps: null

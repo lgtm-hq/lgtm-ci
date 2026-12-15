@@ -92,3 +92,14 @@ def test_composite_steps(install_fixture: Installer) -> None:
     assert_that(action.step_field("Finish", "working-directory")).is_equal_to("")
     assert_that(action.step_field("Prepare", "working-directory")).is_same_as(MISSING)
     assert_that(action.step_if("Prepare", job="verify")).is_same_as(MISSING)
+
+
+def test_null_containers_return_missing(install_fixture: Installer) -> None:
+    """Explicitly null intermediate mappings yield MISSING without hiding leaf nulls."""
+    workflow = Workflow(
+        install_fixture("workflows/null-containers.yml", "workflow.yml")
+    )
+    assert_that(workflow.output_expr("result")).is_same_as(MISSING)
+    assert_that(workflow.concurrency_field("group")).is_same_as(MISSING)
+    assert_that(workflow.step_field("Run", "run", job="empty")).is_same_as(MISSING)
+    assert_that(workflow.job_if("empty")).is_none()
