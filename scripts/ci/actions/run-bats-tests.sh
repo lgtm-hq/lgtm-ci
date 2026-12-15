@@ -29,6 +29,8 @@
 #   PARALLEL - Number of parallel jobs (optional, must be a positive integer).
 #              Under run-coverage, PARALLEL > 1 is ignored (kcov + parallel BATS
 #              is deadlock-prone); non-coverage runs still honor it.
+#   SHARD_PLAN - Setup's hash sentinel (default) or immutable duration plan.
+#   WORKING_DIRECTORY - Repo-relative path prefix used by the duration plan.
 #   SHARD_INDEX - Coverage shard index (run-coverage, default 0). Must satisfy
 #              0 <= SHARD_INDEX < SHARD_TOTAL. Invalid values warn and fall
 #              back to 0/1 (same style as PARALLEL).
@@ -725,9 +727,22 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		exit 1
 	fi
 
-	# cksum(path) % N assignment. SHARD_TOTAL=1 skips filtering so the bats
-	# argv stays byte-for-byte today's list (#874).
-	if [[ "$SHARD_TOTAL" -gt 1 ]]; then
+	# Only setup can fall back to hash. A stale plan in one leg must fail
+	# before kcov, or that leg could overlap another and leave files unrun.
+	if [[ "$SHARD_TOTAL" -gt 1 && "${SHARD_PLAN-hash}" != hash ]]; then
+		if ! selected="$(printf '%s\n' "${TEST_FILES[@]}" |
+			python3 -I "$SCRIPT_DIR/bats_sharding.py" select)"; then
+			github_annotation "::error::Could not apply the coverage shard plan"
+			exit 1
+		fi
+		TEST_FILES=()
+		if [[ -n "$selected" ]]; then
+			while IFS= read -r test_file; do
+				TEST_FILES+=("$test_file")
+			done <<<"$selected"
+		fi
+	elif [[ "$SHARD_TOTAL" -gt 1 ]]; then
+		# Preserve cksum(path) % N and the single-shard argv (#874).
 		filtered_files=()
 		for test_file in "${TEST_FILES[@]}"; do
 			shard=$(($(printf '%s' "$test_file" | cksum | cut -d' ' -f1) % SHARD_TOTAL))
@@ -743,7 +758,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		fi
 	fi
 
-	# Empty shard (every file hashed elsewhere) is success with 0 tests — do
+	# Empty shard (every file assigned elsewhere) is success with 0 tests — do
 	# not reuse the "No .bats files found" error.
 	if [[ ${#TEST_FILES[@]} -eq 0 ]]; then
 		echo "coverage-plan shard=${SHARD_INDEX}/${SHARD_TOTAL} empty"

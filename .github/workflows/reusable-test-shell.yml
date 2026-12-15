@@ -66,13 +66,21 @@ on:
       coverage-shards:
         description: >-
           kcov v43 cannot merge bash coverage across invocations, so each shard
-          is one kcov process over a cksum-partitioned .bats subset. Fan-in
+          is one kcov process over a partition of the .bats files. Fan-in
           merges Cobertura XML (max per-line hits) and enforces the threshold.
           Default 1 is today's single-job path. Values > 1 require coverage:
           true; the non-coverage run-tests path never shards.
         required: false
         type: number
         default: 1
+      shard-strategy:
+        description: >-
+          Coverage shard assignment, hash (default) or duration. Duration uses
+          a reviewed default-branch snapshot of per-file BATS times. Missing
+          or unusable history selects hash for the entire matrix.
+        required: false
+        type: string
+        default: "hash"
       upload-coverage:
         description: "Upload coverage report as artifact"
         required: false
@@ -803,6 +811,11 @@ jobs:
         env:
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-artifact-prefix.sh
+      - name: Validate shard strategy
+        shell: bash
+        env:
+          SHARD_STRATEGY: ${{ inputs.shard-strategy }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/bats_sharding.py validate
       # Bounded (#886): a wedged clone or install fails here with logs
       # instead of riding until the runner is killed. git only, no apt.
       - name: Install BATS and helpers
@@ -1134,6 +1147,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      plan: ${{ steps.assignment.outputs.plan }}
     env:
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
@@ -1527,6 +1541,8 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The PR merge commit's first parent holds the reviewed snapshot.
+          fetch-depth: ${{ inputs.shard-strategy == 'duration' && 2 || 1 }}
           persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
@@ -1611,6 +1627,28 @@ jobs:
           STEP: coverage-shards
           SHARD_TOTAL: ${{ inputs.coverage-shards }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/generate-matrix.sh
+      - name: Plan coverage shards
+        id: assignment
+        shell: bash
+        env:
+          SHARD_STRATEGY: ${{ inputs.shard-strategy }}
+          SHARD_TOTAL: ${{ inputs.coverage-shards }}
+          TEST_PATH: ${{ inputs.test-path }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # Only read the immutable default-branch commit from this event.
+          SNAPSHOT_SHA: >-
+            ${{ !github.event.repository.fork && (
+            github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
+            && github.event.pull_request.base.sha ||
+            github.event_name == 'merge_group'
+            && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            && github.event.merge_group.base_sha ||
+            github.event_name == 'push'
+            && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            && github.sha) || '' }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/bats_sharding.py plan
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -2276,6 +2314,8 @@ jobs:
           COVERAGE_DIR: coverage-report
           COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
+          SHARD_PLAN: ${{ needs.shard-setup.outputs.plan || 'invalid' }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: ${{ inputs.coverage-shards }}
           KCOV_SUITE_TIMEOUT_MINUTES: "15"
@@ -3286,8 +3326,8 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Stable name: duration-based shard assignment reads it from the
-          # latest default-branch run. Kept 90 days so a quiet stretch
+          # Stable name: refresh the reviewed duration snapshot from a
+          # successful default-branch push. Kept 90 days so a quiet stretch
           # without merges does not leave it with no data; the file is a
           # few kilobytes. No file (the merge found no data and warned)
           # uploads nothing.

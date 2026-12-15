@@ -74,6 +74,7 @@ jobs:
       # YAML (#1450), so they count toward the floor.
       coverage-include-path: scripts/ci/lib,scripts/ci/bootstrap,.github/actions/checkout-and-harden
       coverage-shards: 8
+      shard-strategy: duration
       upload-coverage: true
       # Keep earlier runs of the test summary under the latest one (#1346).
       comment-history: true

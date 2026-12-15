@@ -2034,3 +2034,61 @@ EOF2
 	run grep -c -- '--version' "$BATS_CALLS"
 	assert_output "0"
 }
+
+# Give setup a local, immutable snapshot without a network or Git checkout.
+_duration_plan() {
+	cat >"$MOCK_BIN/git" <<'GIT'
+#!/usr/bin/env bash
+case "$2" in
+-s) echo 512 ;;
+blob)
+	printf '{"schema_version":1,"sha":"%s","run_id":42,"run_attempt":1,"repository":"example/repo","branch":"main","workflow":"example/repo/ci.yml","artifact":"shell-bats-durations","event":"push","conclusion":"success","durations":{"tests/alpha.bats":1,"tests/beta.bats":3,"tests/gone.bats":9}}\n' "$SNAPSHOT_SHA"
+	;;
+*) exit 1 ;;
+esac
+GIT
+	chmod +x "$MOCK_BIN/git"
+	export WORKING_DIRECTORY=.
+	(
+		cd "$BATS_TEST_TMPDIR" || exit 1
+		env SHARD_STRATEGY=duration SHARD_TOTAL=3 TEST_PATH=tests \
+			SNAPSHOT_SHA="$(printf '%040d' 1)" ARTIFACT_PREFIX=shell \
+			DEFAULT_BRANCH=main GITHUB_REPOSITORY=example/repo GITHUB_WORKFLOW_REF=example/repo/ci.yml@main \
+			python3 -I "$PROJECT_ROOT/scripts/ci/actions/bats_sharding.py" plan
+	)
+	SHARD_PLAN="$(sed -n 's/^plan=//p' "$GITHUB_OUTPUT")"
+	export SHARD_PLAN
+	[[ "$SHARD_PLAN" == "["* ]]
+}
+
+@test "run-coverage: duration uses setup's partition on retry, including empty shards" {
+	_duration_plan
+	local attempt
+	for attempt in 1 2; do
+		run run_coverage STEP=run-coverage TEST_PATH=tests SHARD_TOTAL=3 SHARD_INDEX=0 GITHUB_RUN_ATTEMPT="$attempt"
+		assert_success
+		assert_output --partial "coverage-start suite files=1"
+		run cat "$BATS_TEST_TMPDIR/bats-files.txt"
+		assert_output "tests/beta.bats"
+	done
+	run run_coverage STEP=run-coverage TEST_PATH=tests SHARD_TOTAL=3 SHARD_INDEX=1
+	assert_success
+	run cat "$BATS_TEST_TMPDIR/bats-files.txt"
+	assert_output "tests/alpha.bats"
+	run run_coverage STEP=run-coverage TEST_PATH=tests SHARD_TOTAL=3 SHARD_INDEX=2
+	assert_success
+	assert_output --partial "coverage-plan shard=2/3 empty"
+	assert [ -f "$COVERAGE_DIR/EMPTY_SHARD" ]
+	assert [ -f "$COVERAGE_DIR/shard-complete.json" ]
+	run cat "$BATS_TEST_TMPDIR/bats-report.tap"
+	assert_output "1..0"
+}
+
+@test "run-coverage: changed discovery fails before kcov instead of switching one leg to hash" {
+	_duration_plan
+	: >"$BATS_TEST_TMPDIR/tests/new.bats"
+	run run_coverage STEP=run-coverage TEST_PATH=tests SHARD_TOTAL=3 SHARD_INDEX=0
+	assert_failure
+	assert_output --partial "BATS discovery or shard plan changed"
+	assert [ ! -s "$BATS_CALLS" ]
+}

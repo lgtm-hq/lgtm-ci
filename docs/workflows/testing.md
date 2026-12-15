@@ -219,7 +219,7 @@ not the generated file.
 BATS tests with optional kcov coverage. `coverage-shards` (default `1`)
 keeps today's single job named `job-name`. When `coverage: true` and
 `coverage-shards > 1`, each shard runs a subset of `.bats` files
-(`cksum(path) % N`) and a fan-in job named `job-name` merges TAP totals
+(`cksum(path) % N` by default) and a fan-in job named `job-name` merges TAP totals
 plus Cobertura XML (max per-line hits) and enforces `coverage-threshold`.
 kcov v43 cannot merge bash coverage itself, so do not pass `kcov --merge`.
 Shard TAP/coverage artifacts are named
@@ -254,7 +254,8 @@ jobs:
 **Inputs:** `bats-version` (default empty; script pin in
 `run-bats-tests.sh`), `test-path` (default
 `tests/bats`), `coverage` (default false), `coverage-threshold` (default
-0), `coverage-shards` (default 1), `upload-coverage` (default false),
+0), `coverage-shards` (default 1), `shard-strategy` (default `hash`),
+`upload-coverage` (default false),
 `parallel` (default 1; ignored under kcov), `comment-marker` (default
 `shell-test-results`; unique per invocation in the same run so the PR
 comments do not mix), `artifact-prefix` (default `shell`; unique per
@@ -338,12 +339,105 @@ allows the Actions cache storage host itself (its pre step logs
 `Adding cacheHost: ...` under the `shell-test` preset), as it does for the
 Playwright browser cache (#1433).
 
+#### Choosing a coverage shard strategy
+
+`shard-strategy` accepts `hash` (default) or `duration`. It only affects sharded
+coverage. This repository sets `duration` for its eight shards. Each nonempty shard
+still runs one serial kcov process with a 15-minute suite limit.
+
+With `duration`, the matrix setup job reads one reviewed
+`.github/<artifact-prefix>-bats-durations.json` from the **calling repository**.
+It reads the Git blob at the event's default-branch commit, the base SHA on a
+pull request or merge group targeting that branch, or the pushed SHA on the
+default branch. A PR editing the file cannot supply its own history. Its first
+run before the snapshot lands uses hash. This needs only the existing checkout
+and no Actions API access at setup time.
+
+Setup uses the current checkout's discovered paths. It ignores removed paths,
+gives unrecorded paths the median of the remaining measurements, sorts by
+decreasing time then repository path, and assigns each file to the lightest
+shard, breaking ties by lowest index. Setup passes one assignment and a digest
+of the sorted paths to every leg. The leg verifies its own discovery, then
+filters the original BATS arguments in order. A retry reuses this assignment.
+A missing plan or mismatched discovery fails the leg to prevent gaps or overlap.
+An assigned empty shard still writes its zero-test TAP and completion markers.
+
+Setup selects `cksum(path) % N` for the whole matrix on a missing or invalid
+snapshot, no positive matching measurements, a fork repository, an unsupported
+event, or a base commit outside the shallow checkout. The same applies above
+2 MiB of snapshot data or 96 KiB of plan data. The job log identifies the
+source run and attempt or announces the fallback. No leg fetches history.
+
+##### Refreshing the reviewed snapshot
+
+The initial snapshot comes from the merged `shell-bats-durations` artifact of
+[CI run 49488280837](https://github.com/lgtm-hq/lgtm-ci/actions/runs/49488280837),
+attempt 1, a successful push to `main` at `7b8f89fb` on 2026-12-15. All 439 paths
+had timings. The snapshot stays fixed until a reviewed change replaces it.
+Refresh after substantial suite or runner changes. A file can become slower
+without changing its path, and the measurements exclude per-file setup costs.
+
+To refresh this repository, run the following from the root with read access to
+Actions. For another caller, substitute its repository, default branch, workflow
+and artifact prefix throughout. Verify the run and review the diff before merging.
+The review establishes provenance. Runtime checks validate the recorded identity
+and data without contacting GitHub or independently authenticating the artifact.
+
+```bash
+repo=lgtm-hq/lgtm-ci
+dir="$(mktemp -d)"
+run_id="$(gh run list -R "$repo" --workflow ci.yml --branch main --event push \
+  --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh api "repos/$repo/actions/runs/$run_id" > "$dir/run.json"
+gh run download "$run_id" -R "$repo" --name shell-bats-durations --dir "$dir"
+jq -e --slurpfile run "$dir/run.json" '
+  $run[0] as $r |
+  select($r.event == "push" and $r.conclusion == "success" and
+    $r.head_branch == "main" and $r.path == ".github/workflows/ci.yml" and
+    $r.repository.full_name == "lgtm-hq/lgtm-ci" and
+    $r.head_repository.id == $r.repository.id and ($r.repository.fork | not) and
+    .schema_version == 1 and (.durations | length) > 0 and
+    .sha == $r.head_sha and .run_id == $r.id and .run_attempt == $r.run_attempt) |
+  {repository: $r.repository.full_name, branch: $r.head_branch,
+   workflow: ($r.repository.full_name + "/" + $r.path),
+   artifact: "shell-bats-durations", event: $r.event, conclusion: $r.conclusion,
+   schema_version, sha, run_id, run_attempt, durations}
+' "$dir/bats-durations.json" > "$dir/snapshot.json" &&
+  cp "$dir/snapshot.json" .github/shell-bats-durations.json
+```
+
+##### Measuring the rollout
+
+The initial snapshot's eight hash shards took 405–822 seconds of wall time.
+Replaying the **same per-file weights** gives 251.668–569.554 seconds per hash
+shard and 411.214–411.240 per duration shard. These sums omit overhead and
+runner variation. They motivate the opt-in but cannot establish a wall-time gain.
+
+The pre-change sample covers ten successful first-attempt `ci.yml` PR runs
+on 2026-12-14 and 2026-12-15 with eight hash shards. Median elapsed time
+(`run_started_at` to `updated_at`) was 25 min 39 s. Summed elapsed time of
+all non-skipped jobs was 1,159.77 job-minutes across the ten runs, before
+billing rounding. Median spread was 125.25% using
+`100 × (slowest / fastest − 1)` on the eight **Run BATS tests with coverage**
+step times in each run.
+
+Run IDs for reproduction with the Actions workflow runs and jobs APIs are
+`49288978439`, `49300496948`, `49307499073`, `49315131930`, `49318429219`,
+`49321269459`, `49331299011`, `49339731418`, `49488607400` and `49490340477`.
+
+Keep [#1429](https://github.com/lgtm-hq/lgtm-ci/issues/1429) open. Collect
+ten comparable PR runs that actually used duration, report each spread and
+compare median elapsed time and total job-minutes on the issue. The target
+is below 15% spread across ten runs. The four-shard comparison uses identical
+coverage fixtures. Live duration results and a comparable four-shard cost
+baseline are unavailable.
+
 #### Per-file BATS durations
 
 On the sharded coverage path (`coverage: true`, `coverage-shards` above 1),
 a push to the repository's default branch also records how long each
-`.bats` file took (#1422). Later work uses it to assign shards by duration
-instead of by path hash. Pull requests, merge queue runs, forks, the
+`.bats` file took (#1422). The merged map supplies the snapshot above.
+Pull requests, merge queue runs, forks, the
 single-job path and runs with a `test-filter` record nothing.
 
 - **Artifact:** `<artifact-prefix>-bats-durations` (`shell-bats-durations`
@@ -584,20 +678,20 @@ Paths are relative to the repository root: with a `working-directory`
 other than `.`, it is the prefix of every key.
 
 Fetching and trusting the file. A job that reads it needs `actions: read`
-(the GitHub CLI uses `GH_TOKEN`). Take the latest push run of the calling
+(the GitHub CLI uses `GH_TOKEN`). Take the latest successful push run of the calling
 workflow on the default branch, then download the artifact:
 
 ```bash
 run_id="$(gh run list --workflow ci.yml --branch main --event push \
-  --status completed --limit 1 --json databaseId --jq '.[0].databaseId')"
+  --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
 gh run download "$run_id" --name shell-bats-durations --dir durations
 # or, with the REST API:
 gh api "repos/{owner}/{repo}/actions/runs/$run_id/artifacts" \
   --jq '.artifacts[] | select(.name == "shell-bats-durations" and (.expired | not))'
 ```
 
-When the latest default-branch run has no artifact, or lists the files you
-need under `missing`, walk back a few runs (raise `--limit` and try each
+When the latest successful default-branch push has no artifact, or lists the files you
+need under `missing`, walk back a few successful pushes (raise `--limit` and try each
 run id in turn) before falling back to having no data.
 
 Then check what you read:

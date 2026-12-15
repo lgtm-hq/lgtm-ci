@@ -95,3 +95,61 @@ def test_aggregate_publishes_durations_on_main_only(workflow: str) -> None:
     assert_that(warn["if"]).contains("steps.upload-durations.outcome == 'failure'")
     assert_that([download_at, merge_at, upload_at, warn_at, recheck_at]).is_sorted()
     assert_that(recheck_at).is_equal_to(len(steps) - 1)
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    ["reusable-test-shell.yml", "reusable-test-shell-run.yml"],
+)
+def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
+    """A PR cannot supply history and an absent setup output fails closed."""
+    jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+    setup = jobs["shard-setup"]
+    assert_that(setup["permissions"]).is_equal_to({"contents": "read"})
+    validation = _by_name(jobs["test"]["steps"], "Validate shard strategy")[1]
+    assert_that(validation["run"]).ends_with("bats_sharding.py validate")
+    steps = setup["steps"]
+    checkout_at, checkout = _by_name(steps, "Checkout repository")
+    assert_that(checkout["with"]["fetch-depth"]).contains("'duration' && 2 || 1")
+    matrix_at = _by_name(steps, "Generate coverage shard matrix")[0]
+    plan_at, plan = _by_name(steps, "Plan coverage shards")
+    assert_that([checkout_at, matrix_at, plan_at]).is_sorted()
+    assert_that(plan["run"]).ends_with("bats_sharding.py plan")
+    assert_that(plan["env"]["SHARD_STRATEGY"]).is_equal_to(
+        "${{ inputs.shard-strategy }}"
+    )
+    source = plan["env"]["SNAPSHOT_SHA"]
+    for guard in (
+        "!github.event.repository.fork",
+        "github.base_ref == github.event.repository.default_branch",
+        "github.event.pull_request.base.sha",
+        "github.event.merge_group.base_ref",
+        "github.event.merge_group.base_sha",
+        "github.event_name == 'push'",
+        "github.ref == format('refs/heads/{0}', "
+        "github.event.repository.default_branch)",
+    ):
+        assert_that(source).contains(guard)
+    assert_that(source).does_not_contain("head.sha")
+    assert_that(setup["outputs"]["plan"]).is_equal_to(
+        "${{ steps.assignment.outputs.plan }}"
+    )
+    leg = jobs["test-sharded"]
+    assert_that(leg["needs"]).is_equal_to("shard-setup")
+    run = _by_name(leg["steps"], "Run BATS tests with coverage")[1]
+    assert_that(run["env"]["SHARD_PLAN"]).is_equal_to(
+        "${{ needs.shard-setup.outputs.plan || 'invalid' }}",
+    )
+    assert_that(run["env"]["KCOV_SUITE_TIMEOUT_MINUTES"]).is_equal_to("15")
+    assert_that(run["env"]).does_not_contain_key("SNAPSHOT_SHA", "SHARD_STRATEGY")
+    gate = _by_name(jobs["aggregate"]["steps"], "Fail if a coverage shard failed")[1]
+    assert_that(_condition(gate)).contains("needs.test-sharded.result != 'success'")
+
+
+def test_ci_opts_into_duration_with_eight_shards() -> None:
+    """The repository retains its eight shards and coverage floor."""
+    jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    inputs = jobs["shell-tests"]["with"]
+    assert_that(inputs["coverage-shards"]).is_equal_to(8)
+    assert_that(inputs["shard-strategy"]).is_equal_to("duration")
+    assert_that(inputs["coverage-threshold"]).is_equal_to(84)
