@@ -210,8 +210,12 @@ def test_the_gate_and_the_comment_read_the_same_report(facade: Facade) -> None:
         assert_that(evidence).contains("inputs.coverage-threshold != 0")
         for metric in METRICS:
             assert_that(evidence).contains(f"inputs.coverage-threshold-{metric} == ''")
-        assert_that(evidence).ends_with(
-            "&& 'coverage/coverage-summary.json' || inputs.coverage-summary-file }}",
+        # Empty unless the gate judged the parser's percentage; then the
+        # staging step also gets that percentage, to stage the report only
+        # when the comment would show it.
+        assert_that(evidence).ends_with("&& 'coverage/coverage-summary.json' || '' }}")
+        assert_that(stage["env"]["GATE_LINE_PERCENT"]).is_equal_to(
+            "${{ steps.parse.outputs.coverage-percent }}",
         )
     elif facade.workflow == "reusable-test-python.yml":
         # The run's own report, in the format the comment is told.
@@ -305,19 +309,32 @@ def test_the_totals_summary_receives_every_threshold() -> None:
         )
 
 
-def test_the_publisher_selects_its_path_by_the_download_outcome() -> None:
-    """A tolerated download concludes success even when it failed: only its
-    outcome says whether the report is there."""
+def test_the_publisher_selects_its_path_by_the_report_check() -> None:
+    """A tolerated download concludes success even when it failed, and an
+    artifact can arrive without its report: one step answers both, from the
+    download's outcome, and the comment path follows it."""
     text = (WORKFLOWS / PUBLISHER).read_text(encoding="utf-8")
     assert_that(text).does_not_contain("steps.download-coverage.conclusion")
     steps = _load(PUBLISHER)["jobs"]["publish-test-summary"]["steps"]
+    ids = [step.get("id") for step in steps]
+    assert_that(ids.index("download-coverage")).is_less_than(
+        ids.index("coverage-report")
+    )
+    assert_that(ids.index("coverage-report")).is_less_than(ids.index("rich-coverage"))
+    check = next(step for step in steps if step.get("id") == "coverage-report")
+    assert_that(check["env"]["DOWNLOAD_OUTCOME"]).is_equal_to(
+        "${{ steps.download-coverage.outcome }}",
+    )
     rich = next(step for step in steps if step.get("id") == "rich-coverage")
+    assert_that(" ".join(str(check["env"]["COVERAGE_REPORT"]).split())).is_equal_to(
+        " ".join(str(rich["with"]["coverage-file"]).split()),
+    )
     assert_that(str(rich["if"])).contains(
-        "steps.download-coverage.outcome == 'success'"
+        "steps.coverage-report.outputs.available == 'true'",
     )
     summary = next(step for step in steps if step.get("id") == "generate-test-summary")
     assert_that(str(summary["if"])).contains(
-        "steps.download-coverage.outcome != 'success'",
+        "steps.coverage-report.outputs.available != 'true'",
     )
 
 

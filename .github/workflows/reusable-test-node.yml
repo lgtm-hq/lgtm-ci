@@ -1721,18 +1721,24 @@ jobs:
           COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
           COVERAGE: ${{ inputs.coverage }}
           # lgtm-ci-overlay:summary-gate-evidence:begin
-          # The report the coverage gate judged (#1775). With only the single
-          # line threshold the gate takes the parser's percentage, which the
-          # Parse results step reads from coverage/coverage-summary.json
-          # whatever coverage-summary-file says. The comment is staged from
-          # that report, so it never shows another file's numbers beside the
-          # gate's threshold. With a per-metric threshold the gate reads
-          # coverage-summary-file, and with no threshold nothing is gated.
+          # What the coverage gate judged (#1775). With only the single line
+          # threshold the gate takes the percentage the Parse results step
+          # reports, read from coverage/coverage-summary.json whatever
+          # coverage-summary-file says, and judges 0 when it reports none.
+          # The comment computes its own numbers from the staged report, so
+          # the staging step gets that report and that percentage: it stages
+          # the report only when the comment would show the percentage the
+          # gate judged, and otherwise stages none, which sends the comment
+          # to the test totals. With a per-metric threshold the gate reads
+          # coverage-summary-file itself, and with no threshold nothing is
+          # gated: GATE_EVIDENCE_FILE is then empty and coverage-summary-file
+          # is staged as always.
           GATE_EVIDENCE_FILE: >-
             ${{ inputs.coverage-threshold != 0 && inputs.coverage-threshold-lines == ''
             && inputs.coverage-threshold-branches == '' && inputs.coverage-threshold-functions == ''
             && inputs.coverage-threshold-statements == ''
-            && 'coverage/coverage-summary.json' || inputs.coverage-summary-file }}
+            && 'coverage/coverage-summary.json' || '' }}
+          GATE_LINE_PERCENT: ${{ steps.parse.outputs.coverage-percent }}
           # lgtm-ci-overlay:summary-gate-evidence:end
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage-test-summary.sh

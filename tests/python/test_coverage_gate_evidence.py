@@ -12,7 +12,11 @@ part ways:
   names another report than the one the parser reads;
 - a failed gate in ``reusable-coverage.yml``, whose merged report the comment
   needs to name the missed threshold;
-- a coverage artifact that never arrived, which the publisher tolerates;
+- a Node gate on the single line threshold whose parser reported no
+  percentage at all, while the comment's reader computes one from the same
+  report;
+- a coverage artifact that never arrived, or arrived without its report,
+  which the publisher tolerates;
 - a Python run without a coverage report under an explicit line threshold
   of 0;
 - a negative single threshold, which must reach the gate's validation.
@@ -25,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -180,21 +185,54 @@ def _selected(with_: dict[str, str] | None) -> dict[str, str]:
     return with_ or {}
 
 
-def _publisher_rich_with(call: dict[str, str], download: str) -> dict[str, str] | None:
-    """Return the rich comment's ``with:`` for a publisher call, or ``None``
-    when the publisher takes the totals summary instead.
+def _upload(staged: Path, store: Path) -> None:
+    """Upload a staged directory as the workflows do: ``overwrite: true`` and
+    ``if-no-files-found: ignore``, so nothing staged leaves the artifact an
+    earlier attempt stored."""
+    if staged.is_dir() and any(path.is_file() for path in staged.rglob("*")):
+        shutil.rmtree(store, ignore_errors=True)
+        shutil.copytree(staged, store)
 
-    ``download`` is the coverage download's outcome. Its conclusion is always
-    ``success`` when it ran, because the step is tolerated.
+
+def _publish(call: dict[str, str], cwd: Path, store: Path) -> dict[str, str] | None:
+    """Run the publisher's download and its report check for a call.
+
+    ``store`` is the coverage artifact as stored, a directory that may not
+    exist. The download is a copy of it; the real check script then decides.
+
+    Returns:
+        The rich comment's ``with:``, or ``None`` when the publisher takes the
+        totals summary instead.
     """
+    document = _load(PUBLISHER)
     context = _workflow_inputs(PUBLISHER)
     context.update({f"inputs.{key}": value for key, value in call.items()})
     context["inputs.rich-coverage-comment"] = (
         call.get("rich-coverage-comment") == "true"
     )
-    context["steps.download-coverage.outcome"] = download
-    context["steps.download-coverage.conclusion"] = "success"
-    document = _load(PUBLISHER)
+    download = cwd / "coverage-test-summary"
+    shutil.rmtree(download, ignore_errors=True)
+    outcome = "skipped"
+    if _runs(_step(document, "Download coverage artifact"), context):
+        outcome = "success" if store.is_dir() else "failure"
+        if store.is_dir():
+            shutil.copytree(store, download)
+    context["steps.download-coverage.outcome"] = outcome
+    # Tolerated: a download that ran always concludes success.
+    context["steps.download-coverage.conclusion"] = (
+        "skipped" if outcome == "skipped" else "success"
+    )
+    # The wiring test requires this step; a publisher without it selects by
+    # the download alone, which is what these tests then show.
+    steps = document["jobs"]["publish-test-summary"]["steps"]
+    check = next((s for s in steps if s.get("id") == "coverage-report"), None)
+    if check is not None and _runs(check, context):
+        name = "check-rich-coverage-report.sh"
+        result = _script(name, _render(check["env"], context), cwd)
+        assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
+        context["steps.coverage-report.outputs.available"] = _outputs(name, cwd)[
+            "available"
+        ]
     rich = _step(document, "Generate rich coverage summary")
     totals = _step(document, "Generate test run summary")
     if not _runs(rich, context):
@@ -204,12 +242,19 @@ def _publisher_rich_with(call: dict[str, str], download: str) -> dict[str, str] 
     return _render(rich["with"], context)
 
 
-def _node_context(**given: Any) -> Context:
+#: The Node parser's own report path, and a path a caller may set instead.
+DEFAULT_SUMMARY = "coverage/coverage-summary.json"
+CUSTOM_SUMMARY = "custom/summary.json"
+#: A per-file Istanbul report: 8 of 10 lines, and no ``total`` for the parser.
+PER_FILE_REPORT = "coverage/istanbul-lines-only.json"
+
+
+def _node_context(summary: str = CUSTOM_SUMMARY, **given: Any) -> Context:
     """Return the context of a same-repository pull request Node run."""
     context = _workflow_inputs(
         "reusable-test-node.yml",
         coverage=True,
-        coverage_summary_file="custom/summary.json",
+        coverage_summary_file=summary,
         **given,
     )
     context.update(
@@ -225,138 +270,306 @@ def _node_context(**given: Any) -> Context:
     return context
 
 
-def _node_run(tmp_path: Path, context: Context) -> tuple[int, dict[str, str] | None]:
-    """Run a Node test job's parse, gate and staging steps, then the publisher.
+@dataclass(frozen=True)
+class NodeRun:
+    """What one Node test job and its publisher did.
 
-    The default summary path holds 0% and ``custom/summary.json`` 100%.
+    Attributes:
+        percent: The parse step's ``coverage-percent`` output; empty when the
+            step wrote none.
+        gate: The gate's exit status (0 when its ``if:`` skipped it).
+        message: The gate's ``message`` output.
+        rich: The rich comment's ``with:``, or ``None`` when the publisher
+            took the totals summary.
+    """
+
+    percent: str
+    gate: int
+    message: str
+    rich: dict[str, str] | None
+
+
+def _node_parse_and_gate(tmp_path: Path, context: Context) -> tuple[str, int, str]:
+    """Run a Node test job's parse and gate steps on the workspace as it is.
 
     Returns:
-        The gate's exit status (0 when its ``if:`` skipped it) and the rich
-        comment's ``with:``, or ``None`` when no report reached the publisher.
+        The parse step's ``coverage-percent`` output (empty when it wrote
+        none), the gate's exit status (0 when its ``if:`` skipped it) and the
+        gate's ``message`` output.
     """
     document = _load("reusable-test-node.yml")
-    (tmp_path / "coverage").mkdir()
-    (tmp_path / "custom").mkdir()
-    shutil.copy(
-        FIXTURES / "vitest" / "coverage-summary-0.json",
-        tmp_path / "coverage" / "coverage-summary.json",
-    )
-    shutil.copy(
-        FIXTURES / "vitest" / "coverage-summary-100.json",
-        tmp_path / "custom" / "summary.json",
-    )
-    (tmp_path / "vitest-results.json").write_text(
-        '{"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0}',
-        encoding="utf-8",
-    )
     parse = _script(
         "run-vitest.sh",
         _render(_step(document, "Parse results")["env"], context),
         tmp_path,
     )
     assert_that(parse.returncode).described_as(parse.stderr).is_equal_to(0)
-    context = {
-        **context,
-        "steps.parse.outputs.coverage-percent": _outputs("run-vitest.sh", tmp_path)[
-            "coverage-percent"
-        ],
-    }
-
+    # An output the step did not write reads as empty, as in a workflow.
+    percent = _outputs("run-vitest.sh", tmp_path).get("coverage-percent", "")
+    context = {**context, "steps.parse.outputs.coverage-percent": percent}
     gate_step = _step(document, "Check coverage threshold")
-    status = 0
-    if _runs(gate_step, context):
-        status = _action(
-            "check-coverage-threshold",
-            _render(gate_step["with"], context),
-            tmp_path,
-        ).returncode
+    if not _runs(gate_step, context):
+        return percent, 0, ""
+    status = _action(
+        "check-coverage-threshold",
+        _render(gate_step["with"], context),
+        tmp_path,
+    ).returncode
+    message = _outputs("check-coverage-threshold.sh", tmp_path).get("message", "")
+    return percent, status, message
 
-    stage = _step(document, "Stage coverage for test summary")
-    assert_that(_runs(stage, context, failed=status != 0)).is_true()
-    staged = _script(
+
+def _node_run(
+    tmp_path: Path,
+    context: Context,
+    *,
+    default: str | None,
+    custom: str | None = None,
+    stale: str | None = None,
+) -> NodeRun:
+    """Run a Node test job's parse, gate, staging and upload, then the publisher.
+
+    Args:
+        tmp_path: The job's workspace.
+        context: The run's expression context.
+        default: Fixture put at the parser's path, or ``None`` for no report.
+        custom: Fixture put at ``custom/summary.json``, or ``None``.
+        stale: Fixture an earlier attempt's artifact holds at the path the
+            comment reads, or ``None`` when the run has no earlier artifact.
+
+    Returns:
+        What the job and the publisher did.
+    """
+    document = _load("reusable-test-node.yml")
+    for path, fixture in ((DEFAULT_SUMMARY, default), (CUSTOM_SUMMARY, custom)):
+        if fixture is not None:
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(FIXTURES / fixture, tmp_path / path)
+    shutil.copy(
+        FIXTURES / "vitest" / "all-passing.json",
+        tmp_path / "vitest-results.json",
+    )
+    store = tmp_path / "artifact-store"
+    call = _render(document["jobs"]["publish-test-summary"]["with"], context)
+    if stale is not None:
+        (store / call["coverage-file"]).parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / stale, store / call["coverage-file"])
+
+    percent, status, message = _node_parse_and_gate(tmp_path, context)
+    context = {**context, "steps.parse.outputs.coverage-percent": percent}
+    for name in ("Stage coverage for test summary", "Upload coverage for test summary"):
+        assert_that(_runs(_step(document, name), context, failed=status != 0)).is_true()
+    _script(
         "stage-node-coverage-test-summary.sh",
-        _render(stage["env"], context),
+        _render(_step(document, "Stage coverage for test summary")["env"], context),
         tmp_path,
     )
-    assert_that(staged.returncode).described_as(staged.stderr).is_equal_to(0)
-    # The upload and the publisher's download, as one copy.
-    arrived = (tmp_path / "node-coverage-staged").is_dir()
-    if arrived:
-        shutil.copytree(
-            tmp_path / "node-coverage-staged", tmp_path / "coverage-test-summary"
-        )
-
-    call = _render(document["jobs"]["publish-test-summary"]["with"], context)
-    return status, _publisher_rich_with(call, "success" if arrived else "failure")
+    _upload(tmp_path / "node-coverage-staged", store)
+    return NodeRun(percent, status, message, _publish(call, tmp_path, store))
 
 
-def test_a_legacy_node_gate_and_its_comment_judge_the_parsers_report(
+#: Where a caller's summary may be: elsewhere, or at the parser's own path.
+SUMMARY_PATHS = (CUSTOM_SUMMARY, DEFAULT_SUMMARY)
+
+
+@pytest.mark.parametrize("summary", SUMMARY_PATHS)
+def test_a_legacy_node_gate_without_a_parsed_percentage_gets_the_totals_summary(
+    summary: str,
     tmp_path: Path,
 ) -> None:
-    """With the single threshold the comment shows the 0% the gate failed on,
-    not the 100% of a custom ``coverage-summary-file``."""
-    status, with_ = _node_run(tmp_path, _node_context(coverage_threshold=80))
-    assert_that(status).is_equal_to(1)
-    outputs, body = _comment(_selected(with_), tmp_path)
+    """The review case: a per-file report gives the parser no percentage, so
+    the gate judges 0 and fails; the comment must not compute 80% from it."""
+    run = _node_run(
+        tmp_path,
+        _node_context(summary, coverage_threshold=80),
+        default=PER_FILE_REPORT,
+        custom="vitest/coverage-summary-0.json",
+    )
+    assert_that(run.percent).is_empty()
+    assert_that(run.gate).is_equal_to(1)
+    assert_that(run.message).is_equal_to("Coverage 0% is below threshold 80%")
+    assert_that(run.rich).is_none()
+    staged = [
+        path.name
+        for path in (tmp_path / "node-coverage-staged").rglob("*")
+        if path.is_file()
+    ]
+    assert_that(staged).is_equal_to(["COVERAGE-SUMMARY-NOT-STAGED.txt"])
+
+
+def test_the_reader_would_have_passed_the_report_the_gate_failed(
+    tmp_path: Path,
+) -> None:
+    """Why that report must not be staged: read by the comment, it passes 80."""
+    shutil.copy(FIXTURES / PER_FILE_REPORT, tmp_path / "summary.json")
+    with_ = {
+        "coverage-file": "summary.json",
+        "format": "istanbul",
+        "enforced-thresholds": "true",
+        "threshold": "80",
+    }
+    outputs, body = _comment(with_, tmp_path)
+    assert_that(outputs["passed"]).is_equal_to("true")
+    assert_that(body).contains("Target met (lines >= 80%)")
+
+
+@pytest.mark.parametrize("summary", SUMMARY_PATHS)
+def test_a_legacy_node_gate_and_its_comment_judge_the_parsers_report(
+    summary: str,
+    tmp_path: Path,
+) -> None:
+    """A measured 0% is a percentage: the comment shows the 0% the gate failed
+    on, not the 100% of a custom ``coverage-summary-file``."""
+    run = _node_run(
+        tmp_path,
+        _node_context(summary, coverage_threshold=80),
+        default="vitest/coverage-summary-0.json",
+        custom="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.percent).is_equal_to("0")
+    assert_that(run.gate).is_equal_to(1)
+    outputs, body = _comment(_selected(run.rich), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("false")
     assert_that(body).contains("### 📊 Status: ⚠️ BELOW TARGET")
     assert_that(body).contains("| **Lines** | 🔴 0% | 80% |")
     assert_that(body).does_not_contain("Target met").does_not_contain("100%")
 
 
+#: Reports at the parser's path, ``None`` for none.
+PARSER_REPORTS = (
+    PER_FILE_REPORT,
+    "vitest/coverage-summary-0.json",
+    "vitest/coverage-summary-standard.json",
+    "vitest/coverage-summary-100.json",
+    "vitest/coverage-summary-empty-map.json",
+    None,
+)
+
+
+@pytest.mark.parametrize("summary", SUMMARY_PATHS)
+@pytest.mark.parametrize("report", PARSER_REPORTS)
+@pytest.mark.parametrize("threshold", [50, 80, 90])
+def test_a_legacy_node_comment_never_contradicts_its_gate(
+    summary: str,
+    report: str | None,
+    threshold: int,
+    tmp_path: Path,
+) -> None:
+    """Whatever the parser's report holds, a rich comment shows the gate's own
+    line percentage and verdict; a failed gate is never shown as passed."""
+    run = _node_run(
+        tmp_path,
+        _node_context(summary, coverage_threshold=threshold),
+        default=report,
+        custom="vitest/coverage-summary-100.json",
+    )
+    if run.rich is None:
+        # No percentage the comment could show: the totals summary instead.
+        assert_that(run.percent).is_empty()
+        assert_that(run.gate).is_equal_to(1)
+        return
+    assert_that(run.percent).is_not_empty()
+    outputs, body = _comment(run.rich, tmp_path)
+    assert_that(outputs["passed"]).is_equal_to("true" if run.gate == 0 else "false")
+    assert_that(float(outputs["lines"])).is_equal_to(float(round(float(run.percent))))
+    if run.gate != 0:
+        assert_that(body).does_not_contain("✅ PASSED").does_not_contain("Target met")
+    else:
+        assert_that(body).contains(f"Target met (lines >= {threshold}%)")
+
+
+def test_an_earlier_attempts_report_is_not_shown_for_this_attempt(
+    tmp_path: Path,
+) -> None:
+    """A rerun that stages no summary replaces the artifact the first attempt
+    left, so the comment cannot show that attempt's passing report."""
+    run = _node_run(
+        tmp_path,
+        _node_context(coverage_threshold=80),
+        default=PER_FILE_REPORT,
+        custom="vitest/coverage-summary-0.json",
+        stale="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.gate).is_equal_to(1)
+    assert_that(run.rich).is_none()
+    assert_that((tmp_path / "artifact-store" / CUSTOM_SUMMARY).exists()).is_false()
+
+
 def test_a_per_metric_node_gate_and_its_comment_read_the_custom_summary(
     tmp_path: Path,
 ) -> None:
-    """With a per-metric threshold both read ``coverage-summary-file``."""
+    """With a per-metric threshold both read ``coverage-summary-file``, and the
+    parser's percentage decides nothing."""
     context = _node_context(coverage_threshold=0, coverage_threshold_lines="80")
-    status, with_ = _node_run(tmp_path, context)
-    assert_that(status).is_equal_to(0)
-    outputs, body = _comment(_selected(with_), tmp_path)
+    run = _node_run(
+        tmp_path,
+        context,
+        default=PER_FILE_REPORT,
+        custom="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.percent).is_empty()
+    assert_that(run.gate).is_equal_to(0)
+    outputs, body = _comment(_selected(run.rich), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("true")
     assert_that(body).contains("| **Lines** | 🟢 100% | 80% |")
 
 
+def test_a_per_metric_node_gate_reads_a_per_file_report_as_its_comment_does(
+    tmp_path: Path,
+) -> None:
+    """The per-metric gate uses the comment's reader: both get 80% from the
+    per-file report, so both pass 80 and both miss 90."""
+    for threshold, status, cell in (("80", 0, "🟢 80%"), ("90", 1, "🟡 80%")):
+        work = tmp_path / threshold
+        work.mkdir()
+        context = _node_context(
+            DEFAULT_SUMMARY,
+            coverage_threshold=0,
+            coverage_threshold_lines=threshold,
+        )
+        run = _node_run(work, context, default=PER_FILE_REPORT)
+        assert_that(run.gate).is_equal_to(status)
+        outputs, body = _comment(_selected(run.rich), work)
+        assert_that(outputs["passed"]).is_equal_to("true" if status == 0 else "false")
+        assert_that(body).contains(f"| **Lines** | {cell} | {threshold}% |")
+
+
 def test_an_ungated_node_comment_still_reads_the_custom_summary(tmp_path: Path) -> None:
     """Without a threshold nothing is gated and the staged report is unchanged."""
-    status, with_ = _node_run(tmp_path, _node_context(coverage_threshold=0))
-    assert_that(status).is_equal_to(0)
-    body = _comment(_selected(with_), tmp_path)[1]
+    run = _node_run(
+        tmp_path,
+        _node_context(coverage_threshold=0),
+        default=PER_FILE_REPORT,
+        custom="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.gate).is_equal_to(0)
+    body = _comment(_selected(run.rich), tmp_path)[1]
     assert_that(body).contains("### 📊 Status: ℹ️ RECORDED")
     assert_that(body).contains("| **Lines** | 100% | - |")
 
 
-def test_a_legacy_node_gate_without_its_report_stages_no_other_report(
-    tmp_path: Path,
-) -> None:
-    """When the parser's report is absent the comment never borrows the custom one."""
-    document = _load("reusable-test-node.yml")
-    context = _node_context(coverage_threshold=80)
-    (tmp_path / "custom").mkdir()
-    shutil.copy(
-        FIXTURES / "vitest" / "coverage-summary-100.json",
-        tmp_path / "custom" / "summary.json",
-    )
-    stage = _step(document, "Stage coverage for test summary")
-    staged = _script(
-        "stage-node-coverage-test-summary.sh",
-        _render(stage["env"], context),
-        tmp_path,
-    )
-    assert_that(staged.returncode).is_equal_to(0)
-    assert_that((tmp_path / "node-coverage-staged").exists()).is_false()
-    call = _render(document["jobs"]["publish-test-summary"]["with"], context)
-    assert_that(_publisher_rich_with(call, "failure")).is_none()
-
-
 def test_the_staged_report_is_the_one_the_parser_reads() -> None:
-    """The single-threshold evidence path is the parser's own path."""
+    """The single-threshold evidence path is the parser's own path, and the
+    percentage handed over is the parser's output."""
     document = _load("reusable-test-node.yml")
     context = _node_context(coverage_threshold=80, working_directory="app")
+    context["steps.parse.outputs.coverage-percent"] = "85.5"
     parse = _render(_step(document, "Parse results")["env"], context)
     stage = _render(_step(document, "Stage coverage for test summary")["env"], context)
     assert_that(parse["COVERAGE_FILE"]).is_equal_to(
         f"{stage['WORKING_DIRECTORY']}/{stage['GATE_EVIDENCE_FILE']}",
     )
+    assert_that(stage["GATE_LINE_PERCENT"]).is_equal_to("85.5")
+    for given in (
+        {"coverage_threshold": 0},
+        {"coverage_threshold": 80, "coverage_threshold_lines": "80"},
+        {"coverage_threshold": 80, "coverage_threshold_branches": "0"},
+    ):
+        other = _render(
+            _step(document, "Stage coverage for test summary")["env"],
+            _node_context(**given),
+        )
+        assert_that(other["GATE_EVIDENCE_FILE"]).is_empty()
 
 
 def _coverage_run(tmp_path: Path, **given: Any) -> tuple[Context, int]:
@@ -427,12 +640,11 @@ def test_a_failed_coverage_gate_still_uploads_its_report_and_stays_failed(
     call = _render(document["jobs"]["publish-test-summary"]["with"], context)
     assert_that(call["job-result"]).is_equal_to("failure")
 
-    (tmp_path / "coverage-test-summary").mkdir()
-    shutil.copy(
-        tmp_path / "merged-coverage.json",
-        tmp_path / "coverage-test-summary" / "merged-coverage.json",
-    )
-    with_ = _publisher_rich_with(call, "success")
+    # The upload: the merged report as the artifact's content.
+    store = tmp_path / "artifact-store"
+    store.mkdir()
+    shutil.copy(tmp_path / "merged-coverage.json", store / "merged-coverage.json")
+    with_ = _publish(call, tmp_path, store)
     outputs, body = _comment(_selected(with_), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("false")
     assert_that(body).contains("### 📊 Status: ⚠️ BELOW TARGET")
@@ -450,16 +662,24 @@ def test_the_report_is_not_uploaded_when_collection_failed(tmp_path: Path) -> No
     assert_that(_runs(upload, context, failed=True)).is_false()
 
 
-def test_a_coverage_artifact_that_never_arrived_gets_the_totals_summary() -> None:
-    """A tolerated download failure selects the fallback, not a missing report."""
+def test_a_coverage_artifact_without_its_report_gets_the_totals_summary(
+    tmp_path: Path,
+) -> None:
+    """A tolerated download failure, and an artifact that arrived without the
+    report, both select the fallback; only a report that is there is rendered."""
     call = {
         "rich-coverage-comment": "true",
         "coverage-artifact-name": "coverage-report",
         "coverage-file": "merged-coverage.json",
         "coverage-threshold-branches": "73",
     }
-    assert_that(_publisher_rich_with(call, "failure")).is_none()
-    assert_that(_publisher_rich_with(call, "success")).is_not_none()
+    store = tmp_path / "artifact-store"
+    assert_that(_publish(call, tmp_path, store)).is_none()
+    store.mkdir()
+    (store / "COVERAGE-SUMMARY-NOT-STAGED.txt").write_text("why\n", encoding="utf-8")
+    assert_that(_publish(call, tmp_path, store)).is_none()
+    (store / "merged-coverage.json").write_text("{}", encoding="utf-8")
+    assert_that(_publish(call, tmp_path, store)).is_not_none()
 
 
 def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:

@@ -822,10 +822,9 @@ jobs:
         env:
           COVERAGE_FILE: ${{ inputs.coverage-file }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-rich-coverage-inputs.sh
-      # Tolerated (continue-on-error), so the steps below read its outcome,
-      # never its conclusion: a failed download concludes "success", and the
-      # rich comment would then render a report that is not there (#1775).
-      # Without the report the totals summary is posted instead.
+      # Tolerated (continue-on-error): the Check coverage report step below
+      # reads its outcome, never its conclusion, because a failed download
+      # concludes "success" (#1775).
       - name: Download coverage artifact
         id: download-coverage
         if: >-
@@ -836,12 +835,28 @@ jobs:
         with:
           name: ${{ inputs.coverage-artifact-name }}
           path: coverage-test-summary
+      # Whether the report the rich comment reads really arrived (#1775): the
+      # download succeeded and the artifact holds the report. A producer that
+      # has no report the comment may show stages a marker in its place, so an
+      # artifact can arrive without one. Without the report the totals summary
+      # is posted, never a table computed from nothing or from another file.
+      - name: Check coverage report
+        id: coverage-report
+        if: >-
+          inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
+          && inputs.rich-coverage-comment
+        shell: bash
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}
+          COVERAGE_REPORT: >-
+            ${{ format('coverage-test-summary/{0}', inputs.coverage-file) }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/check-rich-coverage-report.sh
       - name: Generate rich coverage summary
         id: rich-coverage
         if: >-
           inputs.prebuilt-test-summary-file == '' && inputs.rich-coverage-comment &&
           inputs.coverage-file != '' && inputs.coverage-artifact-name != '' &&
-          steps.download-coverage.outcome == 'success'
+          steps.coverage-report.outputs.available == 'true'
         uses: ./.lgtm-ci-tooling/.github/actions/generate-coverage-comment
         with:
           coverage-file: >-
@@ -866,7 +881,7 @@ jobs:
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.outcome != 'success')
+          steps.coverage-report.outputs.available != 'true')
         shell: bash
         run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
       # results.v1 documents (#1080): the only test data the totals summary
@@ -877,7 +892,7 @@ jobs:
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.outcome != 'success')
+          steps.coverage-report.outputs.available != 'true')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
@@ -890,7 +905,7 @@ jobs:
           inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
           && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.outcome != 'success')
+          steps.coverage-report.outputs.available != 'true')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.junit-artifact }}
@@ -901,7 +916,7 @@ jobs:
         if: >-
           inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.outcome != 'success')
+          steps.coverage-report.outputs.available != 'true')
         shell: bash
         env:
           # The directory the download step wrote into, never a path in the
