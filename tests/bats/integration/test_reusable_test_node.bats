@@ -3,6 +3,7 @@
 # Purpose: Contract tests for reusable-test-node Vitest workflow
 
 load "../../helpers/common"
+load "../../helpers/node_cache"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-node.yml"
 
@@ -142,4 +143,77 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-node.yml"
 	assert_success
 	run grep -F "matrix-count: \${{ steps.matrix.outputs.matrix-count }}" "$WORKFLOW"
 	assert_success
+}
+
+@test "reusable-test-node: cache modes preserve frozen installs and restrict every cache writer" {
+	check_node_cache_contract "$WORKFLOW" test-vitest
+}
+
+@test "reusable-test-node: cache-mode rejects unknown and case-folded values before setup" {
+	local mode validator="${PROJECT_ROOT}/scripts/ci/actions/validate-cache-mode.sh"
+	for mode in read-write restore-only off; do
+		run env CACHE_MODE="$mode" bash "$validator"
+		assert_success
+	done
+	for mode in '' invalid READ-WRITE 'off ' $'restore-only\nother'; do
+		run env CACHE_MODE="$mode" bash "$validator"
+		assert_failure 1
+		assert_output --partial 'cache-mode must be read-write, restore-only or off'
+	done
+}
+
+# The resolver runs in the checkout root even for a nested test project.
+_run_npm_cache_resolver() {
+	: >"$BATS_TEST_TMPDIR/output"
+	run env GITHUB_WORKSPACE="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
+		RUNNER_OS=Linux PATH="$BATS_TEST_TMPDIR:$PATH" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/resolve-npm-cache.sh"
+}
+
+@test "reusable-test-node: npm restore uses setup-node metadata, lock priority and binary digest" {
+	local lock digest arch package
+	arch=$(node -p 'process.arch')
+	cat >"$BATS_TEST_TMPDIR/npm" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "config get cache" && "$PWD" == "$GITHUB_WORKSPACE" ]] || exit 1
+echo "/example/cache path"
+STUB
+	chmod +x "$BATS_TEST_TMPDIR/npm"
+	# Add in reverse priority. Each new lock must supersede all earlier ones.
+	for lock in yarn.lock npm-shrinkwrap.json package-lock.json; do
+		printf '%s' "$lock" >"$BATS_TEST_TMPDIR/$lock"
+		digest=$(printf '%s' "$lock" | openssl dgst -sha256 -binary | openssl dgst -sha256 | awk '{print $NF}')
+		for package in '{"packageManager":"npm@10"}' \
+			'{"devEngines":{"packageManager":{"name":"npm"}}}' \
+			'{"devEngines":{"packageManager":[{"name":"pnpm"},{"name":"^npm@10"}]}}'; do
+			printf '%s' "$package" >"$BATS_TEST_TMPDIR/package.json"
+			_run_npm_cache_resolver
+			assert_success
+			assert_equal "$(cat "$BATS_TEST_TMPDIR/output")" "path=/example/cache path
+key=node-cache-Linux-$arch-npm-$digest"
+		done
+	done
+}
+
+@test "reusable-test-node: no npm restore on missing lock, unrelated manager or unavailable path" {
+	local package
+	printf '%s\n' '#!/usr/bin/env bash' 'touch "$GITHUB_WORKSPACE/queried"' 'exit 1' >"$BATS_TEST_TMPDIR/npm"
+	chmod +x "$BATS_TEST_TMPDIR/npm"
+	echo '{"packageManager":"npm"}' >"$BATS_TEST_TMPDIR/package.json"
+	_run_npm_cache_resolver
+	assert_success
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/output")" ""
+	touch "$BATS_TEST_TMPDIR/package-lock.json"
+	for package in invalid '{}' '{"packageManager":"pnpm"}' '{"packageManager":"bun"}' '{"packageManager":"yarn"}'; do
+		printf '%s' "$package" >"$BATS_TEST_TMPDIR/package.json"
+		_run_npm_cache_resolver
+		assert_success
+		assert_equal "$(cat "$BATS_TEST_TMPDIR/output")" ""
+	done
+	assert_file_not_exists "$BATS_TEST_TMPDIR/queried"
+	echo '{"packageManager":"npm"}' >"$BATS_TEST_TMPDIR/package.json"
+	_run_npm_cache_resolver
+	assert_success
+	assert_output --partial 'skipping restore'
+	assert_equal "$(cat "$BATS_TEST_TMPDIR/output")" ""
 }

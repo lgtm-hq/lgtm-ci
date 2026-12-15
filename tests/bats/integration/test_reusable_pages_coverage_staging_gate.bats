@@ -4,6 +4,7 @@
 # the pages-upload-gate says the upload will happen (#1311)
 
 load "../../helpers/common"
+load "../../helpers/node_cache"
 
 # Succeeds when the named step's `if:` references the upload gate output.
 # Args: workflow file, step name.
@@ -112,4 +113,43 @@ _gate_precedes_step() {
 	rm -rf "$tmp"
 	assert_failure 1
 	assert_output --partial "missing index.html"
+}
+
+@test "reusable-test-node-run: read-only permissions preserve the caller's cache modes" {
+	check_node_cache_contract "${PROJECT_ROOT}/.github/workflows/reusable-test-node-run.yml" test-vitest
+}
+
+@test "node Pages coverage: every cache mode including the default permits staging and upload" {
+	require_python_yaml
+	run "$PY" - "$PROJECT_ROOT" <<'PY'
+import sys
+from pathlib import Path
+import yaml
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "tests/helpers"))
+from gha_expr import evaluate
+
+for variant in ("", "-custom", "-run"):
+    with (root / f".github/workflows/reusable-test-node{variant}.yml").open() as stream:
+        workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+    default = workflow["on"]["workflow_call"]["inputs"]["cache-mode"]["default"]
+    job = workflow["jobs"]["test" if variant == "-custom" else "test-vitest"]
+    steps = {step.get("id"): step for step in job["steps"]}
+    for mode in (default, "restore-only", "off"):
+        context = {"inputs.cache-mode": mode, "inputs.coverage": True,
+                   "inputs.upload-pages-coverage-html": True, "matrix.node-version": "22",
+                   "needs.prepare.outputs.pages-coverage-node-version": "22",
+                   "steps.pages-upload-gate.outputs.should-upload": "true",
+                   "steps.stage-pages-coverage.outcome": "success"}
+        ids = ("pages-upload-gate", "stage-pages-coverage", "pages-upload")
+        print(variant.lstrip("-") or "vitest", mode, *(evaluate(steps[i]["if"], context) for i in ids))
+PY
+	assert_success
+	local variant mode
+	for variant in vitest custom run; do
+		for mode in read-write restore-only off; do
+			assert_line "$variant $mode True True True"
+		done
+	done
 }

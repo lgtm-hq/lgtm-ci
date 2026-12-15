@@ -1787,6 +1787,11 @@ Outputs: `tests-passed`, `tests-failed`, `tests-total`, `tests-xfailed`,
 
 ### Pages coverage HTML inputs (`reusable-test-node`)
 
+Pages uploads keep the default `cache-mode: read-write`. A previous run's
+dependencies can influence the HTML you publish, even on an exact cache hit.
+Set [`cache-mode: "off"`](workflow-contract.md#node-test-cache-mode) on the
+Node test job to build coverage without restoring or saving shared caches.
+
 <!-- markdownlint-disable MD013 -- prettier table column alignment -->
 
 | Input                           | Type    | Required | Default         | Purpose                               |

@@ -168,6 +168,8 @@ scripts (for example `bun run test:coverage`) use
 'npm'; drives setup, the frozen-lockfile install, and how `vitest` is
 executed — never inferred from lockfiles, see the
 [Node package-manager contract](../workflow-contract.md#node-package-manager-contract-1077)),
+[`cache-mode`](../workflow-contract.md#node-test-cache-mode) (default
+`read-write`, also `restore-only` or `"off"`),
 `test-path` (default '.'), `coverage` (default false; needs
 `@vitest/coverage-v8` or `-istanbul` as a devDependency), `coverage-format`
 (json/lcov/html, default 'json'), `coverage-threshold` (default 0),
@@ -201,7 +203,8 @@ coverage.
 
 **Inputs:** `test-command` (**required**, runs in `working-directory`),
 `job-name` (default `Node.js Tests`), `node-version`, `node-versions`,
-`package-manager`, `pre-test-command`, `artifact-prefix` (default
+`package-manager`, [`cache-mode`](../workflow-contract.md#node-test-cache-mode),
+`pre-test-command`, `artifact-prefix` (default
 'node_custom', so its `<artifact-prefix>-coverage` payload never collides with
 the Vitest workflow's `node-coverage`), and the same Pages coverage HTML
 inputs as the Vitest workflow.
