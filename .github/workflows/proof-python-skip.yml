@@ -8,6 +8,16 @@ on:
     branches: [main]
   merge_group:
 permissions: {}
+# Caller-owned supersession, copied from ci.yml (#1352): a first PR attempt
+# cancels the superseded one; every other run and re-run attempt keeps a group
+# of its own.
+concurrency:
+  group: >-
+    proof-python-skip-caller-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1'
+    && github.event.pull_request.number || github.run_id }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
   single:
     name: Proof Python Single

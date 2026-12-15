@@ -4335,20 +4335,21 @@ the raw values and cannot fold case.
 
 <!-- markdownlint-disable MD013 -- wide input reference table -->
 
-| Input             | Default     | Notes                                                                                                                                                                                                            |
-| ----------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`        | `""`        | Overlay → `LINTRO_AI_PROVIDER`. No default.                                                                                                                                                                      |
-| `transport`       | `""`        | Overlay → `LINTRO_AI_TRANSPORT`. No default.                                                                                                                                                                     |
-| `auth`            | `""`        | Input → `LINTRO_AI_AUTH` → tuple default; `oauth` or `api_key`.                                                                                                                                                  |
-| `lintro-version`  | `""`        | Empty resolves `DEFAULT_LINTRO_VERSION` from `scripts/ci/versions.env` (Renovate-managed, #1096). Floor = 0.173.1 for isolated auth and provenance.                                                              |
-| `python-version`  | `3.12`      | Scratch venv for the pinned lintro install.                                                                                                                                                                      |
-| `model`           | `""`        | Overlay → `LINTRO_AI_MODEL` (input → `vars.LINTRO_AI_MODEL`).                                                                                                                                                    |
-| `max-cost-usd`    | `""`        | Overlay → `LINTRO_AI_MAX_COST_USD` (input → `vars.LINTRO_AI_MAX_COST_USD`).                                                                                                                                      |
-| `blocking`        | `false`     | When true, exit 2 (no review), a timed-out review, a size-skipped review (see `max-diff-lines`), or a changes-requested verdict fails the job. INCOMPLETE coverage-at-HEAD always reddens.                       |
-| `max-diff-lines`  | `0`         | Skip the review (PR comment; neutral unless `blocking`) when additions+deletions exceed this; `0` disables. `2000` is a sensible start: ~1,900-line diffs did not finish in 30 min on `anthropic`/`cli` (#1097). |
-| `egress-preset`   | `ai-review` | GitHub + PyPI/uv only. Provider hosts are appended from the visible pair.                                                                                                                                        |
-| `timeout-minutes` | `30`        | Job cap; the review call is bounded to what remains of it (from preflight) minus 4 min. Raise for long CLI reviews.                                                                                              |
-| `job-name`        | `AI Review` | Check name.                                                                                                                                                                                                      |
+| Input               | Default     | Notes                                                                                                                                                                                                            |
+| ------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`          | `""`        | Overlay → `LINTRO_AI_PROVIDER`. No default.                                                                                                                                                                      |
+| `transport`         | `""`        | Overlay → `LINTRO_AI_TRANSPORT`. No default.                                                                                                                                                                     |
+| `auth`              | `""`        | Input → `LINTRO_AI_AUTH` → tuple default; `oauth` or `api_key`.                                                                                                                                                  |
+| `lintro-version`    | `""`        | Empty resolves `DEFAULT_LINTRO_VERSION` from `scripts/ci/versions.env` (Renovate-managed, #1096). Floor = 0.173.1 for isolated auth and provenance.                                                              |
+| `python-version`    | `3.12`      | Scratch venv for the pinned lintro install.                                                                                                                                                                      |
+| `model`             | `""`        | Overlay → `LINTRO_AI_MODEL` (input → `vars.LINTRO_AI_MODEL`).                                                                                                                                                    |
+| `max-cost-usd`      | `""`        | Overlay → `LINTRO_AI_MAX_COST_USD` (input → `vars.LINTRO_AI_MAX_COST_USD`).                                                                                                                                      |
+| `blocking`          | `false`     | When true, exit 2 (no review), a timed-out review, a size-skipped review (see `max-diff-lines`), or a changes-requested verdict fails the job. INCOMPLETE coverage-at-HEAD always reddens.                       |
+| `max-diff-lines`    | `0`         | Skip the review (PR comment; neutral unless `blocking`) when additions+deletions exceed this; `0` disables. `2000` is a sensible start: ~1,900-line diffs did not finish in 30 min on `anthropic`/`cli` (#1097). |
+| `egress-preset`     | `ai-review` | GitHub + PyPI/uv only. Provider hosts are appended from the visible pair.                                                                                                                                        |
+| `timeout-minutes`   | `30`        | Job cap; the review call is bounded to what remains of it (from preflight) minus 4 min. Raise for long CLI reviews.                                                                                              |
+| `job-name`          | `AI Review` | Check name.                                                                                                                                                                                                      |
+| `concurrency-scope` | `""`        | Deprecated no-op (#1352); a non-empty value only warns. Set concurrency on the caller.                                                                                                                           |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -4393,8 +4394,11 @@ available if the review later fails or times out.
   failures, unexpected exit codes including a 124/137 that lintro produced
   on its own, INCOMPLETE) still fail. A review killed by the bound may not
   persist resume state for the next round.
-- **Per-PR concurrency.** The reusable cancels in-progress runs for the same
-  consuming-repo PR so overlapping pushes do not race on state artifacts.
+- **Concurrency is the caller's.** The reusable declares no concurrency
+  group (#1352). Give the calling workflow the per-run group from
+  [Caller concurrency](workflows/testing.md#caller-concurrency): it cancels a
+  superseded PR run, so overlapping pushes do not race on the review-state
+  artifacts (#893), and gives every non-PR run a group of its own.
 - **Review resume.** `actions: read` on the caller job lets the reusable
   locate the newest completed trusted run that uploaded
   `lintro-review-state-pr-<N>-*` (conclusion irrelevant) and download it

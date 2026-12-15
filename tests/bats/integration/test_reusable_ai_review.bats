@@ -201,12 +201,28 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-ai-review.yml"
 	assert_success
 }
 
-@test "reusable-ai-review: has a per-PR concurrency group that cancels in progress" {
-	run awk '/^concurrency:/{f=1} f{print} /^jobs:/{exit}' "$WORKFLOW"
+@test "reusable-ai-review: declares no concurrency group; the caller owns supersession" {
+	# A callee group inherits the caller's github context and cannot be
+	# overridden; its github.ref fallback cancelled non-PR runs (#1352).
+	run grep -E '^[[:space:]]*concurrency:' "$WORKFLOW"
+	assert_failure
+	run grep -F "Supersession is the caller's job; use the per-run group in" "$WORKFLOW"
 	assert_success
-	assert_output --partial "ai-review-"
-	assert_output --partial "github.event.pull_request.number"
-	assert_output --partial "cancel-in-progress: true"
+	# The caller in this repository cancels superseded PR runs (#893).
+	run grep -F "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
+		"${PROJECT_ROOT}/.github/workflows/ai-review.yml"
+	assert_success
+}
+
+@test "reusable-ai-review: concurrency-scope is an accepted, deprecated no-op" {
+	run awk '/^      concurrency-scope:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$WORKFLOW"
+	assert_success
+	assert_output --partial 'DEPRECATED (#1352), no effect'
+	assert_output --partial 'default: ""'
+	run grep -F 'if: inputs.concurrency-scope != '"''" "$WORKFLOW"
+	assert_success
+	run grep -c 'inputs.concurrency-scope' "$WORKFLOW"
+	assert_output 2
 }
 
 @test "reusable-ai-review: locates and uploads consuming-repo review-state artifacts" {

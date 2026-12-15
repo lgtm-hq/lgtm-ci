@@ -40,9 +40,32 @@ whenever that run is pending.
 
 Keep this group in the caller. A reusable inherits the caller's `github`
 context; copying the group into a callee can make it wait on or cancel its
-caller (#108). CI's reachable reusables currently define no concurrency groups;
-this example does not change their defaults or publication guards. Review
-callee groups before applying the example to another workflow.
+caller (#108), and the caller cannot override it. Supersession is the caller's
+job. The reusables CI reaches define no concurrency groups.
+
+A workflow-level `concurrency:` covers every job of the reusable; a job-level
+one covers that job only. `scripts/ci/docs/validate-callee-concurrency.py` (CI
+job `🔒 Callee Concurrency`) fails on a workflow-level group in any
+`reusable-*.yml` outside the allowlist `reusable-deploy-*` and
+`reusable-*-publish*` (#1352). Job-level groups are not checked; they guard a
+shared resource on purpose. The groups that remain:
+
+| Reusable                                                                   | Level                               | Group                                                                                                                                           | Purpose                                                    |
+| -------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `reusable-deploy-pages`, `reusable-deploy-site-with-reports`               | workflow                            | `pages-<repo>-<ref>`, queued                                                                                                                    | One Pages deploy at a time                                 |
+| `reusable-test-node-publish`, `reusable-test-python-publish`               | workflow                            | `pages-<repo>-<ref>`, queued                                                                                                                    | Same Pages mutex for the publishing test wrappers          |
+| `reusable-publish-test-results-pages`                                      | job `publish`                       | `pages-<repo>-<ref>`, queued                                                                                                                    | Same Pages mutex                                           |
+| `reusable-publish-rust-release`                                            | jobs `verify-tag`, `github-release` | `release-<tag>`, queued                                                                                                                         | Rust release mutex                                         |
+| `reusable-release-auto-tag`, `reusable-release-version-pr`                 | one job each                        | per repository, queued                                                                                                                          | One tag or version PR writer at a time                     |
+| `reusable-release-failure-notifier`                                        | job `notify`                        | per repository, workflow key and tag, queued                                                                                                    | One failure issue per release                              |
+| `reusable-ghcr-cleanup`, `reusable-prune-build-staging-tags`               | one job each                        | per owner and package, queued                                                                                                                   | Serialized package deletes                                 |
+| `reusable-all-checks-gate-rerun`                                           | job `refresh`                       | per gate workflow and head SHA, queued                                                                                                          | One gate refresh per commit                                |
+| `reusable-vuln-suppression-check`                                          | job `vuln-suppression-check`        | per repository on schedules and default-branch pushes or dispatches; per PR or per run otherwise; `concurrency-scope` overrides; queued (#1889) | Serialized cleanup writes; PR and branch runs isolated     |
+| `reusable-rust-test`, `reusable-rust-test-run`, `reusable-test-rust-build` | job `test` / `build`                | per repository, workflow, ref (and job name and toolchain for tests) plus `concurrency-scope`, cancels                                          | Per-ref supersession kept from #1076; not covered by #1352 |
+
+`reusable-ai-review` and `reusable-build-rust-binaries` dropped their
+workflow-level groups in #1352; their `concurrency-scope` input is a deprecated
+no-op.
 
 The expression tests establish identity and policy only. Hosted supersession,
 cancellation latency, isolation and before/after overlap measurements remain

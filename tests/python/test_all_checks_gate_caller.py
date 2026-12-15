@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from assertpy import assert_that
-from workflow_yaml import Workflow
+from workflow_yaml import MISSING, Workflow
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
@@ -191,13 +191,17 @@ def test_callers_never_cancel_or_replace_non_pull_request_runs(
                     groups.add(group)
 
 
-def test_ai_review_caller_group_differs_from_reusable_group(
+def test_ai_review_supersession_is_caller_owned(
     load_script: Callable[[str], ModuleType],
 ) -> None:
-    """Sharing the reusable's cancelling group would cancel the caller itself."""
+    """The reusable has no group to collide with; the caller cancels per PR (#1352)."""
     evaluator = load_script("tests/helpers/gha_expr.py")
     reusable = Workflow(WORKFLOWS / "reusable-ai-review.yml")
-    context = _context("ai-review.yml") | {"github.repository": "lgtm-hq/lgtm-ci"}
-    callee = evaluator.render(reusable.concurrency_field("group"), context)
-    caller = _identity(evaluator, "ai-review.yml", context)[0]
-    assert_that(caller).is_not_equal_to(callee.strip().casefold())
+    assert_that(reusable.concurrency_field("group")).is_same_as(MISSING)
+    for job in reusable.job_ids():
+        assert_that(reusable.job_field(job, "concurrency")).is_same_as(MISSING)
+    context = _context("ai-review.yml")
+    group, cancel = _identity(evaluator, "ai-review.yml", context)
+    assert_that(cancel).is_true()
+    newer = context | {"github.run_id": "2002", "github.sha": "new-head"}
+    assert_that(_identity(evaluator, "ai-review.yml", newer)).is_equal_to((group, True))

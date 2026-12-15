@@ -2,6 +2,12 @@
 ---
 name: Reusable Rust Binary Build Workflow
 
+# Concurrency: supersession is the caller's job; use the per-run group in
+# docs/workflows/testing.md. This workflow declares no workflow-level group
+# (#1352). The old per-ref group could not be overridden and, holding at most
+# one pending run, cancelled a queued build on a quick second push. The
+# release mutex lives on the jobs of reusable-publish-rust-release.yml.
+
 on:
   workflow_call:
     inputs:
@@ -115,10 +121,9 @@ on:
         default: "Cargo.toml"
       concurrency-scope:
         description: >-
-          Optional suffix for the concurrency group. The group is namespaced
-          by callee, caller repository, caller workflow and ref, so two caller
-          workflows on one ref never cancel each other (#1076, #108 history);
-          set this when one caller workflow invokes this reusable twice.
+          DEPRECATED (#1352), no effect: this workflow no longer declares a
+          concurrency group. Accepted so a caller that passes it still
+          parses; set the group on the caller (docs/workflows/testing.md).
         required: false
         type: string
         default: ""
@@ -148,15 +153,6 @@ on:
           Optional private key of the tooling GitHub App. Pass it together
           with the App's client ID (#1622).
         required: false
-
-# Queued, never cancelled: release legs must finish. Namespaced by callee,
-# caller repository and caller workflow as well as the ref (#1076).
-# yamllint disable rule:line-length
-concurrency:
-  group: >-
-    lgtm-ci-rust-binaries-${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}-${{ inputs.concurrency-scope || 'default' }}
-  cancel-in-progress: false
-# yamllint enable rule:line-length
 
 env:
   # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
@@ -654,6 +650,19 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}
           persist-credentials: false
+      - name: Warn on deprecated concurrency-scope
+        if: inputs.concurrency-scope != ''
+        shell: bash
+        env:
+          INPUT_NAME: concurrency-scope
+          INPUT_VALUE: ${{ inputs.concurrency-scope }}
+          DEFAULT_VALUE: ""
+          ISSUE: "1352"
+          REPLACEMENT: >-
+            Delete the input. Supersession is the caller's job: set the
+            per-run concurrency group from docs/workflows/testing.md on the
+            calling workflow.
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Warn on explicit tooling-ref override
         # hashFiles guards callers that pin a tooling-ref predating the script.
         if: >-

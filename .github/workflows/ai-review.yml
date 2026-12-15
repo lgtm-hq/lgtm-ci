@@ -12,11 +12,12 @@ name: AI Review
 # resolve error by design). Swap providers by changing the variables; no
 # workflow edit needed. Non-blocking: the reusable's `blocking` default keeps
 # a changes-requested verdict from failing the check.
-# The caller group carries a "-caller-" prefix and the workflow ref so it never
-# collides with the reusable's per-PR group (same group + cancel-in-progress
-# cancels the caller). It follows ci.yml's shape: superseded PR work is
-# replaced, while any non-PR run/attempt gets its own group, because
-# cancel-in-progress: false alone still allows pending runs to be replaced.
+# Supersession is this caller's job: the reusable declares no concurrency
+# group (#1352). The "-caller-" prefix and the workflow ref keep the group
+# unique to this file. Cancelling a superseded PR run also keeps two reviews of
+# one PR from racing on the review-state artifacts (#893). Any non-PR
+# run/attempt gets its own group, because cancel-in-progress: false alone still
+# allows pending runs to be replaced.
 
 "on":
   pull_request:

@@ -170,6 +170,19 @@ jobs:
       contents: read
       pull-requests: write
 
+  callee-concurrency:
+    uses: ./.github/workflows/reusable-validate.yml
+    with:
+      job-name: "🔒 Callee Concurrency"
+      # No workflow-level group in a reusable outside the Pages deploy and
+      # publish allowlist; supersession is the caller's job (#1352).
+      script: scripts/ci/docs/validate-callee-concurrency.py
+      publish-validation-report: true
+      comment-marker: callee-concurrency
+    permissions:
+      contents: read
+      pull-requests: write
+
   inline-shell:
     uses: ./.github/workflows/reusable-validate.yml
     with:

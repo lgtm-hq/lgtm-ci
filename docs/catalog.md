@@ -602,7 +602,7 @@ Rust Binary Build Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
 - **Check names:** `Rust binaries (${{ matrix.target }})`
-- **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
+- **Deprecated:** [input `concurrency-scope`](#deprecation-callee-concurrency-scope), [input `tooling-ref`](#deprecation-tooling-ref)
 
 #### `reusable-codeql`
 
@@ -1231,7 +1231,7 @@ AI Review
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`
 - **Check names:** `AI Review`
-- **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
+- **Deprecated:** [input `concurrency-scope`](#deprecation-callee-concurrency-scope), [input `tooling-ref`](#deprecation-tooling-ref)
 
 #### `reusable-docker-multiplatform-publish`
 
@@ -2174,6 +2174,13 @@ exception naming the approving issue is recorded
 - **Deprecated since:** v0.61.0 (#760)
 - **Replacement:** Pass `matrix` (a JSON array of objects) instead; `node-version` covers a single version
 - **Entries (1):** [`reusable-build-artifact`](#reusable-build-artifact)
+
+### Deprecation `callee-concurrency-scope`
+
+- **Retires:** input `concurrency-scope`
+- **Deprecated since:** v0.125.0 (#1352)
+- **Replacement:** None: delete the input and set the per-run group in docs/workflows/testing.md on the caller
+- **Entries (2):** [`reusable-ai-review`](#reusable-ai-review), [`reusable-build-rust-binaries`](#reusable-build-rust-binaries)
 
 ### Deprecation `coverage-pages-url`
 

@@ -4779,3 +4779,54 @@ EOF
 		assert_output --partial 'unclassified scripts/ci/actions/external-canary.sh: '
 	done
 }
+
+# Render the workflow's concurrency group for one event context (#1352).
+# Arguments are KEY=VALUE pairs of flat GitHub bindings.
+_canary_group() {
+	require_python_yaml
+	run "$PY" - "${PROJECT_ROOT}" "$@" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "tests/helpers"))
+from gha_expr import render
+
+workflow = yaml.safe_load((root / ".github/workflows/external-consumer-canary.yml").read_text())
+context = dict(pair.split("=", 1) for pair in sys.argv[2:])
+print(render(workflow["concurrency"]["group"], context))
+PY
+}
+
+@test "external-canary workflow: same-ref dispatches get distinct groups, PR heads share one" {
+	local first second pr_old pr_new
+	_canary_group github.event_name=workflow_dispatch github.ref=refs/heads/main \
+		inputs.ref=refs/heads/main github.run_id=900
+	assert_success
+	first="$output"
+	_canary_group github.event_name=workflow_dispatch github.ref=refs/heads/main \
+		inputs.ref=refs/heads/main github.run_id=901
+	assert_success
+	second="$output"
+	[[ "$first" != "$second" ]]
+	refute_output --partial 'refs/heads/main'
+
+	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
+		github.event.action=synchronize github.run_id=900
+	assert_success
+	pr_old="$output"
+	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
+		github.event.action=synchronize github.run_id=901
+	assert_success
+	pr_new="$output"
+	assert_equal "$pr_old" "$pr_new"
+	[[ "$pr_old" != "$first" ]]
+
+	# The labeled carve-out survives: an unrelated label gets its own group.
+	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
+		github.event.action=labeled github.event.label.name=unrelated github.run_id=902
+	assert_success
+	[[ "$output" != "$pr_old" ]]
+}
