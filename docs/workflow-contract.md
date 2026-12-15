@@ -5670,17 +5670,23 @@ handling, and `apt-transport-mirror(1)`):
   users, the helper falls back to the #1661 rewrite, and the log line says
   why.
 
-An agent configuration that is missing, unreadable, non-regular, oversized
-or malformed, another policy, or a list with no such host leaves the sources
-unchanged, with one `[apt]` log line naming the reason. Mirror lists that
-cannot be used are a different case. That covers a stable directory or list
+If `/home/agent/agent.json` is absent, the helper keeps the default apt
+mirrors and prints one short `[apt]` note per invocation. Jobs that intentionally
+run without harden-runner can set `LGTM_CI_APT_KEEP_MIRRORS=true` to silence
+it. This skips the helper's config check and disables mirror rewrites even
+in block mode. It does not change the job's egress policy or agent verification.
+
+An unreadable, non-regular, oversized or malformed config, another policy,
+or a list with no target host leaves the sources unchanged. The helper logs
+the specific reason, including for a dangling symbolic link.
+
+Mirror lists that cannot be used are a different case. That covers a stable directory or list
 the helper refuses, an error writing a list, and a directory `_apt` cannot
 search. Then the sources are not left unchanged: allowed hosts stay as they
 are, other Ubuntu URIs name their first allowed host directly (#1661), and
 the `[apt]` log line names the reason, even when no URI changes. Only the
 URIs (and, when a stanza is split by host, the suites) change; `Signed-By`
-and every other field stay. `LGTM_CI_APT_KEEP_MIRRORS=true` turns the
-rewrite off. `LGTM_CI_APT_EGRESS_CONFIG` and `LGTM_CI_APT_MACHINE` are test
+and every other field stay. `LGTM_CI_APT_EGRESS_CONFIG` and `LGTM_CI_APT_MACHINE` are test
 hooks only; never set them in a workflow.
 
 The helper reads apt's output on its main thread (`scripts/ci/lib/apt_stream.py`):

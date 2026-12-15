@@ -509,7 +509,7 @@ def test_run_helper_uses_the_stable_lists_and_the_record(
     assert_that(list(searchable_tmp.iterdir())).is_equal_to([stable])
 
 
-def test_unproven_egress_leaves_the_mirror_list_and_says_why(
+def test_missing_agent_keeps_the_mirror_list_and_gives_one_hint(
     run_helper: Callable[..., Result],
     apt_root: Path,
 ) -> None:
@@ -523,10 +523,13 @@ def test_unproven_egress_leaves_the_mirror_list_and_says_why(
     notes = [line for line in result.stderr.splitlines() if "unchanged" in line]
     assert_that(notes).is_length(1)
     assert_that(notes[0]).contains(
-        "archive sources unchanged: egress enforcement not proven",
-        "cannot read",
+        "no harden-runner config",
+        "keeping default apt mirrors",
+        "LGTM_CI_APT_KEEP_MIRRORS=true",
     )
-    assert_that(result.stderr).does_not_contain("overrode")
+    assert_that(result.stderr).does_not_contain(
+        "overrode", "egress enforcement not proven", "cannot read"
+    )
 
 
 def test_policy_load_error_leaves_the_sources_unchanged(
@@ -1271,14 +1274,16 @@ def test_mirror_rewrite_follows_the_job_allow_list(
     assert_that(result.stderr).contains(f"allowed archive hosts from {config})")
 
 
+@pytest.mark.parametrize("with_agent", [True, False])
 def test_mirror_rewrite_opt_out(
     run_helper: Callable[..., Result],
     apt_root: Path,
     tmp_path: Path,
+    with_agent: bool,
 ) -> None:
-    """``LGTM_CI_APT_KEEP_MIRRORS=true`` copies ``ubuntu.sources`` as it is."""
+    """The opt-out skips both the block-mode rewrite and the missing-config note."""
     original = (apt_root / "sources.list.d/ubuntu.sources").read_text("utf-8")
-    config = _block_config(tmp_path)
+    config = _block_config(tmp_path) if with_agent else tmp_path / "agent.json"
     result = run_helper(
         "update",
         LGTM_CI_APT_KEEP_MIRRORS="true",
@@ -1286,7 +1291,11 @@ def test_mirror_rewrite_opt_out(
     )
 
     assert_that(result.calls[0]["sources"]["ubuntu.sources"]).is_equal_to(original)
-    assert_that(result.stderr).does_not_contain("overrode", "archive sources unchanged")
+    assert_that(result.stderr).does_not_contain(
+        "overrode",
+        "archive sources unchanged",
+        "LGTM_CI_APT_KEEP_MIRRORS",
+    )
 
 
 @pytest.mark.parametrize(

@@ -29,20 +29,11 @@ allowed host directly (#1661); the log line says why. Only the URI changes.
 Other hosts (``ports.ubuntu.com``, Debian, a corporate or third-party
 mirror) are left alone, and nothing is rewritten off amd64 and i386.
 
-When anything is rewritten (``load_policy``): only when egress is
-provably enforced, that is when harden-runner's agent configuration
-(``/home/agent/agent.json``, the file ``verify-harden-runner-agent.sh``
-already reads) carries ``"egress_policy": "block"`` and exact ``host:port``
-entries in ``allowed_endpoints``. The targets are ``TARGET_HOSTS`` (the
-hosts every apt-using egress preset carries) that this list also allows.
-Otherwise the sources stay exactly as they are and one log line says why:
-no file, not a regular file (a symlink, a FIFO), over ``MAX_CONFIG_BYTES``,
-unreadable, not JSON, another policy, no exact endpoint or target host.
-
-Reading the file never fails or blocks the helper: it is opened with
-``O_NOFOLLOW | O_NONBLOCK``, must be a regular file, is read up to
-``MAX_CONFIG_BYTES``, and any parse error (``RecursionError`` included)
-means no rewrite.
+``load_policy`` rewrites only when harden-runner's ``/home/agent/agent.json``
+proves ``"egress_policy": "block"`` and lists exact ``host:port`` entries
+from ``TARGET_HOSTS`` in ``allowed_endpoints``. Otherwise the sources stay
+unchanged. Only a missing config gets a brief informational note.
+``read_config`` accepts only regular files up to ``MAX_CONFIG_BYTES``.
 
 Loaded by ``apt_helper.py`` under ``python3 -I`` on any runner ``python3``
 (3.10 on ``ubuntu-22.04``): standard library only.
@@ -296,6 +287,10 @@ class ConfigError(Exception):
     """Raised when the agent configuration cannot be used; the message says why."""
 
 
+class MissingConfig(ConfigError):
+    """Only ENOENT on open means the agent configuration is absent."""
+
+
 def read_config(config: Path) -> bytes:
     """Read the agent configuration without following links or blocking.
 
@@ -313,6 +308,8 @@ def read_config(config: Path) -> bytes:
     try:
         fd = os.open(config, flags)
     except OSError as error:
+        if error.errno == errno.ENOENT:
+            raise MissingConfig(f"{config} is missing") from error
         if error.errno == errno.ELOOP:
             raise ConfigError(f"{config} is a symbolic link") from error
         raise ConfigError(f"cannot read {config}: {error.strerror or error}") from error
@@ -389,6 +386,11 @@ def load_policy(
         return None, f"{machine} runner: Ubuntu ports sources left as they are"
     try:
         allowed = allowed_endpoints(config)
+    except MissingConfig:
+        return None, (
+            "no harden-runner config, keeping default apt mirrors "
+            "(set LGTM_CI_APT_KEEP_MIRRORS=true to silence this)"
+        )
     except ConfigError as error:
         return None, f"egress enforcement not proven ({error})"
     archive = frozenset(pair for pair in allowed if is_archive_host(pair[0]))

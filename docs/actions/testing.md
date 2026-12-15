@@ -295,6 +295,12 @@ run ends within `LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS`, default 300, #1571), then
 `--with-deps`; an unrecognised dry run falls back to `install --with-deps` with
 a warning. macOS and Windows keep `playwright install --with-deps`.
 
+**Linux apt mirrors.** If your job intentionally runs without harden-runner,
+the helper keeps the runner's default apt mirrors and prints a short note
+on each invocation. To silence it, set `LGTM_CI_APT_KEEP_MIRRORS=true` in
+the job or step environment for `run-playwright` or `install-playwright-browsers`.
+This skips the mirror check and disables mirror rewrites even in block mode.
+
 Browser cache and install (#1433): with `cache-browsers: "true"` (default) the
 action caches the browser directory under one exact key (OS and its release,
 architecture, the installed Playwright version, `browser-install-mode`,
@@ -429,6 +435,8 @@ are the same as described there. `install-mode` and `system-deps` match
 system package checks need Python 3.10 or newer on `PATH`. The action carries
 no harden-runner step; set egress in the calling job (the `playwright` preset's
 hosts plus your package index).
+If your job runs without harden-runner, see the
+[apt mirror opt-out](#run-playwright) to silence the helper's notice.
 
 Proven on hosted `ubuntu-24.04` and `ubuntu-26.04` runners by
 `.github/workflows/playwright-python-self-test.yml` (pip-installed `playwright`
