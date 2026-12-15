@@ -196,10 +196,12 @@ itself, in the step `Refuse an untrusted deploy trigger`, before its checkout
 
 A refused trigger fails the build job with the error
 `deploy trigger refused`, which names the reason. Nothing is checked out or
-built, and the deploy job, which needs the build job, does not start. The
-check is a backstop, not a replacement for the caller's `if:`. With the `if:`
-of the example, a run that should not deploy is skipped; without it, the same
-run fails.
+built, and the deploy job, which needs the build job, does not start.
+
+For `workflow_run`, checkout and artifact lookup use the triggering run's
+head commit even when `commit-sha` is empty. Keep the example's branch and
+success conditions. The origin check alone allows a failed push run from
+the same repository, including one on another branch.
 
 ### Bundle manifest schema
 

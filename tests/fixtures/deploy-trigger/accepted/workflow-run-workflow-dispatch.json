@@ -1,5 +1,5 @@
 {
-  "description": "A manually started CI run finished; no commit-sha, so the default branch head is built.",
+  "description": "A manually started CI run finished; no commit-sha, so the triggering run's head is built.",
   "github": {
     "event_name": "workflow_run",
     "repository": "example-org/site",

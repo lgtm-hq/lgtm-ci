@@ -286,17 +286,24 @@ _assert_trigger_refused() {
 	require_python_yaml
 	local main="1111111111111111111111111111111111111111"
 	local head="2222222222222222222222222222222222222222"
-	# No commit-sha: github.sha, on a direct event and on workflow_run alike.
+	# Direct events default to github.sha.
 	_trigger_run accepted push
 	assert_line "build checkout ref: ${main}"
 	assert_line "build bundle commit-sha: ${main}"
-	_trigger_run accepted workflow-run-workflow-dispatch
-	assert_line "build checkout ref: ${main}"
 	# workflow_run with the triggering head commit: that commit.
 	_trigger_run accepted workflow-run-push
 	assert_line "build checkout ref: ${head}"
 	assert_line "build bundle commit-sha: ${head}"
 	assert_line "deploy job: reached"
+}
+
+@test "deploy trigger: workflow_run without commit-sha checks out and bundles the triggering head" {
+	require_python_yaml
+	local head="2222222222222222222222222222222222222222"
+	_trigger_run accepted workflow-run-workflow-dispatch
+	assert_success
+	assert_line "build checkout ref: ${head}"
+	assert_line "build bundle commit-sha: ${head}"
 }
 
 @test "deploy trigger: every refused fixture fails before checkout and never reaches deploy" {

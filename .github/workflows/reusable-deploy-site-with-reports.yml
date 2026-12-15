@@ -711,7 +711,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: >-
-            ${{ inputs.commit-sha != '' && inputs.commit-sha || github.sha }}
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha ||
+            inputs.commit-sha || github.sha }}
           persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
@@ -819,7 +820,8 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/bundle-workflow-artifacts
         with:
           commit-sha: >-
-            ${{ inputs.commit-sha != '' && inputs.commit-sha || github.sha }}
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha ||
+            inputs.commit-sha || github.sha }}
           site-root: ${{ inputs.site-root }}
           bundle-manifest: ${{ inputs.bundle-manifest }}
           fallback-ref: ${{ inputs.fallback-ref }}
