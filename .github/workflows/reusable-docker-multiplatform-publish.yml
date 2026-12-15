@@ -3908,6 +3908,78 @@ jobs:
           registry: ${{ inputs.registry }}
           dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
           dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Reserve caller Trivy policy directory
+        id: policy-dir
+        shell: bash
+        run: |
+          # lgtm-ci-inline:begin prepare-trivyignore
+          # Generated from scripts/ci/bootstrap/prepare-trivyignore.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because
+          # caller-selected tooling must not choose the policy checkout directory.
+          set -euo pipefail
+          # Without sparse checkout support actions/checkout falls back to a full archive.
+          version=$(git version)
+          if [[ ! $version =~ ^git[[:space:]]version[[:space:]]([0-9]+)\.([0-9]+) ]] ||
+            ((BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 28))); then
+            echo '::error::Sparse Trivy policy checkout requires Git 2.28 or newer' >&2
+            exit 1
+          fi
+          directory=$(mktemp -d .lgtm-ci-trivy.XXXXXXXX)
+          printf 'directory=%s\n' "$directory" >> "${GITHUB_OUTPUT:?}"
+          # lgtm-ci-inline:end prepare-trivyignore
+      - name: Checkout caller .trivyignore
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: ${{ steps.policy-dir.outputs.directory }}/caller
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.trivyignore
+            !/.trivyignore/
+      - name: Resolve caller .trivyignore
+        id: policy
+        shell: bash
+        env:
+          IGNORE_DIR: ${{ steps.policy-dir.outputs.directory }}
+        run: |
+          # lgtm-ci-inline:begin resolve-trivyignore
+          # Generated from scripts/ci/bootstrap/resolve-trivyignore.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because
+          # caller-selected tooling must not decide which suppressions reach Trivy.
+          set -euo pipefail
+          if [[ ! ${IGNORE_DIR:?} =~ ^\.lgtm-ci-trivy\.[a-zA-Z0-9]{8}$ ||
+            -L $IGNORE_DIR || -L $IGNORE_DIR/caller || ! -d $IGNORE_DIR/caller ]]; then
+            echo '::error::Invalid Trivy policy checkout' >&2
+            exit 1
+          fi
+          file="$IGNORE_DIR/caller/.trivyignore"
+          entry=$(git -C "$IGNORE_DIR/caller" ls-tree HEAD -- .trivyignore)
+          if [[ -z $entry && ! -L $file && ! -e $file ]]; then
+            # Do not let Trivy auto-discover a different source-ref's policy.
+            if [[ ! -L .trivyignore && ! -e .trivyignore ]]; then
+              exit 0
+            fi
+            file=$(mktemp "$IGNORE_DIR/empty.XXXXXXXX")
+          elif [[ ! $entry =~ ^100(644|755)[[:space:]] || -L $file || ! -f $file ]]; then
+            echo '::error::The caller .trivyignore must be a regular file' >&2
+            exit 1
+          fi
+          # The pinned action prints this file and writes its combined list in the workspace.
+          if LC_ALL=C grep -aEq '(^|[[:cntrl:]])[[:space:]]*::|##\[' "$file"; then
+            echo '::error::Workflow commands are not allowed in .trivyignore' >&2
+            exit 1
+          elif [[ $? != 1 ]]; then
+            echo '::error::Cannot read .trivyignore' >&2
+            exit 1
+          fi
+          if [[ -L trivyignores || -e trivyignores ]]; then
+            echo '::error::The Trivy output path trivyignores is already occupied' >&2
+            exit 1
+          fi
+          printf 'path=%s\n' "$file" >> "${GITHUB_OUTPUT:?}"
+          # lgtm-ci-inline:end resolve-trivyignore
       - name: Install verified Trivy
         shell: bash
         run: |
@@ -3963,6 +4035,7 @@ jobs:
           TRIVY_DISABLE_TELEMETRY: "true"
         with:
           skip-setup-trivy: "true"
+          trivyignores: ${{ steps.policy.outputs.path }}
           image-ref: >-
             ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}@${{
             needs.merge.outputs.digest }}

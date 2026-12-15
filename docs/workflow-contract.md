@@ -1228,6 +1228,29 @@ where it used to see
 `<job> / Docker build per platform (linux/amd64, ubuntu-24.04, linux-amd64, false)`
 (all four matrix values are appended).
 
+#### Docker Trivy suppressions
+
+With `scan: true`, both scan paths in `reusable-docker-build.yml`, each
+multi-platform validation leg and the published manifest scan use the
+caller repository's root `.trivyignore` at the triggering commit
+(`github.sha`). Neither `source-ref` nor `tooling-ref` selects exceptions.
+The policy checkout requests only that file in a fresh directory, with
+credential persistence disabled. Scans require Git 2.28 or newer to avoid
+a full archive download on runners without sparse checkout support.
+Build jobs still check out their build context separately.
+
+The workflows pass a regular file to Trivy through `trivyignores`. A missing
+file leaves the scan unsuppressed, even if a different build ref supplies a
+file. Nested files have no effect. A symlink, directory or other non-regular
+entry fails the job. The pinned action prints the file and writes to
+`trivyignores` in the workspace, so keep workflow commands out of the policy
+and leave that output path free. The gate rejects both hazards.
+
+Keep each exception specific and record the reason in a comment.
+`ignore-unfixed` stays false and has no workflow input. Coordinate rollout
+with #651 so that the audit flags entries that become fixable or stop
+matching. The image scan alone cannot detect those stale exceptions.
+
 #### Docker runner fallback rename (#1241)
 
 Upgrading to #1241 changes each unmapped split leg from `ubuntu-24.04` to
