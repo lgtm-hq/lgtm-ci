@@ -128,10 +128,48 @@ on:
         type: boolean
         default: false
       coverage-threshold:
-        description: "Minimum coverage percentage threshold"
+        description: >-
+          The single line coverage threshold the run's coverage gate took (0:
+          none, shown as -, never as 0%). coverage-threshold-lines, when set,
+          is the line threshold instead. Anything but a number from 0 to 100
+          fails the job
         required: false
         type: string
         default: "0"
+      coverage-threshold-lines:
+        description: >-
+          Minimum line coverage percentage the gate enforced (empty: not
+          configured, and coverage-threshold applies; "0": a threshold of 0%,
+          shown as 0%). The rich coverage comment states each configured
+          threshold and whether it was met, resolved and judged by the code
+          check-coverage-threshold uses (#1775); the totals summary states
+          the line threshold and lists the others as checked by that gate.
+          A threshold on a metric the report does not measure is shown as
+          unavailable, never as met
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
       job-result:
         description: >-
           Result of the upstream test job: success, failure, cancelled or
@@ -805,9 +843,15 @@ jobs:
           coverage-file: >-
             ${{ format('coverage-test-summary/{0}', inputs.coverage-file) }}
           format: ${{ inputs.coverage-format }}
-          threshold-lines: "0"
-          threshold-branches: "0"
-          threshold-functions: "0"
+          # The thresholds the run's gate enforced, resolved as it resolves
+          # them: a metric without one shows -, never "met against 0%"
+          # (#1775).
+          enforced-thresholds: "true"
+          threshold: ${{ inputs.coverage-threshold }}
+          threshold-lines: ${{ inputs.coverage-threshold-lines }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
           test-suite-name: ${{ inputs.test-suite-name }}
       # A new, empty directory under runner.temp for the results download
       # (#1787): download-artifact leaves its path untouched when the pattern
@@ -876,6 +920,10 @@ jobs:
           COVERAGE_ENABLED: ${{ inputs.coverage-enabled }}
           COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -957,8 +1005,10 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # n/a: the report gives no line percentage (#1775).
           HISTORY_SUMMARY: >-
             ${{ steps.rich-coverage.outputs.lines-coverage != ''
+            && steps.rich-coverage.outputs.lines-coverage != 'n/a'
             && format('{0}% line coverage', steps.rich-coverage.outputs.lines-coverage) || '' }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}

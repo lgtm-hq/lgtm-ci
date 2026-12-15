@@ -435,3 +435,48 @@ Generate a formatted PR comment from code coverage results.
 (Python), and LCOV formats. LCOV has no statement data: its statements row
 and the `statements-coverage` output are `n/a` (#1776), never the line
 percentage.
+
+Called this way the comment runs its own check: `threshold-lines`,
+`threshold-branches` and `threshold-functions` default to 80, 70 and 80.
+
+### The thresholds the gate enforced
+
+With `enforced-thresholds: "true"` the comment states the thresholds the
+run's coverage gate enforced and the verdict the gate reached (#1775). It
+takes the gate's inputs (`threshold`, `threshold-lines`, `threshold-branches`,
+`threshold-functions`, `threshold-statements`), resolves and judges them with
+the code the gate uses, and reads the report as the gate reads it. The rules
+and the precedence are in
+[Coverage thresholds](coverage.md#coverage-thresholds).
+`reusable-publish-test-summary.yml` calls it this way.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/generate-coverage-comment@<sha> # vX.Y.Z
+  with:
+    coverage-file: "coverage/coverage-summary.json"
+    format: "istanbul"
+    enforced-thresholds: "true"
+    threshold: "80" # the single line threshold; 0 or empty: none
+    threshold-branches: "70" # empty: not configured; "0": a threshold of 0%
+```
+
+| Situation                                         | Coverage cell             | Threshold cell  | Status                                                          |
+| ------------------------------------------------- | ------------------------- | --------------- | --------------------------------------------------------------- |
+| No threshold on the metric                        | The value, or `n/a`       | `-`             | Not part of the verdict                                         |
+| Threshold met                                     | 🟢 and the value          | The threshold   | `✅ PASSED`, `Target met (lines >= 80%, …)`                     |
+| Threshold of 0, set by the caller                 | 🟢 and the value          | `0%`            | As met                                                          |
+| Threshold not met                                 | 🟡 or 🔴 and the value    | The threshold   | `⚠️ BELOW TARGET`, naming the metric                            |
+| Threshold on a metric the report does not measure | `⚠️ unavailable`          | The threshold   | `⚠️ UNAVAILABLE` (or `BELOW TARGET` with a missed metric)       |
+| A value that is not a number                      | `⚠️ unreadable`           | As configured   | `⚠️ UNREADABLE`                                                 |
+| No threshold configured at all                    | The values                | `-` on each row | `ℹ️ RECORDED`, `Coverage recorded; no threshold is configured.` |
+| No report                                         | `⚠️ unavailable` or `n/a` | As configured   | `⚠️ MISSING`                                                    |
+
+A metric is never shown with a threshold of `0%` unless the caller set 0, and
+never as met when the report does not measure it. No metric stands in for
+another: a coverage.py or Cobertura report shows `n/a` for functions and
+statements, where the comment's own check repeats the line percentage. A
+miss that would round up to its threshold is shown to two decimals (`85.50%`
+against `86%`). `passed` is `true` when every configured threshold is met or
+none is configured; the percentage outputs are `n/a` for a metric the report
+does not measure. A threshold that is not a number from 0 to 100 fails the
+step.

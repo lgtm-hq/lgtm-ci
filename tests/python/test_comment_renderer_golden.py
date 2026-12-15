@@ -13,6 +13,13 @@ the renderers as they were before #1692 tightened the report parsers; the
 two LCOV cases alone have since changed their statements row to ``n/a``,
 because LCOV holds no statement data and the row used to repeat the line
 percentage (#1776).
+The ``coverage-enforced-*`` and ``test-summary-*threshold*`` cases are new
+with #1775: the thresholds the run's coverage gate enforced (omitted, an
+explicit zero, the single line threshold, the Python lane's 80%, all four,
+one unmet, one the report cannot measure, malformed evidence and a missing
+report). They were read by hand when they were written, and
+``test_enforced_golden_states_the_gate_decision`` holds each to the decision
+the gate reaches on the same input.
 Only the date line (``- **Generated:** YYYY-MM-DD``) is normalised.
 
 The renderers need bash 4 or newer and ``jq`` on ``PATH``, as in CI.
@@ -139,6 +146,106 @@ def _bash(script: str) -> tuple[str, ...]:
     return ("bash", f"scripts/ci/actions/{script}")
 
 
+@dataclass(frozen=True)
+class Enforced:
+    """One coverage comment under the thresholds the gate enforced (#1775).
+
+    Attributes:
+        name: Suffix of the fixture stem ``coverage-enforced-<name>``.
+        file: Report file name in the working directory.
+        content: The report; ``None`` leaves the file missing.
+        report_format: The ``FORMAT`` the publisher passes.
+        thresholds: The single line threshold, then the per-metric lines,
+            branches, functions and statements thresholds, as the publisher
+            passes them (empty: omitted).
+        decision: What the gate decides on the same input: ``passed``,
+            ``failed``, ``none`` (no threshold), ``unreadable`` or
+            ``missing`` (no report).
+    """
+
+    name: str
+    file: str
+    content: str | None
+    report_format: str
+    thresholds: tuple[str, str, str, str, str]
+    decision: str
+
+
+#: The environment names of ``Enforced.thresholds``, in order.
+ENFORCED_KEYS = (
+    "THRESHOLD",
+    "THRESHOLD_LINES",
+    "THRESHOLD_BRANCHES",
+    "THRESHOLD_FUNCTIONS",
+    "THRESHOLD_STATEMENTS",
+)
+
+
+#: The coverage comment under enforced thresholds, one case per situation.
+ENFORCED = (
+    Enforced(
+        "omitted", "cov.json", COVERAGE, "istanbul", ("0", "", "", "", ""), "none"
+    ),
+    Enforced(
+        "explicit-zero",
+        "cov.json",
+        COVERAGE,
+        "istanbul",
+        ("0", "0", "0", "", ""),
+        "passed",
+    ),
+    Enforced(
+        "legacy-lines",
+        "cov.json",
+        COVERAGE,
+        "istanbul",
+        ("80", "", "", "", ""),
+        "passed",
+    ),
+    Enforced(
+        "python-80",
+        "coverage.json",
+        COVERAGE_PY_LINES,
+        "coverage-py",
+        ("80", "", "", "", ""),
+        "passed",
+    ),
+    Enforced(
+        "all-four",
+        "cov.json",
+        COVERAGE,
+        "istanbul",
+        ("0", "85", "75", "85", "80"),
+        "passed",
+    ),
+    Enforced(
+        "unmet",
+        "cov.json",
+        COVERAGE,
+        "istanbul",
+        ("0", "85", "80", "85", "85"),
+        "failed",
+    ),
+    Enforced(
+        "unavailable",
+        "coverage.json",
+        COVERAGE_PY_LINES,
+        "coverage-py",
+        ("80", "", "", "80", ""),
+        "failed",
+    ),
+    Enforced(
+        "malformed",
+        "cov.json",
+        _fixture("coverage", "istanbul-summary-malformed.json"),
+        "istanbul",
+        ("80", "", "", "", ""),
+        "unreadable",
+    ),
+    Enforced(
+        "missing", "cov.json", None, "istanbul", ("80", "", "70", "", ""), "missing"
+    ),
+)
 TEST_COUNTS = {
     "TESTS_PASSED": "5",
     "TESTS_FAILED": "0",
@@ -194,6 +301,39 @@ CASES = [
             ),
             ("coverage-cobertura-lines", "coverage.xml", COBERTURA_LINES),
         )
+    ),
+    *(
+        Case(
+            f"coverage-enforced-{enforced.name}",
+            _bash("generate-coverage-comment.sh"),
+            {
+                "COVERAGE_FILE": enforced.file,
+                "FORMAT": enforced.report_format,
+                "TEST_SUITE_NAME": "Unit Tests",
+                "ENFORCED_THRESHOLDS": "true",
+                **dict(zip(ENFORCED_KEYS, enforced.thresholds, strict=True)),
+            },
+            {} if enforced.content is None else {enforced.file: enforced.content},
+            "github-output",
+        )
+        for enforced in ENFORCED
+    ),
+    Case(
+        "test-summary-no-threshold",
+        _bash("generate-test-summary.sh"),
+        {**TEST_COUNTS, "COVERAGE_THRESHOLD": "0", "COVERAGE_PERCENT": "91.2"},
+    ),
+    Case(
+        "test-summary-per-metric-thresholds",
+        _bash("generate-test-summary.sh"),
+        {
+            **TEST_COUNTS,
+            "COVERAGE_THRESHOLD": "80",
+            "COVERAGE_THRESHOLD_LINES": "85",
+            "COVERAGE_THRESHOLD_BRANCHES": "70",
+            "COVERAGE_THRESHOLD_STATEMENTS": "0",
+            "COVERAGE_PERCENT": "91.2",
+        },
     ),
     Case(
         "playwright",
@@ -400,6 +540,96 @@ def test_other_format_goldens_keep_their_statements_row(name: str, cell: str) ->
     body = (GOLDEN_DIR / f"{name}.txt").read_text(encoding="utf-8")
     cells = [match.group("cell") for match in STATEMENTS_ROW.finditer(body)]
     assert_that(cells).is_equal_to([cell])
+
+
+#: The status line a comment shows for each gate decision.
+DECISION_STATUS = {
+    "passed": "### 📊 Status: ✅ PASSED",
+    "none": "### 📊 Status: ℹ️ RECORDED",
+    "unreadable": "### 📊 Status: ⚠️ UNREADABLE",
+    "missing": "### 📊 Status: ⚠️ MISSING",
+}
+
+
+def _gate(enforced: Enforced, work: Path) -> subprocess.CompletedProcess[str]:
+    """Run the coverage gate on an enforced case's report and thresholds."""
+    if enforced.content is not None:
+        (work / enforced.file).write_text(enforced.content, encoding="utf-8")
+    outputs = work / "gate-output"
+    outputs.touch()
+    env = {key: os.environ[key] for key in KEPT_ENV if key in os.environ}
+    # The line percentage a workflow's parse step hands the gate: all the
+    # gate reads when only the single line threshold is set.
+    percent = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1" && extract_coverage_percent "$2" "$3"',
+            "percent",
+            str(PROJECT_ROOT / "scripts/ci/lib/testing/coverage/extract.sh"),
+            enforced.file,
+            enforced.report_format,
+        ],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    env.update(dict(zip(ENFORCED_KEYS, enforced.thresholds, strict=True)))
+    env.update(
+        {
+            "COVERAGE": percent,
+            "COVERAGE_FILE": enforced.file,
+            "COVERAGE_FORMAT": enforced.report_format,
+            "GITHUB_OUTPUT": str(outputs),
+        },
+    )
+    return subprocess.run(
+        ["bash", str(PROJECT_ROOT / "scripts/ci/actions/check-coverage-threshold.sh")],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="the renderers need jq")
+@pytest.mark.parametrize("enforced", ENFORCED, ids=[e.name for e in ENFORCED])
+def test_enforced_golden_states_the_gate_decision(
+    enforced: Enforced, tmp_path: Path
+) -> None:
+    """The recorded comment shows the gate's decision on the same input (#1775)."""
+    body = (GOLDEN_DIR / f"coverage-enforced-{enforced.name}.txt").read_text(
+        encoding="utf-8",
+    )
+    gate = _gate(enforced, tmp_path)
+    outputs = (tmp_path / "gate-output").read_text(encoding="utf-8")
+    if enforced.decision in ("passed", "none"):
+        assert_that(gate.returncode).is_equal_to(0)
+        assert_that(outputs).contains("passed=true")
+        assert_that(body).contains(DECISION_STATUS[enforced.decision])
+    else:
+        # A line percentage the gate refuses outright writes no outputs.
+        assert_that(gate.returncode).is_equal_to(1)
+        assert_that(outputs).does_not_contain("passed=true")
+        assert_that(body).does_not_contain("✅ PASSED").does_not_contain("Target met")
+    if enforced.decision in DECISION_STATUS:
+        assert_that(body).contains(DECISION_STATUS[enforced.decision])
+
+
+@pytest.mark.parametrize("enforced", ENFORCED, ids=[e.name for e in ENFORCED])
+def test_enforced_golden_never_shows_a_threshold_nobody_set(enforced: Enforced) -> None:
+    """A metric is shown with a threshold of 0% only when the caller set 0 (#1775)."""
+    body = (GOLDEN_DIR / f"coverage-enforced-{enforced.name}.txt").read_text(
+        encoding="utf-8",
+    )
+    legacy, *per_metric = enforced.thresholds
+    lines = per_metric[0] or (legacy if legacy != "0" else "")
+    expected = [lines, *per_metric[1:]]
+    rows = re.findall(r"^\| \*\*\w+\*\* \| .+ \| (.+) \|$", body, re.MULTILINE)
+    assert_that(rows).is_equal_to([f"{value}%" if value else "-" for value in expected])
 
 
 def test_every_golden_fixture_has_a_case() -> None:

@@ -1052,3 +1052,81 @@ The same test failing as expected on several matrix legs is listed once.
 	run grep -c '^</details>$' "$BATS_TEST_TMPDIR/body.md"
 	assert_output "1"
 }
+
+# =============================================================================
+# The thresholds the coverage gate enforced (#1775)
+# =============================================================================
+
+# Render the summary for 5 passing tests with coverage enabled.
+# Usage: threshold_summary [NAME=VALUE ...]
+threshold_summary() {
+	run env TESTS_PASSED=5 TESTS_FAILED=0 TESTS_TOTAL=5 COVERAGE_ENABLED=true JOB_RESULT=success "$@" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-test-summary.sh"
+}
+
+@test "generate-test-summary: no threshold is shown as -, never as 0% (#1775)" {
+	local threshold
+	for threshold in "" 0 0.0; do
+		threshold_summary COVERAGE_PERCENT=91.2 COVERAGE_THRESHOLD="$threshold"
+		assert_success
+		assert_output --partial "| **Threshold** | - |"
+		assert_output --partial "| **Status** | Coverage recorded |"
+		refute_output --partial "| 0% |"
+		refute_output --partial ">=0%"
+		refute_output --partial "Target met"
+	done
+}
+
+@test "generate-test-summary: the legacy line threshold is stated and judged as before (#1775)" {
+	threshold_summary COVERAGE_PERCENT=91.2 COVERAGE_THRESHOLD=80
+	assert_success
+	assert_output --partial "| **Threshold** | 80% |"
+	assert_output --partial "| **Status** | Target met (>=80%) |"
+	refute_output --partial "Other thresholds"
+}
+
+@test "generate-test-summary: an explicit line threshold of 0 is stated as 0% (#1775)" {
+	threshold_summary COVERAGE_PERCENT=91.2 COVERAGE_THRESHOLD=0 COVERAGE_THRESHOLD_LINES=0
+	assert_success
+	assert_output --partial "| **Threshold** | 0% |"
+	assert_output --partial "| **Status** | Target met (>=0%) |"
+}
+
+@test "generate-test-summary: a per-metric line threshold wins over the legacy one (#1775)" {
+	threshold_summary COVERAGE_PERCENT=82 COVERAGE_THRESHOLD=80 COVERAGE_THRESHOLD_LINES=85
+	assert_success
+	assert_output --partial "| **Threshold** | 85% |"
+	assert_output --partial "| **Status** | Below target (<85%) |"
+}
+
+@test "generate-test-summary: a miss by a fraction is below target and never green (#1775)" {
+	threshold_summary COVERAGE_PERCENT=84.99 COVERAGE_THRESHOLD=0 COVERAGE_THRESHOLD_LINES=85
+	assert_success
+	assert_output --partial "| **Status** | Below target (<85%) |"
+	refute_output --partial "🟢"
+
+	# A threshold with a fraction is compared as written, not as 855.
+	threshold_summary COVERAGE_PERCENT=85.4 COVERAGE_THRESHOLD=85.5
+	assert_success
+	assert_output --partial "| **Threshold** | 85.5% |"
+	assert_output --partial "| **Status** | Below target (<85.5%) |"
+	refute_output --partial "🟢"
+}
+
+@test "generate-test-summary: the gate's other thresholds are listed, never claimed met (#1775)" {
+	threshold_summary COVERAGE_PERCENT=91.2 COVERAGE_THRESHOLD=80 COVERAGE_THRESHOLD_BRANCHES=70 \
+		COVERAGE_THRESHOLD_FUNCTIONS=0 COVERAGE_THRESHOLD_STATEMENTS=82.5
+	assert_success
+	assert_output --partial "| **Other thresholds** | branches >= 70%, functions >= 0%, statements >= 82.5%: checked by the test job's coverage gate, not shown in this summary |"
+}
+
+@test "generate-test-summary: a malformed threshold fails, as it fails the gate (#1775)" {
+	local name
+	for name in COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES COVERAGE_THRESHOLD_BRANCHES \
+		COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS; do
+		threshold_summary COVERAGE_PERCENT=91.2 "${name}=eighty"
+		assert_failure 1
+		assert_output --partial "coverage threshold is not a number from 0 to 100"
+		refute_output --partial "Target met"
+	done
+}

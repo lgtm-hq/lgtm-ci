@@ -24,10 +24,47 @@ on:
         type: string
         default: ""
       threshold:
-        description: "Minimum coverage percentage to pass"
+        description: >-
+          Minimum line coverage percentage to pass (0: no line threshold from
+          this input)
         required: false
         type: number
         default: 0
+      threshold-lines:
+        description: >-
+          Minimum line coverage percentage to pass, as a string. Empty: not
+          configured, and threshold applies. "0": a threshold of 0%, shown
+          as 0% and met by any measured value. When set, it is the line
+          threshold whatever threshold says. With any
+          threshold-<metric> input set, the gate reads every metric from
+          the merged report, the report the PR comment reads, and the comment
+          states each threshold and whether it was met (#1775). A metric the
+          report does not measure never meets its threshold. Anything but a
+          number from 0 to 100 fails the gate
+        required: false
+        type: string
+        default: ""
+      threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see threshold-lines)
+        required: false
+        type: string
+        default: ""
+      threshold-functions:
+        description: >-
+          Minimum function coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see threshold-lines)
+        required: false
+        type: string
+        default: ""
+      threshold-statements:
+        description: >-
+          Minimum statement coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see threshold-lines)
+        required: false
+        type: string
+        default: ""
       generate-badge:
         description: "Generate coverage badge"
         required: false
@@ -740,6 +777,16 @@ jobs:
         with:
           coverage-percent: ${{ steps.collect.outputs.coverage-percent }}
           threshold: ${{ inputs.threshold }}
+          # Per-metric thresholds (#1775): with one set, every metric is read
+          # from the report the PR comment reads.
+          threshold-lines: ${{ inputs.threshold-lines }}
+          threshold-branches: ${{ inputs.threshold-branches }}
+          threshold-functions: ${{ inputs.threshold-functions }}
+          threshold-statements: ${{ inputs.threshold-statements }}
+          coverage-file: >-
+            ${{ steps.collect.outputs.merged-coverage-file != '' && format('{0}/{1}',
+            inputs.working-directory, steps.collect.outputs.merged-coverage-file) || '' }}
+          coverage-format: ${{ steps.collect.outputs.merged-format || 'auto' }}
       # results/coverage/default/results.json (results.v1, #1080): the merged
       # percentages and the threshold verdict, no test counts.
       - name: Write results
@@ -913,6 +960,10 @@ jobs:
       results-expected-count: "1"
       coverage-enabled: true
       coverage-threshold: ${{ inputs.threshold }}
+      coverage-threshold-lines: ${{ inputs.threshold-lines }}
+      coverage-threshold-branches: ${{ inputs.threshold-branches }}
+      coverage-threshold-functions: ${{ inputs.threshold-functions }}
+      coverage-threshold-statements: ${{ inputs.threshold-statements }}
       job-result: >-
         ${{ needs.coverage.result == 'success'
         && needs.coverage.outputs.passed == 'true'

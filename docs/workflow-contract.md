@@ -1521,6 +1521,17 @@ Callers thread `inputs.coverage` (or `true` for `reusable-coverage`) into
 `reusable-publish-test-summary.yml` as `coverage-enabled`, which sets
 `COVERAGE_ENABLED` for `generate-test-summary.sh`.
 
+Both comments state the thresholds the run's coverage gate enforced, from the
+inputs the gate took (#1775): `coverage-threshold` and the per-metric
+`coverage-threshold-lines`, `-branches`, `-functions` and `-statements`. The
+rich comment resolves and judges them with the gate's own code
+(`enforced-thresholds: "true"`), so a metric without a threshold shows `-`,
+never `0%`, and a threshold on a metric the report does not measure shows as
+unavailable, never as met. The totals summary carries line coverage only: it
+states the line threshold and lists the others as checked by the gate. Rules
+and precedence:
+[Coverage thresholds](actions/coverage.md#coverage-thresholds).
+
 Rich coverage comments use `generate-coverage-comment` with an optional
 `test-suite-name` input. When set, the visible heading becomes
 `## 📊 Code Coverage Report — {test-suite-name}`; `comment-marker` remains the
