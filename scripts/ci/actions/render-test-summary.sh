@@ -56,7 +56,9 @@
 #   reaches the job log as a warning, GITHUB_STEP_SUMMARY when set, and the
 #   comment as RESULTS_UNREADABLE_REASON (first reason plus a count). None of
 #   it is written into results.v1.
-#   TEST_SUITE_NAME, COVERAGE_ENABLED, COVERAGE_THRESHOLD, JOB_RESULT,
+#   TEST_SUITE_NAME, COVERAGE_ENABLED, COVERAGE_THRESHOLD,
+#   COVERAGE_THRESHOLD_LINES, COVERAGE_THRESHOLD_BRANCHES,
+#   COVERAGE_THRESHOLD_FUNCTIONS, COVERAGE_THRESHOLD_STATEMENTS, JOB_RESULT,
 #   COMMENT_OUTPUT, GITHUB_*  Passed through to generate-test-summary.sh
 
 set -euo pipefail

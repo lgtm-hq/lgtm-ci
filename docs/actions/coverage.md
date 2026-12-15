@@ -113,9 +113,17 @@ data file is read by the coverage CLI instead) and the result as the declared
 threshold from 0 to 100 only. The built-in Istanbul and Cobertura to LCOV converters write the
 `LF`/`LH` totals every record needs.
 
+A file named exactly `COVERAGE-SUMMARY-NOT-STAGED.txt` is skipped before
+format detection (#1775). A Node test job stages it in place of a coverage
+summary it may not show, and a glob over merged coverage artifacts
+(`coverage-artifacts/*`) matches it. Every other file a pattern matches is
+still checked, and a list that holds nothing but the marker has no coverage
+and fails.
+
 ## check-coverage-threshold
 
-Check if coverage meets a minimum threshold.
+Check if coverage meets its minimum thresholds: one for lines, as before, or
+one per metric.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/check-coverage-threshold@<sha> # vX.Y.Z
@@ -125,8 +133,82 @@ Check if coverage meets a minimum threshold.
     fail-on-error: "true" # optional, default: true
 ```
 
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/check-coverage-threshold@<sha> # vX.Y.Z
+  with:
+    threshold-lines: "85"
+    threshold-branches: "70"
+    threshold-functions: "85"
+    threshold-statements: "85"
+    coverage-file: coverage/coverage-summary.json
+    coverage-format: istanbul
+```
+
 **Outputs:** `passed`, `message`. Portable decimal comparison via awk; clear
 GitHub annotation on failure.
+
+### Coverage thresholds
+
+The gate and the coverage comment share one decision (#1775). Both resolve
+their thresholds with `coverage_thresholds_resolve` and judge the metrics with
+`coverage_threshold_decision` (`scripts/ci/lib/testing/coverage/threshold.sh`),
+and both read a report through `coverage_metrics_read`
+(`scripts/ci/lib/testing/coverage/metrics.sh`). The comment therefore states
+the thresholds the gate enforced and the verdict the gate reached. See
+[generate-coverage-comment](pr-comments.md#generate-coverage-comment) for what
+the comment shows.
+
+| Input                                                                                  | Empty             | `0`                                                       | A number up to 100 |
+| -------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------- | ------------------ |
+| `threshold` (the single line threshold; `coverage-threshold` on the test workflows)    | No line threshold | No line threshold: the check is skipped, as it always was | The line threshold |
+| `threshold-lines`, `threshold-branches`, `threshold-functions`, `threshold-statements` | Not configured    | A configured threshold of 0%, met by any measured value   | The threshold      |
+
+Precedence and rules:
+
+- `threshold-lines`, when it is not empty, is the line threshold whatever
+  `threshold` says. Otherwise a `threshold` above 0 is.
+- A value that is not a plain number from 0 to 100 (`80%`, `eighty`, `100.5`,
+  `-1`) fails the step. Blanks around any threshold, the single one included,
+  are ignored. Zeros before the whole part are dropped, so `085` is 85 and is
+  never read as octal.
+- With no threshold configured the check is skipped and `passed` is `true`.
+- With only the single line threshold, the gate compares `coverage-percent`
+  with it and writes the messages it always wrote.
+- With a per-metric threshold and a `coverage-file`, every metric, lines
+  included, is read from the report and `coverage-percent` is not used.
+  Without a `coverage-file` only `coverage-percent` is known: a branch,
+  function or statement threshold is then not met. If `coverage-percent` is
+  empty too, nothing is measured and a line threshold is not met either, even
+  at 0. A `coverage-percent` of `0` is a measurement, and it meets a zero
+  threshold. The single line threshold alone still reads an empty
+  `coverage-percent` as 0, as it always has.
+- A per-metric input that is not the empty string selects the per-metric
+  check, blanks included: that is the test a workflow's `if:` can apply, so
+  the gate and the workflow never choose differently.
+- A threshold on a metric the report does not measure is **unavailable**: it
+  is not met, at any value including 0, and the gate fails (or reports
+  `passed=false` with `fail-on-error: false`). A missing report measures
+  nothing.
+- A report with a value that is not a number from 0 to 100 fails the step
+  whatever `fail-on-error` says, with or without a threshold on that metric.
+
+What each report format measures:
+
+| Report                           | Lines                | Branches                                    | Functions               | Statements           |
+| -------------------------------- | -------------------- | ------------------------------------------- | ----------------------- | -------------------- |
+| Istanbul `coverage-summary.json` | Yes                  | Yes                                         | Yes                     | Yes                  |
+| Istanbul per-file report         | If an entry holds it | If an entry holds it                        | If an entry holds it    | If an entry holds it |
+| coverage.py JSON                 | Yes                  | Only with `totals.percent_covered_branches` | No                      | No                   |
+| Cobertura XML                    | Yes                  | When the root has a `branch-rate`           | No                      | No                   |
+| LCOV                             | Yes                  | When it has `BRF`/`BRH` totals              | When it has `FNF`/`FNH` | No                   |
+| `{"coverage": n}`                | Yes                  | No                                          | No                      | No                   |
+
+Istanbul's blank metric (`"pct": "Unknown"`, an empty coverage map) is not
+measured. Which branch key coverage.py 7.x writes is tracked in #1719: until
+that is settled, a branch threshold on a coverage.py JSON report without
+`percent_covered_branches` is unavailable, so gate Python branch coverage
+through `coverage-format: xml` or `lcov`, or leave it to coverage.py's own
+`fail_under`.
 
 ## generate-coverage-badge
 

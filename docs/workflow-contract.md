@@ -1508,7 +1508,16 @@ When `publish-test-summary: true` on a language test reusable or
   Code Coverage / Coverage Details sections and **no** “Unable to retrieve
   coverage…” warning (disabled coverage must not look like a broken run)
 - Coverage collected with a downloadable artifact (Rust LCOV, Python JSON when
-  `upload-coverage: true`): `generate-coverage-comment` (rich table)
+  `upload-coverage: true`): `generate-coverage-comment` (rich table). The
+  artifact is downloaded into a new, empty directory under `runner.temp`
+  (`make-results-download-dir.sh`), never into the checkout: the download
+  action extracts over existing files, so a report the checkout already held
+  could pass for the downloaded one. The download is tolerated, so a
+  `Check coverage report` step (`check-rich-coverage-report.sh`) goes by its
+  outcome, not its conclusion, and by whether that directory holds the report
+  (#1775): when the artifact did not arrive, or arrived without the report,
+  the publisher posts the totals summary below instead of a rich table with
+  nothing in it. The renderer reads the path that step resolved
 - Coverage collected without an artifact (e.g. Python with `upload-coverage: false`):
   `generate-test-summary.sh` (pass/fail totals with coverage percent; requires
   `coverage-enabled: true`)
@@ -1520,6 +1529,17 @@ When `publish-test-summary: true` on a language test reusable or
 Callers thread `inputs.coverage` (or `true` for `reusable-coverage`) into
 `reusable-publish-test-summary.yml` as `coverage-enabled`, which sets
 `COVERAGE_ENABLED` for `generate-test-summary.sh`.
+
+Both comments state the thresholds the run's coverage gate enforced, from the
+inputs the gate took (#1775): `coverage-threshold` and the per-metric
+`coverage-threshold-lines`, `-branches`, `-functions` and `-statements`. The
+rich comment resolves and judges them with the gate's own code
+(`enforced-thresholds: "true"`), so a metric without a threshold shows `-`,
+never `0%`, and a threshold on a metric the report does not measure shows as
+unavailable, never as met. The totals summary carries line coverage only: it
+states the line threshold and lists the others as checked by the gate. Rules
+and precedence:
+[Coverage thresholds](actions/coverage.md#coverage-thresholds).
 
 Rich coverage comments use `generate-coverage-comment` with an optional
 `test-suite-name` input. When set, the visible heading becomes

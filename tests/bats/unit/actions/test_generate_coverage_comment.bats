@@ -3,6 +3,7 @@
 # Purpose: Tests for scripts/ci/actions/generate-coverage-comment.sh
 
 load "../../../helpers/common"
+load "../../../helpers/coverage_threshold_agreement"
 
 setup() {
 	setup_temp_dir
@@ -687,5 +688,291 @@ assert_unreadable_not_passed() {
 		assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
 		assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ UNREADABLE"
 		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | ⚠️ unreadable | 0% |"
+	done
+}
+
+# =============================================================================
+# The thresholds the coverage gate enforced (#1775)
+# =============================================================================
+
+# Render the comment under enforced thresholds with a fresh GITHUB_OUTPUT.
+# Usage: enforced_comment [NAME=VALUE ...]
+enforced_comment() {
+	: >"$GITHUB_OUTPUT"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" ENFORCED_THRESHOLDS=true "$@" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+}
+
+ENFORCED_SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct-statements.json"
+
+@test "generate-coverage-comment: without enforced thresholds the comment's own 80/70/80 check is unchanged (#1775)" {
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=95 THRESHOLD_STATEMENTS=99 \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 80%, branches >= 70%, functions >= 80%)"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 82% | - |"
+}
+
+@test "generate-coverage-comment: omitted thresholds show -, never 0%, and claim no target (#1775)" {
+	local legacy
+	for legacy in "" 0; do
+		enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD="$legacy" THRESHOLD_LINES= \
+			THRESHOLD_BRANCHES= THRESHOLD_FUNCTIONS= THRESHOLD_STATEMENTS=
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ℹ️ RECORDED"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Coverage recorded; no threshold is configured."
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 86% | - |"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 72% | - |"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | 90% | - |"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 82% | - |"
+		run grep -c -e "Target met" -e ">= 0%" -e "| 0% |" "$GITHUB_OUTPUT"
+		assert_output "0"
+	done
+}
+
+@test "generate-coverage-comment: an explicit zero is a stated threshold of 0% (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=0 THRESHOLD_LINES=0 THRESHOLD_STATEMENTS=0
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 0%, statements >= 0%)"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 0% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 72% | - |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 🟢 82% | 0% |"
+}
+
+@test "generate-coverage-comment: the legacy line threshold is stated, and the other metrics have none (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=80
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 80%)"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | 90% | - |"
+}
+
+@test "generate-coverage-comment: a per-metric line threshold wins over the legacy one (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=80 THRESHOLD_LINES=90
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ BELOW TARGET"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86% | 90% |"
+}
+
+@test "generate-coverage-comment: the Python lane's 80% is stated, with no metric standing in for another (#1775)" {
+	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage.json" FORMAT=coverage-py THRESHOLD=80
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=80$"
+	assert_file_contains "$GITHUB_OUTPUT" "^branches=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^functions=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 80%)"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 80% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | n/a | - |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | n/a | - |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
+}
+
+@test "generate-coverage-comment: all four thresholds are stated and met (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" FORMAT=istanbul THRESHOLD=0 THRESHOLD_LINES=85 \
+		THRESHOLD_BRANCHES=70 THRESHOLD_FUNCTIONS=90 THRESHOLD_STATEMENTS=82
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ✅ PASSED"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 85%, branches >= 70%, functions >= 90%, statements >= 82%)"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 🟢 82% | 82% |"
+}
+
+@test "generate-coverage-comment: one unmet threshold is below target and named (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=80 THRESHOLD_BRANCHES=70 \
+		THRESHOLD_FUNCTIONS=90 THRESHOLD_STATEMENTS=95
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ BELOW TARGET"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Below target: statements."
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 🔴 82% | 95% |"
+	run grep -c "Target met" "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
+@test "generate-coverage-comment: a miss that rounds up to its threshold is never shown as met (#1775)" {
+	# Lines are 85.5%: rounded for display it would read 86% against 86%.
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_LINES=86
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 85.5% | 86% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Coverage:** 🟡 85.5%"
+	# The outputs keep the rounded percentage they always carried.
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=86$"
+}
+
+@test "generate-coverage-comment: a pass that rounds down below its threshold is never shown as a miss (#1775)" {
+	# Branches are 72.28%: rounded for display it would read 72% against 72.28%.
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_BRANCHES=72.28
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟢 72.28% | 72.28% |"
+
+	# One hundredth higher and it is a miss, shown as one.
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD_BRANCHES=72.29
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟡 72% | 72.29% |"
+}
+
+@test "generate-coverage-comment: a shown percentage never contradicts its verdict (#1775)" {
+	# coverage.py reports 86.66666666666667: under 86.7 it is a miss that
+	# would round to 87, and over 86.6 a pass that reads 87 anyway.
+	local report="${BATS_TEST_TMPDIR}/coverage.json"
+	echo '{"totals":{"percent_covered":86.66666666666667}}' >"$report"
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.7
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.7% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.6
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 87% | 86.6% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.6667
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	# The fewest decimals that agree with the verdict, cut and not rounded.
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.6667% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.67
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86.6% | 86.67% |"
+
+	enforced_comment COVERAGE_FILE="$report" FORMAT=coverage-py THRESHOLD_LINES=86.66
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 87% | 86.66% |"
+}
+
+@test "generate-coverage-comment: a zero-padded or blank-padded threshold reads as the gate reads it (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" THRESHOLD=" 80 " THRESHOLD_BRANCHES=073
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 86% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🟡 72% | 73% |"
+}
+
+@test "generate-coverage-comment: a threshold on a metric the report cannot measure is unavailable, never met (#1775)" {
+	local threshold
+	for threshold in 80 0; do
+		enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage.json" FORMAT=coverage-py \
+			THRESHOLD=80 THRESHOLD_FUNCTIONS="$threshold"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ UNAVAILABLE"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Not measured by this report, so not met: functions."
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | ⚠️ unavailable | ${threshold}% |"
+		run grep -c -e "Target met" -e "✅ PASSED" "$GITHUB_OUTPUT"
+		assert_output "0"
+	done
+}
+
+@test "generate-coverage-comment: an unmet and an unavailable threshold are both named (#1775)" {
+	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/coverage/lcov-full.info" FORMAT=lcov THRESHOLD=80 \
+		THRESHOLD_STATEMENTS=50
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ BELOW TARGET"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Below target: lines. Not measured by this report, so not met: statements."
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | ⚠️ unavailable | 50% |"
+}
+
+@test "generate-coverage-comment: malformed evidence is unreadable under enforced thresholds, never a pass (#1775)" {
+	local fixture
+	for fixture in coverage/istanbul-summary-malformed.json coverage/not-coverage.json; do
+		enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/${fixture}" FORMAT=auto THRESHOLD=0
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ UNREADABLE"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | ⚠️ unreadable | - |"
+	done
+}
+
+@test "generate-coverage-comment: a missing report under enforced thresholds shows no 0% and no pass (#1775)" {
+	enforced_comment COVERAGE_FILE="${BATS_TEST_TMPDIR}/absent.json" THRESHOLD=80 THRESHOLD_BRANCHES=70
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ MISSING"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | ⚠️ unavailable | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | ⚠️ unavailable | 70% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | n/a | - |"
+	run grep -c -e "| 0% |" -e "⚪ 0%" -e "^lines=0$" "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
+@test "generate-coverage-comment: a missing report without enforced thresholds reads as before (#1775)" {
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="${BATS_TEST_TMPDIR}/absent.json" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=0$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "**Coverage:** ⚪ 0%"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 0% | 80% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 0% | - |"
+}
+
+@test "generate-coverage-comment: a malformed enforced threshold fails the step and writes no comment (#1775)" {
+	local name value
+	for name in THRESHOLD THRESHOLD_LINES THRESHOLD_BRANCHES THRESHOLD_FUNCTIONS THRESHOLD_STATEMENTS; do
+		for value in eighty 100.5 80% "<b>80</b>"; do
+			enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" "${name}=${value}"
+			assert_failure 1
+			assert_output --partial "coverage threshold is not a number from 0 to 100"
+			run grep -c -e "body" -e "passed=" "$GITHUB_OUTPUT"
+			assert_output "0"
+		done
+	done
+}
+
+@test "generate-coverage-comment: enforced-thresholds takes true or false only (#1775)" {
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" ENFORCED_THRESHOLDS=yes COVERAGE_FILE="$ENFORCED_SUMMARY" \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_failure 1
+	assert_output --partial "enforced-thresholds must be true or false"
+}
+
+@test "generate-coverage-comment: an unknown format is refused under enforced thresholds (#1775)" {
+	enforced_comment COVERAGE_FILE="$ENFORCED_SUMMARY" FORMAT=clover THRESHOLD=80
+	assert_failure 1
+	assert_output --partial "Unknown coverage format"
+}
+
+@test "generate-coverage-comment: the comment states the decision the gate reaches (#1775)" {
+	local report thresholds file format legacy lines branches functions statements gate_passed comment_passed
+	for report in "${AGREEMENT_REPORTS[@]}"; do
+		read -r file format <<<"$report"
+		for thresholds in "${AGREEMENT_THRESHOLDS[@]}"; do
+			IFS="," read -r legacy lines branches functions statements <<<"$thresholds"
+			gate_passed="$(agreement_gate "${FIXTURES_DIR}/${file}" "$format" "$legacy" "$lines" "$branches" "$functions" "$statements")"
+			enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/${file}" FORMAT="$format" THRESHOLD="$legacy" \
+				THRESHOLD_LINES="$lines" THRESHOLD_BRANCHES="$branches" THRESHOLD_FUNCTIONS="$functions" \
+				THRESHOLD_STATEMENTS="$statements"
+			assert_success
+			comment_passed="$(sed -n 's/^passed=//p' "$GITHUB_OUTPUT")"
+			if [[ "$gate_passed" != "$comment_passed" ]]; then
+				echo "disagreement on ${file} with ${thresholds}: gate=${gate_passed} comment=${comment_passed}" >&2
+				return 1
+			fi
+			# The visible status follows the same decision: a failed gate is
+			# never shown as passed, and a passed one never as a miss.
+			if [[ "$gate_passed" == "true" ]]; then
+				run grep -c "### 📊 Status: ✅ PASSED" "$GITHUB_OUTPUT"
+				assert_output "1"
+			else
+				run grep -c -e "✅ PASSED" -e "Target met" "$GITHUB_OUTPUT"
+				assert_output "0"
+			fi
+		done
 	done
 }

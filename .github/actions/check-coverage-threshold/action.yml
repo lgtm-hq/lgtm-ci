@@ -2,16 +2,62 @@
 # For license details, see the repository root LICENSE file.
 ---
 name: "Check Coverage Threshold"
-description: "Check if coverage meets a minimum threshold"
+description: "Check if coverage meets its minimum thresholds, per metric"
 author: "lgtm-hq"
 
 inputs:
   coverage-percent:
-    description: "Current coverage percentage (a number from 0 to 100)"
-    required: true
+    description: >-
+      Current line coverage percentage (a number from 0 to 100). Not used
+      when a per-metric threshold is set together with coverage-file: every
+      metric is then read from the report. Empty reads as 0 for the single
+      threshold, as it always has; with a per-metric threshold and no
+      coverage-file it is no measurement, and a line threshold is not met
+    required: false
+    default: ""
   threshold:
-    description: "Minimum coverage percentage required (a number from 0 to 100)"
-    required: true
+    description: >-
+      The single line threshold: minimum line coverage percentage required (a
+      number from 0 to 100; 0 skips the check). threshold-lines, when set,
+      is the line threshold instead
+    required: false
+    default: "0"
+  threshold-lines:
+    description: >-
+      Minimum line coverage percentage (a number from 0 to 100). Empty: not
+      configured, and threshold applies. Unlike threshold, 0 is a configured
+      threshold of 0%, which every measured value meets (#1775)
+    required: false
+    default: ""
+  threshold-branches:
+    description: >-
+      Minimum branch coverage percentage (a number from 0 to 100; empty: not
+      configured; 0: a configured threshold of 0%). Needs coverage-file. A
+      metric the report does not measure never meets its threshold
+    required: false
+    default: ""
+  threshold-functions:
+    description: >-
+      Minimum function coverage percentage (as threshold-branches)
+    required: false
+    default: ""
+  threshold-statements:
+    description: >-
+      Minimum statement coverage percentage (as threshold-branches)
+    required: false
+    default: ""
+  coverage-file:
+    description: >-
+      Coverage report every metric, lines included, is read from when a
+      per-metric threshold is set, by the reader generate-coverage-comment
+      uses (#1775). Without it only coverage-percent is known, and a branch,
+      function or statement threshold is not met
+    required: false
+    default: ""
+  coverage-format:
+    description: "Format of coverage-file: istanbul, coverage-py, cobertura, lcov, json or auto"
+    required: false
+    default: "auto"
   fail-on-error:
     description: "Fail the step if coverage is below threshold"
     required: false
@@ -19,7 +65,7 @@ inputs:
 
 outputs:
   passed:
-    description: "Whether coverage meets the threshold"
+    description: "Whether coverage meets every configured threshold (true when none is configured)"
     value: ${{ steps.check.outputs.passed }}
   message:
     description: "Human-readable result message"
@@ -34,6 +80,12 @@ runs:
       env:
         COVERAGE: ${{ inputs.coverage-percent }}
         THRESHOLD: ${{ inputs.threshold }}
+        THRESHOLD_LINES: ${{ inputs.threshold-lines }}
+        THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}
+        THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
+        THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
+        COVERAGE_FILE: ${{ inputs.coverage-file }}
+        COVERAGE_FORMAT: ${{ inputs.coverage-format }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/check-coverage-threshold.sh"
 

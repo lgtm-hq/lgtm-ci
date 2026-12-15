@@ -19,17 +19,48 @@ inputs:
     required: false
     default: ""
   threshold-lines:
-    description: "Minimum line coverage percentage"
+    description: >-
+      Minimum line coverage percentage (empty: 80). With enforced-thresholds,
+      empty is not configured and threshold applies
     required: false
-    default: "80"
+    default: ""
   threshold-branches:
-    description: "Minimum branch coverage percentage"
+    description: >-
+      Minimum branch coverage percentage (empty: 70). With
+      enforced-thresholds, empty is not configured
     required: false
-    default: "70"
+    default: ""
   threshold-functions:
-    description: "Minimum function coverage percentage"
+    description: >-
+      Minimum function coverage percentage (empty: 80). With
+      enforced-thresholds, empty is not configured
     required: false
-    default: "80"
+    default: ""
+  threshold-statements:
+    description: >-
+      Minimum statement coverage percentage. Read only with
+      enforced-thresholds (empty: not configured)
+    required: false
+    default: ""
+  threshold:
+    description: >-
+      The single line threshold the run's coverage gate took
+      (check-coverage-threshold's threshold; 0 or empty: none). Read only
+      with enforced-thresholds; threshold-lines, when set, is the line
+      threshold instead
+    required: false
+    default: ""
+  enforced-thresholds:
+    description: >-
+      "true": the threshold inputs are the ones the run's coverage gate
+      (check-coverage-threshold) enforced, resolved and judged by the code
+      the gate uses (#1775). A metric with no threshold shows -, never 0%; a
+      threshold of 0 shows 0%; a threshold on a metric the report does not
+      measure is unavailable and not met; a threshold that is not a number
+      from 0 to 100 fails the step. "false": the comment's own check against
+      threshold-lines, threshold-branches and threshold-functions, as before
+    required: false
+    default: "false"
   show-file-coverage:
     description: "Show per-file coverage breakdown"
     required: false
@@ -50,7 +81,9 @@ outputs:
     description: "Generated comment body in Markdown"
     value: ${{ steps.generate.outputs.body }}
   lines-coverage:
-    description: "Line coverage percentage"
+    description: >-
+      Line coverage percentage; with enforced-thresholds, n/a when the report
+      gives none
     value: ${{ steps.generate.outputs.lines }}
   branches-coverage:
     description: "Branch coverage percentage, or n/a when the input does not measure branches"
@@ -62,7 +95,9 @@ outputs:
     description: "Statement coverage percentage, or n/a when the input does not measure statements"
     value: ${{ steps.generate.outputs.statements }}
   passed:
-    description: "Whether coverage meets all thresholds"
+    description: >-
+      Whether coverage meets all thresholds; with enforced-thresholds, the
+      gate's decision (true when no threshold is configured)
     value: ${{ steps.generate.outputs.passed }}
 
 runs:
@@ -82,6 +117,9 @@ runs:
         THRESHOLD_LINES: ${{ inputs['threshold-lines'] }}
         THRESHOLD_BRANCHES: ${{ inputs['threshold-branches'] }}
         THRESHOLD_FUNCTIONS: ${{ inputs['threshold-functions'] }}
+        THRESHOLD_STATEMENTS: ${{ inputs['threshold-statements'] }}
+        THRESHOLD: ${{ inputs.threshold }}
+        ENFORCED_THRESHOLDS: ${{ inputs['enforced-thresholds'] }}
         SHOW_FILE_COVERAGE: ${{ inputs['show-file-coverage'] }}
         MAX_FILES: ${{ inputs['max-files'] }}
         TEST_SUITE_NAME: ${{ inputs['test-suite-name'] }}

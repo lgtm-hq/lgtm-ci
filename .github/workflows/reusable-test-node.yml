@@ -57,10 +57,47 @@ on:
         type: string
         default: "json"
       coverage-threshold:
-        description: "Minimum coverage percentage to pass"
+        description: >-
+          Minimum line coverage percentage to pass (0: no line threshold from
+          this input)
         required: false
         type: number
         default: 0
+      coverage-threshold-lines:
+        description: >-
+          Minimum line coverage percentage to pass, as a string. Empty: not
+          configured, and coverage-threshold applies. "0": a threshold of 0%, shown
+          as 0% and met by any measured value. When set, it is the line
+          threshold whatever coverage-threshold says. With any
+          coverage-threshold-<metric> input set, the gate reads every metric from
+          coverage-summary-file, the report the PR comment reads, and the comment
+          states each threshold and whether it was met (#1775). A metric the
+          report does not measure never meets its threshold. Anything but a
+          number from 0 to 100 fails the gate
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
       upload-coverage:
         description: "Upload coverage report as artifact"
         required: false
@@ -1627,11 +1664,24 @@ jobs:
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold != 0
+          || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
+          || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # Per-metric thresholds (#1775): with one set, every metric is read
+          # from the report the PR comment reads.
+          threshold-lines: ${{ inputs.coverage-threshold-lines }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: >-
+            ${{ inputs.working-directory == '.' && inputs.coverage-summary-file ||
+            format('{0}/{1}', inputs.working-directory, inputs.coverage-summary-file) }}
+          coverage-format: istanbul
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results
@@ -1670,6 +1720,26 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
           COVERAGE: ${{ inputs.coverage }}
+          # lgtm-ci-overlay:summary-gate-evidence:begin
+          # What the coverage gate judged (#1775). With only the single line
+          # threshold the gate takes the percentage the Parse results step
+          # reports, read from coverage/coverage-summary.json whatever
+          # coverage-summary-file says, and judges 0 when it reports none.
+          # The comment computes its own numbers from the staged report, so
+          # the staging step gets that report and that percentage: it stages
+          # the report only when the comment would show the percentage the
+          # gate judged, and otherwise stages none, which sends the comment
+          # to the test totals. With a per-metric threshold the gate reads
+          # coverage-summary-file itself, and with no threshold nothing is
+          # gated: GATE_EVIDENCE_FILE is then empty and coverage-summary-file
+          # is staged as always.
+          GATE_EVIDENCE_FILE: >-
+            ${{ inputs.coverage-threshold != 0 && inputs.coverage-threshold-lines == ''
+            && inputs.coverage-threshold-branches == '' && inputs.coverage-threshold-functions == ''
+            && inputs.coverage-threshold-statements == ''
+            && 'coverage/coverage-summary.json' || '' }}
+          GATE_LINE_PERCENT: ${{ steps.parse.outputs.coverage-percent }}
+          # lgtm-ci-overlay:summary-gate-evidence:end
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage-test-summary.sh
       # Convenience payload for the test-summary comment, never the test
@@ -3171,6 +3241,10 @@ jobs:
       results-artifact-pattern: ${{ format('{0}-results-*', inputs.artifact-prefix) }}
       results-expected-count: ${{ needs.prepare.outputs.matrix-count }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
+      coverage-threshold-lines: ${{ inputs.coverage-threshold-lines }}
+      coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
+      coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
+      coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
       # lgtm-ci-overlay:summary-results-inputs:end
       job-result: >-
         ${{ needs.aggregate-tests.result == 'success'

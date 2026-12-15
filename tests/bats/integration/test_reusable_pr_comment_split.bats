@@ -248,9 +248,21 @@ _aggregate_requires_prepare_success() {
 	run grep -q 'continue-on-error: true' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
-	run grep -q 'steps.download-coverage.conclusion' \
+	# One step reads the tolerated download's outcome and whether the report
+	# is there (#1775); the comment path follows its answer. The conclusion,
+	# success even for a failed download, selects nothing.
+	run grep -c 'DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
+	assert_output "1"
+	run grep -c "steps.coverage-report.outputs.available == 'true'" \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
+	assert_output "1"
+	run grep -c "steps.coverage-report.outputs.available != 'true'" \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
+	assert_output "4"
+	run grep -c 'steps.download-coverage.conclusion' \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
+	assert_output "0"
 }
 
 @test "reusable-security-audit: security-audit job has no pull-requests permission" {

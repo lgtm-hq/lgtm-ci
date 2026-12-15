@@ -93,6 +93,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
+# COVERAGE_SUMMARY_NOT_STAGED, the reserved marker name (#1775).
+# shellcheck source=../lib/testing/coverage/metrics.sh
+source "$SCRIPT_DIR/../lib/testing/coverage/metrics.sh"
 
 case "$STEP" in
 detect)
@@ -210,6 +213,21 @@ merge)
 			done
 		fi
 	done
+
+	# A coverage artifact can hold the marker a job stages when it has no
+	# summary to show (#1775), and a glob such as coverage-artifacts/* then
+	# matches it. It is no report: drop it by its exact reserved name before
+	# any file is detected or merged. Every other file is still held to the
+	# checks below, and a list with nothing else left has no coverage.
+	coverage_only=()
+	for file in "${existing_files[@]}"; do
+		if [[ "${file##*/}" == "$COVERAGE_SUMMARY_NOT_STAGED" ]]; then
+			log_info "Skipping ${file}: a marker for a coverage summary that was not staged"
+			continue
+		fi
+		coverage_only+=("$file")
+	done
+	existing_files=("${coverage_only[@]+"${coverage_only[@]}"}")
 
 	if [[ ${#existing_files[@]} -eq 0 ]]; then
 		log_error "No valid coverage files found"

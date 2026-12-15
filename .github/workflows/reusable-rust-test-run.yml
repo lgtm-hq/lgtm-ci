@@ -50,10 +50,47 @@ on:
         type: boolean
         default: false
       coverage-threshold:
-        description: "Minimum line coverage percentage to pass (coverage mode only)"
+        description: >-
+          Minimum line coverage percentage to pass (coverage mode only; 0: no
+          line threshold from this input)
         required: false
         type: number
         default: 0
+      coverage-threshold-lines:
+        description: >-
+          Minimum line coverage percentage to pass, as a string. Empty: not
+          configured, and coverage-threshold applies. "0": a threshold of 0%, shown
+          as 0% and met by any measured value. When set, it is the line
+          threshold whatever coverage-threshold says. With any
+          coverage-threshold-<metric> input set, the gate reads every metric from
+          the run's LCOV report, the report the PR comment reads, and the comment
+          states each threshold and whether it was met (#1775). A metric the
+          report does not measure never meets its threshold. Anything but a
+          number from 0 to 100 fails the gate
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
       setup-script:
         description: "Optional override for nextest/coverage toolchain setup script"
         required: false
@@ -1464,12 +1501,23 @@ jobs:
           echo "::warning::Summary LCOV upload failed; the test result is unaffected."
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold != 0
+          || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
+          || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
         continue-on-error: true
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # Per-metric thresholds (#1775): with one set, every metric is read
+          # from the report the PR comment reads.
+          threshold-lines: ${{ inputs.coverage-threshold-lines }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: ${{ inputs.working-directory }}/rust-coverage.lcov
+          coverage-format: lcov
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results

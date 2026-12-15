@@ -481,7 +481,9 @@ a job guarded by `!cancelled()` does not run, so that run posts no comment.
 For the facade's rich coverage comment
 (`coverage: true`, single Node version), also pass what the facade's own
 comment job passes: `coverage-enabled: true`, `rich-coverage-comment: true`,
-`coverage-threshold`, `coverage-artifact-name: node-coverage`
+`coverage-threshold` and any `coverage-threshold-<metric>` input the test
+call sets (so the comment states the thresholds the gate enforced, #1775),
+`coverage-artifact-name: node-coverage`
 (`<artifact-prefix>-coverage`), `coverage-file` (`coverage-summary-file`
 under `working-directory`) and `coverage-format: istanbul`. Set
 `results-expected-count` to the number of Node versions so a missing leg
@@ -494,7 +496,8 @@ For Rust, use `results-artifact-pattern: <artifact-prefix>-results-*` and
 row is the sum of its rows, #1831). Set `results-expected-count`
 to the number of toolchains. For the rich coverage comment (`coverage: true`,
 single toolchain) add `coverage-enabled: true`, `rich-coverage-comment: true`,
-`coverage-threshold`, `coverage-artifact-name: <artifact-prefix>-coverage-lcov`,
+`coverage-threshold` and any `coverage-threshold-<metric>` input the test
+call sets, `coverage-artifact-name: <artifact-prefix>-coverage-lcov`,
 `coverage-file: rust-coverage.lcov` and `coverage-format: lcov`. For shell,
 use `results-artifact-pattern: <artifact-prefix>-results` and
 `results-expected-count: "1"`.

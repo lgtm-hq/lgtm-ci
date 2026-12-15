@@ -30,10 +30,47 @@ on:
         type: string
         default: "json"
       coverage-threshold:
-        description: "Minimum coverage percentage to pass"
+        description: >-
+          Minimum line coverage percentage to pass (0: no line threshold from
+          this input)
         required: false
         type: number
         default: 0
+      coverage-threshold-lines:
+        description: >-
+          Minimum line coverage percentage to pass, as a string. Empty: not
+          configured, and coverage-threshold applies. "0": a threshold of 0%, shown
+          as 0% and met by any measured value. When set, it is the line
+          threshold whatever coverage-threshold says. With any
+          coverage-threshold-<metric> input set, the gate reads every metric from
+          the run's coverage report, the report the PR comment reads, and the comment
+          states each threshold and whether it was met (#1775). A metric the
+          report does not measure never meets its threshold. Anything but a
+          number from 0 to 100 fails the gate
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage to pass (empty: not configured;
+          "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
       upload-coverage:
         description: "Upload coverage report as artifact"
         required: false
@@ -1531,11 +1568,29 @@ jobs:
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
       - name: Check coverage threshold
         id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0 && needs.prepare.outputs.pipeline-skip != 'true'
+        if: >-
+          inputs.coverage && (inputs.coverage-threshold != 0
+          || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
+          || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
+          && needs.prepare.outputs.pipeline-skip != 'true'
         uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
         with:
           coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
           threshold: ${{ inputs.coverage-threshold }}
+          # Per-metric thresholds (#1775): with one set, every metric is read
+          # from the report the PR comment reads.
+          threshold-lines: ${{ inputs.coverage-threshold-lines }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
+          coverage-file: >-
+            ${{ steps.run.outputs.coverage-file != '' &&
+            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
+            || '' }}
+          coverage-format: >-
+            ${{ inputs.coverage-format == 'lcov' && 'lcov' ||
+            (inputs.coverage-format == 'xml' && 'cobertura' ||
+            'coverage-py') }}
       # A gate that fails after the parser wrote the document must reach the
       # document too, or the uploaded artifact would carry a false "passed".
       - name: Record gate verdict in results
@@ -2410,6 +2465,10 @@ jobs:
       results-expected-count: ${{ needs.prepare.outputs.matrix-count }}
       coverage-enabled: ${{ inputs.coverage }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
+      coverage-threshold-lines: ${{ inputs.coverage-threshold-lines }}
+      coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
+      coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
+      coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
       job-result: >-
         ${{ needs.aggregate.result == 'success'
         && needs.aggregate.outputs.passed == 'true'

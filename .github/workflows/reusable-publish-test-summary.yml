@@ -128,10 +128,48 @@ on:
         type: boolean
         default: false
       coverage-threshold:
-        description: "Minimum coverage percentage threshold"
+        description: >-
+          The single line coverage threshold the run's coverage gate took (0:
+          none, shown as -, never as 0%). coverage-threshold-lines, when set,
+          is the line threshold instead. Anything but a number from 0 to 100
+          fails the job
         required: false
         type: string
         default: "0"
+      coverage-threshold-lines:
+        description: >-
+          Minimum line coverage percentage the gate enforced (empty: not
+          configured, and coverage-threshold applies; "0": a threshold of 0%,
+          shown as 0%). The rich coverage comment states each configured
+          threshold and whether it was met, resolved and judged by the code
+          check-coverage-threshold uses (#1775); the totals summary states
+          the line threshold and lists the others as checked by that gate.
+          A threshold on a metric the report does not measure is shown as
+          unavailable, never as met
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-branches:
+        description: >-
+          Minimum branch coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-functions:
+        description: >-
+          Minimum function coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
+      coverage-threshold-statements:
+        description: >-
+          Minimum statement coverage percentage the gate enforced (empty: not
+          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+        required: false
+        type: string
+        default: ""
       job-result:
         description: >-
           Result of the upstream test job: success, failure, cancelled or
@@ -784,30 +822,71 @@ jobs:
         env:
           COVERAGE_FILE: ${{ inputs.coverage-file }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-rich-coverage-inputs.sh
+      # A new, empty directory under runner.temp for the coverage download
+      # (#1775), as for the results below: download-artifact extracts over
+      # whatever its path already holds, so a directory in the caller's
+      # checkout could hand the renderer a report the caller committed, or one
+      # an artifact that holds only a marker did not replace.
+      - name: Create coverage download directory
+        id: coverage-dir
+        if: >-
+          inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
+          && inputs.rich-coverage-comment
+        shell: bash
+        env:
+          DOWNLOAD_LABEL: coverage
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
+      # Tolerated (continue-on-error): the Check coverage report step below
+      # reads its outcome, never its conclusion, because a failed download
+      # concludes "success" (#1775). Never run without the directory above: an
+      # empty path would download into the checkout.
       - name: Download coverage artifact
         id: download-coverage
         if: >-
           inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
-          && inputs.rich-coverage-comment
+          && inputs.rich-coverage-comment && steps.coverage-dir.outputs.path != ''
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.coverage-artifact-name }}
-          path: coverage-test-summary
+          path: ${{ steps.coverage-dir.outputs.path }}
+      # Whether the report the rich comment reads really arrived (#1775): the
+      # download succeeded and the artifact holds the report, inside the
+      # directory made above and nowhere else. A producer that has no report
+      # the comment may show stages a marker in its place, so an artifact can
+      # arrive without one. Without the report the totals summary is posted,
+      # never a table computed from nothing or from another file. The renderer
+      # reads the path this step resolved, not one of its own.
+      - name: Check coverage report
+        id: coverage-report
+        if: >-
+          inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
+          && inputs.rich-coverage-comment
+        shell: bash
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}
+          DOWNLOAD_DIR: ${{ steps.coverage-dir.outputs.path }}
+          COVERAGE_FILE: ${{ inputs.coverage-file }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/check-rich-coverage-report.sh
       - name: Generate rich coverage summary
         id: rich-coverage
         if: >-
           inputs.prebuilt-test-summary-file == '' && inputs.rich-coverage-comment &&
           inputs.coverage-file != '' && inputs.coverage-artifact-name != '' &&
-          steps.download-coverage.conclusion == 'success'
+          steps.coverage-report.outputs.available == 'true'
         uses: ./.lgtm-ci-tooling/.github/actions/generate-coverage-comment
         with:
-          coverage-file: >-
-            ${{ format('coverage-test-summary/{0}', inputs.coverage-file) }}
+          coverage-file: ${{ steps.coverage-report.outputs.report }}
           format: ${{ inputs.coverage-format }}
-          threshold-lines: "0"
-          threshold-branches: "0"
-          threshold-functions: "0"
+          # The thresholds the run's gate enforced, resolved as it resolves
+          # them: a metric without one shows -, never "met against 0%"
+          # (#1775).
+          enforced-thresholds: "true"
+          threshold: ${{ inputs.coverage-threshold }}
+          threshold-lines: ${{ inputs.coverage-threshold-lines }}
+          threshold-branches: ${{ inputs.coverage-threshold-branches }}
+          threshold-functions: ${{ inputs.coverage-threshold-functions }}
+          threshold-statements: ${{ inputs.coverage-threshold-statements }}
           test-suite-name: ${{ inputs.test-suite-name }}
       # A new, empty directory under runner.temp for the results download
       # (#1787): download-artifact leaves its path untouched when the pattern
@@ -818,7 +897,7 @@ jobs:
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.conclusion != 'success')
+          steps.coverage-report.outputs.available != 'true')
         shell: bash
         run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
       # results.v1 documents (#1080): the only test data the totals summary
@@ -829,7 +908,7 @@ jobs:
         if: >-
           inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.conclusion != 'success')
+          steps.coverage-report.outputs.available != 'true')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
@@ -842,7 +921,7 @@ jobs:
           inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
           && inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.conclusion != 'success')
+          steps.coverage-report.outputs.available != 'true')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.junit-artifact }}
@@ -853,7 +932,7 @@ jobs:
         if: >-
           inputs.prebuilt-test-summary-file == '' && (
           !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.download-coverage.conclusion != 'success')
+          steps.coverage-report.outputs.available != 'true')
         shell: bash
         env:
           # The directory the download step wrote into, never a path in the
@@ -876,6 +955,10 @@ jobs:
           COVERAGE_ENABLED: ${{ inputs.coverage-enabled }}
           COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -957,8 +1040,10 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # n/a: the report gives no line percentage (#1775).
           HISTORY_SUMMARY: >-
             ${{ steps.rich-coverage.outputs.lines-coverage != ''
+            && steps.rich-coverage.outputs.lines-coverage != 'n/a'
             && format('{0}% line coverage', steps.rich-coverage.outputs.lines-coverage) || '' }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}

@@ -86,7 +86,9 @@ jobs:
 
 **Inputs:** `python-version` (default '3.12'), `test-path` (default
 'tests'), `coverage` (default false), `coverage-format` (xml/json/lcov,
-default 'json'), `coverage-threshold` (default 0), `upload-coverage`
+default 'json'), `coverage-threshold` (default 0) and the per-metric
+`coverage-threshold-lines`, `-branches`, `-functions` and `-statements`
+(default empty; see [Coverage thresholds](#coverage-thresholds)), `upload-coverage`
 (default false), `artifact-prefix` (default 'python'; artifacts upload as
 `<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
@@ -172,7 +174,9 @@ executed — never inferred from lockfiles, see the
 `read-write`, also `restore-only` or `"off"`),
 `test-path` (default '.'), `coverage` (default false; needs
 `@vitest/coverage-v8` or `-istanbul` as a devDependency), `coverage-format`
-(json/lcov/html, default 'json'), `coverage-threshold` (default 0),
+(json/lcov/html, default 'json'), `coverage-threshold` (default 0) and the
+per-metric `coverage-threshold-lines`, `-branches`, `-functions` and
+`-statements` (default empty; see [Coverage thresholds](#coverage-thresholds)),
 `upload-coverage` (default false), `pre-test-command` (after install, before
 tests), `post-test-command` (right after vitest, before parsing; non-zero
 fails the job — the fixture uses it for a clean-tree assertion),
@@ -938,6 +942,89 @@ reusables — see
 the PR comment job, granting `actions: read` and `contents: read` only (#1081,
 see [Read-only variants](../reusable-workflows.md#read-only-variants)).
 
+## Coverage thresholds
+
+`reusable-test-node.yml`, `reusable-test-python.yml`, `reusable-rust-test.yml`
+and `reusable-coverage.yml` (with their read-only variants) take one threshold
+per metric beside the single line threshold they always had (#1775):
+
+| Input                                                                                | Type   | Default | Meaning                                                                           |
+| ------------------------------------------------------------------------------------ | ------ | ------- | --------------------------------------------------------------------------------- |
+| `coverage-threshold` (`threshold` on `reusable-coverage.yml`)                        | number | `0`     | Minimum line coverage. `0`: no line threshold from this input                     |
+| `coverage-threshold-lines` (`threshold-lines`)                                       | string | `""`    | Minimum line coverage. Empty: not configured. `"0"`: a threshold of 0%            |
+| `coverage-threshold-branches`, `-functions`, `-statements` (`threshold-branches`, …) | string | `""`    | Minimum branch, function and statement coverage. Empty: not configured. `"0"`: 0% |
+
+```yaml
+jobs:
+  test:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-node.yml@<sha> # vX.Y.Z
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      coverage: true
+      coverage-threshold-lines: "85"
+      coverage-threshold-branches: "85"
+      coverage-threshold-functions: "85"
+      coverage-threshold-statements: "85"
+```
+
+- The single threshold keeps its behaviour: a caller that sets only
+  `coverage-threshold` gets the gate result it always got, and its PR comment
+  now states that threshold.
+- `coverage-threshold-lines`, when set, is the line threshold whatever
+  `coverage-threshold` says.
+- Nothing is gated by default: with every input at its default the gate step
+  does not run (inside `reusable-coverage.yml` it runs and skips the check).
+  Any other `coverage-threshold`, a negative one included, reaches the gate,
+  which refuses a value outside 0 to 100.
+- With any per-metric input set, the gate reads every metric from the report
+  the PR comment reads: `coverage-summary-file` for Node, the run's coverage
+  file for Python, `rust-coverage.lcov` for Rust and the merged report for
+  `reusable-coverage.yml`.
+- With only `coverage-threshold`, the gate reads the line percentage the parse
+  step reports, as before. For Node that is `coverage/coverage-summary.json`
+  under `working-directory`, whatever `coverage-summary-file` says, so the
+  comment is staged from that report too. The comment computes its own
+  percentages from the staged report, so the report is staged only when the
+  comment would show the line percentage the gate judged. When the parse step
+  reported no percentage (the report has no `total`, as a per-file Istanbul
+  report, or is absent), the gate judges 0 and fails, no report is staged and
+  the comment is the totals summary: it never shows a percentage the gate did
+  not have. A measured 0% is a percentage and is shown. A caller whose
+  summary is elsewhere, or is a per-file report, sets
+  `coverage-threshold-lines`: the gate then reads `coverage-summary-file`
+  with the comment's own reader.
+- A failed gate still leaves its evidence: `reusable-coverage.yml` uploads
+  the merged report once it was collected, and the comment names the missed
+  threshold. The job stays failed. When no report reaches the comment job
+  (the artifact is missing, or it arrived without the report), it posts the
+  totals summary instead of a table of missing values. A Node job that stages
+  no summary stages a marker file, `COVERAGE-SUMMARY-NOT-STAGED.txt`, in its
+  place, so a rerun replaces the artifact of an earlier attempt and the
+  comment cannot show that attempt's report. The name is reserved: it is no
+  coverage report, and `collect-coverage` skips a file of exactly that name
+  when a glob such as `coverage-artifacts/*` matches it. The comment job
+  downloads the artifact into a new directory under the runner's temporary
+  directory, never into its checkout, and reads the report only from there.
+- A threshold on a metric that report does not measure fails the gate and is
+  shown as unavailable in the comment, never as met. Which formats measure
+  which metric: [Coverage thresholds](../actions/coverage.md#coverage-thresholds).
+  A Vitest summary measures all four; coverage.py JSON and Cobertura measure
+  no functions or statements; LCOV measures no statements.
+- A value that is not a number from 0 to 100 fails the gate.
+- The PR comment states each configured threshold and whether it was met, from
+  the same inputs and the same code as the gate. A metric without a threshold
+  shows `-`, never `0%`.
+
+`reusable-test-shell.yml` gates line coverage only, through its own step; its
+comment states `coverage-threshold`, or `-` when it is 0.
+`reusable-publish-test-summary.yml` takes the same values as
+`coverage-threshold` and `coverage-threshold-lines`, `-branches`, `-functions`
+and `-statements` (strings; empty: not configured) for a caller that runs its
+own gate and publishes separately.
+
 ## Coverage
 
 `reusable-coverage.yml` unifies coverage collection (auto-detects format),
@@ -950,8 +1037,10 @@ It does **not** publish to Pages; since #770 that is a separate call to
 **Inputs:** `coverage-files` (glob or list, default auto-detect), `format`
 (input format: auto/istanbul/coverage-py/lcov, default 'auto'),
 `output-format` (json/lcov/cobertura; empty by default, meaning the merged
-report keeps the input format), `threshold` (default 0), `generate-badge`
-(default true).
+report keeps the input format), `threshold` (default 0) and the per-metric
+`threshold-lines`, `threshold-branches`, `threshold-functions` and
+`threshold-statements` (default empty; see
+[Coverage thresholds](#coverage-thresholds)), `generate-badge` (default true).
 
 Since #1078 the merged report is never converted unless `output-format`
 asks for it, so an LCOV producer stays LCOV through merge, threshold and the
