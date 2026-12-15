@@ -3,10 +3,8 @@
 # For license details, see the repository root LICENSE file.
 """Per-file BATS durations for sharded kcov BATS runs (#1422).
 
-Coverage shards of ``reusable-test-shell.yml`` are assigned by
-``cksum(path) % N`` because no timing data exists. This script records how
-long each ``.bats`` file takes so later work can balance the shards by
-recorded duration.
+The merged map supplies the reviewed timing snapshot used by
+``bats_sharding.py`` for opt-in duration assignment (#1429).
 
 Source. ``run-bats-tests.sh`` (``run-coverage``) passes ``--timing`` to bats
 when bats supports it, so a timed result line of the report TAP

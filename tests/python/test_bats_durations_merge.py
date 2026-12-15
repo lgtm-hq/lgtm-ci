@@ -918,3 +918,29 @@ def test_merge_with_an_absolute_test_path_publishes_nothing(
 
     assert_that(capsys.readouterr().out).contains("is not inside the repository")
     assert_that(output.exists()).is_false()
+
+
+def test_merged_map_weights_current_discovery_only(
+    mod: ModuleType,
+    tmp_path: Path,
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """An earlier successful leg survives retry. Missing and new files still run."""
+    shards = tmp_path / "shards"
+    output = tmp_path / "merged.json"
+    _put(shards, "first", _shard_doc(0, {"tests/a.bats": 3}, run_attempt=1))
+    _put(shards, "retry", _shard_doc(1, {"tests/gone.bats": 20}, ["tests/b.bats"]))
+    repo = _repo(tmp_path, "a.bats", "b.bats", "gone.bats")
+    assert_that(mod.main(_merge_argv(shards, output, **repo))).is_zero()
+    merged = _read(output)
+    assert_that(merged["missing"]).is_equal_to(["tests/b.bats"])
+    assert_that(merged["durations"]).is_equal_to(
+        {"tests/a.bats": 3, "tests/gone.bats": 20}
+    )
+    allocator = load_script("scripts/ci/actions/bats_sharding.py")
+    owners = allocator.allocate(
+        files=["tests/a.bats", "tests/b.bats", "tests/new.bats"],
+        recorded=merged["durations"],
+        total=2,
+    )
+    assert_that(owners).is_equal_to([0, 1, 0])

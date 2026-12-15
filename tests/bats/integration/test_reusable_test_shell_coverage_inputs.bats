@@ -84,3 +84,20 @@ _input_block() {
 		assert_success
 	done
 }
+
+@test "reusable-test-shell twins: duration is opt-in and only setup supplies the shard plan" {
+	local workflow
+	for workflow in "${WORKFLOWS[@]}"; do
+		run _input_block shard-strategy "$workflow"
+		assert_success
+		assert_output --partial 'default: "hash"'
+		assert_output --partial "type: string"
+		assert_output --partial "required: false"
+		run _input_block coverage-shards "$workflow"
+		assert_output --partial "default: 1"
+		run grep -Fc 'SHARD_STRATEGY: ${{ inputs.shard-strategy }}' "$workflow"
+		assert_output "2"
+		run grep -Fc 'SHARD_PLAN: ${{ needs.shard-setup.outputs.plan' "$workflow"
+		assert_output "1"
+	done
+}
