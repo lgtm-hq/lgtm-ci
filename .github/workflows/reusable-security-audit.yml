@@ -10,10 +10,11 @@ on:
         type: string
         default: "Security Audit"
       lintro-image:
-        description: "Pinned ghcr.io/lgtm-hq/py-lintro image (empty uses the pinned workflow default)"
+        description: "Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)"
         required: false
         type: string
-        default: ""
+        # yamllint disable-line rule:line-length
+        default: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
       audit-script:
         description: >-
           Path to security audit script (repo checkout or tooling checkout).
@@ -195,8 +196,7 @@ jobs:
       status: ${{ steps.audit.outputs.status }}
 
     env:
-      # yamllint disable-line rule:line-length
-      LINTRO_IMAGE: ${{ inputs.lintro-image || 'ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80' }}
+      LINTRO_IMAGE: ${{ inputs.lintro-image }}
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
       # sync_inline_blocks.py: edit the source, not this copy. Inline because job
@@ -671,7 +671,9 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
-          LINTRO_SOURCE: ${{ inputs.lintro-image && 'caller override' || 'workflow default' }}
+          # Keep this Renovate-managed copy aligned with the lintro-image default.
+          # yamllint disable-line rule:line-length
+          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
           WORKSPACE: ${{ github.workspace }}/${{ inputs.working-directory }}
           COMMENT_FILE: ${{ inputs.comment-file }}
           AUDIT_SCRIPT: ${{ inputs.audit-script }}

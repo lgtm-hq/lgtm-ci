@@ -64,7 +64,7 @@ teardown() {
 @test "lintro-summary: falls back from a commit label to the pinned image CLI" {
 	mock_command_multi docker '
 		"image inspect "*) echo sha-1234567 ;;
-		"run --rm --pull=never --network none $LINTRO_IMAGE lintro --version") echo "python -m lintro, version 1.2.3" ;;
+		"run --rm --init --name lintro-version-"*" --pull=never --network none $LINTRO_IMAGE lintro --version") echo "python -m lintro, version 1.2.3" ;;
 		*) exit 1 ;;
 	'
 	export LINTRO_IMAGE="$IMAGE"
@@ -111,4 +111,50 @@ teardown() {
 	assert_success
 	assert_output --partial "::warning::"
 	assert_equal "$(cat "$GITHUB_OUTPUT")" $'lintro-version=1.2.3\nlintro-source=workflow default'
+}
+
+@test "lintro-summary: timeouts remove only the named probe and cleanup failure is advisory" {
+	local code name previous="" calls="$BATS_TEST_TMPDIR/mock_calls_docker"
+	for code in 124 137; do
+		mock_command_record docker "untrusted diagnostic" "$code"
+		run lintro_summary_image "$IMAGE" "workflow default"
+		assert_success
+		assert_output --partial "::warning::"
+		refute_output --partial "untrusted diagnostic"
+		name="$(awk '/^run / {print $5}' "$calls")"
+		[[ "$name" =~ ^lintro-version-[a-f0-9]{32}$ && "$name" != "$previous" ]]
+		previous="$name"
+		assert_file_contains_literal "$calls" "run --rm --init --name $name --pull=never --network none $IMAGE lintro --version"
+		assert_equal "$(grep '^rm ' "$calls")" "rm -f $name"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=unknown"
+	done
+	mock_command_record docker "" 125
+	run lintro_summary_image "$IMAGE" "caller override"
+	assert_success
+	run grep '^rm ' "$calls"
+	assert_failure
+}
+
+@test "lintro-summary: a blank image is rejected before pulling or claiming a source" {
+	mock_command_record docker ""
+	run lintro_pull_image $' \t\r\n ' "$IMAGE"
+	assert_failure
+	assert_output --partial "lintro-image must not be blank"
+	refute_output --partial "command not found"
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro not run (blank image rejected)"
+	[[ ! -s "$BATS_TEST_TMPDIR/mock_calls_docker" && ! -s "$GITHUB_OUTPUT" ]]
+}
+
+@test "lintro-summary: only a different effective image is a caller override" {
+	mock_command_record docker 1.2.3
+	run lintro_pull_image "$IMAGE" "$IMAGE"
+	assert_success
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · workflow default · $IMAGE"
+	assert_equal "$(cat "$GITHUB_OUTPUT")" $'lintro-version=1.2.3\nlintro-source=workflow default'
+	: >"$GITHUB_STEP_SUMMARY"
+	: >"$GITHUB_OUTPUT"
+	run lintro_pull_image "${IMAGE%?}2" "$IMAGE"
+	assert_success
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · caller override · ${IMAGE%?}2"
+	assert_equal "$(cat "$GITHUB_OUTPUT")" $'lintro-version=1.2.3\nlintro-source=caller override'
 }

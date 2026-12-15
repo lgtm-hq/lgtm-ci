@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Record Lintro provenance before a review, check or scan can time out.
 
+# shellcheck source=log.sh
+source "$(dirname "${BASH_SOURCE[0]}")/log.sh"
 # shellcheck source=github/output.sh
 source "$(dirname "${BASH_SOURCE[0]}")/github/output.sh"
 # shellcheck source=bounded-run.sh
@@ -62,13 +64,25 @@ lintro_summary_pypi() {
 # Accept only a complete release label or the CLI's version line. The fallback
 # runs the already pulled image without a network, credentials or workspace.
 _lintro_image_version() {
-	local version
+	local version probe status=0
 	if version="$(bounded_run 10 2 docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$1" 2>/dev/null)" &&
 		lintro_valid_version "${version#v}"; then
 		printf '%s' "${version#v}"
 		return 0
 	fi
-	version="$(bounded_run 10 2 docker run --rm --pull=never --network none "$1" lintro --version 2>/dev/null)" || return 1
+	# A timeout can kill the CLI before the daemon stops its container.
+	# Only target our own probe, even on a shared Docker host.
+	probe="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" || return 1
+	[[ "$probe" =~ ^[0-9a-f]{32}$ ]] || return 1
+	probe="lintro-version-$probe"
+	version="$(bounded_run 10 2 docker run --rm --init --name "$probe" \
+		--pull=never --network none "$1" lintro --version 2>/dev/null)" || status=$?
+	if [[ "$status" != 0 ]]; then
+		if [[ "$status" == 124 || "$status" == 137 ]]; then
+			bounded_run 5 2 docker rm -f "$probe" >/dev/null 2>&1 || true
+		fi
+		return 1
+	fi
 	case "$version" in
 	"python -m lintro, version "*) version="${version#python -m lintro, version }" ;;
 	"lintro, version "*) version="${version#lintro, version }" ;;
@@ -99,9 +113,18 @@ lintro_summary_image() {
 # Docker diagnostics can repeat a caller-supplied reference or registry URL.
 # Preserve the pull verdict without copying its output into the job log.
 lintro_pull_image() {
-	local status
+	local status source="caller override"
+	if [[ ! "$1" =~ [^[:space:]] ]]; then
+		log_error "lintro-image must not be blank"
+		lintro_summary_append "Lintro not run (blank image rejected)"
+		return 1
+	fi
+	# Actions passes the same value for omission and an explicit identical pin.
+	if [[ "$1" == "$2" ]]; then
+		source="workflow default"
+	fi
 	if docker pull -- "$1" >/dev/null 2>&1; then
-		lintro_summary_image "$1" "$2"
+		lintro_summary_image "$1" "$source"
 	else
 		status=$?
 		log_error "Failed to pull Lintro image (exit $status)"

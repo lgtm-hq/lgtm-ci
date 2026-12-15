@@ -7,9 +7,9 @@ author: "lgtm-hq"
 
 inputs:
   lintro-image:
-    description: "Pinned ghcr.io/lgtm-hq/py-lintro image (empty uses the pinned workflow default)"
-    required: false
-    default: ""
+    description: "Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)"
+    required: true
+    default: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
   tools:
     description: "Comma-separated list of lintro tools to run (empty = all)"
     required: false
@@ -66,12 +66,13 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        LINTRO_SOURCE: ${{ inputs.lintro-image && 'caller override' || 'workflow default' }}
+        # Keep this Renovate-managed copy aligned with the lintro-image default.
+        # yamllint disable-line rule:line-length
+        LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
         STEP: ${{ inputs.mode }}
         TOOLS: ${{ inputs.tools }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
-        # yamllint disable-line rule:line-length
-        LINTRO_IMAGE: ${{ inputs.lintro-image || 'ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80' }}
+        LINTRO_IMAGE: ${{ inputs.lintro-image }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/quality/run-lintro-docker.sh"
 
     # Classify THIS run's own report. Runs on failure too (always()) because a

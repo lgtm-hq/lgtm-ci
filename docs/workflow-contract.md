@@ -4971,6 +4971,27 @@ if GitHub ships license enrichment for the `actions` ecosystem or adds a
 `license` field to the action metadata schema — at that point the
 `allow-dependencies-licenses` workaround and this note can be retired.
 
+## Lintro version and source
+
+`reusable-quality-lint.yml`, the `run-quality` action, `reusable-security-audit.yml`
+and `reusable-ai-review.yml` expose `lintro-version` and `lintro-source`. The
+install or pull step records both in the job summary and outputs before the
+check starts. A later failure or timeout leaves them intact. Skipped or
+rejected requests and failed pulls leave both outputs empty. PR comments
+omit this information.
+
+Quality and security default to the `ghcr.io/lgtm-hq/py-lintro` digest pinned
+in `lintro-image`. An explicit identical pin also reports `workflow default`.
+A different image reports `caller override`. Blank image references fail
+before the pull. The summary includes the validated digest. If the image
+reference or release cannot be verified, `lintro-version` is `unknown` and
+the step warns without changing the check result.
+
+AI review reports the installed PyPI release. An empty `lintro-version` input
+uses `DEFAULT_LINTRO_VERSION` and reports `workflow default`. A supplied
+version reports `caller override` and the summary includes the default.
+An older supported release triggers a notice.
+
 ## Security audit (osv-scanner)
 
 `reusable-security-audit.yml` centralizes the lintro Docker + osv-scanner audit
@@ -5002,7 +5023,9 @@ Grant `packages: read` on the audit job (Docker pull from ghcr.io). Call
 are required; that publish reusable declares `pull-requests: write`. The audit
 reusable itself requires only `contents: read` and `packages: read`.
 
-Outputs: `exit-code`, `has-vulns`, `audit-failed`, `status`.
+The audit exposes `exit-code`, `has-vulns`, `audit-failed`, `status`,
+`lintro-version` and `lintro-source`. A custom `audit-script` must emit the
+last two outputs itself to provide [Lintro provenance](#lintro-version-and-source).
 
 Suppression status in the comment comes from the per-tool `metadata.suppressions`
 list lintro attaches after its probe scan (py-lintro >= 0.94; the pre-0.95.0

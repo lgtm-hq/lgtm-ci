@@ -6,7 +6,7 @@
 #   LINTRO_IMAGE   Pinned ghcr.io/lgtm-hq/py-lintro reference
 #
 # Optional environment variables:
-#   LINTRO_SOURCE  caller override (direct invocation) or workflow default
+#   LINTRO_DEFAULT_IMAGE  Pinned input default for exact source comparison
 #   WORKSPACE              Absolute path to mount at /code (default: pwd)
 #   OSV_RESULTS            JSON output path (default: osv-results.json)
 #   OSV_OUTPUT             Scanner log path (default: osv-output.txt)
@@ -130,7 +130,7 @@ fi
 
 # shellcheck source=../lib/lintro-summary.sh
 source "$LIB_DIR/lintro-summary.sh"
-lintro_pull_image "$LINTRO_IMAGE" "${LINTRO_SOURCE-caller override}" || {
+lintro_pull_image "$LINTRO_IMAGE" "${LINTRO_DEFAULT_IMAGE:-}" || {
 	pull_status=$?
 	write_audit_github_output 0 1 0 1
 	exit "$pull_status"

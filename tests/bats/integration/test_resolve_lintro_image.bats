@@ -168,7 +168,7 @@ YAML
 	assert_output --partial "No lintro image sources specified in LINTRO_IMAGE_SOURCES"
 }
 
-@test "resolve-lintro-image: reads the effective fallback from the workflow and action" {
+@test "resolve-lintro-image: reads the pinned defaults from the workflow and action" {
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --regexp 'ghcr\.io/lgtm-hq/py-lintro@sha256:[0-9a-f]{64}$'

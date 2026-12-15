@@ -53,11 +53,6 @@ extract_image_from_file() {
 		/^[[:space:]]*#/ {
 			next
 		}
-		# Current defaults live in the fallback expression so an explicit
-		# override equal to the pin remains distinguishable from omission.
-		/^[[:space:]]*LINTRO_IMAGE:.*inputs[.]lintro-image/ && match($0, pattern) {
-			emit()
-		}
 		/lintro-image:/ {
 			capture = 1
 			default_capture = 0

@@ -312,7 +312,7 @@ EOF
 			exit 124 ;;
 		*) exit 9 ;;
 	'
-	STEP=check LINTRO_SOURCE="caller override" OUTPUT_LOG="$BATS_TEST_TMPDIR/log" run bash "$SCRIPT"
+	STEP=check LINTRO_DEFAULT_IMAGE="${LINTRO_IMAGE%?}2" OUTPUT_LOG="$BATS_TEST_TMPDIR/log" run bash "$SCRIPT"
 	assert_equal "$status" 124
 	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · caller override · $LINTRO_IMAGE"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=caller override"
@@ -323,7 +323,7 @@ EOF
 	export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/outputs"
 	export LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:$(printf '%064d' 1)"
 	mock_command_record docker 1.2.3
-	STEP=format LINTRO_SOURCE="workflow default" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" run bash "$SCRIPT"
+	STEP=format LINTRO_DEFAULT_IMAGE="$LINTRO_IMAGE" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" run bash "$SCRIPT"
 	assert_success
 	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=workflow default"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=1.2.3"

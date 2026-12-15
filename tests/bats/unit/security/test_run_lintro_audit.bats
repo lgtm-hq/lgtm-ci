@@ -80,7 +80,7 @@ EOF
 	export LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:$(printf '%064d' 1)"
 	run env \
 		PATH="${mock_bin}:${PATH}" \
-		LINTRO_SOURCE="workflow default" \
+		LINTRO_DEFAULT_IMAGE="$LINTRO_IMAGE" \
 		GITHUB_OUTPUT="$GITHUB_OUTPUT" \
 		WORKSPACE="$workspace" \
 		COMMENT_FILE="security-audit-comment.txt" \
