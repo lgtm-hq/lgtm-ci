@@ -978,7 +978,10 @@ jobs:
         || (needs.coverage.result == 'cancelled' || needs.coverage.result == 'skipped')
         && needs.coverage.result
         || 'failure' }}
-      rich-coverage-comment: true
+      # Only with a merged report (#1787): a job that failed or was cancelled
+      # before collecting coverage gets the totals summary from its results
+      # artifact and job-result instead of a rich-input validation failure.
+      rich-coverage-comment: ${{ needs.coverage.outputs.merged-coverage-file != '' }}
       coverage-artifact-name: ${{ inputs.coverage-artifact-name }}
       coverage-file: ${{ needs.coverage.outputs.merged-coverage-file }}
       # The merged file's actual format, which can differ from inputs.format

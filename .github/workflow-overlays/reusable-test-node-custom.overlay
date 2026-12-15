@@ -32,7 +32,9 @@
 #   aggregate-outputs: Aggregate outputs.
 #   aggregate-steps: The verdict comes from the matrix result, not results.v1 artifacts.
 #   aggregate-fail-condition: Test job id.
-#   summary-results-inputs: No results.v1 artifacts or coverage gate to hand to the summary.
+#   summary-results-inputs: No results.v1 artifacts or coverage gate to hand to the summary; no counts either (#1787).
+#   publish-needs: Test job id in the comment job's needs (#1787).
+#   publish-job-result: Test job id in the comment job's job-result (#1787).
 
 @@ name
 name: Reusable Node.js Custom Test Workflow
@@ -141,8 +143,6 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ aggregate-outputs
       passed: ${{ needs.test.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
-      # The test job's own result for the comment job (#1787).
-      test-result: ${{ needs.test.result }}
 
 @@ aggregate-steps
       - name: Aggregate matrix custom test results
@@ -159,3 +159,21 @@ name: Reusable Node.js Custom Test Workflow
           && (needs.test.result != 'success' || steps.aggregate.outputs.passed != 'true')
 
 @@ summary-results-inputs
+      # A custom command reports no test counts (#1787): the comment says so
+      # and keeps job-result instead of rendering zero counts.
+      test-counts-unavailable: true
+
+@@ publish-needs
+    needs: [prepare, test, aggregate-tests]
+
+@@ publish-job-result
+      job-result: >-
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || needs.test.result == 'failure' && 'failure'
+        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
+        && needs.test.result
+        || needs.aggregate-tests.result == 'success'
+        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
+        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
+        || 'failure' }}

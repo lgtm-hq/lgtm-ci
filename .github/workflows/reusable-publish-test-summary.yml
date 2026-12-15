@@ -181,10 +181,25 @@ on:
         required: false
         type: string
         default: "unknown"
+      test-counts-unavailable:
+        description: >-
+          The caller has no test counts for this run: no results artifact, no
+          JUnit report and no count inputs (#1787). The comment keeps
+          job-result and says the counts are unavailable, with no totals and
+          no zero-count history, instead of rendering the tests-* defaults.
+          Setting it with results-artifact-pattern or junit-artifact fails the
+          job
+        required: false
+        type: boolean
+        default: false
       rich-coverage-comment:
         description: >-
           Generate a rich coverage table (istanbul, coverage-py, or lcov) instead
-          of the pass/fail test summary
+          of the pass/fail test summary. The test results are still downloaded
+          and checked as without it (#1787): missing results after success, or
+          a malformed or miscounted download, fail the job. When job-result is
+          not success, or the results are missing or carry no counts, the
+          comment is the test summary with the table below it
         required: false
         type: boolean
         default: false
@@ -894,10 +909,9 @@ jobs:
       # renderer a results.json the caller committed.
       - name: Create results download directory
         id: results-dir
-        if: >-
-          inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
-          !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.coverage-report.outputs.available != 'true')
+        # Whatever renderer posts (#1787): a rich coverage table never stands
+        # in for the test results this caller named.
+        if: inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
         shell: bash
         run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
       # results.v1 documents (#1080): the only test data the totals summary
@@ -905,10 +919,9 @@ jobs:
       # document fails this job instead of posting an empty comment; no
       # matching artifact at all is decided by job-result (#1787).
       - name: Download results documents
-        if: >-
-          inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == '' && (
-          !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.coverage-report.outputs.available != 'true')
+        # Whatever renderer posts (#1787): a rich coverage table never stands
+        # in for the test results this caller named.
+        if: inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
@@ -919,20 +932,18 @@ jobs:
       - name: Download JUnit reports
         if: >-
           inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
-          && inputs.prebuilt-test-summary-file == '' && (
-          !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.coverage-report.outputs.available != 'true')
+          && inputs.prebuilt-test-summary-file == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.junit-artifact }}
           path: junit-download
           merge-multiple: false
+      # Runs beside a rich coverage table too (#1787): it validates the test
+      # results (missing after success, malformed or miscounted fails the job)
+      # and renders the producer's status the table cannot show.
       - name: Generate test run summary
         id: generate-test-summary
-        if: >-
-          inputs.prebuilt-test-summary-file == '' && (
-          !inputs.rich-coverage-comment || inputs.coverage-artifact-name == '' ||
-          steps.coverage-report.outputs.available != 'true')
+        if: inputs.prebuilt-test-summary-file == ''
         shell: bash
         env:
           # The directory the download step wrote into, never a path in the
@@ -952,13 +963,17 @@ jobs:
           TESTS_SKIPPED: ${{ inputs.tests-skipped }}
           TESTS_XFAILED: ${{ inputs.tests-xfailed }}
           TESTS_XPASSED: ${{ inputs.tests-xpassed }}
-          COVERAGE_ENABLED: ${{ inputs.coverage-enabled }}
+          # The rich table, when posted, carries the coverage (#1787).
+          COVERAGE_ENABLED: ${{ inputs.coverage-enabled && steps.rich-coverage.outcome != 'success' }}
           COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
           COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
           COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
           COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
+          TEST_COUNTS_UNAVAILABLE: ${{ inputs.test-counts-unavailable }}
+          # Read by the composer below; under runner.temp, never the checkout.
+          RESULTS_STATE_FILE: ${{ runner.temp }}/test-summary-results-state
           JOB_RESULT: ${{ inputs.job-result }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -967,6 +982,20 @@ jobs:
           GITHUB_SERVER_URL: ${{ github.server_url }}
           COMMENT_OUTPUT: test-summary.md
         run: bash .lgtm-ci-tooling/scripts/ci/actions/render-test-summary.sh
+      # A passing coverage table must not hide the producer (#1787): unless the
+      # producer succeeded with real counts, the comment is the test summary
+      # (status, counts or the missing-results diagnostic) above the table.
+      - name: Compose test summary with coverage table
+        id: compose
+        if: steps.rich-coverage.outcome == 'success' && steps.generate-test-summary.outcome == 'success'
+        shell: bash
+        env:
+          COVERAGE_BODY: ${{ steps.rich-coverage.outputs.comment-body }}
+          TEST_SUMMARY_FILE: test-summary.md
+          JOB_RESULT: ${{ inputs.job-result }}
+          RESULTS_STATE_FILE: ${{ runner.temp }}/test-summary-results-state
+          COMMENT_OUTPUT: test-summary.md
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/compose-coverage-summary.sh
       - name: Detect PR number
         id: pr
         shell: bash
@@ -983,6 +1012,7 @@ jobs:
         if: >-
           inputs.prebuilt-test-summary-file != '' ||
           steps.generate-test-summary.outcome == 'success'
+          && (steps.rich-coverage.outcome != 'success' || steps.compose.outputs.mode == 'combined')
         shell: bash
         env:
           STEP: load-file
@@ -994,6 +1024,7 @@ jobs:
         if: >-
           inputs.prebuilt-test-summary-file != '' ||
           steps.generate-test-summary.outcome == 'success'
+          && (steps.rich-coverage.outcome != 'success' || steps.compose.outputs.mode == 'combined')
         shell: bash
         env:
           STEP: post
@@ -1022,7 +1053,7 @@ jobs:
           EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
       - name: Publish test summary from coverage table
-        if: steps.rich-coverage.outcome == 'success'
+        if: steps.rich-coverage.outcome == 'success' && steps.compose.outputs.mode == 'coverage'
         shell: bash
         env:
           STEP: post

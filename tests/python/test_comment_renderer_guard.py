@@ -164,6 +164,10 @@ PYTHON_RENDERERS = (
 #: Files that look like renderers but are not, and why.
 NOT_RENDERERS: dict[str, str] = {
     "actions/render-test-summary.sh": "execs generate-test-summary.sh, which sanitises",
+    "actions/compose-coverage-summary.sh": (
+        "joins two rendered bodies, generate-test-summary.sh's and"
+        " generate-coverage-comment.sh's, with fixed text only (#1787)"
+    ),
     "actions/post-pr-comment.sh": (
         "posts a body a renderer built (#1674, #1675) and inserts the"
         " comment-fields block lib/comment_fields.py rendered (#1677)"

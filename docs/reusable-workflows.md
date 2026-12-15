@@ -1608,16 +1608,51 @@ not fail, and never shows a pass. A job that uploads nothing falls under the
 rules above. A document that breaks the schema, or a download with fewer or
 more documents than expected, fails the publisher whatever the result.
 
+**With a rich coverage table.** The results are downloaded and checked
+whether or not the table is shown, so a usable coverage report never stands in
+for them: missing results after `success`, or a malformed or miscounted
+download, fail the job. When the producer succeeded with real counts, the
+table is the comment, as before. Otherwise (a `job-result` other than
+`success`, no results, or a document without counts) the comment is the test
+summary, with its status, counts or missing-results diagnostic, and the full
+table below it under **Coverage status**, threshold verdicts included.
+
+**Without any counts.** A caller that has no test counts at all sets
+`test-counts-unavailable: true`. The comment keeps `job-result` and says the
+counts are unavailable, with no totals and a `results unavailable` history
+entry, instead of rendering the `tests-*` defaults as zero tests. Measured
+counts, zero included, render as before.
+
 Which producer states reach the comment job, and the `job-result` each
 facade passes:
 
-| Facade                                                      | The comment job runs when                                         | `job-result`                                                                                                                                                     |
-| ----------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-test-python.yml`, `reusable-rust-test.yml`        | the test job succeeded or failed (not on `pipeline-skip`, Python) | `success` when the aggregate passed, otherwise `failure`                                                                                                         |
-| `reusable-test-node.yml`, `reusable-test-node-custom.yml`   | the aggregate job ran, whatever the test job did                  | `failure` or `cancelled` from `prepare`; then `cancelled` or `skipped` from the test job; then `success` when the aggregate passed, else its result or `failure` |
-| `reusable-test-shell.yml`                                   | always                                                            | with shards: `failure` or `cancelled` from `shard-setup`, then `cancelled` from a shard, then the aggregate's result; without: the test job's result             |
-| `reusable-test-e2e-playwright.yml`, `reusable-coverage.yml` | always                                                            | `success` when the job passed, `cancelled` or `skipped` as the job ended, otherwise `failure`                                                                    |
-| `reusable-site-quality.yml`                                 | always, with `vitest-json-path` set                               | the test job's result                                                                                                                                            |
+| Facade                                                      | The comment job runs when                                         | `job-result`                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reusable-test-python.yml`, `reusable-rust-test.yml`        | the test job succeeded or failed (not on `pipeline-skip`, Python) | `success` when the aggregate passed, otherwise `failure`                                                                                                                                                    |
+| `reusable-test-node.yml`, `reusable-test-node-custom.yml`   | the aggregate job ran or was cancelled, whatever the test job did | `failure` or `cancelled` from `prepare`; then `failure` from the test job; then `cancelled` or `skipped` from the test job; then `success` when the aggregate passed, `cancelled` if it was, else `failure` |
+| `reusable-test-shell.yml`                                   | always                                                            | without shards (`shard-setup` skipped): the test job's result. With shards: `failure` or `cancelled` from `shard-setup`; then `failure`, `cancelled` or `skipped` from the shards; then the aggregate's     |
+| `reusable-test-e2e-playwright.yml`, `reusable-coverage.yml` | always                                                            | `success` when the job passed, `cancelled` or `skipped` as the job ended, otherwise `failure`                                                                                                               |
+| `reusable-site-quality.yml`                                 | always, with `vitest-json-path` set                               | the test job's result                                                                                                                                                                                       |
+
+The comment job lists every job these expressions read in its `needs:`, so
+the Node and shell results come from the test jobs themselves, not through
+an aggregate's outputs. A real test failure is reported as `failure` even
+when the aggregate was then cancelled or skipped; a cancelled or never-started
+test job is reported as such, not as the aggregate failure its missing
+results cause.
+
+The counts behind each comment:
+
+- Python, Rust, Node, shell, E2E Playwright and coverage: their results.v1
+  artifacts.
+- `reusable-test-node-custom.yml`: none, since a custom command reports no
+  counts, so it sets `test-counts-unavailable`.
+- `reusable-site-quality.yml`: the counts its Vitest parse step measured; with
+  none, or a report the parser could not read, it sets
+  `test-counts-unavailable`.
+- `reusable-coverage.yml`: the rich table only when its job produced a merged
+  report. A job that failed or was cancelled before collecting coverage gets
+  the totals summary from its results artifact and `job-result`.
 
 All of them also need a pull request from the same repository,
 `publish-test-summary: true`, and, with `draft-pr-skip`, a ready PR. So the
@@ -1654,7 +1689,7 @@ Both inputs are accepted by:
 - the test summary publisher `reusable-publish-test-summary.yml`, whose
   archived entries are labelled with the run's totals line
   (`42 passed, 1 failed · 91.2% cov`, or the line coverage for a rich coverage
-  table), and the facades that call it: `reusable-coverage.yml`,
+  table posted alone), and the facades that call it: `reusable-coverage.yml`,
   `reusable-rust-test.yml`, `reusable-site-quality.yml`,
   `reusable-test-e2e-playwright.yml`, `reusable-test-node.yml`,
   `reusable-test-node-custom.yml`, `reusable-test-python.yml` and

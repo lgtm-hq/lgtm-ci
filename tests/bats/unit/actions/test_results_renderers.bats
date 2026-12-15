@@ -162,6 +162,64 @@ SH
 	assert_file_contains_literal out.md '### 🧪 Test results unavailable'
 }
 
+@test "render-test-summary: TEST_COUNTS_UNAVAILABLE keeps each result and invents no counts (#1787)" {
+	local result status
+	for result in success failure cancelled skipped; do
+		case "$result" in
+		success) status='Status: ⚠️ NO COUNTS' ;;
+		failure) status='Status: ❌ FAILED' ;;
+		cancelled) status='Status: ⏭️ CANCELLED' ;;
+		skipped) status='Status: ⏭️ SKIPPED' ;;
+		esac
+		: >"$GITHUB_OUTPUT"
+		rm -f out.md state
+		run env TEST_COUNTS_UNAVAILABLE=true TESTS_PASSED=0 TESTS_FAILED=0 TESTS_TOTAL=0 \
+			RESULTS_STATE_FILE=state TEST_SUITE_NAME=x JOB_RESULT="$result" COMMENT_OUTPUT=out.md \
+			bash "$ACTIONS/render-test-summary.sh"
+		assert_success
+		assert_file_contains_literal out.md "$status"
+		assert_file_contains_literal out.md 'reported no test counts'
+		assert_file_not_contains out.md '| **Total** |'
+		assert_file_not_contains out.md 'No tests ran'
+		assert_file_not_contains out.md 'Tests unknown'
+		run cat "$GITHUB_OUTPUT"
+		assert_output "history-summary=results unavailable"
+		run cat state
+		assert_output "none"
+	done
+}
+
+@test "render-test-summary: TEST_COUNTS_UNAVAILABLE with a results or JUnit source fails (#1787)" {
+	run env TEST_COUNTS_UNAVAILABLE=true RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=x-results \
+		TEST_SUITE_NAME=x JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_failure
+	assert_output --partial "test-counts-unavailable cannot be set together with"
+	assert_file_not_exists out.md
+}
+
+@test "render-test-summary: RESULTS_STATE_FILE says ok, unavailable or error, outputs unchanged (#1787)" {
+	run env RESULTS_STATE_FILE=state TESTS_PASSED=3 TESTS_TOTAL=3 TEST_SUITE_NAME=x JOB_RESULT=success \
+		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cat state
+	assert_output "ok"
+	run env RESULTS_STATE_FILE=state RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=x-results TEST_SUITE_NAME=x \
+		JOB_RESULT=cancelled COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cat state
+	assert_output "unavailable"
+	mkdir -p legs/x-results
+	cp "${PROJECT_ROOT}/tests/fixtures/results/valid-error-no-tests.json" legs/x-results/results.json
+	: >"$GITHUB_OUTPUT"
+	run env RESULTS_STATE_FILE=state RESULTS_DIR=legs RESULTS_ARTIFACT_PATTERN=x-results TEST_SUITE_NAME=x \
+		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cat state
+	assert_output "error"
+	run grep -c results-state "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
 @test "render-test-summary: with neither RESULTS_FILE nor RESULTS_DIR the legacy env path renders" {
 	run env TESTS_PASSED=3 TESTS_FAILED=0 TESTS_TOTAL=3 TEST_SUITE_NAME="Legacy" JOB_RESULT=success \
 		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"

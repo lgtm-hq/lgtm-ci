@@ -3486,15 +3486,23 @@ jobs:
       results-expected-count: "1"
       coverage-enabled: ${{ inputs.coverage }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
-      # The producer's own result (#1787): with shards, a failed or cancelled
-      # shard-setup job, then a cancelled shard, before the aggregate's
-      # result, which fails for both; without shards, the test job's result.
+      # The producer's own result (#1787). Without shards (shard-setup
+      # skipped) the test job's result. With shards, in order: a failed or
+      # cancelled shard-setup; a failed shard, ahead of a cancelled or skipped
+      # aggregate; a cancelled or never-started shard job, ahead of the
+      # aggregate failure its missing results cause; then the aggregate's
+      # result.
       job-result: >-
-        ${{ (needs.shard-setup.result == 'failure' || needs.shard-setup.result == 'cancelled')
+        ${{ needs.shard-setup.result == 'skipped' && needs.test.result
+        || (needs.shard-setup.result == 'failure' || needs.shard-setup.result == 'cancelled')
         && needs.shard-setup.result
-        || needs.test-sharded.result == 'cancelled' && 'cancelled'
-        || needs.aggregate.result != 'skipped' && needs.aggregate.result
-        || needs.test.result }}
+        || needs.test-sharded.result == 'failure' && 'failure'
+        || (needs.test-sharded.result == 'cancelled' || needs.test-sharded.result == 'skipped')
+        && needs.test-sharded.result
+        || needs.aggregate.result == 'success' && 'success'
+        || (needs.aggregate.result == 'cancelled' || needs.aggregate.result == 'skipped')
+        && needs.aggregate.result
+        || 'failure' }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
 # lgtm-ci-readonly:omit:end

@@ -324,8 +324,21 @@ def test_the_publisher_selects_its_path_by_the_report_check() -> None:
     assert_that(str(by_id["rich-coverage"]["if"])).contains(
         "steps.coverage-report.outputs.available == 'true'",
     )
-    assert_that(str(by_id["generate-test-summary"]["if"])).contains(
-        "steps.coverage-report.outputs.available != 'true'",
+    # The test summary renders either way (#1787); which comment is posted
+    # follows the table and the composer.
+    assert_that(str(by_id["generate-test-summary"]["if"])).does_not_contain(
+        "steps.coverage-report",
+    )
+    assert_that(str(by_id["compose"]["if"])).contains(
+        "steps.rich-coverage.outcome == 'success'",
+    )
+    posts = {step["name"]: str(step.get("if")) for step in steps if "name" in step}
+    assert_that(posts["Publish test summary from coverage table"]).contains(
+        "steps.compose.outputs.mode == 'coverage'",
+    )
+    assert_that(posts["Publish test summary from file"]).contains(
+        "steps.rich-coverage.outcome != 'success'"
+        " || steps.compose.outputs.mode == 'combined'",
     )
 
 
