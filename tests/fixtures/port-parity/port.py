@@ -6,13 +6,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from port_helper import read_greeting
+
 if "GH_TOKEN" in os.environ or "GITHUB_TOKEN" in os.environ:
     sys.exit(9)
 argument, *changes = sys.argv[1:]
 label = os.environ["LABEL"]
 message = Path("message.txt")
 print(
-    message.read_text(encoding="utf-8").strip(),
+    read_greeting(message),
     argument,
     end="!" if "stdout" in changes else "\n",
 )

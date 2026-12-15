@@ -103,3 +103,26 @@ def test_reason_required(reason: tuple[str, ...]) -> None:
     """Missing, empty and whitespace-only reasons are invalid."""
     with pytest.raises(ValueError, match="exit_code requires a nonblank reason"):
         Difference("exit_code", 0, 1, *reason)
+
+
+def test_fixture_symlinks_preserved(fixtures_dir: Path, tmp_path: Path) -> None:
+    """Intact and dangling symlinks in the fixture tree survive preparation."""
+    sample = fixtures_dir / "port-parity"
+    fixture_copy = tmp_path / "input"
+    fixture_copy.mkdir()
+    (fixture_copy / "message.txt").write_bytes(
+        (sample / "input/message.txt").read_bytes()
+    )
+    (fixture_copy / "alias.txt").symlink_to("message.txt")
+    (fixture_copy / "broken.txt").symlink_to("missing.txt")
+
+    baseline = assert_port_parity(
+        Port(sample / "original.sh", sample / "port.py"),
+        fixture_copy,
+        args=["two words"],
+        env={"LABEL": "ready"},
+    )
+    assert_that(baseline["workspace/alias.txt"]).is_equal_to(("symlink", "message.txt"))
+    assert_that(baseline["workspace/broken.txt"]).is_equal_to(
+        ("symlink", "missing.txt")
+    )

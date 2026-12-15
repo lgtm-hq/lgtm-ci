@@ -46,7 +46,7 @@ class Port:
 def _prepare(root: Path, fixture_dir: Path, env: Mapping[str, str]) -> dict[str, str]:
     """Build fresh inputs at the same absolute paths for both subprocesses."""
     workspace = root / "workspace"
-    shutil.copytree(fixture_dir, workspace)
+    shutil.copytree(fixture_dir, workspace, symlinks=True)
     tools = root / "bin"
     tools.mkdir()
     (tools / "python3").symlink_to(sys.executable)
@@ -124,7 +124,7 @@ def assert_port_parity(
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve() / "run"
         original = ["bash", str(port.bash.resolve()), *args]
-        replacement = [sys.executable, "-I", "-B", str(port.python.resolve()), *args]
+        replacement = [sys.executable, "-B", str(port.python.resolve()), *args]
         old = _run(root, original, fixture_dir, env or {})
         shutil.rmtree(root)
         new = _run(root, replacement, fixture_dir, env or {})
