@@ -144,12 +144,9 @@ trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"
 PROBE_STDERR=$(mktemp)
 printf 'ScanGoModVersion = true\n' >"$PROBE_CONFIG"
 
+# Shared with run-lintro-audit.sh (lib/annotation.sh).
 replay_untrusted() {
-	local token
-	token="vuln-suppressions-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-	printf '::stop-commands::%s\n' "$token" >&2
-	cat >&2
-	printf '\n::%s::\n' "$token" >&2
+	github_replay_untrusted vuln-suppressions
 }
 
 # Run a command whose stderr can hold caller or repository text (gh, git, the

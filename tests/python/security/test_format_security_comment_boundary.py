@@ -263,6 +263,7 @@ MALFORMED: dict[str, str | bytes] = {
     "not-toml": "IgnoredVulns = [\n",
     "not-utf-8": b'[[IgnoredVulns]]\nid = "GHSA-\xff"\n',
     "nested-too-deeply": "x = " + "[" * 5000 + "]" * 5000 + "\n",
+    "scalar-ignored-vulns": "IgnoredVulns = 1\n",
 }
 
 
@@ -273,7 +274,11 @@ def test_a_malformed_file_keeps_the_comment_and_shows_the_notice(
     scan: str,
     toml: str,
 ) -> None:
-    """A file that does not parse keeps main's section and adds the notice."""
+    """A file that does not parse keeps main's section with only the notice.
+
+    Never "No suppressions configured." beside it (#1820): the file was not
+    read, so the formatter cannot say there are none.
+    """
     run = bench.run(scan, MALFORMED[toml])
 
     notice = (
@@ -282,7 +287,7 @@ def test_a_malformed_file_keeps_the_comment_and_shows_the_notice(
         "no entry of `.osv-scanner.toml` is listed here._"
     )
     assert_that(run.status).is_zero()
-    section = f"{SECTION}No suppressions configured.\n\n{notice}\n"
+    section = f"{SECTION}{notice}\n"
     assert_that(run.out).is_equal_to(f"{HEAD}{VERDICTS[scan]}\n\n{section}")
 
 

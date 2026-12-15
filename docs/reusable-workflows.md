@@ -4098,6 +4098,13 @@ fails. The pinned digest and an explicitly identical pin both report
 stay empty if the pull fails. See the
 [Lintro contract](workflow-contract.md#lintro-version-and-source).
 
+The comment formatter's error output can quote the audited `.osv-scanner.toml`
+and the scan results, so the audit script prints it between
+`::stop-commands::` and a random resume token, whether the formatter fails or
+succeeds with warnings. When the formatter cannot read the suppression file
+(including an `IgnoredVulns` that is not an array), the comment says so and
+never says "No suppressions configured."
+
 ```yaml
 "on":
   pull_request:

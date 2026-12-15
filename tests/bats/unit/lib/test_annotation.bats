@@ -38,3 +38,53 @@ setup() {
 	assert_failure
 	assert_output '::error title=a%2Cfile=b%3A%3Ac::test,1:2'
 }
+
+# Replay $1 (printf %b escapes) through github_replay_untrusted with stderr
+# captured byte for byte in replay.out; sets TOKEN from the first line.
+replay_bytes() {
+	printf '%b' "$1" | github_replay_untrusted "${2:-test}" 2>"$BATS_TEST_TMPDIR/replay.out"
+	TOKEN="$(head -n 1 "$BATS_TEST_TMPDIR/replay.out")"
+	TOKEN="${TOKEN#::stop-commands::}"
+}
+
+@test "github_replay_untrusted wraps text in a random stop-commands token, byte for byte (#1820)" {
+	replay_bytes '::error::x\n::add-mask::y\n' audit
+	[[ "$TOKEN" =~ ^audit-[0-9a-f]{32}$ ]]
+	printf '::stop-commands::%s\n::error::x\n::add-mask::y\n::%s::\n' "$TOKEN" "$TOKEN" \
+		>"$BATS_TEST_TMPDIR/expected"
+	cmp "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/replay.out"
+	local first="$TOKEN"
+	replay_bytes 'x\n' audit
+	[[ "$TOKEN" != "$first" ]]
+}
+
+@test "github_replay_untrusted puts the resume token on its own line after text without a final line feed (#1820)" {
+	replay_bytes '::warning::no final line feed' test
+	printf '::stop-commands::%s\n::warning::no final line feed\n::%s::\n' "$TOKEN" "$TOKEN" \
+		>"$BATS_TEST_TMPDIR/expected"
+	cmp "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/replay.out"
+}
+
+@test "github_replay_untrusted keeps a trailing NUL or CR off the resume line (#1820)" {
+	local ending
+	for ending in '\0' '\r'; do
+		replay_bytes "x${ending}" test
+		run tail -n 1 "$BATS_TEST_TMPDIR/replay.out"
+		assert_output "::${TOKEN}::"
+	done
+}
+
+@test "github_replay_untrusted on empty input prints only the two markers (#1820)" {
+	replay_bytes '' test
+	printf '::stop-commands::%s\n::%s::\n' "$TOKEN" "$TOKEN" >"$BATS_TEST_TMPDIR/expected"
+	cmp "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/replay.out"
+}
+
+@test "github_replay_untrusted withholds the text when no random token can be made (#1820)" {
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	printf '#!/usr/bin/env bash\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/od"
+	chmod +x "$BATS_TEST_TMPDIR/bin/od"
+	PATH="$BATS_TEST_TMPDIR/bin:$PATH" replay_bytes '::error::x\n' test
+	run cat "$BATS_TEST_TMPDIR/replay.out"
+	assert_output "[WARN] untrusted output withheld: no random token for stop-commands"
+}
