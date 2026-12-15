@@ -1110,8 +1110,9 @@ forbid_nyc() {
 # per-file map merger was entered at all. The nyc mock alone cannot: the
 # merger may stop before it reaches nyc.
 run_merge_traced() {
+	# Keep the child trace on stderr with a stable prefix even under kcov.
 	# shellcheck disable=SC2016 # $WORK and $SCRIPT are expanded by the inner bash
-	run env STEP=merge WORK="$WORK" SCRIPT="$SCRIPT" "$@" bash -c 'cd "$WORK" && exec bash -x "$SCRIPT"'
+	run env -u BASH_XTRACEFD PS4='+ ' STEP=merge WORK="$WORK" SCRIPT="$SCRIPT" "$@" bash -c 'cd "$WORK" && exec bash -x "$SCRIPT"'
 }
 
 # Assert the traced merge never entered the per-file map merger or nyc.
