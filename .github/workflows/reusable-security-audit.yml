@@ -116,6 +116,12 @@ on:
         default: 15
 
     outputs:
+      lintro-version:
+        description: "Lintro version in the image, unknown if inspection failed, empty if no image was pulled"
+        value: ${{ jobs.security-audit.outputs.lintro-version }}
+      lintro-source:
+        description: "Origin of the Lintro pin (caller override or workflow default), empty if unavailable"
+        value: ${{ jobs.security-audit.outputs.lintro-source }}
       exit-code:
         description: "Exit code from the security audit script"
         value: ${{ jobs.security-audit.outputs.exit-code }}
@@ -182,6 +188,8 @@ jobs:
       contents: read
       packages: read
     outputs:
+      lintro-version: ${{ steps.audit.outputs.lintro-version }}
+      lintro-source: ${{ steps.audit.outputs.lintro-source }}
       exit-code: ${{ steps.audit.outputs.exit-code }}
       has-vulns: ${{ steps.audit.outputs.has-vulns }}
       audit-failed: ${{ steps.audit.outputs.audit-failed }}
@@ -663,6 +671,9 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
+          # Keep this Renovate-managed copy aligned with the lintro-image default.
+          # yamllint disable-line rule:line-length
+          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
           WORKSPACE: ${{ github.workspace }}/${{ inputs.working-directory }}
           COMMENT_FILE: ${{ inputs.comment-file }}
           AUDIT_SCRIPT: ${{ inputs.audit-script }}

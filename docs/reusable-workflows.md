@@ -885,18 +885,26 @@ report from **its own** run and derives a verdict from it.
 lintro writes the report to `.lintro/artifacts/json/results.json` (auto-emitted
 under GitHub Actions, so `--output-format grid` and the `chk-output.txt` every
 consumer parses are untouched). `scripts/ci/actions/classify-lint-timeout.py`
-reads it and sets the outputs below.
+reads it and sets the timeout outputs below.
+
+The workflow and the `run-quality` action default to the digest pinned in
+`lintro-image`. Both record the version and source immediately after the pull.
+Supplying the same pin explicitly also reports `workflow default`. A different
+image reports `caller override`. Blank image references fail before the pull.
 
 <!-- markdownlint-disable MD013 -->
 
-| Input                | Type    | Required | Default | Purpose                                                      |
-| -------------------- | ------- | -------- | ------- | ------------------------------------------------------------ |
-| `upload-json-report` | boolean | no       | `true`  | Upload the JSON report as the `linting-json-report` artifact |
+| Input                | Type    | Required | Default                                   | Purpose                                                      |
+| -------------------- | ------- | -------- | ----------------------------------------- | ------------------------------------------------------------ |
+| `upload-json-report` | boolean | no       | `true`                                    | Upload the JSON report as the `linting-json-report` artifact |
+| `lintro-image`       | string  | no       | Pinned `ghcr.io/lgtm-hq/py-lintro` digest | Select the Lintro image                                      |
 
 | Output            | Value                                                                     |
 | ----------------- | ------------------------------------------------------------------------- |
 | `timeout-flake`   | `'true'` only when ≥1 tool timed out **and** the run reported zero issues |
 | `timed-out-tools` | Comma-separated names of the tools that timed out, `''` when none         |
+| `lintro-version`  | Release inside the image, `unknown` if inspection fails                   |
+| `lintro-source`   | `workflow default` or `caller override`                                   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -4075,10 +4083,17 @@ artifact upload and PR comment publish remain `pull_request`-only).
 
 | Input                     | Default                 | Notes                                     |
 | ------------------------- | ----------------------- | ----------------------------------------- |
-| `lintro-image`            | pinned py-lintro        | Override when adopting a newer lintro pin |
+| `lintro-image`            | pinned py-lintro digest | Override when adopting a newer lintro pin |
 | `audit-script`            | tooling default         | Rarely needed — override for custom scans |
 | `upload-comment-artifact` | `true`                  | Set `false` for push/schedule check-only  |
 | `comment-marker`          | `security-audit-report` | Used by publish reusable                  |
+
+The bundled audit script exposes `lintro-version` and `lintro-source` after
+the pull. The version is the release inside the image or `unknown` if inspection
+fails. The pinned digest and an explicitly identical pin both report
+`workflow default`. A different image reports `caller override`. Both outputs
+stay empty if the pull fails. See the
+[Lintro contract](workflow-contract.md#lintro-version-and-source).
 
 ```yaml
 "on":
@@ -4326,6 +4341,13 @@ the raw values and cannot fold case.
 | `job-name`        | `AI Review` | Check name.                                                                                                                                                                                                      |
 
 <!-- markdownlint-enable MD013 -->
+
+**Lintro outputs.** The `lintro-version` output gives the installed PyPI
+release. The `lintro-source` output is `workflow default` for an empty version
+input and `caller override` for an explicit release. The job summary shows
+the default alongside an override. An older supported release emits a notice.
+Both outputs stay empty when installation is skipped or rejected and remain
+available if the review later fails or times out.
 
 **Hardening guarantees:**
 

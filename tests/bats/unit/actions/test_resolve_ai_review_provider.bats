@@ -309,3 +309,9 @@ YAML
     assert_line "auth=oauth"
     assert_line "cli-bare=never"
 }
+
+@test "resolve: a broken job summary cannot prevent Lintro installation" {
+	PROVIDER_INPUT=openai TRANSPORT_INPUT=api GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" run bash "$SCRIPT"
+	assert_success
+	assert_file_contains_literal "$GITHUB_OUTPUT" "resolved=true"
+}

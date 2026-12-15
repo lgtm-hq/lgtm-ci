@@ -48,7 +48,9 @@ EOF
 
 	assert_failure
 	assert_equal "3" "$status"
-	assert_output --partial "Failed to pull Lintro image img:tag: pull denied"
+	assert_output --partial "Failed to pull Lintro image (exit 3)"
+	refute_output --partial "img:tag"
+	refute_output --partial "pull denied"
 }
 
 @test "run-lintro-docker.sh check invokes docker pull and chk with grid" {
@@ -62,7 +64,7 @@ EOF
 
 	assert_success
 	local calls="${BATS_TEST_TMPDIR}/mock_calls_docker"
-	assert_file_contains "${calls}" "pull ghcr.io/test/img:tag"
+	assert_file_contains "${calls}" "pull -- ghcr.io/test/img:tag"
 	assert_file_contains "${calls}" "chk . --output-format grid"
 	assert_file_contains "${GITHUB_OUTPUT}" "exit-code=0"
 	assert_file_exists "${BATS_TEST_TMPDIR}/ws/chk-output.txt"
@@ -294,4 +296,36 @@ EOF
 	assert_success
 	assert_file_contains "${GITHUB_OUTPUT}" "exit-code=1"
 	assert_file_contains "${GITHUB_OUTPUT}" "status=failed"
+}
+
+@test "run-lintro-docker.sh records the pulled version before a failing check" {
+	export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
+	export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/outputs"
+	export LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:$(printf '%064d' 1)"
+	mock_command_multi docker '
+		"pull -- $LINTRO_IMAGE") exit 0 ;;
+		"image inspect "*) exit 1 ;;
+		*"lintro --version") echo "lintro, version 1.2.3" ;;
+		*"chk . --output-format grid")
+			grep -Fxq "Lintro 1.2.3 · caller override · $LINTRO_IMAGE" "$GITHUB_STEP_SUMMARY" || exit 9
+			grep -Fxq "lintro-version=1.2.3" "$GITHUB_OUTPUT" || exit 9
+			exit 124 ;;
+		*) exit 9 ;;
+	'
+	STEP=check LINTRO_DEFAULT_IMAGE="${LINTRO_IMAGE%?}2" OUTPUT_LOG="$BATS_TEST_TMPDIR/log" run bash "$SCRIPT"
+	assert_equal "$status" 124
+	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · caller override · $LINTRO_IMAGE"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=caller override"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "exit-code=124"
+}
+
+@test "run-lintro-docker.sh format still reports outputs when the summary is unwritable" {
+	export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/outputs"
+	export LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:$(printf '%064d' 1)"
+	mock_command_record docker 1.2.3
+	STEP=format LINTRO_DEFAULT_IMAGE="$LINTRO_IMAGE" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" run bash "$SCRIPT"
+	assert_success
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-source=workflow default"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=1.2.3"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "status=passed"
 }

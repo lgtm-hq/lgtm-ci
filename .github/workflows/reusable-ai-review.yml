@@ -177,6 +177,13 @@ on:
         required: false
         type: string
         default: "AI Review"
+    outputs:
+      lintro-version:
+        description: "Installed Lintro version, empty if skipped or rejected"
+        value: ${{ jobs.ai-review.outputs.lintro-version }}
+      lintro-source:
+        description: "Origin of the Lintro pin (caller override or workflow default), empty if unavailable"
+        value: ${{ jobs.ai-review.outputs.lintro-source }}
     secrets:
       LGTM_CI_TOOLING_TOKEN:
         description: >-
@@ -262,6 +269,9 @@ jobs:
       # Cross-run artifact list/download uses the workflow token (#893).
       # Provenance is the consuming repo's workflow run, not lgtm-ci.
       actions: read
+    outputs:
+      lintro-version: ${{ steps.install-lintro.outputs.lintro-version }}
+      lintro-source: ${{ steps.install-lintro.outputs.lintro-source }}
     env:
       # Visible pair for harden-runner extras (input → var only).
       # Must already be lowercase — GitHub expressions cannot fold case, so
