@@ -4,6 +4,7 @@
 #          minimum @playwright/test on Ubuntu 26.04.
 
 load "../../../../helpers/common"
+load "../../../../helpers/mocks"
 
 setup() {
 	setup_temp_dir
@@ -157,6 +158,43 @@ MOCK
 
 _apt_calls() { cat "${BATS_TEST_TMPDIR}/calls_apt"; }
 _apt_budgets() { cat "${BATS_TEST_TMPDIR}/apt_budget"; }
+
+# Exercise the real helper through the Playwright wrapper, without touching system apt.
+_mock_apt_commands() {
+	mock_command apt-get "fake apt-get"
+	mock_command apt-config ""
+	export TMPDIR="$BATS_TEST_TMPDIR"
+	export LGTM_CI_APT_MACHINE=x86_64 LGTM_CI_APT_SUDO=""
+	export LGTM_CI_APT_ETC_DIR="${FIXTURES_DIR}/apt"
+	export LGTM_CI_APT_EGRESS_CONFIG="${BATS_TEST_TMPDIR}/agent.json"
+	unset LGTM_CI_APT_KEEP_MIRRORS
+}
+
+@test "playwright_apt_helper: a job without harden-runner can silence the default mirror hint" {
+	_mock_apt_commands
+	run playwright_apt_helper update
+	assert_success
+	assert_output --partial "keeping default apt mirrors"
+	assert_output --partial "LGTM_CI_APT_KEEP_MIRRORS=true"
+	refute_output --partial "egress enforcement not proven"
+
+	export LGTM_CI_APT_KEEP_MIRRORS=true
+	run playwright_apt_helper update
+	assert_success
+	assert_output --partial "fake apt-get"
+	refute_output --partial "archive sources unchanged"
+	refute_output --partial "LGTM_CI_APT_KEEP_MIRRORS"
+}
+
+@test "playwright_apt_helper: audit mode still explains why mirrors were kept" {
+	_mock_apt_commands
+	printf '%s\n' '{"egress_policy":"audit"}' >"$LGTM_CI_APT_EGRESS_CONFIG"
+	run playwright_apt_helper update
+	assert_success
+	assert_output --partial "[apt] archive sources unchanged: egress enforcement not proven ("
+	assert_output --partial "/agent.json does not carry egress_policy block)"
+	refute_output --partial "LGTM_CI_APT_KEEP_MIRRORS"
+}
 
 @test "playwright_install_browsers: both apt helper runs get the Playwright budget (#1571)" {
 	_mock_install_tools

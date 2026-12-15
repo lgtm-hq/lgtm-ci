@@ -11,6 +11,7 @@ private copies name only allowed archive hosts and change nothing else.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import random
@@ -363,10 +364,49 @@ def test_allowed_set_comes_from_the_agent_config(
     )
 
 
+def test_missing_config_keeps_default_mirrors(
+    mirrors: ModuleType, tmp_path: Path
+) -> None:
+    """Only a missing config gets the quiet opt-out hint."""
+    policy, note = mirrors.load_policy(tmp_path / "agent.json", machine="x86_64")
+
+    assert_that(policy).is_none()
+    assert_that(note).contains(
+        "keeping default apt mirrors", "LGTM_CI_APT_KEEP_MIRRORS=true"
+    )
+    assert_that(note).does_not_contain("egress enforcement not proven", "cannot read")
+
+
+@pytest.mark.parametrize(
+    ("operation", "code"),
+    [("open", errno.EACCES), ("open", errno.ENOTDIR), ("read", errno.ENOENT)],
+)
+def test_config_io_errors_keep_the_audit_message(
+    mirrors: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    code: int,
+) -> None:
+    """An unreadable config or a failure after open still needs an explanation."""
+    config = _agent(tmp_path, allowed_endpoints="archive.ubuntu.com:443")
+
+    def fail(*_args: object) -> None:
+        raise OSError(code, os.strerror(code))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mirrors.os, operation, fail)
+        policy, note = mirrors.load_policy(config, machine="x86_64")
+
+    assert_that(policy).is_none()
+    assert_that(note).is_equal_to(
+        f"egress enforcement not proven (cannot read {config}: {os.strerror(code)})",
+    )
+
+
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
-        (None, "cannot read"),
         ("{not json", "is not valid UTF-8 JSON"),
         ('{"egress_policy": "block", "x": "\udcff"}', "is not valid UTF-8 JSON"),
         ("[" * 200_000, "nests too deeply"),
@@ -381,13 +421,12 @@ def test_allowed_set_comes_from_the_agent_config(
 def test_unproven_egress_rewrites_nothing(
     mirrors: ModuleType,
     tmp_path: Path,
-    content: str | None,
+    content: str,
     reason: str,
 ) -> None:
     """Without an agent config that proves block mode, nothing is rewritten."""
     config = tmp_path / "agent.json"
-    if content is not None:
-        config.write_bytes(content.encode("utf-8", errors="surrogateescape"))
+    config.write_bytes(content.encode("utf-8", errors="surrogateescape"))
 
     policy, note = mirrors.load_policy(config, machine="x86_64")
 
@@ -395,16 +434,24 @@ def test_unproven_egress_rewrites_nothing(
     assert_that(note).contains("egress enforcement not proven", reason)
 
 
-def test_symlinked_agent_config_is_refused(mirrors: ModuleType, tmp_path: Path) -> None:
-    """A symbolic link is never followed, even to a valid block-mode config."""
-    real = _agent(tmp_path, allowed_endpoints="archive.ubuntu.com:443")
+@pytest.mark.parametrize("dangling", [False, True])
+def test_symlinked_agent_config_is_refused(
+    mirrors: ModuleType,
+    tmp_path: Path,
+    dangling: bool,
+) -> None:
+    """A dangling link and a link to a valid block-mode config both get audited."""
+    if not dangling:
+        _agent(tmp_path, allowed_endpoints="archive.ubuntu.com:443")
     link = tmp_path / "link.json"
-    link.symlink_to(real)
+    link.symlink_to(tmp_path / "agent.json")
 
     policy, note = mirrors.load_policy(link, machine="x86_64")
 
     assert_that(policy).is_none()
-    assert_that(note).contains("is a symbolic link")
+    assert_that(note).is_equal_to(
+        f"egress enforcement not proven ({link} is a symbolic link)"
+    )
 
 
 def test_fifo_agent_config_neither_blocks_nor_is_read(
@@ -418,7 +465,9 @@ def test_fifo_agent_config_neither_blocks_nor_is_read(
     policy, note = mirrors.load_policy(fifo, machine="x86_64")
 
     assert_that(policy).is_none()
-    assert_that(note).contains("is not a regular file")
+    assert_that(note).is_equal_to(
+        f"egress enforcement not proven ({fifo} is not a regular file)"
+    )
 
 
 def test_oversized_agent_config_is_refused(mirrors: ModuleType, tmp_path: Path) -> None:

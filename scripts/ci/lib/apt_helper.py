@@ -143,8 +143,8 @@ Environment variables:
         ``--no-update`` spends one budget on both calls.
     LGTM_CI_APT_KEEP_THIRD_PARTY_SOURCES: ``true``, ``yes`` or ``1`` keeps every
         ``sources.list.d`` file.
-    LGTM_CI_APT_KEEP_MIRRORS: ``true``, ``yes`` or ``1`` leaves Ubuntu archive
-        URIs as they are (no rewrite to allowed hosts).
+    LGTM_CI_APT_KEEP_MIRRORS: ``true``, ``yes`` or ``1`` keeps the runner's
+        Ubuntu archive URIs and skips the agent config check and its log line.
     LGTM_CI_APT_EGRESS_CONFIG: Tests only; never set it in a workflow. The
         harden-runner agent configuration that proves block-mode egress and
         holds the allowed endpoints (default ``/home/agent/agent.json``).
