@@ -216,7 +216,8 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
         when the file is missing or ``tomllib`` is unavailable, and ``None``
         when the file cannot be read or is malformed (bytes that are not
         UTF-8, TOML nested too deeply, and an ``IgnoredVulns`` that is not an
-        array, such as a scalar or a table, included).
+        array of tables, such as a scalar, a table or an array holding any
+        item that is not a table, included).
     """
     if tomllib is None:
         return []
@@ -232,12 +233,15 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
         print(f"Warning: failed to parse {toml_path}: {_describe(e)}", file=sys.stderr)
         return None
 
+    # The shape the suppression check's rules accept: an array of tables.
+    # Anything else (a scalar, a table, an array with any item that is not a
+    # table) is a malformed file, rejected whole before any entry is read.
     table = data.get("IgnoredVulns", [])
-    if not isinstance(table, list):
+    if not isinstance(table, list) or not all(isinstance(i, dict) for i in table):
         # Fixed text: the value itself comes from the file under audit.
         print(
             f"Warning: failed to parse {toml_path}: IgnoredVulns must be an "
-            f"array, not {type(table).__name__}",
+            "array of tables",
             file=sys.stderr,
         )
         return None
@@ -250,8 +254,7 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
     return [
         _TomlEntry(number, entry)
         for number, entry in enumerate(table, start=1)
-        if isinstance(entry, dict)
-        and isinstance(entry.get("id"), str)
+        if isinstance(entry.get("id"), str)
         and entry["id"]
         and _valid_ignore_until(entry)
     ]

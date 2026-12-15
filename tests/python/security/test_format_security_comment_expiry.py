@@ -4,11 +4,12 @@
 ``format-security-comment.py`` decides the expiry of entries lintro's probe
 does not classify by calling the suppression check's rules
 (``scripts/ci/lib/suppression_rules.py``) in-process. Whatever stops that
-decision (the module cannot be loaded, the suppression file cannot be read
-or holds an ``IgnoredVulns`` the rules reject, a malformed ``CHECK_NOW``, the
-rules failing), the comment keeps everything it rendered before and lists the
-entries under a one-line notice naming a fixed cause, and the formatter still
-succeeds; the detail goes to stderr.
+decision (the module cannot be loaded, the rules cannot read the suppression
+file, a malformed ``CHECK_NOW``, the rules failing), the comment keeps
+everything it rendered before and lists the entries under a one-line notice
+naming a fixed cause, and the formatter still succeeds; the detail goes to
+stderr. An ``IgnoredVulns`` that is not an array of tables never reaches the
+rules: the formatter rejects the whole file first and lists no entry of it.
 
 Fixtures ``formatter`` and ``workspace`` come from
 ``tests/python/conftest.py``.
@@ -120,7 +121,6 @@ def _assert_kept(output: str | None, scan: str) -> None:
 CASES = {
     "unloadable": (UNLOADABLE, "ModuleNotFoundError"),
     "unreadable-file": (FILE, "cannot read suppression file"),
-    "mixed-array": (FILE, "IgnoredVulns must be an array of tables"),
     "bad-check-now": (BAD_CHECK_NOW, "CHECK_NOW must be one instant"),
     "rules-fail": (FAILED, "TypeError: unexpected"),
 }
@@ -142,8 +142,6 @@ def test_undecidable_expiry_keeps_the_comment(
         monkeypatch.setattr(formatter, "_RULES", "suppression_rules_gone")
     elif case == "unreadable-file":
         monkeypatch.setattr(scene.rules(), "tomllib", _NO_TOML)
-    elif case == "mixed-array":
-        toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
     elif case == "bad-check-now":
         monkeypatch.setenv("CHECK_NOW", "yesterday")
     else:
@@ -157,6 +155,32 @@ def test_undecidable_expiry_keeps_the_comment(
     err = capsys.readouterr().err
     assert_that(err).contains("cannot decide expiry", detail)
     assert_that(err).does_not_contain("Traceback")
+
+
+@pytest.mark.parametrize("scan", list(SCANS))
+def test_a_mixed_array_lists_no_entry_of_the_file(
+    scene: Scene,
+    capsys: pytest.CaptureFixture[str],
+    scan: str,
+) -> None:
+    """An IgnoredVulns array with a non-table item is malformed as a whole.
+
+    The formatter rejects it as the rules do (#1820, R1 on #1902), so no
+    partial row from the file and no claim that there are no suppressions.
+    """
+    toml = 'IgnoredVulns = [ { id = "GHSA-undated", reason = "no fix" }, 1 ]\n'
+    json_path = scene.report(scan, toml)
+
+    output = scene.formatter.format_comment(str(json_path))
+
+    assert_that(output).is_not_none()
+    comment = str(output)
+    assert_that(comment).contains(FILE, "so no entry of `.osv-scanner.toml` is listed")
+    assert_that(comment).does_not_contain(UNDATED_ROW, "No suppressions configured.")
+    assert_that(comment).contains(SCANNER_ERROR if scan == "failed-scan" else CLEAN)
+    assert_that(capsys.readouterr().err).contains(
+        "IgnoredVulns must be an array of tables"
+    )
 
 
 def test_the_rules_warnings_reach_stderr(

@@ -46,6 +46,28 @@ WRONG_TYPE: dict[str, str] = {
     "date": "IgnoredVulns = 2026-01-01\n",
     "table": '[IgnoredVulns]\nid = "GHSA-x"\n',
 }
+#: ``IgnoredVulns`` arrays holding an item that is not a table (R1 on #1902):
+#: the shared rules reject them, so the formatter must too.
+NOT_TABLES: dict[str, str] = {
+    "string-array": 'IgnoredVulns = ["GHSA-1"]\n',
+    "mixed-array": (
+        'IgnoredVulns = [{ id = "GHSA-1", ignoreUntil = 2099-12-31 }, 1]\n'
+    ),
+}
+#: The probe row lintro would write for the dated ``GHSA-1`` entry.
+MATCHING_PROBE = {
+    "id": "GHSA-1",
+    "ignore_until": "2099-12-31",
+    "reason": "r",
+    "status": "active",
+}
+MATCHING_ROW = "| `GHSA-1` | 2099-12-31 | Active | r |"
+#: Probe metadata on a successful zero-finding scan: absent, empty, matching.
+PROBE_METADATA: dict[str, dict[str, object]] = {
+    "absent-probe": SCAN,
+    "empty-probe": {**SCAN, "metadata": {"suppressions": []}},
+    "matching-probe": {**SCAN, "metadata": {"suppressions": [MATCHING_PROBE]}},
+}
 #: Files that do not parse, each a whole file.
 NOT_TOML: dict[str, str | bytes] = {
     "not-toml": "IgnoredVulns = [\n",
@@ -116,6 +138,34 @@ def test_main_succeeds_on_a_wrongly_typed_ignored_vulns(
     formatter.main()
 
     assert_that(capsys.readouterr().out).contains(NOTICE)
+
+
+@pytest.mark.parametrize("probe", list(PROBE_METADATA))
+@pytest.mark.parametrize("toml", list(NOT_TABLES))
+def test_an_array_with_an_item_that_is_not_a_table_is_a_malformed_file(
+    formatter: ModuleType,
+    workspace: Path,
+    capsys: pytest.CaptureFixture[str],
+    toml: str,
+    probe: str,
+) -> None:
+    """A non-table item makes the whole file malformed: notice, no TOML rows.
+
+    Never "No suppressions configured.", never a row read from the file, and
+    never a failed formatter; a probe row lintro classified on its own stays.
+    """
+    output = _comment(formatter, workspace, NOT_TABLES[toml], PROBE_METADATA[probe])
+
+    assert_that(output).contains(NOTICE).does_not_contain(NO_SUPPRESSIONS)
+    assert_that(output).does_not_contain("Staleness unknown", "Expiry unknown")
+    if probe == "matching-probe":
+        assert_that(output).contains(MATCHING_ROW)
+        assert_that(output.index(MATCHING_ROW)).is_less_than(output.index(NOTICE))
+    else:
+        assert_that(output).does_not_contain("`GHSA-1`")
+    err = capsys.readouterr().err
+    assert_that(err).contains("IgnoredVulns must be an array of tables")
+    assert_that(err).does_not_contain("Traceback", "Suppression status unavailable")
 
 
 @pytest.mark.parametrize("toml", list(NOT_TOML))
