@@ -4620,8 +4620,8 @@ This group never cancels a running job, but GitHub keeps only the newest
 pending job in each group. A caller's own concurrency rules still apply.
 
 A nonempty `concurrency-scope` replaces the automatic suffix with `-<scope>`
-on every event, as in the external fixture (`concurrency-scope: ${{ github.ref }}`,
-#1134). The override never enables cleanup. Leave it empty to keep cleanup
+on every event, as in the external fixture (`concurrency-scope: ${{ github.ref }}`, #1134).
+The override never enables cleanup. Leave it empty to keep cleanup
 runs serialized and checks for different PRs independent.
 
 **Credentials on reports.** The job skips cleanup credential validation and
