@@ -183,9 +183,11 @@ _header_list() {
 	assert_success
 	run grep -F "EVENT_LABEL: \${{ github.event.label.name }}" "$WORKFLOW"
 	assert_success
-	# Supersede older PR heads; manual dispatches are grouped by ref.
-	run grep -F "external-consumer-canary-\${{ github.event.pull_request.number || inputs.ref || github.ref }}" "$WORKFLOW"
+	# Supersede older PR heads; every manual dispatch keys on its run ID (#1352).
+	run grep -F "github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}" "$WORKFLOW"
 	assert_success
+	run grep -F "inputs.ref || github.ref }}" "$WORKFLOW"
+	assert_failure
 	# The two labels the script honours are named in the header.
 	run grep -F "needs-external-canary" "$WORKFLOW"
 	assert_success

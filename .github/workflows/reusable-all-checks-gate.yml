@@ -21,9 +21,13 @@ name: Reusable All Checks Gate
 #       types: [opened, synchronize, reopened, ready_for_review]
 #     merge_group:
 #   permissions: {}
-#   concurrency:
-#     group: all-checks-gate-${{ github.event.pull_request.number || github.ref }}
-#     cancel-in-progress: true
+#   concurrency:  # caller-owned; per-run outside PRs (docs/workflows/testing.md)
+#     group: >-
+#       all-checks-gate-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+#       github.event_name == 'pull_request' && github.run_attempt == '1'
+#       && github.event.pull_request.number || github.run_id }}-${{
+#       github.event_name == 'pull_request' && github.run_attempt == '1' && 'pr' || github.run_attempt }}
+#     cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 #   jobs:
 #     gate:
 #       uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml@<sha>

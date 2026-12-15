@@ -49,15 +49,31 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-build-rust-binaries.yml"
 	assert_success
 }
 
-@test "reusable-build-rust-binaries: workflow-level concurrency is namespaced by callee and caller workflow" {
-	# `github` in a called workflow is the caller's, so the group carries a
-	# stable callee prefix plus the caller repository and workflow (#1076).
-	run bash -c "awk '/^concurrency:\$/,/^jobs:/ { print }' '$WORKFLOW' | tr -d '\n' | tr -s ' '"
+@test "reusable-build-rust-binaries: declares no concurrency group; the caller owns supersession" {
+	# The per-ref no-cancel group kept one pending run, so a quick second push
+	# evicted a queued build (#1352). The release mutex is on the jobs of
+	# reusable-publish-rust-release.yml.
+	run grep -E '^[[:space:]]*concurrency:' "$WORKFLOW"
+	assert_failure
+	run grep -F "Concurrency: supersession is the caller's job" "$WORKFLOW"
 	assert_success
-	assert_output --partial 'lgtm-ci-rust-binaries-${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}-'
-	assert_output --partial "\${{ inputs.concurrency-scope || 'default' }}"
-	assert_output --partial 'cancel-in-progress: false'
-	refute_output --partial 'github.job'
+	run grep -c "group: release-\${{ github.ref_name }}" \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-rust-release.yml"
+	assert_output 2
+}
+
+@test "reusable-build-rust-binaries: concurrency-scope is an accepted, deprecated no-op" {
+	run awk '/^      concurrency-scope:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$WORKFLOW"
+	assert_success
+	assert_output --partial 'DEPRECATED (#1352), no effect'
+	assert_output --partial 'default: ""'
+	run grep -F "inputs.concurrency-scope != ''" "$WORKFLOW"
+	assert_success
+	# An older tooling-ref without the warning script skips the step (no exit 127).
+	run grep -F "&& hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh') != ''" "$WORKFLOW"
+	assert_success
+	run grep -c 'inputs.concurrency-scope' "$WORKFLOW"
+	assert_output 2
 }
 
 @test "reusable-build-rust-binaries: attests release archives not checksum manifests" {

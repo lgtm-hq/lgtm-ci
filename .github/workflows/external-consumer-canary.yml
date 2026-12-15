@@ -103,9 +103,13 @@ name: External Consumer Canary
 permissions: {}
 
 concurrency:
-  # An unrelated label's fast-skip must not supersede a full canary.
+  # A new PR head supersedes the older one; every manual dispatch keys on its
+  # own run ID, so two dispatches on one ref both finish and keep their
+  # observation evidence (#1123, #1352). An unrelated label's fast-skip must
+  # not supersede a full canary.
   group: >-
-    external-consumer-canary-${{ github.event.pull_request.number || inputs.ref || github.ref }}-${{
+    external-consumer-canary-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
     github.event.action == 'labeled' && github.event.label.name != 'needs-external-canary' &&
     github.event.label.name != 'canary-informational' && github.run_id || 'active' }}
   cancel-in-progress: true

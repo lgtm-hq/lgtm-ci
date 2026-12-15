@@ -2160,6 +2160,20 @@ deprecations:
     replacement: "Pass `matrix` (a JSON array of objects) instead; `node-version` covers a single version"
     entries: [reusable-build-artifact]
 
+  # #1352: both reusables dropped their workflow-level concurrency group;
+  # supersession belongs to the caller. reusable-build-rust-binaries had the
+  # input; reusable-ai-review gains it here only as an inert shim, so a caller
+  # copying the Rust call shape still parses.
+  - id: callee-concurrency-scope
+    kind: input
+    name: concurrency-scope
+    since: "0.125.0"
+    issue: 1352
+    replacement: >-
+      None: delete the input and set concurrency on the caller (AI review: the
+      per-PR block in docs/reusable-workflows.md; Rust: docs/workflows/testing.md)
+    entries: [reusable-ai-review, reusable-build-rust-binaries]
+
   - id: coverage-pages-url
     kind: output
     name: pages-url

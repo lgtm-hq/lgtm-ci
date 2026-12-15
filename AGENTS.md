@@ -55,6 +55,7 @@ uv sync --extra dev --extra test
   uv run bash scripts/ci/catalog/check-deprecations.sh
   uv run python scripts/ci/docs/validate-doc-pins.py
   uv run python scripts/ci/docs/validate-caller-permissions.py
+  uv run python scripts/ci/docs/validate-callee-concurrency.py
   uv run python scripts/ci/quality/validate_inline_shell.py
   uv run python scripts/ci/quality/validate_test_standard.py
   uv run python scripts/ci/quality/validate_source_standard.py

@@ -1859,17 +1859,20 @@ Use separate caller jobs (different `name:` and/or `job-name`) when rulesets
 require distinct required checks; the reusable never runs nextest and llvm-cov in
 one job.
 
-**Concurrency (#1076).** `reusable-test-rust-build`, `reusable-rust-test` and
-`reusable-build-rust-binaries` key their concurrency group on the callee name,
-the caller repository, the caller workflow (`github.workflow`) and the ref, so
-two caller workflows on one ref (a CI wrapper and a release wrapper, say) no
-longer cancel each other. One caller workflow that invokes the same reusable
-twice on one ref should give each call a distinct `concurrency-scope` string.
-Without it, the build-only and test workflows cancel the first call's
-in-progress run when the second starts; the binary build never cancels a
-running leg, so the second call queues behind the first, but GitHub keeps
-only one pending run per group and may replace a queued binary build with a
-newer one before it starts.
+**Concurrency (#1076).** `reusable-test-rust-build` and `reusable-rust-test`
+key their job-level concurrency group on the callee name, the caller
+repository, the caller workflow (`github.workflow`) and the ref, so two caller
+workflows on one ref (a CI wrapper and a release wrapper, say) no longer cancel
+each other. One caller workflow that invokes the same reusable twice on one ref
+should give each call a distinct `concurrency-scope` string. Without it, the
+second call cancels the first call's in-progress run when it starts.
+
+`reusable-build-rust-binaries` declares no concurrency group (#1352). Its old
+per-ref group could not be overridden and kept only one pending run, so a
+quick second push to a branch cancelled the queued build of the first. Its
+`concurrency-scope` input is a deprecated no-op; set supersession on the
+caller ([Caller concurrency](workflows/testing.md#caller-concurrency)). The
+release mutex is on the jobs of `reusable-publish-rust-release`.
 
 **Prerequisite — nextest `ci` profile (#1086).** Both paths run
 `cargo nextest run --profile ci` and then parse `target/nextest/ci/junit.xml`,

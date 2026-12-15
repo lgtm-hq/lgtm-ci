@@ -65,6 +65,7 @@ def test_canary_supersession(
     """Cancel older PR heads while preserving unrelated-label fast skips."""
     evaluator = load_script("tests/helpers/gha_expr.py")
     original = {
+        "github.event_name": "pull_request",
         "github.event.pull_request.number": 42,
         "github.event.pull_request.head.sha": "old-head",
         "github.event.action": "synchronize",
@@ -75,6 +76,57 @@ def test_canary_supersession(
         _group(evaluator=evaluator, context=original)
         == _group(evaluator=evaluator, context=current),
     ).is_equal_to(supersedes)
+
+
+def _dispatch(run_id: str, ref: str = "refs/heads/main") -> dict[str, Any]:
+    """Build a manual-dispatch context on ``ref`` (#1352).
+
+    Args:
+        run_id: The dispatch's run ID.
+        ref: Branch the canary was dispatched on, also passed as ``inputs.ref``.
+
+    Returns:
+        Flat GitHub event bindings.
+    """
+    return {
+        "github.event_name": "workflow_dispatch",
+        "github.ref": ref,
+        "inputs.ref": ref,
+        "github.run_id": run_id,
+    }
+
+
+def test_same_ref_dispatches_get_distinct_groups(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """Two manual dispatches on one ref never cancel each other (#1123, #1352)."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    first = _group(evaluator=evaluator, context=_dispatch(run_id="900"))
+    second = _group(evaluator=evaluator, context=_dispatch(run_id="901"))
+    assert_that(first).is_not_equal_to(second)
+    assert_that(first).does_not_contain("refs/heads/main")
+
+
+def test_dispatch_never_joins_a_pr_group(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """A dispatch whose run ID equals a PR number keeps its own group."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    pull = {
+        "github.event_name": "pull_request",
+        "github.event.pull_request.number": 42,
+        "github.event.action": "synchronize",
+        "github.run_id": "7",
+    }
+    assert_that(_group(evaluator=evaluator, context=pull)).is_not_equal_to(
+        _group(evaluator=evaluator, context=_dispatch(run_id="42")),
+    )
+
+
+def test_canary_group_still_cancels_in_progress() -> None:
+    """Superseded PR heads still cancel; only the group key changed."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert_that(workflow["concurrency"]["cancel-in-progress"]).is_true()
 
 
 @pytest.mark.parametrize("status", ["success", "failure", "cancelled"])
