@@ -63,6 +63,15 @@ _check_deps() {
 	_check_deps $'pm cache\ninstall --frozen-lockfile'
 }
 
+@test "setup-node: reusable workflows without a dependency hash get only the cache directory" {
+	touch package.json
+	run env -u CACHE_DEPENDENCY_HASH STEP=bun-cache bash "$SCRIPT"
+	assert_success
+	refute_output --partial "::warning"
+	run cat "$GITHUB_OUTPUT"
+	assert_output "dir=$BATS_TEST_TMPDIR/cache"
+}
+
 @test "setup-node: no lockfile warns once and installs without freezing" {
 	touch package.json
 	_check_cache ""
