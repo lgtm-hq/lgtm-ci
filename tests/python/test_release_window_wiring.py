@@ -76,11 +76,12 @@ def test_opt_in_inputs_are_optional_with_defaults_that_change_nothing(
     assert_that(spec["description"]).contains("#1870")
 
 
-def test_the_repository_own_caller_does_not_opt_in() -> None:
-    """lgtm-ci's own releases keep their timing: its caller sets no #1870 input."""
+def test_repository_caller_opts_in_only_to_supersede() -> None:
+    """lgtm-ci retires eligible stale version PRs without changing release timing."""
     caller = yaml.safe_load(CALLER.read_text(encoding="utf-8"))
     given = caller["jobs"]["version-pr"]["with"]
-    assert_that(set(given) & set(OPT_IN_INPUTS)).is_empty()
+    assert_that(set(given) & set(OPT_IN_INPUTS)).is_equal_to({"bump-change"})
+    assert_that(given["bump-change"]).is_equal_to("supersede")
     # PyYAML reads the caller's unquoted ``on`` key as the boolean True.
     triggers = caller.get("on", caller.get(True))
     assert_that(triggers).does_not_contain_key("schedule")
