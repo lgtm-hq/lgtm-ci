@@ -1282,3 +1282,74 @@ refute_map_merge() {
 	refute_output --partial "unexpected coverage args"
 	assert_file_not_exists "$WORK/report.lcov"
 }
+
+# =============================================================================
+# The marker a job stages in place of a coverage summary (#1775)
+# =============================================================================
+
+@test "collect-coverage merge: a glob over merged artifacts skips the not-staged marker and reads the real summary (#1775)" {
+	# reusable-coverage.yml downloads *-coverage with merge-multiple: one
+	# artifact brought a real summary, the Node one only its marker.
+	mkdir -p "$WORK/coverage-artifacts"
+	install_fixture "vitest/coverage-summary-100.json" "$WORK/coverage-artifacts/coverage-summary.json"
+	echo "The coverage gate had no parsed line percentage" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
+
+	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
+	assert_success
+	assert_output --partial "Skipping coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
+	refute_output --partial "Cannot detect coverage format"
+	assert_github_output "coverage-percent" "100"
+	assert_github_output "merged-format" "istanbul"
+}
+
+@test "collect-coverage merge: the marker is skipped with a nested summary too, and when it is named outright (#1775)" {
+	mkdir -p "$WORK/coverage-artifacts/custom"
+	install_fixture "vitest/coverage-summary-standard.json" "$WORK/coverage-artifacts/coverage-summary.json"
+	install_fixture "vitest/coverage-summary-0.json" "$WORK/coverage-artifacts/custom/summary.json"
+	echo "why" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
+
+	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
+	assert_success
+	assert_github_output "coverage-percent" "85.5"
+
+	run_step merge COVERAGE_FILES='coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt,coverage-artifacts/coverage-summary.json' INPUT_FORMAT=auto
+	assert_success
+	assert_github_output "coverage-percent" "85.5"
+}
+
+@test "collect-coverage merge: a marker alone is no coverage and fails (#1775)" {
+	mkdir -p "$WORK/coverage-artifacts"
+	echo "why" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
+
+	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
+	assert_failure 1
+	assert_output --partial "No valid coverage files found"
+	refute_github_output_key "coverage-percent"
+	refute_github_output_key "merged-coverage-file"
+}
+
+@test "collect-coverage merge: only the exact reserved name is skipped; any other invalid file is still rejected (#1775)" {
+	local name
+	mkdir -p "$WORK/coverage-artifacts"
+	install_fixture "vitest/coverage-summary-100.json" "$WORK/coverage-artifacts/coverage-summary.json"
+	for name in "NOTES.txt" "coverage-summary-not-staged.txt" "COVERAGE-SUMMARY-NOT-STAGED.txt.bak" \
+		"X-COVERAGE-SUMMARY-NOT-STAGED.txt" "COVERAGE-SUMMARY-NOT-STAGED.json"; do
+		rm -f "$WORK"/coverage-artifacts/*.txt "$WORK"/coverage-artifacts/*.bak \
+			"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.json"
+		echo "not a coverage report" >"$WORK/coverage-artifacts/${name}"
+		: >"$GITHUB_OUTPUT"
+		run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
+		assert_failure
+		refute_output --partial "Skipping"
+		refute_github_output_key "coverage-percent"
+	done
+}
+
+@test "collect-coverage merge: the marker's name is the one the staging script writes (#1775)" {
+	run bash -c 'source "$1" && printf "%s" "$COVERAGE_SUMMARY_NOT_STAGED"' name \
+		"${PROJECT_ROOT}/scripts/ci/lib/testing/coverage/metrics.sh"
+	assert_output "COVERAGE-SUMMARY-NOT-STAGED.txt"
+	run grep -c 'MARKER="${STAGE_DIR}/${COVERAGE_SUMMARY_NOT_STAGED}"' \
+		"${PROJECT_ROOT}/scripts/ci/actions/stage-node-coverage-test-summary.sh"
+	assert_output "1"
+}

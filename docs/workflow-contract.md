@@ -1509,11 +1509,15 @@ When `publish-test-summary: true` on a language test reusable or
   coverage…” warning (disabled coverage must not look like a broken run)
 - Coverage collected with a downloadable artifact (Rust LCOV, Python JSON when
   `upload-coverage: true`): `generate-coverage-comment` (rich table). The
-  download is tolerated, so a `Check coverage report` step
-  (`check-rich-coverage-report.sh`) goes by its outcome, not its conclusion,
-  and by whether the artifact holds the report (#1775): when the artifact did
-  not arrive, or arrived without the report, the publisher posts the totals
-  summary below instead of a rich table with nothing in it
+  artifact is downloaded into a new, empty directory under `runner.temp`
+  (`make-results-download-dir.sh`), never into the checkout: the download
+  action extracts over existing files, so a report the checkout already held
+  could pass for the downloaded one. The download is tolerated, so a
+  `Check coverage report` step (`check-rich-coverage-report.sh`) goes by its
+  outcome, not its conclusion, and by whether that directory holds the report
+  (#1775): when the artifact did not arrive, or arrived without the report,
+  the publisher posts the totals summary below instead of a rich table with
+  nothing in it. The renderer reads the path that step resolved
 - Coverage collected without an artifact (e.g. Python with `upload-coverage: false`):
   `generate-test-summary.sh` (pass/fail totals with coverage percent; requires
   `coverage-enabled: true`)

@@ -83,3 +83,42 @@ teardown() {
 	run find "$RUNNER_TEMP" -mindepth 1
 	assert_output ""
 }
+
+@test "make-results-download-dir.sh: a label names the directory, for the coverage download (#1775)" {
+	DOWNLOAD_LABEL=coverage run bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output --regexp "^path=${RUNNER_TEMP}/coverage-download\.[A-Za-z0-9]{8}$"
+	dir="$(sed -n 's/^path=//p' "$GITHUB_OUTPUT")"
+	[[ -d "$dir" ]]
+	[[ -z "$(find "$dir" -mindepth 1 -print -quit)" ]]
+}
+
+@test "make-results-download-dir.sh: the coverage directory is new, whatever the checkout and runner hold (#1775)" {
+	local workspace="${BATS_TEST_TMPDIR}/workspace"
+	mkdir -p "$workspace/coverage-test-summary/custom" "$RUNNER_TEMP/coverage-download"
+	touch "$workspace/coverage-test-summary/custom/summary.json" "$RUNNER_TEMP/coverage-download/summary.json"
+	cd "$workspace" || exit 1
+
+	DOWNLOAD_LABEL=coverage run bash "$SCRIPT"
+	assert_success
+	local dir
+	dir="$(sed -n 's/^path=//p' "$GITHUB_OUTPUT")"
+	[[ -d "$dir" && "${dir%/*}" == "$RUNNER_TEMP" && "$dir" != "$workspace"* ]]
+	run find "$dir" -mindepth 1
+	assert_output ""
+}
+
+@test "make-results-download-dir.sh: a malformed label is refused and nothing is created (#1775)" {
+	local label
+	for label in "../x" "a b" "Coverage" "a/b" "-a" "a-"; do
+		: >"$GITHUB_OUTPUT"
+		DOWNLOAD_LABEL="$label" run bash "$SCRIPT"
+		assert_failure 1
+		assert_output --partial "DOWNLOAD_LABEL must be lower-case letters and hyphens"
+		run cat "$GITHUB_OUTPUT"
+		assert_output ""
+	done
+	run find "$RUNNER_TEMP" -mindepth 1
+	assert_output ""
+}

@@ -17,6 +17,8 @@ part ways:
   report;
 - a coverage artifact that never arrived, or arrived without its report,
   which the publisher tolerates;
+- an artifact that holds only a marker, extracted over a report the
+  publisher's checkout already holds;
 - a Python run without a coverage report under an explicit line threshold
   of 0;
 - a negative single threshold, which must reach the gate's validation.
@@ -24,222 +26,23 @@ part ways:
 
 from __future__ import annotations
 
-import json
-import os
-import re
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import gha_expr
+import coverage_gate_workflow as wf
 import pytest
-import yaml
 from assertpy import assert_that
 from deploy_trigger_workflow import rendered
-
-ROOT = Path(__file__).resolve().parents[2]
-WORKFLOWS = ROOT / ".github" / "workflows"
-ACTIONS = ROOT / ".github" / "actions"
-SCRIPTS = ROOT / "scripts" / "ci" / "actions"
-FIXTURES = ROOT / "tests" / "fixtures"
-PUBLISHER = "reusable-publish-test-summary.yml"
-METRICS = ("lines", "branches", "functions", "statements")
-#: The variables a script run keeps from the caller's environment.
-KEPT_ENV = ("PATH", "HOME", "TMPDIR", "SYSTEMROOT")
-#: The script each composite action runs.
-ACTION_SCRIPTS = {
-    "check-coverage-threshold": "check-coverage-threshold.sh",
-    "generate-coverage-comment": "generate-coverage-comment.sh",
-}
-INDEXED = re.compile(r"inputs\['([A-Za-z0-9_-]+)'\]")
-
-Context = dict[str, gha_expr.Value]
 
 pytestmark = pytest.mark.skipif(
     shutil.which("jq") is None,
     reason="the coverage scripts need jq",
 )
 
-
-def _load(workflow: str) -> dict[Any, Any]:
-    """Return a workflow file as YAML (``on`` reads as ``True``)."""
-    document: dict[Any, Any] = yaml.safe_load(
-        (WORKFLOWS / workflow).read_text(encoding="utf-8"),
-    )
-    return document
-
-
-def _step(document: dict[Any, Any], name: str) -> dict[str, Any]:
-    """Return the one step called ``name`` in any job of a workflow."""
-    found = [
-        step
-        for job in document["jobs"].values()
-        for step in job.get("steps", [])
-        if step.get("name") == name
-    ]
-    assert_that(found).described_as(name).is_length(1)
-    step: dict[str, Any] = found[0]
-    return step
-
-
-def _render(mapping: dict[str, Any], context: Context) -> dict[str, str]:
-    """Render a step's ``with:`` or ``env:`` mapping in a context.
-
-    A YAML boolean or number is first written as the workflow file writes it.
-    """
-
-    def written(value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, str):
-            return INDEXED.sub(r"inputs.\1", value)
-        return json.dumps(value)
-
-    return {key: rendered(written(value), context) for key, value in mapping.items()}
-
-
-def _runs(step: dict[str, Any], context: Context, *, failed: bool = False) -> bool:
-    """Tell whether a step's ``if:`` admits it; ``failed`` is the job's status."""
-    scenario = {**context, "job.status": "failure" if failed else "success"}
-    return bool(gha_expr.evaluate(str(step.get("if", "success()")), scenario))
-
-
-def _value(value: Any) -> gha_expr.Value:
-    """Return a YAML or Python value as the evaluator types it (numbers are floats)."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return float(value)
-    typed: gha_expr.Value = value
-    return typed
-
-
-def _defaults(inputs: dict[str, Any]) -> Context:
-    """Return a workflow's or an action's inputs at their defaults."""
-    return {
-        f"inputs.{name}": _value(spec.get("default")) for name, spec in inputs.items()
-    }
-
-
-def _workflow_inputs(workflow: str, **given: Any) -> Context:
-    """Return a reusable workflow's input context, defaults plus ``given``."""
-    context = _defaults(_load(workflow)[True]["workflow_call"]["inputs"])
-    context.update(
-        {f"inputs.{key.replace('_', '-')}": _value(v) for key, v in given.items()},
-    )
-    return context
-
-
-def _script(
-    name: str, env: dict[str, str], cwd: Path
-) -> subprocess.CompletedProcess[str]:
-    """Run an action script with a fresh ``GITHUB_OUTPUT`` under ``cwd``."""
-    outputs = cwd / f"{name}.output"
-    outputs.write_text("", encoding="utf-8")
-    full = {key: os.environ[key] for key in KEPT_ENV if key in os.environ}
-    full.update(env)
-    full["GITHUB_OUTPUT"] = str(outputs)
-    return subprocess.run(
-        ["bash", str(SCRIPTS / name)],
-        cwd=cwd,
-        env=full,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-def _outputs(name: str, cwd: Path) -> dict[str, str]:
-    """Return the single-line outputs a script wrote."""
-    lines = (cwd / f"{name}.output").read_text(encoding="utf-8").splitlines()
-    return dict(line.split("=", 1) for line in lines if re.match(r"^[a-z-]+=", line))
-
-
-def _action(
-    action: str,
-    given: dict[str, str],
-    cwd: Path,
-) -> subprocess.CompletedProcess[str]:
-    """Run a composite action's script with the action's own ``env:`` mapping."""
-    document = yaml.safe_load(
-        (ACTIONS / action / "action.yml").read_text(encoding="utf-8"),
-    )
-    context = _defaults(document["inputs"])
-    context.update({f"inputs.{key}": value for key, value in given.items()})
-    script = ACTION_SCRIPTS[action]
-    step = next(s for s in document["runs"]["steps"] if script in str(s.get("run", "")))
-    return _script(script, _render(step["env"], context), cwd)
-
-
-def _comment(with_: dict[str, str], cwd: Path) -> tuple[dict[str, str], str]:
-    """Render the rich comment as the publisher calls it: outputs and body."""
-    result = _action("generate-coverage-comment", with_, cwd)
-    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
-    text = (cwd / "generate-coverage-comment.sh.output").read_text(encoding="utf-8")
-    return _outputs("generate-coverage-comment.sh", cwd), text
-
-
-def _selected(with_: dict[str, str] | None) -> dict[str, str]:
-    """Return the rich comment's inputs, which the scenario must have selected."""
-    assert_that(with_).is_not_none()
-    return with_ or {}
-
-
-def _upload(staged: Path, store: Path) -> None:
-    """Upload a staged directory as the workflows do: ``overwrite: true`` and
-    ``if-no-files-found: ignore``, so nothing staged leaves the artifact an
-    earlier attempt stored."""
-    if staged.is_dir() and any(path.is_file() for path in staged.rglob("*")):
-        shutil.rmtree(store, ignore_errors=True)
-        shutil.copytree(staged, store)
-
-
-def _publish(call: dict[str, str], cwd: Path, store: Path) -> dict[str, str] | None:
-    """Run the publisher's download and its report check for a call.
-
-    ``store`` is the coverage artifact as stored, a directory that may not
-    exist. The download is a copy of it; the real check script then decides.
-
-    Returns:
-        The rich comment's ``with:``, or ``None`` when the publisher takes the
-        totals summary instead.
-    """
-    document = _load(PUBLISHER)
-    context = _workflow_inputs(PUBLISHER)
-    context.update({f"inputs.{key}": value for key, value in call.items()})
-    context["inputs.rich-coverage-comment"] = (
-        call.get("rich-coverage-comment") == "true"
-    )
-    download = cwd / "coverage-test-summary"
-    shutil.rmtree(download, ignore_errors=True)
-    outcome = "skipped"
-    if _runs(_step(document, "Download coverage artifact"), context):
-        outcome = "success" if store.is_dir() else "failure"
-        if store.is_dir():
-            shutil.copytree(store, download)
-    context["steps.download-coverage.outcome"] = outcome
-    # Tolerated: a download that ran always concludes success.
-    context["steps.download-coverage.conclusion"] = (
-        "skipped" if outcome == "skipped" else "success"
-    )
-    # The wiring test requires this step; a publisher without it selects by
-    # the download alone, which is what these tests then show.
-    steps = document["jobs"]["publish-test-summary"]["steps"]
-    check = next((s for s in steps if s.get("id") == "coverage-report"), None)
-    if check is not None and _runs(check, context):
-        name = "check-rich-coverage-report.sh"
-        result = _script(name, _render(check["env"], context), cwd)
-        assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
-        context["steps.coverage-report.outputs.available"] = _outputs(name, cwd)[
-            "available"
-        ]
-    rich = _step(document, "Generate rich coverage summary")
-    totals = _step(document, "Generate test run summary")
-    if not _runs(rich, context):
-        assert_that(_runs(totals, context)).is_true()
-        return None
-    assert_that(_runs(totals, context)).is_false()
-    return _render(rich["with"], context)
+#: Where a publisher used to download coverage: a directory of its checkout.
+CHECKOUT_DOWNLOAD = "coverage-test-summary"
 
 
 #: The Node parser's own report path, and a path a caller may set instead.
@@ -249,9 +52,9 @@ CUSTOM_SUMMARY = "custom/summary.json"
 PER_FILE_REPORT = "coverage/istanbul-lines-only.json"
 
 
-def _node_context(summary: str = CUSTOM_SUMMARY, **given: Any) -> Context:
+def _node_context(summary: str = CUSTOM_SUMMARY, **given: Any) -> wf.Context:
     """Return the context of a same-repository pull request Node run."""
-    context = _workflow_inputs(
+    context = wf.workflow_inputs(
         "reusable-test-node.yml",
         coverage=True,
         coverage_summary_file=summary,
@@ -289,7 +92,7 @@ class NodeRun:
     rich: dict[str, str] | None
 
 
-def _node_parse_and_gate(tmp_path: Path, context: Context) -> tuple[str, int, str]:
+def _node_parse_and_gate(tmp_path: Path, context: wf.Context) -> tuple[str, int, str]:
     """Run a Node test job's parse and gate steps on the workspace as it is.
 
     Returns:
@@ -297,75 +100,102 @@ def _node_parse_and_gate(tmp_path: Path, context: Context) -> tuple[str, int, st
         none), the gate's exit status (0 when its ``if:`` skipped it) and the
         gate's ``message`` output.
     """
-    document = _load("reusable-test-node.yml")
-    parse = _script(
+    document = wf.load_workflow("reusable-test-node.yml")
+    parse = wf.run_script(
         "run-vitest.sh",
-        _render(_step(document, "Parse results")["env"], context),
+        wf.render_mapping(wf.find_step(document, "Parse results")["env"], context),
         tmp_path,
     )
     assert_that(parse.returncode).described_as(parse.stderr).is_equal_to(0)
     # An output the step did not write reads as empty, as in a workflow.
-    percent = _outputs("run-vitest.sh", tmp_path).get("coverage-percent", "")
+    percent = wf.script_outputs("run-vitest.sh", tmp_path).get("coverage-percent", "")
     context = {**context, "steps.parse.outputs.coverage-percent": percent}
-    gate_step = _step(document, "Check coverage threshold")
-    if not _runs(gate_step, context):
+    gate_step = wf.find_step(document, "Check coverage threshold")
+    if not wf.step_runs(gate_step, context):
         return percent, 0, ""
-    status = _action(
+    status = wf.run_action(
         "check-coverage-threshold",
-        _render(gate_step["with"], context),
+        wf.render_mapping(gate_step["with"], context),
         tmp_path,
     ).returncode
-    message = _outputs("check-coverage-threshold.sh", tmp_path).get("message", "")
+    message = wf.script_outputs("check-coverage-threshold.sh", tmp_path).get(
+        "message", ""
+    )
     return percent, status, message
 
 
-def _node_run(
+#: The reports a Node run can be given, by where each is put.
+NODE_REPORTS = ("default", "custom", "stale", "checkout")
+
+
+def _place_reports(
     tmp_path: Path,
-    context: Context,
-    *,
-    default: str | None,
-    custom: str | None = None,
-    stale: str | None = None,
-) -> NodeRun:
+    coverage_file: str,
+    reports: dict[str, str | None],
+) -> Path:
+    """Put a Node run's fixtures where each belongs.
+
+    Args:
+        tmp_path: The job's workspace, which is also the publisher's checkout.
+        coverage_file: The path the comment reads inside the artifact.
+        reports: Fixtures by place: ``default`` at the parser's path,
+            ``custom`` at ``custom/summary.json``, ``stale`` in the artifact
+            an earlier attempt stored, ``checkout`` where a download into the
+            checkout would put the report.
+
+    Returns:
+        The artifact store, which exists only with a ``stale`` report.
+    """
+    assert_that(set(reports) - set(NODE_REPORTS)).is_empty()
+    store = tmp_path / "artifact-store"
+    places = {
+        "default": tmp_path / DEFAULT_SUMMARY,
+        "custom": tmp_path / CUSTOM_SUMMARY,
+        "stale": store / coverage_file,
+        "checkout": tmp_path / CHECKOUT_DOWNLOAD / coverage_file,
+    }
+    for place, fixture in reports.items():
+        if fixture is not None:
+            places[place].parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(wf.FIXTURES / fixture, places[place])
+    shutil.copy(
+        wf.FIXTURES / "vitest" / "all-passing.json",
+        tmp_path / "vitest-results.json",
+    )
+    return store
+
+
+def _node_run(tmp_path: Path, context: wf.Context, **reports: str | None) -> NodeRun:
     """Run a Node test job's parse, gate, staging and upload, then the publisher.
 
     Args:
         tmp_path: The job's workspace.
         context: The run's expression context.
-        default: Fixture put at the parser's path, or ``None`` for no report.
-        custom: Fixture put at ``custom/summary.json``, or ``None``.
-        stale: Fixture an earlier attempt's artifact holds at the path the
-            comment reads, or ``None`` when the run has no earlier artifact.
+        **reports: The run's fixtures, as for ``_place_reports``; a place not
+            named holds no report.
 
     Returns:
         What the job and the publisher did.
     """
-    document = _load("reusable-test-node.yml")
-    for path, fixture in ((DEFAULT_SUMMARY, default), (CUSTOM_SUMMARY, custom)):
-        if fixture is not None:
-            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(FIXTURES / fixture, tmp_path / path)
-    shutil.copy(
-        FIXTURES / "vitest" / "all-passing.json",
-        tmp_path / "vitest-results.json",
-    )
-    store = tmp_path / "artifact-store"
-    call = _render(document["jobs"]["publish-test-summary"]["with"], context)
-    if stale is not None:
-        (store / call["coverage-file"]).parent.mkdir(parents=True)
-        shutil.copy(FIXTURES / stale, store / call["coverage-file"])
+    document = wf.load_workflow("reusable-test-node.yml")
+    call = wf.render_mapping(document["jobs"]["publish-test-summary"]["with"], context)
+    store = _place_reports(tmp_path, call["coverage-file"], reports)
 
     percent, status, message = _node_parse_and_gate(tmp_path, context)
     context = {**context, "steps.parse.outputs.coverage-percent": percent}
     for name in ("Stage coverage for test summary", "Upload coverage for test summary"):
-        assert_that(_runs(_step(document, name), context, failed=status != 0)).is_true()
-    _script(
+        assert_that(
+            wf.step_runs(wf.find_step(document, name), context, failed=status != 0)
+        ).is_true()
+    wf.run_script(
         "stage-node-coverage-test-summary.sh",
-        _render(_step(document, "Stage coverage for test summary")["env"], context),
+        wf.render_mapping(
+            wf.find_step(document, "Stage coverage for test summary")["env"], context
+        ),
         tmp_path,
     )
-    _upload(tmp_path / "node-coverage-staged", store)
-    return NodeRun(percent, status, message, _publish(call, tmp_path, store))
+    wf.upload_artifact(tmp_path / "node-coverage-staged", store)
+    return NodeRun(percent, status, message, wf.publish(call, tmp_path, store))
 
 
 #: Where a caller's summary may be: elsewhere, or at the parser's own path.
@@ -401,14 +231,14 @@ def test_the_reader_would_have_passed_the_report_the_gate_failed(
     tmp_path: Path,
 ) -> None:
     """Why that report must not be staged: read by the comment, it passes 80."""
-    shutil.copy(FIXTURES / PER_FILE_REPORT, tmp_path / "summary.json")
+    shutil.copy(wf.FIXTURES / PER_FILE_REPORT, tmp_path / "summary.json")
     with_ = {
         "coverage-file": "summary.json",
         "format": "istanbul",
         "enforced-thresholds": "true",
         "threshold": "80",
     }
-    outputs, body = _comment(with_, tmp_path)
+    outputs, body = wf.render_comment(with_, tmp_path)
     assert_that(outputs["passed"]).is_equal_to("true")
     assert_that(body).contains("Target met (lines >= 80%)")
 
@@ -428,7 +258,7 @@ def test_a_legacy_node_gate_and_its_comment_judge_the_parsers_report(
     )
     assert_that(run.percent).is_equal_to("0")
     assert_that(run.gate).is_equal_to(1)
-    outputs, body = _comment(_selected(run.rich), tmp_path)
+    outputs, body = wf.render_comment(wf.selected(run.rich), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("false")
     assert_that(body).contains("### 📊 Status: ⚠️ BELOW TARGET")
     assert_that(body).contains("| **Lines** | 🔴 0% | 80% |")
@@ -469,7 +299,7 @@ def test_a_legacy_node_comment_never_contradicts_its_gate(
         assert_that(run.gate).is_equal_to(1)
         return
     assert_that(run.percent).is_not_empty()
-    outputs, body = _comment(run.rich, tmp_path)
+    outputs, body = wf.render_comment(run.rich, tmp_path)
     assert_that(outputs["passed"]).is_equal_to("true" if run.gate == 0 else "false")
     assert_that(float(outputs["lines"])).is_equal_to(float(round(float(run.percent))))
     if run.gate != 0:
@@ -495,6 +325,139 @@ def test_an_earlier_attempts_report_is_not_shown_for_this_attempt(
     assert_that((tmp_path / "artifact-store" / CUSTOM_SUMMARY).exists()).is_false()
 
 
+@pytest.mark.parametrize("summary", SUMMARY_PATHS)
+def test_a_marker_only_artifact_never_borrows_a_report_from_the_checkout(
+    summary: str,
+    tmp_path: Path,
+) -> None:
+    """The Round 3 review case: the checkout already holds a 100% report where
+    the download used to land, and the artifact holds only the marker. The
+    old report is still there afterwards; the comment is the totals summary."""
+    run = _node_run(
+        tmp_path,
+        _node_context(summary, coverage_threshold=80),
+        default=PER_FILE_REPORT,
+        custom="vitest/coverage-summary-0.json",
+        checkout="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.percent).is_empty()
+    assert_that(run.gate).is_equal_to(1)
+    assert_that((tmp_path / CHECKOUT_DOWNLOAD / summary).is_file()).is_true()
+    stored = [path.name for path in (tmp_path / "artifact-store").rglob("*")]
+    assert_that(stored).is_equal_to(["COVERAGE-SUMMARY-NOT-STAGED.txt"])
+    assert_that(run.rich).is_none()
+
+
+def test_a_first_attempt_without_a_parser_report_gets_the_totals_summary(
+    tmp_path: Path,
+) -> None:
+    """With the parser's report absent and a custom summary, the marker is the
+    first artifact of the run; a report in the checkout must not stand in."""
+    run = _node_run(
+        tmp_path,
+        _node_context(coverage_threshold=80),
+        default=None,
+        custom="vitest/coverage-summary-100.json",
+        checkout="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.percent).is_empty()
+    assert_that(run.gate).is_equal_to(1)
+    assert_that(run.rich).is_none()
+
+
+@pytest.mark.parametrize("summary", SUMMARY_PATHS)
+def test_a_staged_report_is_read_from_the_download_not_the_checkout(
+    summary: str,
+    tmp_path: Path,
+) -> None:
+    """A valid report still reaches the comment, from the download directory:
+    the gate's 0% is shown, not the 100% the checkout holds."""
+    run = _node_run(
+        tmp_path,
+        _node_context(summary, coverage_threshold=80),
+        default="vitest/coverage-summary-0.json",
+        custom="vitest/coverage-summary-100.json",
+        checkout="vitest/coverage-summary-100.json",
+    )
+    assert_that(run.gate).is_equal_to(1)
+    with_ = wf.selected(run.rich)
+    assert_that(with_["coverage-file"]).does_not_contain(str(tmp_path) + "/")
+    assert_that(Path(with_["coverage-file"]).is_absolute()).is_true()
+    outputs, body = wf.render_comment(with_, tmp_path)
+    assert_that(outputs["passed"]).is_equal_to("false")
+    assert_that(body).contains("| **Lines** | 🔴 0% | 80% |")
+    assert_that(body).does_not_contain("Target met").does_not_contain("100%")
+
+
+@pytest.mark.parametrize(
+    "directory",
+    ["", CHECKOUT_DOWNLOAD, "."],
+    ids=["empty", "relative", "checkout-root"],
+)
+def test_without_a_fresh_download_directory_the_checkout_is_never_read(
+    directory: str,
+    tmp_path: Path,
+) -> None:
+    """An empty path would download into the checkout: the download is then
+    skipped, and a relative directory is refused, so a report the checkout
+    holds at the expected path selects nothing."""
+    call = {
+        "rich-coverage-comment": "true",
+        "coverage-artifact-name": "node-coverage",
+        "coverage-file": CUSTOM_SUMMARY,
+        "coverage-threshold": "80",
+    }
+    store = tmp_path / "artifact-store"
+    for root in (store, tmp_path, tmp_path / CHECKOUT_DOWNLOAD):
+        (root / CUSTOM_SUMMARY).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(
+            wf.FIXTURES / "vitest" / "coverage-summary-100.json",
+            root / CUSTOM_SUMMARY,
+        )
+    assert_that(wf.publish(call, tmp_path, store, directory=directory)).is_none()
+    # The same artifact in a fresh directory is rendered.
+    assert_that(wf.publish(call, tmp_path, store)).is_not_none()
+
+
+def test_a_download_directory_inside_the_checkout_is_refused(tmp_path: Path) -> None:
+    """An absolute directory is still not this run's download when it is part
+    of the checkout."""
+    call = {
+        "rich-coverage-comment": "true",
+        "coverage-artifact-name": "node-coverage",
+        "coverage-file": CUSTOM_SUMMARY,
+    }
+    store = tmp_path / "artifact-store"
+    inside = tmp_path / CHECKOUT_DOWNLOAD
+    for root in (store, inside):
+        (root / CUSTOM_SUMMARY).parent.mkdir(parents=True)
+        shutil.copy(
+            wf.FIXTURES / "vitest" / "coverage-summary-100.json",
+            root / CUSTOM_SUMMARY,
+        )
+    assert_that(wf.publish(call, tmp_path, store, directory=str(inside))).is_none()
+
+
+def test_a_coverage_file_that_leaves_the_download_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    """``coverage-file`` cannot climb out of the download into the checkout."""
+    store = tmp_path / "artifact-store"
+    store.mkdir()
+    (store / "COVERAGE-SUMMARY-NOT-STAGED.txt").write_text("why\n", encoding="utf-8")
+    shutil.copy(
+        wf.FIXTURES / "vitest" / "coverage-summary-100.json",
+        tmp_path / "summary.json",
+    )
+    for coverage_file in (str(tmp_path / "summary.json"), "../summary.json"):
+        call = {
+            "rich-coverage-comment": "true",
+            "coverage-artifact-name": "node-coverage",
+            "coverage-file": coverage_file,
+        }
+        assert_that(wf.publish(call, tmp_path, store)).is_none()
+
+
 def test_a_per_metric_node_gate_and_its_comment_read_the_custom_summary(
     tmp_path: Path,
 ) -> None:
@@ -509,7 +472,7 @@ def test_a_per_metric_node_gate_and_its_comment_read_the_custom_summary(
     )
     assert_that(run.percent).is_empty()
     assert_that(run.gate).is_equal_to(0)
-    outputs, body = _comment(_selected(run.rich), tmp_path)
+    outputs, body = wf.render_comment(wf.selected(run.rich), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("true")
     assert_that(body).contains("| **Lines** | 🟢 100% | 80% |")
 
@@ -529,7 +492,7 @@ def test_a_per_metric_node_gate_reads_a_per_file_report_as_its_comment_does(
         )
         run = _node_run(work, context, default=PER_FILE_REPORT)
         assert_that(run.gate).is_equal_to(status)
-        outputs, body = _comment(_selected(run.rich), work)
+        outputs, body = wf.render_comment(wf.selected(run.rich), work)
         assert_that(outputs["passed"]).is_equal_to("true" if status == 0 else "false")
         assert_that(body).contains(f"| **Lines** | {cell} | {threshold}% |")
 
@@ -543,7 +506,7 @@ def test_an_ungated_node_comment_still_reads_the_custom_summary(tmp_path: Path) 
         custom="vitest/coverage-summary-100.json",
     )
     assert_that(run.gate).is_equal_to(0)
-    body = _comment(_selected(run.rich), tmp_path)[1]
+    body = wf.render_comment(wf.selected(run.rich), tmp_path)[1]
     assert_that(body).contains("### 📊 Status: ℹ️ RECORDED")
     assert_that(body).contains("| **Lines** | 100% | - |")
 
@@ -551,11 +514,13 @@ def test_an_ungated_node_comment_still_reads_the_custom_summary(tmp_path: Path) 
 def test_the_staged_report_is_the_one_the_parser_reads() -> None:
     """The single-threshold evidence path is the parser's own path, and the
     percentage handed over is the parser's output."""
-    document = _load("reusable-test-node.yml")
+    document = wf.load_workflow("reusable-test-node.yml")
     context = _node_context(coverage_threshold=80, working_directory="app")
     context["steps.parse.outputs.coverage-percent"] = "85.5"
-    parse = _render(_step(document, "Parse results")["env"], context)
-    stage = _render(_step(document, "Stage coverage for test summary")["env"], context)
+    parse = wf.render_mapping(wf.find_step(document, "Parse results")["env"], context)
+    stage = wf.render_mapping(
+        wf.find_step(document, "Stage coverage for test summary")["env"], context
+    )
     assert_that(parse["COVERAGE_FILE"]).is_equal_to(
         f"{stage['WORKING_DIRECTORY']}/{stage['GATE_EVIDENCE_FILE']}",
     )
@@ -565,24 +530,24 @@ def test_the_staged_report_is_the_one_the_parser_reads() -> None:
         {"coverage_threshold": 80, "coverage_threshold_lines": "80"},
         {"coverage_threshold": 80, "coverage_threshold_branches": "0"},
     ):
-        other = _render(
-            _step(document, "Stage coverage for test summary")["env"],
+        other = wf.render_mapping(
+            wf.find_step(document, "Stage coverage for test summary")["env"],
             _node_context(**given),
         )
         assert_that(other["GATE_EVIDENCE_FILE"]).is_empty()
 
 
-def _coverage_run(tmp_path: Path, **given: Any) -> tuple[Context, int]:
+def _coverage_run(tmp_path: Path, **given: Any) -> tuple[wf.Context, int]:
     """Merge the distinct-statements summary and gate it in the coverage workflow."""
-    document = _load("reusable-coverage.yml")
-    context = _workflow_inputs(
+    document = wf.load_workflow("reusable-coverage.yml")
+    context = wf.workflow_inputs(
         "reusable-coverage.yml", publish_test_summary=True, **given
     )
     shutil.copy(
-        FIXTURES / "vitest" / "coverage-summary-distinct-statements.json",
+        wf.FIXTURES / "vitest" / "coverage-summary-distinct-statements.json",
         tmp_path / "coverage-summary.json",
     )
-    merge = _script(
+    merge = wf.run_script(
         "collect-coverage.sh",
         {
             "STEP": "merge",
@@ -595,17 +560,19 @@ def _coverage_run(tmp_path: Path, **given: Any) -> tuple[Context, int]:
         tmp_path,
     )
     assert_that(merge.returncode).described_as(merge.stderr).is_equal_to(0)
-    for key, value in _outputs("collect-coverage.sh", tmp_path).items():
+    for key, value in wf.script_outputs("collect-coverage.sh", tmp_path).items():
         context[f"steps.collect.outputs.{key}"] = value
     context["steps.collect.outcome"] = "success"
-    gate_step = _step(document, "Check coverage threshold")
-    assert_that(_runs(gate_step, context)).is_true()
-    gate = _action(
+    gate_step = wf.find_step(document, "Check coverage threshold")
+    assert_that(wf.step_runs(gate_step, context)).is_true()
+    gate = wf.run_action(
         "check-coverage-threshold",
-        _render(gate_step["with"], context),
+        wf.render_mapping(gate_step["with"], context),
         tmp_path,
     )
-    passed = _outputs("check-coverage-threshold.sh", tmp_path).get("passed", "")
+    passed = wf.script_outputs("check-coverage-threshold.sh", tmp_path).get(
+        "passed", ""
+    )
     context["steps.threshold.outputs.passed"] = passed
     return context, gate.returncode
 
@@ -615,15 +582,15 @@ def test_a_failed_coverage_gate_still_uploads_its_report_and_stays_failed(
 ) -> None:
     """Branches at 72.28% under a threshold of 73: the job fails, the merged
     report is uploaded, and the comment names the missed threshold."""
-    document = _load("reusable-coverage.yml")
+    document = wf.load_workflow("reusable-coverage.yml")
     context, status = _coverage_run(tmp_path, threshold_branches="73")
     assert_that(status).is_equal_to(1)
-    message = _outputs("check-coverage-threshold.sh", tmp_path)["message"]
+    message = wf.script_outputs("check-coverage-threshold.sh", tmp_path)["message"]
     assert_that(message).contains("branches 72.28% < 73%")
 
-    upload = _step(document, "Upload coverage report")
-    assert_that(_runs(upload, context, failed=True)).is_true()
-    paths = _render(upload["with"], context)["path"]
+    upload = wf.find_step(document, "Upload coverage report")
+    assert_that(wf.step_runs(upload, context, failed=True)).is_true()
+    paths = wf.render_mapping(upload["with"], context)["path"]
     assert_that(paths).contains("./merged-coverage.json")
 
     # The failed gate is not masked: the job and the publisher both see it.
@@ -637,15 +604,15 @@ def test_a_failed_coverage_gate_still_uploads_its_report_and_stays_failed(
             "needs.coverage.outputs.merged-format": "istanbul",
         },
     )
-    call = _render(document["jobs"]["publish-test-summary"]["with"], context)
+    call = wf.render_mapping(document["jobs"]["publish-test-summary"]["with"], context)
     assert_that(call["job-result"]).is_equal_to("failure")
 
     # The upload: the merged report as the artifact's content.
     store = tmp_path / "artifact-store"
     store.mkdir()
     shutil.copy(tmp_path / "merged-coverage.json", store / "merged-coverage.json")
-    with_ = _publish(call, tmp_path, store)
-    outputs, body = _comment(_selected(with_), tmp_path)
+    with_ = wf.publish(call, tmp_path, store)
+    outputs, body = wf.render_comment(wf.selected(with_), tmp_path)
     assert_that(outputs["passed"]).is_equal_to("false")
     assert_that(body).contains("### 📊 Status: ⚠️ BELOW TARGET")
     assert_that(body).contains("**Status:** Below target: branches.")
@@ -655,11 +622,11 @@ def test_a_failed_coverage_gate_still_uploads_its_report_and_stays_failed(
 
 def test_the_report_is_not_uploaded_when_collection_failed(tmp_path: Path) -> None:
     """Without a collected report there is nothing to upload."""
-    document = _load("reusable-coverage.yml")
+    document = wf.load_workflow("reusable-coverage.yml")
     context, _status = _coverage_run(tmp_path, threshold_branches="73")
     context["steps.collect.outcome"] = "failure"
-    upload = _step(document, "Upload coverage report")
-    assert_that(_runs(upload, context, failed=True)).is_false()
+    upload = wf.find_step(document, "Upload coverage report")
+    assert_that(wf.step_runs(upload, context, failed=True)).is_false()
 
 
 def test_a_coverage_artifact_without_its_report_gets_the_totals_summary(
@@ -674,12 +641,12 @@ def test_a_coverage_artifact_without_its_report_gets_the_totals_summary(
         "coverage-threshold-branches": "73",
     }
     store = tmp_path / "artifact-store"
-    assert_that(_publish(call, tmp_path, store)).is_none()
+    assert_that(wf.publish(call, tmp_path, store)).is_none()
     store.mkdir()
     (store / "COVERAGE-SUMMARY-NOT-STAGED.txt").write_text("why\n", encoding="utf-8")
-    assert_that(_publish(call, tmp_path, store)).is_none()
+    assert_that(wf.publish(call, tmp_path, store)).is_none()
     (store / "merged-coverage.json").write_text("{}", encoding="utf-8")
-    assert_that(_publish(call, tmp_path, store)).is_not_none()
+    assert_that(wf.publish(call, tmp_path, store)).is_not_none()
 
 
 def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:
@@ -688,8 +655,8 @@ def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:
     ``report`` is the coverage.py JSON fixture the run wrote, or ``None`` when
     it wrote none.
     """
-    document = _load("reusable-test-python.yml")
-    context = _workflow_inputs("reusable-test-python.yml", coverage=True, **given)
+    document = wf.load_workflow("reusable-test-python.yml")
+    context = wf.workflow_inputs("reusable-test-python.yml", coverage=True, **given)
     context.update(
         {
             "matrix.python-version": "3.12",
@@ -701,28 +668,29 @@ def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:
         },
     )
     shutil.copy(
-        FIXTURES / "pytest" / "all-passing.json", tmp_path / "pytest-results.json"
+        wf.FIXTURES / "pytest" / "all-passing.json", tmp_path / "pytest-results.json"
     )
     if report is not None:
-        shutil.copy(FIXTURES / "pytest" / report, tmp_path / "coverage.json")
+        shutil.copy(wf.FIXTURES / "pytest" / report, tmp_path / "coverage.json")
         context["steps.run.outputs.coverage-file"] = "coverage.json"
-    parse = _script(
+    parse = wf.run_script(
         "run-pytest.sh",
-        _render(_step(document, "Parse results")["env"], context),
+        wf.render_mapping(wf.find_step(document, "Parse results")["env"], context),
         tmp_path,
     )
     assert_that(parse.returncode).described_as(parse.stderr).is_equal_to(0)
-    context["steps.parse.outputs.coverage-percent"] = _outputs(
+    context["steps.parse.outputs.coverage-percent"] = wf.script_outputs(
         "run-pytest.sh",
         tmp_path,
     ).get("coverage-percent", "")
-    gate_step = _step(document, "Check coverage threshold")
-    assert_that(_runs(gate_step, context)).is_true()
-    return _action(
+    gate_step = wf.find_step(document, "Check coverage threshold")
+    assert_that(wf.step_runs(gate_step, context)).is_true()
+    gate = wf.run_action(
         "check-coverage-threshold",
-        _render(gate_step["with"], context),
+        wf.render_mapping(gate_step["with"], context),
         tmp_path,
-    ).returncode
+    )
+    return int(gate.returncode)
 
 
 def test_a_python_run_without_a_report_does_not_meet_a_line_threshold_of_zero(
@@ -731,7 +699,7 @@ def test_a_python_run_without_a_report_does_not_meet_a_line_threshold_of_zero(
     """No coverage file and no percentage is no measurement, even against 0."""
     status = _python_gate(tmp_path, None, coverage_threshold_lines="0")
     assert_that(status).is_equal_to(1)
-    outputs = _outputs("check-coverage-threshold.sh", tmp_path)
+    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
     assert_that(outputs["passed"]).is_equal_to("false")
     assert_that(outputs["message"]).contains("lines not measured (threshold 0%)")
 
@@ -742,7 +710,7 @@ def test_a_python_run_measuring_zero_meets_a_line_threshold_of_zero(
     """A measured 0% is a measurement: it meets an explicit 0."""
     status = _python_gate(tmp_path, "coverage-0.json", coverage_threshold_lines="0")
     assert_that(status).is_equal_to(0)
-    outputs = _outputs("check-coverage-threshold.sh", tmp_path)
+    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
     assert_that(outputs["passed"]).is_equal_to("true")
 
 
@@ -752,7 +720,7 @@ def test_a_python_run_without_a_report_still_fails_the_single_threshold(
     """The single threshold keeps reading a missing percentage as 0, as before."""
     status = _python_gate(tmp_path, None, coverage_threshold=80)
     assert_that(status).is_equal_to(1)
-    outputs = _outputs("check-coverage-threshold.sh", tmp_path)
+    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
     assert_that(outputs["message"]).is_equal_to("Coverage 0% is below threshold 80%")
 
 
@@ -771,37 +739,39 @@ def test_a_negative_single_threshold_reaches_the_gate_and_fails(
     tmp_path: Path,
 ) -> None:
     """With publishing off and no per-metric input, -1 is still validated."""
-    document = _load(workflow)
-    gate_step = _step(document, "Check coverage threshold")
-    context = _workflow_inputs(workflow, coverage=True, coverage_threshold=-1)
+    document = wf.load_workflow(workflow)
+    gate_step = wf.find_step(document, "Check coverage threshold")
+    context = wf.workflow_inputs(workflow, coverage=True, coverage_threshold=-1)
     context["inputs.publish-test-summary"] = False
     context["needs.prepare.outputs.pipeline-skip"] = "false"
     context["steps.parse.outputs.coverage-percent"] = "90"
-    assert_that(_runs(gate_step, context)).is_true()
-    gate = _action(
+    assert_that(wf.step_runs(gate_step, context)).is_true()
+    gate = wf.run_action(
         "check-coverage-threshold",
-        _render(gate_step["with"], context),
+        wf.render_mapping(gate_step["with"], context),
         tmp_path,
     )
     assert_that(gate.returncode).is_equal_to(1)
     assert_that(gate.stdout + gate.stderr).contains("Invalid THRESHOLD value: -1")
-    assert_that(_outputs("check-coverage-threshold.sh", tmp_path)).does_not_contain_key(
+    assert_that(
+        wf.script_outputs("check-coverage-threshold.sh", tmp_path)
+    ).does_not_contain_key(
         "passed",
     )
     if gate_step.get("continue-on-error"):
         # Rust records the failure, then fails the job in a later step.
-        fail = _step(document, "Fail on coverage threshold")
+        fail = wf.find_step(document, "Fail on coverage threshold")
         failed = {**context, "steps.coverage-gate.outcome": "failure"}
-        assert_that(_runs(fail, failed)).is_true()
+        assert_that(wf.step_runs(fail, failed)).is_true()
 
 
 @pytest.mark.parametrize("workflow", GATED)
 def test_a_single_threshold_of_zero_stays_disabled(workflow: str) -> None:
     """Zero, the default, runs no gate; nor does a run without coverage."""
-    gate_step = _step(_load(workflow), "Check coverage threshold")
-    context = _workflow_inputs(workflow, coverage=True, coverage_threshold=0)
+    gate_step = wf.find_step(wf.load_workflow(workflow), "Check coverage threshold")
+    context = wf.workflow_inputs(workflow, coverage=True, coverage_threshold=0)
     context["needs.prepare.outputs.pipeline-skip"] = "false"
-    assert_that(_runs(gate_step, context)).is_false()
-    context = _workflow_inputs(workflow, coverage=False, coverage_threshold=-1)
+    assert_that(wf.step_runs(gate_step, context)).is_false()
+    context = wf.workflow_inputs(workflow, coverage=False, coverage_threshold=-1)
     context["needs.prepare.outputs.pipeline-skip"] = "false"
-    assert_that(_runs(gate_step, context)).is_false()
+    assert_that(wf.step_runs(gate_step, context)).is_false()

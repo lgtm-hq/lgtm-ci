@@ -113,6 +113,13 @@ data file is read by the coverage CLI instead) and the result as the declared
 threshold from 0 to 100 only. The built-in Istanbul and Cobertura to LCOV converters write the
 `LF`/`LH` totals every record needs.
 
+A file named exactly `COVERAGE-SUMMARY-NOT-STAGED.txt` is skipped before
+format detection (#1775). A Node test job stages it in place of a coverage
+summary it may not show, and a glob over merged coverage artifacts
+(`coverage-artifacts/*`) matches it. Every other file a pattern matches is
+still checked, and a list that holds nothing but the marker has no coverage
+and fails.
+
 ## check-coverage-threshold
 
 Check if coverage meets its minimum thresholds: one for lines, as before, or

@@ -28,7 +28,8 @@
 # Whenever coverage was requested and no summary is staged, a marker file is
 # staged in its place. The upload then replaces the artifact an earlier
 # attempt of the run left, so the comment never shows a report this attempt
-# did not produce.
+# did not produce. The marker's name is reserved (COVERAGE_SUMMARY_NOT_STAGED,
+# lib/testing/coverage/metrics.sh): the coverage collector skips it.
 
 set -euo pipefail
 
@@ -46,7 +47,7 @@ fi
 : "${GATE_EVIDENCE_FILE:=}"
 
 STAGE_DIR="node-coverage-staged"
-MARKER="${STAGE_DIR}/COVERAGE-SUMMARY-NOT-STAGED.txt"
+MARKER="${STAGE_DIR}/${COVERAGE_SUMMARY_NOT_STAGED}"
 
 # Stage the marker in place of a summary, with the reason.
 # Usage: stage_marker REASON

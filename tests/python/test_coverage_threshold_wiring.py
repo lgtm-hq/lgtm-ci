@@ -316,25 +316,57 @@ def test_the_publisher_selects_its_path_by_the_report_check() -> None:
     text = (WORKFLOWS / PUBLISHER).read_text(encoding="utf-8")
     assert_that(text).does_not_contain("steps.download-coverage.conclusion")
     steps = _load(PUBLISHER)["jobs"]["publish-test-summary"]["steps"]
-    ids = [step.get("id") for step in steps]
-    assert_that(ids.index("download-coverage")).is_less_than(
-        ids.index("coverage-report")
-    )
-    assert_that(ids.index("coverage-report")).is_less_than(ids.index("rich-coverage"))
-    check = next(step for step in steps if step.get("id") == "coverage-report")
+    by_id = {step["id"]: step for step in steps if "id" in step}
+    check = by_id["coverage-report"]
     assert_that(check["env"]["DOWNLOAD_OUTCOME"]).is_equal_to(
         "${{ steps.download-coverage.outcome }}",
     )
-    rich = next(step for step in steps if step.get("id") == "rich-coverage")
-    assert_that(" ".join(str(check["env"]["COVERAGE_REPORT"]).split())).is_equal_to(
-        " ".join(str(rich["with"]["coverage-file"]).split()),
-    )
-    assert_that(str(rich["if"])).contains(
+    assert_that(str(by_id["rich-coverage"]["if"])).contains(
         "steps.coverage-report.outputs.available == 'true'",
     )
-    summary = next(step for step in steps if step.get("id") == "generate-test-summary")
-    assert_that(str(summary["if"])).contains(
+    assert_that(str(by_id["generate-test-summary"]["if"])).contains(
         "steps.coverage-report.outputs.available != 'true'",
+    )
+
+
+def test_the_publisher_downloads_coverage_outside_its_checkout() -> None:
+    """The download, the check and the renderer share one fresh directory under
+    the runner's temporary directory; no path of the checkout is ever named,
+    and without that directory nothing is downloaded."""
+    text = (WORKFLOWS / PUBLISHER).read_text(encoding="utf-8")
+    assert_that(text).does_not_contain("coverage-test-summary")
+    steps = _load(PUBLISHER)["jobs"]["publish-test-summary"]["steps"]
+    ids = [step.get("id") for step in steps]
+    order = ["coverage-dir", "download-coverage", "coverage-report", "rich-coverage"]
+    assert_that([step for step in ids if step in order]).is_equal_to(order)
+    by_id = {step["id"]: step for step in steps if "id" in step}
+
+    directory = "${{ steps.coverage-dir.outputs.path }}"
+    make = by_id["coverage-dir"]
+    assert_that(make["env"]).is_equal_to({"DOWNLOAD_LABEL": "coverage"})
+    assert_that(make["run"]).ends_with("/make-results-download-dir.sh")
+    assert_that(make).does_not_contain_key("continue-on-error")
+    # The same helper, and the same idea, as the results download.
+    assert_that(by_id["results-dir"]["run"]).is_equal_to(make["run"])
+
+    download = by_id["download-coverage"]
+    assert_that(download["with"]["path"]).is_equal_to(directory)
+    assert_that(" ".join(str(download["if"]).split())).ends_with(
+        "&& steps.coverage-dir.outputs.path != ''",
+    )
+    # The directory is made whenever the download may run.
+    assert_that(" ".join(str(download["if"]).split())).starts_with(
+        " ".join(str(make["if"]).split()),
+    )
+
+    check = by_id["coverage-report"]
+    assert_that(check["env"]["DOWNLOAD_DIR"]).is_equal_to(directory)
+    assert_that(check["env"]["COVERAGE_FILE"]).is_equal_to(
+        "${{ inputs.coverage-file }}"
+    )
+    # The renderer reads the path the check resolved, never one of its own.
+    assert_that(by_id["rich-coverage"]["with"]["coverage-file"]).is_equal_to(
+        "${{ steps.coverage-report.outputs.report }}",
     )
 
 

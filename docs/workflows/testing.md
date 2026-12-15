@@ -1001,9 +1001,13 @@ jobs:
   threshold. The job stays failed. When no report reaches the comment job
   (the artifact is missing, or it arrived without the report), it posts the
   totals summary instead of a table of missing values. A Node job that stages
-  no summary stages a marker file in its place, so a rerun replaces the
-  artifact of an earlier attempt and the comment cannot show that attempt's
-  report.
+  no summary stages a marker file, `COVERAGE-SUMMARY-NOT-STAGED.txt`, in its
+  place, so a rerun replaces the artifact of an earlier attempt and the
+  comment cannot show that attempt's report. The name is reserved: it is no
+  coverage report, and `collect-coverage` skips a file of exactly that name
+  when a glob such as `coverage-artifacts/*` matches it. The comment job
+  downloads the artifact into a new directory under the runner's temporary
+  directory, never into its checkout, and reads the report only from there.
 - A threshold on a metric that report does not measure fails the gate and is
   shown as unavailable in the comment, never as met. Which formats measure
   which metric: [Coverage thresholds](../actions/coverage.md#coverage-thresholds).

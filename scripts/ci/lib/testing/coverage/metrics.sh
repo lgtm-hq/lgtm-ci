@@ -25,6 +25,12 @@ source "$_LGTM_CI_TESTING_COV_METRICS_DIR/extract.sh"
 # shellcheck source=threshold.sh
 source "$_LGTM_CI_TESTING_COV_METRICS_DIR/threshold.sh"
 
+# Basename of the file a job stages in place of a coverage summary when it
+# has none the comment may show (stage-node-coverage-test-summary.sh, #1775).
+# It is no coverage report: a reader of a coverage artifact skips it by this
+# exact name, and by no pattern, so a real report is never skipped with it.
+readonly COVERAGE_SUMMARY_NOT_STAGED="COVERAGE-SUMMARY-NOT-STAGED.txt"
+
 # Internal: tell whether any file entry of a per-file Istanbul report holds
 # METRIC. Without one the weighted percentage is 0 over a total of 0, which
 # is no measurement.
@@ -126,4 +132,5 @@ coverage_metrics_read() {
 	return 0
 }
 
+export COVERAGE_SUMMARY_NOT_STAGED
 export -f _coverage_metrics_map_has coverage_metrics_read
