@@ -48,6 +48,17 @@ BLOCKS: dict[str, Block] = {
             "Trivy's checksums"
         ),
     ),
+    # The "Refuse an untrusted deploy trigger" step of the build and deploy
+    # jobs of reusable-deploy-site-with-reports.yml, right before each job's
+    # caller checkout (#1739).
+    "refuse-untrusted-deploy-trigger": Block(
+        script="scripts/ci/bootstrap/refuse-untrusted-deploy-trigger.sh",
+        copies=2,
+        reason=(
+            "it runs before any checkout and must not be loaded from the "
+            "commit it judges"
+        ),
+    ),
     "refuse-diverging-tooling-ref": Block(
         script=".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
         copies=13,

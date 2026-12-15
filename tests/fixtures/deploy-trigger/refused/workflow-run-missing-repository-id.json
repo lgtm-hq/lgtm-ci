@@ -1,0 +1,41 @@
+{
+  "description": "This repository's id is not in the github context.",
+  "github": {
+    "event_name": "workflow_run",
+    "repository": "example-org/site",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "action": "completed",
+      "workflow_run": {
+        "name": "CI",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "main",
+        "head_sha": "2222222222222222222222222222222222222222",
+        "head_repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        },
+        "repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        }
+      },
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      }
+    }
+  },
+  "inputs": {
+    "commit-sha": "2222222222222222222222222222222222222222"
+  }
+}

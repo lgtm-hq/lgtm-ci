@@ -1,0 +1,17 @@
+{
+  "description": "The github context names no repository.",
+  "github": {
+    "event_name": "push",
+    "repository_id": "1296269",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      }
+    }
+  }
+}

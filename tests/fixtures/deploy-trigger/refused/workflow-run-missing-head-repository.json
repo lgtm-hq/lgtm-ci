@@ -1,0 +1,37 @@
+{
+  "description": "The head repository is null, as for a run whose fork was deleted.",
+  "github": {
+    "event_name": "workflow_run",
+    "repository": "example-org/site",
+    "repository_id": "1296269",
+    "ref": "refs/heads/main",
+    "sha": "1111111111111111111111111111111111111111",
+    "event": {
+      "action": "completed",
+      "workflow_run": {
+        "name": "CI",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "main",
+        "head_sha": "2222222222222222222222222222222222222222",
+        "head_repository": null,
+        "repository": {
+          "id": 1296269,
+          "full_name": "example-org/site",
+          "private": false,
+          "fork": false
+        }
+      },
+      "repository": {
+        "id": 1296269,
+        "full_name": "example-org/site",
+        "private": false,
+        "fork": false
+      }
+    }
+  },
+  "inputs": {
+    "commit-sha": "2222222222222222222222222222222222222222"
+  }
+}

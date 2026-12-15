@@ -111,12 +111,14 @@ on:
 
 # Shared Pages concurrency serializes deploys per repository/ref.
 # WARNING: Do not invoke this workflow alongside reusable-test-node-publish
-# on the same event unless subtrees are combined in one publish job or each job
-# uses publish-test-results merge-existing-site: true (Model A fallback, #225).
-# Without merge, each deploy replaces the entire site and the last queued job
-# wins. Monorepos needing a site plus multiple report subtrees on one Pages
-# origin should prefer reusable-deploy-site-with-reports (Model B, #226).
-# See docs/pages-publishing.md.
+# for the same Pages site. Its publish-test-results call does not pass
+# merge-existing-site and the workflow has no input for it, so each deploy
+# replaces the entire site and the last queued job wins. To publish several
+# report subtrees, combine them in one publish job, or call the
+# publish-test-results action yourself with merge-existing-site: true (Model A
+# fallback, #225). Monorepos needing a site plus multiple report subtrees on
+# one Pages origin should prefer reusable-deploy-site-with-reports (Model B,
+# #226). See docs/pages-publishing.md.
 concurrency:
   group: pages-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false
