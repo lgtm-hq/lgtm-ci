@@ -3,9 +3,9 @@
 Webhook notifications for CI/CD events with consistent formatting across
 repositories. Both actions share the same interface (`status`, `title`,
 `message`, `fields`, `webhook-url`, `dry-run`), auto-inject workflow
-context (repository, run URL, ref, actor), and deliver with `curl` only —
-transient failures (timeouts, HTTP 429, HTTP 5xx) are retried with
-backoff, while hard rejections fail immediately.
+context (repository, run URL, ref, actor), and use Python 3.11 or newer for delivery.
+The actions retry timeouts, HTTP 429 and HTTP 5xx with backoff. Hard
+rejections fail immediately.
 
 Set `dry-run: "true"` to print the JSON payload instead of POSTing it
 (useful in CI where no real webhook should be hit). Both actions expose a
@@ -65,10 +65,10 @@ tracks `status`.
 
 ## Retry and delivery behavior
 
-Delivery POSTs the JSON payload with `curl` (10s connect timeout, 30s
-total). The webhook URL is passed via a curl config file on stdin, not
-as a CLI argument, so it is not visible in the process table on shared
-runners. Up to 3 attempts are made; retries apply only to transport
+Python POSTs the JSON payload over HTTPS (10s connect timeout, 30s
+total). The webhook URL stays in the environment. The actions keep it
+out of command arguments and omit server response text from logs.
+Delivery makes up to 3 attempts. Retries apply only to transport
 errors, HTTP 429, and HTTP 5xx, with a linear backoff (2s, 4s). On HTTP
 429 the `Retry-After` header (or Discord's JSON `retry_after` body) is
 honored when present, capped at 30s. Other non-2xx responses (bad

@@ -1,0 +1,113 @@
+{
+  "inputs": {
+    "GITHUB_REPOSITORY": "test-org/test-repo",
+    "GITHUB_RUN_ID": "12345",
+    "GITHUB_REF_NAME": "main",
+    "GITHUB_ACTOR": "test-user",
+    "TITLE": "Build failed",
+    "STATUS": "failure",
+    "MESSAGE": "Red \"build\"\nSee <logs> \\ ☃",
+    "FIELDS": "# note\n\n - Environment: prod\n - Query: a=b\nVersion=1:2\nNote=say \"hi\""
+  },
+  "slack": {
+    "attachments": [
+      {
+        "color": "#cf222e",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "❌ Build failed",
+              "emoji": true
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "Red \"build\"\nSee <logs> \\ ☃"
+            }
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "mrkdwn",
+                "text": "*Environment*\nprod"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Query*\na=b"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Version*\n1:2"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Note*\nsay \"hi\""
+              }
+            ]
+          },
+          {
+            "type": "context",
+            "elements": [
+              {
+                "type": "mrkdwn",
+                "text": "<https://github.com/test-org/test-repo/actions/runs/12345|test-org/test-repo> • `main` • by test-user"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "discord": {
+    "embeds": [
+      {
+        "title": "❌ Build failed",
+        "url": "https://github.com/test-org/test-repo/actions/runs/12345",
+        "color": 13574702,
+        "fields": [
+          {
+            "name": "Environment",
+            "value": "prod",
+            "inline": true
+          },
+          {
+            "name": "Query",
+            "value": "a=b",
+            "inline": true
+          },
+          {
+            "name": "Version",
+            "value": "1:2",
+            "inline": true
+          },
+          {
+            "name": "Note",
+            "value": "say \"hi\"",
+            "inline": true
+          },
+          {
+            "name": "Repository",
+            "value": "test-org/test-repo",
+            "inline": true
+          },
+          {
+            "name": "Ref",
+            "value": "main",
+            "inline": true
+          },
+          {
+            "name": "Actor",
+            "value": "test-user",
+            "inline": true
+          }
+        ],
+        "description": "Red \"build\"\nSee <logs> \\ ☃"
+      }
+    ]
+  }
+}
