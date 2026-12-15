@@ -22,6 +22,10 @@ Keep the command name fixed. For a variable title, use
 `github_annotation --title "$title" warning "$message"` so the property encoder also escapes
 colons and commas without changing them in the message.
 
+Replay a tool's captured output, when it can quote caller or repository text, with
+`github_replay_untrusted <label> <"$log"` from the same file. It prints the text to stderr
+between `::stop-commands::` and a random resume token, on a line of its own.
+
 ## Enforced: the `🐍 Source Standard` job
 
 `scripts/ci/quality/validate_source_standard.py` reads every `*.py` file under `scripts/ci` and

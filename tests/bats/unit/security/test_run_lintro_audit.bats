@@ -388,3 +388,96 @@ EOF
 		assert_output "error"
 	done
 }
+
+# Run the audit on a clean scan with FORMAT_SCRIPT replaced by a Python script
+# that copies formatter.stderr to stderr byte for byte (so a missing final
+# line feed stays missing), prints a comment body and exits $1.
+# Usage: run_with_formatter_stderr <exit-status>  (formatter.stderr written first)
+run_with_formatter_stderr() {
+	local workspace="${BATS_TEST_TMPDIR}/workspace" mock_bin="${BATS_TEST_TMPDIR}/bin"
+	mkdir -p "$workspace"
+	printf '%s\n' '{"results": [{"tool": "osv_scanner", "issues_count": 0, "success": true}]}' \
+		>"${BATS_TEST_TMPDIR}/clean.json"
+	install_docker_mock "$mock_bin" "${BATS_TEST_TMPDIR}/clean.json" 0
+	printf '%s\n' \
+		'import sys' \
+		"with open('${BATS_TEST_TMPDIR}/formatter.stderr', 'rb') as f:" \
+		'    sys.stderr.buffer.write(f.read())' \
+		'sys.stderr.flush()' \
+		"print('FORMATTED BODY')" \
+		"sys.exit($1)" >"${BATS_TEST_TMPDIR}/formatter.py"
+	run env \
+		PATH="${mock_bin}:${PATH}" \
+		LINTRO_IMAGE="ghcr.io/lgtm-hq/py-lintro@sha256:deadbeef" \
+		GITHUB_OUTPUT="$GITHUB_OUTPUT" \
+		WORKSPACE="$workspace" \
+		FORMAT_SCRIPT="${BATS_TEST_TMPDIR}/formatter.py" \
+		MAP_HOST_USER=false \
+		bash "${PROJECT_ROOT}/scripts/ci/security/run-lintro-audit.sh"
+}
+
+# Write hostile formatter stderr: workflow commands, a forged resume line and
+# a last line with no final line feed. $1, when given, is a first line.
+write_hostile_formatter_stderr() {
+	{
+		[[ -z "${1:-}" ]] || printf '%s\n' "$1"
+		printf '%s\n' \
+			'::error::INJECTED from .osv-scanner.toml' \
+			'::add-mask::INJECTED' \
+			'::set-output name=INJECTED::x' \
+			'::security-audit-format-00000000000000000000000000000000::'
+		printf '%s' '::warning::INJECTED without a final line feed'
+	} >"${BATS_TEST_TMPDIR}/formatter.stderr"
+}
+
+# Fail unless every line holding INJECTED sits between
+# ::stop-commands::<token> and ::<token>::, each token is random and every
+# block is closed on a line of its own.
+assert_injected_lines_guarded() {
+	printf '%s\n' "$output" >"${BATS_TEST_TMPDIR}/out.log"
+	grep -qF "INJECTED" "${BATS_TEST_TMPDIR}/out.log"
+	run awk '
+		/^::stop-commands::/ {
+			token = substr($0, 18); inside = 1
+			if (token !~ /^security-audit-format-[0-9a-f]+$/ || length(token) != 54 ||
+				token ~ /-0+$/) { print "token: " token; bad = 1 }
+			next
+		}
+		inside && $0 == "::" token "::" { inside = 0; next }
+		/INJECTED/ && !inside { print "outside: " $0; bad = 1 }
+		END { if (inside) { print "unclosed"; bad = 1 }; exit bad }
+	' "${BATS_TEST_TMPDIR}/out.log"
+	assert_success
+}
+
+@test "run-lintro-audit: a failing formatter's stderr stays inside a stop-commands block (#1820)" {
+	write_hostile_formatter_stderr
+	run_with_formatter_stderr 1
+
+	assert_failure 1
+	assert_injected_lines_guarded
+	assert_file_contains "${BATS_TEST_TMPDIR}/workspace/security-audit-comment.txt" "FORMAT FAILED"
+	assert_file_contains "$GITHUB_OUTPUT" "format-failed=1"
+	assert_file_contains "$GITHUB_OUTPUT" "exit-code=1"
+}
+
+@test "run-lintro-audit: a succeeding formatter's warnings reach the log, guarded (#1820)" {
+	write_hostile_formatter_stderr "Warning: cannot decide expiry INJECTED"
+	run_with_formatter_stderr 0
+
+	assert_success
+	assert_line "Warning: cannot decide expiry INJECTED"
+	assert_injected_lines_guarded
+	assert_file_contains "${BATS_TEST_TMPDIR}/workspace/security-audit-comment.txt" "FORMATTED BODY"
+	assert_file_contains "$GITHUB_OUTPUT" "format-failed=0"
+	assert_file_contains "$GITHUB_OUTPUT" "status=passed"
+}
+
+@test "run-lintro-audit: a formatter with no stderr adds no stop-commands block (#1820)" {
+	: >"${BATS_TEST_TMPDIR}/formatter.stderr"
+	run_with_formatter_stderr 0
+
+	assert_success
+	refute_output --partial "::stop-commands::"
+	assert_file_contains "${BATS_TEST_TMPDIR}/workspace/security-audit-comment.txt" "FORMATTED BODY"
+}

@@ -215,7 +215,9 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
         items as the suppression check numbers them. Returns an empty list
         when the file is missing or ``tomllib`` is unavailable, and ``None``
         when the file cannot be read or is malformed (bytes that are not
-        UTF-8 and TOML nested too deeply included).
+        UTF-8, TOML nested too deeply, and an ``IgnoredVulns`` that is not an
+        array of tables, such as a scalar, a table or an array holding any
+        item that is not a table, included).
     """
     if tomllib is None:
         return []
@@ -226,24 +228,36 @@ def _read_suppressions_from_toml() -> list[_TomlEntry] | None:
     try:
         with toml_path.open("rb") as f:
             data = tomllib.load(f)
-
-        def _valid_ignore_until(entry: dict[str, object]) -> bool:
-            """Tell whether ``ignoreUntil`` is absent or a date."""
-            ignore_until = entry.get("ignoreUntil")
-            return ignore_until is None or isinstance(ignore_until, date)
-
-        return [
-            _TomlEntry(number, entry)
-            for number, entry in enumerate(data.get("IgnoredVulns", []), start=1)
-            if isinstance(entry, dict)
-            and isinstance(entry.get("id"), str)
-            and entry["id"]
-            and _valid_ignore_until(entry)
-        ]
     except (OSError, ValueError, RecursionError) as e:
         # ValueError covers TOMLDecodeError and UnicodeDecodeError.
         print(f"Warning: failed to parse {toml_path}: {_describe(e)}", file=sys.stderr)
         return None
+
+    # The shape the suppression check's rules accept: an array of tables.
+    # Anything else (a scalar, a table, an array with any item that is not a
+    # table) is a malformed file, rejected whole before any entry is read.
+    table = data.get("IgnoredVulns", [])
+    if not isinstance(table, list) or not all(isinstance(i, dict) for i in table):
+        # Fixed text: the value itself comes from the file under audit.
+        print(
+            f"Warning: failed to parse {toml_path}: IgnoredVulns must be an "
+            "array of tables",
+            file=sys.stderr,
+        )
+        return None
+
+    def _valid_ignore_until(entry: dict[str, object]) -> bool:
+        """Tell whether ``ignoreUntil`` is absent or a date."""
+        ignore_until = entry.get("ignoreUntil")
+        return ignore_until is None or isinstance(ignore_until, date)
+
+    return [
+        _TomlEntry(number, entry)
+        for number, entry in enumerate(table, start=1)
+        if isinstance(entry.get("id"), str)
+        and entry["id"]
+        and _valid_ignore_until(entry)
+    ]
 
 
 def _is_probe_eligible(entry: dict[str, object]) -> bool:
@@ -864,7 +878,9 @@ def _add_suppression_sections(
                 file=sys.stderr,
             )
             return False
-        if probe_suppressions or not unclassified:
+        # An empty probe list says "No suppressions configured." only when
+        # the file was read: unread, the notice below says so instead (#1820).
+        if probe_suppressions or (not unclassified and read is not None):
             _add_probe_suppression_table(sections, probe_suppressions)
         if probe_suppressions and unclassified:
             sections.append("")
@@ -874,10 +890,12 @@ def _add_suppression_sections(
     if unclassified:
         probe_ids = {str(entry["id"]) for entry in probe_suppressions or []}
         _add_toml_suppression_table(sections, unclassified, probe_ids)
-    elif probe_suppressions is None:
+    elif probe_suppressions is None and read is not None:
         sections.append("No suppressions configured.")
     if read is None:
-        sections.extend(["", _FILE_UNDECIDED])
+        if probe_suppressions:
+            sections.append("")
+        sections.append(_FILE_UNDECIDED)
     return True
 
 

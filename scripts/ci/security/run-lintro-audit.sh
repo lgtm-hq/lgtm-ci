@@ -64,6 +64,9 @@ source "$LIB_DIR/testing/results.sh"
 source "$LIB_DIR/testing/parse/osv.sh"
 # shellcheck source=../lib/python.sh
 source "$LIB_DIR/python.sh"
+# github_replay_untrusted: the formatter's stderr is replayed through it.
+# shellcheck source=../lib/annotation.sh
+source "$LIB_DIR/annotation.sh"
 # COMMENT_TITLE is a caller input: the heading inserts it as sanitised text
 # (#1676, docs/comment-sanitize.md). The body comes from
 # format-security-comment.py, which sanitises what it inserts.
@@ -232,9 +235,17 @@ if ! COMMENT_BODY="$(
 	run_python -I "${FORMAT_SCRIPT}" "${WORKSPACE}/${OSV_RESULTS}" 2>"${format_err}"
 )"; then
 	log_error "format-security-comment.py failed:"
-	cat "${format_err}" >&2
 	COMMENT_BODY="Failed to format security audit results. See CI logs for details."
 	FORMAT_FAILED=1
+elif [[ -s "${format_err}" ]]; then
+	log_info "format-security-comment.py warnings:"
+fi
+# The formatter's stderr can quote the caller's .osv-scanner.toml and the scan
+# results, which the pull request under audit controls: it reaches the log
+# only inside a stop-commands block (#1820), on success too, so a warning
+# behind an "Expiry not decided" notice in the comment is in the log.
+if [[ -s "${format_err}" ]]; then
+	github_replay_untrusted security-audit-format <"${format_err}"
 fi
 rm -f "${format_err}"
 
