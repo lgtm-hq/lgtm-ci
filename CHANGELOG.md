@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.124.1] - 2026-12-15
+
+### Changed
+
+- **test-shell**: balance coverage shards by recorded duration (#1886) (f599e25)
+- **deps**: update dependency nextest-rs/nextest (#1882) (8fc89c3)
+- **deps**: update dependency lgtm-hq/lgtm-ci to 0.124.0 (minor) (#1394) (7b8f89f)
+
+### Fixed
+
+- **required-check**: isolate results downloads in runner.temp (#1883) (e581249)
+
 ## [0.124.0] - 2026-12-14
 
 ### Added
@@ -4059,7 +4071,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.1...HEAD
+[0.124.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.124.1
 [0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
 [0.123.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.123.0
 [0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
