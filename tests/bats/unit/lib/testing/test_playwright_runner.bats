@@ -222,6 +222,8 @@ _pw_calls() { cat "${BATS_TEST_TMPDIR}/calls_pw"; }
 	export DRY_RUN_FILE="${BATS_TEST_TMPDIR}/odd.txt" DRY_RUN_EXIT=1
 	RUNNER_OS=Linux run playwright_install_browsers chromium pw
 	assert_success
+	assert_output --partial "starting system dependencies ("
+	assert_output --partial "starting browser install ("
 	assert_output --partial "::warning title=Playwright system packages::playwright install-deps --dry-run output was not recognised"
 	assert_equal "$(_apt_calls)" "update"
 	assert_equal "$(_pw_calls | tail -n 1)" "install --with-deps chromium"
@@ -258,6 +260,8 @@ _pw_calls() { cat "${BATS_TEST_TMPDIR}/calls_pw"; }
 	_mock_install_tools
 	MOCK_APT_EXIT=100 RUNNER_OS=Linux run playwright_install_browsers chromium pw
 	assert_failure 100
+	assert_output --partial "starting system dependencies ("
+	refute_output --partial "starting browser install ("
 	assert_equal "$(_pw_calls)" ""
 }
 
@@ -634,6 +638,9 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	_stub_browsers_py
 	BROWSER_SYSTEM_DEPS=if-missing RUNNER_OS=Linux run playwright_install_browsers chromium pw
 	assert_success
+	assert_output --partial "starting browser install ("
+	assert_output --partial "starting system dependency check ("
+	refute_output --partial "starting system dependencies ("
 	assert_output --partial "browsers downloaded; system packages present (ldd found every library), apt skipped"
 	assert_equal "$(_apt_calls)" ""
 	run _pw_calls
@@ -652,6 +659,10 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	BROWSER_CACHE_HIT=true STUB_PRESENT=0 BROWSER_SYSTEM_DEPS=if-missing RUNNER_OS=Linux \
 		run playwright_install_browsers chromium pw
 	assert_success
+	assert_output --partial "starting browser cache check ("
+	assert_output --partial "starting system dependency check ("
+	refute_output --partial "starting browser install ("
+	refute_output --partial "starting system dependencies ("
 	assert_output --partial "download skipped; system packages present"
 	assert_equal "$(_apt_calls)" ""
 	# One dry run serves both the presence check and the probe.
@@ -698,6 +709,9 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	STUB_PROBE=3 BROWSER_SYSTEM_DEPS=if-missing BROWSER_INSTALL_MODE=headless-shell RUNNER_OS=Linux \
 		run playwright_install_browsers chromium pw
 	assert_success
+	assert_output --partial "starting browser install ("
+	assert_output --partial "starting system dependency check ("
+	assert_output --partial "starting system dependencies ("
 	assert_output --partial "falling back to playwright install-deps (the browsers are already on disk)"
 	assert_output --partial "system packages installed by playwright install-deps"
 	run _pw_calls
@@ -770,6 +784,8 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	_stub_browsers_py
 	BROWSER_CACHE_HIT=true STUB_PRESENT=0 RUNNER_OS=Windows run playwright_install_browsers firefox pw
 	assert_success
+	assert_output --partial "starting system dependencies ("
+	refute_output --partial "starting browser install ("
 	assert_output --partial "restored from the cache (exact key), download skipped; system packages checked by playwright install-deps"
 	run _pw_calls
 	assert_line --index 0 "install --dry-run firefox"
@@ -782,6 +798,8 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	_stub_browsers_py
 	BROWSER_CACHE_HIT=true STUB_PRESENT=0 RUNNER_OS=macOS run playwright_install_browsers chromium pw
 	assert_success
+	refute_output --partial "starting system dependencies ("
+	refute_output --partial "starting browser install ("
 	assert_output --partial "download skipped; system packages not needed off Linux"
 	assert_equal "$(_pw_calls)" "install --dry-run chromium"
 }
@@ -811,6 +829,7 @@ _browsers_py_calls() { cat "${BATS_TEST_TMPDIR}/calls_browsers_py"; }
 	_stub_browsers_py
 	BROWSER_INSTALL_MODE=headless-shell RUNNER_OS=macOS run playwright_install_browsers all pw
 	assert_success
+	assert_output --partial "starting browser install ("
 	assert_equal "$(_pw_calls)" "install --with-deps --only-shell"
 }
 
@@ -1188,4 +1207,20 @@ _install_then_ready() {
 	assert_output --partial "got 'unknown%250A::error::x'"
 	run playwright_shown 'unknown%0A::error::x'
 	assert_output "'unknown%0A::error::x'"
+}
+
+@test "playwright_install_browsers: phase starts report time left on the same deadline" {
+	# Advance the Bash clock during update without making the test sleep.
+	playwright_apt_helper() {
+		echo "apt $1"
+		SECONDS=$((SECONDS + 60))
+	}
+	playwright_bounded_stage() { echo "All system dependencies are installed."; }
+	playwright_install_with_retry() { echo "download"; }
+	PLAYWRIGHT_INSTALL_BUDGET_SECONDS=240 RUNNER_OS=Linux run playwright_install_browsers chromium pw
+	assert_success
+	assert_line --index 0 --regexp 'starting system dependencies \((23[0-9]|240)s remaining of 240s install budget\)'
+	assert_line --index 1 "apt update"
+	assert_line --index 3 --regexp 'starting browser install \((17[0-9]|180)s remaining of 240s install budget\)'
+	assert_line --index 4 "download"
 }

@@ -28,8 +28,9 @@
 #   BROWSER_SYSTEM_DEPS - always (default) | if-missing (setup)
 #   BROWSER_CACHE_HIT - true when the browser cache restored its exact key
 #   BROWSER_CACHE_PATH - the cache-key step's cache-path (setup)
-#   PLAYWRIGHT_INSTALL_BUDGET_SECONDS - the install budget
-#     (playwright_install_browsers)
+#   INPUT_INSTALL_BUDGET_SECONDS - overrides PLAYWRIGHT_INSTALL_BUDGET_SECONDS
+#   INPUT_APT_CALL_TIMEOUT_SECONDS - overrides LGTM_CI_APT_CALL_TIMEOUT_SECONDS
+#   INPUT_APT_TOTAL_TIMEOUT_SECONDS - overrides LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS
 #
 # Outputs: cache-key, cache-path (cache-key step); browsers-ready and
 # deps-fell-back (setup step: 0 when the Linux system packages went through
@@ -52,7 +53,46 @@ source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
 : "${WORKING_DIRECTORY:=.}"
 browsers="${INSTALL_BROWSERS:-chromium}"
 
+# Check the length and decimal spelling before any arithmetic. Never echo
+# untrusted timeout text in a workflow command.
+validate_seconds() {
+	local LC_ALL=C name="$1" value="$2" low="$3" high="$4"
+	if [[ ${#value} -gt ${#high} || ! "$value" =~ ^[1-9][0-9]*$ ]] ||
+		((value < low || value > high)); then
+		github_annotation "::error::${name} must be a positive integer from ${low} to ${high} without leading zeros" >&2
+		return 2
+	fi
+}
+
+# Keep the action inputs separate from the caller's environment until here.
+# Check before either step can run the launcher. Compare the configured
+# apt limits before the runner cuts the total to the remaining install time.
+configure_timeouts() {
+	if [[ -n "${INPUT_INSTALL_BUDGET_SECONDS:-}" ]]; then
+		export PLAYWRIGHT_INSTALL_BUDGET_SECONDS="$INPUT_INSTALL_BUDGET_SECONDS"
+	fi
+	if [[ -n "${INPUT_APT_CALL_TIMEOUT_SECONDS:-}" ]]; then
+		export LGTM_CI_APT_CALL_TIMEOUT_SECONDS="$INPUT_APT_CALL_TIMEOUT_SECONDS"
+	fi
+	if [[ -n "${INPUT_APT_TOTAL_TIMEOUT_SECONDS:-}" ]]; then
+		export LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS="$INPUT_APT_TOTAL_TIMEOUT_SECONDS"
+	fi
+
+	# The longest GitHub Actions step is 360 minutes (21600 seconds).
+	local budget="${PLAYWRIGHT_INSTALL_BUDGET_SECONDS:-$PLAYWRIGHT_INSTALL_BUDGET_DEFAULT}"
+	local call="${LGTM_CI_APT_CALL_TIMEOUT_SECONDS:-100}"
+	local total="${LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS:-$PLAYWRIGHT_APT_TIMEOUT_DEFAULT}"
+	validate_seconds "install-budget-seconds / PLAYWRIGHT_INSTALL_BUDGET_SECONDS" "$budget" 1 21600 || return 2
+	validate_seconds "apt-call-timeout-seconds / LGTM_CI_APT_CALL_TIMEOUT_SECONDS" "$call" 1 3600 || return 2
+	validate_seconds "apt-total-timeout-seconds / LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS" "$total" 30 3600 || return 2
+	if ((call > total)); then
+		github_annotation "::error::apt-call-timeout-seconds must not exceed apt-total-timeout-seconds (effective limits: ${call}s and ${total}s)" >&2
+		return 2
+	fi
+}
+
 # Validate before anything runs, in every step.
+configure_timeouts
 playwright_parse_launcher "${LAUNCHER:-}" || exit 2
 launcher=("${PLAYWRIGHT_LAUNCHER_ARGV[@]}")
 # Spaces, tabs and newlines all separate names, so a YAML block scalar lists

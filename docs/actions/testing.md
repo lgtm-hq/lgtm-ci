@@ -362,15 +362,42 @@ install and no test run. Install Playwright first, then run your own tests.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/install-playwright-browsers@<sha> # vX.Y.Z
-  timeout-minutes: 25 # bounds the cache steps too
+  timeout-minutes: 10 # bounds the cache steps too
   with:
     launcher: pipenv run playwright # required: the command that runs the Playwright CLI
+    install-budget-seconds: "540" # leave a minute for the other steps
+    apt-call-timeout-seconds: "60"
+    apt-total-timeout-seconds: "180"
     browsers: "chromium" # optional: names separated by spaces or newlines, or 'all'
     install-mode: "full" # optional: 'full', 'headless-shell'
     system-deps: "always" # optional: 'always', 'if-missing'
     cache-browsers: "true" # optional, exact-key browser cache
     working-directory: "." # optional: where the launcher runs
 ```
+
+Set `install-budget-seconds` slightly below the calling step's
+`timeout-minutes` converted to seconds. For example, 540 seconds in a
+10-minute step leaves a minute for version checks, cache operations and
+diagnostics before the runner sends `SIGTERM`. Allow more time for a large
+cache. The browser install and system dependency phases log the remaining
+shared budget as they start. Downloads, retries, probes and apt runs all
+spend that budget. A stage fails early if it cannot fit its minimum time.
+
+Each optional input overrides the corresponding environment variable.
+Omitting it or passing an empty string uses the environment, then the
+default. Use decimal integers without spaces, signs or leading zeros.
+
+| Input                       | Environment variable                | Range (seconds) | Default |
+| --------------------------- | ----------------------------------- | --------------- | ------- |
+| `install-budget-seconds`    | `PLAYWRIGHT_INSTALL_BUDGET_SECONDS` | 1–21600         | 1380    |
+| `apt-call-timeout-seconds`  | `LGTM_CI_APT_CALL_TIMEOUT_SECONDS`  | 1–3600          | 100     |
+| `apt-total-timeout-seconds` | `LGTM_CI_APT_TOTAL_TIMEOUT_SECONDS` | 30–3600         | 300     |
+
+The per-attempt apt timeout must fit within the total after applying
+overrides and defaults. Each Linux apt helper run (update or install)
+gets its own total including retries, capped by the remaining install
+budget. If Playwright installs packages itself after an unrecognised dry
+run, only the Playwright limits apply.
 
 **Launcher:** `pipenv run playwright`, `uv run playwright`,
 `python -m playwright`, `.venv/bin/playwright` or `npx playwright`. It is split

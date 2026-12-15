@@ -419,6 +419,16 @@ playwright_install_left() {
 	printf '%s' "$((_PLAYWRIGHT_INSTALL_DEADLINE - SECONDS))"
 }
 
+# Report actual work as it starts, in whichever order the cache and
+# system-deps mode require. Read the one deadline set by the install.
+playwright_phase_start() {
+	[[ -n "${_PLAYWRIGHT_INSTALL_BUDGET:-}" ]] || return 0
+	local left
+	left="$(playwright_install_left)"
+	((left >= 0)) || left=0
+	log_info "Playwright install: starting $1 (${left}s remaining of ${_PLAYWRIGHT_INSTALL_BUDGET}s install budget)"
+}
+
 # Print min(<wanted>, <fit>), the seconds a bounded stage may run; fail with
 # one ::error:: naming <stage> when that is below PLAYWRIGHT_STAGE_MIN_SECONDS
 # (#1433). <fit> is what the stage can use of the budget left.
@@ -447,6 +457,7 @@ playwright_kill_grace() {
 # playwright_install_with_retry to refuse.
 # Usage: playwright_install_within_budget <launcher...> install [args...]
 playwright_install_within_budget() {
+	playwright_phase_start "browser install"
 	local grace seconds="${PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS:-$PLAYWRIGHT_INSTALL_TIMEOUT_DEFAULT}"
 	grace="$(playwright_kill_grace)"
 	if [[ "$seconds" =~ ^[1-9][0-9]*$ && "$grace" =~ ^[1-9][0-9]*$ ]]; then
@@ -518,6 +529,7 @@ playwright_install_system_packages() {
 	read -ra fallback <<<"$install_args"
 	PLAYWRIGHT_DEPS_FELL_BACK=0
 	local dry_run="" dry_rc=0 parsed=""
+	playwright_phase_start "system dependencies"
 	playwright_apt_helper update || return $?
 	dry_run="$(playwright_bounded_stage "$PLAYWRIGHT_DRY_RUN_TIMEOUT_DEFAULT" \
 		"playwright install-deps --dry-run" \
@@ -714,6 +726,7 @@ _playwright_install_browsers_run() {
 	local locations="" browser_state="downloaded" deps_state="not needed off Linux"
 
 	if [[ "${BROWSER_CACHE_HIT:-}" == "true" ]]; then
+		playwright_phase_start "browser cache check"
 		locations="$(playwright_install_locations "${install_args[*]-}" "$@")" || locations=""
 		if printf '%s\n' "$locations" | playwright_browsers_py present; then
 			download=0
@@ -728,6 +741,7 @@ _playwright_install_browsers_run() {
 		if ((download)); then
 			playwright_install_within_budget "$@" install --with-deps ${install_args[@]+"${install_args[@]}"} || return $?
 		elif playwright_runner_is_windows; then
+			playwright_phase_start "system dependencies"
 			playwright_bounded_stage "$PLAYWRIGHT_INSTALL_DEPS_TIMEOUT_DEFAULT" "playwright install-deps" \
 				"$@" install-deps ${names[@]+"${names[@]}"} || return $?
 			deps_state="checked by playwright install-deps"
@@ -741,6 +755,7 @@ _playwright_install_browsers_run() {
 			playwright_install_within_budget "$@" install ${install_args[@]+"${install_args[@]}"} || return $?
 			download=0
 		fi
+		playwright_phase_start "system dependency check"
 		[[ -n "$locations" ]] || locations="$(playwright_install_locations "${install_args[*]-}" "$@")" || locations=""
 		# The probe stops starting ldd calls after its budget and each call
 		# may take 30s more (playwright_ldd.py): keep 40s of the budget back.
