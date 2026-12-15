@@ -65,8 +65,16 @@ Omit `bun-version` to use the Renovate-managed action default.
 
 **Outputs:** `node-version`, `bun-version`, `cache-hit`.
 
-`bun install --frozen-lockfile` by default for reproducible CI builds; caches
-the bun cache directory and `node_modules`.
+By default, the action runs `bun install --frozen-lockfile` when `working-directory`
+contains `bun.lock` or `bun.lockb`. With only `package.json` or with
+`frozen-lockfile: "false"`, it runs `bun install`. If all three files are
+absent, it skips installation.
+
+The action caches Bun's cache directory and `node_modules`. By default,
+`cache-dependency-path` matches `**/bun.lock` and `**/bun.lockb` across the workspace.
+To replace those defaults, supply one pattern per line. If caching is enabled
+and no file matches, the action warns once that the cache key will not track
+dependencies. Set `cache: "false"` to skip caching and the warning.
 
 ## setup-rust
 

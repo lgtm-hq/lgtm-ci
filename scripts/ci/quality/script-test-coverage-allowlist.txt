@@ -5,7 +5,6 @@ actions/deploy-pages.sh
 actions/generate-sbom.sh
 actions/run-command.sh
 actions/setup-env.sh
-actions/setup-node.sh
 actions/setup-package-manager.sh
 actions/setup-ruby.sh
 quality/lint-check.sh

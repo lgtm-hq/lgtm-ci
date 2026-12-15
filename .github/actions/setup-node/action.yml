@@ -20,9 +20,11 @@ inputs:
     required: false
     default: "true"
   cache-dependency-path:
-    description: "Path to lockfile for cache key"
+    description: "Lockfile patterns for the cache key, one per line"
     required: false
-    default: "**/bun.lockb"
+    default: |
+      **/bun.lock
+      **/bun.lockb
   working-directory:
     description: "Working directory for bun commands"
     required: false
@@ -82,6 +84,7 @@ runs:
       shell: bash
       env:
         STEP: bun-cache
+        CACHE_DEPENDENCY_HASH: ${{ hashFiles(inputs.cache-dependency-path) }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
 
     - name: Cache bun dependencies
@@ -97,7 +100,7 @@ runs:
         # yamllint disable-line rule:line-length
         key:
           bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-${{
-          hashFiles(inputs.cache-dependency-path) }}
+          steps.bun-cache.outputs.hash }}
         # Restore keys: hierarchical fallbacks - line exceeds 80 but under 120 limit
         restore-keys: |
           bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-
