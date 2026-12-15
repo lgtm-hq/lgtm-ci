@@ -308,16 +308,16 @@ _istanbul_is_summary() {
 	[[ "$(coverage_json_layout "$1")" == istanbul-summary ]]
 }
 
-# Internal: tell whether an Istanbul report has a per-file entry to read: one
-# with per-file totals ("lines") or a coverage-final.json entry (a
-# "statementMap" or a "path"). JSON that only happens to be an object of
-# objects (a coverage.py report under an istanbul label) has none, and is not
-# read as 0% (#1776).
+# Internal: tell whether an Istanbul report is a per-file report to read
+# (coverage_json_layout's istanbul-map): an entry with per-file totals
+# ("lines") or a coverage-final.json entry (a "statementMap" or a "path"),
+# and no "total" key. JSON that only happens to be an object of objects (a
+# coverage.py report under an istanbul label) is none, and is not read as 0%.
+# Neither is a summary whose "total" is empty or malformed: its per-file rows
+# are not a report in the aggregate's place (#1776).
 # Usage: _istanbul_has_file_entries "coverage-final.json"
 _istanbul_has_file_entries() {
-	jq -e '[to_entries[] | select(.key != "total") | .value | objects
-		| select(has("lines") or has("statementMap") or (.path? | type) == "string")]
-		| length > 0' "$1" &>/dev/null
+	[[ "$(coverage_json_layout "$1")" == istanbul-map ]]
 }
 
 # Extract coverage percentage from various coverage file formats

@@ -372,6 +372,34 @@ functions-coverage=0
 |--------|----------|
 | Lines | 85.5% |
 
+=== merge-declared-istanbul-empty-total
+exit=1
+--- outputs
+--- summary
+=== merge-lines-only-map
+exit=0
+--- outputs
+merged-coverage-file=merged-coverage.json
+merged-format=istanbul
+coverage-percent=80
+--- summary
+--- ./merged-coverage.json
+{"a.js": {"lines": {"total": 10, "covered": 8}}}
+=== convert-detected-coverage-py-json
+exit=0
+--- outputs
+converted-file=out.json
+--- summary
+--- ./out.json
+{
+  "totals": {
+    "percent_covered": 85.5,
+    "covered_lines": 171,
+    "num_statements": 200,
+    "covered_branches": 42,
+    "num_branches": 50
+  }
+}
 === badge-vitest-coverage-summary-0.json
 exit=0
 --- outputs

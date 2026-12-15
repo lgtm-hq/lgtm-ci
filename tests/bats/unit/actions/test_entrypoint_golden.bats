@@ -124,3 +124,23 @@ golden_case() {
 	run golden_case summary-declared-json-coverage-py
 	assert_line "lines-coverage=85.5"
 }
+
+@test "entry points: the golden refuses an emptied summary total, reads a lines-only report and copies detected coverage.py JSON (#1776)" {
+	# Reviewed rows: re-recording the golden from a regressed script fails here.
+	# The file rows beside the empty "total" would read 85.5.
+	run golden_case merge-declared-istanbul-empty-total
+	assert_success
+	assert_output "$(printf '%s\n' 'exit=1' '--- outputs' '--- summary')"
+
+	run golden_case merge-lines-only-map
+	assert_line "exit=0"
+	assert_line "merged-format=istanbul"
+	assert_line "coverage-percent=80"
+	assert_line '{"a.js": {"lines": {"total": 10, "covered": 8}}}'
+
+	run golden_case convert-detected-coverage-py-json
+	assert_line "exit=0"
+	assert_line "converted-file=out.json"
+	assert_line "--- ./out.json"
+	assert_line --partial '"percent_covered": 85.5'
+}

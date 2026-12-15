@@ -298,17 +298,18 @@ merge)
 		MERGED_FORMAT="lcov"
 		;;
 	istanbul | json)
-		# Only per-file Istanbul reports go to the map merge (#1776). A
-		# coverage-summary.json holds percentages, not the counts a merge adds
-		# up, and nyc would read its "total" as a source file; under the json
-		# label the same holds for coverage.py JSON and {"coverage": n}. One
-		# such report is passed through unchanged; several cannot be merged.
+		# Only per-file Istanbul reports go to the map merge (#1776), under
+		# either label. A coverage-summary.json holds percentages, not the
+		# counts a merge adds up, and nyc would read its "total" as a source
+		# file; under the json label the same holds for coverage.py JSON and
+		# {"coverage": n}. One such report is passed through unchanged;
+		# several cannot be merged. A report with a "total" is never a
+		# per-file report, whatever rows stand beside it.
 		single_layout=""
 		not_maps=()
 		for file in "${existing_files[@]}"; do
 			layout=$(coverage_json_layout "$file") || layout="unparsable"
-			if [[ "$layout" == istanbul-summary ]] ||
-				[[ "$INPUT_FORMAT" == json && "$layout" != istanbul-map ]]; then
+			if [[ "$layout" != istanbul-map ]]; then
 				not_maps+=("$file")
 				single_layout="$layout"
 			fi
@@ -487,6 +488,14 @@ convert)
 			log_error "Cannot detect coverage format: $INPUT_FILE"
 			exit 1
 		}
+		# A detected coverage.py JSON report is a JSON report: it converts
+		# under the json label the merge step gives it, whatever its
+		# whitespace, so json output is a validated copy (#1776). A SQLite
+		# data file and a declared coverage-py keep the coverage-py
+		# conversions.
+		if [[ "$INPUT_FORMAT" == coverage-py ]] && ! is_coverage_py_data_file "$INPUT_FILE"; then
+			INPUT_FORMAT="json"
+		fi
 	fi
 	require_conversion_supported "$INPUT_FORMAT" "$OUTPUT_FORMAT"
 

@@ -179,6 +179,19 @@ entrypoint_golden_render() {
 	_entrypoint_golden_case summary-declared-json-coverage-py "$work" \
 		pytest/coverage-standard.json:report.out -- STEP=summary \
 		COVERAGE_FILE=report.out COVERAGE_FORMAT=json "${collect[@]}"
+	# A summary whose "total" is empty is refused under a declared istanbul
+	# label, never read from the file rows beside it (85.5); a per-file report
+	# with only lines totals is read; and a detected coverage.py JSON report
+	# converts to json as a copy (#1776).
+	_entrypoint_golden_case merge-declared-istanbul-empty-total "$work" \
+		vitest/coverage-summary-empty-total.json:coverage-summary.json -- STEP=merge \
+		COVERAGE_FILES=coverage-summary.json INPUT_FORMAT=istanbul "${collect[@]}"
+	_entrypoint_golden_case merge-lines-only-map "$work" \
+		coverage/istanbul-lines-only.json:coverage.json -- STEP=merge \
+		COVERAGE_FILES=coverage.json "${collect[@]}"
+	_entrypoint_golden_case convert-detected-coverage-py-json "$work" \
+		pytest/coverage-standard.json:coverage.json -- STEP=convert INPUT_FILE=coverage.json \
+		OUTPUT_FORMAT=json OUTPUT_FILE=out.json "${collect[@]}"
 
 	# The badge on the JSON and Rust reports the coverage gate goldens leave out.
 	for fixture in vitest/coverage-summary-0.json vitest/coverage-summary-100.json \

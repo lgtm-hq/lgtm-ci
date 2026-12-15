@@ -1147,3 +1147,67 @@ fixture_details() {
 		assert_line "readable=2"
 	done
 }
+
+# Prints the reader, the lines value, the percentage and the readable status
+# for one JSON body, read as FORMAT (detected when empty).
+body_details() {
+	local file="${BATS_TEST_TMPDIR}/body.json"
+	printf '%s' "$1" >"$file"
+	run bash -c '
+		source "$LIB_DIR/testing/coverage/extract.sh"
+		extract_coverage_details "$1" "$2" 2>/dev/null; echo "details=$? reader=[$COVERAGE_READER] lines=$COVERAGE_LINES"
+		percent=$(extract_coverage_percent "$1" "$2" 2>/dev/null); echo "percent=$percent rc=$?"
+		coverage_report_readable "$1" "$2" >/dev/null; echo "readable=$?"
+	' _ "$file" "${2:-}"
+	assert_success
+}
+
+@test "extract: a per-file report with only lines totals reads its weighted percentage under every label (#1776)" {
+	local format
+	for format in "" auto json istanbul; do
+		body_details '{"a.js":{"lines":{"total":10,"covered":8}}}' "$format"
+		assert_line "details=0 reader=[istanbul-map] lines=80"
+		assert_line "percent=80 rc=0"
+		assert_line "readable=0"
+		# Weighted by each file's total, not an average of percentages.
+		body_details '{"a.js":{"lines":{"total":10,"covered":8}},"b.js":{"lines":{"total":30,"covered":12}}}' "$format"
+		assert_line "details=0 reader=[istanbul-map] lines=50"
+		assert_line "percent=50 rc=0"
+	done
+	# A lines value that is no pair of counts is unreadable, never 0%.
+	body_details '{"a.js":{"lines":{"total":10,"covered":"8"}}}'
+	assert_line "details=0 reader=[istanbul-map] lines=invalid"
+	assert_line "percent=invalid rc=1"
+	assert_line "readable=1"
+}
+
+@test "extract: an empty or malformed summary total is never read from its per-file rows (#1776)" {
+	# The fixture's rows alone would read 85.5 (see the last assertion).
+	local fixture="${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" program body format
+	for program in '.total = {}' '.total = null' '.total = 5' '.total |= map_values(del(.pct))'; do
+		body=$(jq -c "$program" "$fixture")
+		for format in "" auto json; do
+			body_details "$body" "$format"
+			assert_line "details=0 reader=[json] lines=invalid"
+			assert_line "percent=invalid rc=1"
+			assert_line "readable=1"
+		done
+		# A declared istanbul report with neither a summary nor per-file
+		# entries has nothing to read: no reader, no percentage.
+		body_details "$body" istanbul
+		assert_line "details=1 reader=[] lines=0"
+		assert_line "percent=0 rc=1"
+		refute_output --partial "85.5"
+	done
+	# A total that claims a percentage it does not hold as a number.
+	body=$(jq -c '.total.lines.pct = "85.5%"' "$fixture")
+	for format in "" auto json istanbul; do
+		body_details "$body" "$format"
+		assert_line "details=0 reader=[istanbul-summary] lines=invalid"
+		assert_line "percent=invalid rc=1"
+		assert_line "readable=1"
+	done
+	# Without the "total" key the rows are a per-file report.
+	body_details "$(jq -c 'del(.total)' "$fixture")"
+	assert_line "details=0 reader=[istanbul-map] lines=85.5"
+}

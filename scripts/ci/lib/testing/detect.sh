@@ -120,11 +120,15 @@ _head_matches() {
 #                     is an object with a "pct". The readers require all four.
 #   coverage-py       coverage.py's JSON report: a "totals" object, or a
 #                     "meta" object with a "version".
-#   istanbul-map      a per-file Istanbul report (coverage-final.json): an
-#                     entry with a "statementMap" or a "path".
+#   istanbul-map      a per-file Istanbul report: an entry with a
+#                     "statementMap" or a "path" (coverage-final.json) or with
+#                     per-file "lines" totals, and no "total" key.
 #   generic           {"coverage": n}.
 #   none              one JSON document that is none of these: not a
 #                     coverage report.
+# A "total" key is the summary reporter's aggregate. A report that has one
+# is a summary or nothing: when the aggregate is empty or malformed, the
+# per-file rows beside it are not read as a per-file report in its place.
 #   unparsable        not one JSON document (empty, truncated, two documents,
 #                     not JSON), or no jq to read it.
 # Returns: 0, or 1 with "unparsable" for a missing file.
@@ -147,7 +151,9 @@ coverage_json_layout() {
 				elif (.totals | type) == "object"
 					or ((.meta | type) == "object" and (.meta | has("version")))
 				then "coverage-py"
-				elif any(.[]; type == "object" and (has("statementMap") or (.path? | type) == "string"))
+				elif (has("total") | not)
+					and any(.[]; type == "object"
+						and (has("statementMap") or has("lines") or (.path? | type) == "string"))
 				then "istanbul-map"
 				elif has("coverage") then "generic"
 				else "none" end
@@ -318,23 +324,30 @@ validate_coverage_file() {
 		# extractors read: coverage.py (.totals), istanbul summary (.total),
 		# istanbul per-file entries (.statementMap/.lines) or generic
 		# {"coverage": n}. Unrelated JSON would otherwise read as 0%.
-		if ! jq -e '
+		local layout
+		layout=$(coverage_json_layout "$file") || layout="unparsable"
+		if [[ "$layout" == none || "$layout" == unparsable ]] || ! jq -e '
 			type == "object" and (
 				(.totals | type == "object")
 				or (.total | type == "object")
 				or (.coverage | type == "number")
 				or ([.[] | objects | has("statementMap") or has("lines")] | any)
 			)' "$file" >/dev/null 2>&1; then
-			echo "invalid json: not a parsable coverage report (expected .totals, .total, .coverage or per-file entries) - $file" >&2
+			# A "total" that is no summary aggregate (empty, or without a
+			# percentage) is named: the per-file rows beside it are not read in
+			# its place (#1776).
+			if [[ "$layout" == none ]] && jq -e 'has("total")' "$file" >/dev/null 2>&1; then
+				echo "invalid json: \"total\" is not an Istanbul summary total (no lines, statements, functions or branches percentage) - $file" >&2
+			else
+				echo "invalid json: not a parsable coverage report (expected .totals, .total, .coverage or per-file entries) - $file" >&2
+			fi
 			return 1
 		fi
 		# An istanbul label claims an Istanbul report: a summary (.total) or
 		# per-file entries. A coverage.py or {"coverage": n} report under it
-		# has neither, and must not be read as a per-file report without
+		# is neither, and must not be read as a per-file report without
 		# totals, which is 0% (#1776).
-		if [[ "$format" == "istanbul" ]] && ! jq -e '
-			(.total | type == "object")
-			or ([.[] | objects | has("statementMap") or has("lines")] | any)' "$file" >/dev/null 2>&1; then
+		if [[ "$format" == "istanbul" && "$layout" != istanbul-summary && "$layout" != istanbul-map ]]; then
 			echo "invalid istanbul: not an Istanbul report (expected .total or per-file entries) - $file" >&2
 			return 1
 		fi

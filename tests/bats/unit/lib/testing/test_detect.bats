@@ -803,3 +803,77 @@ json_layout() {
 		assert_success
 	done
 }
+
+# =============================================================================
+# A "total" key is the summary's aggregate; lines-only per-file reports (#1776)
+# =============================================================================
+
+@test "coverage_json_layout: a per-file report with only lines totals is an Istanbul map (#1776)" {
+	# The per-file entries validate_coverage_file accepts are the ones the
+	# classifier names.
+	json_layout '{"a.js":{"lines":{"total":10,"covered":8}}}'
+	assert_output "istanbul-map"
+	json_layout '{"a.js":{"lines":{"total":10,"covered":8}},"b.js":{"lines":{"total":30,"covered":12}}}'
+	assert_output "istanbul-map"
+	# Still no coverage layout: objects that hold none of the entry keys.
+	json_layout '{"a.js":{"name":"x"},"b.js":{"size":3}}'
+	assert_output "none"
+	json_layout '{"lines":{"total":10,"covered":8}}'
+	assert_output "none"
+
+	local file="${BATS_TEST_TMPDIR}/per-file.json" bare="${BATS_TEST_TMPDIR}/per-file"
+	printf '%s' '{"a.js":{"lines":{"total":10,"covered":8}}}' >"$file"
+	cp "$file" "$bare"
+	local target
+	for target in "$file" "$bare"; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_format "$1"' _ "$target"
+		assert_success
+		assert_output "istanbul"
+	done
+}
+
+@test "coverage_json_layout: a report with a total is never a per-file map, whatever rows stand beside it (#1776)" {
+	# An empty or malformed aggregate is not replaced by the file rows.
+	local rows='"a.js":{"lines":{"total":10,"covered":8}},"b.js":{"path":"b.js","statementMap":{}}' total
+	for total in '{}' 'null' '5' '"85.5%"' '[]' '{"lines":{"total":10,"covered":8}}' '{"lines":85}'; do
+		json_layout "{\"total\":${total},${rows}}"
+		assert_output "none"
+	done
+	# The reviewed reproduction: the fixture's aggregate emptied, rows kept.
+	local file="${BATS_TEST_TMPDIR}/coverage-summary.json"
+	jq '.total = {}' "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$file"
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1" && detect_coverage_format "$1"' _ "$file"
+	assert_success
+	assert_output $'none\njson'
+	# Without the "total" key the same rows are a per-file report.
+	jq 'del(.total)' "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$file"
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "$file"
+	assert_output "istanbul-map"
+}
+
+@test "validate_coverage_file: an empty or malformed summary total is refused under every label (#1776)" {
+	local file="${BATS_TEST_TMPDIR}/coverage-summary.json" program label
+	for program in '.total = {}' '.total = null' '.total = 5' '.total |= map_values(del(.pct))'; do
+		jq "$program" "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$file"
+		for label in json istanbul; do
+			run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$1" "$2"' _ "$file" "$label"
+			assert_failure
+			assert_output --partial '"total" is not an Istanbul summary total'
+			assert_output --partial "$file"
+		done
+	done
+	# A per-file report with only lines totals is valid under both labels.
+	printf '%s' '{"a.js":{"lines":{"total":10,"covered":8}}}' >"$file"
+	for label in json istanbul; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$1" "$2"' _ "$file" "$label"
+		assert_success
+	done
+	# Unrelated JSON and two documents in one file stay refused.
+	for label in json istanbul; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$FIXTURES_DIR/coverage/not-coverage.json" "$1"' _ "$label"
+		assert_failure
+		printf '%s' '{"coverage": 1} {"coverage": 2}' >"$file"
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$1" "$2"' _ "$file" "$label"
+		assert_failure
+	done
+}

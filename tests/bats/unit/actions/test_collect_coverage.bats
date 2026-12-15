@@ -1100,3 +1100,184 @@ forbid_nyc() {
 	run cmp "$WORK/coverage-summary.json" "$WORK/out.json"
 	assert_success
 }
+
+# =============================================================================
+# Review round 2 (#1776): a "total" is never replaced by its file rows, a
+# lines-only per-file report is read, and detected JSON converts to json
+# =============================================================================
+
+# Run the merge step with a shell trace, so a test can tell whether the
+# per-file map merger was entered at all. The nyc mock alone cannot: the
+# merger may stop before it reaches nyc.
+run_merge_traced() {
+	# shellcheck disable=SC2016 # $WORK and $SCRIPT are expanded by the inner bash
+	run env STEP=merge WORK="$WORK" SCRIPT="$SCRIPT" "$@" bash -c 'cd "$WORK" && exec bash -x "$SCRIPT"'
+}
+
+# Assert the traced merge never entered the per-file map merger or nyc.
+refute_map_merge() {
+	refute_output --regexp '\+ merge_istanbul_files '
+	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
+}
+
+@test "collect-coverage merge: an empty summary total is refused under every label, never read from its file rows (#1776)" {
+	# The reviewed reproduction: the rows alone would read 85.5.
+	forbid_nyc
+	jq '.total = {}' "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$WORK/coverage-summary.json"
+	local label
+	for label in auto json istanbul; do
+		: >"$GITHUB_OUTPUT"
+		run_merge_traced COVERAGE_FILES=coverage-summary.json INPUT_FORMAT="$label"
+		assert_failure 1
+		assert_output --partial '"total" is not an Istanbul summary total'
+		assert_output --partial "Coverage file is not valid"
+		refute_map_merge
+		refute_github_output_key "merged-coverage-file"
+		refute_github_output_key "merged-format"
+		assert_file_not_exists "$WORK/merged-coverage.json"
+		run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
+		assert_output "0"
+	done
+}
+
+@test "collect-coverage merge: a malformed summary total beside valid file rows is refused under every label (#1776)" {
+	forbid_nyc
+	local program label
+	for program in '.total = null' '.total = 5' '.total |= map_values(del(.pct))' \
+		'.total.lines.pct = "85.5%"' 'del(.total.lines)'; do
+		jq "$program" "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$WORK/coverage-summary.json"
+		for label in auto json istanbul; do
+			: >"$GITHUB_OUTPUT"
+			run_merge_traced COVERAGE_FILES=coverage-summary.json INPUT_FORMAT="$label"
+			assert_failure 1
+			# Refused as the input, before any merge: by name, or as a
+			# percentage that is not a number.
+			assert_output --regexp '("total" is not an Istanbul summary total|line coverage is not a number: coverage-summary\.json)'
+			refute_map_merge
+			refute_github_output_key "merged-coverage-file"
+			assert_file_not_exists "$WORK/merged-coverage.json"
+			run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
+			assert_output "0"
+		done
+	done
+}
+
+@test "collect-coverage merge: two reports with empty totals are refused, never merged as per-file maps (#1776)" {
+	forbid_nyc
+	jq '.total = {}' "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$WORK/a.json"
+	cp "$WORK/a.json" "$WORK/b.json"
+	local label
+	for label in auto json istanbul; do
+		run_merge_traced COVERAGE_FILES=a.json,b.json INPUT_FORMAT="$label"
+		assert_failure 1
+		assert_output --partial '"total" is not an Istanbul summary total'
+		refute_map_merge
+		assert_file_not_exists "$WORK/merged-coverage.json"
+	done
+}
+
+@test "collect-coverage merge: a per-file report with only lines totals reads 80% under every label (#1776)" {
+	printf '%s' '{"a.js":{"lines":{"total":10,"covered":8}}}' >"$WORK/coverage.json"
+	local label
+	for label in auto json istanbul; do
+		: >"$GITHUB_OUTPUT"
+		rm -f "$WORK/merged-coverage.json"
+		run_merge_traced COVERAGE_FILES=coverage.json INPUT_FORMAT="$label"
+		assert_success
+		# A per-file report: this one does go to the map merger.
+		assert_output --regexp '\+ merge_istanbul_files '
+		assert_github_output "merged-format" "istanbul"
+		assert_github_output "coverage-percent" "80"
+		run cmp "$WORK/coverage.json" "$WORK/merged-coverage.json"
+		assert_success
+	done
+
+	: >"$GITHUB_OUTPUT"
+	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=istanbul
+	assert_success
+	assert_github_output "lines-coverage" "80"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_line "| Lines | 80% |"
+}
+
+@test "collect-coverage convert: a detected coverage.py JSON report passes through to json unchanged (#1776)" {
+	# Compact with a meta object, pretty-printed, and totals only.
+	local fixture
+	for fixture in pytest/coverage-standard.json coverage/coverage-py-pretty.json coverage/coverage.json; do
+		: >"$GITHUB_OUTPUT"
+		rm -f "$WORK/out.json"
+		install_fixture "$fixture" "$WORK/coverage.json"
+		run_step convert INPUT_FILE=coverage.json OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+		assert_success
+		refute_output --partial "unsupported coverage conversion"
+		assert_github_output "converted-file" "out.json"
+		run cmp "$WORK/coverage.json" "$WORK/out.json"
+		assert_success
+		# INPUT_FORMAT=auto is the same request.
+		rm -f "$WORK/out.json"
+		run_step convert INPUT_FILE=coverage.json INPUT_FORMAT=auto OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+		assert_success
+		run cmp "$WORK/coverage.json" "$WORK/out.json"
+		assert_success
+	done
+	# A generic coverage-number report is the same passthrough.
+	echo '{"coverage": 92.5}' >"$WORK/coverage.json"
+	run_step convert INPUT_FILE=coverage.json OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+	assert_success
+	run cmp "$WORK/coverage.json" "$WORK/out.json"
+	assert_success
+}
+
+@test "collect-coverage convert: the passthrough to json is validated, never a copy of an unreadable report (#1776)" {
+	echo "caller-owned" >"$WORK/out.json"
+	install_fixture coverage/not-coverage.json "$WORK/unrelated.json"
+	printf '%s' '{"totals": {"percent_covered": "85.5%"}}' >"$WORK/bad-percent.json"
+	jq '.total = {}' "${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" >"$WORK/hollow.json"
+	local name
+	for name in unrelated bad-percent hollow; do
+		run_step convert INPUT_FILE="${name}.json" OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+		assert_failure 1
+		assert_output --partial "The coverage report is unreadable: ${name}.json"
+		run cat "$WORK/out.json"
+		assert_output "caller-owned"
+	done
+	# The same emptied total under a declared istanbul label.
+	run_step convert INPUT_FILE=hollow.json INPUT_FORMAT=istanbul OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+	assert_failure 1
+	run cat "$WORK/out.json"
+	assert_output "caller-owned"
+}
+
+@test "collect-coverage convert: a declared coverage-py and a coverage.py data file keep the coverage-py conversions (#1776)" {
+	# Declared: the caller named the conversion, and no converter implements it.
+	install_fixture pytest/coverage-standard.json "$WORK/coverage.json"
+	run_step convert INPUT_FILE=coverage.json INPUT_FORMAT=coverage-py OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+	assert_failure 2
+	assert_output --partial "::error::unsupported coverage conversion: coverage-py -> json"
+	assert_file_not_exists "$WORK/out.json"
+
+	# Detected: the SQLite data file is no JSON report to copy.
+	printf 'SQLite format 3\000rest-of-data' >"$WORK/.coverage"
+	run_step convert INPUT_FILE=.coverage OUTPUT_FORMAT=json OUTPUT_FILE=out.json
+	assert_failure 2
+	assert_output --partial "::error::unsupported coverage conversion: coverage-py -> json"
+	assert_file_not_exists "$WORK/out.json"
+
+	# Detected, to LCOV: the data file still goes to the coverage CLI.
+	# shellcheck disable=SC2016 # case body runs inside the mock, not here
+	mock_command_multi "coverage" '
+		lcov\ -o\ *) printf "TN:\nSF:src/a.py\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n" >"${3}";;
+		*) echo "unexpected coverage args: $*" >&2; exit 1;;
+	'
+	run_step convert INPUT_FILE=.coverage OUTPUT_FORMAT=lcov OUTPUT_FILE=out.lcov
+	assert_success
+	assert_github_output "converted-file" "out.lcov"
+
+	# A detected JSON report has no converter to LCOV: refused by name, and
+	# the coverage CLI is never run on a file that is not its data.
+	run_step convert INPUT_FILE=coverage.json OUTPUT_FORMAT=lcov OUTPUT_FILE=report.lcov
+	assert_failure 2
+	assert_output --partial "::error::unsupported coverage conversion: json -> lcov"
+	refute_output --partial "unexpected coverage args"
+	assert_file_not_exists "$WORK/report.lcov"
+}

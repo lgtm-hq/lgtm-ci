@@ -41,7 +41,7 @@ JSON layouts (#1776): a JSON report is told apart by its shape, in one place
 | Layout                                        | Recognised by                                                                 | `merged-format` |
 | --------------------------------------------- | ----------------------------------------------------------------------------- | --------------- |
 | Istanbul summary (`coverage-summary.json`)    | a `total` object with a metric (`lines`, `statements`, …) that has a `pct`    | `istanbul`      |
-| Istanbul per-file map (`coverage-final.json`) | an entry with a `statementMap` or a `path`                                    | `istanbul`      |
+| Istanbul per-file map (`coverage-final.json`) | an entry with a `statementMap`, a `path` or `lines` totals, and no `total`    | `istanbul`      |
 | coverage.py JSON                              | a `totals` object, or a `meta` object with a `version`; pretty-printed or not | `json`          |
 | `{"coverage": n}`                             | a `coverage` key                                                              | `json`          |
 
@@ -66,6 +66,14 @@ are unreadable: the merge fails as below, and the summary step shows
 `⚠️ unreadable` with a `::warning::`, never 0%. A coverage.py or
 `{"coverage": n}` report under `input-format: istanbul` fails with
 `invalid istanbul: not an Istanbul report`.
+
+A `total` key is the summary's aggregate, and a report that has one is a
+summary or nothing. When `total` is empty or holds no percentage, the merge
+fails with `"total" is not an Istanbul summary total` under `auto`, `json`
+and `istanbul` alike; the per-file rows beside it are never read in its place
+and never reach the per-file map merge. A per-file report without a `total`
+key is read from its rows: `{"a.js": {"lines": {"total": 10, "covered": 8}}}`
+is 80%.
 
 LCOV has no statement data, so the statements row is `n/a` for LCOV input
 (it used to repeat the line percentage). The other formats are unchanged:
