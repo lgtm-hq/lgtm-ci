@@ -651,3 +651,155 @@ teardown() {
 	assert_success
 	assert_output "1"
 }
+
+# =============================================================================
+# JSON coverage layouts told apart by shape, in one place (#1776)
+# =============================================================================
+
+# Prints the layout coverage_json_layout gives one JSON body.
+json_layout() {
+	local file="${BATS_TEST_TMPDIR}/layout.json"
+	printf '%s' "$1" >"$file"
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "$file"
+	assert_success
+}
+
+@test "coverage_json_layout: an Istanbul summary, a per-file map, coverage.py and generic JSON are told apart (#1776)" {
+	local fixture
+	for fixture in vitest/coverage-summary-standard.json vitest/coverage-summary-distinct-statements.json \
+		vitest/coverage-summary-0.json vitest/coverage-summary-100.json vitest/coverage-summary-empty-map.json \
+		vitest/coverage-summary-lines-primary.json coverage/istanbul-summary-malformed.json; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "${FIXTURES_DIR}/${fixture}"
+		assert_success
+		assert_output "istanbul-summary"
+	done
+	for fixture in detect/istanbul-js.json detect/istanbul-statement-map.json coverage/istanbul-final-statements.json; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "${FIXTURES_DIR}/${fixture}"
+		assert_success
+		assert_output "istanbul-map"
+	done
+	for fixture in coverage/coverage.json coverage/coverage-py-pretty.json detect/coverage-py-meta.json \
+		pytest/coverage-standard.json pytest/coverage-no-branches.json pytest/coverage-0.json; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "${FIXTURES_DIR}/${fixture}"
+		assert_success
+		assert_output "coverage-py"
+	done
+	json_layout '{"coverage": 92.5}'
+	assert_output "generic"
+}
+
+@test "coverage_json_layout: unrelated, empty and malformed JSON is no coverage layout (#1776)" {
+	local fixture body
+	for fixture in coverage/not-coverage.json detect/generic.json detect/generic-data.json \
+		detect/package-vitest.json vitest/all-passing.json; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout "$1"' _ "${FIXTURES_DIR}/${fixture}"
+		assert_success
+		assert_output "none"
+	done
+	# A "total" that holds no metric with a percentage is not a summary.
+	for body in '{}' '[]' '42' '"total"' '{"total": {}}' '{"total": 5}' '{"total": {"lines": 85}}' \
+		'{"total": {"passed": 5, "failed": 0}}' '{"totals": 5}' '{"meta": {"name": "x"}}'; do
+		json_layout "$body"
+		assert_output "none"
+	done
+	# Not one JSON document: empty, truncated, or two documents.
+	for body in '' '{"total": {"lines": {"pct": 85}' 'not json' '{"coverage": 1} {"coverage": 2}'; do
+		json_layout "$body"
+		assert_output "unparsable"
+	done
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && coverage_json_layout /nonexistent'
+	assert_failure
+	assert_output "unparsable"
+}
+
+@test "coverage_json_layout: a summary is one whatever else the document holds (#1776)" {
+	# Istanbul's json-summary lists every file beside "total"; one metric with
+	# a percentage is enough to claim the layout (the readers then require
+	# all four).
+	json_layout '{"total":{"lines":{"pct":85}},"/src/a.js":{"lines":{"total":4,"covered":3,"skipped":0,"pct":75}}}'
+	assert_output "istanbul-summary"
+	json_layout '{"total":{"branches":{"pct":null}}}'
+	assert_output "istanbul-summary"
+	json_layout '{"total":{"lines":{"pct":"Unknown"}},"x":{"path":"a","statementMap":{}}}'
+	assert_output "istanbul-summary"
+}
+
+@test "detect_coverage_format: an Istanbul coverage-summary.json is istanbul by its shape, not plain json (#1776)" {
+	local fixture
+	for fixture in coverage-summary-standard.json coverage-summary-distinct-statements.json \
+		coverage-summary-0.json coverage-summary-empty-map.json; do
+		install_fixture "vitest/${fixture}" "$PROJECT_DIR/coverage-summary.json"
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_format "$1"' _ "$PROJECT_DIR/coverage-summary.json"
+		assert_success
+		assert_output "istanbul"
+	done
+	# The same content without the extension.
+	install_fixture "vitest/coverage-summary-standard.json" "$PROJECT_DIR/coverage-summary"
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_format "$1"' _ "$PROJECT_DIR/coverage-summary"
+	assert_success
+	assert_output "istanbul"
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_source "$1"' _ "$PROJECT_DIR/coverage-summary.json"
+	assert_success
+	assert_output "javascript"
+}
+
+@test "detect_coverage_format: coverage.py JSON is coverage-py by its shape, pretty-printed or without meta (#1776)" {
+	local fixture
+	for fixture in coverage/coverage-py-pretty.json pytest/coverage-standard.json coverage/coverage.json; do
+		install_fixture "$fixture" "$PROJECT_DIR/coverage.json"
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_format "$1"' _ "$PROJECT_DIR/coverage.json"
+		assert_success
+		assert_output "coverage-py"
+	done
+}
+
+@test "detect_coverage_format: generic, unrelated, empty and truncated JSON stay plain json (#1776)" {
+	local body
+	for body in '{"coverage": 92.5}' '{"name": "x", "total": {"downloads": 3}}' '{}' '' '{"total": {"lines": '; do
+		printf '%s' "$body" >"$PROJECT_DIR/coverage.json"
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && detect_coverage_format "$1"' _ "$PROJECT_DIR/coverage.json"
+		assert_success
+		assert_output "json"
+	done
+}
+
+@test "detect_coverage_format: without jq the first lines decide, as before (#1776)" {
+	install_fixture "detect/istanbul-statement-map.json" "$PROJECT_DIR/coverage.json"
+	install_fixture "detect/coverage-py-meta.json" "$PROJECT_DIR/report.json"
+	run bash -c '
+		command() { if [[ "${2:-}" == jq ]]; then return 1; fi; builtin command "$@"; }
+		jq() { return 127; }
+		source "$LIB_DIR/testing/detect.sh"
+		detect_coverage_format "$1"
+		detect_coverage_format "$2"
+	' _ "$PROJECT_DIR/coverage.json" "$PROJECT_DIR/report.json"
+	assert_success
+	assert_output $'istanbul\ncoverage-py'
+}
+
+@test "testing/detect.sh: exports coverage_json_layout function" {
+	run bash -c 'source "$LIB_DIR/testing/detect.sh" && bash -c "type coverage_json_layout"'
+	assert_success
+}
+
+@test "validate_coverage_file: an istanbul label needs an Istanbul report, not other coverage JSON (#1776)" {
+	local dir="${BATS_TEST_TMPDIR}/istanbul-label" name
+	mkdir -p "$dir"
+	echo '{"coverage": 92.5}' >"$dir/generic.json"
+	install_fixture coverage/coverage.json "$dir/coverage-py.json"
+	install_fixture pytest/coverage-standard.json "$dir/totals.json"
+	for name in generic coverage-py totals; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$1" istanbul' _ "$dir/$name.json"
+		assert_failure
+		assert_output --partial "invalid istanbul: not an Istanbul report"
+		# The json label still takes every layout.
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$1" json' _ "$dir/$name.json"
+		assert_success
+	done
+	local fixture
+	for fixture in vitest/coverage-summary-standard.json vitest/coverage-summary-empty-map.json \
+		detect/istanbul-js.json coverage/istanbul-final-statements.json; do
+		run bash -c 'source "$LIB_DIR/testing/detect.sh" && validate_coverage_file "$FIXTURES_DIR/$1" istanbul' _ "$fixture"
+		assert_success
+	done
+}

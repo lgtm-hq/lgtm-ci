@@ -227,7 +227,7 @@ EOF
 	assert_line "lines=50.00"
 	assert_line "branches=50.00"
 	assert_line "functions=100.00"
-	assert_line "statements=50.00"
+	assert_line "statements=n/a"
 }
 
 # =============================================================================
@@ -253,7 +253,7 @@ EOF
 	assert_line "lines=50.00"
 	assert_line "branches=n/a"
 	assert_line "functions=n/a"
-	assert_line "statements=50.00"
+	assert_line "statements=n/a"
 }
 
 @test "extract_coverage_details: full LCOV fixture sums every record type" {
@@ -316,14 +316,14 @@ lcov_details() {
 
 @test "extract_coverage_details: malformed LCOV counts are invalid before any arithmetic (#1692)" {
 	lcov_details 'SF:a\nLF:10\nLH:5\nBRF:oops\nBRH:2\nend_of_record\n'
-	assert_output "lines=50.00 branches=invalid functions=n/a statements=50.00"
+	assert_output "lines=50.00 branches=invalid functions=n/a statements=n/a"
 	lcov_details 'SF:a\nLF:1\nLH:1junk\nend_of_record\n'
-	assert_output "lines=invalid branches=n/a functions=n/a statements=invalid"
+	assert_output "lines=invalid branches=n/a functions=n/a statements=n/a"
 	# One bad record among good ones spoils the whole total.
 	lcov_details 'SF:a\nLF:4\nLH:2\nend_of_record\nSF:b\nLF:-4\nLH:2\nend_of_record\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'SF:a\nLF:4\nLH:2\nFNF:2\nFNH:2.0\nend_of_record\n'
-	assert_output "lines=50.00 branches=n/a functions=invalid statements=50.00"
+	assert_output "lines=50.00 branches=n/a functions=invalid statements=n/a"
 	lcov_details 'SF:a\nLF:4\nLH:2\nFNF:1234567890\nFNH:2\nend_of_record\n'
 	assert_output --partial "functions=invalid"
 }
@@ -341,9 +341,9 @@ lcov_details() {
 
 @test "extract_coverage_details: well-formed LCOV keeps 0, n/a and CRLF line endings as before (#1692)" {
 	lcov_details 'SF:a\r\nLF:4\r\nLH:1\r\nBRF:0\r\nBRH:0\r\nend_of_record\r\n'
-	assert_output "lines=25.00 branches=n/a functions=n/a statements=25.00"
+	assert_output "lines=25.00 branches=n/a functions=n/a statements=n/a"
 	lcov_details 'SF:a\nLF:0\nLH:0\nend_of_record\n'
-	assert_output "lines=0 branches=n/a functions=n/a statements=0"
+	assert_output "lines=0 branches=n/a functions=n/a statements=n/a"
 }
 
 # Prints lines and branches for one Cobertura root element.
@@ -418,11 +418,9 @@ cobertura_details() {
 # =============================================================================
 
 @test "extract_coverage_details: extracts istanbul summary details" {
-	# The detect_coverage_format function detects .json files as "istanbul" only
-	# when they contain "path" or "statementMap" keys. The coverage-summary.json
-	# format (with .total.lines.pct) is detected as generic "json", which doesn't
-	# have a details handler. To test the istanbul details path, we need a
-	# per-file istanbul format that triggers istanbul detection.
+	# A per-file istanbul report: an entry with "path" or "statementMap" is
+	# detected as istanbul and read through its per-file totals. The
+	# coverage-summary.json shape has its own tests below (#1776).
 	local file="${BATS_TEST_TMPDIR}/istanbul-coverage.json"
 	cat >"$file" <<'EOF'
 {
@@ -560,14 +558,14 @@ lcov_percent() {
 	lcov_details 'SF:a\nLF:10\nLH:0\nend_of_record\nSF:b\nLF:0\nLH:10\nend_of_record\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'SF:a\nLF:10\nLH:10\nBRF:5\nBRH:0\nend_of_record\nSF:b\nLF:5\nLH:5\nBRH:5\nend_of_record\n'
-	assert_output "lines=100.00 branches=invalid functions=n/a statements=100.00"
+	assert_output "lines=100.00 branches=invalid functions=n/a statements=n/a"
 }
 
 @test "extract: an LCOV total given twice in one record is unreadable (#1692)" {
 	lcov_details 'SF:a\nLF:1\nLH:0\nLF:9\nLH:9\nend_of_record\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'SF:a\nLF:4\nLH:2\nFNF:2\nFNH:1\nFNH:1\nend_of_record\n'
-	assert_output "lines=50.00 branches=n/a functions=invalid statements=50.00"
+	assert_output "lines=50.00 branches=n/a functions=invalid statements=n/a"
 }
 
 @test "extract: an LCOV total key in the wrong case or spacing is not dropped (#1692)" {
@@ -576,14 +574,14 @@ lcov_percent() {
 	lcov_details 'SF:a\nLF:4\nLH:4\nend_of_record\nSF:b\nLF :90\nLH:0\nend_of_record\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'SF:a\nLF:4\nLH:4\nbrf:9\nend_of_record\n'
-	assert_output "lines=100.00 branches=invalid functions=n/a statements=100.00"
+	assert_output "lines=100.00 branches=invalid functions=n/a statements=n/a"
 }
 
 @test "extract: LCOV data lines without their totals make that metric unreadable (#1692)" {
 	lcov_details 'SF:a\nLF:4\nLH:4\nBRDA:1,0,0,1\nend_of_record\n'
-	assert_output "lines=100.00 branches=invalid functions=n/a statements=100.00"
+	assert_output "lines=100.00 branches=invalid functions=n/a statements=n/a"
 	lcov_details 'SF:a\nLF:4\nLH:4\nFN:1,f\nFNDA:1,f\nend_of_record\n'
-	assert_output "lines=100.00 branches=n/a functions=invalid statements=100.00"
+	assert_output "lines=100.00 branches=n/a functions=invalid statements=n/a"
 	# A record that measures nothing at all still needs its line totals.
 	lcov_details 'SF:a\nLF:4\nLH:4\nend_of_record\nSF:b\nend_of_record\n'
 	assert_output --partial "lines=invalid"
@@ -596,7 +594,7 @@ lcov_percent() {
 	lcov_details 'SF:a\nLF:4\nLH:4\nend_of_record\nsomething else\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'SF:a\nLF:4\nLH:4\nend_of_record\nSF:b\nLF:4\nLH:4\n'
-	assert_output "lines=invalid branches=invalid functions=invalid statements=invalid"
+	assert_output "lines=invalid branches=invalid functions=invalid statements=n/a"
 	lcov_details 'SF:a\nLF:4\nSF:b\nLF:4\nLH:4\nend_of_record\n'
 	assert_output --partial "lines=invalid"
 	lcov_details 'end_of_record\nSF:a\nLF:4\nLH:4\nend_of_record\n'
@@ -607,16 +605,16 @@ lcov_percent() {
 	# The same source file in two records (geninfo per test name), blank
 	# lines, TN: between records, lcov 2.x VER:/FNL:/FNA: keys, a BOM and CRLF.
 	lcov_details 'TN:t1\nSF:a\nDA:1,1\nLF:2\nLH:1\nend_of_record\n\nTN:t2\nSF:a\nDA:1,1\nLF:2\nLH:2\nend_of_record\n'
-	assert_output "lines=75.00 branches=n/a functions=n/a statements=75.00"
+	assert_output "lines=75.00 branches=n/a functions=n/a statements=n/a"
 	lcov_details 'SF:a\nVER:#1\nFNL:0,1,2\nFNA:0,1,f\nFNF:1\nFNH:1\nLF:2\nLH:2\nend_of_record\n'
-	assert_output "lines=100.00 branches=n/a functions=100.00 statements=100.00"
+	assert_output "lines=100.00 branches=n/a functions=100.00 statements=n/a"
 	lcov_details '\xef\xbb\xbfSF:a\r\nDA:1,1\r\nLF:1\r\nLH:1\r\nend_of_record\r\n'
-	assert_output "lines=100.00 branches=n/a functions=n/a statements=100.00"
+	assert_output "lines=100.00 branches=n/a functions=n/a statements=n/a"
 	# BRF:0/BRH:0 is not measured; BRF:0 without its BRH is an incomplete pair.
 	lcov_details 'SF:a\nLF:2\nLH:1\nBRF:0\nBRH:0\nend_of_record\n'
-	assert_output "lines=50.00 branches=n/a functions=n/a statements=50.00"
+	assert_output "lines=50.00 branches=n/a functions=n/a statements=n/a"
 	lcov_details 'SF:a\nLF:2\nLH:1\nBRF:0\nend_of_record\n'
-	assert_output "lines=50.00 branches=invalid functions=n/a statements=50.00"
+	assert_output "lines=50.00 branches=invalid functions=n/a statements=n/a"
 	local fixture
 	for fixture in rust/coverage-full.lcov rust/coverage-partial.lcov detect/lcov-python.info; do
 		run bash -c 'source "$LIB_DIR/testing/coverage/extract.sh"; extract_coverage_percent "$FIXTURES_DIR/$1"' _ "$fixture"
@@ -751,9 +749,9 @@ json_details() {
 }
 
 @test "extract_coverage_percent: an istanbul summary's line percentage is checked (#1692)" {
-	# A coverage-summary.json is detected as generic json, which has no
-	# details reader (unchanged); its percentage is read, and the whole
-	# summary must be readable for it to count (#1692 review).
+	# A coverage-summary.json is detected as istanbul by its shape (#1776);
+	# its percentage is read, and the whole summary must be readable for it
+	# to count (#1692 review).
 	json_details '{"total":{"lines":{"pct":85},"branches":{"pct":90},"functions":{"pct":80},"statements":{"pct":85}}}'
 	assert_line "85"
 	assert_line "rc=0"
@@ -894,7 +892,7 @@ readable() {
 @test "extract: an LCOV file with a NUL byte is unreadable on every awk (#1692)" {
 	# BWK awk (macOS) ends a line at a NUL: LH:10<NUL>junk would read as LH:10.
 	readable 'SF:a\nLF:10\nLH:10\0junk\nend_of_record\n'
-	assert_output $'lines\nbranches\nfunctions\nstatements\nstatus=1\npercent=invalid'
+	assert_output $'lines\nbranches\nfunctions\nstatus=1\npercent=invalid'
 }
 
 @test "extract: LCOV totals are summed without wrapping at 2^31 (#1692)" {
@@ -919,4 +917,233 @@ readable() {
 	assert_line "Unknown"
 	assert_line "rc=0"
 	assert_line "lines=Unknown branches=Unknown functions=Unknown statements=Unknown"
+}
+
+# =============================================================================
+# Istanbul summaries, JSON layouts and LCOV statements (#1776, #1722)
+# =============================================================================
+
+# Prints the reader, the four details, the percentage and both statuses for
+# one fixture, read as FORMAT (detected when empty).
+fixture_details() {
+	run bash -c '
+		source "$LIB_DIR/testing/coverage/extract.sh"
+		extract_coverage_details "$FIXTURES_DIR/$1" "$2"; echo "details=$?"
+		echo "reader=$COVERAGE_READER"
+		echo "lines=$COVERAGE_LINES branches=$COVERAGE_BRANCHES functions=$COVERAGE_FUNCTIONS statements=$COVERAGE_STATEMENTS"
+		echo "percent=$(extract_coverage_percent "$FIXTURES_DIR/$1" "$2") rc=$?"
+		coverage_report_readable "$FIXTURES_DIR/$1" "$2" >/dev/null; echo "readable=$?"
+	' _ "$1" "${2:-}"
+	assert_success
+}
+
+@test "extract_coverage_details: a Vitest coverage-summary.json yields its four real percentages (#1776)" {
+	# Detected (no format given), and under each label a caller can declare.
+	local format
+	for format in "" auto istanbul json; do
+		fixture_details vitest/coverage-summary-distinct-statements.json "$format"
+		assert_line "details=0"
+		assert_line "reader=istanbul-summary"
+		assert_line "lines=85.5 branches=72.28 functions=90 statements=82.27"
+		assert_line "percent=85.5 rc=0"
+		assert_line "readable=0"
+	done
+	fixture_details vitest/coverage-summary-standard.json
+	assert_line "reader=istanbul-summary"
+	assert_line --regexp '^lines=85\.5 branches=72\.3 functions=90(\.0)? statements=85\.5$'
+	assert_line "percent=85.5 rc=0"
+}
+
+@test "extract_coverage_details: statements are read from the summary, never copied from lines (#1776)" {
+	fixture_details vitest/coverage-summary-distinct-statements.json
+	assert_line --partial "statements=82.27"
+	refute_line --partial "statements=85.5"
+}
+
+@test "extract_coverage_details: a summary's real 0% and istanbul's Unknown are kept apart (#1776)" {
+	fixture_details vitest/coverage-summary-0.json
+	assert_line "reader=istanbul-summary"
+	assert_line "lines=0 branches=0 functions=0 statements=0"
+	assert_line "percent=0 rc=0"
+	assert_line "readable=0"
+	fixture_details vitest/coverage-summary-100.json
+	assert_line "lines=100 branches=100 functions=100 statements=100"
+	# An empty coverage map: every metric not measured, never 0.
+	fixture_details vitest/coverage-summary-empty-map.json
+	assert_line "reader=istanbul-summary"
+	assert_line "lines=Unknown branches=Unknown functions=Unknown statements=Unknown"
+	assert_line "percent=Unknown rc=0"
+	assert_line "readable=0"
+}
+
+@test "extract_coverage_details: a malformed summary is unreadable, never 0% (#1776)" {
+	fixture_details coverage/istanbul-summary-malformed.json
+	assert_line "details=0"
+	assert_line "reader=istanbul-summary"
+	assert_line "lines=invalid branches=invalid functions=90 statements=82.27"
+	assert_line "percent=invalid rc=1"
+	assert_line "readable=1"
+	# A summary without one of the four metrics.
+	fixture_details vitest/coverage-summary-lines-primary.json
+	assert_line "lines=80 branches=60 functions=90 statements=invalid"
+	assert_line "percent=invalid rc=1"
+	assert_line "readable=1"
+}
+
+@test "extract_coverage_details: JSON that is not a coverage report is unreadable, never 0% (#1776)" {
+	local fixture
+	for fixture in coverage/not-coverage.json detect/generic.json vitest/all-passing.json; do
+		fixture_details "$fixture"
+		assert_line "details=0"
+		assert_line "reader=json"
+		assert_line "lines=invalid branches=0 functions=0 statements=0"
+		assert_line "percent=invalid rc=1"
+		assert_line "readable=1"
+	done
+}
+
+@test "extract_coverage_details: empty and truncated JSON reports are unreadable, never 0% (#1776)" {
+	local body file="${BATS_TEST_TMPDIR}/coverage-summary.json"
+	for body in '' '{}' '{"total": {}}' '{"total": {"lines": {"pct": 85.5}' '[]'; do
+		printf '%s' "$body" >"$file"
+		run bash -c '
+			source "$LIB_DIR/testing/coverage/extract.sh"
+			extract_coverage_details "$1"; echo "details=$?"
+			echo "lines=$COVERAGE_LINES"
+			echo "percent=$(extract_coverage_percent "$1") rc=$?"
+			coverage_report_readable "$1" >/dev/null; echo "readable=$?"
+		' _ "$file"
+		assert_success
+		assert_line "details=0"
+		assert_line "lines=invalid"
+		assert_line "percent=invalid rc=1"
+		assert_line "readable=1"
+	done
+}
+
+@test "extract_coverage_details: coverage.py and generic JSON are read by shape, whatever detection called them (#1722)" {
+	# coverage.py JSON without a meta object, and pretty-printed: both were
+	# plain json to detection, and the details read 0.
+	fixture_details pytest/coverage-standard.json
+	assert_line "reader=coverage-py"
+	assert_line "lines=85.5 branches=0 functions=0 statements=0"
+	assert_line "percent=85.5 rc=0"
+	fixture_details coverage/coverage-py-pretty.json
+	assert_line "reader=coverage-py"
+	assert_line --regexp '^lines=75(\.0)? branches=0 functions=0 statements=0$'
+	fixture_details pytest/coverage-standard.json json
+	assert_line "reader=coverage-py"
+	assert_line "lines=85.5 branches=0 functions=0 statements=0"
+	# coverage.py with its meta object reads as before.
+	fixture_details coverage/coverage.json
+	assert_line "reader=coverage-py"
+	assert_line --regexp '^lines=80(\.0)? branches=0 functions=0 statements=0$'
+	# A real 0% is a percentage.
+	fixture_details pytest/coverage-0.json
+	assert_line --regexp '^percent=0(\.0)? rc=0$'
+	assert_line "readable=0"
+
+	local file="${BATS_TEST_TMPDIR}/generic.json"
+	printf '%s' '{"coverage": 92.5}' >"$file"
+	run bash -c '
+		source "$LIB_DIR/testing/coverage/extract.sh"
+		extract_coverage_details "$1"
+		echo "reader=$COVERAGE_READER lines=$COVERAGE_LINES branches=$COVERAGE_BRANCHES"
+		printf "%s" "{\"coverage\": 0}" >"$1"
+		extract_coverage_details "$1"
+		echo "zero=$COVERAGE_LINES percent=$(extract_coverage_percent "$1") rc=$?"
+	' _ "$file"
+	assert_success
+	assert_line "reader=json lines=92.5 branches=0"
+	assert_line "zero=0 percent=0 rc=0"
+}
+
+@test "extract_coverage_details: a per-file istanbul map is read as before under every label (#1776)" {
+	local file="${BATS_TEST_TMPDIR}/coverage-final.json"
+	printf '%s' '{"/a.js":{"path":"/a.js","statementMap":{},"s":{},"lines":{"total":10,"covered":8},"branches":{"total":4,"covered":0},"functions":{"total":2,"covered":2},"statements":{"total":12,"covered":9}}}' >"$file"
+	local format
+	for format in "" istanbul json; do
+		run bash -c '
+			source "$LIB_DIR/testing/coverage/extract.sh"
+			extract_coverage_details "$1" "$2"
+			echo "reader=$COVERAGE_READER"
+			echo "lines=$COVERAGE_LINES branches=$COVERAGE_BRANCHES functions=$COVERAGE_FUNCTIONS statements=$COVERAGE_STATEMENTS"
+			echo "percent=$(extract_coverage_percent "$1" "$2") rc=$?"
+		' _ "$file" "$format"
+		assert_success
+		assert_line "reader=istanbul-map"
+		assert_line "lines=80 branches=0 functions=100 statements=75"
+		assert_line "percent=80 rc=0"
+	done
+}
+
+@test "extract_coverage_details: LCOV has no statements; the value is n/a, never the line percentage (#1776)" {
+	local fixture
+	for fixture in coverage/lcov-full.info coverage/lcov-line-only.info coverage/lcov-empty.info \
+		rust/coverage-full.lcov rust/coverage-partial.lcov; do
+		run bash -c '
+			source "$LIB_DIR/testing/coverage/extract.sh"
+			extract_coverage_details "$FIXTURES_DIR/$1"
+			echo "reader=$COVERAGE_READER lines=$COVERAGE_LINES statements=$COVERAGE_STATEMENTS"
+			coverage_report_readable "$FIXTURES_DIR/$1"; echo "readable=$?"
+		' _ "$fixture"
+		assert_success
+		assert_line --regexp '^reader=lcov lines=[0-9.]+ statements=n/a$'
+		assert_line "readable=0"
+	done
+	# An unreadable LCOV file still measures no statements.
+	run bash -c '
+		source "$LIB_DIR/testing/coverage/extract.sh"
+		extract_coverage_details "$FIXTURES_DIR/coverage/lcov-invalid.info"
+		echo "lines=$COVERAGE_LINES statements=$COVERAGE_STATEMENTS"
+	'
+	assert_success
+	assert_line "lines=invalid statements=n/a"
+}
+
+@test "extract_coverage_details: Cobertura reads as before and names its reader (#1776)" {
+	fixture_details coverage/sample_cobertura.xml
+	assert_line "reader=cobertura"
+	assert_line "lines=85.00 branches=80.00 functions=0 statements=0"
+	assert_line "percent=85.00 rc=0"
+	assert_line "readable=0"
+}
+
+@test "extract_coverage_details: a format without a reader names none (#1776)" {
+	local file="${BATS_TEST_TMPDIR}/report.html"
+	echo "<html></html>" >"$file"
+	run bash -c '
+		source "$LIB_DIR/testing/coverage/extract.sh"
+		extract_coverage_details "$1"
+		echo "reader=[$COVERAGE_READER] lines=$COVERAGE_LINES"
+	' _ "$file"
+	assert_success
+	assert_output "reader=[] lines=0"
+}
+
+@test "extract.sh: the readers a child shell needs are exported (#1776)" {
+	run bash -c 'source "$LIB_DIR/testing/coverage/extract.sh" && bash -c "
+		extract_coverage_details \"\$1\" && echo \"\$COVERAGE_LINES \$COVERAGE_STATEMENTS\"
+		extract_coverage_percent \"\$1\"" _ "$FIXTURES_DIR/vitest/coverage-summary-distinct-statements.json"'
+	assert_success
+	assert_output $'85.5 82.27\n85.5'
+}
+
+@test "extract: a coverage.py or generic report under an istanbul label is not read as 0% (#1776)" {
+	# Any object of objects used to pass for a per-file report without totals.
+	local file="${BATS_TEST_TMPDIR}/generic.json"
+	printf '%s' '{"report": {"name": "x"}, "coverage": 92.5}' >"$file"
+	local target
+	for target in "$FIXTURES_DIR/coverage/coverage.json" "$FIXTURES_DIR/pytest/coverage-standard.json" "$file"; do
+		run bash -c '
+			source "$LIB_DIR/testing/coverage/extract.sh"
+			extract_coverage_details "$1" istanbul 2>/dev/null; echo "details=$? reader=[$COVERAGE_READER]"
+			percent=$(extract_coverage_percent "$1" istanbul 2>/dev/null); echo "percent=$percent rc=$?"
+			coverage_report_readable "$1" istanbul >/dev/null; echo "readable=$?"
+		' _ "$target"
+		assert_success
+		assert_line "details=1 reader=[]"
+		assert_line "percent=0 rc=1"
+		assert_line "readable=2"
+	done
 }

@@ -16,6 +16,9 @@
 # variables, with its stderr discarded.
 # tests/fixtures/entrypoint-golden/well-formed.main.txt holds what main's
 # scripts printed; well-formed reports must render byte for byte the same.
+# The collect-coverage summary rows are the reviewed exception (#1776): a JSON
+# summary shows its real percentages where main showed 0, an empty coverage
+# map shows n/a, and LCOV shows n/a for statements where main copied lines.
 #
 # Usage: load "../../../helpers/entrypoint_golden"
 #        entrypoint_golden_render WORK_DIR   (prints the rendering)
@@ -154,15 +157,28 @@ entrypoint_golden_render() {
 		THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
 		bash "${actions}/generate-coverage-comment.sh"
 
-	# collect-coverage summary (a JSON summary's detail rows read 0 on main:
-	# kept as it is here, a follow-up of #1692).
-	for fixture in coverage/lcov-full.info coverage/sample_cobertura.xml coverage/coverage.json \
-		vitest/coverage-summary-standard.json vitest/coverage-summary-empty-map.json \
-		pytest/coverage-standard.json; do
+	# collect-coverage summary. The JSON summaries read their real values
+	# (#1776; their detail rows read 0 on main), an empty coverage map is not
+	# measured, and LCOV has no statements row value.
+	for fixture in coverage/lcov-full.info coverage/lcov-line-only.info coverage/sample_cobertura.xml \
+		coverage/coverage.json vitest/coverage-summary-standard.json \
+		vitest/coverage-summary-distinct-statements.json vitest/coverage-summary-0.json \
+		vitest/coverage-summary-empty-map.json pytest/coverage-standard.json; do
 		name="${fixture##*/}"
 		_entrypoint_golden_case "summary-${name}" "$work" "${fixture}:${name}" -- \
 			STEP=summary COVERAGE_FILE="$name" "${collect[@]}"
 	done
+	# The merge of a summary, then the summary step reading the merged file as
+	# the merged-format the merge reported, under a name that says otherwise.
+	_entrypoint_golden_case combine-summary-distinct-statements "$work" \
+		vitest/coverage-summary-distinct-statements.json:coverage-summary.json -- STEP=merge \
+		COVERAGE_FILES=coverage-summary.json OUTPUT_FILE=merged.info "${collect[@]}"
+	_entrypoint_golden_case summary-declared-istanbul "$work" \
+		vitest/coverage-summary-distinct-statements.json:report.info -- STEP=summary \
+		COVERAGE_FILE=report.info COVERAGE_FORMAT=istanbul "${collect[@]}"
+	_entrypoint_golden_case summary-declared-json-coverage-py "$work" \
+		pytest/coverage-standard.json:report.out -- STEP=summary \
+		COVERAGE_FILE=report.out COVERAGE_FORMAT=json "${collect[@]}"
 
 	# The badge on the JSON and Rust reports the coverage gate goldens leave out.
 	for fixture in vitest/coverage-summary-0.json vitest/coverage-summary-100.json \

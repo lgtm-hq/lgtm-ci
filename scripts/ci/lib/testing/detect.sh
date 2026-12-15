@@ -108,9 +108,86 @@ _head_matches() {
 	awk -v max="$2" -v re="$3" 'NR > max { exit } $0 ~ re { found = 1; exit } END { exit !found }' "$1" 2>/dev/null
 }
 
+# Classify a JSON coverage report by its shape: the one place the JSON
+# layouts are told apart (#1776). detect_coverage_format, the readers in
+# coverage/extract.sh and the merge step all ask here, so a report is never
+# one layout to the merge and another to the summary.
+# Usage: coverage_json_layout "coverage-summary.json"
+# Output: one of
+#   istanbul-summary  Istanbul's json-summary reporter (Vitest's
+#                     coverage-summary.json): a "total" object in which at
+#                     least one of lines, statements, functions and branches
+#                     is an object with a "pct". The readers require all four.
+#   coverage-py       coverage.py's JSON report: a "totals" object, or a
+#                     "meta" object with a "version".
+#   istanbul-map      a per-file Istanbul report (coverage-final.json): an
+#                     entry with a "statementMap" or a "path".
+#   generic           {"coverage": n}.
+#   none              one JSON document that is none of these: not a
+#                     coverage report.
+#   unparsable        not one JSON document (empty, truncated, two documents,
+#                     not JSON), or no jq to read it.
+# Returns: 0, or 1 with "unparsable" for a missing file.
+coverage_json_layout() {
+	local file="${1:-}" layout=""
+	if [[ ! -f "$file" ]]; then
+		echo "unparsable"
+		return 1
+	fi
+	# Slurped, so an empty file and a second document are seen as such.
+	if command -v jq >/dev/null 2>&1; then
+		layout=$(jq -r -s '
+			def metric: type == "object" and has("pct");
+			if length != 1 then "unparsable"
+			else .[0]
+				| if type != "object" then "none"
+				elif (.total | type) == "object"
+					and (.total | [.lines?, .statements?, .functions?, .branches?] | any(metric))
+				then "istanbul-summary"
+				elif (.totals | type) == "object"
+					or ((.meta | type) == "object" and (.meta | has("version")))
+				then "coverage-py"
+				elif any(.[]; type == "object" and (has("statementMap") or (.path? | type) == "string"))
+				then "istanbul-map"
+				elif has("coverage") then "generic"
+				else "none" end
+			end' "$file" 2>/dev/null) || layout=""
+	fi
+	echo "${layout:-unparsable}"
+}
+
+# Internal: the format label of a JSON report, from its layout.
+# Usage: _detect_json_format "coverage.json"
+# Output: coverage-py|istanbul|json
+_detect_json_format() {
+	local file="$1"
+	case "$(coverage_json_layout "$file")" in
+	coverage-py) echo "coverage-py" ;;
+	istanbul-summary | istanbul-map) echo "istanbul" ;;
+	unparsable)
+		# No jq, or not one JSON document: the first lines decide, as they
+		# did before the layouts were read by shape. No reader accepts such a
+		# file; the label only names what it looks like.
+		# Use grep -E with POSIX character classes for portability (BSD/macOS)
+		if _head_matches "$file" 5 '"meta"[[:space:]]*:[[:space:]]*\\{.*"version"'; then
+			echo "coverage-py"
+		elif _head_matches "$file" 20 '"path"[[:space:]]*:[[:space:]]*"|"statementMap"[[:space:]]*:'; then
+			echo "istanbul"
+		else
+			echo "json"
+		fi
+		;;
+	*) echo "json" ;;
+	esac
+}
+
 # Detect coverage format from file extension or content
 # Usage: detect_coverage_format "coverage.xml"
 # Output: cobertura|clover|xml|coverage-py|istanbul|json|lcov|html|unknown
+#         A JSON report is coverage-py or istanbul by its shape
+#         (coverage_json_layout): an Istanbul coverage-summary.json and a
+#         per-file coverage-final.json are both istanbul. json is left for
+#         {"coverage": n} and for JSON that is no coverage report.
 detect_coverage_format() {
 	local file="${1:-}"
 
@@ -142,15 +219,8 @@ detect_coverage_format() {
 		return 0
 		;;
 	json)
-		# Determine if istanbul or coverage.py format
-		# Use grep -E with POSIX character classes for portability (BSD/macOS)
-		if _head_matches "$file" 5 '"meta"[[:space:]]*:[[:space:]]*\\{.*"version"'; then
-			echo "coverage-py"
-		elif _head_matches "$file" 20 '"path"[[:space:]]*:[[:space:]]*"|"statementMap"[[:space:]]*:'; then
-			echo "istanbul"
-		else
-			echo "json"
-		fi
+		# coverage.py, an Istanbul summary or per-file map, or plain json
+		_detect_json_format "$file"
 		return 0
 		;;
 	lcov | info)
@@ -184,7 +254,8 @@ detect_coverage_format() {
 	fi
 
 	if [[ "$first_line" == "{"* ]]; then
-		echo "json"
+		# The same layouts as under a .json name
+		_detect_json_format "$file"
 		return 0
 	fi
 
@@ -255,6 +326,16 @@ validate_coverage_file() {
 				or ([.[] | objects | has("statementMap") or has("lines")] | any)
 			)' "$file" >/dev/null 2>&1; then
 			echo "invalid json: not a parsable coverage report (expected .totals, .total, .coverage or per-file entries) - $file" >&2
+			return 1
+		fi
+		# An istanbul label claims an Istanbul report: a summary (.total) or
+		# per-file entries. A coverage.py or {"coverage": n} report under it
+		# has neither, and must not be read as a per-file report without
+		# totals, which is 0% (#1776).
+		if [[ "$format" == "istanbul" ]] && ! jq -e '
+			(.total | type == "object")
+			or ([.[] | objects | has("statementMap") or has("lines")] | any)' "$file" >/dev/null 2>&1; then
+			echo "invalid istanbul: not an Istanbul report (expected .total or per-file entries) - $file" >&2
 			return 1
 		fi
 		;;
@@ -334,4 +415,5 @@ detect_coverage_source() {
 # Export functions
 # =============================================================================
 export -f detect_test_runner detect_all_runners
-export -f _head_matches detect_coverage_format is_coverage_py_data_file validate_coverage_file detect_coverage_source
+export -f _head_matches coverage_json_layout _detect_json_format detect_coverage_format
+export -f is_coverage_py_data_file validate_coverage_file detect_coverage_source

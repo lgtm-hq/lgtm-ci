@@ -209,7 +209,23 @@ functions-coverage=66.67
 | Lines | 62.50% |
 | Branches | 33.33% |
 | Functions | 66.67% |
-| Statements | 62.50% |
+| Statements | n/a |
+
+=== summary-lcov-line-only.info
+exit=0
+--- outputs
+lines-coverage=50.00
+branches-coverage=n/a
+functions-coverage=n/a
+--- summary
+## Coverage Summary
+
+| Metric | Coverage |
+|--------|----------|
+| Lines | 50.00% |
+| Branches | n/a |
+| Functions | n/a |
+| Statements | n/a |
 
 === summary-sample_cobertura.xml
 exit=0
@@ -241,6 +257,38 @@ functions-coverage=0
 === summary-coverage-summary-standard.json
 exit=0
 --- outputs
+lines-coverage=85.5
+branches-coverage=72.3
+functions-coverage=90.0
+--- summary
+## Coverage Summary
+
+| Metric | Coverage |
+|--------|----------|
+| Lines | 85.5% |
+| Branches | 72.3% |
+| Functions | 90.0% |
+| Statements | 85.5% |
+
+=== summary-coverage-summary-distinct-statements.json
+exit=0
+--- outputs
+lines-coverage=85.5
+branches-coverage=72.28
+functions-coverage=90
+--- summary
+## Coverage Summary
+
+| Metric | Coverage |
+|--------|----------|
+| Lines | 85.5% |
+| Branches | 72.28% |
+| Functions | 90% |
+| Statements | 82.27% |
+
+=== summary-coverage-summary-0.json
+exit=0
+--- outputs
 lines-coverage=0
 branches-coverage=0
 functions-coverage=0
@@ -250,24 +298,30 @@ functions-coverage=0
 | Metric | Coverage |
 |--------|----------|
 | Lines | 0% |
+| Branches | 0% |
+| Functions | 0% |
+| Statements | 0% |
 
 === summary-coverage-summary-empty-map.json
 exit=0
 --- outputs
-lines-coverage=0
-branches-coverage=0
-functions-coverage=0
+lines-coverage=Unknown
+branches-coverage=Unknown
+functions-coverage=Unknown
 --- summary
 ## Coverage Summary
 
 | Metric | Coverage |
 |--------|----------|
-| Lines | 0% |
+| Lines | n/a |
+| Branches | n/a |
+| Functions | n/a |
+| Statements | n/a |
 
 === summary-coverage-standard.json
 exit=0
 --- outputs
-lines-coverage=0
+lines-coverage=85.5
 branches-coverage=0
 functions-coverage=0
 --- summary
@@ -275,7 +329,48 @@ functions-coverage=0
 
 | Metric | Coverage |
 |--------|----------|
-| Lines | 0% |
+| Lines | 85.5% |
+
+=== combine-summary-distinct-statements
+exit=0
+--- outputs
+merged-coverage-file=merged.info
+merged-format=istanbul
+coverage-percent=85.5
+--- summary
+--- ./merged.info
+{"total": {"lines":{"total":200,"covered":171,"skipped":0,"pct":85.5},"statements":{"total":220,"covered":181,"skipped":0,"pct":82.27},"functions":{"total":40,"covered":36,"skipped":0,"pct":90},"branches":{"total":83,"covered":60,"skipped":0,"pct":72.28},"branchesTrue":{"total":0,"covered":0,"skipped":0,"pct":100}}
+,"/workspace/src/app.ts": {"lines":{"total":120,"covered":111,"skipped":0,"pct":92.5},"functions":{"total":24,"covered":23,"skipped":0,"pct":95.83},"statements":{"total":132,"covered":118,"skipped":0,"pct":89.39},"branches":{"total":51,"covered":42,"skipped":0,"pct":82.35}}
+,"/workspace/src/util.ts": {"lines":{"total":80,"covered":60,"skipped":0,"pct":75},"functions":{"total":16,"covered":13,"skipped":0,"pct":81.25},"statements":{"total":88,"covered":63,"skipped":0,"pct":71.59},"branches":{"total":32,"covered":18,"skipped":0,"pct":56.25}}
+}
+=== summary-declared-istanbul
+exit=0
+--- outputs
+lines-coverage=85.5
+branches-coverage=72.28
+functions-coverage=90
+--- summary
+## Coverage Summary
+
+| Metric | Coverage |
+|--------|----------|
+| Lines | 85.5% |
+| Branches | 72.28% |
+| Functions | 90% |
+| Statements | 82.27% |
+
+=== summary-declared-json-coverage-py
+exit=0
+--- outputs
+lines-coverage=85.5
+branches-coverage=0
+functions-coverage=0
+--- summary
+## Coverage Summary
+
+| Metric | Coverage |
+|--------|----------|
+| Lines | 85.5% |
 
 === badge-vitest-coverage-summary-0.json
 exit=0

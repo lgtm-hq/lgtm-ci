@@ -17,7 +17,7 @@ This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow
 | **Lines** | 🔴 50% | 80% |
 | **Branches** | n/a | 70% |
 | **Functions** | n/a | 80% |
-| **Statements** | 50% | - |
+| **Statements** | n/a | - |
 
 ### 📋 Report Details
 - **Generated:** <date>

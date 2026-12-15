@@ -432,4 +432,6 @@ Generate a formatted PR comment from code coverage results.
 
 **Outputs:** `comment-body`, `lines-coverage`, `branches-coverage`,
 `functions-coverage`, `passed`. Supports Istanbul (JS), coverage.py
-(Python), and LCOV formats.
+(Python), and LCOV formats. LCOV has no statement data: its statements row
+and the `statements-coverage` output are `n/a` (#1776), never the line
+percentage.

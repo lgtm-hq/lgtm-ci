@@ -95,6 +95,7 @@ runs:
       env:
         STEP: summary
         COVERAGE_FILE: ${{ steps.merge.outputs.merged-coverage-file }}
+        COVERAGE_FORMAT: ${{ steps.merge.outputs.merged-format }}
         COVERAGE_PERCENT: ${{ steps.merge.outputs.coverage-percent }}
       run: $SCRIPTS_DIR/ci/actions/collect-coverage.sh
 

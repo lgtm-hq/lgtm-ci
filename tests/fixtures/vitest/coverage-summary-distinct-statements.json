@@ -1,0 +1,4 @@
+{"total": {"lines":{"total":200,"covered":171,"skipped":0,"pct":85.5},"statements":{"total":220,"covered":181,"skipped":0,"pct":82.27},"functions":{"total":40,"covered":36,"skipped":0,"pct":90},"branches":{"total":83,"covered":60,"skipped":0,"pct":72.28},"branchesTrue":{"total":0,"covered":0,"skipped":0,"pct":100}}
+,"/workspace/src/app.ts": {"lines":{"total":120,"covered":111,"skipped":0,"pct":92.5},"functions":{"total":24,"covered":23,"skipped":0,"pct":95.83},"statements":{"total":132,"covered":118,"skipped":0,"pct":89.39},"branches":{"total":51,"covered":42,"skipped":0,"pct":82.35}}
+,"/workspace/src/util.ts": {"lines":{"total":80,"covered":60,"skipped":0,"pct":75},"functions":{"total":16,"covered":13,"skipped":0,"pct":81.25},"statements":{"total":88,"covered":63,"skipped":0,"pct":71.59},"branches":{"total":32,"covered":18,"skipped":0,"pct":56.25}}
+}

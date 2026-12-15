@@ -61,7 +61,8 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "lines=75"
 	assert_file_contains "$GITHUB_OUTPUT" "branches=50"
 	assert_file_contains "$GITHUB_OUTPUT" "functions=50"
-	assert_file_contains "$GITHUB_OUTPUT" "statements=75"
+	# LCOV has no statement data: n/a, never the line percentage (#1776).
+	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
 	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 	assert_file_contains "$GITHUB_OUTPUT" "Code Coverage Report"
 	assert_file_contains "$GITHUB_OUTPUT" "unified code coverage workflow"
@@ -70,7 +71,7 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "Lines.*75%"
 	assert_file_contains "$GITHUB_OUTPUT" "Branches.*50%"
 	assert_file_contains "$GITHUB_OUTPUT" "Functions.*50%"
-	assert_file_contains "$GITHUB_OUTPUT" "Statements.*75%"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
 	assert_file_contains "$GITHUB_OUTPUT" "HTML Coverage Report"
 	assert_file_contains "$GITHUB_OUTPUT" "https://example.com/coverage/"
 	assert_file_contains "$GITHUB_OUTPUT" "View full build details"
@@ -129,13 +130,13 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "lines=0"
 	assert_file_contains "$GITHUB_OUTPUT" "branches=0"
 	assert_file_contains "$GITHUB_OUTPUT" "functions=0"
-	assert_file_contains "$GITHUB_OUTPUT" "statements=0"
+	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
 	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 	assert_file_contains "$GITHUB_OUTPUT" "Coverage:.*0%"
 	assert_file_contains "$GITHUB_OUTPUT" "Lines.*0%"
 	assert_file_contains "$GITHUB_OUTPUT" "Branches.*0%"
 	assert_file_contains "$GITHUB_OUTPUT" "Functions.*0%"
-	assert_file_contains "$GITHUB_OUTPUT" "Statements.*0%"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
 }
 
 @test "generate-coverage-comment: line-only lcov renders branches and functions as n/a and skips their thresholds" {
@@ -152,12 +153,12 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "^lines=50$"
 	assert_file_contains "$GITHUB_OUTPUT" "^branches=n/a$"
 	assert_file_contains "$GITHUB_OUTPUT" "^functions=n/a$"
-	assert_file_contains "$GITHUB_OUTPUT" "^statements=50$"
+	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
 	# Unmeasured metrics neither fail nor pass their thresholds
 	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | n/a | 70% |"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | n/a | 80% |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 50% | - |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
 	run grep -c "n/a%" "$GITHUB_OUTPUT"
 	assert_output "0"
 	# The passing status names only the threshold that was checked
@@ -606,4 +607,85 @@ assert_unreadable_not_passed() {
 	refute_output --partial "not a number"
 	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 	assert_file_contains "$GITHUB_OUTPUT" "Status: ✅ PASSED"
+}
+
+# =============================================================================
+# LCOV statements and Istanbul summaries (#1776)
+# =============================================================================
+
+@test "generate-coverage-comment: LCOV never shows a statement percentage, declared or detected (#1776)" {
+	local fixture format
+	for fixture in coverage/lcov-full.info coverage/lcov-line-only.info rust/coverage-full.lcov; do
+		for format in lcov auto; do
+			: >"$GITHUB_OUTPUT"
+			run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="${FIXTURES_DIR}/${fixture}" FORMAT="$format" \
+				THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
+				bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+			assert_success
+			refute_output --partial "statement coverage"
+			assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
+			assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
+			# Not measured is not unreadable, and does not fail the check.
+			assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+			run grep -c -E '^\| \*\*Statements\*\* \| [0-9]' "$GITHUB_OUTPUT"
+			assert_output "0"
+		done
+	done
+}
+
+@test "generate-coverage-comment: an unreadable LCOV file still shows statements as n/a, not as a line value (#1776)" {
+	local file="${BATS_TEST_TMPDIR}/bad.info"
+	printf 'SF:a\nLF:1\nLH:1junk\nend_of_record\n' >"$file"
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="$file" FORMAT=lcov THRESHOLD_LINES=0 \
+		THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | ⚠️ unreadable | 0% |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
+	run grep -c "statement coverage" "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
+@test "generate-coverage-comment: a Vitest summary's statements are its own, not its lines (#1776)" {
+	local format
+	for format in auto istanbul json; do
+		: >"$GITHUB_OUTPUT"
+		run env GITHUB_OUTPUT="$GITHUB_OUTPUT" \
+			COVERAGE_FILE="${FIXTURES_DIR}/vitest/coverage-summary-distinct-statements.json" FORMAT="$format" \
+			THRESHOLD_LINES=80 THRESHOLD_BRANCHES=70 THRESHOLD_FUNCTIONS=80 \
+			bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^lines=86$"
+		assert_file_contains "$GITHUB_OUTPUT" "^branches=72$"
+		assert_file_contains "$GITHUB_OUTPUT" "^functions=90$"
+		assert_file_contains "$GITHUB_OUTPUT" "^statements=82$"
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 82% | - |"
+	done
+}
+
+@test "generate-coverage-comment: a summary's real 0% is a readable 0, not unreadable or n/a (#1776)" {
+	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="${FIXTURES_DIR}/vitest/coverage-summary-0.json" \
+		FORMAT=auto THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
+		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^lines=0$"
+	assert_file_contains "$GITHUB_OUTPUT" "^statements=0$"
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | 0% | - |"
+}
+
+@test "generate-coverage-comment: malformed and unrelated JSON is unreadable, never a 0% pass (#1776)" {
+	local fixture
+	for fixture in coverage/istanbul-summary-malformed.json coverage/not-coverage.json; do
+		: >"$GITHUB_OUTPUT"
+		run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="${FIXTURES_DIR}/${fixture}" FORMAT=auto \
+			THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
+			bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "### 📊 Status: ⚠️ UNREADABLE"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | ⚠️ unreadable | 0% |"
+	done
 }
