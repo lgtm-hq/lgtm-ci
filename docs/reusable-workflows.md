@@ -4542,6 +4542,10 @@ before merging. Pull requests never receive this token.
 Only the version with committed Linux x64 and arm64 SHA-256 digests is accepted.
 The default job timeout is 30 minutes. Use the `docker` egress preset and append
 exact registry or build hosts through `allowed-endpoints` where necessary.
+When enforcing this workflow with branch protection, require both
+`Audit Trivy suppressions` and `Check Trivy suppressions` checks: `Audit` fails
+on scan or runner errors, while `Check` is intentionally skipped on clean runs
+and failed scans so the cleanup job never runs on incomplete results.
 
 ### Vulnerability suppression check (osv-scanner)
 
