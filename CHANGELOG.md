@@ -19,6 +19,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.125.0] - 2026-12-16
+
+### Added
+
+- **security**: audit and prune stale Trivy image suppressions (#1911) (fc40b44)
+- **docker**: honor the caller's root .trivyignore in image scans (#1910) (d9f991c)
+- **tests**: compare Bash and Python ports on shared fixtures (#1905) (b7a9ee4)
+- **tests**: add workflow and composite action YAML queries (#1903) (4933699)
+- **playwright**: expose browser install and apt timeouts (#1900) (c0d6e57)
+- **lintro**: report the effective version and source in CI (#1899) (5fa6190)
+- **test-node**: let callers restrict shared dependency caching (#1891) (e29ca66)
+- **catalog**: `reusable-trivyignore-check` added as `preview`
+
+### Changed
+
+- **sbom**: verify signed release assets before uploading (#1916) (4e17059)
+- **pages**: refuse untrusted triggers in the bundled-site deployer (#1884) (729c60b)
+- **pytest-results**: prove the example's producer, upload and publisher chain for each
+  outcome (#1913) (ce8bb36)
+- **test-shell**: measure the duration shard rollout on hosted PRs (#1915) (a3ba23f)
+- **deps**: update dependency uv to 0.13.16 (patch) (#1914) (321dbb1)
+- **notify**: port Slack and Discord notifications to Python (#1908) (43fbe97)
+- **deps**: update dependency cargo-bins/cargo-binstall to v1.30.0 (minor) (#1466)
+  (761dca5)
+- **deps**: update github-actions (#1420) (c587f42)
+- **deps**: update dependency rust-cross/cargo-xwin to v0.25.0 (minor) (#1868) (975f54b)
+- **release**: supersede stale version PRs when the bump grows (#1898) (f44709f)
+- **test-shell**: balance coverage shards by recorded duration (#1886) (f599e25)
+- **deps**: update dependency nextest-rs/nextest (#1882) (8fc89c3)
+- **deps**: update dependency lgtm-hq/lgtm-ci to 0.124.0 (minor) (#1394) (7b8f89f)
+
+### Deprecated
+
+- **catalog**: input `concurrency-scope` on `reusable-ai-review`,
+  `reusable-build-rust-binaries` (#1352): None: delete the input and set
+  concurrency on the caller (AI review: the per-PR block in
+  docs/reusable-workflows.md; Rust: docs/workflows/testing.md)
+- **catalog**: input `tooling-ref` on `reusable-trivyignore-check`
+  (#995): Delete the input; the tooling checkout follows the workflow
+  pin (`job.workflow_sha`), and a diverging value now fails unless
+  `tooling-ref-allow-divergence` is true (#1368)
+
+### Fixed
+
+- **python-release**: verify PyPI attestations against the build reusable by default
+  (#1912) (3d702fd)
+- **test-summary**: pass the producer's own result from every test facade (#1909)
+  (121ccd2)
+- **deps**: update @anthropic-ai/claude-code to 2.1.348 (#1907) (6af2fd8)
+- **ci**: remove workflow-level concurrency groups from non-deploy reusables (#1904)
+  (81da218)
+- **security-audit**: guard the formatter's stderr and show its warnings (#1902)
+  (6b3c51f)
+- **apt**: soften the notice for a missing harden-runner config (#1901) (ae0030f)
+- **coverage**: state the enforced per-metric thresholds in the coverage comment (#1897)
+  (3b28581)
+- **actions**: track both Bun lockfiles in setup-node (#1892) (41237c9)
+- **coverage**: read Istanbul summaries and drop false LCOV statements (#1890) (78e5630)
+- **vuln-suppression**: isolate PR checks and gate cleanup writes (#1889) (0827209)
+- **docker**: isolate staging digest artifacts by image and platform (#1887) (87603a0)
+- **required-check**: isolate results downloads in runner.temp (#1883) (e581249)
+
 ## [0.124.0] - 2026-12-14
 
 ### Added
@@ -4059,7 +4121,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...HEAD
+[0.125.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.125.0
 [0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
 [0.123.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.123.0
 [0.122.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.121.1...v0.122.0
