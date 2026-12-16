@@ -51,16 +51,24 @@ wrap_changelog_line() {
 	printf '%s' "${out}${current}"
 }
 
-# Escape tag openers in prose. The tag-name boundary excludes URI and email
-# autolinks. Skip Markdown escapes in pairs so an escaped "<" stays escaped.
+# Escape tag openers in prose. Skip Markdown escapes in pairs and consume
+# angle destinations after ]( before scanning for tags. Bare URLs containing
+# placeholders still need code spans since GFM can absorb the backslash.
 escape_changelog_html() {
 	awk '
 		{
-			while (match($0, /\\[\\`<]|`+|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]][^<>]*)?\/?>/)) {
+			while (match($0, /\\<!--|\\[\\`<]|`+|\]\([[:space:]]*<[^<>]*>|<[!?]|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]][^<>]*)?\/?>/)) {
 				printf "%s", substr($0, 1, RSTART - 1)
 				token = substr($0, RSTART, RLENGTH)
 				$0 = substr($0, RSTART + RLENGTH)
-				if (token ~ /^</) {
+				if (token == "\\<!--") {
+					# markdownlint reads even backslash-escaped comment directives.
+					token = "&lt;!--"
+				} else if (token == "<!" || token == "<?") {
+					# Both punctuation marks can also start email autolinks.
+					if ($0 !~ /^[^<>[:space:]@]*@[A-Za-z0-9.-]+>/)
+						token = "&lt;" substr(token, 2)
+				} else if (token ~ /^</) {
 					printf "\\"
 				} else if (token ~ /^`/) {
 					# Only a run of exactly the same length closes a code span.
@@ -75,7 +83,7 @@ escape_changelog_html() {
 			}
 			printf "%s", $0
 		}
-	' <<<"$1"
+	' <<<"${1//$'\n'/ }"
 }
 
 # Format a single commit entry for changelog

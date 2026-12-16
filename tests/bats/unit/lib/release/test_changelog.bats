@@ -90,6 +90,38 @@ teardown() {
 	assert_output "- $subject"
 }
 
+@test "format_commit_entry: keeps comments and processing instructions inert" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" '<!-- markdownlint-disable MD033 --> <?php echo 1 ?>' simple
+	assert_success
+	assert_output '- &lt;!-- markdownlint-disable MD033 --> &lt;?php echo 1 ?>'
+	run format_commit_entry abc1234 fix "" '\<!-- note --> <!DOCTYPE html> <![CDATA[x]]>' simple
+	assert_success
+	assert_output '- &lt;!-- note --> &lt;!DOCTYPE html> &lt;![CDATA[x]]>'
+}
+
+@test "format_commit_entry: preserves punctuation in autolinks, escapes and code" {
+	source "$LIB_DIR/release/changelog.sh"
+	local subject='<!a+b@example.org> <?x@example.org> <https://x.io/?!> \<?php ?> ``<!a> ``` b``'
+	run format_commit_entry abc1234 fix "" "$subject" simple
+	assert_success
+	assert_output "- $subject"
+}
+
+@test "format_commit_entry: keeps a space between records containing tags" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" $'use <name>\nnow' simple
+	assert_success
+	assert_output '- use \<name> now'
+}
+
+@test "format_commit_entry: preserves angle destinations but escapes tags in parentheses" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" 'see [guide](<guide>) or [alt]( <alt> ) and (<raw>)' simple
+	assert_success
+	assert_output '- see [guide](<guide>) or [alt]( <alt> ) and (\<raw>)'
+}
+
 # =============================================================================
 # Line-wrapping tests (issue #417)
 # =============================================================================
