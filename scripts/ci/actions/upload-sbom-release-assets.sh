@@ -9,9 +9,15 @@
 #                       caller checkout, so gh cannot infer it from a git
 #                       remote (#935)
 #   RELEASE_TAG       - Release tag to attach assets to; it must already exist
-#   SBOM_ARTIFACT_DIR - Directory containing downloaded SBOM files
+#   SBOM_ARTIFACT_DIR - Directory containing downloaded SBOM files or raw ZIP
+#   WORKFLOW_REPOSITORY - Owner/repo of the pinned reusable workflows
+#   WORKFLOW_SHA      - Pinned workflow commit (default producer SHA)
+#   GITHUB_RUN_ID     - Signing run unless SOURCE_RUN_ID is set
 #
 # Optional environment variables (#1750; see sbom_release_inputs.py):
+#   SOURCE_RUN_ID           - Original signing run ID for a relayed artifact
+#   PRODUCER_SHA            - Pinned producer SHA if different from WORKFLOW_SHA
+#   SBOM_ARCHIVE            - true when download-artifact skipped decompression
 #   ARTIFACT_NAME            - Artifact name; required when ARTIFACT_ID is empty
 #   ARTIFACT_ID              - Artifact ID the files were downloaded by
 #   EXPECTED_FILES           - Accepted file names (default: the names
@@ -22,7 +28,7 @@
 #                              differ; false (default) fails instead
 #
 # Nothing is written to the release until every check has passed. The files
-# uploaded are the copies sbom_release_plan.py hashed, not the download.
+# uploaded are the copies sbom_release_plan.py hashed and verified with cosign.
 # Publication itself is not atomic: if a gh call fails, files it uploaded
 # before the failure stay on the release, and a failed --clobber replacement
 # can leave the old asset deleted. The job then fails; re-running it with the

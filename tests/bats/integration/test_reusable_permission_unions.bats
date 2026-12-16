@@ -338,7 +338,7 @@ pages: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" \
 		"reusable-sbom-release-upload.yml" \
-		2 \
+		3 \
 		"${PROJECT_ROOT}/docs/reusable-workflows.md"
 	assert_success
 }

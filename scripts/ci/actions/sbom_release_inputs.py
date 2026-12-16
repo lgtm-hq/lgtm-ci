@@ -133,6 +133,13 @@ def report_duplicates(names: list[str], *, label: str) -> bool:
     return bool(clashes)
 
 
+def partner(name: str) -> str:
+    """Return the matching file name for an SBOM or a bundle."""
+    return (
+        name.removesuffix(".bundle") if name.endswith(".bundle") else f"{name}.bundle"
+    )
+
+
 def expected_names() -> list[str]:
     """Return the expected-files list (input or default); fail if malformed."""
     raw = os.environ.get("EXPECTED_FILES", "")
@@ -147,6 +154,12 @@ def expected_names() -> list[str]:
     for name in names:
         if problem := name_problem(name):
             fail(f"expected-files entry '{shown(name)}' {problem}")
+            bad = True
+        elif name not in DEFAULT_EXPECTED:
+            fail(f"expected-files entry '{shown(name)}' is outside the SBOM allowlist")
+            bad = True
+        elif partner(name) not in names:
+            fail(f"expected-files must also allow '{partner(name)}'")
             bad = True
     if report_duplicates(names, label="expected-files") or bad:
         raise CheckError
@@ -198,8 +211,7 @@ def artifact_id_problem(artifact_id: str) -> str | None:
     if artifact_id == "none":
         return (
             "is 'none': reusable-sbom.yml ran in report mode, which outputs no"
-            " artifact ID; leave artifact-id empty and set artifact-name and"
-            " expected-files instead"
+            " signed release artifact; use release-assets mode with sign: true"
         )
     if not ARTIFACT_ID_RE.fullmatch(artifact_id) or int(artifact_id) > MAX_ARTIFACT_ID:
         return f"is not a decimal artifact ID from 1 to {MAX_ARTIFACT_ID}"
@@ -225,6 +237,18 @@ def check_inputs() -> tuple[list[str], dict[str, str] | None, bool]:
     artifact_id = os.environ.get("ARTIFACT_ID", "")
     if artifact_id and (problem := artifact_id_problem(artifact_id)):
         fail(f"artifact-id '{shown(artifact_id)}' {problem}")
+        bad = True
+    source_run = os.environ.get("SOURCE_RUN_ID", "")
+    if source_run and (
+        not ARTIFACT_ID_RE.fullmatch(source_run)
+        or int(source_run) > MAX_ARTIFACT_ID
+        or not artifact_id
+    ):
+        fail("source-run-id requires a safe decimal run ID and relay artifact-id")
+        bad = True
+    producer = os.environ.get("PRODUCER_SHA", "")
+    if producer and not re.fullmatch(r"[a-f0-9]{40}", producer):
+        fail("producer-sha must be a full lowercase commit SHA")
         bad = True
     if not artifact_id and not os.environ.get("ARTIFACT_NAME", ""):
         fail("artifact-name is empty: set artifact-name or artifact-id")

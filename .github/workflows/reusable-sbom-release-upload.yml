@@ -37,14 +37,30 @@ on:
         required: false
         type: string
         default: ""
+      source-run-id:
+        description: >-
+          Attach-only recovery. Require this original signing run ID on every
+          bundle. Relay the original ZIP as a current-run artifact and pass
+          its artifact-id. Empty requires the current run.
+        required: false
+        type: string
+        default: ""
+      producer-sha:
+        description: >-
+          Full commit SHA pinned for reusable-sbom.yml in the trusted caller.
+          Defaults to this uploader's workflow SHA. For recovery set the
+          original producer pin if different. Never take it from an artifact.
+        required: false
+        type: string
+        default: ""
       expected-files:
         description: >-
           Whitespace-separated file names the artifact may contain. Empty
           (default) accepts the names reusable-sbom.yml's release-assets mode
           writes: sbom.spdx.json, sbom.cyclonedx.json, sbom.cyclonedx.xml,
-          sbom.spdx, sbom.syft.json and each one's .bundle. Any other file, a
-          nested path, a symlink or a duplicate name fails before any upload
-          (#1750).
+          sbom.spdx, sbom.syft.json and each one's .bundle. Set a subset
+          of those exact pairs to narrow the list. Every SBOM requires its
+          matching cosign bundle. Other files and nested paths fail (#1750).
         required: false
         type: string
         default: ""
@@ -117,12 +133,12 @@ on:
       egress-preset:
         description: >-
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
-          Accepted presets: github-tooling. Any other name fails (#1623)
-          (default github-tooling). Selected at job start inside every harden-runner
+          Accepted presets: sbom-upload. Any other name fails (#1623)
+          (default sbom-upload). Selected at job start inside every harden-runner
           step, so it is enforced (#913).
         required: false
         type: string
-        default: "github-tooling"
+        default: "sbom-upload"
 
       runner-image:
         description: >-
@@ -164,13 +180,13 @@ env:
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).
-  # lgtm-ci-egress-accepts: github-tooling
+  # lgtm-ci-egress-accepts: sbom-upload
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-
-    {"github-tooling":"github.com:443 api.github.com:443 codeload.github.com:443
+    {"sbom-upload":"github.com:443 api.github.com:443 codeload.github.com:443
     objects.githubusercontent.com:443 raw.githubusercontent.com:443
     release-assets.githubusercontent.com:443 uploads.github.com:443
-    pipelines.actions.githubusercontent.com:443"}
+    pipelines.actions.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443"}
   # lgtm-ci-egress-presets:end
 
 jobs:
@@ -211,7 +227,7 @@ jobs:
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-tooling'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload'],
             inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
@@ -565,7 +581,7 @@ jobs:
         # surface later as an opaque network error. Fail here by name (#913).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-tooling'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -708,6 +724,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}
           ARTIFACT_NAME: ${{ inputs.artifact-name }}
           ARTIFACT_ID: ${{ inputs.artifact-id }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id }}
+          PRODUCER_SHA: ${{ inputs.producer-sha }}
           EXPECTED_FILES: ${{ inputs.expected-files }}
           EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
           REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
@@ -722,6 +740,11 @@ jobs:
           name: ${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}
           artifact-ids: ${{ inputs.artifact-id }}
           path: sbom-artifact
+          # Inspect original ZIP metadata before extraction can flatten
+          # duplicate entries or turn symbolic links into regular files.
+          skip-decompress: true
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Recheck harden-runner agent before Upload SBOM to GitHub Release
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: ${{ success() && steps.verify-harden-runner.outcome == 'success' }}
@@ -830,11 +853,16 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}
           ARTIFACT_NAME: ${{ inputs.artifact-name }}
           ARTIFACT_ID: ${{ inputs.artifact-id }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id }}
+          PRODUCER_SHA: ${{ inputs.producer-sha }}
           EXPECTED_FILES: ${{ inputs.expected-files }}
           EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
           REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
           REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
           SBOM_ARTIFACT_DIR: sbom-artifact
+          SBOM_ARCHIVE: "true"
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/upload-sbom-release-assets.sh
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

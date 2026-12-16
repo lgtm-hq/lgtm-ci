@@ -194,11 +194,11 @@ jobs:
 
 ### SBOM release upload (`reusable-sbom-release-upload.yml`)
 
-`reusable-sbom.yml` no longer contains a `gh release upload`. In both modes it
-leaves the SBOM files behind as a workflow artifact named `artifact-name`, and
-this workflow attaches them to the release. Its default list of accepted file
-names is the release-assets mode's; a report-mode artifact needs
-`expected-files: sbom` (the file is named after its `artifact-name`).
+Run the producer on the release commit, usually on a tag push, and pin both
+workflows to the same full commit SHA. Use `mode: release-assets` with
+`sign: true` (the default). Report mode and unsigned artifacts cannot be
+published here. The upload job needs only `contents: write`. The tag and
+release must already exist when that job runs.
 
 ```yaml
 jobs:
@@ -220,7 +220,7 @@ jobs:
     permissions:
       contents: write
     with:
-      artifact-name: sbom
+      artifact-id: ${{ needs.sbom.outputs.artifact-id }}
       release-tag: ${{ github.ref_name }}
 ```
 
@@ -233,8 +233,10 @@ or newer) on the runner; GitHub-hosted images have it.
 - **Expected names only.** By default the artifact may hold only the names
   release-assets mode writes: `sbom.spdx.json`, `sbom.cyclonedx.json`,
   `sbom.cyclonedx.xml`, `sbom.spdx`, `sbom.syft.json`, and each one's
-  `.bundle`. `expected-files` (whitespace-separated names) replaces that list;
-  a value with no name in it fails. Each of these fails with its own message:
+  `.bundle`. To allow fewer formats, set `expected-files` to a space- or
+  newline-separated subset of complete pairs, for example
+  `sbom.spdx.json sbom.spdx.json.bundle`. A blank list or another name fails.
+  The job checks the raw ZIP directory before extracting files. It rejects
   - a file not on the list, including hidden files;
   - a subdirectory, a symlink or another non-regular file;
   - two names that GitHub would store as the same asset (same name, or the
@@ -244,12 +246,31 @@ or newer) on the runner; GitHub-hosted images have it.
     `A-Z a-z 0-9 . _ -`;
   - a name GitHub would rewrite on upload, such as a trailing `.` or `..`
     inside it (the error says what GitHub would store instead);
-  - a `.bundle` without its SBOM file;
+  - an SBOM without its bundle or a bundle without its SBOM,
   - an empty artifact.
-- **Report mode.** A report-mode artifact holds one file named after its
-  `artifact-name` (`sbom` by default; `anchore/sbom-action` names it that way,
-  not after the local `sbom.json`). Pass `expected-files: sbom`, with the same
-  `artifact-name` on both workflows.
+- **Every pair must verify.** Cosign verifies each staged blob against its
+  Sigstore v0.3 bundle, including the transparency log proof, before any upload.
+  The issuer must be `https://token.actions.githubusercontent.com`. The exact
+  certificate identity is
+  `https://github.com/<tooling-owner>/<tooling-repo>/.github/workflows/reusable-sbom.yml@<sha>`.
+  The tooling repository comes from `job.workflow_repository`. The default SHA
+  is `job.workflow_sha`. If the producer used a different pin, set `producer-sha`
+  to that full lowercase SHA from the trusted caller workflow. Never read the
+  expected pin from the artifact itself.
+- **Signed source.** The certificate must identify the caller repository, the
+  commit behind the release tag (including annotated tags) and the signing run.
+  The verifier checks the Fulcio build signer URI and digest, source repository
+  URI and digest, and run invocation URI (OIDs ending in 9, 10, 12, 13 and 21).
+  Every pair must come from one attempt of the same run. A retry may use an
+  earlier attempt's intact artifact. Missing evidence fails closed.
+  The signed commit is the triggering run's SHA. Checking out another tag
+  inside the producer cannot change that claim. Signatures establish origin and
+  integrity, without proving which target was scanned or SBOM completeness.
+- **Network access.** The default `sbom-upload` preset adds only
+  `tuf-repo-cdn.sigstore.dev:443` to `github-tooling` for Sigstore trust
+  metadata. The installer uses GitHub release downloads. Verification uses
+  bundled evidence and needs no live signing, OIDC or Rekor API access.
+  A custom replacement allowlist must also permit trust metadata.
 - **The release must exist.** `release-tag` (or `github.ref_name`) must be a
   tag name git accepts (`git check-ref-format refs/tags/<tag>`) that does not
   start with `-`, and the release must be readable. An API error fails the job,
@@ -293,9 +314,7 @@ To tie the upload to the bytes your own jobs verified, pass the artifact's ID
 and the digests you computed. `reusable-sbom.yml` outputs `artifact-id` and
 `artifact-name` in release-assets mode. In report mode both are the literal
 `none`, because report mode uploads no artifact the uploader accepts by ID.
-The uploader rejects `artifact-id: none` with a message that says so; a
-report-mode caller leaves `artifact-id` empty and passes the real
-`artifact-name` and `expected-files`. `artifact-id` must be a decimal number
+The uploader rejects `artifact-id: none`. `artifact-id` must be a decimal number
 from 1 to 9007199254740991, the largest that `download-artifact` parses
 exactly.
 
@@ -376,6 +395,68 @@ jobs:
 it up among the newest artifact of each name, so after a full re-run uploaded a
 newer artifact of the same name the old ID is not found and the download
 fails; it never falls back to other bytes.
+
+#### Attach signed SBOMs to an existing release
+
+For recovery, dispatch a trusted workflow with the release tag and the
+original signing run ID. Use the original producer SHA from that run's caller
+workflow. Only the relay job needs `actions: read`. It copies the opaque ZIP
+from this repository into the current run without unpacking or repacking it.
+The writer requires the relay's `artifact-id` when `source-run-id` is set.
+It verifies the same files, signatures and tag commit as a normal upload,
+using that source run ID in place of the recovery run ID.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        required: true
+        type: string
+      source-run-id:
+        required: true
+        type: string
+
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.relay.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source-run-id }}
+          name: sbom
+          path: relay
+          skip-decompress: true
+      - id: relay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: relay/*
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+  attach:
+    needs: relay
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@<sha>
+    permissions:
+      contents: write
+    with:
+      artifact-id: ${{ needs.relay.outputs.artifact-id }}
+      source-run-id: ${{ inputs.source-run-id }}
+      release-tag: ${{ inputs.release-tag }}
+      producer-sha: <original-producer-sha>
+```
+
+Change `name` if the original producer used another artifact name. Expired
+artifacts and unsigned runs cannot be recovered this way. The only release
+mutation is `gh release upload`. It leaves the body, draft, prerelease and
+latest state unchanged. Keep replacement disabled to attach missing files
+only. A moved tag or a mismatch in any pair stops the whole upload.
 
 **Changing a reusable workflow's permissions or inputs does not automatically
 mean `examples/**` and `docs/onboarding.md` need the same change.** Those
