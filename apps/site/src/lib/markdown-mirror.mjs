@@ -128,7 +128,9 @@ function balancedParens(text) {
  * Write a URL as a Markdown link destination that parses back to exactly
  * that URL: bare when it can be (no space, control character, `<`, `>`,
  * backslash or unbalanced parenthesis), else in angle brackets with `\`,
- * `<` and `>` escaped. `bracketed` keeps an author's angle brackets.
+ * `<` and `>` escaped. Ampersands are escaped as `&amp;` in both forms so
+ * character references such as `&copy;` are not decoded twice on a round trip.
+ * `bracketed` keeps an author's angle brackets.
  * A line break cannot appear in a destination and is percent-encoded.
  */
 export function serializeDestination(url, bracketed = false) {
@@ -140,7 +142,8 @@ export function serializeDestination(url, bracketed = false) {
     ![...safe].some((char) => char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f) &&
     !/[<>\\]/.test(safe) &&
     balancedParens(safe);
-  return plain ? safe : `<${safe.replace(/[\\<>]/g, "\\$&")}>`;
+  const escaped = safe.replace(/&/g, "&amp;");
+  return plain ? escaped : `<${escaped.replace(/[\\<>]/g, "\\$&")}>`;
 }
 
 /**

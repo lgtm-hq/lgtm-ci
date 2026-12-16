@@ -283,6 +283,25 @@ describe("Round 3 link regressions", () => {
     const angled = mirrorMarkdown("[a](<getting started.md>)", "docs/README.md", () => null);
     expect(reparsed(angled.text)).toEqual([`${REPO_URL}/blob/main/docs/getting%20started.md`]);
     expect(angled.text.startsWith("[a](<")).toBe(true);
+    // Character references in queries survive a Markdown round trip in both bare and bracketed forms.
+    const bareEntity = mirrorMarkdown(
+      "[g](guide.md?q=&amp;copy;)",
+      "docs/README.md",
+      files("docs/guide.md"),
+    );
+    expect(reparsed(bareEntity.text)).toEqual([`${site}/docs/guide.md?q=&copy;`]);
+    const bracketedEntity = mirrorMarkdown(
+      "[g](<guide.md?q=&amp;copy;>)",
+      "docs/README.md",
+      files("docs/guide.md"),
+    );
+    expect(reparsed(bracketedEntity.text)).toEqual([`${site}/docs/guide.md?q=&copy;`]);
+    const parenEntity = mirrorMarkdown(
+      "[g](guide\\).md?q=&amp;copy;)",
+      "docs/README.md",
+      files("docs/guide).md"),
+    );
+    expect(reparsed(parenEntity.text)).toEqual([`${site}/docs/guide).md?q=&copy;`]);
   });
 
   it("rewrites destinations after CRLF or a lone CR in links, images and definitions", () => {

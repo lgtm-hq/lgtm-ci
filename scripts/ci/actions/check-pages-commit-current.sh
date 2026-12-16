@@ -94,9 +94,11 @@ if [[ "$status" != "ahead" ]]; then
 	superseded "${BRANCH} at ${head} is not ahead of the candidate (${status:-unknown})"
 fi
 
-# "path<TAB>blob sha" of every watched file in one commit, sorted, from the
-# commit's full recursive tree. Returns 3 for a truncated or unreadable tree;
-# the caller fails closed (a message here would vanish into the capture).
+# "blob sha<TAB>path" of every watched file in one commit, sorted, from the
+# commit's full recursive tree. Putting the SHA first preserves tabs inside
+# watched paths; watched paths containing a newline fail closed. Returns 3 for
+# a truncated, unreadable, or unsupported tree; the caller fails closed (a
+# message here would vanish into the capture).
 #
 # It runs on the left of ||, where bash ignores errexit, so every status is
 # checked by hand: the rows go to a file and are printed only when the whole
@@ -110,9 +112,15 @@ watched_tree() {
 		[[ "$(jq -r '.truncated' "$tree_json" 2>/dev/null)" != "false" ]]; then
 		status=3
 	else
-		jq -r '.tree[] | select(.type == "blob") | "\(.path)\t\(.sha)"' "$tree_json" |
-			while IFS=$'\t' read -r path blob; do
-				if watched "$path"; then printf '%s\t%s\n' "$path" "$blob"; fi
+		jq -j '.tree[] | select(.type == "blob") | "\(.sha)\u0000\(.path)\u0000"' "$tree_json" |
+			while IFS= read -r -d '' blob && IFS= read -r -d '' path; do
+				if [[ -z "$blob" || "$blob" == *$'\t'* || "$blob" == *$'\n'* ]]; then
+					exit 3
+				fi
+				if watched "$path"; then
+					if [[ "$path" == *$'\n'* ]]; then exit 3; fi
+					printf '%s\t%s\n' "$blob" "$path"
+				fi
 			done | LC_ALL=C sort >"$rows" || status=3
 	fi
 	if ((status == 0)); then cat "$rows" || status=3; fi
@@ -126,13 +134,18 @@ head_files="$(watched_tree "$head")" || fail "The tree of ${head} ${truncated}"
 if [[ -z "$candidate_files" ]]; then
 	fail "The tree of ${CANDIDATE_SHA} has no file matching CURRENT_PATHS; refusing to judge it"
 fi
-# Paths whose blob differs, or that exist in only one commit: the first list
-# maps path to blob, the second is checked against it and the remainder is
-# what the head deleted.
-changed="$(awk -F '\t' '
-	NF == 0 { next }
-	FNR == NR { blob[$1] = $2; next }
-	{ if (!($1 in blob) || blob[$1] != $2) print $1; delete blob[$1] }
+# Paths whose blob differs, or that exist in only one commit: each line is
+# "<sha>\t<path>" so splitting at the first tab preserves tabs inside paths.
+changed="$(awk '
+	length($0) == 0 { next }
+	{
+		tab = index($0, "\t")
+		if (tab == 0) next
+		sha = substr($0, 1, tab - 1)
+		path = substr($0, tab + 1)
+	}
+	FNR == NR { blob[path] = sha; next }
+	{ if (!(path in blob) || blob[path] != sha) print path; delete blob[path] }
 	END { for (path in blob) print path }
 ' <(printf '%s\n' "$candidate_files") <(printf '%s\n' "$head_files") |
 	LC_ALL=C sort -u | awk 'NR <= 5' | paste -sd ' ' -)"

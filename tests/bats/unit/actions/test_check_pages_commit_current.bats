@@ -177,6 +177,38 @@ _malformed_head_tree() { # one watched blob, a malformed entry, then an added do
 	assert_output "0"
 }
 
+@test "check-pages-commit-current: a tab in a watched filename does not hide a changed blob" {
+	_head "$B"
+	_ahead
+	jq -n '{truncated: false, tree: [{path: "docs/a\tb.md", type: "blob", sha: "1111"}]}' \
+		>"$FIXTURES/tree-${A}.json"
+	jq -n '{truncated: false, tree: [{path: "docs/a\tb.md", type: "blob", sha: "2222"}]}' \
+		>"$FIXTURES/tree-${B}.json"
+	run env MODE=decide bash "$SCRIPT"
+	assert_success
+	assert_output --partial "is not published"
+	run grep -F 'publish=false' "$GITHUB_OUTPUT"
+	assert_success
+	run bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "is superseded"
+}
+
+@test "check-pages-commit-current: a newline in a watched filename fails closed in both modes" {
+	_head "$B"
+	_ahead
+	jq -n '{truncated: false, tree: [{path: "docs/a\nb.md", type: "blob", sha: "1111"}]}' \
+		>"$FIXTURES/tree-${A}.json"
+	jq -n '{truncated: false, tree: [{path: "docs/a\nb.md", type: "blob", sha: "1111"}]}' \
+		>"$FIXTURES/tree-${B}.json"
+	run env MODE=decide bash "$SCRIPT"
+	assert_failure 1
+	run grep -c '^publish=' "$GITHUB_OUTPUT"
+	assert_output "0"
+	run bash "$SCRIPT"
+	assert_failure 1
+}
+
 @test "check-pages-commit-current: rejects malformed input before calling the API" {
 	run env CANDIDATE_SHA=abc bash "$SCRIPT"
 	assert_failure 1
