@@ -1419,6 +1419,23 @@ entries:
       - "Coverage shard matrix"
       - "${{ inputs.job-name }} (shard ${{ matrix.shard }}/${{ inputs.coverage-shards }})"
 
+  - id: reusable-trivyignore-check
+    kind: reusable-workflow
+    tier: preview
+    reason: "No external-fixture run yet"
+    permissions:
+      contents: read
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites:
+      - "Name registry images or a Docker build context. Opted-in cleanup requires a GitHub App
+          with contents and pull requests write access to this repository."
+    limitations:
+      - "Plain CVE policies only. Images without package evidence fail closed."
+    check-names:
+      - "Audit Trivy suppressions"
+      - "Check Trivy suppressions"
+
   - id: reusable-validate
     kind: reusable-workflow
     tier: preview
@@ -2323,6 +2340,7 @@ deprecations:
       - reusable-test-rust-build
       - reusable-test-shell
       - reusable-test-shell-run
+      - reusable-trivyignore-check
       - reusable-validate
       - reusable-validate-action-pinning
       - reusable-vuln-suppression-check

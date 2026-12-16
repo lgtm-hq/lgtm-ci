@@ -37,7 +37,7 @@ BLOCKS: dict[str, Block] = {
     # agent check of every reusable that takes egress-preset (#913, #1624).
     "fail-unknown-egress-preset": Block(
         script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=104,
+        copies=106,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     "prepare-trivyignore": Block(
@@ -52,7 +52,7 @@ BLOCKS: dict[str, Block] = {
     ),
     "install-verified-trivy": Block(
         script="scripts/ci/bootstrap/install-verified-trivy.sh",
-        copies=4,
+        copies=5,
         reason=(
             "on GHES the caller selects the tooling tree, which must not control "
             "Trivy's checksums"
@@ -121,16 +121,16 @@ BLOCKS: dict[str, Block] = {
     # reusable-semantic-pr-title.yml (1), the test family (34; read-only
     # variants included), the Docker, link-check, artifact-report and
     # validate reusables (14), the quality-gate, publish, deploy, security
-    # and PR-automation reusables (37) and the build, release and package
+    # and PR-automation reusables (39) and the build, release and package
     # publishing reusables (24).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=110,
+        copies=112,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=110,
+        copies=112,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
@@ -139,7 +139,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=126,
+        copies=128,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -148,7 +148,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=164,
+        copies=167,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }
