@@ -15,10 +15,11 @@
 #   COVERAGE_BODY       The rich coverage comment (generate-coverage-comment)
 #   TEST_SUMMARY_FILE   The test summary render-test-summary.sh wrote
 #   JOB_RESULT          The producer's result (inputs.job-result)
-#   RESULTS_STATE_FILE  What render-test-summary.sh wrote: a state= line (ok,
-#                       none, unavailable or error) and a verdict= line
-#                       (passed, failed or none). A missing file or line reads
-#                       as neither ok nor passed
+#   RESULTS_STATE_FILE  A state= line from render-test-summary.sh (ok, none,
+#                       unavailable or error) and a verdict= line (passed,
+#                       failed or none) that generate-test-summary.sh appends
+#                       from the counts it rendered. A missing file or line
+#                       reads as neither ok nor passed
 #   COMMENT_OUTPUT      Where to write the combined comment
 #   GITHUB_OUTPUT       mode=coverage (post COVERAGE_BODY alone) or
 #                       mode=combined (post COMMENT_OUTPUT)

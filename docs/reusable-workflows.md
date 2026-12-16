@@ -1612,13 +1612,17 @@ more documents than expected, fails the publisher whatever the result.
 whether or not the table is shown, so a usable coverage report never stands in
 for them: missing results after `success`, or a malformed or miscounted
 download, fail the job. The table is the whole comment only when `job-result`
-is `success` and the counts are real and passing: tests ran and none failed,
-whether they come from results.v1 documents, JUnit reports or the `tests-*`
-inputs. Otherwise the comment is the test summary, with its status, counts or
-diagnostic, and the full table below it under **Coverage status**, threshold
-verdicts included. That covers a `job-result` other than `success`, missing
-results, a document without counts, no counts at all, no tests, and failed
-tests behind a job that succeeded.
+is `success` and the counts are readable and passing: at least one test passed
+and none failed, whether they come from results.v1 documents, JUnit reports or
+the `tests-*` inputs. Otherwise the comment is the test summary, with its
+status, counts or diagnostic, and the full table below it under **Coverage
+status**, threshold verdicts included. That covers a `job-result` other than
+`success`, missing results, a document without counts, no counts at all,
+unreadable counts, no test run (only skipped or Other tests included), and
+failed tests behind a job that succeeded. A results.v1 document that says
+`failed` while no test failed, for example after a nonzero tool exit, shows
+status `RUN FAILED` and says so beside its counts, whatever `job-result`
+says.
 
 **Downloads.** The results documents and the JUnit reports are each
 downloaded into a new, empty directory under the runner's temporary directory,
@@ -1626,10 +1630,11 @@ never into the caller's checkout, so a `results.json` or a `junit-download/`
 report committed there never stands in for a missing upload or completes a
 partial one.
 
-**Without any counts.** `tests-passed`, `tests-failed` and `tests-total`
-default to empty. A caller that leaves all three empty, with no results or
-JUnit source, gave no counts. So does one that sets
-`test-counts-unavailable: true`. The comment keeps `job-result` and says the
+**Without any counts.** The `tests-*` count inputs default to empty. A
+caller that leaves all six empty, with no results or JUnit source, gave no
+counts. So does one that sets `test-counts-unavailable: true`. A given count
+on its own, `tests-skipped: "5"` for example, is measured: a total left empty
+is then the sum of the given counts. The comment keeps `job-result` and says the
 counts are unavailable, with no totals and a `results unavailable` history
 entry, instead of rendering zero tests. Counts given as `0` are measured
 zeroes and render as `No tests ran`.

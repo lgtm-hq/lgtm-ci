@@ -463,11 +463,83 @@ SH
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	assert_file_contains_literal out.md 'Status: ❌ FAILED'
-	# An explicit job result still wins (coverage-threshold wording, etc.).
+	# A failed job result still wins (coverage-threshold wording, etc.); a
+	# green one no longer hides the document's failed conclusion (#1787).
 	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out2.md \
 		bash "$ACTIONS/render-test-summary.sh"
 	assert_success
-	assert_file_contains_literal out2.md 'Status: ✅ PASSED'
+	assert_file_contains_literal out2.md 'Status: ❌ RUN FAILED'
+	assert_file_contains_literal out2.md 'The test run failed with no failed test'
+	assert_file_not_contains out2.md '✅ PASSED'
+	run env RESULTS_FILE=legs/a/results.json TEST_SUITE_NAME=x JOB_RESULT=failure COMMENT_OUTPUT=out3.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_file_contains_literal out3.md 'Status: ❌ FAILED'
+}
+
+@test "render-test-summary: a failed document with no failed test shows RUN FAILED beside its counts (#1787)" {
+	mkdir -p legs/a
+	printf '%s\n' '{"tool":"pytest","status":"failed","counts":{"passed":3,"failed":0,"skipped":0,"total":3},"duration_ms":0,"artifacts":[],"source":{"runner":"run-pytest","version":"unknown"},"exit_code":1}' \
+		>legs/a/results.json
+	run env RESULTS_FILE=legs/a/results.json RESULTS_STATE_FILE=state TEST_SUITE_NAME=x JOB_RESULT=success \
+		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md 'Status: ❌ RUN FAILED'
+	assert_file_contains_literal out.md 'The test run failed (exit code 1) with no failed test'
+	assert_file_contains_literal out.md '### 🧪 3 of 3 run passed (100%)'
+	assert_file_not_contains out.md '✅ PASSED'
+	run cat state
+	assert_output "$(printf 'state=ok\nverdict=failed')"
+}
+
+@test "render-test-summary: skipped, xfail or xpass counts alone keep their rows and history (#1787)" {
+	local given rows history
+	for given in "TESTS_SKIPPED=5|| Skipped | 5 ||0 passed, 0 failed, 5 skipped" \
+		"TESTS_XFAILED=2|| Expected failures | 2 ||0 passed, 0 failed, 2 expected failures" \
+		"TESTS_XPASSED=1|| Unexpected passes | 1 ||0 passed, 0 failed, 1 unexpected pass"; do
+		rows="${given#*|}"
+		history="${rows#*||}"
+		rows="${rows%%||*}|"
+		: >"$GITHUB_OUTPUT"
+		rm -f out.md state
+		run env "${given%%|*}" RESULTS_STATE_FILE=state TEST_SUITE_NAME=x JOB_RESULT=success \
+			COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+		assert_success
+		assert_file_contains_literal out.md "$rows"
+		assert_file_not_contains out.md 'reported no test counts'
+		run cat "$GITHUB_OUTPUT"
+		assert_output "history-summary=${history}"
+		# No test passed, so nothing verifies a pass.
+		run cat state
+		assert_output "$(printf 'state=ok\nverdict=none')"
+	done
+}
+
+@test "render-test-summary: an omitted total is the sum of the rows, a given one stays checked (#1787)" {
+	run env TESTS_PASSED=3 TESTS_FAILED=0 TESTS_XFAILED=2 TEST_SUITE_NAME=x JOB_RESULT=success \
+		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md '| Expected failures | 2 |'
+	assert_file_contains_literal out.md '| **Total** | **5** |'
+	refute_output --partial 'they are ignored'
+	run env TESTS_PASSED=3 TESTS_FAILED=0 TESTS_TOTAL=3 TESTS_XFAILED=2 TEST_SUITE_NAME=x JOB_RESULT=success \
+		COMMENT_OUTPUT=out2.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_output --partial 'tests-xfailed and tests-xpassed add up to more than tests-total'
+	assert_file_not_contains out2.md 'Expected failures'
+}
+
+@test "render-test-summary: the verdict needs a passed test and readable counts; failures win (#1787)" {
+	local given expected
+	for given in "0 0 5 5:none" "0 0 0 5:none" "bad 0 0 5:none" "bad 1 0 3:failed" "3 0 0 3:passed" "2 1 0 3:failed"; do
+		expected="${given#*:}"
+		read -r passed failed skipped total <<<"${given%:*}"
+		run env TESTS_PASSED="$passed" TESTS_FAILED="$failed" TESTS_SKIPPED="$skipped" TESTS_TOTAL="$total" \
+			RESULTS_STATE_FILE=state TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+			bash "$ACTIONS/render-test-summary.sh"
+		assert_success
+		run cat state
+		assert_output "$(printf 'state=ok\nverdict=%s' "$expected")"
+	done
 }
 
 @test "render-test-summary: TESTS_TOTAL_EXCLUDES_SKIPPED still shows a Total that adds up its rows (#1831)" {

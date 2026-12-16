@@ -34,6 +34,17 @@
 #   RESULTS_UNAVAILABLE - Why no test results exist for this run (optional,
 #     #1787): the comment shows no counts and no coverage percentage, only
 #     this sanitised reason; the status still follows JOB_RESULT
+#   RESULTS_DOCUMENT_STATUS, RESULTS_EXIT_CODE - The results.v1 document's
+#     status and exit_code (optional, #1787). A document that says failed while
+#     no test failed (a nonzero tool exit, for example) shows status RUN FAILED
+#     and says so on the build line, whatever JOB_RESULT says, beside its
+#     accurate counts
+#   RESULTS_STATE_FILE - (optional, #1787) receives verdict=passed (readable
+#     counts, at least one passed and none failed), failed (a failed count, or a
+#     failed document) or none (anything else: no tests run, only skipped or
+#     Other, unreadable or unavailable counts), appended for
+#     compose-coverage-summary.sh. A total left empty while other counts are
+#     given is their sum, not 0
 #   RESULTS_UNREADABLE_REASON - Why the counts could not be read (optional,
 #     #1853): shown, sanitised, in place of "No test counts were parsed" when
 #     RESULTS_PARSE_STATUS is not ok; ignored otherwise
@@ -84,10 +95,18 @@ source "$LIB_DIR/github/comment_sanitize.sh"
 # shellcheck source=../lib/testing/coverage/threshold.sh
 source "$LIB_DIR/testing/coverage/threshold.sh"
 
-# Defaults
+# Defaults. A total left empty is not a measured 0 (#1787): it becomes the sum
+# of the other counts once they are read, so an omitted total never discards
+# them as exceeding it. A given total that does not fit keeps the rules below.
+TOTAL_OMITTED="false"
+_given_total="${TESTS_TOTAL:-}"
+[[ -z "${_given_total//[[:space:]]/}" ]] && TOTAL_OMITTED="true"
 TESTS_PASSED="${TESTS_PASSED:-0}"
 TESTS_FAILED="${TESTS_FAILED:-0}"
 TESTS_TOTAL="${TESTS_TOTAL:-0}"
+RESULTS_DOCUMENT_STATUS="${RESULTS_DOCUMENT_STATUS:-}"
+RESULTS_EXIT_CODE="${RESULTS_EXIT_CODE:-}"
+[[ "$RESULTS_EXIT_CODE" =~ ^-?[0-9]{1,6}$ ]] || RESULTS_EXIT_CODE=""
 TESTS_SKIPPED="${TESTS_SKIPPED:-0}"
 # tests-skipped (#1684) takes plain digits only: a sign, decimal point, space
 # or letter would otherwise be stripped into a plausible wrong number. The
@@ -234,6 +253,9 @@ fi
 # shows 8, and the sums below cannot overflow. A longer or malformed count is
 # unreadable there, which shows no totals at all.
 COUNTS_BOUNDED="true"
+if [[ "$TOTAL_OMITTED" == "true" ]] && ((COUNTS_UNREADABLE == 0)); then
+	TESTS_TOTAL=$((TESTS_PASSED + TESTS_FAILED + TESTS_SKIPPED + TESTS_XFAILED + TESTS_XPASSED))
+fi
 
 # Expected failures and unexpected passes that do not fit in the total
 # (#1702): passed + failed + skipped + xfailed + xpassed above total cannot be
@@ -257,6 +279,26 @@ if [[ "$RESULTS_PARSE_STATUS" != "ok" || -n "$RESULTS_INCOMPLETE" || -n "$RESULT
 	((COUNTS_UNREADABLE > 0)); then
 	COUNTS_AVAILABLE="false"
 fi
+# The verdict compose-coverage-summary.sh reads (#1787), from these same
+# validated counts: a readable failed count is authoritative, as is a failed
+# document; a pass needs readable counts with at least one passed test.
+TEST_VERDICT="none"
+if [[ " ${COMMENT_UNREADABLE[*]} " != *" failed "* ]] && ((TESTS_FAILED > 0)); then
+	TEST_VERDICT="failed"
+elif [[ "$RESULTS_DOCUMENT_STATUS" == "failed" ]]; then
+	TEST_VERDICT="failed"
+elif [[ "$COUNTS_AVAILABLE" == "true" ]] && ((TESTS_PASSED > 0 && TESTS_FAILED == 0)); then
+	TEST_VERDICT="passed"
+fi
+if [[ -n "${RESULTS_STATE_FILE:-}" ]]; then
+	printf 'verdict=%s\n' "$TEST_VERDICT" >>"$RESULTS_STATE_FILE"
+fi
+# A failed document with no failed test (#1787), e.g. a nonzero tool exit.
+RUN_FAILED="false"
+if [[ "$RESULTS_DOCUMENT_STATUS" == "failed" ]] && ((TESTS_FAILED == 0)); then
+	RUN_FAILED="true"
+fi
+
 NO_TESTS="false"
 if [[ "$COUNTS_AVAILABLE" == "true" && "$TESTS_TOTAL" -eq 0 &&
 	"$TESTS_FAILED" -eq 0 && "$JOB_RESULT" == "success" ]]; then
@@ -270,6 +312,8 @@ elif ((COUNTS_UNREADABLE > 0)); then
 	TEST_STATUS_TEXT="⚠️ Test counts unreadable"
 elif [[ "$TESTS_FAILED" -gt 0 ]]; then
 	TEST_STATUS_TEXT="❌ Tests failed"
+elif [[ "$RUN_FAILED" == "true" ]]; then
+	TEST_STATUS_TEXT="❌ The test run failed${RESULTS_EXIT_CODE:+ (exit code ${RESULTS_EXIT_CODE})} with no failed test"
 elif [[ -n "$RESULTS_INCOMPLETE" ]]; then
 	TEST_STATUS_TEXT="⚠️ Test counts incomplete"
 elif [[ "$TESTS_TOTAL" -gt 0 ]]; then
@@ -356,6 +400,10 @@ elif [[ "$JOB_RESULT" == "failure" && "$TESTS_FAILED" -eq 0 && "$COVERAGE_BELOW_
 elif [[ "$JOB_RESULT" == "failure" ]] || [[ "$TESTS_FAILED" -gt 0 ]]; then
 	STATUS_EMOJI="❌"
 	STATUS_TEXT="FAILED"
+elif [[ "$RUN_FAILED" == "true" ]]; then
+	# The document's failed conclusion, shown apart from its counts (#1787).
+	STATUS_EMOJI="❌"
+	STATUS_TEXT="RUN FAILED"
 elif [[ "$NO_TESTS" == "true" ]]; then
 	STATUS_EMOJI="⚠️"
 	STATUS_TEXT="NO TESTS"

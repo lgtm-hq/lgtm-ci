@@ -21,8 +21,9 @@
 #                       report carries no coverage).
 #                       With none of the three set the legacy TESTS_* /
 #                       COVERAGE_PERCENT environment is rendered as before,
-#                       unless TESTS_PASSED, TESTS_FAILED and TESTS_TOTAL are
-#                       all empty: no counts were given, which renders as
+#                       unless all six count inputs (TESTS_PASSED, _FAILED,
+#                       _TOTAL, _SKIPPED, _XFAILED, _XPASSED) are empty: no
+#                       counts were given, which renders as
 #                       TEST_COUNTS_UNAVAILABLE does (#1787). A given 0 is a
 #                       measured zero and renders as one
 #   JUNIT_ARTIFACT      (optional) The junit-artifact input: set with an empty
@@ -50,14 +51,13 @@
 #                       the counts are unavailable instead of rendering the
 #                       TESTS_* inputs, so no total or zero-count history is
 #                       shown; with any of them set it is an error
-#   RESULTS_STATE_FILE  (optional) Where to write two lines for
-#                       compose-coverage-summary.sh (#1787), which decides
-#                       from them whether the test summary must be shown above
-#                       a rich coverage table: state=ok, none (no counts
-#                       given), unavailable (no results artifact) or error (a
-#                       document without real counts); and verdict=passed
-#                       (counts with tests run and none failed), failed (a
-#                       failed count or a failed document) or none
+#   RESULTS_STATE_FILE  (optional) Where compose-coverage-summary.sh reads
+#                       whether the test summary must be shown above a rich
+#                       coverage table (#1787): this script writes state=ok,
+#                       none (no counts given), unavailable (no results
+#                       artifact) or error (a document without real counts);
+#                       generate-test-summary.sh appends the verdict from the
+#                       counts it validates and renders
 #   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": the total is passed + failed
 #                       (the Rust reusable's historical total), so no Other
 #                       row shows; the comment's Total row is still the sum
@@ -104,6 +104,9 @@ source "$SCRIPT_DIR/../lib/github/comment_sanitize.sh"
 # Only this script's own reading of a JUnit artifact may set it (#1853): a
 # value an earlier step left in the environment must not reach the comment.
 unset RESULTS_UNREADABLE_REASON
+# Likewise a document's status and exit code (#1787): only a document this
+# script read may set them.
+unset RESULTS_DOCUMENT_STATUS RESULTS_EXIT_CODE
 
 # Keep to a safe character set (#1787): the values reach the job log as
 # workflow-command text and the comment as text. Prints "unknown" when empty.
@@ -130,7 +133,7 @@ _identity() {
 # reason shown.
 _render_without_counts() {
 	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
-	_results_state "$1" none
+	_results_state "$1"
 	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
 		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
 		RESULTS_UNAVAILABLE="$2" JOB_RESULT="$result" \
@@ -156,25 +159,11 @@ render_no_counts() {
 	_render_without_counts none "${why} and it reported no test counts"
 }
 
-# The results state and test verdict for the publisher (#1787); see the
-# header. A file of its own, so the step's outputs stay as they were.
+# The results state for the publisher (#1787); see the header. A file of its
+# own, so the step's outputs stay as they were; the generator appends the
+# verdict.
 _results_state() {
-	[[ -z "${RESULTS_STATE_FILE:-}" ]] || printf 'state=%s\nverdict=%s\n' "$1" "$2" >"$RESULTS_STATE_FILE"
-}
-
-# The verdict over counts: failed when any failed, passed when tests ran and
-# none failed, none otherwise (no tests, or a count that is not a number).
-_count_verdict() {
-	local failed="${1:-0}" total="${2:-0}"
-	if [[ ! "$failed" =~ ^[0-9]{1,9}$ ]]; then
-		printf 'none'
-	elif ((10#$failed > 0)); then
-		printf 'failed'
-	elif [[ "$total" =~ ^[0-9]{1,9}$ ]] && ((10#$total > 0)); then
-		printf 'passed'
-	else
-		printf 'none'
-	fi
+	[[ -z "${RESULTS_STATE_FILE:-}" ]] || printf 'state=%s\n' "$1" >"$RESULTS_STATE_FILE"
 }
 
 if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" && (-n "$RESULTS_FILE" || -n "$RESULTS_DIR" || -n "$JUNIT_DIR") ]]; then
@@ -209,7 +198,8 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 	# empty, so this is checked before anything reads them as numbers. A given
 	# 0 is a measured zero.
 	if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" ||
-		(-z "${TESTS_PASSED:-}" && -z "${TESTS_FAILED:-}" && -z "${TESTS_TOTAL:-}") ]]; then
+		(-z "${TESTS_PASSED:-}${TESTS_FAILED:-}${TESTS_TOTAL:-}" &&
+		-z "${TESTS_SKIPPED:-}${TESTS_XFAILED:-}${TESTS_XPASSED:-}") ]]; then
 		render_no_counts
 	fi
 	# Legacy direct callers of reusable-publish-test-summary.yml still pass
@@ -218,7 +208,7 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 	# environment (GITHUB_ENV) must not reach the generator (#1702), nor
 	# may a RESULTS_UNEXPECTED_PASSES_FILE (#1831).
 	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
-	_results_state ok "$(_count_verdict "${TESTS_FAILED:-}" "${TESTS_TOTAL:-}")"
+	_results_state ok
 	exec bash "$SCRIPT_DIR/generate-test-summary.sh"
 fi
 
@@ -288,6 +278,7 @@ publish_unreadable_reasons() {
 # JUnit artifacts (#1686): one results.v1 leg per artifact, then the
 # RESULTS_DIR path below. A missing or empty artifact fails the job by name.
 junit_coverage=""
+leg_exit_code=""
 if [[ -n "$JUNIT_DIR" ]]; then
 	junit_coverage="${COVERAGE_PERCENT:-}"
 	if [[ ! -d "$JUNIT_DIR" ]]; then
@@ -372,6 +363,10 @@ if [[ -z "$RESULTS_FILE" ]]; then
 		RESULTS_DIR="$RESULTS_DIR" MATRIX_JSON="" \
 		bash "$SCRIPT_DIR/aggregate-results.sh" >/dev/null
 	RESULTS_FILE="${work_dir}/results.json"
+	# The merged document carries no exit code (#1787): the first nonzero one
+	# among the legs, which aggregate-results.sh has validated.
+	leg_exit_code="$(find "$RESULTS_DIR" -type f -name 'results.json' -print0 | LC_ALL=C sort -z |
+		xargs -0 jq -rs '[.[] | .exit_code // 0 | select(. != 0)] | first // ""')"
 else
 	results_v1_validate "$RESULTS_FILE"
 fi
@@ -423,19 +418,16 @@ export RESULTS_INCOMPLETE
 # An errored document (missing or invalid native report) carries no real counts.
 if [[ "$RESULTS_STATUS" == "error" ]]; then
 	RESULTS_PARSE_STATUS="error"
-	_results_state error none
+	_results_state error
 else
 	RESULTS_PARSE_STATUS="ok"
-	# A failed document fails the verdict even with no failed count; a
-	# cut-short run has no verdict over its partial counts.
-	verdict="$(_count_verdict "$TESTS_FAILED" "$TESTS_TOTAL")"
-	if [[ "$RESULTS_STATUS" == "failed" ]]; then
-		verdict="failed"
-	elif [[ -n "$RESULTS_INCOMPLETE" || "$RESULTS_STATUS" != "passed" ]] && [[ "$verdict" == "passed" ]]; then
-		verdict="none"
-	fi
-	_results_state ok "$verdict"
+	_results_state ok
 fi
+# The document's own conclusion (#1787): a failed run with no failed test is
+# shown as such, and fails the verdict.
+RESULTS_DOCUMENT_STATUS="$RESULTS_STATUS"
+RESULTS_EXIT_CODE="${leg_exit_code:-$(jq -r '.exit_code // ""' "$RESULTS_FILE")}"
+export RESULTS_DOCUMENT_STATUS RESULTS_EXIT_CODE
 export RESULTS_PARSE_STATUS
 export TESTS_PASSED TESTS_FAILED TESTS_SKIPPED TESTS_TOTAL COVERAGE_PERCENT
 

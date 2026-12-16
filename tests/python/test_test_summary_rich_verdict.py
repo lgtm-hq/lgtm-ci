@@ -14,10 +14,18 @@ Round 3 of the #1787 review, each case run through ``publisher_run``:
   the producer's status and an unavailable note above the table, with no total
   and no zero-count history; given zeroes still render as measured.
 - ``test-counts-unavailable`` after success keeps its notice above the table.
+
+Round 4: a pass needs a passed test in readable counts, so no tests run, only
+skipped or Other tests, and unreadable counts keep the summary above the
+table, from direct counts, JUnit and results.v1 alike; skipped, expected
+failure or unexpected pass counts given alone keep their rows and history; a
+failed results.v1 document with no failed test never posts two green PASSED
+statuses.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -294,3 +302,165 @@ def test_custom_node_success_keeps_its_no_counts_notice(tmp_path: Path) -> None:
     assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
         "results unavailable"
     )
+
+
+# Round 4: no evidence of a pass keeps the summary; a failed run shows.
+
+SKIPPED_JUNIT = (
+    '<testsuite name="s" tests="2" skipped="2">'
+    '<testcase classname="c" name="a"><skipped/></testcase>'
+    '<testcase classname="c" name="b"><skipped/></testcase>'
+    "</testsuite>\n"
+)
+
+
+def _document(
+    tmp_path: Path, status: str, counts: dict[str, int], **extra: Any
+) -> Path:
+    """Write a results.v1 document with ``counts`` and return its path."""
+    path = tmp_path / f"results-{status}.json"
+    document = {
+        "tool": "pytest",
+        "status": status,
+        "counts": counts,
+        "duration_ms": 0,
+        "artifacts": [],
+        "source": {"runner": "run-pytest", "version": "unknown"},
+    } | extra
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def _assert_summary_kept(run: Run, *expected: str) -> None:
+    """The test summary heads the post; the labelled table follows."""
+    assert_that(run.failed).described_as(run.stderr).is_false()
+    assert_that(run.output("compose", "mode")).is_equal_to("combined")
+    assert_that(run.posted_by).is_equal_to(POST_FILE)
+    assert_that(run.comment).contains(*expected, TABLE_PASSED)
+    assert_that(run.comment.index(expected[0])).is_less_than(
+        run.comment.index(TABLE_PASSED),
+    )
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        pytest.param(
+            {
+                "tests-passed": "0",
+                "tests-failed": "0",
+                "tests-skipped": "5",
+                "tests-total": "5",
+            },
+            ("No tests ran", "| Skipped | 5 |"),
+            id="all-skipped",
+        ),
+        pytest.param(
+            {
+                "tests-passed": "0",
+                "tests-failed": "0",
+                "tests-skipped": "0",
+                "tests-total": "5",
+            },
+            ("No tests ran", "| Other | 5 |"),
+            id="other-only",
+        ),
+        pytest.param(
+            {"tests-passed": "0", "tests-failed": "0", "tests-total": "0"},
+            ("No tests ran",),
+            id="zero-executed",
+        ),
+        pytest.param(
+            {"tests-passed": "bad", "tests-failed": "0", "tests-total": "5"},
+            ("Test counts unreadable",),
+            id="unreadable",
+        ),
+    ],
+)
+def test_direct_counts_without_a_passed_test_keep_the_summary(
+    tmp_path: Path,
+    counts: dict[str, str],
+    expected: tuple[str, ...],
+) -> None:
+    """No passed test, or unreadable counts, on a green job: not the table alone."""
+    run = run_direct(
+        tmp_path / "run",
+        _rich(**counts, **{"job-result": "success"}),
+        _coverage(tmp_path),
+    )
+    _assert_summary_kept(run, *expected)
+
+
+def test_skipped_only_counts_keep_their_rows_and_history(tmp_path: Path) -> None:
+    """tests-skipped alone is a measured count: its rows and history stay."""
+    run = run_direct(
+        tmp_path / "run",
+        _rich(**{"tests-skipped": "5", "job-result": "success"}),
+        _coverage(tmp_path),
+    )
+    _assert_summary_kept(
+        run, "No tests ran", "| Skipped | 5 |", "| **Total** | **5** |"
+    )
+    assert_that(run.comment).does_not_contain("reported no test counts")
+    assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
+        "0 passed, 0 failed, 5 skipped"
+    )
+
+
+def test_all_skipped_junit_report_keeps_the_summary(tmp_path: Path) -> None:
+    """A JUnit report whose cases were all skipped is no pass."""
+    artifacts = _coverage(tmp_path) | {
+        "reports": {"report.xml": _xml(tmp_path, "skipped.xml", SKIPPED_JUNIT)}
+    }
+    run = run_direct(
+        tmp_path / "run",
+        _rich(**{"junit-artifact": "reports", "job-result": "success"}),
+        artifacts,
+    )
+    _assert_summary_kept(run, "No tests ran", "| Skipped | 2 |")
+
+
+def test_all_skipped_results_document_keeps_the_summary(tmp_path: Path) -> None:
+    """A results.v1 document with only skipped tests is no pass."""
+    document = _document(
+        tmp_path, "passed", {"passed": 0, "failed": 0, "skipped": 4, "total": 4}
+    )
+    artifacts = _coverage(tmp_path) | {"ui-results": {"results.json": document}}
+    given = _rich(
+        **{
+            "results-artifact-pattern": "ui-results",
+            "results-expected-count": "1",
+            "job-result": "success",
+        }
+    )
+    run = run_direct(tmp_path / "run", given, artifacts)
+    _assert_summary_kept(run, "No tests ran", "| Skipped | 4 |")
+
+
+def test_failed_run_with_no_failed_test_never_posts_two_green_statuses(
+    tmp_path: Path,
+) -> None:
+    """status failed, exit code 1, 3 of 3 passed, green job: RUN FAILED shows."""
+    document = _document(
+        tmp_path,
+        "failed",
+        {"passed": 3, "failed": 0, "skipped": 0, "total": 3},
+        exit_code=1,
+    )
+    artifacts = _coverage(tmp_path) | {"ui-results": {"results.json": document}}
+    given = _rich(
+        **{
+            "results-artifact-pattern": "ui-results",
+            "results-expected-count": "1",
+            "job-result": "success",
+        }
+    )
+    run = run_direct(tmp_path / "run", given, artifacts)
+    _assert_summary_kept(
+        run,
+        "### 📊 Status: ❌ RUN FAILED",
+        "The test run failed (exit code 1) with no failed test",
+        "### 🧪 3 of 3 run passed (100%)",
+    )
+    assert_that(run.comment.count("✅ PASSED")).is_less_than_or_equal_to(1)
+    assert_that(run.comment).does_not_contain("### 📊 Status: ✅ PASSED")

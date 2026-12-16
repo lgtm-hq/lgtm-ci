@@ -15,30 +15,30 @@ on:
       tests-passed:
         description: >-
           Number of tests passed. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with tests-passed,
-          tests-failed and tests-total all empty means no counts were given:
-          the comment keeps job-result and says the counts are unavailable,
-          as test-counts-unavailable does (#1787). "0" is a measured zero
+          junit-artifact. Empty (the default) with all six tests-* counts
+          empty means no counts were given: the comment keeps job-result and
+          says the counts are unavailable, as test-counts-unavailable does
+          (#1787). "0" is a measured zero
         required: false
         type: string
         default: ""
       tests-failed:
         description: >-
           Number of tests failed. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with tests-passed,
-          tests-failed and tests-total all empty means no counts were given:
-          the comment keeps job-result and says the counts are unavailable,
-          as test-counts-unavailable does (#1787). "0" is a measured zero
+          junit-artifact. Empty (the default) with all six tests-* counts
+          empty means no counts were given: the comment keeps job-result and
+          says the counts are unavailable, as test-counts-unavailable does
+          (#1787). "0" is a measured zero
         required: false
         type: string
         default: ""
       tests-total:
         description: >-
           Total number of tests. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with tests-passed,
-          tests-failed and tests-total all empty means no counts were given:
-          the comment keeps job-result and says the counts are unavailable,
-          as test-counts-unavailable does (#1787). "0" is a measured zero
+          junit-artifact. Empty (the default) with all six tests-* counts
+          empty means no counts were given: the comment keeps job-result and
+          says the counts are unavailable, as test-counts-unavailable does
+          (#1787). "0" is a measured zero
         required: false
         type: string
         default: ""
