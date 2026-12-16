@@ -220,12 +220,33 @@ when `signer-workflow` is omitted or empty, so the documented layout needs no
 signer input. It never falls back to `--signer-repo`, which would accept any
 workflow of the signer repository.
 
-Set `signer-workflow` only when another workflow attests the distributions:
+Set `signer-workflow` only when another workflow attests the distributions.
+A workflow of the calling repository is written as its path; the action
+prefixes the caller:
 
-- a workflow of the calling repository, as `.github/workflows/<file>` (the
-  action prefixes the caller) or `owner/repo/.github/workflows/<file>`;
-- a fork or a copy under another namespace, as the path of its own
-  `reusable-build-python-dist.yml`.
+```yaml
+- name: Prepare PyPI upload
+  uses: lgtm-hq/lgtm-ci/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
+  with:
+    signer-workflow: .github/workflows/publish.yml
+```
+
+A fork or a copy under another namespace names its own build reusable in
+full, `owner/repo/.github/workflows/<file>`:
+
+```yaml
+- name: Prepare PyPI upload
+  uses: <owner>/<repo>/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
+  with:
+    signer-workflow: <owner>/<repo>/.github/workflows/reusable-build-python-dist.yml
+```
+
+The value may start with a host (`github.com/owner/repo/...`) and may end in
+a ref pin, `@refs/...` or `@<full commit SHA>`, which the attestation must
+then carry exactly. The workflow file is matched exactly: a pin on
+`build.yml` never admits `build.yml.extra.yml`. Any other shape, such as a URL
+with a scheme, a nested path or a value with whitespace, fails before
+`gh attestation verify` runs.
 
 An attestation signed by any other workflow, or built from another
 repository, fails verification and nothing is uploaded. Callers that pass the

@@ -2,12 +2,19 @@
 # SPDX-License-Identifier: MIT
 # Fake `gh attestation verify` for tests/python/test_pypi_default_signer.py.
 #
-# Applies gh's identity rules to FAKE_GH_LEDGER, one tab-separated line per
-# attestation: file basename, certificate SAN (the signing workflow), source
-# repository. The SAN must start with https://github.com/<signer-workflow>
-# (a host prefix is kept), else https://github.com/<signer-repo>/, else
-# https://github.com/<repo>/ when neither flag is given; the source repository
-# must equal --repo. Each call is appended to FAKE_GH_CALLS.
+# Applies the identity rules of gh 2.107.0 (pkg/cmd/attestation/verify/
+# policy.go) to FAKE_GH_LEDGER, one tab-separated line per attestation: file
+# basename, certificate SAN (the signing workflow and its ref), source
+# repository. The source repository must equal --repo, and the SAN must match:
+#   --signer-workflow W  https://W when W starts with a dotted host, else
+#                        https://github.com/W; anchored at both ends. A W that
+#                        ends in @refs/... or @<hex> must equal the SAN; any
+#                        other W allows exactly one optional @refs/... or
+#                        @<hex> suffix, so build.yml never admits
+#                        build.yml.extra.yml.
+#   --signer-repo R      case-insensitive prefix https://github.com/R/
+#   neither              case-insensitive prefix https://github.com/<repo>/
+# Each call is appended to FAKE_GH_CALLS.
 set -euo pipefail
 
 printf '%s\n' "$*" >>"${FAKE_GH_CALLS:?FAKE_GH_CALLS is required}"
@@ -36,19 +43,36 @@ if [[ -z "$repo" ]]; then
 	echo "fake gh: --repo is required" >&2
 	exit 2
 fi
-if [[ -n "$signer_workflow" ]]; then
-	[[ "$signer_workflow" == github.com/* ]] || signer_workflow="github.com/${signer_workflow}"
-	prefix="https://${signer_workflow}"
-elif [[ -n "$signer_repo" ]]; then
-	prefix="https://github.com/${signer_repo}/"
-else
-	prefix="https://github.com/${repo}/"
-fi
+ref_pattern='^(refs/.*|[0-9a-fA-F]+)$'
+# Succeed when SAN $1 satisfies the policy.
+san_matches() {
+	local san="$1" url prefix
+	if [[ -n "$signer_workflow" ]]; then
+		if [[ "$signer_workflow" =~ ^[a-zA-Z0-9-]+\.[a-zA-Z0-9-]+ ]]; then
+			url="https://${signer_workflow}"
+		else
+			url="https://github.com/${signer_workflow}"
+		fi
+		[[ "$san" == "$url" ]] && return 0
+		if [[ "$url" =~ @(refs/.*|[0-9a-fA-F]+)$ ]]; then
+			return 1
+		fi
+		[[ "$san" == "$url@"* && "${san#"$url@"}" =~ $ref_pattern ]]
+		return
+	fi
+	if [[ -n "$signer_repo" ]]; then
+		prefix="https://github.com/${signer_repo}/"
+	else
+		prefix="https://github.com/${repo}/"
+	fi
+	local lower_san="${san,,}" lower_prefix="${prefix,,}"
+	[[ "$lower_san" == "$lower_prefix"* ]]
+}
 name="$(basename "$file")"
 while IFS=$'\t' read -r subject san source; do
-	if [[ "$subject" == "$name" && "$source" == "$repo" && "$san" == "$prefix"* ]]; then
+	if [[ "$subject" == "$name" && "$source" == "$repo" ]] && san_matches "$san"; then
 		exit 0
 	fi
 done <"${FAKE_GH_LEDGER:?FAKE_GH_LEDGER is required}"
-echo "fake gh: no attestation of ${name} from ${repo} signed by ${prefix}" >&2
+echo "fake gh: no attestation of ${name} from ${repo} matches the signer policy" >&2
 exit 1

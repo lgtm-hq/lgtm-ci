@@ -56,8 +56,10 @@ inputs:
       the calling repository is still required as the source. Set it only
       for distributions attested by another workflow: a path in the calling
       repository (`.github/workflows/publish.yml`) or a full
-      `owner/repo/.github/workflows/<file>` (a fork or copy under another
-      namespace names its own build reusable).
+      `[host/]owner/repo/.github/workflows/<file>` (a fork or copy under
+      another namespace names its own build reusable), optionally pinned with
+      `@refs/...` or `@<full commit SHA>`. Any other shape fails before gh
+      runs.
     required: false
     default: ""
 

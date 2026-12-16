@@ -312,6 +312,83 @@ def test_wrong_signer_or_source_is_rejected(
     assert_that(output).does_not_contain("attestations-verified=")
 
 
+CALLER_BUILD = f"{CALLER_REPO}/.github/workflows/build.yml"
+CALLER_BUILD_URL = f"https://github.com/{CALLER_BUILD}"
+OBJECT_ID = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize(
+    ("signer_value", "san", "verified"),
+    [
+        pytest.param(
+            "",
+            f"https://github.com/{BUILD_SIGNER}.extra.yml@refs/heads/main",
+            False,
+            id="default-vs-same-prefix-workflow",
+        ),
+        pytest.param(
+            CALLER_BUILD,
+            f"{CALLER_BUILD_URL}.extra.yml@refs/heads/main",
+            False,
+            id="override-vs-same-prefix-workflow",
+        ),
+        pytest.param(
+            ".github/workflows/build.yml",
+            f"{CALLER_BUILD_URL}.extra.yml@refs/heads/main",
+            False,
+            id="caller-local-vs-same-prefix-workflow",
+        ),
+        pytest.param(
+            CALLER_BUILD,
+            f"{CALLER_BUILD_URL}@refs/heads/main",
+            True,
+            id="unpinned-accepts-any-ref",
+        ),
+        pytest.param(
+            f"{CALLER_BUILD}@refs/heads/main",
+            f"{CALLER_BUILD_URL}@refs/heads/main",
+            True,
+            id="ref-pin-exact",
+        ),
+        pytest.param(
+            f"{CALLER_BUILD}@refs/heads/main",
+            f"{CALLER_BUILD_URL}@refs/tags/v1.0.0",
+            False,
+            id="ref-pin-vs-other-ref",
+        ),
+        pytest.param(
+            f"{CALLER_BUILD}@refs/heads/main",
+            f"{CALLER_BUILD_URL}@refs/heads/main@refs/heads/attacker",
+            False,
+            id="ref-pin-vs-appended-ref",
+        ),
+        pytest.param(
+            f"{CALLER_BUILD}@{OBJECT_ID}",
+            f"{CALLER_BUILD_URL}@{OBJECT_ID}",
+            True,
+            id="object-id-pin-exact",
+        ),
+    ],
+)
+def test_signer_pin_matches_exact_workflow_and_ref(
+    signer_value: str,
+    san: str,
+    verified: bool,
+    evaluator: Evaluator,
+    workspace: Path,
+) -> None:
+    """A pin admits only its own workflow file and, when pinned, only its ref."""
+    step_env = _running_env(
+        evaluator, {"require-attestation": "true", "signer-workflow": signer_value}
+    )
+    result, calls, output = _run_verify(workspace, step_env, _ledger(san))
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(
+        0 if verified else 1
+    )
+    assert_that("attestations-verified=2" in output).is_equal_to(verified)
+    assert_that(calls.splitlines()).is_length(len(DIST_FILES))
+
+
 def test_optional_attestation_skips_verification(evaluator: Evaluator) -> None:
     """require-attestation: false still skips the verify step entirely."""
     inputs = _inputs({"require-attestation": "false"})

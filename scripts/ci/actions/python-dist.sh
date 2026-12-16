@@ -46,11 +46,23 @@ _validate_working_directory() {
 # (#1226). The caller stays bound through `--repo`.
 PYPI_BUILD_SIGNER_WORKFLOW="lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml"
 
+# The whole accepted --signer-workflow shape, anchored at both ends:
+#   host/      optional, with a dot, and no scheme (gh adds https:// itself and
+#              treats a dotted first component as the host)
+#   owner/     starts with a letter or digit, so never a flag such as --x
+#   repo/      letters, digits, ".", "_" and "-"
+#   .github/workflows/<file>.yml|.yaml  one filename: Actions loads workflows
+#              only from that directory itself, so no nested path
+#   @ref       optional pin: refs/... or a full 40- or 64-digit object ID; gh
+#              then requires that exact ref (cli/cli v2.107.0 policy.go)
+# No component admits whitespace or control characters.
+SIGNER_WORKFLOW_PATTERN='^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/)?[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9._-]+)/\.github/workflows/[^/@[:space:][:cntrl:]]+\.ya?ml(@(refs/[[:graph:]]+|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}))?$'
+
 # Print the `gh attestation verify --signer-workflow` value for the
 # signer-workflow input $1 of the calling repository $2. Empty or blank (the
 # input omitted or set to "") is the build reusable. A path inside the caller,
-# `.github/workflows/<file>`, is qualified with the caller; any other value
-# must already name `[host/]owner/repo/.github/workflows/<file>`.
+# `.github/workflows/<file>`, is qualified with the caller first; the result
+# must then match SIGNER_WORKFLOW_PATTERN, or nothing reaches gh.
 _resolve_signer_workflow() {
 	local signer="$1"
 	local repository="$2"
@@ -61,12 +73,13 @@ _resolve_signer_workflow() {
 		printf '%s\n' "$PYPI_BUILD_SIGNER_WORKFLOW"
 		return 0
 	fi
-	signer="${signer#/}"
-	if [[ "$signer" == .github/workflows/?* ]]; then
-		signer="${repository}/${signer}"
+	if [[ "$signer" == .github/workflows/* || "$signer" == /.github/workflows/* ]]; then
+		signer="${repository}/${signer#/}"
 	fi
-	if [[ "$signer" != ?*/?*/.github/workflows/?* ]]; then
-		log_error "signer-workflow '${signer}' must be .github/workflows/<file> or [host/]owner/repo/.github/workflows/<file>"
+	if [[ ! "$signer" =~ $SIGNER_WORKFLOW_PATTERN ]] ||
+		[[ "${BASH_REMATCH[3]}" == "." || "${BASH_REMATCH[3]}" == ".." ]]; then
+		log_error "signer-workflow '${signer}' must be .github/workflows/<file> or" \
+			"[host/]owner/repo/.github/workflows/<file>, optionally @refs/... or @<full commit SHA>"
 		return 1
 	fi
 	printf '%s\n' "$signer"

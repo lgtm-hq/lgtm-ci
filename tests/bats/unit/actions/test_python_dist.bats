@@ -580,19 +580,69 @@ BUILD_SIGNER="lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml"
 	refute_output --partial "${BUILD_SIGNER}"
 }
 
-@test "python-dist verify-attestations: rejects a signer that names no workflow path before calling gh" {
+# Run verify-attestations once per SIGNER_WORKFLOW value and require each to
+# fail input validation before gh is ever invoked or a count is written.
+_assert_signer_rejected_before_gh() {
+	local value
 	_make_dist
 	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
-	local value
-	for value in "publish.yml" "lgtm-hq/example" ".github/workflows/" "lgtm-hq/.github/workflows/publish.yml"; do
-		GITHUB_REPOSITORY=lgtm-hq/example SIGNER_WORKFLOW="$value" STEP=verify-attestations \
+	for value in "$@"; do
+		GITHUB_REPOSITORY=example/pkg SIGNER_WORKFLOW="$value" STEP=verify-attestations \
 			run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
 		assert_failure
 		assert_output --partial "must be .github/workflows/<file> or [host/]owner/repo/.github/workflows/<file>"
+		[ ! -e "${BATS_TEST_TMPDIR}/bin/.calls" ]
+		run grep 'attestations-verified=' "$GITHUB_OUTPUT"
+		assert_failure
 	done
-	[ ! -e "${BATS_TEST_TMPDIR}/bin/.calls" ]
-	run grep 'attestations-verified=' "$GITHUB_OUTPUT"
-	assert_failure
+}
+
+@test "python-dist verify-attestations: rejects a signer that names no workflow path before calling gh" {
+	_assert_signer_rejected_before_gh "publish.yml" "example/pkg" ".github/workflows/" \
+		"example/.github/workflows/publish.yml" "example/pkg/.github/workflows/build"
+}
+
+@test "python-dist verify-attestations: rejects schemes, flags, whitespace and nested paths before calling gh" {
+	_assert_signer_rejected_before_gh \
+		"https://github.com/example/pkg/.github/workflows/build.yml" \
+		"--example/pkg/.github/workflows/build.yml" \
+		".github/workflows/build.yml --source-ref refs/heads/main" \
+		"example/pkg/.github/workflows/nested/build.yml" \
+		".github/workflows/nested/build.yml" \
+		$'example/pkg/.github/workflows/bu\tild.yml' \
+		"example/../.github/workflows/build.yml" \
+		"host.example/extra/example/pkg/.github/workflows/build.yml"
+}
+
+@test "python-dist verify-attestations: rejects a ref pin that is neither refs/... nor a full object ID" {
+	_assert_signer_rejected_before_gh \
+		"example/pkg/.github/workflows/build.yml@main" \
+		"example/pkg/.github/workflows/build.yml@abc1234" \
+		"example/pkg/.github/workflows/build.yml@" \
+		"example/pkg/.github/workflows/build.yml@refs/"
+}
+
+@test "python-dist verify-attestations: passes valid ref pins through to gh unchanged" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	local sha1=0123456789abcdef0123456789abcdef01234567
+	local sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+	local value expected
+	for value in \
+		".github/workflows/publish.yml@refs/heads/main" \
+		"example/pkg/.github/workflows/publish.yml@refs/tags/pkg@1.2.3" \
+		"github.com/example/pkg/.github/workflows/publish.yaml@${sha1}" \
+		"example/pkg.js/.github/workflows/publish.yml@${sha256}"; do
+		expected="$value"
+		[[ "$expected" == .github/* ]] && expected="example/pkg/${expected}"
+		rm -f "${BATS_TEST_TMPDIR}/bin/.calls"
+		GITHUB_REPOSITORY=example/pkg SIGNER_WORKFLOW="$value" STEP=verify-attestations \
+			run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+		assert_success
+		run grep -cxF -- "attestation verify dist/pkg-1.0.0.tar.gz --repo example/pkg --signer-workflow ${expected}" \
+			"${BATS_TEST_TMPDIR}/bin/.calls"
+		assert_output "1"
+	done
 }
 
 @test "python-dist verify-attestations: a wrong-signer rejection names the signer and sets no count" {
