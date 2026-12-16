@@ -23,6 +23,9 @@ lgtm-ci tooling checkout. Supports native per-platform split builds
 detached-container health check gating the final manifest merge. See
 [Docker workflow inputs](../reusable-workflows.md#docker-workflow-inputs)
 for caller examples (push, PR validation, health checks).
+When scanning, all paths honor the caller's root `.trivyignore` at the
+triggering commit. See the [suppression contract](../workflow-contract.md#docker-trivy-suppressions)
+for file restrictions and the coordinated audit rollout.
 
 ```yaml
 jobs:

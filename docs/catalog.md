@@ -184,6 +184,7 @@ Docker Build (multi-platform)
 
 **Prerequisites:**
 
+- With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`
 - Grant the caller job every scope listed under Permissions, also for `push: false`: GitHub validates the union statically. A caller that only validates can call `reusable-docker-multiplatform-validate` with `contents: read` instead (#1081)
 
 **Limitations:**
@@ -205,6 +206,7 @@ Docker Build (multi-platform, validate)
 
 **Prerequisites:**
 
+- With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`
 - Pass the per-platform `matrix` (platform, slug, runner, qemu per entry), as `reusable-docker.yml`'s classify job does; arm64 legs need an arm64 runner such as `ubuntu-24.04-arm`
 - Nothing is pushed, signed, attested or uploaded to code scanning. With `scan: true` the Trivy SARIF (or a `no-sarif.txt` marker when the scan never ran) is the artifact `<artifact-prefix>-trivy-sarif-<slug>` (default prefix `docker`); upload it from a job with `security-events: write` if you want it in code scanning
 
@@ -678,6 +680,10 @@ Docker Build and Push
 - **Check names:** `Classify Platforms`, `Docker build / Build and Push`, `Docker build / Vulnerability Scan`, `Docker multi-platform / Validate / Docker build per platform`, `Docker multi-platform / Validate / Validation Summary`, `Docker multi-platform / Upload Trivy scan results`, `Docker multi-platform / Publish / Docker build per platform`, `Docker multi-platform / Publish / Docker verify per platform`, `Docker multi-platform / Publish / Docker health check per platform`, `Docker multi-platform / Publish / Merge Manifests`, `Docker multi-platform / Publish / Vulnerability Scan`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
+**Prerequisites:**
+
+- With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`
+
 #### `reusable-docker-build`
 
 Docker Build (single-platform)
@@ -692,6 +698,10 @@ Docker Build (single-platform)
 - **Package managers:** —
 - **Check names:** `Build and Push`, `Vulnerability Scan`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
+
+**Prerequisites:**
+
+- With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`
 
 #### `reusable-docker-smoke-test`
 
@@ -1247,6 +1257,10 @@ Docker Build (multi-platform, publish)
 - **Package managers:** —
 - **Check names:** `Docker build per platform`, `Docker verify per platform`, `Docker health check per platform`, `Merge Manifests`, `Vulnerability Scan`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
+
+**Prerequisites:**
+
+- With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`
 
 #### `reusable-ghcr-cleanup`
 

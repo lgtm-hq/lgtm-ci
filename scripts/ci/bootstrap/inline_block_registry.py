@@ -40,6 +40,16 @@ BLOCKS: dict[str, Block] = {
         copies=104,
         reason=("it runs after harden-runner, before any checkout"),
     ),
+    "prepare-trivyignore": Block(
+        script="scripts/ci/bootstrap/prepare-trivyignore.sh",
+        copies=4,
+        reason="caller-selected tooling must not choose the policy checkout directory",
+    ),
+    "resolve-trivyignore": Block(
+        script="scripts/ci/bootstrap/resolve-trivyignore.sh",
+        copies=4,
+        reason="caller-selected tooling must not decide which suppressions reach Trivy",
+    ),
     "install-verified-trivy": Block(
         script="scripts/ci/bootstrap/install-verified-trivy.sh",
         copies=4,

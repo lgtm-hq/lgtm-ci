@@ -3943,6 +3943,13 @@ jobs:
 
 ### Docker workflow inputs
 
+With `scan: true`, local and published image scans honor the caller's optional
+root `.trivyignore` from the triggering commit (`github.sha`). Commit one
+finding ID per line and explain each exception in a comment. Trivy still
+reports unfixed findings unless explicitly listed.
+Coordinate rollout with the [suppression audit](workflow-contract.md#docker-trivy-suppressions)
+in #651.
+
 On GitHub-hosted Linux, Docker setup gives harden-runner's
 `/home/agent/agent.status` 60 seconds to report exactly `Initialized`, then checks
 Docker once with a 10-second deadline. Setup verifies GNU coreutils, preferring
