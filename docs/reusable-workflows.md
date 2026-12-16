@@ -4458,6 +4458,91 @@ Live canaries require provisioned credentials and operator approval; offline tes
 alone do not prove live OAuth refresh, billing, endpoint or posted-review behavior.
 See [the migration guide](migration/v0.79.md).
 
+### Trivy image suppression check
+
+Use `reusable-trivyignore-check.yml` alongside the Docker image gate when
+rolling out caller suppression support (#626). Adopt both changes together.
+The gate can silently skip a fixed CVE or an entry that no longer matches.
+This independent audit scans without suppressions, including unfixed packages
+and all severities. It leaves the OSV workflow and existing gates unchanged.
+
+Run on a schedule to catch database updates. On a digest-bump pull request,
+build from the proposed Dockerfile so the audit sees the new base. Replace
+`<sha>` with the full commit SHA of a release containing the workflow.
+
+```yaml
+"on":
+  schedule:
+    - cron: "17 4 * * 1"
+  pull_request:
+    paths: ["Dockerfile", ".trivyignore"]
+
+permissions: {}
+
+jobs:
+  proposed-image:
+    if: github.event_name == 'pull_request'
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-trivyignore-check.yml@<sha>
+    permissions:
+      contents: read
+    with:
+      build-context: "."
+      dry-run: true
+
+  scheduled-audit:
+    if: github.event_name == 'schedule'
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-trivyignore-check.yml@<sha>
+    permissions:
+      contents: read
+    with:
+      images: |
+        ghcr.io/example/service:stable
+        ghcr.io/example/worker:stable
+      auto-prune: true
+    secrets:
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
+
+Name every image covered by the policy. Prefer immutable digests where possible.
+`images` accepts whitespace-separated registry references. `build-context`
+adds one local Docker build from a repository directory containing a Dockerfile.
+The build uses `--pull` and never pushes. The scan covers the runner's platform
+only. Use public images or registries already accessible to the runner.
+Run untrusted builds on isolated GitHub-hosted runners and pass no write secrets.
+
+The job summary reports each CVE once across every image and package.
+
+| Verdict | Evidence                      | Action                                             |
+| ------- | ----------------------------- | -------------------------------------------------- |
+| invalid | Any match has a fixed version | Fail the check and keep the entry for review.      |
+| stale   | No match in any complete scan | Offer removal in a cleanup PR when enabled.        |
+| valid   | Every match is unfixed        | Keep the entry. This corresponds to active in OSV. |
+
+`config-path` defaults to the root `.trivyignore` at the triggering SHA.
+A missing file or one without CVEs skips installation and scanning. Use a
+plain repository-relative path and one CVE per line. Blank lines, comments,
+other advisory IDs and optional `exp:YYYY-MM-DD` annotations are accepted.
+The audit judges fix availability independently of expiry or review age (#714).
+Cleanup removes all copies of stale CVEs and keeps comment blocks, including
+the text of trailing comments. An unsafe path, workflow command marker, scan
+failure, unexpected diagnostic or incomplete package inventory fails the run
+before cleanup. Images without a package inventory cannot prove absence.
+
+The default is report only. `dry-run: true` overrides `auto-prune: true`.
+Invalid entries fail in either mode, even alongside stale entries. Only a
+schedule or a push or manual dispatch on the exact default branch can open a PR.
+Cleanup checks the default branch still points to the audited SHA. A separate
+job mints a GitHub App token scoped to the current repository with contents and
+pull requests write permissions. Use a dedicated App without ruleset bypass.
+Its signed cleanup commit and PR can start workflows. Review image coverage
+before merging. Pull requests never receive this token.
+
+`trivy-version` optionally asserts the expected release (with or without `v`).
+Only the version with committed Linux x64 and arm64 SHA-256 digests is accepted.
+The default job timeout is 30 minutes. Use the `docker` egress preset and append
+exact registry or build hosts through `allowed-endpoints` where necessary.
+
 ### Vulnerability suppression check (osv-scanner)
 
 `reusable-vuln-suppression-check.yml` installs `osv-scanner` directly (no Docker),

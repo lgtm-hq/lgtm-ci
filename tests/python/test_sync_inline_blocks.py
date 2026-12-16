@@ -214,7 +214,7 @@ def test_check_fails_when_a_marker_pair_is_removed(
     _edit(target, f"          {END}\n", "")
     assert_that(sync.main(argv=["--check"])).is_equal_to(1)
     err = capsys.readouterr().err
-    assert_that(err).contains(f"expected 4 copies of {TRIVY}, found 3")
+    assert_that(err).contains(f"expected 5 copies of {TRIVY}, found 4")
 
 
 def test_check_names_a_drifted_guard_copy(

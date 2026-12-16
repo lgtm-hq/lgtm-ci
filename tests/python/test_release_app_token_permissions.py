@@ -67,6 +67,10 @@ EXPECTED_PERMISSIONS: dict[str, dict[str, str]] = {
         "permission-contents": "write",
         "permission-pull-requests": "write",
     },
+    "workflows/reusable-trivyignore-check.yml:check:app-token": {
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    },
     # The cleanup PR token (#1687): commit, branch, PR and labels only.
     "workflows/reusable-vuln-suppression-check.yml:vuln-suppression-check:app-token": {
         "permission-contents": "write",
