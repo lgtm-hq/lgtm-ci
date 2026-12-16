@@ -76,6 +76,7 @@ reusable-test-node-publish.yml
 reusable-test-python-publish.yml
 reusable-test-python.yml
 reusable-test-rust-build.yml
+reusable-trivyignore-check.yml
 reusable-validate-action-pinning.yml
 reusable-validate-lintro-version.yml
 reusable-validate.yml
