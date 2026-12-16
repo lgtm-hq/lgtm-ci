@@ -20,7 +20,15 @@
 #                       is an error. COVERAGE_PERCENT still applies (a JUnit
 #                       report carries no coverage).
 #                       With none of the three set the legacy TESTS_* /
-#                       COVERAGE_PERCENT environment is rendered as before
+#                       COVERAGE_PERCENT environment is rendered as before,
+#                       unless all six count inputs (TESTS_PASSED, _FAILED,
+#                       _TOTAL, _SKIPPED, _XFAILED, _XPASSED) are empty: no
+#                       counts were given, which renders as
+#                       TEST_COUNTS_UNAVAILABLE does (#1787). A given 0 is a
+#                       measured zero and renders as one
+#   JUNIT_ARTIFACT      (optional) The junit-artifact input: set with an empty
+#                       JUNIT_DIR it fails, as the download directory was not
+#                       created (#1787)
 #   EXPECTED_COUNT      (optional) Number of legs RESULTS_DIR (or JUNIT_DIR
 #                       artifacts) must contain
 #   RESULTS_ARTIFACT_PATTERN, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA
@@ -37,6 +45,19 @@
 #                       dropped. RESULTS_ARTIFACT_PATTERN with no RESULTS_DIR,
 #                       RESULTS_FILE or JUNIT_DIR fails instead of rendering
 #                       the legacy TESTS_* inputs
+#   TEST_COUNTS_UNAVAILABLE  "true": the caller has no test counts for this
+#                       run (#1787). With none of RESULTS_FILE, RESULTS_DIR or
+#                       JUNIT_DIR set, the summary keeps JOB_RESULT and says
+#                       the counts are unavailable instead of rendering the
+#                       TESTS_* inputs, so no total or zero-count history is
+#                       shown; with any of them set it is an error
+#   RESULTS_STATE_FILE  (optional) Where compose-coverage-summary.sh reads
+#                       whether the test summary must be shown above a rich
+#                       coverage table (#1787): this script writes state=ok,
+#                       none (no counts given), unavailable (no results
+#                       artifact) or error (a document without real counts);
+#                       generate-test-summary.sh appends the verdict from the
+#                       counts it validates and renders
 #   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": the total is passed + failed
 #                       (the Rust reusable's historical total), so no Other
 #                       row shows; the comment's Total row is still the sum
@@ -83,6 +104,81 @@ source "$SCRIPT_DIR/../lib/github/comment_sanitize.sh"
 # Only this script's own reading of a JUnit artifact may set it (#1853): a
 # value an earlier step left in the environment must not reach the comment.
 unset RESULTS_UNREADABLE_REASON
+# Likewise a document's status and exit code (#1787): only a document this
+# script read may set them.
+unset RESULTS_DOCUMENT_STATUS RESULTS_EXIT_CODE
+
+# Keep to a safe character set (#1787): the values reach the job log as
+# workflow-command text and the comment as text. Prints "unknown" when empty.
+_shown() {
+	local value="${1//[^A-Za-z0-9._ +@=\/\*\?\[\]\{\},-]/?}"
+	printf '%s' "${value:-unknown}"
+}
+
+# The checked run id, commit and result every no-counts summary uses: empty
+# (run, commit) or "unknown" (result) when malformed, so a bad value drops the
+# build link instead of reaching the comment.
+_identity() {
+	run_id="${GITHUB_RUN_ID:-}"
+	[[ "$run_id" =~ ^[0-9]{1,20}$ ]] || run_id=""
+	commit="${GITHUB_SHA:-}"
+	[[ "$commit" =~ ^[0-9a-f]{7,64}$ ]] || commit=""
+	result="${JOB_RESULT:-}"
+	[[ "$result" =~ ^[a-z_]{1,32}$ ]] || result="unknown"
+}
+
+# Render a summary with no counts and no coverage percentage that keeps the
+# job result (#1787): nothing from the caller's simple inputs or an earlier
+# step may stand in for the missing counts. $1 is the results state, $2 the
+# reason shown.
+_render_without_counts() {
+	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
+	_results_state "$1"
+	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
+		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
+		RESULTS_UNAVAILABLE="$2" JOB_RESULT="$result" \
+		GITHUB_RUN_ID="$run_id" GITHUB_SHA="$commit" \
+		bash "$SCRIPT_DIR/generate-test-summary.sh"
+	exit 0
+}
+
+# The caller declared that it has no test counts (#1787): keep its result,
+# whatever it is, and say so instead of rendering the default zero counts.
+render_no_counts() {
+	local why
+	_identity
+	case "$result" in
+	success) why="the test job passed" ;;
+	failure) why="the test job failed" ;;
+	cancelled) why="the test job was cancelled" ;;
+	skipped) why="the test job did not run" ;;
+	*) why="the test job's result is ${result}" ;;
+	esac
+	github_annotation "::notice title=test counts unavailable::${why} and the caller passed no" \
+		"test counts; the summary keeps the ${result} result and shows no counts" >&2
+	_render_without_counts none "${why} and it reported no test counts"
+}
+
+# The results state for the publisher (#1787); see the header. A file of its
+# own, so the step's outputs stay as they were; the generator appends the
+# verdict.
+_results_state() {
+	[[ -z "${RESULTS_STATE_FILE:-}" ]] || printf 'state=%s\n' "$1" >"$RESULTS_STATE_FILE"
+}
+
+if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" && (-n "$RESULTS_FILE" || -n "$RESULTS_DIR" || -n "$JUNIT_DIR") ]]; then
+	echo "::error title=conflicting test summary sources::test-counts-unavailable cannot be" \
+		"set together with results-artifact-pattern or junit-artifact" >&2
+	exit 1
+fi
+
+# A JUnit source names reports to count (#1787): without the fresh download
+# directory, nothing may be read from the checkout instead.
+if [[ -n "${JUNIT_ARTIFACT:-}" && -z "$JUNIT_DIR" ]]; then
+	echo "::error title=JUnit directory missing::junit-artifact is set but JUNIT_DIR is" \
+		"empty: the JUnit download directory was not created" >&2
+	exit 1
+fi
 
 if [[ -n "$JUNIT_DIR" && (-n "$RESULTS_DIR" || -n "$RESULTS_FILE") ]]; then
 	echo "::error title=conflicting test summary sources::junit-artifact and" \
@@ -98,46 +194,42 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 			"but RESULTS_DIR is empty: the results download directory was not created" >&2
 		exit 1
 	fi
+	# No counts given at all (#1787): the publisher's count inputs default to
+	# empty, so this is checked before anything reads them as numbers. A given
+	# 0 is a measured zero.
+	if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" ||
+		(-z "${TESTS_PASSED:-}${TESTS_FAILED:-}${TESTS_TOTAL:-}" &&
+		-z "${TESTS_SKIPPED:-}${TESTS_XFAILED:-}${TESTS_XPASSED:-}") ]]; then
+		render_no_counts
+	fi
 	# Legacy direct callers of reusable-publish-test-summary.yml still pass
 	# counts as inputs; render those unchanged. The inputs carry no list, so
 	# a RESULTS_EXPECTED_FAILURES_FILE an earlier step left in the
 	# environment (GITHUB_ENV) must not reach the generator (#1702), nor
 	# may a RESULTS_UNEXPECTED_PASSES_FILE (#1831).
 	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
+	_results_state ok
 	exec bash "$SCRIPT_DIR/generate-test-summary.sh"
 fi
 
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
-# Keep to a safe character set (#1787): the values reach the job log as
-# workflow-command text and the comment as text. Prints "unknown" when empty.
-_shown() {
-	local value="${1//[^A-Za-z0-9._ +@=\/\*\?\[\]\{\},-]/?}"
-	printf '%s' "${value:-unknown}"
-}
-
 # No results artifact was downloaded (#1787). A test job that failed, was
 # cancelled or never ran gets a summary that keeps its result and shows no
 # counts; any other result means evidence that should exist is missing, so
 # the job fails by artifact, run and commit instead of posting anything.
 render_unavailable() {
-	local artifact run_id commit run attempt sha result why where
+	local artifact run attempt sha why where
 	artifact="$(_shown "${RESULTS_ARTIFACT_PATTERN:-}")"
 	[[ -z "${RESULTS_ARTIFACT_PATTERN:-}" ]] && artifact="results.json under $(_shown "$RESULTS_DIR")"
 	# The generator links the run and the commit from GITHUB_RUN_ID and
-	# GITHUB_SHA, so it gets these checked copies: empty when malformed, which
-	# drops the build link and shows the commit as unknown.
-	run_id="${GITHUB_RUN_ID:-}"
-	[[ "$run_id" =~ ^[0-9]{1,20}$ ]] || run_id=""
-	commit="${GITHUB_SHA:-}"
-	[[ "$commit" =~ ^[0-9a-f]{7,64}$ ]] || commit=""
+	# GITHUB_SHA, so it gets the checked copies _identity sets.
+	_identity
 	run="${run_id:-unknown}"
 	sha="${commit:-unknown}"
 	attempt="${GITHUB_RUN_ATTEMPT:-}"
 	[[ "$attempt" =~ ^[0-9]{1,10}$ ]] || attempt="unknown"
-	result="${JOB_RESULT:-}"
-	[[ "$result" =~ ^[a-z_]{1,32}$ ]] || result="unknown"
 	where="run ${run} (attempt ${attempt}) at commit ${sha} has no artifact matching ${artifact}"
 	case "$result" in
 	failure) why="the test job failed" ;;
@@ -151,15 +243,7 @@ render_unavailable() {
 	esac
 	github_annotation "::warning title=test results unavailable::${why} and ${where};" \
 		"the summary keeps the ${result} result and shows no counts" >&2
-	# Nothing from the caller's simple inputs or an earlier step may stand in
-	# for the missing counts.
-	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
-	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
-		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
-		RESULTS_UNAVAILABLE="${why} and ${where}" JOB_RESULT="$result" \
-		GITHUB_RUN_ID="$run_id" GITHUB_SHA="$commit" \
-		bash "$SCRIPT_DIR/generate-test-summary.sh"
-	exit 0
+	_render_without_counts unavailable "${why} and ${where}"
 }
 
 # Why a JUnit artifact was refused (#1853), for the job summary and the comment.
@@ -194,6 +278,7 @@ publish_unreadable_reasons() {
 # JUnit artifacts (#1686): one results.v1 leg per artifact, then the
 # RESULTS_DIR path below. A missing or empty artifact fails the job by name.
 junit_coverage=""
+leg_exit_code=""
 if [[ -n "$JUNIT_DIR" ]]; then
 	junit_coverage="${COVERAGE_PERCENT:-}"
 	if [[ ! -d "$JUNIT_DIR" ]]; then
@@ -278,6 +363,10 @@ if [[ -z "$RESULTS_FILE" ]]; then
 		RESULTS_DIR="$RESULTS_DIR" MATRIX_JSON="" \
 		bash "$SCRIPT_DIR/aggregate-results.sh" >/dev/null
 	RESULTS_FILE="${work_dir}/results.json"
+	# The merged document carries no exit code (#1787): the first nonzero one
+	# among the legs, which aggregate-results.sh has validated.
+	leg_exit_code="$(find "$RESULTS_DIR" -type f -name 'results.json' -print0 | LC_ALL=C sort -z |
+		xargs -0 jq -rs '[.[] | .exit_code // 0 | select(. != 0)] | first // ""')"
 else
 	results_v1_validate "$RESULTS_FILE"
 fi
@@ -329,9 +418,16 @@ export RESULTS_INCOMPLETE
 # An errored document (missing or invalid native report) carries no real counts.
 if [[ "$RESULTS_STATUS" == "error" ]]; then
 	RESULTS_PARSE_STATUS="error"
+	_results_state error
 else
 	RESULTS_PARSE_STATUS="ok"
+	_results_state ok
 fi
+# The document's own conclusion (#1787): a failed run with no failed test is
+# shown as such, and fails the verdict.
+RESULTS_DOCUMENT_STATUS="$RESULTS_STATUS"
+RESULTS_EXIT_CODE="${leg_exit_code:-$(jq -r '.exit_code // ""' "$RESULTS_FILE")}"
+export RESULTS_DOCUMENT_STATUS RESULTS_EXIT_CODE
 export RESULTS_PARSE_STATUS
 export TESTS_PASSED TESTS_FAILED TESTS_SKIPPED TESTS_TOTAL COVERAGE_PERCENT
 

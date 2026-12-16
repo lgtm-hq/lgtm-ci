@@ -2857,7 +2857,9 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
   publish-test-summary:
-    needs: [prepare, aggregate-tests]
+    # The test job is listed for job-result only (#1787): its own result,
+    # never one read through the aggregate's outputs.
+    needs: [prepare, test, aggregate-tests]
     if: >-
       always()
       && needs.aggregate-tests.result != 'skipped'
@@ -2884,10 +2886,24 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      # A custom command reports no test counts (#1787): the comment says so
+      # and keeps job-result instead of rendering zero counts.
+      test-counts-unavailable: true
+      # The producer's own result (#1787), in order: a failed or cancelled
+      # prepare job; a failed test job, ahead of a cancelled or skipped
+      # aggregate; a cancelled or never-started test job, ahead of the
+      # aggregate failure its missing results cause; then the aggregate's
+      # verdict.
       job-result: >-
-        ${{ needs.aggregate-tests.result == 'success'
-        && needs.aggregate-tests.outputs.passed == 'true'
-        && 'success' || 'failure' }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || needs.test.result == 'failure' && 'failure'
+        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
+        && needs.test.result
+        || needs.aggregate-tests.result == 'success'
+        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
+        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
+        || 'failure' }}
       coverage-enabled: ${{ inputs.coverage }}
       rich-coverage-comment: ${{ inputs.coverage }}
       # Same resolution as the test job's upload (#1091): explicit

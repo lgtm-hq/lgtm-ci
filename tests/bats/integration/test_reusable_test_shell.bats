@@ -84,11 +84,12 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-shell.yml"
 	assert_failure
 }
 
-@test "reusable-test-shell: publish-test-summary needs test and aggregate" {
+@test "reusable-test-shell: publish-test-summary needs test, the shard jobs and aggregate" {
+	# shard-setup and test-sharded feed job-result only (#1787).
 	run awk '
 		/^  publish-test-summary:/ { in_job = 1 }
 		/^  [a-zA-Z0-9_-]+:/ && !/^  publish-test-summary:/ { in_job = 0 }
-		in_job && /needs: \[test, aggregate\]/ { found = 1 }
+		in_job && /needs: \[test, shard-setup, test-sharded, aggregate\]/ { found = 1 }
 		END { exit !found }
 	' "$WORKFLOW"
 	assert_success

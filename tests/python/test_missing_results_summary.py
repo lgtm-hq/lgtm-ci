@@ -389,6 +389,31 @@ def test_valid_documents_keep_their_counts(tmp_path: Path) -> None:
     assert_that(rendered.comment).does_not_contain("unavailable")
 
 
+@pytest.mark.parametrize(
+    ("job_result", "status"),
+    [
+        ("failure", "Status: ❌ FAILED"),
+        ("cancelled", "Status: ⏭️ CANCELLED"),
+        ("success", "Status: ⚠️ NO COUNTS"),
+    ],
+)
+def test_failed_before_tests_document_keeps_the_result_without_counts(
+    tmp_path: Path,
+    job_result: str,
+    status: str,
+) -> None:
+    """A producer that stopped before any test wrote status error, no counts."""
+    _legs(tmp_path, "valid-error-no-tests.json")
+    rendered = _render(tmp_path, job_result, EXPECTED_COUNT="1")
+    assert_that(rendered.returncode).described_as(rendered.stderr).is_equal_to(0)
+    assert_that(rendered.comment).contains(
+        status,
+        "**Build:** ⚠️ Test counts unavailable",
+        "No test counts were parsed",
+    )
+    assert_that(rendered.comment).does_not_contain("| **Total** |", "319", "PASSED")
+
+
 @pytest.mark.parametrize("job_result", ["failure", "success"])
 def test_malformed_document_fails_whatever_the_result(
     tmp_path: Path,
@@ -483,9 +508,12 @@ def test_download_feeds_the_renderer_and_stays_strict(workflow: dict[Any, Any]) 
     )
     assert_that(download).does_not_contain_key("continue-on-error")
     make_dir = _step(workflow, RESULTS_DIR_STEP)
+    # The download also needs the directory's path (#1787): never the checkout.
+    assert_that(" ".join(str(download["if"]).split())).is_equal_to(
+        f"{make_dir['if']} && steps.results-dir.outputs.path != ''",
+    )
     assert_that(make_dir).contains_entry(
         {"id": "results-dir"},
-        {"if": download["if"]},
         {"shell": "bash"},
         {"run": f"bash .lgtm-ci-tooling/{MAKE_DIR.relative_to(PROJECT_ROOT)}"},
     )

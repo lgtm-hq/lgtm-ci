@@ -277,8 +277,10 @@ def publish(
         assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
         for key, value in script_outputs(name, cwd).items():
             context[f"steps.coverage-report.outputs.{key}"] = value
+    # The test summary always renders (#1787): beside the rich table it checks
+    # the results and shows the producer's status when the table may not stand
+    # alone (compose-coverage-summary.sh).
+    assert_that(step_runs(steps["generate-test-summary"], context)).is_true()
     if not step_runs(steps["rich-coverage"], context):
-        assert_that(step_runs(steps["generate-test-summary"], context)).is_true()
         return None
-    assert_that(step_runs(steps["generate-test-summary"], context)).is_false()
     return render_mapping(steps["rich-coverage"]["with"], context)

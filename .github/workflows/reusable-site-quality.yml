@@ -1057,6 +1057,16 @@ jobs:
       contents: read
     outputs:
       passed: ${{ steps.record.outputs.passed }}
+      # The parsed Vitest counts for the PR comment (#1787): empty when the
+      # parse step never ran, so the comment says the counts are unavailable
+      # instead of rendering zeroes.
+      tests-passed: ${{ steps.vitest-parse.outputs.tests-passed }}
+      tests-failed: ${{ steps.vitest-parse.outputs.tests-failed }}
+      tests-skipped: ${{ steps.vitest-parse.outputs.tests-skipped }}
+      tests-total: ${{ steps.vitest-parse.outputs.tests-total }}
+      tests-xfailed: ${{ steps.vitest-parse.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.vitest-parse.outputs.tests-xpassed }}
+      results-status: ${{ steps.vitest-parse.outputs.status }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1600,6 +1610,7 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
       - name: Parse Vitest JSON results
+        id: vitest-parse
         if: always() && inputs.vitest-json-path != ''
         shell: bash
         env:
@@ -1745,6 +1756,18 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       job-result: ${{ needs.site-test.result }}
+      # The counts the test job parsed (#1787). None, or a report the parser
+      # could not read (status error), means no counts: the comment says so
+      # and keeps job-result instead of rendering zeroes.
+      tests-passed: ${{ needs.site-test.outputs.tests-passed }}
+      tests-failed: ${{ needs.site-test.outputs.tests-failed }}
+      tests-skipped: ${{ needs.site-test.outputs.tests-skipped }}
+      tests-total: ${{ needs.site-test.outputs.tests-total }}
+      tests-xfailed: ${{ needs.site-test.outputs.tests-xfailed }}
+      tests-xpassed: ${{ needs.site-test.outputs.tests-xpassed }}
+      test-counts-unavailable: >-
+        ${{ needs.site-test.outputs.tests-total == ''
+        || needs.site-test.outputs.results-status == 'error' }}
       coverage-enabled: false
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

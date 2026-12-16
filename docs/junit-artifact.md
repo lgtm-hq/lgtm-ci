@@ -29,8 +29,9 @@ fails it as an artifact without a matching file, saying so.
 **Precedence.** `junit-artifact` and `results-artifact-pattern` are two sources of the same counts,
 so setting both fails the job before any artifact (coverage, results or JUnit) is downloaded, with
 the error "junit-artifact and results-artifact-pattern cannot both be set".
-`prebuilt-test-summary-file` and a successful `rich-coverage-comment` take precedence over both, as
-they did over `results-artifact-pattern`.
+`prebuilt-test-summary-file` takes precedence over both. A successful `rich-coverage-comment` decides
+what is posted, but the reports are still downloaded and checked beside it (#1787): see
+[Test summary without results](reusable-workflows.md#test-summary-without-results-1787).
 
 Each matching artifact becomes one results.v1 document (`tool: junit`, `source.runner:
 junit-artifact`, `matrix: {key: artifact, value: <artifact name>}`), and the documents are summed as

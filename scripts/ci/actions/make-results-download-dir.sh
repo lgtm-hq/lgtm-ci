@@ -12,7 +12,7 @@
 #   DOWNLOAD_LABEL  what the directory is for, in its name and in the error
 #                   titles: lower-case letters and hyphens (default: results).
 #                   The test summary also makes one for its coverage
-#                   download (#1775)
+#                   download (#1775) and its JUnit download (#1787)
 # Exits 1 when RUNNER_TEMP or GITHUB_OUTPUT is unset, the label is malformed
 # or the directory cannot be created.
 

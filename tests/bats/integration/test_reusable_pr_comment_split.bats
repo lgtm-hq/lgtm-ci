@@ -222,7 +222,8 @@ _aggregate_requires_prepare_success() {
 	run grep -q 'coverage-enabled:' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
-	run grep -q 'COVERAGE_ENABLED: \${{ inputs.coverage-enabled }}' \
+	# Off when the rich table is posted, which carries the coverage (#1787).
+	run grep -q "COVERAGE_ENABLED: \${{ inputs.coverage-enabled && steps.rich-coverage.outcome != 'success' }}" \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
 }
@@ -257,9 +258,14 @@ _aggregate_requires_prepare_success() {
 	run grep -c "steps.coverage-report.outputs.available == 'true'" \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_output "1"
+	# The results are checked and the test summary rendered whatever the
+	# check says (#1787); the composer decides which comment is posted.
 	run grep -c "steps.coverage-report.outputs.available != 'true'" \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "4"
+	assert_output "0"
+	run grep -c "steps.compose.outputs.mode == " \
+		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
+	assert_output "3"
 	run grep -c 'steps.download-coverage.conclusion' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_output "0"
