@@ -122,8 +122,12 @@
     },
     {
       "customType": "regex",
-      "description": "Track lgtm-ci self-references (uses: refs and tooling-ref) pinned in consumer-facing examples and onboarding docs (#765)",
-      "managerFilePatterns": ["/^examples/.*\\.ya?ml$/", "/^docs/.*\\.md$/"],
+      "description": "Track lgtm-ci self-references (uses: refs and tooling-ref) pinned in the README, examples and docs (#765)",
+      "managerFilePatterns": [
+        "/^README\\.md$/",
+        "/^examples/.*\\.ya?ml$/",
+        "/^docs/.*\\.md$/"
+      ],
       "matchStrings": [
         "lgtm-hq/lgtm-ci/\\.github/(?:workflows|actions)/[^@\\s]+@(?<currentDigest>[a-f0-9]{40}) # v(?<currentValue>\\d+\\.\\d+\\.\\d+)",
         "tooling-ref:\\s*\"?(?<currentDigest>[a-f0-9]{40})\"? # v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
