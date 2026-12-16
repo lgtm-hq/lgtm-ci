@@ -606,6 +606,8 @@ _assert_signer_rejected_before_gh() {
 	_assert_signer_rejected_before_gh \
 		"https://github.com/example/pkg/.github/workflows/build.yml" \
 		"--example/pkg/.github/workflows/build.yml" \
+		"--example.com/example/pkg/.github/workflows/build.yml" \
+		"example-.com/example/pkg/.github/workflows/build.yml" \
 		".github/workflows/build.yml --source-ref refs/heads/main" \
 		"example/pkg/.github/workflows/nested/build.yml" \
 		".github/workflows/nested/build.yml" \
@@ -619,7 +621,10 @@ _assert_signer_rejected_before_gh() {
 		"example/pkg/.github/workflows/build.yml@main" \
 		"example/pkg/.github/workflows/build.yml@abc1234" \
 		"example/pkg/.github/workflows/build.yml@" \
-		"example/pkg/.github/workflows/build.yml@refs/"
+		"example/pkg/.github/workflows/build.yml@refs/" \
+		"example/pkg/.github/workflows/build.yml@refs//" \
+		"example/pkg/.github/workflows/build.yml@refs/heads/" \
+		"example/pkg/.github/workflows/build.yml@refs/heads/ma..in"
 }
 
 @test "python-dist verify-attestations: passes valid ref pins through to gh unchanged" {
@@ -630,6 +635,8 @@ _assert_signer_rejected_before_gh() {
 	local value expected
 	for value in \
 		".github/workflows/publish.yml@refs/heads/main" \
+		"example/pkg/.github/workflows/build@v2.yml" \
+		"example/pkg/.github/workflows/build@v2.yml@refs/heads/main" \
 		"example/pkg/.github/workflows/publish.yml@refs/tags/pkg@1.2.3" \
 		"github.com/example/pkg/.github/workflows/publish.yaml@${sha1}" \
 		"example/pkg.js/.github/workflows/publish.yml@${sha256}"; do
