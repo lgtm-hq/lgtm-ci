@@ -117,17 +117,24 @@ export function plainText(markdown: string): string {
 }
 
 /** Lines of a Markdown body outside fenced code blocks. */
-function proseLines(body: string): string[] {
+export function proseLines(body: string): string[] {
   const lines: string[] = [];
+  // The opening fence, e.g. "````". CommonMark closes it only with the same
+  // character, at least as many times, followed by nothing but whitespace;
+  // a shorter or different fence inside is content.
   let fence: string | null = null;
   for (const line of body.split("\n")) {
-    const marker = /^\s*(```+|~~~+)/.exec(line)?.[1];
-    if (marker) {
-      if (fence === null) fence = marker[0] ?? null;
-      else if (marker.startsWith(fence)) fence = null;
+    if (fence === null) {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (open) {
+        fence = open;
+        continue;
+      }
+      lines.push(line);
       continue;
     }
-    if (fence === null) lines.push(line);
+    const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+    if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
   }
   return lines;
 }

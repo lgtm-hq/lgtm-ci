@@ -39,17 +39,37 @@ const { markdownHref, sourceHref } = Astro.props;
 <script>
   const button = document.querySelector<HTMLButtonElement>('[data-copy-markdown]');
   const status = document.querySelector<HTMLElement>('[data-copy-status]');
-  button?.addEventListener('click', async () => {
+
+  const fetchMarkdown = async (href: string): Promise<string> => {
+    const response = await fetch(href);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  };
+
+  // Safari allows a clipboard write only while the click's user activation
+  // lasts, which an awaited fetch outlives. So the write starts inside the
+  // click with a ClipboardItem whose content is the pending download; where
+  // ClipboardItem is missing, writeText runs after the fetch (Chromium and
+  // Firefox keep the permission for it).
+  const copy = (href: string): Promise<void> => {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      const blob = fetchMarkdown(href).then((text) => new Blob([text], { type: 'text/plain' }));
+      return navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+    }
+    return fetchMarkdown(href).then((text) => navigator.clipboard.writeText(text));
+  };
+
+  button?.addEventListener('click', () => {
     const href = button.dataset.copyMarkdown;
     if (!href || !status) return;
     status.textContent = '';
-    try {
-      const response = await fetch(href);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      await navigator.clipboard.writeText(await response.text());
-      status.textContent = 'Copied this page as Markdown.';
-    } catch {
-      status.textContent = 'Could not copy. Open “View .md” and copy the text from there.';
-    }
+    copy(href).then(
+      () => {
+        status.textContent = 'Copied this page as Markdown.';
+      },
+      () => {
+        status.textContent = 'Could not copy. Open “View .md” and copy the text from there.';
+      },
+    );
   });
 </script>

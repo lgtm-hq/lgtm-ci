@@ -3,9 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CALLER_EXAMPLE_ID,
   buildAdoptTxt,
   buildCatalogJson,
   buildLlmsTxt,
+  callerEntry,
+  callerWorkflow,
   compactPresets,
 } from "../src/lib/agent-artifacts.mjs";
 import {
@@ -16,7 +19,12 @@ import {
 } from "../src/lib/catalog-source.mjs";
 import { TOKEN_BUDGETS, estimateTokens } from "../src/lib/contract.mjs";
 import { buildChannel } from "../src/lib/provenance.mjs";
-import { checkDocParity, checkTextArtifact } from "../scripts/verify-agent-artifacts.mjs";
+import {
+  checkDocParity,
+  checkProvenanceFacts,
+  checkTextArtifact,
+  checkoutFacts,
+} from "../scripts/verify-agent-artifacts.mjs";
 
 const prov = {
   schema_version: 1,
@@ -194,7 +202,122 @@ describe("doc parity check", () => {
     expect(problems).toMatch(/docs\/internal\/n\.md: excluded but published/);
     writeFileSync(join(dist, "docs", "b.md"), "# changed\n");
     expect(checkDocParity(dist, docsDir).join("\n")).toMatch(
-      /docs\/b\.md: differs from docs\/b\.md/,
+      /docs\/b\.md: differs from docs\/b\.md beyond link destinations/,
     );
+    writeFileSync(join(dist, "docs", "b.md"), "");
+    expect(checkDocParity(dist, docsDir).join("\n")).toMatch(/docs\/b\.md: empty/);
+  });
+
+  it("catches a truncated mirror and a mirror that lost its frontmatter", () => {
+    const root = mkdtempSync(join(tmpdir(), "parity-cut-"));
+    const docsDir = join(root, "docs");
+    const dist = join(root, "dist");
+    mkdirSync(docsDir, { recursive: true });
+    for (const name of ["a", "b"]) mkdirSync(join(dist, "docs", name), { recursive: true });
+    const page = (md: string) =>
+      `<link rel="alternate" type="text/markdown" href="/lgtm-ci/${md}"><button data-copy-markdown="/lgtm-ci/${md}">`;
+    writeFileSync(join(docsDir, "a.md"), "# A\n\nFirst paragraph.\n\nSecond paragraph.\n");
+    writeFileSync(join(docsDir, "b.md"), "---\ntitle: B\n---\n\n# B\n");
+    writeFileSync(join(dist, "docs", "a", "index.html"), page("docs/a.md"));
+    writeFileSync(join(dist, "docs", "b", "index.html"), page("docs/b.md"));
+    writeFileSync(join(dist, "docs", "a.md"), "# A\n\nFirst paragraph.\n");
+    writeFileSync(join(dist, "docs", "b.md"), "\n# B\n");
+    const problems = checkDocParity(dist, docsDir).join("\n");
+    expect(problems).toMatch(/docs\/a\.md: differs from docs\/a\.md beyond link destinations/);
+    expect(problems).toMatch(/docs\/b\.md: differs from docs\/b\.md beyond link destinations/);
+  });
+
+  it("accepts a mirror whose only change is absolute link destinations", () => {
+    const root = mkdtempSync(join(tmpdir(), "parity-links-"));
+    const docsDir = join(root, "docs");
+    const dist = join(root, "dist");
+    mkdirSync(docsDir, { recursive: true });
+    mkdirSync(join(dist, "docs", "a"), { recursive: true });
+    writeFileSync(join(docsDir, "a.md"), "# A\n\nSee [b](b.md#x) and\n\n[ref]: b.md\n");
+    writeFileSync(
+      join(dist, "docs", "a", "index.html"),
+      '<link rel="alternate" type="text/markdown" href="/lgtm-ci/docs/a.md"><button data-copy-markdown="/lgtm-ci/docs/a.md">',
+    );
+    writeFileSync(
+      join(dist, "docs", "a.md"),
+      "# A\n\nSee [b](https://lgtm-hq.github.io/lgtm-ci/docs/b.md#x) and\n\n[ref]: https://lgtm-hq.github.io/lgtm-ci/docs/b.md\n",
+    );
+    expect(checkDocParity(dist, docsDir)).toEqual([]);
+  });
+});
+
+describe("provenance against the checkout", () => {
+  it("flags a stamp from another commit or release", () => {
+    const facts = { version: "0.124.0", commitSha: "a".repeat(40) };
+    expect(
+      checkProvenanceFacts("x", { version: "0.124.0", commit_sha: "a".repeat(40) }, facts),
+    ).toEqual([]);
+    const problems = checkProvenanceFacts(
+      "x",
+      { version: "0.1.0", commit_sha: "b".repeat(40) },
+      facts,
+    );
+    expect(problems.join("\n")).toMatch(/x: version 0\.1\.0, but CHANGELOG\.md releases 0\.124\.0/);
+    expect(problems.join("\n")).toMatch(/x: commit_sha b{40}, but the checkout is a{40}/);
+  });
+
+  it("reads the checkout's HEAD and newest release", () => {
+    const facts = checkoutFacts();
+    expect(facts.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(facts.version).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
+
+describe("egress preset failures", () => {
+  const fakeRoot = (body: string) => {
+    const root = mkdtempSync(join(tmpdir(), "presets-"));
+    mkdirSync(join(root, "scripts", "ci", "lib", "egress"), { recursive: true });
+    writeFileSync(join(root, "scripts", "ci", "lib", "egress", "presets.sh"), body);
+    return root;
+  };
+
+  it("throws when the library is missing", () => {
+    expect(() => readEgressPresets(mkdtempSync(join(tmpdir(), "nopresets-")))).toThrow(
+      /cannot read egress presets/,
+    );
+  });
+
+  it("throws when one preset lookup fails", () => {
+    const root = fakeRoot(
+      'egress_preset_names() { printf "%s\\n" good bad; }\n' +
+        "egress_preset_endpoints() { if [[ $1 == good ]]; then echo a.example:443; else return 3; fi; }\n",
+    );
+    expect(() => readEgressPresets(root)).toThrow(/preset bad: lookup failed/);
+  });
+
+  it("throws when a preset lists no host or no preset is named", () => {
+    const empty = fakeRoot(
+      "egress_preset_names() { echo good; }\negress_preset_endpoints() { return 0; }\n",
+    );
+    expect(() => readEgressPresets(empty)).toThrow(/preset good: no hosts/);
+    const none = fakeRoot("egress_preset_names() { :; }\negress_preset_endpoints() { :; }\n");
+    expect(() => readEgressPresets(none)).toThrow(/listed no preset/);
+  });
+});
+
+describe("example caller", () => {
+  it("grants exactly the catalog permissions of the stable entry it calls", () => {
+    const entry = callerEntry(entries);
+    const yaml = callerWorkflow(entry, "0.124.0");
+    for (const [scope, level] of Object.entries(entry.permissions)) {
+      expect(yaml).toContain(`      ${scope}: ${level}`);
+    }
+    expect(yaml.match(/^ {6}[a-z-]+: (read|write|none)$/gm)?.length).toBe(
+      Object.keys(entry.permissions).length,
+    );
+    expect(yaml).toMatch(/^permissions: \{\}$/m);
+    expect(buildAdoptTxt({ prov, entries, presets, docs })).toContain(yaml);
+  });
+
+  it("refuses an example entry that is not stable", () => {
+    const demoted = entries.map((entry) =>
+      entry.id === CALLER_EXAMPLE_ID ? { ...entry, tier: "preview" } : entry,
+    );
+    expect(() => callerEntry(demoted)).toThrow(/not a stable reusable workflow/);
   });
 });

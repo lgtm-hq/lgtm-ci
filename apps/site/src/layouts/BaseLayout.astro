@@ -33,7 +33,8 @@ const pageTitle = title === 'lgtm-ci' ? 'lgtm-ci documentation' : `${title} · l
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
+    {/* noindex pages (search, 404) have no canonical URL: the 404 page answers any path. */}
+    {!noindex && <link rel="canonical" href={canonical} />}
     {noindex && <meta name="robots" content="noindex" />}
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
@@ -41,7 +42,7 @@ const pageTitle = title === 'lgtm-ci' ? 'lgtm-ci documentation' : `${title} · l
     <meta property="og:type" content="website" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical} />
+    {!noindex && <meta property="og:url" content={canonical} />}
     <!-- The Latin subsets every page uses; preloaded so the swap lands before first paint. -->
     <link rel="preload" href={soraLatin} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={monoLatin} as="font" type="font/woff2" crossorigin />

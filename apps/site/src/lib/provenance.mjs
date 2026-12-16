@@ -12,18 +12,23 @@ export const ARTIFACT_SCHEMA_VERSION = 1;
 
 export const CHANNELS = Object.freeze(["production", "preview", "local"]);
 
-/** Latest released version in CHANGELOG.md (the first `## [X.Y.Z]` heading). */
+/**
+ * Latest released version in CHANGELOG.md (the first `## [X.Y.Z]` heading).
+ * @returns {string}
+ */
 export function latestReleasedVersion(root = REPO_ROOT) {
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-  const match = /^## \[(\d+\.\d+\.\d+)\]/m.exec(changelog);
-  if (!match) throw new Error("CHANGELOG.md has no released version heading");
-  return match[1];
+  const version = /^## \[(\d+\.\d+\.\d+)\]/m.exec(changelog)?.[1];
+  if (!version) throw new Error("CHANGELOG.md has no released version heading");
+  return version;
 }
 
-/** Full commit SHA of the checkout being built. */
-export function buildCommitSha(env = process.env, root = REPO_ROOT) {
-  const fromEnv = env.GITHUB_SHA ?? "";
-  if (/^[0-9a-f]{40}$/.test(fromEnv)) return fromEnv;
+/**
+ * Full commit SHA of the checkout being built: HEAD of the repository, which
+ * is what was built. GITHUB_SHA is not used: a workflow_run deploy checks out
+ * the triggering commit while GITHUB_SHA names the newest main commit.
+ */
+export function buildCommitSha(root = REPO_ROOT) {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`git rev-parse HEAD returned ${sha}`);
   return sha;

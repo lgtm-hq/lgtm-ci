@@ -6,7 +6,7 @@
         "http://127.0.0.1:4321/lgtm-ci/docs/getting-started/",
         "http://127.0.0.1:4321/lgtm-ci/catalog/"
       ],
-      "numberOfRuns": 1,
+      "numberOfRuns": 3,
       "startServerCommand": "bun run preview",
       "startServerReadyPattern": "127\\.0\\.0\\.1:4321",
       "startServerReadyTimeout": 30000,
@@ -17,10 +17,34 @@
     },
     "assert": {
       "assertions": {
-        "categories:performance": ["error", { "minScore": 0.9 }],
-        "categories:accessibility": ["error", { "minScore": 0.95 }],
-        "categories:best-practices": ["error", { "minScore": 0.95 }],
-        "categories:seo": ["error", { "minScore": 0.95 }]
+        "categories:performance": [
+          "error",
+          {
+            "minScore": 0.9,
+            "aggregationMethod": "median-run"
+          }
+        ],
+        "categories:accessibility": [
+          "error",
+          {
+            "minScore": 0.95,
+            "aggregationMethod": "median-run"
+          }
+        ],
+        "categories:best-practices": [
+          "error",
+          {
+            "minScore": 0.95,
+            "aggregationMethod": "median-run"
+          }
+        ],
+        "categories:seo": [
+          "error",
+          {
+            "minScore": 0.95,
+            "aggregationMethod": "median-run"
+          }
+        ]
       }
     },
     "upload": {

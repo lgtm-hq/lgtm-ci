@@ -2,12 +2,12 @@
  * Static checks of the built site (dist/). Run after `bun run build`; the
  * suite is skipped when dist/ does not exist so unit tests run on their own.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SITE_BASE } from "../src/lib/contract.mjs";
-import { verify, walk } from "../scripts/verify-agent-artifacts.mjs";
+import { checkoutFacts, verify, walk } from "../scripts/verify-agent-artifacts.mjs";
 
 const siteDir = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(siteDir, "dist");
@@ -15,55 +15,113 @@ const built = existsSync(join(dist, "index.html"));
 const pages = built ? walk(dist).filter((file) => file.endsWith(".html")) : [];
 const read = (file: string) => readFileSync(join(dist, file), "utf8");
 
-/** Every id attribute in an HTML document. */
-const idsOf = (html: string) =>
-  new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
-
-/** dist-relative HTML file a site path resolves to, or null when nothing is there. */
-function targetFile(path: string): string | null {
-  if (!path.startsWith(`${SITE_BASE}/`)) return null;
-  const rel = decodeURIComponent(path.slice(SITE_BASE.length + 1));
-  for (const candidate of [rel, posix.join(rel, "index.html")]) {
-    if (candidate && existsSync(join(dist, candidate)) && !candidate.endsWith("/")) {
-      try {
-        readFileSync(join(dist, candidate));
-        return candidate;
-      } catch {
-        // a directory; try the next candidate
-      }
-    }
-  }
-  return null;
-}
-
 describe.skipIf(!built)("built site", () => {
   it("passes the agent artifact checks", () => {
     expect(verify(dist, join(siteDir, "src", "schemas", "catalog.schema.json"))).toEqual([]);
   });
 
-  it("resolves every internal link and fragment", () => {
-    const idCache = new Map<string, Set<string | undefined>>();
-    const ids = (file: string) => {
-      if (!idCache.has(file)) idCache.set(file, idsOf(read(file)));
-      return idCache.get(file) ?? new Set();
-    };
-    const broken: string[] = [];
+  it("names every task-list checkbox (WCAG 4.1.2)", () => {
+    const unnamed: string[] = [];
+    let checkboxes = 0;
     for (const page of pages) {
-      const html = read(page);
-      for (const [, href = ""] of html.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
-        if (/^(https?:|mailto:|data:)/.test(href)) continue;
-        const [path = "", fragment] = href.split("#");
-        const file = path ? targetFile(path) : page;
-        if (!file) {
-          broken.push(`${page}: ${href} (no such page)`);
-          continue;
-        }
-        if (fragment && file.endsWith(".html") && !ids(file).has(decodeURIComponent(fragment))) {
-          broken.push(`${page}: ${href} (no #${fragment})`);
-        }
+      for (const [input] of read(page).matchAll(/<input[^>]*type="checkbox"[^>]*>/g)) {
+        checkboxes += 1;
+        if (!/aria-label="[^"]+"/.test(input)) unnamed.push(`${page}: ${input}`);
       }
     }
-    expect(broken).toEqual([]);
+    expect(checkboxes).toBeGreaterThanOrEqual(12);
+    expect(unnamed).toEqual([]);
+  });
+
+  describe("verifier catches broken copies of the build", () => {
+    const schema = join(siteDir, "src", "schemas", "catalog.schema.json");
+    const facts = checkoutFacts();
+    const copy = () => {
+      const dir = mkdtempSync(join(tmpdir(), "site-copy-"));
+      cpSync(dist, dir, { recursive: true });
+      return dir;
+    };
+    const edit = (dir: string, file: string, change: (text: string) => string) =>
+      writeFileSync(join(dir, file), change(readFileSync(join(dir, file), "utf8")));
+
+    it("the same wrong commit in all three artifacts", () => {
+      const dir = copy();
+      const wrong = "0".repeat(40);
+      for (const file of ["llms.txt", "llms/adopt.txt", "catalog.json"]) {
+        edit(dir, file, (text) => text.replaceAll(facts.commitSha, wrong));
+      }
+      const problems = verify(dir, schema, facts).join("\n");
+      expect(problems).toMatch(/llms\.txt: commit_sha 0{40}, but the checkout is/);
+      expect(problems).toMatch(/catalog\.json: commit_sha 0{40}/);
+    });
+
+    it("a router target that was not built", () => {
+      const dir = copy();
+      rmSync(join(dir, "docs", "onboarding.md"));
+      expect(verify(dir, schema, facts).join("\n")).toMatch(
+        /llms\.txt: https:\/\/lgtm-hq\.github\.io\/lgtm-ci\/docs\/onboarding\.md -> no built file/,
+      );
+    });
+
+    it("a same-site anchor that names no id", () => {
+      const dir = copy();
+      edit(dir, "docs/getting-started/index.html", (text) =>
+        text.replace(
+          'href="/lgtm-ci/docs/governance/#pinning"',
+          'href="/lgtm-ci/docs/governance/#no-such-section"',
+        ),
+      );
+      expect(verify(dir, schema, facts).join("\n")).toMatch(
+        /docs\/getting-started\/index\.html: \/lgtm-ci\/docs\/governance\/#no-such-section -> no #no-such-section/,
+      );
+    });
+
+    it("a .md#fragment that names no heading on the HTML page", () => {
+      const dir = copy();
+      edit(
+        dir,
+        "llms/adopt.txt",
+        (text) =>
+          `${text}\n- [x](https://lgtm-hq.github.io/lgtm-ci/docs/onboarding.md#no-such-step)\n`,
+      );
+      edit(
+        dir,
+        "llms.txt",
+        (text) =>
+          `${text}\n- [ok](https://lgtm-hq.github.io/lgtm-ci/docs/onboarding.md#4-resolve-the-release-commit-sha)\n`,
+      );
+      const problems = verify(dir, schema, facts).join("\n");
+      expect(problems).toMatch(
+        /llms\/adopt\.txt: .*onboarding\.md#no-such-step -> no #no-such-step on docs\/onboarding\/index\.html/,
+      );
+      expect(problems).not.toMatch(/4-resolve-the-release-commit-sha/);
+    });
+
+    it("an absolute link outside the project base", () => {
+      const dir = copy();
+      edit(dir, "llms.txt", (text) => `${text}\n- [x](https://lgtm-hq.github.io/other/)\n`);
+      expect(verify(dir, schema, facts).join("\n")).toMatch(
+        /llms\.txt: https:\/\/lgtm-hq\.github\.io\/other\/ leaves the \/lgtm-ci\/ base/,
+      );
+    });
+
+    it("a mirror that kept a relative link or changed text", () => {
+      const dir = copy();
+      edit(dir, "docs.md", (text) =>
+        text.replace(
+          "https://lgtm-hq.github.io/lgtm-ci/docs/getting-started.md",
+          "getting-started.md",
+        ),
+      );
+      edit(dir, "docs/onboarding.md", (text) =>
+        text.replace("Consumer onboarding", "Consumer onboard"),
+      );
+      const problems = verify(dir, schema, facts).join("\n");
+      expect(problems).toMatch(/docs\.md: relative link getting-started\.md/);
+      expect(problems).toMatch(
+        /docs\/onboarding\.md: differs from docs\/onboarding\.md beyond link destinations/,
+      );
+    });
   });
 
   it("gives every page a language, title, description, one h1 and a main landmark", () => {

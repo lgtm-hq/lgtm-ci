@@ -9,6 +9,7 @@ import {
   rehypeDocLinks,
   rehypeHeadingLinks,
   rehypeTableScroll,
+  rehypeTaskListLabels,
 } from "./src/lib/doc-links.mjs";
 
 export default defineConfig({
@@ -31,6 +32,7 @@ export default defineConfig({
       rehypePlugins: [
         rehypeDocLinks,
         rehypeAlerts,
+        rehypeTaskListLabels,
         rehypeCustomHeadingIds,
         // Ids first, so the heading links below can point at them.
         rehypeHeadingIds,

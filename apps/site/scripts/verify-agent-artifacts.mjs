@@ -6,23 +6,36 @@
  * - llms.txt and llms/adopt.txt stay within their token budgets and carry the
  *   provenance header, the rule lists and the verify command;
  * - every published doc has exactly one HTML page and one raw Markdown mirror,
- *   the mirror is the source file byte for byte, the page links its mirror as
- *   rel="alternate", and no excluded document is published;
+ *   the mirror is the source file with only link destinations changed, every
+ *   link in it is absolute, the page links its mirror as rel="alternate", and
+ *   no excluded document is published;
+ * - the provenance stamps (version, commit_sha, channel) agree with each other
+ *   and with the checkout: CHANGELOG.md and the repository's HEAD commit;
+ * - every link in the HTML pages, the mirrors, llms.txt, llms/adopt.txt,
+ *   catalog.json, the sitemap and robots.txt that stays on the site resolves
+ *   from the document's public URL, stays under the /lgtm-ci/ base, names a
+ *   built file (decoded), and its #fragment names an id on the target page;
  * - catalog.json validates against src/schemas/catalog.schema.json and its
  *   counts equal catalog/catalog.yml, the catalog page rows and the egress
  *   presets in scripts/ci/lib/egress/presets.sh.
  *
  * Usage: node scripts/verify-agent-artifacts.mjs [dist-dir]
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { readCatalogDocument, readEgressPresets } from "../src/lib/catalog-source.mjs";
 import {
   DOCS_DIR,
+  REPO_ROOT,
   SITE_BASE,
+  SITE_ORIGIN,
   SITE_URL,
   TOKEN_BUDGETS,
   docRouteSegment,
@@ -48,6 +61,33 @@ export function walk(dir, root = dir) {
 /** docs-relative paths of every Markdown file under docs/, published or not. */
 export function sourceDocs(docsDir = DOCS_DIR) {
   return walk(docsDir).filter((path) => path.toLowerCase().endsWith(".md"));
+}
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+/** Destinations of every link, image and definition in Markdown (code excluded). */
+export function markdownLinks(text) {
+  /** @type {string[]} */
+  const urls = [];
+  const visit = (/** @type {any} */ node) => {
+    if (["link", "image", "definition"].includes(node.type) && typeof node.url === "string") {
+      urls.push(node.url);
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(markdownParser.parse(text));
+  return urls;
+}
+
+/**
+ * Markdown with every inline link destination and reference definition
+ * blanked, so a mirror and its source compare equal exactly when nothing but
+ * destinations differ.
+ */
+export function withoutDestinations(text) {
+  return text
+    .replace(/\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)/g, "](")
+    .replace(/^( {0,3}\[(?:[^\]\\]|\\.)*\]:[ \t]*)(<[^>\n]*>|\S+)/gm, "$1");
 }
 
 const PROVENANCE =
@@ -89,8 +129,17 @@ export function checkDocParity(dist, docsDir = DOCS_DIR) {
     if (!files.has(html)) problems.push(`docs/${path}: no HTML page ${html}`);
     if (!files.has(md)) {
       problems.push(`docs/${path}: no Markdown mirror ${md}`);
-    } else if (!readFileSync(join(dist, md)).equals(readFileSync(join(docsDir, path)))) {
-      problems.push(`${md}: differs from docs/${path}`);
+    } else {
+      const mirror = readFileSync(join(dist, md), "utf8");
+      const source = readFileSync(join(docsDir, path), "utf8");
+      if (!mirror.trim()) {
+        problems.push(`${md}: empty`);
+      } else if (withoutDestinations(mirror) !== withoutDestinations(source)) {
+        problems.push(`${md}: differs from docs/${path} beyond link destinations`);
+      }
+      for (const url of markdownLinks(mirror)) {
+        if (!/^(https?:|mailto:|#)/.test(url)) problems.push(`${md}: relative link ${url}`);
+      }
     }
     if (files.has(html)) {
       const page = readFileSync(join(dist, html), "utf8");
@@ -180,8 +229,174 @@ export function checkProvenanceAgreement(llms, adopt, catalog) {
       ];
 }
 
+/**
+ * What the stamps must say for this checkout: the newest released version in
+ * CHANGELOG.md and the repository's HEAD commit, read here rather than through
+ * the site's provenance module.
+ * @returns {{ version: string, commitSha: string }}
+ */
+export function checkoutFacts(root = REPO_ROOT) {
+  const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+  const version = /^## \[(\d+\.\d+\.\d+)\]/m.exec(changelog)?.[1] ?? "";
+  const commitSha = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  return { version, commitSha };
+}
+
+/** Stamped version and commit must be the checkout's. */
+export function checkProvenanceFacts(name, stamp, facts) {
+  const problems = [];
+  if (stamp.version !== facts.version) {
+    problems.push(`${name}: version ${stamp.version}, but CHANGELOG.md releases ${facts.version}`);
+  }
+  if (stamp.commit_sha !== facts.commitSha) {
+    problems.push(
+      `${name}: commit_sha ${stamp.commit_sha}, but the checkout is ${facts.commitSha}`,
+    );
+  }
+  return problems;
+}
+
+/** Provenance fields of a text artifact, or null. */
+function textProvenance(text) {
+  const match = PROVENANCE.exec(text);
+  return match
+    ? {
+        schema_version: Number(match[1]),
+        version: match[2],
+        commit_sha: match[3],
+        channel: match[4],
+      }
+    : null;
+}
+
+/** Public URL of a built file: `docs/x/index.html` -> `https://.../lgtm-ci/docs/x/`. */
+export function publicUrl(file) {
+  const path = file === "index.html" ? "" : file.replace(/(^|\/)index\.html$/, "$1");
+  return new URL(`${SITE_BASE}/${path}`, SITE_ORIGIN).href;
+}
+
+/** Decode the few entities an attribute value can carry. */
+function decodeAttribute(value) {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+/** Every string value in a JSON document. */
+function jsonStrings(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(jsonStrings);
+  if (value && typeof value === "object") return Object.values(value).flatMap(jsonStrings);
+  return [];
+}
+
+/** Links of one built file, by its type. */
+export function linksOf(file, text) {
+  if (file.endsWith(".html")) {
+    return [...text.matchAll(/\s(?:href|src)="([^"]*)"/g)].map((match) =>
+      decodeAttribute(match[1] ?? ""),
+    );
+  }
+  if (file.endsWith(".md") || (file.endsWith(".txt") && file !== "robots.txt")) {
+    return markdownLinks(text);
+  }
+  if (file.endsWith(".json"))
+    return jsonStrings(JSON.parse(text)).filter((value) => value.startsWith(SITE_ORIGIN));
+  if (file.endsWith(".xml"))
+    return [...text.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1] ?? "");
+  if (file === "robots.txt")
+    return [...text.matchAll(/^Sitemap:\s*(\S+)/gim)].map((match) => match[1] ?? "");
+  return [];
+}
+
+/**
+ * Every link of the built site that stays on it must resolve: under the
+ * project base, to a built file, with a fragment that names an id on the
+ * target page (a .md mirror's fragments name ids on its HTML page).
+ */
+export function checkLinks(dist) {
+  const problems = [];
+  const files = new Set(walk(dist));
+  const idCache = new Map();
+  const ids = (file) => {
+    if (!idCache.has(file)) {
+      const html = readFileSync(join(dist, file), "utf8");
+      idCache.set(
+        file,
+        new Set(
+          [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => decodeAttribute(match[1] ?? "")),
+        ),
+      );
+    }
+    return idCache.get(file);
+  };
+  const targetFile = (rel) => {
+    if (rel === "" || rel.endsWith("/"))
+      return files.has(`${rel}index.html`) ? `${rel}index.html` : null;
+    if (files.has(rel)) return rel;
+    return files.has(`${rel}/index.html`) ? `${rel}/index.html` : null;
+  };
+  const documents = [...files].filter(
+    (file) =>
+      !file.startsWith("pagefind/") &&
+      !file.startsWith("_astro/") &&
+      (/\.(html|md|xml)$/.test(file) ||
+        ["llms.txt", "llms/adopt.txt", "catalog.json", "robots.txt"].includes(file)),
+  );
+  for (const file of documents) {
+    const base = publicUrl(file);
+    let links;
+    try {
+      links = linksOf(file, readFileSync(join(dist, file), "utf8"));
+    } catch (error) {
+      problems.push(`${file}: cannot read links (${error})`);
+      continue;
+    }
+    for (const href of links) {
+      if (!href || /^(mailto:|data:|javascript:)/i.test(href)) continue;
+      let url;
+      try {
+        url = new URL(href, base);
+      } catch {
+        problems.push(`${file}: malformed link ${href}`);
+        continue;
+      }
+      if (url.origin !== SITE_ORIGIN) continue;
+      if (url.pathname !== SITE_BASE && !url.pathname.startsWith(`${SITE_BASE}/`)) {
+        problems.push(`${file}: ${href} leaves the ${SITE_BASE}/ base`);
+        continue;
+      }
+      let rel;
+      let fragment;
+      try {
+        rel = decodeURIComponent(url.pathname.slice(SITE_BASE.length + 1));
+        fragment = url.hash ? decodeURIComponent(url.hash.slice(1)) : "";
+      } catch {
+        problems.push(`${file}: ${href} does not decode`);
+        continue;
+      }
+      const target = targetFile(rel);
+      if (!target) {
+        problems.push(`${file}: ${href} -> no built file ${rel || "index.html"}`);
+        continue;
+      }
+      if (!fragment || fragment.startsWith(":~:")) continue;
+      const page = target.endsWith(".md") ? `${target.slice(0, -3)}/index.html` : target;
+      if (!page.endsWith(".html") || !files.has(page)) continue;
+      if (!ids(page).has(fragment)) problems.push(`${file}: ${href} -> no #${fragment} on ${page}`);
+    }
+  }
+  return problems;
+}
+
 /** Run every check; returns the list of problems. */
-export function verify(dist, schemaPath) {
+export function verify(dist, schemaPath, facts = checkoutFacts()) {
   const problems = [];
   const read = (name) =>
     existsSync(join(dist, name)) ? readFileSync(join(dist, name), "utf8") : null;
@@ -194,6 +409,8 @@ export function verify(dist, schemaPath) {
     }
     texts[name] = text;
     problems.push(...checkTextArtifact(name, text, budget));
+    const stamp = textProvenance(text);
+    if (stamp) problems.push(...checkProvenanceFacts(name, stamp, facts));
   }
   const llms = texts["llms.txt"];
   if (llms && !llms.includes(`${SITE_URL}llms/adopt.txt`))
@@ -201,6 +418,14 @@ export function verify(dist, schemaPath) {
   problems.push(...checkDocParity(dist));
   problems.push(...checkCatalogJson(dist, schemaPath));
   const catalogText = read("catalog.json");
+  if (catalogText) {
+    try {
+      problems.push(...checkProvenanceFacts("catalog.json", JSON.parse(catalogText), facts));
+    } catch {
+      problems.push("catalog.json: not valid JSON");
+    }
+  }
+  problems.push(...checkLinks(dist));
   if (llms && texts["llms/adopt.txt"] && catalogText) {
     problems.push(
       ...checkProvenanceAgreement(llms, texts["llms/adopt.txt"], JSON.parse(catalogText)),

@@ -135,6 +135,51 @@ export function compactPresets(presets) {
   });
 }
 
+/** The reusable workflow both example callers use: the home page and adopt.txt. */
+export const CALLER_EXAMPLE_ID = "reusable-test-python";
+
+/**
+ * The catalog entry of the example caller. Throws when it is missing or not
+ * stable, so an example can never show an entry callers should not use.
+ * @param {import('./catalog-source.mjs').CatalogEntry[]} entries
+ */
+export function callerEntry(entries) {
+  const entry = entries.find((candidate) => candidate.id === CALLER_EXAMPLE_ID);
+  if (!entry || entry.tier !== "stable" || entry.kind !== "reusable-workflow") {
+    throw new Error(
+      `${CALLER_EXAMPLE_ID} is not a stable reusable workflow in catalog/catalog.yml`,
+    );
+  }
+  return entry;
+}
+
+/**
+ * A complete caller workflow for one reusable workflow, its job granting
+ * exactly the permissions catalog/catalog.yml lists for the entry.
+ * @param {import('./catalog-source.mjs').CatalogEntry} entry
+ * @param {string} version
+ */
+export function callerWorkflow(entry, version) {
+  const permissions = Object.entries(entry.permissions)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([scope, level]) => `      ${scope}: ${level}`);
+  return [
+    "name: CI",
+    "",
+    "on:",
+    "  pull_request:",
+    "  push:",
+    "    branches: [main]",
+    "",
+    "permissions: {}",
+    "",
+    "jobs:",
+    "  test:",
+    ...(permissions.length ? ["    permissions:", ...permissions] : ["    permissions: {}"]),
+    `    uses: lgtm-hq/lgtm-ci/.github/workflows/${entry.id}.yml@<sha> # v${version}`,
+  ].join("\n");
+}
+
 /** One stable entry as a compact Markdown block for the adoption packet. */
 function entryBlock(entry, version) {
   const uses =
@@ -161,10 +206,7 @@ function entryBlock(entry, version) {
 export function buildAdoptTxt({ prov, entries, presets, docs }) {
   const r = rules(prov.version);
   const stable = entries.filter((entry) => entry.tier === "stable");
-  const python = stable.find((entry) => entry.id === "reusable-test-python") ?? stable[0];
-  const perms = Object.entries(python?.permissions ?? {})
-    .map(([scope, level]) => `      ${scope}: ${level}`)
-    .join("\n");
+  const caller = callerEntry(entries);
   const onboarding = docs.find((doc) => doc.path === "onboarding.md");
   const contract = docs.find((doc) => doc.path === "workflow-contract.md");
   const presetLines = compactPresets(presets);
@@ -197,20 +239,7 @@ Both print the same 40-character SHA. If the first prints nothing (a lightweight
 A complete workflow (replace \`<sha>\` with the SHA from step 1; keep the comment):
 
 \`\`\`yaml
-name: CI
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-permissions: {}
-
-jobs:
-  test:
-    permissions:
-${perms}
-    uses: lgtm-hq/lgtm-ci/.github/workflows/${python?.id}.yml@<sha> # v${prov.version}
+${callerWorkflow(caller, prov.version)}
 \`\`\`
 
 Top-level \`permissions: {}\` denies everything; each job grants exactly the permissions its entry lists below. A required status check uses the caller job name as a prefix: \`test / <check name>\`.

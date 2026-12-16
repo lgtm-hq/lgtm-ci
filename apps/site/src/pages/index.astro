@@ -2,6 +2,7 @@
 import { Code } from 'astro:components';
 import Icon from '../components/Icon.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import { callerEntry, callerWorkflow } from '../lib/agent-artifacts.mjs';
 import { catalogCounts } from '../lib/catalog-source.mjs';
 import { withBase } from '../lib/contract.mjs';
 import { compareDocs, sectionLinks, type SectionId } from '../lib/docs';
@@ -9,7 +10,8 @@ import { latestReleasedVersion } from '../lib/provenance.mjs';
 import { allDocs, catalogEntries, egressPresets } from '../lib/site-data';
 
 const docs = await allDocs();
-const counts = catalogCounts(await catalogEntries());
+const entries = await catalogEntries();
+const counts = catalogCounts(entries);
 const presets = await egressPresets();
 const version = latestReleasedVersion();
 const links = new Map(sectionLinks(docs).map((link) => [link.id, link.href]));
@@ -25,11 +27,8 @@ const cards: { id: SectionId; title: string; icon: 'compass' | 'grid' | 'book' |
   { id: 'libraries', title: 'Shell libraries', icon: 'terminal', text: 'The scripts/ci/lib functions the workflows and actions are built on.' },
 ];
 
-const pinExample = `jobs:
-  lint:
-    permissions:
-      contents: read
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@<sha> # v${version}`;
+// Generated from catalog/catalog.yml, the same caller as llms/adopt.txt.
+const pinExample = callerWorkflow(callerEntry(entries), version);
 const verifyExample = `git ls-remote https://github.com/lgtm-hq/lgtm-ci 'refs/tags/v${version}^{}'`;
 ---
 

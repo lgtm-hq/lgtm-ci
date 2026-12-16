@@ -8,7 +8,8 @@ import {
   isExcludedDoc,
   markdownRoute,
 } from "../src/lib/contract.mjs";
-import { resolveDocHref } from "../src/lib/doc-links.mjs";
+import { resolveDocHref, resolveMirrorHref } from "../src/lib/doc-links.mjs";
+import { mirrorMarkdown } from "../src/lib/markdown-mirror.mjs";
 
 const files: Record<string, "file" | "dir"> = {
   "docs/getting-started.md": "file",
@@ -119,5 +120,75 @@ describe("doc link rewriting", () => {
 
   it("leaves links that climb out of the repository alone", () => {
     expect(resolveDocHref("../../../outside.md", from, kindOf)).toBe("../../../outside.md");
+  });
+});
+
+describe("Markdown mirror links", () => {
+  const site = "https://lgtm-hq.github.io/lgtm-ci";
+
+  it("resolves from the source path, not the mirror URL", () => {
+    // docs/README.md is served at /docs.md, docs/workflows/README.md at /docs/workflows.md.
+    expect(resolveMirrorHref("getting-started.md", "docs/README.md", kindOf)).toBe(
+      `${site}/docs/getting-started.md`,
+    );
+    expect(resolveMirrorHref("testing.md#matrix", "docs/workflows/README.md", kindOf)).toBe(
+      `${site}/docs/workflows/testing.md#matrix`,
+    );
+    expect(resolveMirrorHref("README.md", "docs/workflows/testing.md", kindOf)).toBe(
+      `${site}/docs/workflows.md`,
+    );
+    expect(resolveMirrorHref("workflows/README.md", "docs/README.md", kindOf)).toBe(
+      `${site}/docs/workflows.md`,
+    );
+  });
+
+  it("sends unpublished and non-doc files to their canonical GitHub URL", () => {
+    expect(resolveMirrorHref("internal/notes.md", "docs/README.md", kindOf)).toBe(
+      `${REPO_URL}/blob/main/docs/internal/notes.md`,
+    );
+    expect(resolveMirrorHref("../.github/workflows/ci.yml", "docs/README.md", kindOf)).toBe(
+      `${REPO_URL}/blob/main/.github/workflows/ci.yml`,
+    );
+    expect(resolveMirrorHref("catalog.md#tiers", "docs/README.md", kindOf)).toBe(
+      `${site}/catalog/#tiers`,
+    );
+    expect(resolveMirrorHref("https://example.com/x", "docs/README.md", kindOf)).toBe(
+      "https://example.com/x",
+    );
+    expect(resolveMirrorHref("#local", "docs/README.md", kindOf)).toBe("#local");
+  });
+
+  it("rewrites only link destinations, never code or text", () => {
+    const source = [
+      "# Title",
+      "",
+      "See [getting started](getting-started.md) and ![logo](workflows/README.md).",
+      "Nested [`code` [x]](workflows/testing.md#matrix 'title').",
+      "",
+      "`[not a link](getting-started.md)`",
+      "",
+      "```md",
+      "[example](getting-started.md)",
+      "```",
+      "",
+      "Autolink <https://example.com/a> stays.",
+      "",
+      "[ref]: <workflows/README.md>",
+      "",
+    ].join("\n");
+    const { text, edits } = mirrorMarkdown(source, "docs/README.md", kindOf);
+    expect(edits.map((edit) => edit.from)).toEqual([
+      "getting-started.md",
+      "workflows/README.md",
+      "workflows/testing.md#matrix",
+      "workflows/README.md",
+    ]);
+    expect(text).toContain(`[getting started](${site}/docs/getting-started.md)`);
+    expect(text).toContain(`![logo](${site}/docs/workflows.md)`);
+    expect(text).toContain(`[\`code\` [x]](${site}/docs/workflows/testing.md#matrix 'title')`);
+    expect(text).toContain("`[not a link](getting-started.md)`");
+    expect(text).toContain("[example](getting-started.md)\n```");
+    expect(text).toContain("<https://example.com/a>");
+    expect(text).toContain(`[ref]: <${site}/docs/workflows.md>`);
   });
 });

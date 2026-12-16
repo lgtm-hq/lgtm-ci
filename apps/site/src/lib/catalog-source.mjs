@@ -142,20 +142,45 @@ export function readDeprecations(file = CATALOG_FILE) {
  */
 export function readEgressPresets(root = REPO_ROOT) {
   const library = join(root, "scripts", "ci", "lib", "egress", "presets.sh");
-  const script =
-    'source "$1"; for name in $(egress_preset_names); do ' +
-    'printf "%s\\t%s\\n" "$name" "$(egress_preset_endpoints "$name" | tr "\\n" " ")"; done';
-  const output = execFileSync("bash", ["-c", script, "presets", library], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
-  });
-  return output
+  // Every step is checked: a library that does not load, an empty preset
+  // list, or a preset whose lookup fails or lists no host exits nonzero, so
+  // execFileSync throws instead of returning a short or empty list.
+  const script = [
+    "set -euo pipefail",
+    'source "$1" || { echo "cannot load $1" >&2; exit 1; }',
+    'names="$(egress_preset_names)" || { echo "egress_preset_names failed" >&2; exit 1; }',
+    '[[ -n "$names" ]] || { echo "egress_preset_names listed no preset" >&2; exit 1; }',
+    "while IFS= read -r name; do",
+    '  hosts="$(egress_preset_endpoints "$name")" || { echo "preset $name: lookup failed" >&2; exit 1; }',
+    '  [[ -n "$hosts" ]] || { echo "preset $name: no hosts" >&2; exit 1; }',
+    '  printf "%s\\t%s\\n" "$name" "${hosts//$\'\\n\'/ }"',
+    'done <<<"$names"',
+  ].join("\n");
+  let output;
+  try {
+    output = execFileSync("bash", ["-c", script, "presets", library], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    const detail = /** @type {{ stderr?: string }} */ (error).stderr?.trim() ?? String(error);
+    throw new Error(`cannot read egress presets from ${library}: ${detail}`);
+  }
+  const presets = output
     .split("\n")
     .filter(Boolean)
     .map((line) => {
       const [name = "", hosts = ""] = line.split("\t");
       return { name, endpoints: [...new Set(hosts.trim().split(/\s+/).filter(Boolean))] };
     });
+  const bad = presets.filter((preset) => !preset.name || preset.endpoints.length === 0);
+  if (presets.length === 0 || bad.length > 0) {
+    throw new Error(
+      `incomplete egress presets from ${library}: ${bad.map((p) => p.name).join(", ")}`,
+    );
+  }
+  return presets;
 }
 
 /**

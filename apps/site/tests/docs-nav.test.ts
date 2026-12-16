@@ -4,6 +4,7 @@ vi.mock("astro:content", () => ({}));
 
 const {
   descriptionOf,
+  proseLines,
   migrationVersion,
   plainText,
   sectionOf,
@@ -30,6 +31,27 @@ describe("doc metadata", () => {
       "# T\n\n<!-- note -->\n\n| a | b |\n\nFirst [line](x.md)\nsecond **bold**.\n\nNext.";
     expect(descriptionOf(body)).toBe("First line second bold.");
     expect(descriptionOf(`# T\n\n${"word ".repeat(80)}`).length).toBeLessThanOrEqual(158);
+  });
+
+  it("closes a fence only with the same character, at least as long", () => {
+    const body = [
+      "````md",
+      "```",
+      "# Example heading inside the outer fence",
+      "```",
+      "~~~~",
+      "# Still inside",
+      "````",
+      "",
+      "# Real title",
+      "",
+      "Real description.",
+    ].join("\n");
+    expect(titleOf(body, "x")).toBe("Real title");
+    expect(descriptionOf(body)).toBe("Real description.");
+    expect(
+      proseLines("~~~\n# in\n```\n# still in\n~~~ \n# out").filter((line) => line.startsWith("#")),
+    ).toEqual(["# out"]);
   });
 
   it("strips inline Markdown", () => {

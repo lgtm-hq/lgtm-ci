@@ -11,6 +11,9 @@
         "@fontsource-variable/sora": "5.3.1",
         "@lgtm-hq/turbo-themes": "0.44.124",
         "astro": "7.4.14",
+        "remark-gfm": "4.0.1",
+        "remark-parse": "11.0.0",
+        "unified": "11.0.5",
         "yaml": "2.9.1",
       },
       "devDependencies": {

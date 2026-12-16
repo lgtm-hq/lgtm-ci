@@ -11,6 +11,9 @@ export const PAGES = [
   { name: "getting started", path: "docs/getting-started/" },
   { name: "workflow contract", path: "docs/workflow-contract/" },
   { name: "migration", path: "docs/migration/v0.125/" },
+  // GFM task lists: every checkbox needs its task text as name (WCAG 4.1.2).
+  { name: "onboarding", path: "docs/onboarding/" },
+  { name: "release changelog", path: "docs/release-changelog/" },
   { name: "catalog", path: "catalog/" },
   { name: "search", path: "search/?q=egress" },
 ] as const;

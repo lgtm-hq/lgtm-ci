@@ -954,11 +954,10 @@ select {
   border-radius: var(--radius);
 }
 
-.card a:focus-visible {
-  outline: none;
-}
-
-.card:has(a:focus-visible) {
+/* The card shows focus through :focus-within (a :has() rule on every card
+   cost style recalculation on the home page). The link keeps the global
+   focus ring as well. */
+.card:focus-within {
   outline: 3px solid var(--site-focus);
   outline-offset: 2px;
 }
@@ -1259,7 +1258,7 @@ select {
     outline-color: Highlight;
   }
 
-  .card:has(a:focus-visible) {
+  .card:focus-within {
     outline-color: Highlight;
   }
 }

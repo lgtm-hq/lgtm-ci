@@ -10,7 +10,16 @@
  */
 import { existsSync, statSync } from "node:fs";
 import { posix } from "node:path";
-import { DOCS_DIR, REPO_ROOT, REPO_URL, docRoute, isExcludedDoc, withBase } from "./contract.mjs";
+import {
+  DOCS_DIR,
+  REPO_ROOT,
+  REPO_URL,
+  SITE_ORIGIN,
+  docRoute,
+  isExcludedDoc,
+  markdownRoute,
+  withBase,
+} from "./contract.mjs";
 
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
@@ -33,46 +42,81 @@ function probe(repoPath) {
 }
 
 /**
- * Rewrite one href found in the document at `fromRepoPath` (repository
- * relative, e.g. `docs/workflows/README.md`). Returns the new href, or the
- * original when it is external, a same-page fragment or leaves the checkout.
+ * @typedef {(
+ *   | { kind: "keep" }
+ *   | { kind: "doc", docPath: string, fragment: string }
+ *   | { kind: "catalog", fragment: string }
+ *   | { kind: "repo", url: string }
+ * )} DocTarget
  */
-export function resolveDocHref(href, fromRepoPath, kindOf = probe) {
-  if (!href || href.startsWith("#") || href.startsWith("//") || SCHEME.test(href)) return href;
+
+/**
+ * Where one link of the document at `fromRepoPath` (repository relative,
+ * e.g. `docs/workflows/README.md`) points, resolved from that source path:
+ * a published doc, the catalog, another repository file (its GitHub URL), or
+ * "keep" for external links, same-page fragments and paths that leave the
+ * checkout.
+ * @returns {DocTarget}
+ */
+export function resolveDocTarget(href, fromRepoPath, kindOf = probe) {
+  const keep = /** @type {DocTarget} */ ({ kind: "keep" });
+  if (!href || href.startsWith("#") || href.startsWith("//") || SCHEME.test(href)) return keep;
   const match = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href);
   const [, rawPath = "", query = "", fragment = ""] = match ?? [];
-  if (!rawPath) return href;
+  if (!rawPath) return keep;
   let decoded;
   try {
     decoded = decodeURI(rawPath);
   } catch {
-    return href;
+    return keep;
   }
   const target = decoded.startsWith("/")
     ? posix.normalize(decoded.slice(1))
     : posix.normalize(posix.join(posix.dirname(fromRepoPath), decoded));
-  if (target === ".." || target.startsWith("../")) return href;
+  if (target === ".." || target.startsWith("../")) return keep;
   const clean = target.replace(/\/$/, "");
 
   if (clean === "docs/catalog.md" || clean === "catalog/catalog.yml") {
-    return `${withBase("/catalog/")}${fragment}`;
+    return { kind: "catalog", fragment };
   }
   if (clean.startsWith("docs/") && clean.toLowerCase().endsWith(".md")) {
     const docPath = clean.slice("docs/".length);
     if (!isExcludedDoc(docPath) && kindOf(clean) === "file")
-      return `${docRoute(docPath)}${fragment}`;
+      return { kind: "doc", docPath, fragment };
   }
   const kind = kindOf(clean);
   if ((clean === "docs" || clean.startsWith("docs/")) && kind === "dir") {
-    const readme = `${clean}/README.md`.slice("docs/".length).replace(/^\//, "");
-    const docPath = clean === "docs" ? "README.md" : readme;
+    const docPath = clean === "docs" ? "README.md" : `${clean.slice("docs/".length)}/README.md`;
     if (!isExcludedDoc(docPath) && kindOf(`docs/${docPath}`) === "file") {
-      return `${docRoute(docPath)}${fragment}`;
+      return { kind: "doc", docPath, fragment };
     }
   }
   const view = kind === "dir" ? "tree" : "blob";
   const encoded = clean.split("/").map(encodeURIComponent).join("/");
-  return `${REPO_URL}/${view}/main/${encoded}${query}${fragment}`;
+  return { kind: "repo", url: `${REPO_URL}/${view}/main/${encoded}${query}${fragment}` };
+}
+
+/** href for the HTML page: site routes for docs and the catalog. */
+export function resolveDocHref(href, fromRepoPath, kindOf = probe) {
+  const target = resolveDocTarget(href, fromRepoPath, kindOf);
+  if (target.kind === "doc") return `${docRoute(target.docPath)}${target.fragment}`;
+  if (target.kind === "catalog") return `${withBase("/catalog/")}${target.fragment}`;
+  if (target.kind === "repo") return target.url;
+  return href;
+}
+
+/**
+ * href for the raw Markdown mirror: absolute URLs, published docs as their
+ * own .md mirror, so a link works wherever the text is read (the mirror of
+ * docs/README.md lives at /docs.md, one level above its relative links).
+ */
+export function resolveMirrorHref(href, fromRepoPath, kindOf = probe) {
+  const target = resolveDocTarget(href, fromRepoPath, kindOf);
+  if (target.kind === "doc")
+    return `${SITE_ORIGIN}${markdownRoute(target.docPath)}${target.fragment}`;
+  if (target.kind === "catalog") return `${SITE_ORIGIN}${withBase("/catalog/")}${target.fragment}`;
+  if (target.kind === "repo") return target.url;
+  return href;
 }
 
 /** Visit every element node of a hast tree, parents first. */
@@ -107,6 +151,37 @@ export function rehypeDocLinks() {
         const next = resolveDocHref(node.properties.src, from);
         node.properties.src = next.replace(`${REPO_URL}/blob/`, `${REPO_URL}/raw/`);
       }
+    });
+  };
+}
+
+/** Text of a list item without its nested lists. */
+function ownText(node) {
+  if (node.type === "text") return node.value;
+  if (node.type === "element" && (node.tagName === "ul" || node.tagName === "ol")) return "";
+  return (node.children ?? []).map(ownText).join("");
+}
+
+/**
+ * Rehype plugin: GFM task list checkboxes get their task text as accessible
+ * name (WCAG 4.1.2). GitHub renders them as bare disabled inputs, which a
+ * screen reader announces as an unnamed checkbox.
+ */
+export function rehypeTaskListLabels() {
+  return (tree) => {
+    visitElements(tree, (node) => {
+      if (node.tagName !== "li") return;
+      const className = node.properties?.className;
+      if (!Array.isArray(className) || !className.includes("task-list-item")) return;
+      let input = null;
+      visitElements(node, (child) => {
+        if (!input && child.tagName === "input" && child.properties?.type === "checkbox")
+          input = child;
+      });
+      if (!input || input.properties.ariaLabel || input.properties.ariaLabelledBy) return;
+      const label = ownText(node).replace(/\s+/g, " ").trim();
+      if (label)
+        input.properties.ariaLabel = label.length > 200 ? `${label.slice(0, 199)}…` : label;
     });
   };
 }
