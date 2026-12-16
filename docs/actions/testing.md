@@ -163,8 +163,9 @@ step as `run-pytest`'s.
   id: pytest
   # pytest-json-report must be among the project's test dependencies.
   run: bash scripts/run-tests.sh # writes reports/pytest.json and exit-code
-  continue-on-error: true
 - id: results
+  # After failing tests too, but not when pytest never ran.
+  if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
   uses: lgtm-hq/lgtm-ci/.github/actions/pytest-results@<sha> # vX.Y.Z
   with:
     report: reports/pytest.json # required: --json-report-file of the run
@@ -173,12 +174,19 @@ step as `run-pytest`'s.
     exit-code: ${{ steps.pytest.outputs.exit-code }} # optional
     matrix-key: python-version # optional, with matrix-value
     matrix-value: "3.12"
-- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+- if: ${{ !cancelled() && steps.results.outcome == 'success' }}
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
-    name: pytest-results
+    name: pytest-results # a constant name, whatever the outcome
     path: ${{ steps.results.outputs.results-json }}
     if-no-files-found: error
 ```
+
+Leave `continue-on-error` off the pytest step, and have your test script exit
+with pytest's own exit code after it writes the `exit-code` output (as
+[`scripts/examples/pytest-pipenv.sh`](../../scripts/examples/pytest-pipenv.sh)
+does). Failing tests then fail the job, the steps above still write and
+upload the document, and the publisher's `job-result` is the real result.
 
 **Outputs:** `results-json` (workspace-relative path of the document,
 `results/pytest/<matrix-value or default>/results.json`), `status`,
@@ -224,14 +232,45 @@ report that records a failed collector or a failing `exitcode` was written
 with any status other than `failed`.
 
 A valid report of a failing run does not fail the action: the document records status `failed` and
-the action succeeds, so the job can still publish it. Fail the job on the
-test result in a later step of your own. `run-pytest` and the Python reusable
+the action succeeds, so the job can still publish it; the failed pytest step
+fails the job. `run-pytest` and the Python reusable
 keep their behavior: their parse step warns about a missing report and
 records the run as `error`.
 
 **Publishing.** The action uploads nothing. Upload `results-json` and call
-`reusable-publish-test-summary.yml` with `results-artifact-pattern` set to
-the artifact name. A whole job: [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
+`reusable-publish-test-summary.yml` from a job that needs the test job, with
+`results-artifact-pattern` set to the artifact name and `job-result` set to
+the test job's result:
+
+```yaml
+test-summary:
+  needs: test
+  # !cancelled() is required: without a status function GitHub implies
+  # success() and skips this job whenever the test job failed.
+  if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+  uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
+  permissions:
+    contents: read
+    pull-requests: write
+  with:
+    test-suite-name: Python Tests
+    results-artifact-pattern: pytest-results
+    results-expected-count: "1"
+    job-result: ${{ needs.test.result }}
+```
+
+With the conditions above, the comment shows:
+
+| The test job                                 | Artifact | Comment                                  |
+| -------------------------------------------- | -------- | ---------------------------------------- |
+| passed                                       | uploaded | `PASSED` with the counts                 |
+| failed tests with a valid report             | uploaded | `FAILED` with the counts                 |
+| failed before pytest ran (install, services) | none     | `FAILED`, results unavailable, no counts |
+| wrote no report, or one the action refuses   | none     | `FAILED`, results unavailable, no counts |
+
+A job that succeeded without uploading the document fails the publisher,
+naming the artifact pattern. A whole job:
+[examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
 
 Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and
 `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace,
