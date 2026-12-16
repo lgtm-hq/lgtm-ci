@@ -26,6 +26,7 @@ name: All Checks Gate - Refresh After Retry
       - Python Skip Proof
       - Quality Check - Action Pinning Validation
       - Quality Check - Lintro Version Sync
+      - Site quality
     types: [completed]
 
 permissions: {}

@@ -1,0 +1,47 @@
+{
+  "name": "@lgtm-ci/site",
+  "type": "module",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Documentation site for lgtm-ci, built from docs/ and catalog/catalog.yml",
+  "scripts": {
+    "themes": "node scripts/themes.mjs",
+    "dev": "bun run themes && astro dev",
+    "build": "bun run themes && astro build && pagefind --site dist && node scripts/stage-link-root.mjs",
+    "verify": "node scripts/verify-agent-artifacts.mjs",
+    "preview": "ASTRO_PREVIEW_BACKGROUND=0 astro preview --ignore-lock --host 127.0.0.1 --port 4321",
+    "check": "bun run themes && astro check",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "ci:build": "bun run build && bun run verify",
+    "ci:test": "bun run build && vitest run && playwright install chromium && playwright test",
+    "lighthouse": "lhci autorun --config=lighthouserc.json"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.3.10",
+    "@astrojs/sitemap": "3.7.7",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/sora": "5.3.1",
+    "@lgtm-hq/turbo-themes": "0.44.124",
+    "astro": "7.4.14",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@axe-core/playwright": "4.14.1",
+    "@lhci/cli": "0.17.0",
+    "@playwright/test": "1.65.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "pagefind": "1.6.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
+}

@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lgtm-hq.github.io/lgtm-ci/schemas/catalog.schema.json",
+  "title": "lgtm-ci catalog",
+  "description": "Every lgtm-ci reusable workflow, composite action and egress preset, generated from catalog/catalog.yml and scripts/ci/lib/egress/presets.sh.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "version",
+    "commit_sha",
+    "channel",
+    "source",
+    "counts",
+    "workflows",
+    "actions",
+    "egress_presets",
+    "deprecations"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/sha"
+    },
+    "channel": {
+      "enum": ["production", "preview", "local"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["catalog", "egress_presets"],
+      "properties": {
+        "catalog": {
+          "const": "catalog/catalog.yml"
+        },
+        "egress_presets": {
+          "const": "scripts/ci/lib/egress/presets.sh"
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "workflows",
+        "actions",
+        "by_tier",
+        "egress_presets"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "egress_presets": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_tier": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stable", "preview", "internal", "deprecated"],
+          "properties": {
+            "stable": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "preview": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "internal": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deprecated": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/entry"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "reusable-workflow",
+                "type": "string"
+              },
+              "uses": {
+                "pattern": "^lgtm-hq/lgtm-ci/\\.github/workflows/[a-z0-9-]+\\.yml@<sha>$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/entry"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "composite-action",
+                "type": "string"
+              },
+              "uses": {
+                "pattern": "^lgtm-hq/lgtm-ci/\\.github/actions/[a-z0-9-]+@<sha>$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "egress_presets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "endpoints", "accepted_by"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "endpoints": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9.-]+:[0-9]+$"
+            }
+          },
+          "accepted_by": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      }
+    },
+    "deprecations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "entries",
+          "since",
+          "issue",
+          "replacement"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["input", "output", "secret", "entry"]
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "since": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+$"
+          },
+          "issue": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "replacement": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "tier",
+        "title",
+        "description",
+        "uses",
+        "source",
+        "source_url",
+        "docs_url",
+        "docs_markdown_url",
+        "reason",
+        "replacement",
+        "evidence",
+        "permissions",
+        "runners",
+        "package_managers",
+        "prerequisites",
+        "limitations",
+        "check_names",
+        "egress_presets"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": ["reusable-workflow", "composite-action"]
+        },
+        "tier": {
+          "enum": ["stable", "preview", "internal", "deprecated"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "uses": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^\\.github/"
+        },
+        "source_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "docs_url": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "docs_markdown_url": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "reason": {
+          "type": ["string", "null"]
+        },
+        "replacement": {
+          "type": ["string", "null"]
+        },
+        "evidence": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fixture", "last_green", "run"],
+              "properties": {
+                "fixture": {
+                  "type": "string"
+                },
+                "last_green": {
+                  "$ref": "#/$defs/sha"
+                },
+                "run": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            }
+          ]
+        },
+        "permissions": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": ["read", "write", "none"]
+          }
+        },
+        "runners": {
+          "$ref": "#/$defs/strings"
+        },
+        "package_managers": {
+          "$ref": "#/$defs/strings"
+        },
+        "prerequisites": {
+          "$ref": "#/$defs/strings"
+        },
+        "limitations": {
+          "$ref": "#/$defs/strings"
+        },
+        "check_names": {
+          "$ref": "#/$defs/strings"
+        },
+        "egress_presets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "tier": {
+                "const": "stable",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ]
+    }
+  }
+}

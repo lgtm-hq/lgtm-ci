@@ -1,0 +1,21 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { withBase } from '../lib/contract.mjs';
+---
+
+<BaseLayout title="Page not found" description="This page does not exist." noindex>
+  <div class="container">
+    <div class="page-intro">
+      <h1>Page not found</h1>
+      <p>
+        The page you asked for does not exist. It may have moved when the docs were reorganised.
+      </p>
+      <ul>
+        <li><a href={withBase('/')}>Home</a></li>
+        <li><a href={withBase('/docs/')}>Documentation overview</a></li>
+        <li><a href={withBase('/catalog/')}>Catalog</a></li>
+        <li><a href={withBase('/search/')}>Search</a></li>
+      </ul>
+    </div>
+  </div>
+</BaseLayout>

@@ -1,0 +1,76 @@
+---
+import '@fontsource-variable/sora';
+import '@fontsource-variable/jetbrains-mono';
+import monoLatin from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+import soraLatin from '@fontsource-variable/sora/files/sora-latin-wght-normal.woff2?url';
+import '../styles/themes.generated.css';
+import '../styles/global.css';
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import { withBase } from '../lib/contract.mjs';
+import { sectionLinks, type SectionId } from '../lib/docs';
+import { allDocs } from '../lib/site-data';
+
+interface Props {
+  title: string;
+  description: string;
+  section?: SectionId | undefined;
+  /** Raw Markdown alternate of this page, when it has one. */
+  markdownHref?: string | undefined;
+  noindex?: boolean;
+}
+
+const { title, description, section, markdownHref, noindex = false } = Astro.props;
+const links = sectionLinks(await allDocs());
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const pageTitle = title === 'lgtm-ci' ? 'lgtm-ci documentation' : `${title} · lgtm-ci`;
+---
+
+<!doctype html>
+<html lang="en" data-theme="github-light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1e1e2e" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <!-- The Latin subsets every page uses; preloaded so the swap lands before first paint. -->
+    <link rel="preload" href={soraLatin} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={monoLatin} as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href={withBase('/favicon.svg')} type="image/svg+xml" />
+    <link rel="sitemap" href={withBase('/sitemap-index.xml')} />
+    {markdownHref && <link rel="alternate" type="text/markdown" href={markdownHref} />}
+    <script is:inline>
+      (function () {
+        var root = document.documentElement;
+        var theme;
+        try {
+          theme = localStorage.getItem('lgtm-ci-theme');
+        } catch (e) {}
+        if (theme !== 'github-light' && theme !== 'catppuccin-mocha') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'catppuccin-mocha'
+            : 'github-light';
+        }
+        root.setAttribute('data-theme', theme);
+        root.classList.add('js');
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <Header links={links} current={section} />
+    <main id="main" tabindex="-1">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

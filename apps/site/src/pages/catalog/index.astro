@@ -1,0 +1,258 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { TIERS, catalogCounts, readDeprecations } from '../../lib/catalog-source.mjs';
+import { REPO_URL, withBase } from '../../lib/contract.mjs';
+import { docForCatalogEntry } from '../../lib/docs';
+import { allDocs, catalogEntries } from '../../lib/site-data';
+
+const entries = await catalogEntries();
+const docs = await allDocs();
+const counts = catalogCounts(entries);
+const deprecations = readDeprecations();
+const tiers = TIERS.filter((tier) => (counts.byTier[tier] ?? 0) > 0);
+const governance = docs.find((doc) => doc.path === 'governance.md');
+
+const TIER_TEXT: Record<string, string> = {
+  stable:
+    'Inputs, outputs, permissions, check names and artifact names stay as documented; proven by a green run of the external consumer fixture. Changes only through the deprecation lifecycle.',
+  preview: 'Maintained and fixed, but not proven from outside the organisation. May change without a deprecation.',
+  internal: 'lgtm-ci’s own workflows and organisation infrastructure. No promise to callers.',
+  deprecated: 'A shim that warns and keeps working until its consumers have migrated.',
+};
+
+const kindLabel = (kind: string) => (kind === 'reusable-workflow' ? 'Workflow' : 'Action');
+const permissionText = (permissions: Record<string, string>) =>
+  Object.entries(permissions)
+    .map(([scope, level]) => `${scope}: ${level}`)
+    .join(', ');
+---
+
+<BaseLayout
+  title="Catalog"
+  description={`Every lgtm-ci reusable workflow (${counts.workflows}) and composite action (${counts.actions}) with its support tier, permissions and check names.`}
+  section="catalog"
+>
+  <div class="container">
+    <div class="page-intro">
+      <h1>Catalog</h1>
+      <p>
+        {counts.workflows} reusable workflows and {counts.actions} composite actions, read from{' '}
+        <a href={`${REPO_URL}/blob/main/catalog/catalog.yml`} rel="noopener"><code>catalog/catalog.yml</code></a>{' '}
+        at build time. Filter by tier, kind or name; each row links to its source. The same data
+        is available as <a href={withBase('/catalog.json')}>catalog.json</a>.
+      </p>
+    </div>
+
+    <form class="filters" data-catalog-filters aria-label="Filter the catalog" role="search">
+      <fieldset>
+        <legend>Tier</legend>
+        <div class="segmented">
+          <label><input type="radio" name="tier" value="all" checked /> All ({counts.total})</label>
+          {
+            tiers.map((tier) => (
+              <label>
+                <input type="radio" name="tier" value={tier} />
+                {tier[0]?.toUpperCase()}{tier.slice(1)} ({counts.byTier[tier]})
+              </label>
+            ))
+          }
+        </div>
+      </fieldset>
+      <div class="filter-field">
+        <label class="field-label" for="catalog-kind">Kind</label>
+        <select id="catalog-kind" name="kind">
+          <option value="all">Workflows and actions</option>
+          <option value="reusable-workflow">Reusable workflows ({counts.workflows})</option>
+          <option value="composite-action">Composite actions ({counts.actions})</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label class="field-label" for="catalog-query">Name or description</label>
+        <input id="catalog-query" type="search" name="q" autocomplete="off" />
+      </div>
+    </form>
+
+    <p class="result-count" role="status" aria-live="polite" data-catalog-count>
+      Showing all {counts.total} entries.
+    </p>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="catalog-caption">
+      <table class="data-table catalog-table" data-pagefind-body>
+        <caption id="catalog-caption" class="visually-hidden">
+          lgtm-ci reusable workflows and composite actions
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Entry</th>
+            <th scope="col">Tier</th>
+            <th scope="col">Kind</th>
+            <th scope="col">Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            entries.map((entry) => {
+              const doc = docForCatalogEntry(docs, entry.id);
+              const haystack = [entry.id, entry.title, entry.description, entry.reason]
+                .join(' ')
+                .toLowerCase();
+              return (
+                <tr id={entry.id} data-tier={entry.tier} data-kind={entry.kind} data-search={haystack}>
+                  <td>
+                    <a class="entry-name" href={`${REPO_URL}/blob/main/${entry.source}`} rel="noopener">
+                      {entry.id}
+                    </a>
+                    <span class="entry-desc">
+                      {entry.description || entry.title}
+                    </span>
+                  </td>
+                  <td>
+                    <span class={`tier tier-${entry.tier}`}>{entry.tier}</span>
+                  </td>
+                  <td class="kind">{kindLabel(entry.kind)}</td>
+                  <td class="entry-notes">
+                    {entry.reason && <p>{entry.reason}</p>}
+                    {entry.replacement && <p>Use {entry.replacement} instead.</p>}
+                    {entry.evidence && (
+                      <p>
+                        <a href={entry.evidence.run} rel="noopener">
+                          Fixture run<span class="visually-hidden"> proving {entry.id}</span>
+                        </a>
+                      </p>
+                    )}
+                    {Object.keys(entry.permissions).length > 0 && (
+                      <p>Permissions: {permissionText(entry.permissions)}</p>
+                    )}
+                    {doc && (
+                      <p>
+                        <a href={doc.href}>
+                          Reference<span class="visually-hidden"> for {entry.id}</span>
+                        </a>
+                      </p>
+                    )}
+                  </td>
+                </tr>
+              );
+            })
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="empty-state" hidden data-catalog-empty>No entry matches these filters.</p>
+
+    <section class="prose" aria-labelledby="tiers">
+      <h2 id="tiers">Tiers</h2>
+      <dl class="definition-list">
+        {
+          TIERS.map((tier) => (
+            <>
+              <dt>
+                <span class={`tier tier-${tier}`}>{tier}</span>
+              </dt>
+              <dd>{TIER_TEXT[tier]}</dd>
+            </>
+          ))
+        }
+      </dl>
+      {
+        governance && (
+          <p>
+            The full promises are in{' '}
+            <a href={`${governance.href}#support-tiers`}>governance: support tiers</a>.
+          </p>
+        )
+      }
+    </section>
+
+    <section class="prose" aria-labelledby="deprecations">
+      <h2 id="deprecations">Deprecations</h2>
+      {
+        deprecations.length === 0 ? (
+          <p>Nothing is deprecated.</p>
+        ) : (
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="deprecations">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Item</th>
+                  <th scope="col">Since</th>
+                  <th scope="col">Entries</th>
+                  <th scope="col">Instead</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deprecations.map((record) => (
+                  <tr>
+                    <td>
+                      <code>{record.name ?? record.id}</code> ({record.kind})
+                    </td>
+                    <td>
+                      <a href={`${REPO_URL}/issues/${record.issue}`} rel="noopener">
+                        v{record.since}
+                      </a>
+                    </td>
+                    <td>{record.entries.join(', ')}</td>
+                    <td>{record.replacement}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      }
+    </section>
+  </div>
+</BaseLayout>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('[data-catalog-filters]');
+  const count = document.querySelector<HTMLElement>('[data-catalog-count]');
+  const empty = document.querySelector<HTMLElement>('[data-catalog-empty]');
+  const rows = [...document.querySelectorAll<HTMLTableRowElement>('tr[data-tier]')];
+
+  function apply(updateUrl: boolean) {
+    if (!form) return;
+    const data = new FormData(form);
+    const tier = String(data.get('tier') ?? 'all');
+    const kind = String(data.get('kind') ?? 'all');
+    const query = String(data.get('q') ?? '').trim().toLowerCase();
+    let shown = 0;
+    for (const row of rows) {
+      const match =
+        (tier === 'all' || row.dataset.tier === tier) &&
+        (kind === 'all' || row.dataset.kind === kind) &&
+        (!query || (row.dataset.search ?? '').includes(query));
+      row.hidden = !match;
+      if (match) shown += 1;
+    }
+    if (count) {
+      count.textContent =
+        shown === rows.length ? `Showing all ${rows.length} entries.` : `Showing ${shown} of ${rows.length} entries.`;
+    }
+    if (empty) empty.hidden = shown !== 0;
+    if (updateUrl) {
+      const params = new URLSearchParams();
+      if (tier !== 'all') params.set('tier', tier);
+      if (kind !== 'all') params.set('kind', kind);
+      if (query) params.set('q', query);
+      const search = params.toString();
+      history.replaceState(null, '', `${location.pathname}${search ? `?${search}` : ''}${location.hash}`);
+    }
+  }
+
+  if (form) {
+    const params = new URLSearchParams(location.search);
+    const tier = params.get('tier');
+    const kind = params.get('kind');
+    const radio = tier ? form.querySelector<HTMLInputElement>(`input[name="tier"][value="${CSS.escape(tier)}"]`) : null;
+    if (radio) radio.checked = true;
+    const select = form.querySelector<HTMLSelectElement>('select[name="kind"]');
+    if (select && kind && [...select.options].some((option) => option.value === kind)) select.value = kind;
+    const input = form.querySelector<HTMLInputElement>('input[name="q"]');
+    if (input) input.value = params.get('q') ?? '';
+    form.addEventListener('input', () => apply(true));
+    form.addEventListener('change', () => apply(true));
+    form.addEventListener('submit', (event) => event.preventDefault());
+    apply(false);
+  }
+</script>
