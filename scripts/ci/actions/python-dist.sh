@@ -15,6 +15,7 @@
 #   TEST_PYPI: Whether publishing to TestPyPI
 #   PUBLISHED: Whether the package was published
 #   VALIDATE_STRICT: When true, fail validate-dist if twine/uv cannot run twine check
+#   SIGNER_WORKFLOW: verify-attestations signer; empty means the build reusable
 set -euo pipefail
 
 : "${STEP:?STEP is required}"
@@ -38,6 +39,60 @@ _validate_working_directory() {
 	if [[ ! -d "$dir" ]]; then
 		die "WORKING_DIRECTORY does not exist: ${dir}"
 	fi
+}
+
+# Signer of every attestation reusable-build-python-dist.yml creates: a
+# reusable's certificate names the reusable's own workflow, never the caller's
+# (#1226). The caller stays bound through `--repo`.
+PYPI_BUILD_SIGNER_WORKFLOW="lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml"
+
+# The whole accepted --signer-workflow shape, anchored at both ends:
+#   host/      optional, with a dot, and no scheme (gh adds https:// itself and
+#              treats a dotted first component as the host)
+#   owner/     starts with a letter or digit, so never a flag such as --x
+#   repo/      letters, digits, ".", "_" and "-"
+#   .github/workflows/<file>.yml|.yaml  one filename: Actions loads workflows
+#              only from that directory itself, so no nested path
+#   @ref       optional pin: refs/... or a full 40- or 64-digit object ID; gh
+#              then requires that exact ref (cli/cli v2.107.0 policy.go)
+# No component admits whitespace or control characters.
+SIGNER_HOST_LABEL='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
+SIGNER_WORKFLOW_PATTERN="^(${SIGNER_HOST_LABEL}(\.${SIGNER_HOST_LABEL})+/)?[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9._-]+)/\.github/workflows/([^/[:space:][:cntrl:]]+\.ya?ml)(@(refs/[[:graph:]]+|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}))?$"
+
+# Print the `gh attestation verify --signer-workflow` value for the
+# signer-workflow input $1 of the calling repository $2. Empty or blank (the
+# input omitted or set to "") is the build reusable. A path inside the caller,
+# `.github/workflows/<file>`, is qualified with the caller first; the result
+# must then match SIGNER_WORKFLOW_PATTERN, or nothing reaches gh.
+_resolve_signer_workflow() {
+	local signer="$1"
+	local repository="$2"
+	local repo=""
+	local ref=""
+
+	signer="${signer#"${signer%%[![:space:]]*}"}"
+	signer="${signer%"${signer##*[![:space:]]}"}"
+	if [[ -z "$signer" ]]; then
+		printf '%s\n' "$PYPI_BUILD_SIGNER_WORKFLOW"
+		return 0
+	fi
+	if [[ "$signer" == .github/workflows/* || "$signer" == /.github/workflows/* ]]; then
+		signer="${repository}/${signer#/}"
+	fi
+	if [[ ! "$signer" =~ $SIGNER_WORKFLOW_PATTERN ]]; then
+		log_error "signer-workflow '${signer}' must be .github/workflows/<file> or" \
+			"[host/]owner/repo/.github/workflows/<file>, optionally @refs/... or @<full commit SHA>"
+		return 1
+	fi
+	repo="${BASH_REMATCH[5]:-}"
+	ref="${BASH_REMATCH[8]:-}"
+	if [[ "$repo" == "." || "$repo" == ".." ]] ||
+		{ [[ "$ref" == refs/* ]] && ! git check-ref-format "$ref" >/dev/null 2>&1; }; then
+		log_error "signer-workflow '${signer}' must be .github/workflows/<file> or" \
+			"[host/]owner/repo/.github/workflows/<file>, optionally @refs/... or @<full commit SHA>"
+		return 1
+	fi
+	printf '%s\n' "$signer"
 }
 
 _validate_working_directory "$WORKING_DIRECTORY"
@@ -280,11 +335,11 @@ stage-sidecars)
 
 verify-attestations)
 	# Every distribution file must carry a valid GitHub build-provenance
-	# attestation from this repository before the caller's upload step runs
+	# attestation for this repository, signed by the build reusable or the
+	# signer-workflow override, before the caller's upload step runs
 	# (release-security policy, section 2). Fails closed: a missing gh, a
 	# missing attestation or a signer mismatch all stop the job.
 	: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-	: "${SIGNER_WORKFLOW:=}"
 	if [[ ! -d "dist" ]]; then
 		die "dist/ directory not found"
 	fi
@@ -295,16 +350,18 @@ verify-attestations)
 	if ((${#dist_files[@]} == 0)); then
 		die "No distribution files in dist/ to verify"
 	fi
-	verify_args=(--repo "$GITHUB_REPOSITORY")
-	if [[ -n "$SIGNER_WORKFLOW" ]]; then
-		verify_args+=(--signer-workflow "$SIGNER_WORKFLOW")
-	fi
+	signer_workflow="$(_resolve_signer_workflow "${SIGNER_WORKFLOW:-}" "$GITHUB_REPOSITORY")" || exit 1
+	# --repo binds the attestation to the caller (its source repository);
+	# --signer-workflow binds the workflow that signed it. Never --signer-repo:
+	# it would accept any workflow of the signer repository.
+	verify_args=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$signer_workflow")
+	log_info "Verifying attestations for ${GITHUB_REPOSITORY} signed by ${signer_workflow}"
 	failed=0
 	for dist_file in "${dist_files[@]}"; do
 		if gh attestation verify "$dist_file" "${verify_args[@]}"; then
 			log_success "Attestation verified: $dist_file"
 		else
-			log_error "No valid attestation for $dist_file (repo ${GITHUB_REPOSITORY}${SIGNER_WORKFLOW:+, signer ${SIGNER_WORKFLOW}})"
+			log_error "No valid attestation for $dist_file (repo ${GITHUB_REPOSITORY}, signer ${signer_workflow})"
 			failed=$((failed + 1))
 		fi
 	done

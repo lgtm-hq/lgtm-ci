@@ -59,7 +59,8 @@ defined in the **caller** repository workflow.
     artifact-name: python-dist
     python-version: "3.12"
     require-attestation: "true" # default; verifies every dist file first
-    # signer-workflow: owner/repo/.github/workflows/publish.yml  # optional pin
+    # signer-workflow: default is the lgtm-ci build reusable; set it only
+    # for distributions attested by another workflow
 
 - name: Upload to PyPI # the last step of the job
   uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
@@ -73,15 +74,19 @@ defined in the **caller** repository workflow.
 `<working-directory>/.lgtm-ci-sidecars/` and never inside `dist-path`),
 `attestations-verified`. Requires `contents: read`,
 `id-token: write`; `environment: pypi`. With `require-attestation: "true"`
-(default) the action runs `gh attestation verify --repo <caller>` for every
-distribution file and fails closed before `dist-path` is exposed, so the upload
+(default) the action runs `gh attestation verify --repo <caller>
+--signer-workflow <signer>` for every distribution file and fails closed before
+`dist-path` is exposed. An empty `signer-workflow` (the default) means the
+build reusable `lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml`,
+which signs what it builds; set it only for distributions attested by another
+workflow ([signer identity](../python-release-publish.md#signer-identity)). The upload
 step that follows is provably behind attestation
 ([release-security policy](../release-security-policy.md), section 2). The
 upload step must be the last step of its job. When `validate: true` (default),
 the step fails if twine check cannot run. Do **not** nest
 `pypa/gh-action-pypi-publish` inside lgtm-ci composites.
 
-**Tooling.** The action clones nothing and names no repository. Its first step
+**Tooling.** The action clones nothing and names no tooling repository. Its first step
 copies `.github/actions`, `scripts` and `schemas` of its own repository from
 the runner's download of the action into `.lgtm-ci-tooling` in the workspace
 (`scripts/ci/actions/stage-action-tooling.sh`), then runs its scripts and the

@@ -194,14 +194,63 @@ section 2). The layout is:
    There is no `continue-on-error`: an attestation failure fails the build and
    nothing is published. The job also writes `dist/SHA256SUMS`. The grants are
    requested statically, so a caller must grant them even with `attest: false`.
-2. `prepare-pypi-upload` verifies a valid attestation from the calling
-   repository for every distribution file (`require-attestation: true`, the
-   default; `signer-workflow` pins the signing workflow) and only then exposes
+2. `prepare-pypi-upload` verifies a valid attestation for every distribution
+   file (`require-attestation: true`, the default) and only then exposes
    `dist-path`. `SHA256SUMS` is staged beside `dist/` so twine never sees it.
+   Each attestation must name the calling repository as its source and be
+   signed by `signer-workflow`. See [Signer identity](#signer-identity).
 3. The caller's `pypa/gh-action-pypi-publish` step is the **last step of its
    job**. An irreversible write is never followed by a step that can fail;
    anything that must run after the upload belongs in a later job that
    `needs` it.
+
+### Signer identity
+
+A reusable workflow signs with its own identity, not the caller's. Every
+attestation `reusable-build-python-dist.yml` creates is signed by
+`lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml`, while its
+source repository is the caller. `prepare-pypi-upload` therefore runs
+
+```bash
+gh attestation verify <file> --repo <caller> \
+  --signer-workflow lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
+```
+
+when `signer-workflow` is omitted or empty, so the documented layout needs no
+signer input. It never falls back to `--signer-repo`, which would accept any
+workflow of the signer repository.
+
+Set `signer-workflow` only when another workflow attests the distributions.
+A workflow of the calling repository is written as its path; the action
+prefixes the caller:
+
+```yaml
+- name: Prepare PyPI upload
+  uses: lgtm-hq/lgtm-ci/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
+  with:
+    signer-workflow: .github/workflows/publish.yml
+```
+
+A fork or a copy under another namespace names its own build reusable in
+full, `owner/repo/.github/workflows/<file>`:
+
+```yaml
+- name: Prepare PyPI upload
+  uses: <owner>/<repo>/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
+  with:
+    signer-workflow: <owner>/<repo>/.github/workflows/reusable-build-python-dist.yml
+```
+
+The value may start with a host (`github.com/owner/repo/...`) and may end in
+a ref pin, `@refs/...` or `@<full commit SHA>`, which the attestation must
+then carry exactly. The workflow file is matched exactly: a pin on
+`build.yml` never admits `build.yml.extra.yml`. Any other shape, such as a URL
+with a scheme, a nested path or a value with whitespace, fails before
+`gh attestation verify` runs.
+
+An attestation signed by any other workflow, or built from another
+repository, fails verification and nothing is uploaded. Callers that pass the
+build reusable explicitly keep working; the input can be removed.
 
 The former layout, a caller-level `attest-build-provenance` step with
 `continue-on-error: true` after the upload, is withdrawn: once the upload has

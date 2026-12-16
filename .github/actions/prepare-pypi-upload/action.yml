@@ -40,18 +40,26 @@ inputs:
     default: ""
   require-attestation:
     description: >-
-      Verify a GitHub build-provenance attestation from the calling
-      repository for every distribution file before exposing dist-path
-      (release-security policy, section 2). The caller's upload step must
-      be the last step of its job and must follow this action.
+      Verify a GitHub build-provenance attestation for every distribution
+      file before exposing dist-path: built from the calling repository and
+      signed by signer-workflow (release-security policy, section 2). The
+      caller's upload step must be the last step of its job and must follow
+      this action.
     required: false
     default: "true"
   signer-workflow:
     description: >-
-      Optional workflow identity the attestation must have been signed by
-      (`gh attestation verify --signer-workflow`), e.g.
-      owner/repo/.github/workflows/publish.yml. Empty accepts any workflow
-      of the calling repository.
+      Workflow the attestation must have been signed by
+      (`gh attestation verify --signer-workflow`). Empty, the default, means
+      `.github/workflows/reusable-build-python-dist.yml` of the upstream
+      lgtm-ci repository, which signs every artifact that reusable builds;
+      the calling repository is still required as the source. Set it only
+      for distributions attested by another workflow: a path in the calling
+      repository (`.github/workflows/publish.yml`) or a full
+      `[host/]owner/repo/.github/workflows/<file>` (a fork or copy under
+      another namespace names its own build reusable), optionally pinned with
+      `@refs/...` or `@<full commit SHA>`. Any other shape fails before gh
+      runs.
     required: false
     default: ""
 
