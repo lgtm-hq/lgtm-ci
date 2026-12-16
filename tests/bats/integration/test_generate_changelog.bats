@@ -42,6 +42,20 @@ run_generate_changelog() {
 	"
 }
 
+@test "generate-changelog: writes placeholders as Markdown text in CHANGELOG.md" {
+	setup_mock_git_repo
+	add_commit 'feat: retire tools.<name>.config_source and <version>'
+	add_commit 'fix: keep `<code>` and ``a ` <span>`` <https://example.com> <user@example.com>'
+
+	export OUTPUT_FILE="$MOCK_GIT_REPO/CHANGELOG.md"
+	run_generate_changelog "1.1.0"
+	assert_success
+	run cat "$OUTPUT_FILE"
+	assert_success
+	assert_line '- retire tools.\<name>.config_source and \<version>'
+	assert_line '- keep `<code>` and ``a ` <span>`` <https://example.com> <user@example.com>'
+}
+
 # =============================================================================
 # Default FROM_REF
 # =============================================================================

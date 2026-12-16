@@ -51,6 +51,33 @@ wrap_changelog_line() {
 	printf '%s' "${out}${current}"
 }
 
+# Escape tag openers in prose. The tag-name boundary excludes URI and email
+# autolinks. Skip Markdown escapes in pairs so an escaped "<" stays escaped.
+escape_changelog_html() {
+	awk '
+		{
+			while (match($0, /\\[\\`<]|`+|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]][^<>]*)?\/?>/)) {
+				printf "%s", substr($0, 1, RSTART - 1)
+				token = substr($0, RSTART, RLENGTH)
+				$0 = substr($0, RSTART + RLENGTH)
+				if (token ~ /^</) {
+					printf "\\"
+				} else if (token ~ /^`/) {
+					# Only a run of exactly the same length closes a code span.
+					# An unmatched opener is literal and protects nothing.
+					if (match($0, "[^`]" token "([^`]|$)")) {
+						end = RSTART + length(token)
+						token = token substr($0, 1, end)
+						$0 = substr($0, end + 1)
+					}
+				}
+				printf "%s", token
+			}
+			printf "%s", $0
+		}
+	' <<<"$1"
+}
+
 # Format a single commit entry for changelog
 # Usage: format_commit_entry "abc1234" "feat" "auth" "add login" "full"
 format_commit_entry() {
@@ -86,6 +113,9 @@ format_commit_entry() {
 		;;
 	esac
 
+	if [[ "$entry" == *'<'* ]]; then
+		entry=$(escape_changelog_html "$entry")
+	fi
 	wrap_changelog_line "$entry"
 }
 

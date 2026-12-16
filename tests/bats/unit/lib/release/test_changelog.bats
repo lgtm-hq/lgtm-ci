@@ -61,6 +61,35 @@ teardown() {
 	assert_output "- add login (abc1234)"
 }
 
+@test "format_commit_entry: escapes HTML before wrapping in every format" {
+	source "$LIB_DIR/release/changelog.sh"
+	local format
+	for format in full simple with-type unknown; do
+		run format_commit_entry abc1234 feat cli 'retire tools.<name>.config_source and <version>' "$format"
+		assert_success
+		assert_output --partial 'retire tools.\<name>.config_source and \<version>'
+	done
+	CHANGELOG_LINE_LENGTH=18 run format_commit_entry abc1234 feat "" 'use <version> now' simple
+	assert_success
+	assert_line --index 0 '- use \<version>'
+	assert_line --index 1 '  now'
+}
+
+@test "format_commit_entry: preserves matching code spans and escapes only prose" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" '`<one>` ``a ` <two>`` <three> `unclosed <four>' simple
+	assert_success
+	assert_output '- `<one>` ``a ` <two>`` \<three> `unclosed \<four>'
+}
+
+@test "format_commit_entry: leaves autolinks and escaped placeholders intact" {
+	source "$LIB_DIR/release/changelog.sh"
+	local subject='<https://example.com> <a+b@example.org> \<name> &lt;tag&gt; x<y and z'
+	run format_commit_entry abc1234 fix "" "$subject" simple
+	assert_success
+	assert_output "- $subject"
+}
+
 # =============================================================================
 # Line-wrapping tests (issue #417)
 # =============================================================================
