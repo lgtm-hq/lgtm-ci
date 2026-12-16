@@ -104,5 +104,8 @@ set_github_output attempt "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT is required}
 set_github_output_multiline paths "$(printf '%s\n' "${SITE_PATHS[@]}")"
 
 log_info "${CANDIDATE_SHA} passed ${QUALITY_WORKFLOW}; checking it is current for ${BRANCH}"
-MODE=decide CURRENT_PATHS="$(printf '%s\n' "${SITE_PATHS[@]}")" \
+# Every input is passed explicitly: BRANCH and QUALITY_WORKFLOW may be this
+# script's defaults, which are shell variables, not exported ones.
+CANDIDATE_SHA="$CANDIDATE_SHA" REPOSITORY="$REPOSITORY" BRANCH="$BRANCH" \
+	MODE=decide CURRENT_PATHS="$(printf '%s\n' "${SITE_PATHS[@]}")" \
 	exec bash "$SCRIPT_DIR/../actions/check-pages-commit-current.sh"

@@ -40,10 +40,12 @@ export function destinationRange(source, node) {
   if (close === null) return null;
   const lead = node.type === "definition" ? ":" : "(";
   if (source[close + 1] !== lead) return null;
-  // Up to one line break of whitespace may precede the destination.
+  // Up to one line ending (LF, CRLF or a lone CR) of whitespace may precede
+  // the destination.
   let from = close + 2;
   while (source[from] === " " || source[from] === "\t") from += 1;
-  if (source[from] === "\n") from += 1;
+  if (source[from] === "\r") from += source[from + 1] === "\n" ? 2 : 1;
+  else if (source[from] === "\n") from += 1;
   while (source[from] === " " || source[from] === "\t") from += 1;
   const to = destinationEnd(source, from, end, node.type === "definition");
   return to === null || to === from ? null : [from, to];
@@ -59,7 +61,7 @@ export function destinationRange(source, node) {
 export function destinationEnd(source, from, limit, definition = false) {
   if (source[from] === "<") {
     for (let i = from + 1; i < limit; i += 1) {
-      if (source[i] === "\n" || source[i] === "<") return null;
+      if (source[i] === "\n" || source[i] === "\r" || source[i] === "<") return null;
       if (source[i] === "\\") i += 1;
       else if (source[i] === ">") return i + 1;
     }
@@ -112,11 +114,43 @@ export function labelEnd(source, open, limit = source.length) {
   return null;
 }
 
+/** Whether every parenthesis in `text` is closed in order. */
+function balancedParens(text) {
+  let depth = 0;
+  for (const char of text) {
+    if (char === "(") depth += 1;
+    else if (char === ")" && (depth -= 1) < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * Write a URL as a Markdown link destination that parses back to exactly
+ * that URL: bare when it can be (no space, control character, `<`, `>`,
+ * backslash or unbalanced parenthesis), else in angle brackets with `\`,
+ * `<` and `>` escaped. `bracketed` keeps an author's angle brackets.
+ * A line break cannot appear in a destination and is percent-encoded.
+ */
+export function serializeDestination(url, bracketed = false) {
+  const safe = url.replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  // Whitespace or a control character forces brackets; written as char codes
+  // because a control-character class trips eslint's no-control-regex.
+  const plain =
+    !bracketed &&
+    ![...safe].some((char) => char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f) &&
+    !/[<>\\]/.test(safe) &&
+    balancedParens(safe);
+  return plain ? safe : `<${safe.replace(/[\\<>]/g, "\\$&")}>`;
+}
+
 /**
  * Rewrite the link destinations of `source` (the Markdown file at the
  * repository path `fromRepoPath`) for its mirror. Inline links, images and
  * reference definitions are rewritten; autolinks and bare URLs are already
- * absolute. Returns the rewritten text and the destinations it changed.
+ * absolute. The destination is resolved as Markdown reads it (the parsed
+ * `url`, escapes removed), and the result is written back so it parses to
+ * that URL, replacing only the destination's source range. Returns the
+ * rewritten text and the destinations it changed.
  */
 export function mirrorMarkdown(source, fromRepoPath, kindOf) {
   const tree = parser.parse(source);
@@ -125,14 +159,13 @@ export function mirrorMarkdown(source, fromRepoPath, kindOf) {
   visit(tree, (node) => {
     if (!["link", "image", "definition"].includes(node.type)) return;
     const range = destinationRange(source, node);
-    if (!range) return;
+    if (!range || typeof node.url !== "string") return;
     const [start, end] = range;
-    const raw = source.slice(start, end);
-    const bracketed = raw.startsWith("<") && raw.endsWith(">");
-    const href = bracketed ? raw.slice(1, -1) : raw;
+    const bracketed = source[start] === "<";
+    const href = node.url;
     const next = resolveMirrorHref(href, fromRepoPath, kindOf);
     if (next === href) return;
-    edits.push({ start, end, from: href, to: bracketed ? `<${next}>` : next });
+    edits.push({ start, end, from: href, to: serializeDestination(next, bracketed) });
   });
   edits.sort((a, b) => b.start - a.start);
   let text = source;

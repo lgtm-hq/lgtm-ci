@@ -84,6 +84,27 @@ _unrelated_files() { # $1 files, blob $2
 }
 _publish() { grep '^publish=' "$GITHUB_OUTPUT" || true; }
 
+@test "check-pages-candidate: works with only the variables the deploy workflow sets" {
+	# deploy-pages.yml sets CANDIDATE_SHA, REPOSITORY and GH_TOKEN; BRANCH and
+	# QUALITY_WORKFLOW come from this script's defaults and must reach the
+	# freshness check it hands over to.
+	_runs "$A" push
+	_head "$B"
+	_ahead
+	_site_files | _tree "$A"
+	{ _site_files; printf 'README.md 9999\n'; } | _tree "$B"
+	run env -u BRANCH -u QUALITY_WORKFLOW -u MODE -u CURRENT_PATHS bash "$SCRIPT"
+	assert_success
+	refute_output --partial "is required"
+	assert_output --partial "checking it is current for main"
+	assert_equal "$(_publish)" "publish=true"
+	: >"$GITHUB_OUTPUT"
+	_head "$A"
+	run env -u BRANCH -u QUALITY_WORKFLOW bash "$SCRIPT"
+	assert_success
+	assert_equal "$(_publish)" "publish=true"
+}
+
 @test "check-pages-candidate: records the decision's attempt and the watched paths for the deploy" {
 	_runs "$A" push
 	_head "$A"

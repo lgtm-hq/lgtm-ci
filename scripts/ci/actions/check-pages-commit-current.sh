@@ -97,19 +97,27 @@ fi
 # "path<TAB>blob sha" of every watched file in one commit, sorted, from the
 # commit's full recursive tree. Returns 3 for a truncated or unreadable tree;
 # the caller fails closed (a message here would vanish into the capture).
+#
+# It runs on the left of ||, where bash ignores errexit, so every status is
+# checked by hand: the rows go to a file and are printed only when the whole
+# extraction pipeline (pipefail) succeeded. jq stopping halfway through a
+# malformed tree must not leave a partial list that compares as complete.
 watched_tree() {
-	local sha="$1" tree_json
+	local sha="$1" tree_json rows status=0
 	tree_json="$(mktemp)"
+	rows="$(mktemp)"
 	if ! gh api "repos/${REPOSITORY}/git/trees/${sha}?recursive=1" >"$tree_json" ||
 		[[ "$(jq -r '.truncated' "$tree_json" 2>/dev/null)" != "false" ]]; then
-		rm -f "$tree_json"
-		return 3
+		status=3
+	else
+		jq -r '.tree[] | select(.type == "blob") | "\(.path)\t\(.sha)"' "$tree_json" |
+			while IFS=$'\t' read -r path blob; do
+				if watched "$path"; then printf '%s\t%s\n' "$path" "$blob"; fi
+			done | LC_ALL=C sort >"$rows" || status=3
 	fi
-	jq -r '.tree[] | select(.type == "blob") | "\(.path)\t\(.sha)"' "$tree_json" |
-		while IFS=$'\t' read -r path blob; do
-			if watched "$path"; then printf '%s\t%s\n' "$path" "$blob"; fi
-		done | LC_ALL=C sort
-	rm -f "$tree_json"
+	if ((status == 0)); then cat "$rows" || status=3; fi
+	rm -f "$tree_json" "$rows"
+	return "$status"
 }
 
 truncated="is truncated or unreadable; cannot prove the candidate is current"

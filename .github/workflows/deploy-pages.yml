@@ -16,11 +16,24 @@ name: Deploy docs site
 #   the site, and uploads it as the Pages artifact;
 # - gate, the job right before the deploy, requires a successful Site quality
 #   run for that commit and that no later commit on main changed what the
-#   site is built from (scripts/ci/site/check-pages-candidate.sh). A rerun of
-#   an old run, or one overtaken by a newer site change, publishes nothing;
+#   site is built from (scripts/ci/site/check-pages-candidate.sh). The deploy
+#   is admitted only in the run attempt the gate decided in, so "Re-run
+#   failed jobs" never reaches the shared Pages group (refuse-stale-retry
+#   fails such a run; re-run all jobs instead);
 # - deploy publishes through OIDC with egress blocked to the github-pages
-#   preset.
+#   preset, and reusable-deploy-pages.yml checks the commit again inside its
+#   serialised job, on every attempt, right before publishing
+#   (current-commit / current-paths), so a superseded commit never publishes.
 # Needs the repository's Pages source set to GitHub Actions.
+#
+# Known, accepted limit: GitHub keeps one pending run per concurrency group.
+# If a first attempt A passes its gate but GitHub admits its deploy only
+# after a newer B is already waiting behind a running publish C, A takes
+# B's pending slot and B is cancelled. A then fails its freshness check
+# inside the group and publishes nothing, so the live site never goes back,
+# but B's docs stay unpublished until B is re-run: re-run all jobs of B's
+# "Deploy docs site" run (or start a manual run once main's head has a
+# successful Site quality run).
 
 'on':
   workflow_run:
@@ -31,14 +44,15 @@ name: Deploy docs site
 
 permissions: {}
 
-# One group per candidate commit, so no run can evict another's: with one
-# shared group, its single pending slot would let an older or failed Site
-# quality completion arriving last replace a newer queued deploy, which then
-# never ran. A rerun of the same commit shares its group. Across candidates,
-# the gate job lets through only a commit no newer site change superseded,
-# and the reusable serialises the publishes in the shared
-# pages-<repository>-<ref> group, where any two candidates that both passed
-# the gate build the same site.
+# One group per candidate commit, so this workflow's own concurrency never
+# lets one candidate evict another: with one shared group, its single pending
+# slot would let an older or failed Site quality completion arriving last
+# replace a newer queued deploy. A rerun of the same commit shares its group.
+# Across candidates, the gate admits only a commit no newer site change had
+# superseded when it ran, and the reusable serialises the publishes in the
+# shared pages-<repository>-<ref> group, rechecking each commit there before
+# it publishes. Two candidates can still meet in that group's pending slot;
+# the known limit above describes the one case that costs a re-run.
 concurrency:
   group: deploy-docs-site-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false

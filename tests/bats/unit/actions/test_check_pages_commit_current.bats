@@ -135,6 +135,48 @@ _files() { printf '%s\n' "docs/README.md ${1:-1111}" "apps/site/package.json 333
 	assert_equal "$(cat "$GITHUB_OUTPUT")" ""
 }
 
+_malformed_head_tree() { # one watched blob, a malformed entry, then an added docs file
+	printf '%s\n' '{"truncated": false, "tree": [
+		{"path": "docs/README.md", "type": "blob", "sha": "1111"},
+		42,
+		{"path": "docs/added.md", "type": "blob", "sha": "7777"}]}' >"$FIXTURES/tree-$1.json"
+}
+
+@test "check-pages-commit-current: a tree jq fails on halfway fails closed in enforce mode" {
+	_head "$B"
+	_ahead
+	printf 'docs/README.md 1111\n' | _tree "$A"
+	_malformed_head_tree "$B"
+	# jq really prints the first row before it fails on the number.
+	run jq -r '.tree[] | select(.type == "blob") | .path' "$FIXTURES/tree-${B}.json"
+	assert_failure
+	assert_line "docs/README.md"
+	run bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "The tree of ${B} is truncated or unreadable"
+	refute_output --partial "no site file differs"
+}
+
+@test "check-pages-commit-current: a tree jq fails on halfway fails closed in decide mode, never publish=true" {
+	_head "$B"
+	_ahead
+	printf 'docs/README.md 1111\n' | _tree "$A"
+	_malformed_head_tree "$B"
+	run env MODE=decide bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "The tree of ${B} is truncated or unreadable"
+	run grep -c '^publish=' "$GITHUB_OUTPUT"
+	assert_output "0"
+	# The candidate's own tree failing the same way is refused too.
+	_malformed_head_tree "$A"
+	printf 'docs/README.md 1111\n' | _tree "$B"
+	run env MODE=decide bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "The tree of ${A} is truncated or unreadable"
+	run grep -c '^publish=' "$GITHUB_OUTPUT"
+	assert_output "0"
+}
+
 @test "check-pages-commit-current: rejects malformed input before calling the API" {
 	run env CANDIDATE_SHA=abc bash "$SCRIPT"
 	assert_failure 1

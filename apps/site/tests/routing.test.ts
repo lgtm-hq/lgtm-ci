@@ -1,3 +1,6 @@
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import {
   DOC_LOADER_PATTERNS,
@@ -233,8 +236,75 @@ describe("Round 3 link regressions", () => {
     expect(titled.text).toBe(`[g](${site}/docs/guide(a(b)c).md "Guide (x)")`);
     // An escaped parenthesis belongs to the destination; the scan takes it whole.
     const escaped = mirrorMarkdown("[e](getting-started.md\\)) after", "docs/README.md", kindOf);
-    expect(escaped.edits.map((edit) => edit.from)).toEqual(["getting-started.md\\)"]);
+    expect(escaped.edits.map((edit) => edit.from)).toEqual(["getting-started.md)"]);
     expect(escaped.text.endsWith(") after")).toBe(true);
+  });
+
+  /** Destinations of the links, images and definitions remark reads from `text`. */
+  const reparsed = (text: string): string[] => {
+    const urls: string[] = [];
+    const walk = (node: { url?: unknown; children?: unknown[] }) => {
+      if (typeof node.url === "string") urls.push(node.url);
+      for (const child of node.children ?? []) walk(child as typeof node);
+    };
+    walk(unified().use(remarkParse).use(remarkGfm).parse(text) as never);
+    return urls;
+  };
+
+  it("resolves the parsed destination, escapes removed, and writes one that parses back", () => {
+    const files =
+      (...paths: string[]) =>
+      (path: string) =>
+        paths.includes(path) ? "file" : null;
+    // guide\).md is the file guide).md; guide\(a\).md is guide(a).md.
+    const close = mirrorMarkdown("[g](guide\\).md)", "docs/README.md", files("docs/guide).md"));
+    expect(close.edits.map((edit) => edit.from)).toEqual(["guide).md"]);
+    expect(reparsed(close.text)).toEqual([`${site}/docs/guide).md`]);
+    expect(close.text).toBe(`[g](<${site}/docs/guide).md>)`);
+    const pair = mirrorMarkdown(
+      "[g](guide\\(a\\).md)",
+      "docs/README.md",
+      files("docs/guide(a).md"),
+    );
+    expect(reparsed(pair.text)).toEqual([`${site}/docs/guide(a).md`]);
+    expect(pair.text).toBe(`[g](${site}/docs/guide(a).md)`);
+    // A title and the rest of the line stay as written.
+    const titled = mirrorMarkdown(
+      '[g](guide\\).md "Guide (x)") tail',
+      "docs/README.md",
+      files("docs/guide).md"),
+    );
+    expect(titled.text).toBe(`[g](<${site}/docs/guide).md> "Guide (x)") tail`);
+    expect(reparsed(titled.text)).toEqual([`${site}/docs/guide).md`]);
+    // An unpublished target becomes a GitHub URL that still parses whole.
+    const missing = mirrorMarkdown("[m](odd\\(.md)", "docs/README.md", () => null);
+    expect(reparsed(missing.text)).toEqual([`${REPO_URL}/blob/main/docs/odd(.md`]);
+    // Author angle brackets are kept.
+    const angled = mirrorMarkdown("[a](<getting started.md>)", "docs/README.md", () => null);
+    expect(reparsed(angled.text)).toEqual([`${REPO_URL}/blob/main/docs/getting%20started.md`]);
+    expect(angled.text.startsWith("[a](<")).toBe(true);
+  });
+
+  it("rewrites destinations after CRLF or a lone CR in links, images and definitions", () => {
+    for (const eol of ["\r\n", "\r"]) {
+      const source = [
+        `[link](${eol}  getting-started.md)`,
+        `![image](${eol}workflows/README.md)`,
+        `[ref]:${eol}  workflows/testing.md${eol}`,
+      ].join(`${eol}${eol}`);
+      const { text, edits } = mirrorMarkdown(source, "docs/README.md", kindOf);
+      expect(
+        edits.map((edit) => edit.from),
+        JSON.stringify(eol),
+      ).toEqual(["getting-started.md", "workflows/README.md", "workflows/testing.md"]);
+      expect(reparsed(text)).toEqual([
+        `${site}/docs/getting-started.md`,
+        `${site}/docs/workflows.md`,
+        `${site}/docs/workflows/testing.md`,
+      ]);
+      // Only the destinations changed: the line endings are still there.
+      expect(text.split(eol).length).toBe(source.split(eol).length);
+    }
   });
 
   it("gives a missing source file a blob URL the verifier can reject", () => {
