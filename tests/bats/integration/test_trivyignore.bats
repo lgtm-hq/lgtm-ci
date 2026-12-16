@@ -25,23 +25,32 @@ setup() {
 	AUDIT="$PROJECT_ROOT/scripts/ci/security/trivyignore.py"
 	CLEANUP="$PROJECT_ROOT/scripts/ci/security/open-trivyignore-pr.sh"
 	cat >"$BATS_TEST_TMPDIR/bin/trivy" <<'MOCK'
-#!/usr/bin/env bash
-echo "$*" >>"$CALLS"
-[[ -z ${TRIVY_IGNORE_UNFIXED:-} ]] || exit 8
-image=${!#}
-case "$image" in
-fail) echo "::warning::untrusted" >&2; exit 1 ;;
-partial) echo "missing package metadata" >&2 ;;
-malformed) echo '{"Results":[]}'; exit 0 ;;
-esac
-fixed=""
-[[ "$image" == two ]] && fixed="1.2"
-cat <<EOF
-{"SchemaVersion":2,"ArtifactType":"container_image","ArtifactName":"$image","Results":[{
-"Class":"os-pkgs","Type":"debian","Target":"os","Packages":[{"Name":"lib"}],
-"Vulnerabilities":[{"VulnerabilityID":"CVE-2025-0001","PkgName":"lib","FixedVersion":"$fixed"},
-{"VulnerabilityID":"CVE-2025-0002","PkgName":"lib"}]}]}
-EOF
+#!/usr/bin/env python3
+import os, sys
+
+with open(os.environ["CALLS"], "a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\n")
+if os.environ.get("TRIVY_IGNORE_UNFIXED"):
+    sys.exit(8)
+image = sys.argv[-1]
+if image == "fail":
+    sys.stderr.write("::warning::untrusted\n")
+    sys.exit(1)
+if image == "partial":
+    sys.stderr.write("missing package metadata\n")
+elif image == "malformed":
+    sys.stdout.write('{"Results":[]}\n')
+    sys.exit(0)
+fixed = "1.2" if image == "two" else ""
+sys.stdout.write(
+    '{"SchemaVersion":2,"ArtifactType":"container_image","ArtifactName":"'
+    + image
+    + '","Results":[{"Class":"os-pkgs","Type":"debian","Target":"os",'
+    '"Packages":[{"Name":"lib"}],"Vulnerabilities":['
+    '{"VulnerabilityID":"CVE-2025-0001","PkgName":"lib","FixedVersion":"'
+    + fixed
+    + '"},{"VulnerabilityID":"CVE-2025-0002","PkgName":"lib"}]}]}\n'
+)
 MOCK
 	chmod +x "$BATS_TEST_TMPDIR/bin/trivy"
 }
@@ -116,8 +125,11 @@ EOF
 	mkdir service
 	touch service/Dockerfile
 	cat >"$BATS_TEST_TMPDIR/bin/docker" <<'MOCK'
-#!/usr/bin/env bash
-echo "$*" >>"$CALLS"
+#!/usr/bin/env python3
+import os, sys
+
+with open(os.environ["CALLS"], "a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\n")
 MOCK
 	chmod +x "$BATS_TEST_TMPDIR/bin/docker"
 	IMAGES="" BUILD_CONTEXT=service run python3 -I "$AUDIT" scan
