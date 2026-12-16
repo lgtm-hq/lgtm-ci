@@ -391,8 +391,8 @@ _override_tree() {
 
 @test "divergence guard: the script exists and is documented" {
 	[ -f "${PROJECT_ROOT}/${SCRIPT}" ]
-	run grep -F "tooling-ref-allow-divergence" "${PROJECT_ROOT}/docs/workflow-contract.md"
+	run grep -F "tooling-ref-allow-divergence" "${PROJECT_ROOT}/docs/contract/harden-runner.md"
 	assert_success
-	run grep -F "tooling-ref-allow-divergence" "${PROJECT_ROOT}/docs/reusable-workflows.md"
+	run grep -F "tooling-ref-allow-divergence" "${PROJECT_ROOT}/docs/guides/callers.md"
 	assert_success
 }

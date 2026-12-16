@@ -592,7 +592,7 @@ _e2e_matrix_render() {
 	# existed to prevent.
 	local producers="coverage e2e-matrix"
 	local doc
-	for doc in docs/pages-publishing.md docs/reusable-workflows.md \
+	for doc in docs/pages-publishing.md docs/guides/publishing.md \
 		docs/workflows/testing.md; do
 		run awk -v producers="$producers" '
 			BEGIN { split(producers, p, " "); for (i in p) is_producer[p[i]] = 1 }

@@ -863,7 +863,7 @@ unpinned_public_registration_hosts() {
 	local expected file
 	expected="$(bash -c 'source "$1" && egress_github_results_storage_endpoints' _ \
 		"${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh" | sort)"
-	for file in docs/workflow-contract.md examples/publish-python-release.yml \
+	for file in docs/contract/pypi.md examples/publish-python-release.yml \
 		examples/publish-npm-set.yml; do
 		run bash -c "grep -oE 'productionresultssa[0-9]+\.blob\.core\.windows\.net:443' \"\$1\" | sort" _ \
 			"${PROJECT_ROOT}/${file}"

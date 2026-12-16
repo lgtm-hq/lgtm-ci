@@ -81,10 +81,9 @@ jobs:
       # gate). A `uses:` job cannot carry `environment:` itself; empty runs
       # without one.
       environment: npm
-      tooling-ref: "<sha>"
 ```
 
-Pin `@<sha>` and `tooling-ref` to the same lgtm-ci release commit with a
+Pin `uses:` to the full lgtm-ci release commit SHA with a
 `# vX.Y.Z` comment (see [README.md](README.md)). Full caller layout:
 [examples/publish-npm-set.yml](../../examples/publish-npm-set.yml).
 

@@ -61,7 +61,7 @@ are unchanged, but changes to fetched inventory can change fingerprints: Python'
 stdlib-shadowing opacity depends on inventoried module names. The 256 KiB blob limit and omission
 accounting still apply to genuine dependencies outside the selected directories;
 an oversized dependency makes coverage partial and blocks reconciliation.
-The [#1237 coverage investigation](duplication-scan-coverage-1237.md) records the
+The [#1237 coverage investigation][duplication-scan-coverage-1237] records the
 public reproduction and offline regression evidence.
 Step `working-directory` and workflow/job `defaults.run` remain significant;
 relative script paths resolve against their effective directory. Quoted string
@@ -192,7 +192,7 @@ matches a catalog implementation. Automatic issues require identical normalized
 structure to establish parameter-only differences. Public near matches use
 Jaccard similarity of ordered shingles and appear separately for manual review,
 without creating issues. `--threshold` controls these suggestions; its default
-is **0.8**, retained after the [2026-11-05 retune](duplication-scan-tuning-1237.md).
+is **0.8**, retained after the [2026-11-05 retune][duplication-scan-tuning-1237].
 At most 20 public near matches are shown. Every report also lists the top
 `--near-misses` (default **10**) public pairs scoring above zero but below the
 threshold, as tuning evidence only. Private source never appears in these
@@ -394,7 +394,7 @@ comment copy has exactly one core operation after the required artifact exclusio
 so N=2, 3 or 4 cannot detect it. N=1 with main-step and comment-marker gates caught
 both known copies with zero observed false positives across all 21 consumers in
 the pre-R1 audit at `72df763`; refreshed tuning of the repaired matcher is required.
-The [tuning audit](duplication-scan-subsequence-1237.md) records every result,
+The [tuning audit][duplication-scan-subsequence-1237] records every result,
 threshold comparisons, missed-copy review and the four actual Jaccard scores.
 
 ## Setup and rollout
@@ -461,7 +461,7 @@ Before enabling it:
 2. Configure the read-only App and verify its installation covers the org.
 3. Rerun the audit, tune the public near-match threshold if useful, and triage
    candidates against existing adoption trackers. The historical
-   [audit](duplication-scan-audit.md) records the first provisional findings.
+   [audit][duplication-scan-audit] records the first provisional findings.
    Post the reviewed summary on
    [#1237](https://github.com/lgtm-hq/lgtm-ci/issues/1237).
 4. Link existing adoption trackers or resolve their copies before the first live
@@ -491,3 +491,8 @@ through 5. `--min-script-statements` and `--near-misses` accept 0 through 50; 0
 disables the size gate or the near-miss section respectively.
 Writes require an explicit `--dry-run=false` and a repository-scoped
 `GH_TOKEN`.
+
+[duplication-scan-audit]: https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/internal/duplication-scan-audit.md
+[duplication-scan-coverage-1237]: https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/internal/duplication-scan-coverage-1237.md
+[duplication-scan-subsequence-1237]: https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/internal/duplication-scan-subsequence-1237.md
+[duplication-scan-tuning-1237]: https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/internal/duplication-scan-tuning-1237.md

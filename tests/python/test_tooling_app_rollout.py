@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Every reusable with a tooling consumer takes the tooling App pair (#1622).
 
-``docs/workflow-contract.md`` ("Tooling App credential") states the rule in
+``docs/contract/tooling-app.md`` ("Tooling App credential") states the rule in
 its **Rollout** paragraph: a caller may pass the App secrets to every
 reusable that checks out the tooling, and to the reusables that only forward
 them to one. This test holds the workflows to that rule instead of to a
@@ -27,8 +27,8 @@ from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-CONTRACT = ROOT / "docs" / "workflow-contract.md"
-SECTION = "### Tooling App credential"
+CONTRACT = ROOT / "docs/contract/tooling-app.md"
+SECTION = "# Tooling App credential"
 ROLLOUT = "**Rollout:**"
 SCRIPT_PATH = "scripts/ci/quality/validate_tooling_token.py"
 SECRETS = ("LGTM_CI_TOOLING_APP_CLIENT_ID", "LGTM_CI_TOOLING_APP_PRIVATE_KEY")

@@ -3,7 +3,7 @@
 
 The generator renders the auth defaults, egress allow-list and review steps of
 ``reusable-ai-review.yml`` and the capability table of
-``docs/reusable-workflows.md`` from the shell capability matrix. ``--check``
+``docs/guides/ai-review.md`` from the shell capability matrix. ``--check``
 prints a diff and exits 1 on drift without writing; without it, drifted files
 are rewritten.
 """

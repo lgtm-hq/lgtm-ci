@@ -276,12 +276,12 @@ _step_with_value() {
 
 @test "publisher: is reachable from the docs a migrating caller reads" {
 	local doc
-	for doc in docs/reusable-workflows.md docs/pages-publishing.md \
+	for doc in docs/guides/publishing.md docs/pages-publishing.md \
 		docs/workflows/testing.md docs/workflows/README.md; do
 		run grep -q "reusable-publish-test-results-pages" "${PROJECT_ROOT}/${doc}"
 		assert_success
 	done
-	for doc in docs/reusable-workflows.md docs/workflow-contract.md \
+	for doc in docs/guides/sbom-upload.md docs/contract/sbom.md \
 		docs/workflows/README.md; do
 		run grep -q "reusable-sbom-release-upload" "${PROJECT_ROOT}/${doc}"
 		assert_success

@@ -3,7 +3,7 @@
 Complete CI/CD pipelines callable from consumer workflows with a thin
 caller job (`uses:` + `permissions:` + `with:`). They load egress
 composites from an internal `.lgtm-ci-tooling` checkout — callers only pin
-the workflow `@sha` and optional `tooling-ref`.
+the workflow to the full release commit SHA.
 
 - **Full per-workflow reference** (inputs, outputs, examples):
   [reusable-workflows.md](../reusable-workflows.md)
@@ -106,11 +106,11 @@ standard summary comment when callers grant `pull-requests: write`.
 Runner-pinnable reusables, including semantic PR title, labeler and dependency
 review, accept an empty `runner-image` override: explicit input, then the caller's
 `LGTM_CI_RUNNER`, then `ubuntu-26.04`. Pin only when a specific runner is required.
-Pass `tooling-ref` when testing an unreleased lgtm-ci branch.
+To test unreleased changes, pin `uses:` to that commit. Omit `tooling-ref`
+on GitHub.com so the tooling follows the workflow automatically.
 Multi-arch Docker builds use `runner-map` instead. Action-only reusables
 (labeler, dependency review, semantic PR title, CodeQL, Scorecard) do not
-run the full `scripts/ci/` suite, so `tooling-ref` mainly pins egress
-composites for them. See
+run the full `scripts/ci/` suite. See
 [reusable-workflows.md](../reusable-workflows.md#runner-pinning) and
 [workflow-contract.md](../workflow-contract.md#runner-pinning).
 

@@ -136,7 +136,7 @@ similar the raw text actually is.
   The remaining shared need is a tagged-retention input on that reusable, which
   is a design gap to raise under #1238 or py-lintro#976, not a scanner miss.
 
-### 31 Oct 2026 audit (docs/duplication-scan-audit.md)
+### 31 Oct 2026 audit (docs/internal/duplication-scan-audit.md)
 
 <!-- markdownlint-disable MD013 -->
 

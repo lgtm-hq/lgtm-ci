@@ -1,0 +1,157 @@
+# PR Automation And Security
+
+<!-- Begin guidance -->
+
+## Semantic PR title
+
+`amannn/action-semantic-pull-request` expects **newline-delimited** `types` and
+`scopes`. The reusable workflow normalizes legacy comma-separated overrides and
+ships a correct default when `types` is omitted.
+
+By default the workflow posts a marker-based PR comment on validation failure
+and clears it when the title is fixed. Set `post-failure-comment: false` for
+check-only adopters.
+
+| Input                  | Notes                              |
+| ---------------------- | ---------------------------------- |
+| `post-failure-comment` | Opt out for check-only workflows   |
+| `comment-marker`       | Upsert marker for failure comments |
+| `max-length`           | Optional title length cap          |
+| `require-scope`        | Passed through to amannn           |
+| `types` / `scopes`     | Override only when needed          |
+
+Callers must grant `pull-requests: write` when `post-failure-comment` is enabled
+(the default). With `post-failure-comment: false`, `pull-requests: read` is
+sufficient. Workflow root `permissions: {}` otherwise strips PR access from the
+reusable job.
+
+Avoid a per-PR `concurrency` group on the caller. A bot that pushes and then
+edits the PR body fires `synchronize` and `edited` back to back. With
+`cancel-in-progress: true` the second run cancels the first, which leaves a
+cancelled check on the head commit; `cancel-in-progress: false` still cancels a
+superseded pending run. Without a group, runs can overlap. The semantic check
+reads the current title from the API, so a run that starts after a title fix
+passes. A run that already failed on the older title can still finish last.
+Its failed check run stays on that head commit, because later runs add check
+runs rather than replace them; only a new head commit starts a clean set. The
+next successful run deletes the failure comments it finds, but it lists only
+the first page of PR comments. The `max-length` check reads the title from the
+event payload, so an overlapping run for an older title can also report a
+stale length failure.
+
+## Security audit (lintro + osv-scanner)
+
+`reusable-security-audit.yml` runs osv-scanner via the pinned py-lintro Docker
+image and uploads a comment artifact on pull requests. The audit step uses
+`continue-on-error` with an explicit fail step so comment generation still runs
+when vulnerabilities are found.
+
+Post the marker-based PR comment from a separate caller job using
+`reusable-publish-security-audit-comment.yml` (same split pattern as quality
+lint + publish-quality-summary). The audit reusable requires only
+`contents: read` and `packages: read`.
+
+Add `merge_group:` to the caller workflow when using merge queue (audit runs;
+artifact upload and PR comment publish remain `pull_request`-only).
+
+| Input                     | Notes                                     |
+| ------------------------- | ----------------------------------------- |
+| `lintro-image`            | Override when adopting a newer lintro pin |
+| `audit-script`            | Rarely needed — override for custom scans |
+| `upload-comment-artifact` | Set `false` for push/schedule check-only  |
+| `comment-marker`          | Used by publish reusable                  |
+
+The bundled audit script exposes `lintro-version` and `lintro-source` after
+the pull. The version is the release inside the image or `unknown` if inspection
+fails. The pinned digest and an explicitly identical pin both report
+`workflow default`. A different image reports `caller override`. Both outputs
+stay empty if the pull fails. See the
+[Lintro contract](../contract/lintro.md#lintro-version-and-source).
+
+The comment formatter's error output can quote the audited `.osv-scanner.toml`
+and the scan results, so the audit script prints it between
+`::stop-commands::` and a random resume token, whether the formatter fails or
+succeeds with warnings. When the formatter cannot read the suppression file
+(including an `IgnoredVulns` that is not an array), the comment says so and
+never says "No suppressions configured."
+
+```yaml
+"on":
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 5 * * 1"
+
+jobs:
+  security-audit:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-security-audit.yml@<sha>
+    permissions:
+      contents: read
+      packages: read
+    with:
+      job-name: "🔐 Security Audit"
+      lintro-image: ghcr.io/lgtm-hq/py-lintro@sha256:...
+      upload-comment-artifact: ${{ github.event_name == 'pull_request' }}
+
+  publish-security-audit-comment:
+    needs: security-audit
+    if: >-
+      !cancelled()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.fork == false
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-security-audit-comment.yml@<sha>
+    permissions:
+      contents: read
+      pull-requests: write
+```
+
+For push/schedule workflows, omit the publish job and pass
+`upload-comment-artifact: false`.
+
+`reusable-publish-security-audit-comment.yml` also accepts `comment-history`
+and `comment-history-limit` (see
+[PR comment run history](comment-history.md#pr-comment-run-history-comment-history-1346)).
+
+## PR file breakdown comment
+
+`reusable-publish-file-breakdown.yml` fetches the PR changed-files payload via
+`gh api --paginate`, renders a grouped breakdown (files/additions/deletions per
+top-level directory) with a capped collapsible per-file table, and upserts it as
+a marker-based PR comment. All steps skip when no PR number can be detected;
+fork PRs skip the comment post.
+
+| Input                   | Notes                                   |
+| ----------------------- | --------------------------------------- |
+| `comment-marker`        | Upsert marker for the PR comment        |
+| `max-rows`              | Per-file rows shown (capped at 500)     |
+| `job-name`              | Display name                            |
+| `egress-preset`         | GitHub API + tooling checkout           |
+| `comment-history`       | Keep earlier runs in an archive (#1346) |
+| `comment-history-limit` | Earlier runs kept (`0` = unlimited)     |
+
+```yaml
+jobs:
+  file-breakdown:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.fork == false
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-file-breakdown.yml@<sha>
+    permissions:
+      contents: read
+      pull-requests: write
+```
+
+<!-- End guidance -->
+
+<!-- Generated by scripts/ci/docs/render_workflows.py. -->
+
+## Workflow reference
+
+- [`reusable-publish-file-breakdown`](../reference/reusable-publish-file-breakdown.md)
+- [`reusable-publish-security-audit-comment`](../reference/reusable-publish-security-audit-comment.md)
+- [`reusable-security-audit`](../reference/reusable-security-audit.md)
+
+[Back to Reusable Workflows](../reusable-workflows.md)

@@ -163,6 +163,7 @@ jobs:
     uses: ./.github/workflows/reusable-validate.yml
     with:
       job-name: "📌 Doc Pins"
+      setup-commands: python3 scripts/ci/docs/render_workflows.py --check
       script: scripts/ci/docs/validate-doc-pins.py
       publish-validation-report: true
       comment-marker: doc-pins
