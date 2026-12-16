@@ -1,0 +1,6 @@
+⧗   --- input ---
+feat: x (#1)
+⚠   subject must be upper-case [subject-case]
+
+⚠   found 0 problems, 1 warnings
+ⓘ   Get help: https://github.com/conventional-changelog/commitlint/#what-is-commitlint

@@ -23,6 +23,11 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/semantic-pr-title.yml"
 	assert_failure
 }
 
+@test "semantic-pr-title: runs the reusable's default egress preset, so its own check exercises it" {
+	run grep -E '^[[:space:]]*egress-preset:' "$WORKFLOW"
+	assert_failure
+}
+
 @test "semantic-pr-title: declares no concurrency group that could cancel runs" {
 	# A bot push followed by a PR body edit fires synchronize then edited. The
 	# per-PR group with cancel-in-progress cancelled the synchronize run and
