@@ -35,16 +35,30 @@ export function buildCommitSha(root = REPO_ROOT) {
 }
 
 /**
- * Where the build is published: production for a push to main, preview for
- * any other CI run, local outside CI.
+ * Where the build is published: production for a build on main started by a
+ * push, a manual run or a workflow_run (the Pages deploy, whose build job
+ * admits only a successful Site quality run of main from this repository;
+ * a workflow_run always runs on the default branch), preview for any other
+ * CI run, local outside CI.
  */
 export function buildChannel(env = process.env) {
   if (!env.GITHUB_ACTIONS) return "local";
-  if (env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main") return "production";
-  if (env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.GITHUB_REF === "refs/heads/main") {
-    return "production";
-  }
+  const onMain = env.GITHUB_REF === "refs/heads/main";
+  const event = env.GITHUB_EVENT_NAME ?? "";
+  if (onMain && ["push", "workflow_dispatch", "workflow_run"].includes(event)) return "production";
   return "preview";
+}
+
+/**
+ * The channel a build must stamp: SITE_EXPECTED_CHANNEL when the workflow
+ * names one (the Pages build sets production), else the one derived above.
+ */
+export function expectedChannel(env = process.env) {
+  const named = env.SITE_EXPECTED_CHANNEL ?? "";
+  if (named && !CHANNELS.includes(named)) {
+    throw new Error(`SITE_EXPECTED_CHANNEL must be one of ${CHANNELS.join(", ")}`);
+  }
+  return named || buildChannel(env);
 }
 
 /** All provenance fields at once. */

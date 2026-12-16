@@ -10,8 +10,9 @@
 #      commit on the branch, started by a push or a manual run (a pull
 #      request run is not enough), and
 #   2. nothing the site is built from changed after it: the commit is the
-#      branch head, or every commit between it and the head (compare API,
-#      all pages) touches none of SITE_PATHS below. A rerun of an old deploy,
+#      branch head, or the head contains it and every file matching
+#      SITE_PATHS below has the same blob in both commits' full Git trees.
+#      A rerun of an old deploy,
 #      or one that lost a race with a newer site change, would otherwise
 #      publish an older site over a newer one; a later push that does not
 #      touch the site must not leave the checked docs unpublished either,
@@ -112,23 +113,45 @@ superseded() {
 	exit 0
 }
 
+# "path<TAB>blob sha" of every site file in one commit, sorted. Read from the
+# commit's full recursive tree, never from the compare API's file list, which
+# stops at 300 files on its first page. A truncated tree fails closed.
+site_tree() {
+	local sha="$1" tree_json
+	tree_json="$(mktemp)"
+	gh api "repos/${REPOSITORY}/git/trees/${sha}?recursive=1" >"$tree_json"
+	if [[ "$(jq -r '.truncated' "$tree_json")" != "false" ]]; then
+		rm -f "$tree_json"
+		log_error "The tree of ${sha} is truncated or unreadable; cannot prove the candidate is current"
+		exit 1
+	fi
+	jq -r '.tree[] | select(.type == "blob") | "\(.path)\t\(.sha)"' "$tree_json" |
+		while IFS=$'\t' read -r path blob; do
+			if site_path "$path"; then printf '%s\t%s\n' "$path" "$blob"; fi
+		done | LC_ALL=C sort
+	rm -f "$tree_json"
+}
+
 if [[ "$head" != "$CANDIDATE_SHA" ]]; then
-	compare_json="$(mktemp)"
-	trap 'rm -f "$runs_json" "$compare_json"' EXIT
-	# --paginate concatenates one JSON object per page; every page repeats
-	# status and lists its share of the changed files.
-	gh api --paginate "repos/${REPOSITORY}/compare/${CANDIDATE_SHA}...${head}?per_page=100" >"$compare_json"
-	status="$(jq -rs '[.[].status] | unique | join(",")' "$compare_json")"
+	# Ancestry only: a main that does not contain the candidate supersedes it.
+	status="$(gh api "repos/${REPOSITORY}/compare/${CANDIDATE_SHA}...${head}" --jq '.status')"
 	if [[ "$status" != "ahead" ]]; then
 		superseded "${BRANCH} at ${head} is not ahead of the candidate (${status:-unknown})"
 	fi
-	while IFS= read -r changed; do
-		[[ -z "$changed" ]] && continue
-		if site_path "$changed"; then
-			superseded "${BRANCH} moved to ${head}, which changed ${changed}"
-		fi
-	done < <(jq -rs '.[].files[]? | .filename, (.previous_filename // empty)' "$compare_json")
-	log_info "${BRANCH} moved to ${head}, but no later commit changed what the site is built from"
+	candidate_files="$(site_tree "$CANDIDATE_SHA")"
+	head_files="$(site_tree "$head")"
+	if [[ -z "$candidate_files" ]]; then
+		log_error "The tree of ${CANDIDATE_SHA} has no site files; refusing to judge it"
+		exit 1
+	fi
+	# diff exits 1 when the lists differ, which is the case being looked for.
+	changed="$({ diff <(printf '%s\n' "$candidate_files") <(printf '%s\n' "$head_files") || true; } |
+		awk -F '\t' '/^[<>] / { print substr($1, 3) }' | LC_ALL=C sort -u | awk 'NR <= 5' |
+		paste -sd ' ' -)"
+	if [[ -n "$changed" ]]; then
+		superseded "${BRANCH} moved to ${head}, which changed ${changed}"
+	fi
+	log_info "${BRANCH} moved to ${head}, but no site file differs from the candidate"
 fi
 
 log_success "${CANDIDATE_SHA} passed ${QUALITY_WORKFLOW} and is current for ${BRANCH}; publishing"

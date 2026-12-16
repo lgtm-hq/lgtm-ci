@@ -15,7 +15,8 @@ const built = existsSync(join(dist, "index.html"));
 const pages = built ? walk(dist).filter((file) => file.endsWith(".html")) : [];
 const read = (file: string) => readFileSync(join(dist, file), "utf8");
 
-describe.skipIf(!built)("built site", () => {
+// The verifier reads the whole build (200+ pages); each mutation case copies it first.
+describe.skipIf(!built)("built site", { timeout: 60_000 }, () => {
   it("passes the agent artifact checks", () => {
     expect(verify(dist, join(siteDir, "src", "schemas", "catalog.schema.json"))).toEqual([]);
   });

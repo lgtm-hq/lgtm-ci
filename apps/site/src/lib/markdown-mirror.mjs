@@ -32,25 +32,49 @@ export function destinationRange(source, node) {
   const start = node.position?.start?.offset;
   const end = node.position?.end?.offset;
   if (start === undefined || end === undefined) return null;
-  let from;
-  let pattern;
-  if (node.type === "definition") {
-    from = start;
-    pattern = /^\[(?:[^\]\\]|\\.)*\]:[ \t]*\n?[ \t]*(<[^>\n]*>|[^\s<>]+)/;
-  } else if (node.type === "image") {
-    from = start;
-    pattern =
-      /^!\[(?:[^\]\\]|\\.)*\]\([ \t]*\n?[ \t]*(<[^>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)/;
-  } else {
-    // A link's text can hold brackets, so start right after its last child.
-    const last = node.children?.at(-1)?.position?.end?.offset;
-    from = last ?? start + 1;
-    pattern = /^\]\([ \t]*\n?[ \t]*(<[^>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)/;
-  }
+  const open = node.type === "image" ? start + 1 : start;
+  if (source[open] !== "[") return null;
+  // The label ends at its balanced closing bracket: link text and image
+  // descriptions may hold brackets, escapes and code spans.
+  const close = labelEnd(source, open, end);
+  if (close === null) return null;
+  const pattern =
+    node.type === "definition"
+      ? /^:[ \t]*\n?[ \t]*(<[^>\n]*>|[^\s<>]+)/
+      : /^\([ \t]*\n?[ \t]*(<[^>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)/;
+  const from = close + 1;
   const match = pattern.exec(source.slice(from, end));
   if (!match?.[1]) return null;
-  const offset = from + match.index + match[0].length - match[1].length;
+  const offset = from + match[0].length - match[1].length;
   return [offset, offset + match[1].length];
+}
+
+/**
+ * Index of the `]` that closes the `[` at `open`, skipping escaped
+ * characters, code spans and nested brackets; null when there is none
+ * before `limit`.
+ */
+export function labelEnd(source, open, limit = source.length) {
+  let depth = 0;
+  for (let i = open; i < limit; i += 1) {
+    const char = source[i];
+    if (char === "\\") {
+      i += 1;
+    } else if (char === "`") {
+      let run = 1;
+      while (source[i + run] === "`") run += 1;
+      const fence = "`".repeat(run);
+      const closing = source.indexOf(fence, i + run);
+      if (closing !== -1 && closing < limit) i = closing + run - 1;
+      else i += run - 1;
+    } else if (char === "[") {
+      depth += 1;
+    } else if (char === "]") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return null;
 }
 
 /**

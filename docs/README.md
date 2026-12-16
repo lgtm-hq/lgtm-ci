@@ -1,56 +1,56 @@
 # lgtm-ci documentation
 
 Reusable CI/CD components for GitHub Actions: composite actions, reusable
-workflows, and shell utilities. Start with
+workflows, shell libraries and Python tooling. Start with
 [getting-started.md](getting-started.md) for a first caller, or jump
 straight to a component index below.
 
 ## Component index
 
-| Area               | Index                                      | Covers                                                                  |
-| ------------------ | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Composite actions  | [actions/README.md](actions/README.md)     | Setup, security, testing, coverage, publishing, release, PR comments    |
-| Reusable workflows | [workflows/README.md](workflows/README.md) | Full catalog + category deep-dives (testing, publishing, deployment)    |
-| Shell libraries    | [libraries/README.md](libraries/README.md) | `scripts/ci/lib/` layout + [function reference](libraries/reference.md) |
+| Area               | Index                                      | Covers                                                                                             |
+| ------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Composite actions  | [actions/README.md](actions/README.md)     | Setup, security, testing, coverage, publishing, release, PR comments                               |
+| Reusable workflows | [workflows/README.md](workflows/README.md) | Full catalog + category deep-dives (testing, publishing, deployment)                               |
+| Shell libraries    | [libraries/README.md](libraries/README.md) | `scripts/ci/lib/` layout + [function reference](libraries/reference.md)                            |
+| Python tooling     | [Python on the runner](contract/python.md) | Interpreter selection, [script standard](source-standard.md), [shared helpers](../scripts/ci/lib/) |
 
 ## Guides
 
-| Doc                                                      | Covers                                                                                                                                                                           |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [getting-started.md](getting-started.md)                 | Installation, versioning/pinning model, first caller                                                                                                                             |
-| [onboarding.md](onboarding.md)                           | Task-ordered consumer setup: starter examples, secrets, egress audit→block, SHA pinning                                                                                          |
-| [catalog.md](catalog.md)                                 | Support tier, evidence, permissions, check names and deprecations of every workflow and action (generated)                                                                       |
-| [governance.md](governance.md)                           | Tier promises, exact-SHA pinning, deprecation lifecycle, known-consumer registry, removal gate                                                                                   |
-| [duplication-scan.md](duplication-scan.md)               | Scheduled cross-repository CI duplication audit, issue deduplication, privacy and rollout                                                                                        |
-| [workflow-contract.md](workflow-contract.md)             | Standard inputs, permissions by mode, egress presets, action pinning policy, org ruleset check names                                                                             |
-| [reusable-workflows.md](reusable-workflows.md)           | Full per-workflow inputs/outputs/examples                                                                                                                                        |
-| [pages-publishing.md](pages-publishing.md)               | GitHub Pages Model A vs Model B, multi-publisher limits                                                                                                                          |
-| [python-release-publish.md](python-release-publish.md)   | Production tag-push layout, PyPI trusted publishing, Homebrew tap dispatch                                                                                                       |
-| [release-security-policy.md](release-security-policy.md) | Org-wide release policy: mandatory evidence per artifact class, build-then-publish ordering, blocking failures, partial states, recovery tiers, backfills                        |
-| [reusable-splits.md](reusable-splits.md)                 | Permission/secret inventory of the high-branching reusables and their read-only variants (#1081)                                                                                 |
-| [rust-testing.md](rust-testing.md)                       | Nextest config, fast-tests-vs-coverage, Rust workspace layouts                                                                                                                   |
-| [migration/v0.125.md](migration/v0.125.md)               | Upgrading to v0.125.0 (breaking): the bundled-site deployer refuses untrusted triggers before checkout; coverage reads Vitest summaries, LCOV statements are `n/a`               |
-| [migration/v0.124.md](migration/v0.124.md)               | Upgrading to v0.124.0: the pytest parser names unexpected passes in `results.v1`, and the test summary comment lists them                                                        |
-| [migration/v0.123.md](migration/v0.123.md)               | Upgrading to v0.123.0: every test summary comment gets the verdict-first layout; `results.v1` readers accept `unexpected_passes`                                                 |
-| [migration/v0.122.md](migration/v0.122.md)               | Upgrading to v0.122.0 (breaking): a repository that tracks files under `.lgtm-ci-tooling` fails, naming them; move them out                                                      |
-| [migration/v0.121.md](migration/v0.121.md)               | Upgrading to v0.121.0: opt out of egress blocking with the `LGTM_CI_EGRESS_POLICY` variable set to `audit`; nothing changes without it                                           |
-| [migration/v0.117.md](migration/v0.117.md)               | Upgrading to v0.117.0 (breaking): the SBOM release uploader takes only expected file names and refuses to replace different bytes                                                |
-| [migration/v0.113.md](migration/v0.113.md)               | Upgrading to v0.113.0 (breaking): harden-runner's eBPF fallback agent is refused; owners with StepSecurity TLS inspection set `LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT` to `true` |
-| [migration/v0.112.md](migration/v0.112.md)               | Upgrading to v0.112.0 (breaking): the `playwright` preset drops the azureedge mirrors of Playwright 1.49 and older; upgrade or append them in `allowed-endpoints`                |
-| [migration/v0.111.md](migration/v0.111.md)               | Upgrading to v0.111.0 (breaking): each reusable accepts only its own egress presets; pass extra hosts in `allowed-endpoints` with `allowed-endpoints-mode: append`               |
-| [migration/v0.100.md](migration/v0.100.md)               | Upgrading to v0.100.0 (breaking): `reusable-release-multi-ecosystem.yml` is removed; call `reusable-release-version-pr.yml` without `job-name`                                   |
-| [migration/v0.97.md](migration/v0.97.md)                 | Upgrading to v0.97.0 (breaking): `reusable-publish-npm.yml` is removed; call `reusable-publish-npm-set.yml` with a one-package set                                               |
-| [migration/v0.95.md](migration/v0.95.md)                 | Upgrading to v0.95.0: private mirrors pass `LGTM_CI_TOOLING_TOKEN`; release hook tooling arrives as a digest-checked artifact                                                    |
-| [migration/v0.94.md](migration/v0.94.md)                 | Upgrading to v0.94.0 (breaking): the version-PR token lists its permissions and requests `workflows: write` unless `request-workflows-permission: false`                         |
-| [migration/v0.77.md](migration/v0.77.md)                 | Upgrading from v0.76.x to v0.77.0: Docker multi-platform and release-recovery check names, read-only entry points (#1081)                                                        |
-| [migration/v0.76.md](migration/v0.76.md)                 | Upgrading from v0.75.x: every caller-visible change in v0.76.0 and the edit to make                                                                                              |
-| [release-changelog.md](release-changelog.md)             | Keep a Changelog migration for `reusable-release-version-pr.yml`                                                                                                                 |
-| [org-rulesets.md](org-rulesets.md)                       | Org ruleset registry, required check-name contract, sync tooling                                                                                                                 |
-| [inline-shell.md](inline-shell.md)                       | Contributors: shell lives in script files; the two exceptions (generated copies, trivial steps) and the check that enforces them (#1624)                                         |
-| [source-standard.md](source-standard.md)                 | Contributors: Python under `scripts/ci`: docstrings, the 400-line module limit and its exception list, the keyword-argument decision (#1626)                                     |
-| [comment-fields.md](comment-fields.md)                   | Callers: `comment-fields`, labelled values on every pull request comment: format, rules and messages, limits, placement, history (#1677)                                         |
-| [comment-sanitize.md](comment-sanitize.md)               | Contributors: the one sanitiser for untrusted text in pull request comments: modes, escaping rules, bash and Python use (#1676)                                                  |
-| [junit-artifact.md](junit-artifact.md)                   | Callers: `junit-artifact` on `reusable-publish-test-summary.yml`, counting from JUnit XML: mapping, limits, untrusted XML, replacing a counting script (#1686)                   |
+**Breaking change in v0.125.** [Release SBOM uploads](migration/v0.125.md#sbom-release-uploads-require-signed-pairs)
+require each SBOM and its signed `.bundle`. Use `mode: release-assets` and
+`sign: true`. Pin both workflows to the same trusted release SHA or supply
+the trusted producer pin in `producer-sha`. Keep the uploader's `sbom-upload`
+preset so Cosign can fetch trust metadata.
+
+- [Choose an egress preset](contract/egress-presets.md) from the 28 composable
+  presets. Each workflow accepts a subset.
+- [Verify signed releases](release-security-policy.md#9-verification) with
+  GitHub attestations, Cosign signatures and checksums for the artifact type.
+- [Run the external consumer canary](contract/external-verification.md#the-canary)
+  to test proposed changes from a separate repository before merging.
+
+| Doc                                                      | Covers                                                                                                                                                         |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [getting-started.md](getting-started.md)                 | Installation, versioning/pinning model, first caller                                                                                                           |
+| [onboarding.md](onboarding.md)                           | Task-ordered consumer setup: starter examples, secrets, egress audit→block, SHA pinning                                                                        |
+| [catalog.md](catalog.md)                                 | Support tier, evidence, permissions, check names and deprecations of every workflow and action (generated)                                                     |
+| [governance.md](governance.md)                           | Tier promises, exact-SHA pinning, deprecation lifecycle, known-consumer registry, removal gate                                                                 |
+| [duplication-scan.md](duplication-scan.md)               | Scheduled cross-repository CI duplication audit, issue deduplication, privacy and rollout                                                                      |
+| [workflow-contract.md](workflow-contract.md)             | Standard inputs, permissions by mode, egress presets, action pinning policy, org ruleset check names                                                           |
+| [reusable-workflows.md](reusable-workflows.md)           | Full per-workflow inputs/outputs/examples                                                                                                                      |
+| [pages-publishing.md](pages-publishing.md)               | GitHub Pages Model A vs Model B, multi-publisher limits                                                                                                        |
+| [python-release-publish.md](python-release-publish.md)   | Production tag-push layout, PyPI trusted publishing, Homebrew tap dispatch                                                                                     |
+| [release-security-policy.md](release-security-policy.md) | Org-wide release policy: mandatory evidence per artifact class, build-then-publish ordering, blocking failures, partial states, recovery tiers, backfills      |
+| [reusable-splits.md](reusable-splits.md)                 | Permission/secret inventory of the high-branching reusables and their read-only variants (#1081)                                                               |
+| [rust-testing.md](rust-testing.md)                       | Nextest config, fast-tests-vs-coverage, Rust workspace layouts                                                                                                 |
+| [Migration guides](migration/README.md)                  | Breaking changes and upgrade instructions by release                                                                                                           |
+| [release-changelog.md](release-changelog.md)             | Keep a Changelog migration for `reusable-release-version-pr.yml`                                                                                               |
+| [org-rulesets.md](org-rulesets.md)                       | Org ruleset registry, required check-name contract, sync tooling                                                                                               |
+| [inline-shell.md](inline-shell.md)                       | Contributors: shell lives in script files; the two exceptions (generated copies, trivial steps) and the check that enforces them (#1624)                       |
+| [source-standard.md](source-standard.md)                 | Contributors: Python under `scripts/ci`: docstrings, the 400-line module limit and its exception list, the keyword-argument decision (#1626)                   |
+| [comment-fields.md](comment-fields.md)                   | Callers: `comment-fields`, labelled values on every pull request comment: format, rules and messages, limits, placement, history (#1677)                       |
+| [comment-sanitize.md](comment-sanitize.md)               | Contributors: the one sanitiser for untrusted text in pull request comments: modes, escaping rules, bash and Python use (#1676)                                |
+| [junit-artifact.md](junit-artifact.md)                   | Callers: `junit-artifact` on `reusable-publish-test-summary.yml`, counting from JUnit XML: mapping, limits, untrusted XML, replacing a counting script (#1686) |
 
 ## Documentation conventions
 
@@ -87,10 +87,10 @@ that requirement as well.
 
 lgtm-ci uses [semantic versioning](https://semver.org/) with
 [conventional commits](https://www.conventionalcommits.org/) for automated
-releases. See [getting-started.md](getting-started.md#pinning) for the
-pinning model (`@v1`, `@v1.2.3`, commit SHA) and
-[onboarding.md](onboarding.md#4-resolve-the-release-commit-sha) for
-resolving a release tag to its commit SHA.
+releases. [Resolve the release tag](onboarding.md#4-resolve-the-release-commit-sha)
+and pin each `uses:` to its full 40-character commit SHA with a `# vX.Y.Z`
+comment. The floating `@v0` tag is for trials only and can include breaking
+changes. See the [pinning guide](getting-started.md#pinning).
 
 ## Development
 
@@ -104,19 +104,8 @@ both exceptions and the list of generated blocks.
 
 Lintro formats and checks Python code at 88 columns.
 
-Python tests are pytest functions that assert with `assertpy` and say in a
-one-line docstring what they prove, enforced by the `🧪 Test Standard` CI job
-(`scripts/ci/quality/validate_test_standard.py`). The bare-`assert` rule covers
-every file under `tests/` except `tests/fixtures/`, helpers and `conftest.py`
-included. Test files that predate the check are listed, with a count per file
-and rule, in `scripts/ci/quality/test-standard-baseline.txt` until #1625
-converts them. That file only shrinks: on a pull request or merge group the
-job also compares it with the copy in `HEAD^1`, the base the merge commit was
-built on, and fails on a new line or a raised count; a push skips the
-comparison. The job reads that commit from the checkout, so the caller passes
-`fetch-depth: 2` to `reusable-validate.yml`. With the default depth of 1 the
-script fetches the commit itself, which fails in a private repository because
-the checkout does not persist credentials.
+See [Contributing](../CONTRIBUTING.md) for workflow reference generation
+and the Python test baseline.
 
 Python under `scripts/ci` has a docstring on every module, class and function and no module over
 400 lines without a recorded reason, enforced by the `🐍 Source Standard` CI job. See

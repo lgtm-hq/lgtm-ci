@@ -37,7 +37,7 @@ from release_version_pr_workflow import runs as _runs
 from release_version_pr_workflow import step as _step
 from release_version_pr_workflow import workflow as _workflow
 
-DOCS = Path(__file__).resolve().parents[2] / "docs" / "reusable-workflows.md"
+DOCS = Path(__file__).resolve().parents[2] / "docs/guides/release-window.md"
 WINDOW = "Decide release window"
 GUARD = "Guard release commit"
 BASELINE = "Record release baseline"
@@ -452,7 +452,7 @@ def test_the_event_table_names_the_hold_job_for_a_denied_dispatch() -> None:
     """The docs no longer call a denied urgent dispatch free of side effects."""
     text = DOCS.read_text(encoding="utf-8")
     start = text.index("{#release-window}")
-    section = text[start : text.index("\n### ", start)]
+    section = text[start : text.index("<!-- End guidance -->", start)]
     rows = [line for line in section.splitlines() if "actor not listed" in line]
     assert_that(rows).is_length(1)
     assert_that(rows[0]).contains("hold-auto-merge").does_not_contain(

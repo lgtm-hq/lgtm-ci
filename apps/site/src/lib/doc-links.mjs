@@ -44,10 +44,11 @@ function probe(repoPath) {
 /**
  * @typedef {(
  *   | { kind: "keep" }
- *   | { kind: "doc", docPath: string, fragment: string }
- *   | { kind: "catalog", fragment: string }
- *   | { kind: "repo", url: string }
+ *   | { kind: "doc", docPath: string, suffix: string }
+ *   | { kind: "catalog", suffix: string }
+ *   | { kind: "repo", url: string, repoPath: string, view: "blob" | "tree" }
  * )} DocTarget
+ * `suffix` is the link's query and fragment as written (`?kind=action#x`).
  */
 
 /**
@@ -75,32 +76,40 @@ export function resolveDocTarget(href, fromRepoPath, kindOf = probe) {
     : posix.normalize(posix.join(posix.dirname(fromRepoPath), decoded));
   if (target === ".." || target.startsWith("../")) return keep;
   const clean = target.replace(/\/$/, "");
+  const suffix = `${query}${fragment}`;
 
   if (clean === "docs/catalog.md" || clean === "catalog/catalog.yml") {
-    return { kind: "catalog", fragment };
+    return { kind: "catalog", suffix };
   }
   if (clean.startsWith("docs/") && clean.toLowerCase().endsWith(".md")) {
     const docPath = clean.slice("docs/".length);
     if (!isExcludedDoc(docPath) && kindOf(clean) === "file")
-      return { kind: "doc", docPath, fragment };
+      return { kind: "doc", docPath, suffix };
   }
   const kind = kindOf(clean);
   if ((clean === "docs" || clean.startsWith("docs/")) && kind === "dir") {
     const docPath = clean === "docs" ? "README.md" : `${clean.slice("docs/".length)}/README.md`;
     if (!isExcludedDoc(docPath) && kindOf(`docs/${docPath}`) === "file") {
-      return { kind: "doc", docPath, fragment };
+      return { kind: "doc", docPath, suffix };
     }
   }
+  // Missing files get a blob URL too; scripts/verify-agent-artifacts.mjs
+  // fails the build when a generated repository URL names no file.
   const view = kind === "dir" ? "tree" : "blob";
   const encoded = clean.split("/").map(encodeURIComponent).join("/");
-  return { kind: "repo", url: `${REPO_URL}/${view}/main/${encoded}${query}${fragment}` };
+  return {
+    kind: "repo",
+    url: `${REPO_URL}/${view}/main/${encoded}${suffix}`,
+    repoPath: clean,
+    view,
+  };
 }
 
 /** href for the HTML page: site routes for docs and the catalog. */
 export function resolveDocHref(href, fromRepoPath, kindOf = probe) {
   const target = resolveDocTarget(href, fromRepoPath, kindOf);
-  if (target.kind === "doc") return `${docRoute(target.docPath)}${target.fragment}`;
-  if (target.kind === "catalog") return `${withBase("/catalog/")}${target.fragment}`;
+  if (target.kind === "doc") return `${docRoute(target.docPath)}${target.suffix}`;
+  if (target.kind === "catalog") return `${withBase("/catalog/")}${target.suffix}`;
   if (target.kind === "repo") return target.url;
   return href;
 }
@@ -113,8 +122,8 @@ export function resolveDocHref(href, fromRepoPath, kindOf = probe) {
 export function resolveMirrorHref(href, fromRepoPath, kindOf = probe) {
   const target = resolveDocTarget(href, fromRepoPath, kindOf);
   if (target.kind === "doc")
-    return `${SITE_ORIGIN}${markdownRoute(target.docPath)}${target.fragment}`;
-  if (target.kind === "catalog") return `${SITE_ORIGIN}${withBase("/catalog/")}${target.fragment}`;
+    return `${SITE_ORIGIN}${markdownRoute(target.docPath)}${target.suffix}`;
+  if (target.kind === "catalog") return `${SITE_ORIGIN}${withBase("/catalog/")}${target.suffix}`;
   if (target.kind === "repo") return target.url;
   return href;
 }

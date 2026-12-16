@@ -31,12 +31,16 @@ name: Deploy docs site
 
 permissions: {}
 
-# One run at a time, never cancelled mid-deploy: each deploy replaces the
-# whole site. A newer pending run replaces an older pending one, and the gate
-# refuses whatever a newer site change superseded. The reusable serialises the
-# deploy itself in the shared pages-<repository>-<ref> group.
+# One group per candidate commit, so no run can evict another's: with one
+# shared group, its single pending slot would let an older or failed Site
+# quality completion arriving last replace a newer queued deploy, which then
+# never ran. A rerun of the same commit shares its group. Across candidates,
+# the gate job lets through only a commit no newer site change superseded,
+# and the reusable serialises the publishes in the shared
+# pages-<repository>-<ref> group, where any two candidates that both passed
+# the gate build the same site.
 concurrency:
-  group: deploy-docs-site
+  group: deploy-docs-site-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -436,6 +440,9 @@ jobs:
           # renovate: datasource=npm depName=bun
           bun-version: "1.4.5"
       - name: Build docs site
+        env:
+          # The verifier fails unless every agent artifact says production.
+          SITE_EXPECTED_CHANNEL: production
         run: bash scripts/ci/site/build-docs-site.sh
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

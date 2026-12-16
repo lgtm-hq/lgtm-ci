@@ -7,7 +7,7 @@ on:
       mode:
         description: >-
           report: generate/scan/attest (default). release-assets: multi-format
-          SBOM + optional cosign sign + upload to the GitHub Release.
+          workflow artifact. Keep signing enabled for reusable-sbom-release-upload.yml.
         required: false
         type: string
         default: "report"

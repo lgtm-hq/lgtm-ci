@@ -156,6 +156,11 @@ out of the gate with `fail-on-severity: ""` (or `none`) for advisory-only scans.
 See [workflow-contract.md](../workflow-contract.md#sbom--attestation) and
 [reusable-workflows.md](../reusable-workflows.md#sbom-reusable-sbomyml).
 
+For release uploads, keep `sign: true` in `release-assets` mode. Pass the
+artifact ID to [the uploader](../guides/sbom-upload.md) with its `sbom-upload`
+preset. [From v0.125](../migration/v0.125.md#sbom-release-uploads-require-signed-pairs),
+each SBOM needs a matching Cosign bundle and a trusted producer SHA.
+
 ### Rust release binaries
 
 `reusable-build-rust-binaries.yml` cross-compiles a target matrix from

@@ -3,7 +3,8 @@
 # Purpose: Tests for scripts/ci/site/check-pages-candidate.sh, the last gate
 #          before the docs site is published: a successful Site quality run
 #          for the candidate is required, and the candidate is published
-#          unless a later commit on main changed what the site is built from.
+#          unless main contains a different version of a file the site is
+#          built from, judged from both commits' full Git trees.
 
 load "../../../helpers/common"
 load "../../../helpers/mocks"
@@ -11,6 +12,7 @@ load "../../../helpers/mocks"
 SCRIPT="${PROJECT_ROOT}/scripts/ci/site/check-pages-candidate.sh"
 A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+C="cccccccccccccccccccccccccccccccccccccccc"
 
 setup() {
 	setup_temp_dir
@@ -32,7 +34,7 @@ endpoint=""
 for ((i = 1; i < ${#args[@]}; i++)); do
 	case "${args[$i]}" in
 	--jq) filter="${args[$((i + 1))]}"; i=$((i + 1)) ;;
-	--paginate) ;;
+	--paginate) echo "the gate must not rely on pagination" >&2; exit 8 ;;
 	*) endpoint="${args[$i]}" ;;
 	esac
 done
@@ -40,8 +42,10 @@ case "$endpoint" in
 */actions/workflows/*) file="$FIXTURES/runs.json" ;;
 */git/ref/heads/*) file="$FIXTURES/ref.json" ;;
 */compare/*) file="$FIXTURES/compare.json" ;;
+*/git/trees/*) sha="${endpoint##*/git/trees/}"; file="$FIXTURES/tree-${sha%%\?*}.json" ;;
 *) echo "unexpected endpoint $endpoint" >&2; exit 9 ;;
 esac
+[[ -f "$file" ]] || { echo "no fixture for $endpoint" >&2; exit 7; }
 if [[ -n "$filter" ]]; then jq -r "$filter" "$file"; else cat "$file"; fi
 EOF
 	chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
@@ -57,14 +61,26 @@ _runs() { # successful quality run for $1 with event $2
 	printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","conclusion":"success","event":"%s","head_repository":{"full_name":"lgtm-hq/lgtm-ci"}}]}\n' "$1" "$2" >"$FIXTURES/runs.json"
 }
 _head() { printf '{"object":{"sha":"%s"}}\n' "$1" >"$FIXTURES/ref.json"; }
-_compare() { # status, then changed files; two pages
-	local status="$1" first="$2" second="${3:-}"
-	{
-		printf '{"status":"%s","files":[{"filename":"%s"}]}\n' "$status" "$first"
-		if [[ -n "$second" ]]; then
-			printf '{"status":"%s","files":[{"filename":"%s"}]}\n' "$status" "$second"
-		fi
-	} >"$FIXTURES/compare.json"
+_ahead() { printf '{"status":"%s","files":[]}\n' "${1:-ahead}" >"$FIXTURES/compare.json"; }
+# _tree SHA [truncated] -- "path blob" pairs on stdin
+_tree() {
+	local sha="$1" truncated="${2:-false}"
+	jq -Rn --argjson truncated "$truncated" '
+		{truncated: $truncated,
+		 tree: [inputs | select(length > 0) | split(" ") | {path: .[0], type: "blob", sha: .[1]}]}' \
+		>"$FIXTURES/tree-${sha}.json"
+}
+_site_files() {
+	printf '%s\n' \
+		"docs/README.md 1111" \
+		"docs/getting-started.md 2222" \
+		"apps/site/package.json 3333" \
+		"catalog/catalog.yml 4444" \
+		".github/workflows/reusable-test-python.yml 5555"
+}
+_unrelated_files() { # $1 files, blob $2
+	local i
+	for ((i = 0; i < $1; i++)); do printf 'tests/python/generated_%04d.py %s\n' "$i" "$2"; done
 }
 
 @test "check-pages-candidate: publishes the head of main after a passed quality run" {
@@ -73,42 +89,80 @@ _compare() { # status, then changed files; two pages
 	run bash "$SCRIPT"
 	assert_success
 	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
-	refute_output --partial "compare"
+	run grep -c "git/trees" "$GH_CALLS"
+	assert_output "0"
 }
 
-@test "check-pages-candidate: an unrelated later push does not leave the docs unpublished" {
+@test "check-pages-candidate: a large unrelated diff does not leave the docs unpublished" {
 	_runs "$A" push
 	_head "$B"
-	_compare ahead "README.md" "scripts/ci/actions/run-bats-tests.sh"
+	_ahead
+	{ _site_files; _unrelated_files 450 aaaa; } | _tree "$A"
+	{ _site_files; _unrelated_files 450 bbbb; printf 'README.md 9999\n'; } | _tree "$B"
 	run bash "$SCRIPT"
 	assert_success
-	assert_output --partial "no later commit changed what the site is built from"
+	assert_output --partial "no site file differs from the candidate"
 	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
 }
 
-@test "check-pages-candidate: a later site change supersedes the candidate, on any page of the compare" {
+@test "check-pages-candidate: a docs change hidden behind 450 other changed files supersedes the candidate" {
 	_runs "$A" push
 	_head "$B"
-	_compare ahead "README.md" "docs/getting-started.md"
+	_ahead
+	{ _site_files; _unrelated_files 450 aaaa; } | _tree "$A"
+	{ _site_files | sed 's/^docs\/getting-started.md 2222$/docs\/getting-started.md 2223/'; _unrelated_files 450 bbbb; } | _tree "$B"
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "which changed docs/getting-started.md"
 	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
 }
 
-@test "check-pages-candidate: a renamed site file counts by its old path" {
+@test "check-pages-candidate: an added or deleted site file supersedes the candidate" {
 	_runs "$A" push
 	_head "$B"
-	printf '{"status":"ahead","files":[{"filename":"notes/x.md","previous_filename":"docs/x.md"}]}\n' >"$FIXTURES/compare.json"
+	_ahead
+	_site_files | _tree "$A"
+	{ _site_files | grep -v '^catalog/'; printf 'docs/guides/new.md 7777\n'; } | _tree "$B"
 	run bash "$SCRIPT"
 	assert_success
+	assert_output --partial "catalog/catalog.yml docs/guides/new.md"
 	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+}
+
+@test "check-pages-candidate: queue order, an older run finishing last never publishes over a newer site" {
+	# B passed quality after C, but C (newer, already published) changed docs.
+	_runs "$B" push
+	_head "$C"
+	_ahead
+	_site_files | _tree "$B"
+	_site_files | sed 's/^docs\/README.md 1111$/docs\/README.md 1112/' | _tree "$C"
+	run env CANDIDATE_SHA="$B" bash "$SCRIPT"
+	assert_success
+	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+	# C itself, queued behind B, is still published.
+	: >"$GITHUB_OUTPUT"
+	_runs "$C" push
+	run env CANDIDATE_SHA="$C" bash "$SCRIPT"
+	assert_success
+	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
+}
+
+@test "check-pages-candidate: a truncated tree fails closed" {
+	_runs "$A" push
+	_head "$B"
+	_ahead
+	_site_files | _tree "$A"
+	_site_files | _tree "$B" true
+	run bash "$SCRIPT"
+	assert_failure 1
+	assert_output --partial "is truncated or unreadable"
+	assert_equal "$(cat "$GITHUB_OUTPUT")" ""
 }
 
 @test "check-pages-candidate: a main that is not ahead of the candidate supersedes it" {
 	_runs "$A" workflow_dispatch
 	_head "$B"
-	_compare diverged "README.md"
+	_ahead diverged
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "is not ahead of the candidate (diverged)"
@@ -155,4 +209,32 @@ for path in on["push"]["paths"]:
 ' "$workflow" | sort)"
 	actual="$(bash "$SCRIPT" --print-site-paths | sort)"
 	assert_equal "$actual" "$expected"
+}
+
+@test "deploy-pages.yml: per-candidate concurrency and the gate right before the deploy" {
+	run python3 -I -c '
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+on = doc.get("on", doc.get(True))
+concurrency = doc["concurrency"]
+jobs = doc["jobs"]
+assert on["workflow_run"]["workflows"] == ["Site quality"], on
+assert on["workflow_run"]["types"] == ["completed"], on
+assert "push" not in on, "a push must not deploy before Site quality passes"
+# A late older or failed completion must not evict a newer queued deploy.
+assert "workflow_run.head_sha" in concurrency["group"], concurrency
+assert concurrency["cancel-in-progress"] is False, concurrency
+build_if = jobs["build"]["if"]
+for needed in ("conclusion == '\''success'\''", "head_branch == '\''main'\''",
+               "head_repository.full_name == github.repository"):
+    assert needed in build_if, needed
+assert jobs["gate"]["needs"] == "build", jobs["gate"]
+assert jobs["deploy"]["needs"] == ["build", "gate"], jobs["deploy"]
+assert jobs["deploy"]["if"] == "needs.gate.outputs.publish == '\''true'\''", jobs["deploy"]
+steps = {step.get("name"): step for step in jobs["build"]["steps"]}
+assert steps["Build docs site"]["env"]["SITE_EXPECTED_CHANNEL"] == "production"
+print("ok")
+' "${PROJECT_ROOT}/.github/workflows/deploy-pages.yml"
+	assert_success
+	assert_output "ok"
 }

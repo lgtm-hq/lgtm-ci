@@ -33,3 +33,8 @@ apps/site/.lighthouseci/
 apps/site/playwright-report/
 apps/site/test-results/
 apps/site/src/styles/themes.generated.css
+
+# The workflow reference renderer checks these outputs byte for byte.
+docs/reference/
+docs/workflow-contract.md
+docs/reusable-workflows.md

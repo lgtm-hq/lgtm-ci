@@ -366,7 +366,7 @@ def test_document_endpoints_read_docs_and_examples(dns: ModuleType) -> None:
     files = {source.rsplit(":", 1)[0] for source, _ in pairs}
 
     assert_that(files).contains(
-        "docs/workflow-contract.md",
+        "docs/contract/egress-examples.md",
         "examples/publish-python-release.yml",
         "docs/onboarding.md",
     )

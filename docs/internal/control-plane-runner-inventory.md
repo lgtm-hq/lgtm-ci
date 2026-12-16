@@ -150,7 +150,7 @@ GitHub scheduling or runner execution. The operator still needs to:
   falls back to `ubuntu-26.04`, and record the run/job evidence. Verify that an
   explicit `runner-image` wins over a visible org variable.
 - Capture harden-runner endpoint observations on Blacksmith as described in
-  [Runner selection](workflow-contract.md#runner-selection), using an explicitly
+  [Runner selection](../contract/runners.md#runner-selection), using an explicitly
   requested audit run before accepting block-mode behavior. Add hosts only from
   observations through the shared presets. No egress policy or allowlist is
   relaxed by this repair.

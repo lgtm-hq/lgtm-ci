@@ -51,25 +51,28 @@ const { markdownHref, sourceHref } = Astro.props;
   // click with a ClipboardItem whose content is the pending download; where
   // ClipboardItem is missing, writeText runs after the fetch (Chromium and
   // Firefox keep the permission for it).
-  const copy = (href: string): Promise<void> => {
+  const markdownBlob = async (href: string): Promise<Blob> =>
+    new Blob([await fetchMarkdown(href)], { type: 'text/plain' });
+
+  // An async function runs synchronously up to its first await, so
+  // clipboard.write is still called inside the click.
+  const copy = async (href: string): Promise<void> => {
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      const blob = fetchMarkdown(href).then((text) => new Blob([text], { type: 'text/plain' }));
-      return navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': markdownBlob(href) })]);
+      return;
     }
-    return fetchMarkdown(href).then((text) => navigator.clipboard.writeText(text));
+    await navigator.clipboard.writeText(await fetchMarkdown(href));
   };
 
-  button?.addEventListener('click', () => {
+  button?.addEventListener('click', async () => {
     const href = button.dataset.copyMarkdown;
     if (!href || !status) return;
     status.textContent = '';
-    copy(href).then(
-      () => {
-        status.textContent = 'Copied this page as Markdown.';
-      },
-      () => {
-        status.textContent = 'Could not copy. Open “View .md” and copy the text from there.';
-      },
-    );
+    try {
+      await copy(href);
+      status.textContent = 'Copied this page as Markdown.';
+    } catch {
+      status.textContent = 'Could not copy. Open “View .md” and copy the text from there.';
+    }
   });
 </script>

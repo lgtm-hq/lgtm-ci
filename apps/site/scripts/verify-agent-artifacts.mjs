@@ -31,9 +31,11 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { readCatalogDocument, readEgressPresets } from "../src/lib/catalog-source.mjs";
+import { expectedChannel } from "../src/lib/provenance.mjs";
 import {
   DOCS_DIR,
   REPO_ROOT,
+  REPO_URL,
   SITE_BASE,
   SITE_ORIGIN,
   SITE_URL,
@@ -65,6 +67,19 @@ export function sourceDocs(docsDir = DOCS_DIR) {
 
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
+/** Parse trees by text: each mirror is read by several checks, parsing dominates. */
+const parseCache = new Map();
+
+/** The mdast tree of a Markdown text, parsed once per distinct text. */
+function parseMarkdown(text) {
+  let tree = parseCache.get(text);
+  if (!tree) {
+    tree = markdownParser.parse(text);
+    parseCache.set(text, tree);
+  }
+  return tree;
+}
+
 /** Destinations of every link, image and definition in Markdown (code excluded). */
 export function markdownLinks(text) {
   /** @type {string[]} */
@@ -75,19 +90,25 @@ export function markdownLinks(text) {
     }
     for (const child of node.children ?? []) visit(child);
   };
-  visit(markdownParser.parse(text));
+  visit(parseMarkdown(text));
   return urls;
 }
 
 /**
- * Markdown with every inline link destination and reference definition
- * blanked, so a mirror and its source compare equal exactly when nothing but
- * destinations differ.
+ * The parsed Markdown with link, image and definition URLs and all source
+ * positions dropped, as JSON. A mirror and its source have the same shape
+ * exactly when they differ in nothing but destinations: code blocks, inline
+ * code (link-shaped text included), escapes, titles, text and frontmatter
+ * all stay in the comparison.
  */
-export function withoutDestinations(text) {
-  return text
-    .replace(/\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)/g, "](")
-    .replace(/^( {0,3}\[(?:[^\]\\]|\\.)*\]:[ \t]*)(<[^>\n]*>|\S+)/gm, "$1");
+export function markdownShape(text) {
+  const strip = (/** @type {any} */ node) => {
+    const { position, url, children, ...rest } = node;
+    void position;
+    void url;
+    return children ? { ...rest, children: children.map(strip) } : rest;
+  };
+  return JSON.stringify(strip(parseMarkdown(text)));
 }
 
 const PROVENANCE =
@@ -134,7 +155,7 @@ export function checkDocParity(dist, docsDir = DOCS_DIR) {
       const source = readFileSync(join(docsDir, path), "utf8");
       if (!mirror.trim()) {
         problems.push(`${md}: empty`);
-      } else if (withoutDestinations(mirror) !== withoutDestinations(source)) {
+      } else if (markdownShape(mirror) !== markdownShape(source)) {
         problems.push(`${md}: differs from docs/${path} beyond link destinations`);
       }
       for (const url of markdownLinks(mirror)) {
@@ -232,22 +253,26 @@ export function checkProvenanceAgreement(llms, adopt, catalog) {
 /**
  * What the stamps must say for this checkout: the newest released version in
  * CHANGELOG.md and the repository's HEAD commit, read here rather than through
- * the site's provenance module.
- * @returns {{ version: string, commitSha: string }}
+ * the site's provenance module, and the channel this build must stamp
+ * (SITE_EXPECTED_CHANNEL when the workflow names one).
+ * @returns {{ version: string, commitSha: string, channel: string }}
  */
-export function checkoutFacts(root = REPO_ROOT) {
+export function checkoutFacts(root = REPO_ROOT, env = process.env) {
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
   const version = /^## \[(\d+\.\d+\.\d+)\]/m.exec(changelog)?.[1] ?? "";
   const commitSha = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,
     encoding: "utf8",
   }).trim();
-  return { version, commitSha };
+  return { version, commitSha, channel: expectedChannel(env) };
 }
 
-/** Stamped version and commit must be the checkout's. */
+/** Stamped version, commit and channel must be the checkout's. */
 export function checkProvenanceFacts(name, stamp, facts) {
   const problems = [];
+  if (facts.channel && stamp.channel !== facts.channel) {
+    problems.push(`${name}: channel ${stamp.channel}, but this build must stamp ${facts.channel}`);
+  }
   if (stamp.version !== facts.version) {
     problems.push(`${name}: version ${stamp.version}, but CHANGELOG.md releases ${facts.version}`);
   }
@@ -395,6 +420,57 @@ export function checkLinks(dist) {
   return problems;
 }
 
+const REPOSITORY_LINK = new RegExp(
+  `^${REPO_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(blob|tree|raw)/main/([^?#]+)`,
+);
+
+/**
+ * Every link to this repository's main branch (blob, tree or raw) in the
+ * built pages, mirrors and agent artifacts must name a file (blob, raw) or
+ * directory (tree) that exists in the checkout. The site rewrites links to
+ * repository files that are not published docs into such URLs, and a
+ * missing source file would otherwise become a GitHub 404 that the
+ * offline link check cannot see.
+ */
+export function checkRepositoryLinks(dist, root = REPO_ROOT) {
+  const problems = [];
+  const documents = walk(dist).filter(
+    (file) =>
+      !file.startsWith("pagefind/") &&
+      !file.startsWith("_astro/") &&
+      (/\.(html|md)$/.test(file) || ["llms.txt", "llms/adopt.txt", "catalog.json"].includes(file)),
+  );
+  for (const file of documents) {
+    const text = readFileSync(join(dist, file), "utf8");
+    const links = file.endsWith(".json")
+      ? jsonStrings(JSON.parse(text))
+      : file.endsWith(".html")
+        ? linksOf(file, text)
+        : markdownLinks(text);
+    for (const href of new Set(links)) {
+      const match = REPOSITORY_LINK.exec(href);
+      if (!match) continue;
+      const [, view, encoded = ""] = match;
+      let path;
+      try {
+        path = decodeURIComponent(encoded).replace(/\/$/, "");
+      } catch {
+        problems.push(`${file}: ${href} does not decode`);
+        continue;
+      }
+      const full = join(root, path);
+      const kind = existsSync(full) ? (statSync(full).isDirectory() ? "tree" : "blob") : null;
+      const wanted = view === "tree" ? "tree" : "blob";
+      if (kind !== wanted) {
+        problems.push(
+          `${file}: ${href} -> ${path} is ${kind ? `a ${kind === "tree" ? "directory" : "file"}` : "missing"} in the checkout`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Run every check; returns the list of problems. */
 export function verify(dist, schemaPath, facts = checkoutFacts()) {
   const problems = [];
@@ -426,6 +502,7 @@ export function verify(dist, schemaPath, facts = checkoutFacts()) {
     }
   }
   problems.push(...checkLinks(dist));
+  problems.push(...checkRepositoryLinks(dist));
   if (llms && texts["llms/adopt.txt"] && catalogText) {
     problems.push(
       ...checkProvenanceAgreement(llms, texts["llms/adopt.txt"], JSON.parse(catalogText)),

@@ -17,13 +17,14 @@ import {
   readDeprecations,
   readEgressPresets,
 } from "../src/lib/catalog-source.mjs";
-import { TOKEN_BUDGETS, estimateTokens } from "../src/lib/contract.mjs";
-import { buildChannel } from "../src/lib/provenance.mjs";
+import { REPO_URL, TOKEN_BUDGETS, estimateTokens } from "../src/lib/contract.mjs";
+import { buildChannel, expectedChannel } from "../src/lib/provenance.mjs";
 import {
   checkDocParity,
   checkProvenanceFacts,
   checkTextArtifact,
   checkoutFacts,
+  checkRepositoryLinks,
 } from "../scripts/verify-agent-artifacts.mjs";
 
 const prov = {
@@ -319,5 +320,83 @@ describe("example caller", () => {
       entry.id === CALLER_EXAMPLE_ID ? { ...entry, tier: "preview" } : entry,
     );
     expect(() => callerEntry(demoted)).toThrow(/not a stable reusable workflow/);
+  });
+});
+
+describe("Round 3 verifier regressions", () => {
+  const repoBlob = `${REPO_URL}/blob/main`;
+  const pageFor = (md: string) =>
+    `<link rel="alternate" type="text/markdown" href="/lgtm-ci/${md}"><button data-copy-markdown="/lgtm-ci/${md}">`;
+  const fixture = (source: string, mirror: string) => {
+    const root = mkdtempSync(join(tmpdir(), "parity-code-"));
+    mkdirSync(join(root, "docs"), { recursive: true });
+    mkdirSync(join(root, "dist", "docs", "a"), { recursive: true });
+    writeFileSync(join(root, "docs", "a.md"), source);
+    writeFileSync(join(root, "dist", "docs", "a", "index.html"), pageFor("docs/a.md"));
+    writeFileSync(join(root, "dist", "docs", "a.md"), mirror);
+    return checkDocParity(join(root, "dist"), join(root, "docs")).join("\n");
+  };
+
+  it("catches changed link-shaped text inside fenced code, inline code and escapes", () => {
+    const fenced = "# A\n\n```sh\necho '[example](original)'\n```\n";
+    expect(fixture(fenced, fenced.replace("original", "modified"))).toMatch(
+      /differs from docs\/a\.md beyond link destinations/,
+    );
+    const inline = "# A\n\nUse `[x](original)` here.\n";
+    expect(fixture(inline, inline.replace("original", "modified"))).toMatch(
+      /differs from docs\/a\.md beyond link destinations/,
+    );
+    const escaped = "# A\n\nNot a link: \\[x\\](original).\n";
+    expect(fixture(escaped, escaped.replace("original", "modified"))).toMatch(
+      /differs from docs\/a\.md beyond link destinations/,
+    );
+  });
+
+  it("still accepts a mirror that changed only real destinations", () => {
+    const source = "# A\n\n[x](b.md) and `[y](b.md)`\n";
+    const mirror = "# A\n\n[x](https://lgtm-hq.github.io/lgtm-ci/docs/b.md) and `[y](b.md)`\n";
+    expect(fixture(source, mirror)).toBe("");
+  });
+
+  it("rejects a generated repository URL whose file is missing from the checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "repo-links-"));
+    const dist = join(root, "dist");
+    mkdirSync(join(dist, "docs"), { recursive: true });
+    // What docs/README.md's [Guide](missing-guide.md) becomes in the mirror.
+    writeFileSync(
+      join(dist, "docs.md"),
+      `# Docs\n\n[Guide](${repoBlob}/docs/missing-guide.md)\n` +
+        `[Ok](${repoBlob}/docs/getting-started.md#pinning)\n` +
+        `[Dir](${REPO_URL}/tree/main/scripts/ci)\n` +
+        `[Not a dir](${REPO_URL}/tree/main/README.md)\n`,
+    );
+    writeFileSync(join(dist, "page.html"), `<a href="${repoBlob}/docs/missing-guide.md">x</a>`);
+    const problems = checkRepositoryLinks(dist).join("\n");
+    expect(problems).toMatch(
+      /docs\.md: .*docs\/missing-guide\.md -> docs\/missing-guide\.md is missing in the checkout/,
+    );
+    expect(problems).toMatch(/page\.html: .*missing-guide\.md is missing/);
+    expect(problems).toMatch(/README\.md -> README\.md is a file in the checkout/);
+    expect(problems).not.toMatch(/getting-started|scripts\/ci/);
+  });
+
+  it("stamps and requires production for the guarded Pages build", () => {
+    const deploy = {
+      GITHUB_ACTIONS: "true",
+      GITHUB_EVENT_NAME: "workflow_run",
+      GITHUB_REF: "refs/heads/main",
+    };
+    expect(buildChannel(deploy)).toBe("production");
+    expect(buildChannel({ ...deploy, GITHUB_REF: "refs/heads/feature" })).toBe("preview");
+    expect(expectedChannel({ ...deploy, SITE_EXPECTED_CHANNEL: "production" })).toBe("production");
+    expect(() => expectedChannel({ SITE_EXPECTED_CHANNEL: "prod" })).toThrow(/must be one of/);
+    const facts = { version: "0.125.0", commitSha: "a".repeat(40), channel: "production" };
+    expect(
+      checkProvenanceFacts(
+        "llms.txt",
+        { version: "0.125.0", commit_sha: "a".repeat(40), channel: "preview" },
+        facts,
+      ),
+    ).toEqual(["llms.txt: channel preview, but this build must stamp production"]);
   });
 });

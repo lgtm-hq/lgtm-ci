@@ -289,8 +289,8 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom.yml" \
 		"reusable-sbom.yml" \
 		6 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
-		"${PROJECT_ROOT}/docs/workflow-contract.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md \
+		"${PROJECT_ROOT}/docs/contract/"*.md
 	assert_success
 }
 
@@ -299,7 +299,7 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-coverage.yml" \
 		"reusable-coverage.yml" \
 		2 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md
 	assert_success
 }
 
@@ -308,7 +308,7 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-node-run.yml" \
 		"reusable-test-node-run.yml" \
 		1 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md
 	assert_success
 }
 
@@ -317,7 +317,7 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-e2e-matrix.yml" \
 		"reusable-test-e2e-matrix.yml" \
 		2 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md
 	assert_success
 }
 
@@ -330,7 +330,7 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-results-pages.yml" \
 		"reusable-publish-test-results-pages.yml" \
 		2 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md
 	assert_success
 }
 
@@ -339,7 +339,7 @@ pages: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" \
 		"reusable-sbom-release-upload.yml" \
 		3 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md"
+		"${PROJECT_ROOT}/docs/guides/"*.md
 	assert_success
 }
 
@@ -365,21 +365,21 @@ pull-requests: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" \
 		"reusable-test-python.yml" \
 		5 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
+		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/examples/ci-python.yml"
 	assert_success
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-node.yml" \
 		"reusable-test-node.yml" \
 		2 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
+		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/examples/ci-node-vitest.yml"
 	assert_success
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-rust-test.yml" \
 		"reusable-rust-test.yml" \
 		5 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
+		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/docs/rust-testing.md" \
 		"${PROJECT_ROOT}/examples/ci-rust.yml"
 	assert_success
@@ -387,7 +387,7 @@ pull-requests: write"
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-shell.yml" \
 		"reusable-test-shell.yml" \
 		2 \
-		"${PROJECT_ROOT}/docs/reusable-workflows.md" \
+		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/docs/workflows/testing.md"
 	assert_success
 }

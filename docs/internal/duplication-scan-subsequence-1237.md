@@ -30,7 +30,7 @@ was dispatched here. Local raw org/tree metadata, request hashes, per-repository
 coverage and classifications are retained for verification; temporary source
 snapshots were deleted after review.
 
-The [rule and normalization](duplication-scan.md#catalog-subsequence-candidates)
+The [rule and normalization](../duplication-scan.md#catalog-subsequence-candidates)
 use one core operation per top-level step, without composite expansion. Production
 adoption and local-exception exclusions apply unchanged. Both main-sharing
 consumer/reference pairs in this fresh audit are the two results below; both

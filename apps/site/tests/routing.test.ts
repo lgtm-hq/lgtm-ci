@@ -192,3 +192,40 @@ describe("Markdown mirror links", () => {
     expect(text).toContain(`[ref]: <${site}/docs/workflows.md>`);
   });
 });
+
+describe("Round 3 link regressions", () => {
+  const site = "https://lgtm-hq.github.io/lgtm-ci";
+
+  it("keeps queries on doc and catalog links, in HTML and in the mirror", () => {
+    expect(resolveDocHref("catalog.md?kind=action", "docs/README.md", kindOf)).toBe(
+      "/lgtm-ci/catalog/?kind=action",
+    );
+    expect(resolveDocHref("catalog.md?kind=action#tiers", "docs/README.md", kindOf)).toBe(
+      "/lgtm-ci/catalog/?kind=action#tiers",
+    );
+    expect(resolveDocHref("getting-started.md?x=1#pin", "docs/README.md", kindOf)).toBe(
+      "/lgtm-ci/docs/getting-started/?x=1#pin",
+    );
+    expect(resolveMirrorHref("catalog.md?kind=action", "docs/README.md", kindOf)).toBe(
+      `${site}/catalog/?kind=action`,
+    );
+    expect(resolveMirrorHref("workflows/README.md?a=b#c", "docs/README.md", kindOf)).toBe(
+      `${site}/docs/workflows.md?a=b#c`,
+    );
+  });
+
+  it("rewrites an image whose description holds nested brackets", () => {
+    const source =
+      "# T\n\n![diagram [overview]](workflows/README.md) and ![a `]` b](getting-started.md)\n";
+    const { text, edits } = mirrorMarkdown(source, "docs/README.md", kindOf);
+    expect(edits.map((edit) => edit.from)).toEqual(["workflows/README.md", "getting-started.md"]);
+    expect(text).toContain(`![diagram [overview]](${site}/docs/workflows.md)`);
+    expect(text).toContain(`![a \`]\` b](${site}/docs/getting-started.md)`);
+  });
+
+  it("gives a missing source file a blob URL the verifier can reject", () => {
+    expect(resolveMirrorHref("missing-guide.md", "docs/README.md", kindOf)).toBe(
+      `${REPO_URL}/blob/main/docs/missing-guide.md`,
+    );
+  });
+});
