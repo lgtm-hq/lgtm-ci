@@ -22,6 +22,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/lgtm-hq/lgtm-ci"
+Documentation = "https://lgtm-hq.github.io/lgtm-ci/"
 Repository = "https://github.com/lgtm-hq/lgtm-ci"
 Issues = "https://github.com/lgtm-hq/lgtm-ci/issues"
 

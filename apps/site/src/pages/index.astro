@@ -1,0 +1,96 @@
+---
+import { Code } from 'astro:components';
+import Icon from '../components/Icon.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { callerEntry, callerWorkflow } from '../lib/agent-artifacts.mjs';
+import { catalogCounts } from '../lib/catalog-source.mjs';
+import { withBase } from '../lib/contract.mjs';
+import { compareDocs, sectionLinks, type SectionId } from '../lib/docs';
+import { latestReleasedVersion } from '../lib/provenance.mjs';
+import { allDocs, catalogEntries, egressPresets } from '../lib/site-data';
+
+const docs = await allDocs();
+const entries = await catalogEntries();
+const counts = catalogCounts(entries);
+const presets = await egressPresets();
+const version = latestReleasedVersion();
+const links = new Map(sectionLinks(docs).map((link) => [link.id, link.href]));
+const latestMigration = docs.filter((doc) => doc.section === 'migrations').sort(compareDocs)
+  .find((doc) => doc.path !== 'migration/README.md');
+
+const cards: { id: SectionId; title: string; icon: 'compass' | 'grid' | 'book' | 'layers' | 'arrow' | 'terminal'; text: string }[] = [
+  { id: 'start', title: 'Get started', icon: 'compass', text: 'Call a first reusable workflow or composite action, then onboard a real repository.' },
+  { id: 'catalog', title: 'Catalog', icon: 'grid', text: `All ${counts.total} workflows and actions with their support tier, permissions and check names.` },
+  { id: 'guides', title: 'Guides', icon: 'book', text: 'GitHub Pages, releases, SBOM signing, egress presets and pull request comments.' },
+  { id: 'reference', title: 'Reference', icon: 'layers', text: 'The workflow contract: standard inputs, permissions by mode, egress and pinning policy.' },
+  { id: 'migrations', title: 'Migrations', icon: 'arrow', text: latestMigration ? `What changes for callers in each release, newest first: ${latestMigration.navLabel}.` : 'What changes for callers in each release, newest first.' },
+  { id: 'libraries', title: 'Shell libraries', icon: 'terminal', text: 'The scripts/ci/lib functions the workflows and actions are built on.' },
+];
+
+// Generated from catalog/catalog.yml, the same caller as llms/adopt.txt.
+const pinExample = callerWorkflow(callerEntry(entries), version);
+const verifyExample = `git ls-remote https://github.com/lgtm-hq/lgtm-ci 'refs/tags/v${version}^{}'`;
+---
+
+<BaseLayout
+  title="lgtm-ci"
+  description="Reusable CI/CD components for GitHub Actions: composite actions, reusable workflows and shell libraries, each with a support tier, pinned by release commit SHA."
+>
+  <div class="container">
+    <section class="hero" aria-labelledby="hero-title">
+      <p class="eyebrow">Reusable CI/CD for GitHub Actions</p>
+      <h1 id="hero-title">Workflows and actions you pin by commit and keep green</h1>
+      <p class="lede">
+        lgtm-ci ships composite actions, reusable workflows and shell libraries. Every entry has
+        a support tier, a declared permission set and stable check names, and runs with egress
+        blocked to an allowlist of exact hosts.
+      </p>
+      <div class="hero-actions">
+        <a class="button button-primary" href={links.get('start')}>
+          Get started <Icon name="arrow" size={16} />
+        </a>
+        <a class="button" href={withBase('/catalog/')}>Browse the catalog</a>
+      </div>
+      <ul class="stat-row" aria-label="At a glance">
+        <li><strong>{counts.workflows}</strong> <span>reusable workflows</span></li>
+        <li><strong>{counts.actions}</strong> <span>composite actions</span></li>
+        <li><strong>{counts.byTier.stable}</strong> <span>stable entry points</span></li>
+        <li><strong>{presets.length}</strong> <span>egress presets</span></li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="sections-title">
+      <h2 class="section-heading" id="sections-title">Find your way</h2>
+      <ul class="card-grid">
+        {
+          cards
+            .filter((card) => links.has(card.id))
+            .map((card) => (
+              <li class="card">
+                <h3>
+                  <Icon name={card.icon} />
+                  <a href={links.get(card.id)}>{card.title}</a>
+                </h3>
+                <p>{card.text}</p>
+              </li>
+            ))
+        }
+      </ul>
+    </section>
+
+    <section aria-labelledby="pin-title" class="prose pin-example">
+      <h2 class="section-heading" id="pin-title">Pin a release by its commit</h2>
+      <p>
+        Pin every <code>uses:</code> to the full commit SHA of a release, with the version as a
+        comment. A tag can move; a commit cannot.
+      </p>
+      <Code code={pinExample} lang="yaml" theme="css-variables" />
+      <p>Resolve the release tag to its commit:</p>
+      <Code code={verifyExample} lang="bash" theme="css-variables" />
+      <p>
+        The rules behind this are in <a href={`${links.get('reference') ? withBase('/docs/governance/') : withBase('/docs/')}#pinning`}>governance: pinning</a>. AI assistants can start from
+        <a href={withBase('/llms.txt')}>llms.txt</a>.
+      </p>
+    </section>
+  </div>
+</BaseLayout>

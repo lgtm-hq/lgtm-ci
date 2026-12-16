@@ -1,0 +1,44 @@
+---
+/**
+ * Light/dark toggle between the two turbo themes. The pre-paint script in
+ * BaseLayout applies the saved or system theme before first render; this
+ * button only flips and saves it. aria-pressed states whether dark is on.
+ */
+import Icon from './Icon.astro';
+---
+
+<button class="icon-button theme-toggle" type="button" aria-pressed="false" data-theme-toggle>
+  <span class="when-light"><Icon name="moon" /></span>
+  <span class="when-dark"><Icon name="sun" /></span>
+  <span class="visually-hidden">Dark theme</span>
+</button>
+
+<style>
+  .theme-toggle span:not(.visually-hidden) {
+    display: inline-grid;
+  }
+
+  :global([data-theme='github-light']) .when-dark,
+  :global([data-theme='catppuccin-mocha']) .when-light {
+    display: none !important;
+  }
+</style>
+
+<script>
+  const DARK = 'catppuccin-mocha';
+  const LIGHT = 'github-light';
+  const root = document.documentElement;
+  const button = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+  const sync = () => button?.setAttribute('aria-pressed', String(root.dataset.theme === DARK));
+  sync();
+  button?.addEventListener('click', () => {
+    const next = root.dataset.theme === DARK ? LIGHT : DARK;
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem('lgtm-ci-theme', next);
+    } catch {
+      // Storage can be unavailable (private mode); the choice then lasts for this page.
+    }
+    sync();
+  });
+</script>

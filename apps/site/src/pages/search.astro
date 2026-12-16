@@ -1,0 +1,112 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { withBase } from '../lib/contract.mjs';
+---
+
+<BaseLayout title="Search" description="Search the lgtm-ci documentation and catalog." noindex>
+  <div class="container search-page">
+    <div class="page-intro">
+      <h1>Search</h1>
+      <p>Search every documentation page and the catalog. The index is built with the site and runs in your browser.</p>
+    </div>
+    <form role="search" action={withBase('/search/')} method="get" data-search-form>
+      <label class="visually-hidden" for="search-input">Search the docs</label>
+      <input id="search-input" type="search" name="q" autocomplete="off" placeholder="e.g. egress presets" />
+      <button class="button button-primary" type="submit">Search</button>
+    </form>
+    <p class="result-count" role="status" aria-live="polite" data-search-status>
+      <noscript>Search needs JavaScript. Browse the <a href={withBase('/docs/')}>docs index</a> instead.</noscript>
+    </p>
+    <ol class="search-results" data-search-results></ol>
+  </div>
+</BaseLayout>
+
+<script>
+  interface PagefindResult {
+    data: () => Promise<{ url: string; excerpt: string; meta: { title?: string } }>;
+  }
+  interface Pagefind {
+    options: (options: { baseUrl: string }) => Promise<void>;
+    search: (query: string) => Promise<{ results: PagefindResult[] }>;
+  }
+
+  const form = document.querySelector<HTMLFormElement>('[data-search-form]');
+  const input = document.querySelector<HTMLInputElement>('#search-input');
+  const status = document.querySelector<HTMLElement>('[data-search-status]');
+  const list = document.querySelector<HTMLOListElement>('[data-search-results]');
+  const base = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
+  let pagefind: Promise<Pagefind> | undefined;
+
+  const loadPagefind = () => {
+    const url = `${base}pagefind/pagefind.js`;
+    pagefind ??= (import(/* @vite-ignore */ url) as Promise<Pagefind>).then(async (engine) => {
+      // Result URLs are relative to the indexed dist/, which is served under the base.
+      await engine.options({ baseUrl: base });
+      return engine;
+    });
+    return pagefind;
+  };
+
+  // Pagefind excerpts are escaped page text with <mark> around matches; keep only that markup.
+  const safeExcerpt = (html: string) => {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const out = document.createElement('span');
+    for (const node of template.content.childNodes) {
+      if (node.nodeName === 'MARK') {
+        const mark = document.createElement('mark');
+        mark.textContent = node.textContent;
+        out.append(mark);
+      } else {
+        out.append(document.createTextNode(node.textContent ?? ''));
+      }
+    }
+    return out;
+  };
+
+  let request = 0;
+  async function run(query: string, push: boolean) {
+    if (!status || !list) return;
+    const current = ++request;
+    list.replaceChildren();
+    if (push) history.replaceState(null, '', query ? `?q=${encodeURIComponent(query)}` : location.pathname);
+    if (!query) {
+      status.textContent = 'Type a word or phrase to search.';
+      return;
+    }
+    status.textContent = 'Searching…';
+    try {
+      const engine = await loadPagefind();
+      const { results } = await engine.search(query);
+      const top = await Promise.all(results.slice(0, 20).map((result) => result.data()));
+      if (current !== request) return;
+      for (const item of top) {
+        const li = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = item.url;
+        link.textContent = item.meta.title ?? item.url;
+        const excerpt = document.createElement('p');
+        excerpt.append(safeExcerpt(item.excerpt));
+        li.append(link, excerpt);
+        list.append(li);
+      }
+      const shown = top.length < results.length ? ` (showing the first ${top.length})` : '';
+      status.textContent =
+        results.length === 0
+          ? `No results for “${query}”.`
+          : `${results.length} result${results.length === 1 ? '' : 's'} for “${query}”${shown}.`;
+    } catch {
+      if (current === request) status.textContent = 'Search is unavailable here. The index exists only in the built site.';
+    }
+  }
+
+  if (form && input) {
+    const initial = new URLSearchParams(location.search).get('q') ?? '';
+    input.value = initial;
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void run(input.value.trim(), true);
+    });
+    void run(initial.trim(), false);
+  }
+</script>

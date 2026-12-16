@@ -18,6 +18,22 @@ docs/catalog.md
 *.yml
 *.yaml
 
+# Astro components of the docs site (apps/site). Prettier needs
+# prettier-plugin-astro to parse them, and the lint container has none of the
+# site's node_modules, so it fails on every .astro file. `astro check` (bun run
+# check, run by the site quality workflow) type-checks them instead.
+*.astro
+
+# Build and test output of the docs site, git-ignored there.
+apps/site/dist/
+apps/site/.link-root/
+apps/site/.astro/
+apps/site/lighthouse-reports/
+apps/site/.lighthouseci/
+apps/site/playwright-report/
+apps/site/test-results/
+apps/site/src/styles/themes.generated.css
+
 # The workflow reference renderer checks these outputs byte for byte.
 docs/reference/
 docs/workflow-contract.md

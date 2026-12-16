@@ -1,0 +1,66 @@
+---
+import { SECTIONS, navGroups, type DocInfo } from '../lib/docs';
+
+interface Props {
+  docs: DocInfo[];
+  current: DocInfo;
+}
+
+const { docs, current } = Astro.props;
+const groups = navGroups(docs, current.section);
+const label = SECTIONS.find((section) => section.id === current.section)?.label ?? 'Docs';
+const grouped = groups.length > 1;
+---
+
+<aside class="docs-sidebar" data-pagefind-ignore>
+  <div class="docs-sidebar-inner">
+    <details class="sidebar-disclosure" open>
+      <summary>Browse {label.toLowerCase()}</summary>
+      <nav aria-label={`${label} pages`}>
+        <p class="sidebar-title" aria-hidden="true">{label}</p>
+        {
+          grouped
+            ? groups.map((group) => (
+                <details
+                  class="sidebar-group"
+                  open={group.docs.some((doc) => doc.path === current.path) || undefined}
+                >
+                  <summary>{group.label}</summary>
+                  <ul class="sidebar-list">
+                    {group.docs.map((doc) => (
+                      <li>
+                        <a
+                          href={doc.href}
+                          aria-current={doc.path === current.path ? 'page' : undefined}
+                        >
+                          {doc.navLabel}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ))
+            : groups.map((group) => (
+                <ul class="sidebar-list">
+                  {group.docs.map((doc) => (
+                    <li>
+                      <a href={doc.href} aria-current={doc.path === current.path ? 'page' : undefined}>
+                        {doc.navLabel}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ))
+        }
+      </nav>
+    </details>
+    <script is:inline>
+      // The section list starts open, so it works without JavaScript, and is
+      // folded on narrow screens, where it sits above the article. This runs
+      // while the page is parsed, before first paint, so nothing shifts.
+      (function (details) {
+        if (details && window.matchMedia('(max-width: 959px)').matches) details.open = false;
+      })(document.currentScript && document.currentScript.previousElementSibling);
+    </script>
+  </div>
+</aside>

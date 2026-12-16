@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.astro/
+.link-root/
+src/styles/themes.generated.css
+playwright-report/
+test-results/
+lighthouse-reports/
+.lighthouseci/

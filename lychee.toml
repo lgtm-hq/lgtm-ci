@@ -1,0 +1,11 @@
+# Lychee reads this file from the working directory it starts in. In this
+# repository that is the docs site's link check in .github/workflows/site-quality.yml
+# (reusable-site-quality.yml runs lychee-action from the workspace root), which
+# scans the built site offline.
+
+# Check that every #fragment names an id on the target page.
+include_fragments = "anchor-only"
+
+# The site's routes are directories (/lgtm-ci/docs/x/); resolve them to the
+# index.html that GitHub Pages serves, so their fragments can be checked.
+index_files = ["index.html"]

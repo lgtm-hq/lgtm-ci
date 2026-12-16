@@ -1,0 +1,78 @@
+---
+/**
+ * Per-page actions: the raw Markdown mirror (works without JavaScript), a
+ * button that copies that Markdown for an AI assistant, and the source on
+ * GitHub. The copy result is announced through a polite live region.
+ */
+import Icon from './Icon.astro';
+
+interface Props {
+  markdownHref: string;
+  sourceHref: string;
+}
+
+const { markdownHref, sourceHref } = Astro.props;
+---
+
+<div class="doc-actions" data-pagefind-ignore>
+  <button
+    class="button no-js-hidden"
+    type="button"
+    data-copy-markdown={markdownHref}
+    aria-describedby="copy-markdown-hint"
+  >
+    <Icon name="copy" size={16} />
+    Copy for AI
+  </button>
+  <span id="copy-markdown-hint" class="visually-hidden">Copies this page as Markdown</span>
+  <a class="button" href={markdownHref} type="text/markdown">
+    <Icon name="file" size={16} />
+    View .md
+  </a>
+  <a class="button" href={sourceHref} rel="noopener">
+    <Icon name="edit" size={16} />
+    <span>Source<span class="visually-hidden"> on GitHub</span></span>
+  </a>
+  <p class="copy-status" role="status" aria-live="polite" data-copy-status></p>
+</div>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>('[data-copy-markdown]');
+  const status = document.querySelector<HTMLElement>('[data-copy-status]');
+
+  const fetchMarkdown = async (href: string): Promise<string> => {
+    const response = await fetch(href);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  };
+
+  // Safari allows a clipboard write only while the click's user activation
+  // lasts, which an awaited fetch outlives. So the write starts inside the
+  // click with a ClipboardItem whose content is the pending download; where
+  // ClipboardItem is missing, writeText runs after the fetch (Chromium and
+  // Firefox keep the permission for it).
+  const markdownBlob = async (href: string): Promise<Blob> =>
+    new Blob([await fetchMarkdown(href)], { type: 'text/plain' });
+
+  // An async function runs synchronously up to its first await, so
+  // clipboard.write is still called inside the click.
+  const copy = async (href: string): Promise<void> => {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': markdownBlob(href) })]);
+      return;
+    }
+    await navigator.clipboard.writeText(await fetchMarkdown(href));
+  };
+
+  button?.addEventListener('click', async () => {
+    const href = button.dataset.copyMarkdown;
+    if (!href || !status) return;
+    status.textContent = '';
+    try {
+      await copy(href);
+      status.textContent = 'Copied this page as Markdown.';
+    } catch {
+      status.textContent = 'Could not copy. Open “View .md” and copy the text from there.';
+    }
+  });
+</script>

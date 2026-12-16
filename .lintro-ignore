@@ -8,3 +8,15 @@ node_modules/
 # same code as scripts/ci, not a separate lint target; linting it would
 # double every finding and pair every file with its clone under R0801.
 .lgtm-ci-tooling/
+
+# Build and test output of the docs site (apps/site), git-ignored there. A
+# local lint after `bun run build` or the site tests would otherwise lint the
+# rendered HTML, the bundled JavaScript and the Lighthouse reports.
+apps/site/dist/
+apps/site/.link-root/
+apps/site/.astro/
+apps/site/.lighthouseci/
+apps/site/lighthouse-reports/
+apps/site/playwright-report/
+apps/site/test-results/
+apps/site/src/styles/themes.generated.css

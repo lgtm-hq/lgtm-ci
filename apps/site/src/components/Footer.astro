@@ -1,0 +1,24 @@
+---
+import { REPO_URL, withBase } from '../lib/contract.mjs';
+import { provenance } from '../lib/provenance.mjs';
+
+const { commit_sha: sha, version } = provenance();
+---
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <nav aria-label="Footer">
+      <ul>
+        <li><a href={withBase('/catalog/')}>Catalog</a></li>
+        <li><a href={withBase('/catalog.json')}>catalog.json</a></li>
+        <li><a href={withBase('/llms.txt')}>llms.txt</a></li>
+        <li><a href={`${REPO_URL}/releases`} rel="noopener">Releases</a></li>
+        <li><a href={`${REPO_URL}/blob/main/LICENSE`} rel="noopener">MIT License</a></li>
+      </ul>
+    </nav>
+    <p>
+      Docs for v{version}, built from
+      <a href={`${REPO_URL}/commit/${sha}`} rel="noopener"><code>{sha.slice(0, 7)}</code></a>.
+    </p>
+  </div>
+</footer>

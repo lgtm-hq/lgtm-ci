@@ -1,0 +1,100 @@
+---
+import { withBase } from '../lib/contract.mjs';
+import type { NavLink, SectionId } from '../lib/docs';
+import Icon from './Icon.astro';
+import ThemeToggle from './ThemeToggle.astro';
+
+interface Props {
+  links: (NavLink & { id: SectionId })[];
+  current?: SectionId | undefined;
+}
+
+const { links, current } = Astro.props;
+---
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href={withBase('/')}>
+      <Icon name="logo" class="brand-mark" size={28} />
+      <span>lgtm-ci</span>
+    </a>
+    <button
+      class="icon-button menu-toggle"
+      type="button"
+      aria-expanded="false"
+      aria-controls="primary-nav"
+      data-menu-toggle
+    >
+      <Icon name="menu" />
+      <span class="visually-hidden">Menu</span>
+    </button>
+    <nav class="primary-nav" id="primary-nav" aria-label="Main">
+      <ul>
+        {
+          links.map((link) => (
+            <li>
+              <a href={link.href} aria-current={link.id === current ? 'true' : undefined}>
+                {link.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+    <div class="header-tools">
+      <form class="header-search" role="search" action={withBase('/search/')} method="get">
+        <label class="visually-hidden" for="header-search-input">Search the docs</label>
+        <input
+          id="header-search-input"
+          type="search"
+          name="q"
+          placeholder="Search docs"
+          autocomplete="off"
+        />
+        <button class="icon-button" type="submit">
+          <Icon name="search" />
+          <span class="visually-hidden">Search</span>
+        </button>
+      </form>
+      <a class="icon-button" href={withBase('/search/')} data-search-link>
+        <Icon name="search" />
+        <span class="visually-hidden">Search</span>
+      </a>
+      <ThemeToggle />
+      <a class="icon-button" href="https://github.com/lgtm-hq/lgtm-ci" rel="noopener">
+        <Icon name="github" />
+        <span class="visually-hidden">lgtm-ci on GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<style>
+  [data-search-link] {
+    display: none;
+  }
+
+  @media (max-width: 1199px) {
+    [data-search-link] {
+      display: inline-grid;
+    }
+  }
+</style>
+
+<script>
+  const toggle = document.querySelector<HTMLButtonElement>('[data-menu-toggle]');
+  const nav = document.getElementById('primary-nav');
+  if (toggle && nav) {
+    const setOpen = (open: boolean) => {
+      toggle.setAttribute('aria-expanded', String(open));
+      nav.classList.toggle('is-open', open);
+    };
+    toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+    nav.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+  }
+</script>
