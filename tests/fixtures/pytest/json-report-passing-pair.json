@@ -1,0 +1,128 @@
+{
+  "created": 0,
+  "duration": 0.01,
+  "exitcode": 0,
+  "root": "/work",
+  "summary": {
+    "passed": 3,
+    "total": 3,
+    "collected": 3
+  },
+  "collectors": [
+    {
+      "nodeid": "",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "pkg",
+          "type": "Dir"
+        }
+      ]
+    },
+    {
+      "nodeid": "pkg/test_ok.py",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "pkg/test_ok.py::test_a",
+          "type": "Function",
+          "lineno": 2
+        },
+        {
+          "nodeid": "pkg/test_ok.py::test_b",
+          "type": "Function",
+          "lineno": 5
+        },
+        {
+          "nodeid": "pkg/test_ok.py::test_c",
+          "type": "Function",
+          "lineno": 8
+        }
+      ]
+    },
+    {
+      "nodeid": "pkg",
+      "outcome": "passed",
+      "result": [
+        {
+          "nodeid": "pkg/test_ok.py",
+          "type": "Module"
+        }
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "nodeid": "pkg/test_ok.py::test_a",
+      "lineno": 2,
+      "outcome": "passed",
+      "keywords": [
+        "test_a",
+        "test_ok.py",
+        "pkg",
+        "proj",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "pkg/test_ok.py::test_b",
+      "lineno": 5,
+      "outcome": "passed",
+      "keywords": [
+        "test_b",
+        "test_ok.py",
+        "pkg",
+        "proj",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    },
+    {
+      "nodeid": "pkg/test_ok.py::test_c",
+      "lineno": 8,
+      "outcome": "passed",
+      "keywords": [
+        "test_c",
+        "test_ok.py",
+        "pkg",
+        "proj",
+        ""
+      ],
+      "setup": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "call": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      },
+      "teardown": {
+        "duration": 0.0001,
+        "outcome": "passed"
+      }
+    }
+  ]
+}
