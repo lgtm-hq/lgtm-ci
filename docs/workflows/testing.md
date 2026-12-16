@@ -438,29 +438,72 @@ jq -e --slurpfile run "$dir/run.json" '
 
 ##### Measuring the rollout
 
-The initial snapshot's eight hash shards took 405–822 seconds of wall time.
+The first ten qualifying duration runs all missed the
+[under-15% target](https://github.com/lgtm-hq/lgtm-ci/issues/1429).
+Both samples use eight shards and successful first attempts of `ci.yml` on
+pull requests. Each run had 24 non-skipped jobs on GitHub-hosted `ubuntu-26.04`.
+
+| Assignment             | Median PR time | Total job-minutes (10 runs) | Median spread | Runs below 15% |
+| ---------------------- | -------------: | --------------------------: | ------------: | -------------: |
+| Hash, Dec 14–15, 2026  |    25 min 39 s |                    1,159.77 |       125.25% |              0 |
+| Duration, Dec 15, 2026 |   24 min 7.5 s |                    1,200.30 |        59.49% |              0 |
+
+PR time spans `run_started_at` to `updated_at`. Job-minutes sum each non-skipped
+job's elapsed seconds, including parallel work and setup, then divide by 60
+without billing rounding. Spread is `100 × (slowest − fastest) / fastest`
+using the eight **Run BATS tests with coverage** step intervals within each
+run. The two samples cover different commits. Python aggregation finished
+last in 19 of 20 runs, so the change in PR time cannot be attributed to sharding.
+
+The duration sample starts at the [rollout](https://github.com/lgtm-hq/lgtm-ci/pull/1886)
+and follows run creation order. Each matrix setup log confirms the same
+snapshot (run `49488280837`, attempt 1, `7b8f89fb`). Runs `49506442556`,
+`49535689615` and `49546382670` were excluded because their logs recorded
+hash fallback. In each, `SNAPSHOT_SHA` differed from both parents of the
+checked-out merge commit. A depth-two checkout can therefore lack the
+event's pinned base even when the merge commit includes a snapshot.
+
+| Duration run | Fastest (s) | Slowest (s) | Spread |
+| ------------ | ----------: | ----------: | -----: |
+| 49503143109  |         455 |         695 | 52.75% |
+| 49503432304  |         463 |         724 | 56.37% |
+| 49507743119  |         483 |         742 | 53.62% |
+| 49512547631  |         436 |         709 | 62.61% |
+| 49522243866  |         528 |         780 | 47.73% |
+| 49524880334  |         456 |         786 | 72.37% |
+| 49533789741  |         477 |         790 | 65.62% |
+| 49542317522  |         429 |         775 | 80.65% |
+| 49551939699  |         441 |         835 | 89.34% |
+| 49552031991  |         466 |         727 | 56.01% |
+
+The initial snapshot's hash shards took 405–822 seconds of wall time.
 Replaying the **same per-file weights** gives 251.668–569.554 seconds per hash
-shard and 411.214–411.240 per duration shard. These sums omit overhead and
-runner variation. They motivate the opt-in but cannot establish a wall-time gain.
+shard and 411.214–411.240 per duration shard. These sums omit setup and
+runner variation. Five separate successful `main` pushes (`49623341030`,
+`49641674416`, `49659308041`, `49669220106`, `49669489456`) recorded identical
+shard file lists and test counts in their `shell-bats-durations` artifacts.
+Even so, shard 3's `wall_seconds` ranged from 574 to 829 and four different
+shard indices finished slowest by elapsed time. These observations do not
+identify a single partition change that would meet the target.
 
-The pre-change sample covers ten successful first-attempt `ci.yml` PR runs
-on 2026-12-14 and 2026-12-15 with eight hash shards. Median elapsed time
-(`run_started_at` to `updated_at`) was 25 min 39 s. Summed elapsed time of
-all non-skipped jobs was 1,159.77 job-minutes across the ten runs, before
-billing rounding. Median spread was 125.25% using
-`100 × (slowest / fastest − 1)` on the eight **Run BATS tests with coverage**
-step times in each run.
+The four-way hash and eight-way duration fixture test compares every merged
+Cobertura line hit in `tests/python/test_bats_sharding.py`. A comparable
+four-shard hosted cost baseline is unavailable.
 
-Run IDs for reproduction with the Actions workflow runs and jobs APIs are
-`49288978439`, `49300496948`, `49307499073`, `49315131930`, `49318429219`,
-`49321269459`, `49331299011`, `49339731418`, `49488607400` and `49490340477`.
+Reproduce both samples from the repository root with read access to Actions.
+The script makes GET requests only. Each row gives the run ID, PR seconds,
+summed job seconds, step seconds for shards 0–7 and spread. After rollout,
+a missing or expired setup log prevents verification. Use ten more recent
+verified runs to measure a new snapshot.
 
-Keep [#1429](https://github.com/lgtm-hq/lgtm-ci/issues/1429) open. Collect
-ten comparable PR runs that actually used duration, report each spread and
-compare median elapsed time and total job-minutes on the issue. The target
-is below 15% spread across ten runs. The four-shard comparison uses identical
-coverage fixtures. Live duration results and a comparable four-shard cost
-baseline are unavailable.
+```bash
+uv run python -I scripts/ci/maintenance/measure_bats_shards.py \
+  49288978439 49300496948 49307499073 49315131930 49318429219 \
+  49321269459 49331299011 49339731418 49488607400 49490340477
+uv run python -I scripts/ci/maintenance/measure_bats_shards.py \
+  49503143109 49503432304 49507743119 49512547631 49522243866 \
+  49524880334 49533789741 49542317522 49551939699 49552031991
+```
 
 #### Per-file BATS durations
 
