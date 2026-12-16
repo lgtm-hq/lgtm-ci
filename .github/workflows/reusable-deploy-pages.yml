@@ -19,6 +19,34 @@ on:
         required: false
         type: string
         default: "github-pages"
+      current-commit:
+        description: >-
+          Optional full commit SHA the artifact was built from. When set, the
+          deploy job checks right before publishing, inside the shared Pages
+          concurrency group and on every attempt, that the commit is still
+          current on current-branch, and fails without publishing when a
+          newer commit superseded it, so a delayed run or a retried deploy
+          cannot replace a newer site. Empty (default) publishes as before.
+        required: false
+        type: string
+        default: ""
+      current-branch:
+        description: >-
+          Branch current-commit is judged against. Empty (default) uses the
+          repository's default branch.
+        required: false
+        type: string
+        default: ""
+      current-paths:
+        description: >-
+          Newline-separated globs (bash patterns, * crosses /) of the files
+          the site is built from. With current-commit, the commit stays
+          current while no later commit on the branch changed a matching
+          file (compared blob by blob from both commits' Git trees). Empty
+          (default): only the branch head is current.
+        required: false
+        type: string
+        default: ""
       runner-image:
         description: >-
           Runner label override. Empty (default) resolves to the org variable
@@ -602,10 +630,27 @@ jobs:
           tooling-ref-override: ${{ inputs.tooling-ref }}
           tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
           workflow-sha: ${{ job.workflow_sha }}
+          # check-pages-commit-current.sh sources scripts/ci/lib/annotation.sh.
+          sparse-checkout-extra: |
+            scripts/ci/lib
           tooling-token: >-
             ${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '')
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
+      - name: Check the commit is still current
+        # Inside the serialised publish job, on every attempt (#1918): a run
+        # admitted late, or a deploy-only retry, must not publish a site that
+        # a newer commit replaced.
+        if: inputs.current-commit != ''
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.current-commit }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ inputs.current-branch || github.event.repository.default_branch }}
+          CURRENT_PATHS: ${{ inputs.current-paths }}
+          MODE: enforce
+          GH_TOKEN: ${{ github.token }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/check-pages-commit-current.sh
       - name: Recheck harden-runner agent before Deploy to GitHub Pages
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: ${{ success() && steps.verify-harden-runner.outcome == 'success' }}

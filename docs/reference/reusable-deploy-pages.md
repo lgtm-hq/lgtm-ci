@@ -15,6 +15,9 @@
 
 - `artifact-name` (string, optional, default `"github-pages"`) — Name of the Pages artifact uploaded by the caller's build job
 - `environment` (string, optional, default `"github-pages"`) — GitHub environment name for deployment
+- `current-commit` (string, optional, default `""`) — Optional full commit SHA the artifact was built from. When set, the deploy job checks right before publishing, inside the shared Pages concurrency group and on every attempt, that the commit is still current on current-branch, and fails without publishing when a newer commit superseded it, so a delayed run or a retried deploy cannot replace a newer site. Empty (default) publishes as before.
+- `current-branch` (string, optional, default `""`) — Branch current-commit is judged against. Empty (default) uses the repository's default branch.
+- `current-paths` (string, optional, default `""`) — Newline-separated globs (bash patterns, \* crosses /) of the files the site is built from. With current-commit, the commit stays current while no later commit on the branch changed a matching file (compared blob by blob from both commits' Git trees). Empty (default): only the branch head is current.
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).

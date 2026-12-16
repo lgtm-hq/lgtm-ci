@@ -21,7 +21,7 @@ setup() {
 	mkdir -p "$FIXTURES" "${BATS_TEST_TMPDIR}/bin"
 	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
 	: >"$GITHUB_OUTPUT"
-	export CANDIDATE_SHA="$A" REPOSITORY="lgtm-hq/lgtm-ci" BRANCH="main"
+	export CANDIDATE_SHA="$A" REPOSITORY="lgtm-hq/lgtm-ci" BRANCH="main" GITHUB_RUN_ATTEMPT=1
 	export GH_CALLS="${BATS_TEST_TMPDIR}/gh_calls"
 	: >"$GH_CALLS"
 	# gh mock: answers from fixture files by endpoint, applies --jq with jq.
@@ -82,13 +82,29 @@ _unrelated_files() { # $1 files, blob $2
 	local i
 	for ((i = 0; i < $1; i++)); do printf 'tests/python/generated_%04d.py %s\n' "$i" "$2"; done
 }
+_publish() { grep '^publish=' "$GITHUB_OUTPUT" || true; }
+
+@test "check-pages-candidate: records the decision's attempt and the watched paths for the deploy" {
+	_runs "$A" push
+	_head "$A"
+	run env GITHUB_RUN_ATTEMPT=3 bash "$SCRIPT"
+	assert_success
+	run grep -c '^attempt=3$' "$GITHUB_OUTPUT"
+	assert_output "1"
+	# The paths output is the multiline SITE_PATHS list the reusable rechecks.
+	local delimiter
+	delimiter="$(sed -n 's/^paths<<//p' "$GITHUB_OUTPUT")"
+	[[ -n "$delimiter" ]]
+	run bash -c "sed -n '/^paths<</,/^${delimiter}\$/p' \"\$GITHUB_OUTPUT\" | sed '1d;\$d'"
+	assert_output "$(bash "$SCRIPT" --print-site-paths)"
+}
 
 @test "check-pages-candidate: publishes the head of main after a passed quality run" {
 	_runs "$A" push
 	_head "$A"
 	run bash "$SCRIPT"
 	assert_success
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
+	assert_equal "$(_publish)" "publish=true"
 	run grep -c "git/trees" "$GH_CALLS"
 	assert_output "0"
 }
@@ -102,7 +118,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "no site file differs from the candidate"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
+	assert_equal "$(_publish)" "publish=true"
 }
 
 @test "check-pages-candidate: a docs change hidden behind 450 other changed files supersedes the candidate" {
@@ -114,7 +130,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "which changed docs/getting-started.md"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+	assert_equal "$(_publish)" "publish=false"
 }
 
 @test "check-pages-candidate: an added or deleted site file supersedes the candidate" {
@@ -126,7 +142,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "catalog/catalog.yml docs/guides/new.md"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+	assert_equal "$(_publish)" "publish=false"
 }
 
 @test "check-pages-candidate: queue order, an older run finishing last never publishes over a newer site" {
@@ -138,13 +154,13 @@ _unrelated_files() { # $1 files, blob $2
 	_site_files | sed 's/^docs\/README.md 1111$/docs\/README.md 1112/' | _tree "$C"
 	run env CANDIDATE_SHA="$B" bash "$SCRIPT"
 	assert_success
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+	assert_equal "$(_publish)" "publish=false"
 	# C itself, queued behind B, is still published.
 	: >"$GITHUB_OUTPUT"
 	_runs "$C" push
 	run env CANDIDATE_SHA="$C" bash "$SCRIPT"
 	assert_success
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=true"
+	assert_equal "$(_publish)" "publish=true"
 }
 
 @test "check-pages-candidate: a truncated tree fails closed" {
@@ -156,7 +172,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_failure 1
 	assert_output --partial "is truncated or unreadable"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" ""
+	assert_equal "$(_publish)" ""
 }
 
 @test "check-pages-candidate: a main that is not ahead of the candidate supersedes it" {
@@ -166,7 +182,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "is not ahead of the candidate (diverged)"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" "publish=false"
+	assert_equal "$(_publish)" "publish=false"
 }
 
 @test "check-pages-candidate: no successful quality run fails before reading main" {
@@ -174,7 +190,7 @@ _unrelated_files() { # $1 files, blob $2
 	run bash "$SCRIPT"
 	assert_failure 1
 	assert_output --partial "No successful site-quality.yml run on main for ${A}"
-	assert_equal "$(cat "$GITHUB_OUTPUT")" ""
+	assert_equal "$(_publish)" ""
 	run grep -c "git/ref" "$GH_CALLS"
 	assert_output "0"
 }
@@ -230,7 +246,12 @@ for needed in ("conclusion == '\''success'\''", "head_branch == '\''main'\''",
     assert needed in build_if, needed
 assert jobs["gate"]["needs"] == "build", jobs["gate"]
 assert jobs["deploy"]["needs"] == ["build", "gate"], jobs["deploy"]
-assert jobs["deploy"]["if"] == "needs.gate.outputs.publish == '\''true'\''", jobs["deploy"]
+admit = " ".join(jobs["deploy"]["if"].split())
+assert admit == ("needs.gate.outputs.publish == '\''true'\'' && "
+                 "needs.gate.outputs.attempt == format('\''{0}'\'', github.run_attempt)"), admit
+assert jobs["deploy"]["with"]["current-commit"] == "${{ needs.build.outputs.candidate }}"
+assert jobs["deploy"]["with"]["current-paths"] == "${{ needs.gate.outputs.paths }}"
+assert jobs["refuse-stale-retry"]["needs"] == ["gate", "deploy"], jobs["refuse-stale-retry"]
 steps = {step.get("name"): step for step in jobs["build"]["steps"]}
 assert steps["Build docs site"]["env"]["SITE_EXPECTED_CHANNEL"] == "production"
 print("ok")

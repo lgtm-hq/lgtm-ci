@@ -557,6 +557,9 @@ jobs:
       contents: read # read main and compare it with the candidate
     outputs:
       publish: ${{ steps.check.outputs.publish }}
+      # The run attempt the decision was made in, and the watched paths.
+      attempt: ${{ steps.check.outputs.attempt }}
+      paths: ${{ steps.check.outputs.paths }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -1024,7 +1027,16 @@ jobs:
   deploy:
     name: Deploy docs site
     needs: [build, gate]
-    if: needs.gate.outputs.publish == 'true'
+    # Admission to the shared Pages concurrency group. "Re-run failed jobs"
+    # reruns this job but reuses the gate's earlier result, whose attempt no
+    # longer matches: such a retry is never admitted, so it can neither
+    # publish an old artifact nor take a newer deploy's pending slot
+    # (refuse-stale-retry below fails the run). The reusable then checks
+    # the commit again inside the group, on every attempt, right before
+    # publishing, which covers a run admitted late.
+    if: >-
+      needs.gate.outputs.publish == 'true'
+      && needs.gate.outputs.attempt == format('{0}', github.run_attempt)
     permissions:
       contents: read
       pages: write
@@ -1033,3 +1045,26 @@ jobs:
     with:
       egress-policy: block
       egress-preset: github-pages
+      current-commit: ${{ needs.build.outputs.candidate }}
+      current-branch: main
+      current-paths: ${{ needs.gate.outputs.paths }}
+
+  refuse-stale-retry:
+    name: Refuse a deploy-only retry
+    needs: [gate, deploy]
+    # Runs only when "Re-run failed jobs" reran the deploy with a gate result
+    # from an earlier attempt: fail so the retry is visible, never green.
+    if: >-
+      always()
+      && needs.gate.result == 'success'
+      && needs.gate.outputs.publish == 'true'
+      && needs.gate.outputs.attempt != format('{0}', github.run_attempt)
+    runs-on: ${{ vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require a fresh run
+        run: |
+          echo "::error title=deploy-only retry refused::the Pages gate decided in an earlier" \
+            "attempt; re-run all jobs (or start a new run) so the candidate is judged again"
+          exit 1

@@ -38,15 +38,50 @@ export function destinationRange(source, node) {
   // descriptions may hold brackets, escapes and code spans.
   const close = labelEnd(source, open, end);
   if (close === null) return null;
-  const pattern =
-    node.type === "definition"
-      ? /^:[ \t]*\n?[ \t]*(<[^>\n]*>|[^\s<>]+)/
-      : /^\([ \t]*\n?[ \t]*(<[^>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)/;
-  const from = close + 1;
-  const match = pattern.exec(source.slice(from, end));
-  if (!match?.[1]) return null;
-  const offset = from + match[0].length - match[1].length;
-  return [offset, offset + match[1].length];
+  const lead = node.type === "definition" ? ":" : "(";
+  if (source[close + 1] !== lead) return null;
+  // Up to one line break of whitespace may precede the destination.
+  let from = close + 2;
+  while (source[from] === " " || source[from] === "\t") from += 1;
+  if (source[from] === "\n") from += 1;
+  while (source[from] === " " || source[from] === "\t") from += 1;
+  const to = destinationEnd(source, from, end, node.type === "definition");
+  return to === null || to === from ? null : [from, to];
+}
+
+/**
+ * End index (exclusive) of the destination starting at `from`, per
+ * CommonMark: `<...>` without a line break, or a run without spaces or
+ * control characters whose parentheses balance (backslash escapes count as
+ * literals). Null when the destination is malformed or does not end before
+ * `limit`. A definition's destination may also hold unbalanced parentheses.
+ */
+export function destinationEnd(source, from, limit, definition = false) {
+  if (source[from] === "<") {
+    for (let i = from + 1; i < limit; i += 1) {
+      if (source[i] === "\n" || source[i] === "<") return null;
+      if (source[i] === "\\") i += 1;
+      else if (source[i] === ">") return i + 1;
+    }
+    return null;
+  }
+  let depth = 0;
+  let i = from;
+  for (; i < limit; i += 1) {
+    const char = source[i] ?? "";
+    if (char === "\\" && i + 1 < limit && /[!-/:-@[-`{-~]/.test(source[i + 1] ?? "")) {
+      i += 1;
+    } else if (char === " " || char.charCodeAt(0) <= 0x1f || char.charCodeAt(0) === 0x7f) {
+      // A space or an ASCII control character (tab and line break included).
+      break;
+    } else if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      if (depth > 0) depth -= 1;
+      else if (!definition) break;
+    }
+  }
+  return depth === 0 || definition ? i : null;
 }
 
 /**

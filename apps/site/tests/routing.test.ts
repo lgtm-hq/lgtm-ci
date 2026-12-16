@@ -223,6 +223,20 @@ describe("Round 3 link regressions", () => {
     expect(text).toContain(`![a \`]\` b](${site}/docs/getting-started.md)`);
   });
 
+  it("consumes a destination with nested parentheses whole", () => {
+    const nested = (path: string) => (path === "docs/guide(a(b)c).md" ? "file" : null);
+    const { text, edits } = mirrorMarkdown("[guide](guide(a(b)c).md)", "docs/README.md", nested);
+    expect(edits.map((edit) => edit.from)).toEqual(["guide(a(b)c).md"]);
+    expect(text).toBe(`[guide](${site}/docs/guide(a(b)c).md)`);
+    // With a title and an escaped parenthesis, only the destination changes.
+    const titled = mirrorMarkdown('[g](guide(a(b)c).md "Guide (x)")', "docs/README.md", nested);
+    expect(titled.text).toBe(`[g](${site}/docs/guide(a(b)c).md "Guide (x)")`);
+    // An escaped parenthesis belongs to the destination; the scan takes it whole.
+    const escaped = mirrorMarkdown("[e](getting-started.md\\)) after", "docs/README.md", kindOf);
+    expect(escaped.edits.map((edit) => edit.from)).toEqual(["getting-started.md\\)"]);
+    expect(escaped.text.endsWith(") after")).toBe(true);
+  });
+
   it("gives a missing source file a blob URL the verifier can reject", () => {
     expect(resolveMirrorHref("missing-guide.md", "docs/README.md", kindOf)).toBe(
       `${REPO_URL}/blob/main/docs/missing-guide.md`,
