@@ -61,6 +61,78 @@ teardown() {
 	assert_output "- add login (abc1234)"
 }
 
+@test "format_commit_entry: escapes HTML before wrapping in every format" {
+	source "$LIB_DIR/release/changelog.sh"
+	local format
+	for format in full simple with-type unknown; do
+		run format_commit_entry abc1234 feat cli 'retire tools.<name>.config_source and <version>' "$format"
+		assert_success
+		assert_output --partial 'retire tools.\<name>.config_source and \<version>'
+	done
+	CHANGELOG_LINE_LENGTH=18 run format_commit_entry abc1234 feat "" 'use <version> now' simple
+	assert_success
+	assert_line --index 0 '- use \<version>'
+	assert_line --index 1 '  now'
+}
+
+@test "format_commit_entry: preserves matching code spans and escapes only prose" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" '`<one>` ``a ` <two>`` <three> `unclosed <four>' simple
+	assert_success
+	assert_output '- `<one>` ``a ` <two>`` \<three> `unclosed \<four>'
+}
+
+@test "format_commit_entry: leaves autolinks and escaped placeholders intact" {
+	source "$LIB_DIR/release/changelog.sh"
+	local subject='<https://example.com> <a+b@example.org> \<name> &lt;tag&gt; x<y and z'
+	run format_commit_entry abc1234 fix "" "$subject" simple
+	assert_success
+	assert_output "- $subject"
+}
+
+@test "format_commit_entry: keeps comments and processing instructions inert" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" '<!-- markdownlint-disable MD033 --> <?php echo 1 ?>' simple
+	assert_success
+	assert_output '- &lt;!-- markdownlint-disable MD033 --> &lt;?php echo 1 ?>'
+	run format_commit_entry abc1234 fix "" '\<!-- note --> <!DOCTYPE html> <![CDATA[x]]>' simple
+	assert_success
+	assert_output '- &lt;!-- note --> &lt;!DOCTYPE html> &lt;![CDATA[x]]>'
+}
+
+@test "format_commit_entry: preserves punctuation in autolinks, escapes and code" {
+	source "$LIB_DIR/release/changelog.sh"
+	local subject='<!a+b@example.org> <?x@example.org> <https://x.io/?!> \<?php ?> ``<!a> ``` b``'
+	run format_commit_entry abc1234 fix "" "$subject" simple
+	assert_success
+	assert_output "- $subject"
+}
+
+@test "format_commit_entry: keeps a space between records containing tags" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" $'use <name>\nnow' simple
+	assert_success
+	assert_output '- use \<name> now'
+}
+
+@test "format_commit_entry: preserves angle destinations but escapes tags in parentheses" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" 'see [guide](<guide>) or [alt]( <alt> ) and (<raw>)' simple
+	assert_success
+	assert_output '- see [guide](<guide>) or [alt]( <alt> ) and (\<raw>)'
+}
+
+@test "format_commit_entry: escapes malformed links and HTML tags with quoted angle brackets" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" 'a](<b>) and [x](<b> and [y](<i>bold</i>) and \[z](<b>)' simple
+	assert_success
+	assert_output '- a](\<b>) and [x](\<b> and [y](\<i>bold\</i>) and \[z](\<b>)'
+
+	run format_commit_entry abc1234 fix "" '<span title="<name>"> and <span title='\''<alt>'\''>' simple
+	assert_success
+	assert_output '- \<span title="\<name>"> and \<span title='\''\<alt>'\''>'
+}
+
 # =============================================================================
 # Line-wrapping tests (issue #417)
 # =============================================================================

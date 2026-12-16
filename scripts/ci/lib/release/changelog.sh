@@ -51,6 +51,45 @@ wrap_changelog_line() {
 	printf '%s' "${out}${current}"
 }
 
+# Escape tag openers in prose. Skip Markdown escapes in pairs, preserve
+# complete inline links with angle-bracketed destinations, and scan inside
+# escaped HTML tags so nested angle brackets in quoted attributes are escaped
+# too. Bare URLs containing placeholders still need code spans since GFM can
+# absorb the backslash.
+escape_changelog_html() {
+	awk '
+		{
+			while (match($0, /\\<!--|\\[\\`<[]|`+|\[[^][`<]*\]\([[:space:]]*<[^<>]*>([[:space:]]+("[^"]*"|\047[^\047]*\047))?[[:space:]]*\)|<[!?]|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]]+("[^"]*"|\047[^\047]*\047|[^<>"\047])*)?\/?>/)) {
+				printf "%s", substr($0, 1, RSTART - 1)
+				token = substr($0, RSTART, RLENGTH)
+				$0 = substr($0, RSTART + RLENGTH)
+				if (token == "\\<!--") {
+					# markdownlint reads even backslash-escaped comment directives.
+					token = "&lt;!--"
+				} else if (token == "<!" || token == "<?") {
+					# Both punctuation marks can also start email autolinks.
+					if ($0 !~ /^[^<>[:space:]@]*@[A-Za-z0-9.-]+>/)
+						token = "&lt;" substr(token, 2)
+				} else if (token ~ /^</) {
+					printf "\\<"
+					$0 = substr(token, 2) $0
+					continue
+				} else if (token ~ /^`/) {
+					# Only a run of exactly the same length closes a code span.
+					# An unmatched opener is literal and protects nothing.
+					if (match($0, "[^`]" token "([^`]|$)")) {
+						end = RSTART + length(token)
+						token = token substr($0, 1, end)
+						$0 = substr($0, end + 1)
+					}
+				}
+				printf "%s", token
+			}
+			printf "%s", $0
+		}
+	' <<<"${1//$'\n'/ }"
+}
+
 # Format a single commit entry for changelog
 # Usage: format_commit_entry "abc1234" "feat" "auth" "add login" "full"
 format_commit_entry() {
@@ -86,6 +125,9 @@ format_commit_entry() {
 		;;
 	esac
 
+	if [[ "$entry" == *'<'* ]]; then
+		entry=$(escape_changelog_html "$entry")
+	fi
 	wrap_changelog_line "$entry"
 }
 
