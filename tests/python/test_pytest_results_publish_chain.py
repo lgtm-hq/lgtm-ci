@@ -264,6 +264,9 @@ def _publish(tmp_path: Path, example: dict[Any, Any], run: Run) -> None:
     """
     job = example["jobs"]["test-summary"]
     assert_that(job["needs"]).is_equal_to("test")
+    assert_that(job["uses"]).starts_with(
+        "lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@",
+    )
     context = dict(PULL_REQUEST) | {
         "needs.test.result": run.job_result,
         "job.status": run.job_result,

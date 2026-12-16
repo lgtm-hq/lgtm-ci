@@ -386,6 +386,7 @@ FIXTURE_VERDICTS: dict[str, str | tuple[int, int]] = {
     "junit/negative-passed-clamp.xml": "unreadable",
     "junit/pytest-mixed.xml": "agree",
     "junit/pytest-mixed-empty-reason.xml": "agree",
+    "junit/pytest-passing-pair.xml": "agree",
     "junit/pytest-xfail.xml": "agree",
     "junit/pytest-xpass.xml": "agree",
     "junit/reader/double-fail.xml": "agree",
