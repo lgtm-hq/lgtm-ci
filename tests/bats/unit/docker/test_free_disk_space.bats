@@ -250,9 +250,9 @@ EOF
 		/usr/local/share/powershell; do
 		run grep -F "$path" "$SCRIPT"
 		assert_success
-		run grep -F "$path" "${PROJECT_ROOT}/docs/workflow-contract.md"
+		run grep -F "$path" "${PROJECT_ROOT}/docs/contract/runners.md"
 		assert_success
-		run grep -F "$path" "${PROJECT_ROOT}/docs/reusable-workflows.md"
+		run grep -F "$path" "${PROJECT_ROOT}/docs/guides/docker.md"
 		assert_success
 	done
 	for path in \
@@ -265,9 +265,9 @@ EOF
 		node; do
 		run grep -F "$path" "$SCRIPT"
 		assert_success
-		run grep -F "$path" "${PROJECT_ROOT}/docs/workflow-contract.md"
+		run grep -F "$path" "${PROJECT_ROOT}/docs/contract/runners.md"
 		assert_success
-		run grep -F "$path" "${PROJECT_ROOT}/docs/reusable-workflows.md"
+		run grep -F "$path" "${PROJECT_ROOT}/docs/guides/docker.md"
 		assert_success
 	done
 }

@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/reusable-ai-review.yml"
-DOC = ROOT / "docs/reusable-workflows.md"
+DOC = ROOT / "docs/guides/ai-review.md"
 sys.path.insert(0, str(ROOT / "scripts/ci/lib"))
 # Shared standalone script library lives outside the package search path.
 # pylint: disable-next=wrong-import-position

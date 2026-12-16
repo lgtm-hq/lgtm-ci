@@ -17,3 +17,8 @@ docs/catalog.md
 # generates inside reusable-ai-review.yml.
 *.yml
 *.yaml
+
+# The workflow reference renderer checks these outputs byte for byte.
+docs/reference/
+docs/workflow-contract.md
+docs/reusable-workflows.md

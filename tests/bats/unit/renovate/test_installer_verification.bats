@@ -239,6 +239,6 @@ _plant() {
 }
 
 @test "installer contract: the escape hatch is documented in the contract" {
-	run grep -n 'LGTM_CI_ALLOW_UNVERIFIED' "${PROJECT_ROOT}/docs/workflow-contract.md"
+	run grep -n 'LGTM_CI_ALLOW_UNVERIFIED' "${PROJECT_ROOT}/docs/contract/supplier-pins.md"
 	assert_success
 }

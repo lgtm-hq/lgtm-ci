@@ -9,7 +9,7 @@ from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-DOCS = ROOT / "docs" / "reusable-workflows.md"
+DOCS = ROOT / "docs/guides/gate-rerun.md"
 CALLER = "all-checks-gate-rerun.yml"
 REUSABLE = "reusable-all-checks-gate-rerun.yml"
 HANDLER = "scripts/ci/actions/all-checks-gate-rerun.sh"
@@ -56,7 +56,7 @@ def _documented_callers() -> list[dict[str, Any]]:
     """Parse every documented caller of the reusable re-run companion.
 
     Returns:
-        The YAML fences in docs/reusable-workflows.md that call the reusable,
+        The YAML fences in docs/guides/gate-rerun.md that call the reusable,
         then the caller sketched in the reusable's header comment.
     """
     fences = re.findall(r"```yaml\n(.*?)```", DOCS.read_text(), flags=re.DOTALL)

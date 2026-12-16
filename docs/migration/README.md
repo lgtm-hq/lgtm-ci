@@ -1,0 +1,30 @@
+# Migration guides
+
+Read the entries between your current pin and the release you plan to use.
+Apply changes starting with the oldest applicable release.
+
+## v0.120 and later
+
+- [v0.125](v0.125.md) — **Breaking.** Upload signed SBOM pairs and restrict site deployment
+  triggers. Check Vitest and LCOV coverage changes.
+- [v0.124](v0.124.md) — Identify unexpected pytest passes in results and summary comments.
+- [v0.123](v0.123.md) — Update results readers for `unexpected_passes` and the new summary layout.
+- [v0.122](v0.122.md) — **Breaking.** Move tracked files out of `.lgtm-ci-tooling`.
+- [v0.121](v0.121.md) — Use the `LGTM_CI_EGRESS_POLICY` variable to opt out of blocking.
+
+## v0.100 through v0.119
+
+- [v0.117](v0.117.md) — **Breaking.** Check SBOM filenames and existing release assets.
+- [v0.113](v0.113.md) — **Breaking.** Review the eBPF agent opt-in for TLS inspection.
+- [v0.112](v0.112.md) — **Breaking.** Upgrade Playwright or allow its legacy mirrors.
+- [v0.111](v0.111.md) — **Breaking.** Use accepted egress presets and append extra endpoints.
+- [v0.100](v0.100.md) — **Breaking.** Switch multi-ecosystem releases to the version PR workflow.
+
+## Before v0.100
+
+- [v0.97](v0.97.md) — **Breaking.** Switch single npm packages to the package set publisher.
+- [v0.95](v0.95.md) — Configure private mirror tokens and digest-checked hook tooling.
+- [v0.94](v0.94.md) — **Breaking.** Check the release App's workflow permissions.
+- [v0.79](v0.79.md) — Map AI review credentials and select an authentication method.
+- [v0.77](v0.77.md) — Update Docker and recovery check names and read-only callers.
+- [v0.76](v0.76.md) — Review permissions, egress, runner inputs and artifact names.
