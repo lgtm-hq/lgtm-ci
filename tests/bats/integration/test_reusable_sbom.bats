@@ -231,7 +231,7 @@ UPLOAD_WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.
 # reaches both the pre-download input check and the upload script.
 @test "reusable-sbom-release-upload: #1750 inputs are optional with documented defaults" {
 	local input
-	for input in artifact-id expected-files expected-digests; do
+	for input in artifact-id expected-files expected-digests source-run-id producer-sha; do
 		run awk -v key="      ${input}:" '$0 == key {show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
 			"$UPLOAD_WORKFLOW"
 		assert_success
@@ -261,6 +261,8 @@ _upload_step() {
 		run _upload_step "$step"
 		assert_success
 		for env_line in \
+			'SOURCE_RUN_ID: ${{ inputs.source-run-id }}' \
+			'PRODUCER_SHA: ${{ inputs.producer-sha }}' \
 			'ARTIFACT_ID: ${{ inputs.artifact-id }}' \
 			'EXPECTED_FILES: ${{ inputs.expected-files }}' \
 			'EXPECTED_DIGESTS: ${{ inputs.expected-digests }}' \
@@ -293,6 +295,7 @@ _upload_step() {
 	assert_line "          name: \${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}"
 	assert_line '          artifact-ids: ${{ inputs.artifact-id }}'
 	assert_line '          path: sbom-artifact'
+	assert_line '          skip-decompress: true'
 	refute_output --partial 'github-token'
 	refute_output --partial 'run-id'
 }
@@ -311,4 +314,24 @@ _upload_step() {
 	assert_line '      artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}'
 	assert_line "      artifact-name: \${{ steps.upload-artifact.outcome == 'success' && inputs.artifact-name || '' }}"
 	assert_line '        id: upload-artifact'
+}
+
+@test "SBOM upload: cosign verification uses pinned tooling and the original archive" {
+	run _upload_step "Upload SBOM to GitHub Release"
+	assert_line "          WORKFLOW_REPOSITORY: \${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}"
+	assert_line '          WORKFLOW_SHA: ${{ job.workflow_sha }}'
+	assert_line '          SBOM_ARCHIVE: "true"'
+	run awk '/uses: sigstore\/cosign-installer@[a-f0-9]+ / { install = NR }
+		/name: Upload SBOM to GitHub Release$/ { publish = NR }
+		END { exit !(install && publish && install < publish) }' "$UPLOAD_WORKFLOW"
+	assert_success
+}
+
+@test "SBOM upload: default block preset includes TUF with no caller override" {
+	run grep -F 'default: "sbom-upload"' "$UPLOAD_WORKFLOW"
+	assert_success
+	run _upload_step "Harden runner"
+	assert_output --partial "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload']"
+	run grep -F 'tuf-repo-cdn.sigstore.dev:443' "$UPLOAD_WORKFLOW"
+	assert_success
 }

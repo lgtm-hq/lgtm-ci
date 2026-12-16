@@ -25,6 +25,7 @@ if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
     sys.path.insert(0, HERE)
 
 # pylint: disable=wrong-import-position
+from sbom_release_archive import unpack  # noqa: E402
 from sbom_release_inputs import (  # noqa: E402
     DEFAULT_EXPECTED,
     CheckError,
@@ -33,9 +34,11 @@ from sbom_release_inputs import (  # noqa: E402
     check_inputs,
     fail,
     name_problem,
+    partner,
     report_duplicates,
     shown,
 )
+from sbom_release_verify import tag_commit, verify  # noqa: E402
 
 API_DIGEST_RE = re.compile(r"sha256:([0-9a-f]{64})")
 # Asset states the REST API reports; anything but "uploaded" is an upload that
@@ -56,7 +59,7 @@ def entry_problem(parts: tuple[str, ...], mode: int, allowed: set[str]) -> str |
         (problem is not None, f"has a name that {problem}"),
         (
             parts[-1] not in allowed,
-            "is not an expected SBOM file name; list it in expected-files to accept it",
+            "is not an expected SBOM file name",
         ),
     )
     why = next((why for hit, why in checks if hit), None)
@@ -99,6 +102,9 @@ def scan(root: Path, names: list[str]) -> list[str]:
     for name in accepted:
         if name.endswith(".bundle") and name.removesuffix(".bundle") not in accepted:
             fail(f"artifact file '{name}' is a bundle without its SBOM file")
+            bad = True
+        elif not name.endswith(".bundle") and partner(name) not in accepted:
+            fail(f"artifact file '{name}' is missing its cosign bundle")
             bad = True
     if bad:
         raise CheckError
@@ -308,6 +314,11 @@ def plan(plan_dir: Path) -> None:
     """Run every check, stage the accepted bytes and write the upload lists."""
     names, expected, replace = check_inputs()
     root = Path(os.environ["SBOM_ARTIFACT_DIR"])
+    if root.is_symlink():
+        fail("SBOM artifact directory is a symlink")
+        raise CheckError
+    if os.environ.get("SBOM_ARCHIVE") == "true":
+        root = unpack(root, names=names, destination=plan_dir / "download")
     accepted = scan(root, names=names)
     staging = plan_dir / "files"
     staging.mkdir(mode=0o700)
@@ -316,6 +327,8 @@ def plan(plan_dir: Path) -> None:
         compare_digests(digests, expected=expected)
     tag = os.environ["RELEASE_TAG"]
     upload, replacing = plan_existing(tag, digests=digests, replace=replace)
+    commit = tag_commit(tag, gh=gh)
+    verify(staging, digests=digests, commit=commit)
     binding_notices(expected)
     (plan_dir / "upload.list").write_text("".join(f"{n}\n" for n in upload))
     (plan_dir / "replace.list").write_text("".join(f"{n}\n" for n in replacing))

@@ -4010,7 +4010,8 @@ same list without blocking.
 | `quality`            | Docker `lintro chk` (default on quality lint, Node/Rust tests)                   |
 | `build-artifact`     | Every vetted toolchain's registry (`reusable-build-artifact.yml`)                |
 | `shell-test`         | `github-tooling` + Ubuntu apt mirrors (`reusable-test-shell.yml`)                |
-| `sbom`               | SBOM, Grype scan, Sigstore attestation/cosign, release upload                    |
+| `sbom`               | SBOM, Grype scan and Sigstore attestation/signing                                |
+| `sbom-upload`        | `github-tooling` + `tuf-repo-cdn.sigstore.dev:443` for cosign verification       |
 | `scorecard`          | OpenSSF Scorecard (`reusable-scorecards.yml`)                                    |
 | `osv-scanner`        | GitHub tooling + release assets + OSV APIs                                       |
 | `ai-review`          | GitHub tooling + PyPI/uv (`reusable-ai-review.yml`; provider hosts appended)     |
@@ -4675,17 +4676,17 @@ that is not there (#935). Every `gh release` step in a publisher workflow or
 composite is held to that rule by
 `tests/bats/contract/test_gh_release_repo_context.bats`.
 
-Before its first write the upload step checks the artifact and the release
-(#1750): only expected file names (by default the release-assets mode's SBOM
-files and their `.bundle` files, or the caller's `expected-files`), no nested
-paths, symlinks or duplicate names, optional `expected-digests` in `sha256sum`
-format (only the empty default turns that off, and
-`require-expected-digests: true` makes it mandatory), an existing release for a
-tag git accepts, and no change to an existing asset with different bytes unless
-`replace-existing-assets: true`. Publication after the checks is not atomic. The caller
-can pass `reusable-sbom.yml`'s `artifact-id` output to read that exact
-artifact. Inputs, digest format and a caller example are in
-[reusable-workflows.md](reusable-workflows.md#what-the-uploader-accepts-1750).
+The uploader accepts a flat ZIP of signed release-assets pairs only (#1750).
+`expected-files` can narrow the producer's list. It cannot authorize other
+names. The uploader checks each staged pair with cosign against the pinned
+`reusable-sbom.yml` identity, GitHub OIDC issuer, caller repository, resolved
+tag commit and signing run. The release must already exist. Optional
+`expected-digests` bind the same bytes to an earlier check. All checks finish
+before the first write. Different bytes require `replace-existing-assets: true`
+and publication is not atomic. The default `sbom-upload` preset includes
+Sigstore trust metadata. For recovery only a caller-side relay needs
+`actions: read`. See [upload inputs](reusable-workflows.md#what-the-uploader-accepts-1750)
+and the [attach-only example](reusable-workflows.md#attach-signed-sboms-to-an-existing-release).
 
 ## Supplier tool pins and digests
 

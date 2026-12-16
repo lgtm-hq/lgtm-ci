@@ -14,7 +14,12 @@ GENERATOR="${PROJECT_ROOT}/scripts/ci/actions/generate-sbom-release-assets.sh"
 
 setup() {
 	setup_temp_dir
-	export GH_TOKEN="test-token"
+	export GH_TOKEN="fixture"
+	export GITHUB_RUN_ID=123
+	export WORKFLOW_REPOSITORY=owner/tooling
+	WORKFLOW_SHA="$(printf 'a%.0s' {1..40})"
+	export WORKFLOW_SHA
+	unset SOURCE_RUN_ID PRODUCER_SHA SBOM_ARCHIVE
 	export GH_REPO="owner/repo"
 	export RELEASE_TAG="v1.2.3"
 	export ARTIFACT_NAME="sbom"
@@ -54,6 +59,11 @@ case "$1 $2" in
 	fi
 	cat "${GH_STUB_DIR}/view.json"
 	;;
+"api repos/{owner}/{repo}/git/ref/tags/"*)
+	[[ -z "${GH_STUB_MISSING_TAG:-}" ]] || exit 1
+	printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%s"}}\n' \
+		"$RELEASE_TAG" "$(printf 'b%.0s' {1..40})"
+	;;
 "api --paginate")
 	if [[ -n "${GH_STUB_ASSETS_FAIL:-}" ]]; then
 		echo "HTTP 500" >&2
@@ -83,7 +93,18 @@ case "$1 $2" in
 	;;
 esac
 EOF
-	chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
+	cat >"${BATS_TEST_TMPDIR}/bin/cosign" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >>"${GH_STUB_DIR}/cosign"
+[[ -z "${GH_TOKEN:-}" && "$1" == verify-blob && "$2" == --bundle && "$3" == "${12}.bundle" ]]
+[[ "$4" == --certificate-identity && "$5" == "https://github.com/owner/tooling/.github/workflows/reusable-sbom.yml@$(printf 'a%.0s' {1..40})" ]]
+[[ "$6" == --certificate-oidc-issuer && "$7" == https://token.actions.githubusercontent.com ]]
+[[ "$8" == --certificate-github-workflow-repository && "$9" == owner/repo ]]
+[[ "${10}" == --certificate-github-workflow-sha && "${11}" == "$(printf 'b%.0s' {1..40})" ]]
+[[ "${12}" != "$SBOM_ARTIFACT_DIR/"* && "${12##*/}" != "${FAIL_COSIGN:-}" ]]
+EOF
+	chmod +x "${BATS_TEST_TMPDIR}/bin/gh" "${BATS_TEST_TMPDIR}/bin/cosign"
 	export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 }
 
@@ -92,11 +113,15 @@ _sha() {
 }
 
 # The default artifact of reusable-sbom.yml's release-assets mode, two formats.
+_single_pair() {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	python3 -I "$HELPERS_DIR/sbom_bundle.py" "$SBOM_ARTIFACT_DIR/sbom.spdx.json"
+}
+
 _default_artifact() {
 	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
 	printf '{"bomFormat":"CycloneDX"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
-	printf 'bundle-spdx\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json.bundle"
-	printf 'bundle-cdx\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+	python3 -I "$HELPERS_DIR/sbom_bundle.py" "$SBOM_ARTIFACT_DIR"/*.json
 }
 
 _digests_of_artifact() {
@@ -111,6 +136,19 @@ _existing_asset() { # name id digest-or-null
 	[[ "$3" == "null" ]] || digest="\"sha256:$3\""
 	printf '[{"name":"%s","id":%s,"state":"uploaded","digest":%s}]\n' "$1" "$2" "$digest" \
 		>"${GH_STUB_DIR}/assets.json"
+}
+
+_existing_pair() {
+	local digest
+	digest="$(_sha "$SBOM_ARTIFACT_DIR/sbom.spdx.json.bundle")"
+	python3 - "$GH_STUB_DIR/assets.json" "$digest" <<'PYTHON'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+assets = json.loads(path.read_text())
+assets.append(dict(name="sbom.spdx.json.bundle",id=8,state="uploaded",digest="sha256:"+sys.argv[2]))
+path.write_text(json.dumps(assets))
+PYTHON
 }
 
 assert_no_upload() {
@@ -251,7 +289,7 @@ assert_no_gh_call() {
 	printf 'tarball' >"${SBOM_ARTIFACT_DIR}/package-1.2.3.tgz"
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "'package-1.2.3.tgz' is not an expected SBOM file name; list it in expected-files"
+	assert_output --partial "'package-1.2.3.tgz' is not an expected SBOM file name"
 	assert_no_gh_call
 }
 
@@ -263,12 +301,21 @@ assert_no_gh_call() {
 	assert_no_gh_call
 }
 
-@test "upload-sbom-release-assets.sh: expected-files accepts other names" {
-	printf '{}' >"${SBOM_ARTIFACT_DIR}/fixture.spdx.json"
-	printf '{}' >"${SBOM_ARTIFACT_DIR}/fixture.cdx.json"
-	run env EXPECTED_FILES=$'fixture.spdx.json\nfixture.cdx.json' bash "$SCRIPT"
+@test "upload-sbom-release-assets.sh: expected-files narrows the signed pairs" {
+	_default_artifact
+	rm "$SBOM_ARTIFACT_DIR"/sbom.cyclonedx.*
+	run env EXPECTED_FILES=$'sbom.spdx.json\nsbom.spdx.json.bundle' bash "$SCRIPT"
 	assert_success
 	assert_line "Uploaded 2 SBOM file(s) to release v1.2.3"
+}
+
+@test "upload-sbom-release-assets.sh: expected-files cannot authorize unrelated replacements" {
+	printf 'package' >"$SBOM_ARTIFACT_DIR/package.tgz"
+	_existing_asset "package.tgz" 7 "$(printf '%064d' 1)"
+	run env EXPECTED_FILES="package.tgz package.tgz.bundle" REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "outside the SBOM allowlist"
+	assert_no_gh_call
 }
 
 @test "upload-sbom-release-assets.sh: matching expected-digests uploads" {
@@ -295,7 +342,7 @@ assert_no_gh_call() {
 	_default_artifact
 	local digests
 	digests="$(_digests_of_artifact)"
-	rm "${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+	rm "${SBOM_ARTIFACT_DIR}"/sbom.cyclonedx.json*
 	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "'sbom.cyclonedx.json.bundle' is listed in expected-digests but missing from the artifact"
@@ -307,6 +354,7 @@ assert_no_gh_call() {
 	local digests
 	digests="$(_digests_of_artifact)"
 	printf 'extra' >"${SBOM_ARTIFACT_DIR}/sbom.syft.json"
+	python3 -I "$HELPERS_DIR/sbom_bundle.py" "$SBOM_ARTIFACT_DIR/sbom.syft.json"
 	run env EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "artifact file 'sbom.syft.json' is not listed in expected-digests"
@@ -349,8 +397,9 @@ assert_no_gh_call() {
 }
 
 @test "upload-sbom-release-assets.sh: identical existing asset is a no-op (API digest)" {
-	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	_single_pair
 	_existing_asset "sbom.spdx.json" 7 "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")"
+	_existing_pair
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "sbom.spdx.json: identical asset already on release v1.2.3; not uploaded"
@@ -359,9 +408,10 @@ assert_no_gh_call() {
 }
 
 @test "upload-sbom-release-assets.sh: identical existing asset without API digest is downloaded and hashed" {
-	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	_single_pair
 	cp "${SBOM_ARTIFACT_DIR}/sbom.spdx.json" "${GH_STUB_DIR}/asset-7"
 	_existing_asset "sbom.spdx.json" 7 null
+	_existing_pair
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "identical asset already on release v1.2.3"
@@ -852,29 +902,105 @@ except plan.CheckError:
 	printf 'unverified package\n' >"${BATS_TEST_TMPDIR}/package.tar.gz"
 	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/package.tar.gz#temp"
 	mkdir -p "${RUNNER_TEMP}"
-	printf 'verified SBOM\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
-	EXPECTED_DIGESTS="$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	_single_pair
+	EXPECTED_DIGESTS="$(_digests_of_artifact)"
 	export EXPECTED_DIGESTS
 	run "${SCRIPT}"
 	assert_success
-	run cat "${GH_STUB_DIR}/uploaded"
-	assert_output "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	run sort "${GH_STUB_DIR}/uploaded"
+	assert_output "$(_digests_of_artifact | sort)"
 	run tail -n 1 "${GH_CALLS}"
-	assert_output 'release upload -- v1.2.3 ./sbom.spdx.json'
+	assert_output 'release upload -- v1.2.3 ./sbom.spdx.json ./sbom.spdx.json.bundle'
 }
 
 @test "upload-sbom-release-assets: a # in the runner temp path cannot redirect a replacement" {
 	printf 'unverified package\n' >"${BATS_TEST_TMPDIR}/package.tar.gz"
 	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/package.tar.gz#temp"
 	mkdir -p "${RUNNER_TEMP}"
-	printf 'verified SBOM\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	_single_pair
 	printf '[{"id":7,"name":"sbom.spdx.json","state":"starter","digest":null},{"id":8,"name":"package.tar.gz","state":"uploaded","digest":"sha256:%s"}]\n' \
 		"$(_sha "${BATS_TEST_TMPDIR}/package.tar.gz")" >"${GH_STUB_DIR}/assets.json"
 	export REPLACE_EXISTING_ASSETS=true
 	run "${SCRIPT}"
 	assert_success
-	run cat "${GH_STUB_DIR}/uploaded"
-	assert_output "$(_sha "${SBOM_ARTIFACT_DIR}/sbom.spdx.json")  sbom.spdx.json"
+	run sort "${GH_STUB_DIR}/uploaded"
+	assert_output "$(_digests_of_artifact | sort)"
 	run tail -n 1 "${GH_CALLS}"
 	assert_output 'release upload --clobber -- v1.2.3 ./sbom.spdx.json'
+}
+
+@test "SBOM: failed verification of the last pair prevents every write including replacements" {
+	_default_artifact
+	_existing_asset "sbom.cyclonedx.json" 4 "$(printf '%064d' 1)"
+	run env REPLACE_EXISTING_ASSETS=true FAIL_COSIGN=sbom.spdx.json bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "sbom.spdx.json: cosign verification"
+	assert_no_upload
+	run wc -l <"$GH_STUB_DIR/cosign"
+	assert_output --regexp '^ *2$'
+}
+
+@test "SBOM: modified staged input fails even without caller digests" {
+	_default_artifact
+	printf 'tampered' >"$SBOM_ARTIFACT_DIR/sbom.spdx.json"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "cosign verification"
+	assert_no_upload
+}
+
+@test "SBOM: a missing tag ref fails even if the release exists" {
+	_default_artifact
+	run env GH_STUB_MISSING_TAG=1 bash "$SCRIPT"
+	assert_failure
+	assert_no_upload
+}
+
+@test "SBOM: missing bundle or symlinked root fails before writes" {
+	_default_artifact
+	ln -s "$SBOM_ARTIFACT_DIR" "$BATS_TEST_TMPDIR/root"
+	run env SBOM_ARTIFACT_DIR="$BATS_TEST_TMPDIR/root" bash "$SCRIPT"
+	assert_failure
+	assert_no_gh_call
+	rm "$SBOM_ARTIFACT_DIR/sbom.spdx.json.bundle"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "missing its cosign bundle"
+	assert_no_gh_call
+}
+
+@test "SBOM: wrong run or workflow pin and absent provenance fail closed" {
+	_default_artifact
+	local setting
+	for setting in GITHUB_RUN_ID=124 GITHUB_RUN_ID= WORKFLOW_REPOSITORY= WORKFLOW_SHA= \
+		PRODUCER_SHA=main PRODUCER_SHA="$(printf 'c%.0s' {1..40})" \
+		SOURCE_RUN_ID=124 SOURCE_RUN_ID=12x SOURCE_RUN_ID=001 SOURCE_RUN_ID=9007199254740992; do
+		run env ARTIFACT_ID=45 "$setting" bash "$SCRIPT"
+		assert_failure
+		assert_no_upload
+	done
+	run env SOURCE_RUN_ID=123 bash "$SCRIPT"
+	assert_failure
+	assert_no_upload
+}
+
+@test "SBOM: recovery checks the original ZIP and signed source run, and only attaches assets" {
+	_default_artifact
+	mkdir "$BATS_TEST_TMPDIR/relay"
+	python3 -m zipfile -c "$BATS_TEST_TMPDIR/relay/artifact" "$SBOM_ARTIFACT_DIR"/*
+	_existing_asset "package.tar.gz" 8 "$(printf '%064d' 1)"
+	export SBOM_ARCHIVE=true SBOM_ARTIFACT_DIR="$BATS_TEST_TMPDIR/relay" ARTIFACT_ID=98
+	export GITHUB_RUN_ID=999 PRODUCER_SHA="$WORKFLOW_SHA"
+	WORKFLOW_SHA="$(printf 'd%.0s' {1..40})"
+	run env SOURCE_RUN_ID=456 bash "$SCRIPT"
+	assert_failure
+	assert_no_upload
+	: >"$GH_CALLS"
+	run env SOURCE_RUN_ID=123 bash "$SCRIPT"
+	assert_success
+	run cat "$GH_CALLS"
+	assert_output 'release view --json apiUrl,tagName -- v1.2.3
+api --paginate repos/{owner}/{repo}/releases/42/assets?per_page=100
+api repos/{owner}/{repo}/git/ref/tags/v1.2.3
+release upload -- v1.2.3 ./sbom.cyclonedx.json ./sbom.cyclonedx.json.bundle ./sbom.spdx.json ./sbom.spdx.json.bundle'
 }

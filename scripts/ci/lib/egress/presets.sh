@@ -47,6 +47,7 @@ egress_preset_names() {
 		build-artifact \
 		shell-test \
 		sbom \
+		sbom-upload \
 		scorecard \
 		osv-scanner \
 		ai-review \
@@ -536,6 +537,12 @@ egress_preset_own_endpoints() {
 			azure.archive.ubuntu.com:80 \
 			security.ubuntu.com:80 \
 			security.ubuntu.com:443
+		;;
+	sbom-upload)
+		# verify-blob checks the bundle's embedded log proof using Sigstore
+		# trust metadata. No OIDC, Fulcio or Rekor API access is needed.
+		egress_preset_own_endpoints github-tooling
+		echo tuf-repo-cdn.sigstore.dev:443
 		;;
 	sbom)
 		# SBOM + Grype scan + Sigstore attestation/cosign + release asset upload.

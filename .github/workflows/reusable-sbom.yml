@@ -743,6 +743,8 @@ jobs:
             lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml
             with needs on this call, the same artifact-name and your
             release-tag, and move the contents:write grant onto that job.
+            Set sign: true on the producer and pin both reusable workflows
+            to the same full commit SHA.
         run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -2190,6 +2192,8 @@ jobs:
             lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml
             with needs on this one, the same artifact-name and your release-tag,
             and grant contents:write there instead of here.
+            Set sign: true on the producer and pin both reusable workflows
+            to the same full commit SHA.
         run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

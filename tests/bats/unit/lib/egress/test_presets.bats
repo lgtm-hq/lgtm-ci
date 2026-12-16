@@ -928,3 +928,11 @@ unpinned_public_registration_hosts() {
 		done
 	done <<<"$hosts"
 }
+
+@test "SBOM upload adds only the Sigstore trust metadata host to github-tooling" {
+	run bash -c 'source "$1" && diff -u <(egress_preset_endpoints sbom-upload) \
+		<(egress_preset_endpoints github-tooling; echo tuf-repo-cdn.sigstore.dev:443)' test "$PRESETS"
+	assert_success
+	run bash -c 'source "$1" && egress_preset_endpoints github-tooling' test "$PRESETS"
+	refute_output --partial 'sigstore.dev'
+}
