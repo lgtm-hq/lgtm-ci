@@ -46,30 +46,24 @@ KIND_TITLES = {
     Kind.REUSABLE_WORKFLOW: "Reusable workflows",
     Kind.COMPOSITE_ACTION: "Composite actions",
 }
-KIND_INDEX = {
-    Kind.REUSABLE_WORKFLOW: ("docs/workflows/", "docs/workflows/README.md"),
-    Kind.COMPOSITE_ACTION: ("docs/actions/", "docs/actions/README.md"),
-}
-KIND_HIGHLIGHTS = {
-    Kind.REUSABLE_WORKFLOW: ", ".join(
-        (
-            "Quality lint",
-            "per-language tests",
-            "Docker",
-            "Pages",
-            "release automation",
-            "security audit",
-        ),
+# Presentation order only. The catalog decides which entries are stable.
+INDEX_GROUPS = {
+    "Test Python": ("reusable-test-python", "run-pytest"),
+    "Test Node.js": ("reusable-test-node", "reusable-test-node-run", "run-vitest"),
+    "Test Rust": ("reusable-rust-test", "reusable-rust-test-run"),
+    "Test shell scripts": ("reusable-test-shell-run",),
+    "Test in browsers": ("reusable-test-e2e-playwright", "run-playwright"),
+    "Audit web pages": ("run-lighthouse",),
+    "Measure coverage": ("reusable-coverage",),
+    "Gate merges": ("reusable-all-checks-gate", "reusable-required-check"),
+    "Build Docker images": (
+        "reusable-docker-multiplatform-validate",
+        "reusable-docker-multiplatform",
     ),
-    Kind.COMPOSITE_ACTION: (
-        "Setup, security/egress, testing, coverage, publishing, release, PR comments"
-    ),
+    "Open a release PR": ("reusable-release-version-pr",),
+    "Upload a release SBOM": ("reusable-sbom-release-upload",),
+    "Recover a release": ("reusable-release-recover-plan", "reusable-release-recover"),
 }
-LIBRARIES_ROW = (
-    "| Shell libraries | [docs/libraries/](docs/libraries/README.md) | — "
-    "| Logging, GitHub Actions helpers, installers, release/changelog, "
-    "coverage parsing |"
-)
 TIER_MEANING = {
     Tier.STABLE: (
         "Green from the external consumer fixture at a commit on `main`; the run "
@@ -128,12 +122,6 @@ DEPRECATIONS_INTRO = (
     "[known consumer](governance.md#known-consumers) still uses it, or an",
     "exception naming the approving issue is recorded",
     "([removal gate](governance.md#removal-gate)).",
-)
-INDEX_OUTRO = (
-    "Everything else is `preview`, `internal` or `deprecated`; tiers, evidence,",
-    "permissions, prerequisites and deprecations for every entry are in",
-    "[docs/catalog.md](docs/catalog.md). What each tier promises, how to pin and",
-    "when a deprecated input may be removed: [docs/governance.md](docs/governance.md).",
 )
 
 
@@ -560,43 +548,24 @@ def render_index(
     Returns:
         The block text without a trailing newline.
     """
-    entries: list[dict[str, Any]] = catalog["entries"]
+    stable = {
+        entry["id"]: f"[`{entry['id']}`](docs/catalog.md#{entry['id']})"
+        for entry in catalog["entries"]
+        if entry["tier"] == Tier.STABLE
+    }
     lines = [
         INDEX_BEGIN,
-        "<!-- markdownlint-disable MD013 -- component index table -->",
         "",
-        "| Area | Index | Support tiers | Highlights |",
-        "| ---- | ----- | ------------- | ---------- |",
+        "| Task | Stable workflows and actions |",
+        "| ---- | ---------------------------- |",
     ]
-    for kind in Kind:
-        tallies = []
-        for tier in Tier:
-            selected = ordered(entries=entries, kind=kind, tier=tier)
-            tallies.append(f"{len(selected)} {tier.value}")
-        counts = " · ".join(tallies)
-        total = sum(1 for e in entries if e["kind"] == kind)
-        label, link = KIND_INDEX[kind]
-        area = f"{KIND_TITLES[kind]} ({total})"
-        lines.append(
-            f"| {area} | [{label}]({link}) | {counts} | {KIND_HIGHLIGHTS[kind]} |",
-        )
-    lines += [
-        LIBRARIES_ROW,
-        "",
-        "Stable entry points, each green from the external consumer fixture:",
-        "",
-    ]
-    for kind in Kind:
-        stable = ordered(entries=entries, kind=kind, tier=Tier.STABLE)
-        links = ", ".join(f"[`{e['id']}`](docs/catalog.md#{e['id']})" for e in stable)
-        lines.append(f"- {KIND_TITLES[kind]}: {links or '—'}")
-    lines += [
-        "",
-        "<!-- markdownlint-enable MD013 -->",
-        "",
-        *INDEX_OUTRO,
-        INDEX_END,
-    ]
+    for task, ids in INDEX_GROUPS.items():
+        links = [stable.pop(key) for key in ids if key in stable]
+        if links:
+            lines.append(f"| {task} | {', '.join(links)} |")
+    # Keep newly promoted entries visible until they have a task label.
+    lines.extend(f"| Other | {link} |" for link in stable.values())
+    lines += ["", INDEX_END]
     return "\n".join(lines)
 
 

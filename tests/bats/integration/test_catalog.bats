@@ -388,7 +388,7 @@ entries["reusable-demo"]["package-managers"] = ["yarn"]'
 @test "catalog: a hand edit inside the README index block is reported as drift" {
 	local root
 	root="$(_fixture_root)"
-	sed -i.bak 's/^Stable entry points/Hand-edited entry points/' "${root}/README.md"
+	sed -i.bak 's/^| Task |/| Hand edit |/' "${root}/README.md"
 	run "${PY}" "${RENDER}" --check --repo-root "${root}"
 	assert_failure
 	assert_output --partial "ERROR: README.md is out of date"
@@ -400,9 +400,10 @@ entries["reusable-demo"]["package-managers"] = ["yarn"]'
 	run cat "${root}/README.md"
 	assert_output --partial "Intro stays put."
 	assert_output --partial "Outro stays put."
-	assert_output --partial "| Reusable workflows (1) | [docs/workflows/](docs/workflows/README.md) | 1 stable · 0 preview · 0 internal · 0 deprecated |"
-	assert_output --partial "- Reusable workflows: [\`reusable-demo\`](docs/catalog.md#reusable-demo)"
-	assert_output --partial "- Composite actions: —"
+	assert_output --partial "| Task | Stable workflows and actions |"
+	assert_output --partial '| Other | [`reusable-demo`](docs/catalog.md#reusable-demo) |'
+	refute_output --partial "demo-action"
+	refute_output --partial "detect-changes"
 }
 
 @test "catalog: render fails when the README markers are missing" {
