@@ -165,7 +165,8 @@ def runner_example(root: Path) -> list[str]:
     pin = next(
         line.strip()
         for line in workflow.read_text(encoding="utf-8").splitlines()
-        if "uses: step-security/harden-runner@" in line
+        if line.lstrip().startswith("uses:")
+        and line.partition(":")[2].lstrip().startswith("step-security/harden-runner@")
     )
     return [
         "## Consumer-owned jobs",
