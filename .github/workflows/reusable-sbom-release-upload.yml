@@ -861,7 +861,7 @@ jobs:
           REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
           SBOM_ARTIFACT_DIR: sbom-artifact
           SBOM_ARCHIVE: "true"
-          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/upload-sbom-release-assets.sh
       - name: Recheck harden-runner agent

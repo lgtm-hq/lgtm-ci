@@ -318,7 +318,7 @@ _upload_step() {
 
 @test "SBOM upload: cosign verification uses pinned tooling and the original archive" {
 	run _upload_step "Upload SBOM to GitHub Release"
-	assert_line '          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}'
+	assert_line "          WORKFLOW_REPOSITORY: \${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}"
 	assert_line '          WORKFLOW_SHA: ${{ job.workflow_sha }}'
 	assert_line '          SBOM_ARCHIVE: "true"'
 	run awk '/uses: sigstore\/cosign-installer@[a-f0-9]+ / { install = NR }
