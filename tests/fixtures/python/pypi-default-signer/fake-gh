@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Fake `gh attestation verify` for tests/python/test_pypi_default_signer.py.
+#
+# Applies gh's identity rules to FAKE_GH_LEDGER, one tab-separated line per
+# attestation: file basename, certificate SAN (the signing workflow), source
+# repository. The SAN must start with https://github.com/<signer-workflow>
+# (a host prefix is kept), else https://github.com/<signer-repo>/, else
+# https://github.com/<repo>/ when neither flag is given; the source repository
+# must equal --repo. Each call is appended to FAKE_GH_CALLS.
+set -euo pipefail
+
+printf '%s\n' "$*" >>"${FAKE_GH_CALLS:?FAKE_GH_CALLS is required}"
+if [[ "${1:-}" != attestation || "${2:-}" != verify || -z "${3:-}" ]]; then
+	echo "fake gh: only 'attestation verify <file>' is supported" >&2
+	exit 2
+fi
+file="$3"
+shift 3
+repo=""
+signer_workflow=""
+signer_repo=""
+while (($# > 0)); do
+	case "$1" in
+	--repo) repo="${2:-}" ;;
+	--signer-workflow) signer_workflow="${2:-}" ;;
+	--signer-repo) signer_repo="${2:-}" ;;
+	*)
+		echo "fake gh: unexpected argument $1" >&2
+		exit 2
+		;;
+	esac
+	shift 2
+done
+if [[ -z "$repo" ]]; then
+	echo "fake gh: --repo is required" >&2
+	exit 2
+fi
+if [[ -n "$signer_workflow" ]]; then
+	[[ "$signer_workflow" == github.com/* ]] || signer_workflow="github.com/${signer_workflow}"
+	prefix="https://${signer_workflow}"
+elif [[ -n "$signer_repo" ]]; then
+	prefix="https://github.com/${signer_repo}/"
+else
+	prefix="https://github.com/${repo}/"
+fi
+name="$(basename "$file")"
+while IFS=$'\t' read -r subject san source; do
+	if [[ "$subject" == "$name" && "$source" == "$repo" && "$san" == "$prefix"* ]]; then
+		exit 0
+	fi
+done <"${FAKE_GH_LEDGER:?FAKE_GH_LEDGER is required}"
+echo "fake gh: no attestation of ${name} from ${repo} signed by ${prefix}" >&2
+exit 1

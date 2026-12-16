@@ -222,3 +222,18 @@ YAML
 	assert_success
 	assert_output "        TOOLING_REF: \${{ inputs.tooling-ref }}"
 }
+
+@test "prepare-pypi-upload: an empty signer-workflow is documented as the build reusable (#1226)" {
+	local action="${PROJECT_ROOT}/.github/actions/prepare-pypi-upload/action.yml"
+	run awk '
+		/^  signer-workflow:/ { in_input = 1; next }
+		in_input && /^  [a-z]/ { in_input = 0 }
+		in_input { print }
+	' "$action"
+	assert_success
+	assert_output --partial "reusable-build-python-dist.yml"
+	assert_output --partial 'default: ""'
+	refute_output --partial "accepts any workflow"
+	run grep -F 'SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}' "$action"
+	assert_success
+}

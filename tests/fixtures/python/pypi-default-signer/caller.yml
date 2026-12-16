@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Test data for tests/python/test_pypi_default_signer.py (#1226); never run.
+# The documented Python release layout reduced to the two jobs that matter:
+# the build goes through reusable-build-python-dist.yml, and
+# prepare-pypi-upload requires attestations with no signer-workflow input.
+# There is no upload step, so nothing is ever published.
+---
+name: Fixture - PyPI default signer
+
+"on":
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pypi-build:
+    name: Build Python distribution
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml@<sha> # vX.Y.Z
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      artifact-name: python-dist
+
+  pypi-upload:
+    name: Prepare PyPI upload
+    needs: [pypi-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Prepare PyPI upload
+        id: prepare
+        uses: lgtm-hq/lgtm-ci/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
+        with:
+          artifact-name: python-dist
+          require-attestation: "true"

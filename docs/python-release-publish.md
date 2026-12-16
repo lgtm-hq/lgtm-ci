@@ -194,14 +194,42 @@ section 2). The layout is:
    There is no `continue-on-error`: an attestation failure fails the build and
    nothing is published. The job also writes `dist/SHA256SUMS`. The grants are
    requested statically, so a caller must grant them even with `attest: false`.
-2. `prepare-pypi-upload` verifies a valid attestation from the calling
-   repository for every distribution file (`require-attestation: true`, the
-   default; `signer-workflow` pins the signing workflow) and only then exposes
+2. `prepare-pypi-upload` verifies a valid attestation for every distribution
+   file (`require-attestation: true`, the default) and only then exposes
    `dist-path`. `SHA256SUMS` is staged beside `dist/` so twine never sees it.
+   Each attestation must name the calling repository as its source and be
+   signed by `signer-workflow`. See [Signer identity](#signer-identity).
 3. The caller's `pypa/gh-action-pypi-publish` step is the **last step of its
    job**. An irreversible write is never followed by a step that can fail;
    anything that must run after the upload belongs in a later job that
    `needs` it.
+
+### Signer identity
+
+A reusable workflow signs with its own identity, not the caller's. Every
+attestation `reusable-build-python-dist.yml` creates is signed by
+`lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml`, while its
+source repository is the caller. `prepare-pypi-upload` therefore runs
+
+```bash
+gh attestation verify <file> --repo <caller> \
+  --signer-workflow lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
+```
+
+when `signer-workflow` is omitted or empty, so the documented layout needs no
+signer input. It never falls back to `--signer-repo`, which would accept any
+workflow of the signer repository.
+
+Set `signer-workflow` only when another workflow attests the distributions:
+
+- a workflow of the calling repository, as `.github/workflows/<file>` (the
+  action prefixes the caller) or `owner/repo/.github/workflows/<file>`;
+- a fork or a copy under another namespace, as the path of its own
+  `reusable-build-python-dist.yml`.
+
+An attestation signed by any other workflow, or built from another
+repository, fails verification and nothing is uploaded. Callers that pass the
+build reusable explicitly keep working; the input can be removed.
 
 The former layout, a caller-level `attest-build-provenance` step with
 `continue-on-error: true` after the upload, is withdrawn: once the upload has

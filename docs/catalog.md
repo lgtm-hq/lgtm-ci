@@ -1856,6 +1856,7 @@ Download a workflow artifact, optionally validate with twine, and expose dist me
 - Copies `.github/actions`, `scripts` and `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)
 - `tooling-ref` is ignored: the tooling is always that of the `uses:` pin, and a differing value is reported as a warning (#1451)
 - Use from a fork or mirror and on GitHub Enterprise Server is covered by tests of the runner's `_actions` layout only; no live run from either yet (#1451)
+- An empty `signer-workflow` (the default) requires attestations signed by `lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml`; a fork, a copy under another namespace or a caller attesting in its own workflow sets `signer-workflow`. Default verification is proven by local simulation only, not by a live consumer run (#1226)
 
 #### `publish-gem`
 

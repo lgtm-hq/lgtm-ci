@@ -519,9 +519,92 @@ EOF
 	assert_output --partial "All 2 distribution file(s) carry a valid attestation"
 	run cat "${BATS_TEST_TMPDIR}/bin/.calls"
 	assert_output --partial "--repo lgtm-hq/example"
-	refute_output --partial "--signer-workflow"
 	run grep 'attestations-verified=2' "$GITHUB_OUTPUT"
 	assert_success
+}
+
+# The signer the build reusable's attestations carry (#1226).
+BUILD_SIGNER="lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml"
+
+@test "python-dist verify-attestations: an unset signer pins the build reusable, never --signer-repo" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	unset SIGNER_WORKFLOW
+	GITHUB_REPOSITORY=lgtm-hq/example STEP=verify-attestations \
+		run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+	assert_success
+	assert_output --partial "signed by ${BUILD_SIGNER}"
+	run cat "${BATS_TEST_TMPDIR}/bin/.calls"
+	assert_line "attestation verify dist/pkg-1.0.0-py3-none-any.whl --repo lgtm-hq/example --signer-workflow ${BUILD_SIGNER}"
+	assert_line "attestation verify dist/pkg-1.0.0.tar.gz --repo lgtm-hq/example --signer-workflow ${BUILD_SIGNER}"
+	refute_output --partial "--signer-repo"
+}
+
+@test "python-dist verify-attestations: an explicitly empty or blank signer pins the build reusable" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	local value
+	for value in "" " " $'\t '; do
+		rm -f "${BATS_TEST_TMPDIR}/bin/.calls"
+		GITHUB_REPOSITORY=lgtm-hq/example SIGNER_WORKFLOW="$value" STEP=verify-attestations \
+			run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+		assert_success
+		run grep -c -- "--repo lgtm-hq/example --signer-workflow ${BUILD_SIGNER}\$" "${BATS_TEST_TMPDIR}/bin/.calls"
+		assert_output "2"
+	done
+}
+
+@test "python-dist verify-attestations: qualifies a bare caller workflow path with the caller" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	local value
+	for value in ".github/workflows/publish.yml" "/.github/workflows/publish.yml"; do
+		rm -f "${BATS_TEST_TMPDIR}/bin/.calls"
+		GITHUB_REPOSITORY=lgtm-hq/example SIGNER_WORKFLOW="$value" STEP=verify-attestations \
+			run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+		assert_success
+		run grep -c -- "--signer-workflow lgtm-hq/example/.github/workflows/publish.yml\$" "${BATS_TEST_TMPDIR}/bin/.calls"
+		assert_output "2"
+	done
+}
+
+@test "python-dist verify-attestations: passes a host-qualified signer through unchanged" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	GITHUB_REPOSITORY=lgtm-hq/example \
+		SIGNER_WORKFLOW=github.com/other-org/builder/.github/workflows/build.yml \
+		STEP=verify-attestations run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/bin/.calls"
+	assert_output --partial "--repo lgtm-hq/example --signer-workflow github.com/other-org/builder/.github/workflows/build.yml"
+	refute_output --partial "${BUILD_SIGNER}"
+}
+
+@test "python-dist verify-attestations: rejects a signer that names no workflow path before calling gh" {
+	_make_dist
+	_mock_gh_attestation $'pkg-1.0.0-py3-none-any.whl\npkg-1.0.0.tar.gz'
+	local value
+	for value in "publish.yml" "lgtm-hq/example" ".github/workflows/" "lgtm-hq/.github/workflows/publish.yml"; do
+		GITHUB_REPOSITORY=lgtm-hq/example SIGNER_WORKFLOW="$value" STEP=verify-attestations \
+			run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+		assert_failure
+		assert_output --partial "must be .github/workflows/<file> or [host/]owner/repo/.github/workflows/<file>"
+	done
+	[ ! -e "${BATS_TEST_TMPDIR}/bin/.calls" ]
+	run grep 'attestations-verified=' "$GITHUB_OUTPUT"
+	assert_failure
+}
+
+@test "python-dist verify-attestations: a wrong-signer rejection names the signer and sets no count" {
+	_make_dist
+	_mock_gh_attestation ''
+	GITHUB_REPOSITORY=lgtm-hq/example STEP=verify-attestations \
+		run bash "${PROJECT_ROOT}/scripts/ci/actions/python-dist.sh"
+	assert_failure
+	assert_output --partial "No valid attestation for dist/pkg-1.0.0.tar.gz (repo lgtm-hq/example, signer ${BUILD_SIGNER})"
+	assert_output --partial "2 of 2 distribution file(s) lack a valid attestation"
+	run grep 'attestations-verified=' "$GITHUB_OUTPUT"
+	assert_failure
 }
 
 @test "python-dist verify-attestations: fails closed when one file lacks an attestation" {
