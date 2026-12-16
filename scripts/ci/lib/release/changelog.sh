@@ -51,13 +51,15 @@ wrap_changelog_line() {
 	printf '%s' "${out}${current}"
 }
 
-# Escape tag openers in prose. Skip Markdown escapes in pairs and consume
-# angle destinations after ]( before scanning for tags. Bare URLs containing
-# placeholders still need code spans since GFM can absorb the backslash.
+# Escape tag openers in prose. Skip Markdown escapes in pairs, preserve
+# complete inline links with angle-bracketed destinations, and scan inside
+# escaped HTML tags so nested angle brackets in quoted attributes are escaped
+# too. Bare URLs containing placeholders still need code spans since GFM can
+# absorb the backslash.
 escape_changelog_html() {
 	awk '
 		{
-			while (match($0, /\\<!--|\\[\\`<]|`+|\]\([[:space:]]*<[^<>]*>|<[!?]|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]][^<>]*)?\/?>/)) {
+			while (match($0, /\\<!--|\\[\\`<[]|`+|\[[^][`<]*\]\([[:space:]]*<[^<>]*>([[:space:]]+("[^"]*"|\047[^\047]*\047))?[[:space:]]*\)|<[!?]|<\/?[A-Za-z][A-Za-z0-9-]*([[:space:]]+("[^"]*"|\047[^\047]*\047|[^<>"\047])*)?\/?>/)) {
 				printf "%s", substr($0, 1, RSTART - 1)
 				token = substr($0, RSTART, RLENGTH)
 				$0 = substr($0, RSTART + RLENGTH)
@@ -69,7 +71,9 @@ escape_changelog_html() {
 					if ($0 !~ /^[^<>[:space:]@]*@[A-Za-z0-9.-]+>/)
 						token = "&lt;" substr(token, 2)
 				} else if (token ~ /^</) {
-					printf "\\"
+					printf "\\<"
+					$0 = substr(token, 2) $0
+					continue
 				} else if (token ~ /^`/) {
 					# Only a run of exactly the same length closes a code span.
 					# An unmatched opener is literal and protects nothing.

@@ -122,6 +122,17 @@ teardown() {
 	assert_output '- see [guide](<guide>) or [alt]( <alt> ) and (\<raw>)'
 }
 
+@test "format_commit_entry: escapes malformed links and HTML tags with quoted angle brackets" {
+	source "$LIB_DIR/release/changelog.sh"
+	run format_commit_entry abc1234 fix "" 'a](<b>) and [x](<b> and [y](<i>bold</i>) and \[z](<b>)' simple
+	assert_success
+	assert_output '- a](\<b>) and [x](\<b> and [y](\<i>bold\</i>) and \[z](\<b>)'
+
+	run format_commit_entry abc1234 fix "" '<span title="<name>"> and <span title='\''<alt>'\''>' simple
+	assert_success
+	assert_output '- \<span title="\<name>"> and \<span title='\''\<alt>'\''>'
+}
+
 # =============================================================================
 # Line-wrapping tests (issue #417)
 # =============================================================================
