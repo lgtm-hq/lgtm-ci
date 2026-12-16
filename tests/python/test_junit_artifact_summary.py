@@ -513,13 +513,29 @@ def test_download_uses_the_pinned_action(workflow: dict[Any, Any]) -> None:
     assert_that(junit["with"]).is_equal_to(
         {
             "pattern": "${{ inputs.junit-artifact }}",
-            "path": "junit-download",
+            # A new directory under runner.temp, never the checkout (#1787).
+            "path": "${{ steps.junit-dir.outputs.path }}",
             "merge-multiple": False,
         },
     )
     assert_that(junit["if"]).contains(
         "inputs.junit-artifact != ''",
         "inputs.results-artifact-pattern == ''",
+        "steps.junit-dir.outputs.path != ''",
+    )
+    make_dir = _step(workflow, "Create JUnit download directory")
+    assert_that(make_dir).contains_entry(
+        {"id": "junit-dir"},
+        {"env": {"DOWNLOAD_LABEL": "junit"}},
+        {
+            "run": (
+                "bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh"
+            ),
+        },
+    )
+    names = [step.get("name") for step in _steps(workflow)]
+    assert_that(names.index("Create JUnit download directory")).is_equal_to(
+        names.index(JUNIT_DOWNLOAD) - 1,
     )
 
 
@@ -546,7 +562,13 @@ def test_renderer_receives_the_junit_directory(workflow: dict[Any, Any]) -> None
     """The render step gets the download directory and the glob."""
     env = _step(workflow, "Generate test run summary")["env"]
     assert_that(env).contains_entry(
-        {"JUNIT_DIR": "${{ inputs.junit-artifact != '' && 'junit-download' || '' }}"},
+        {
+            "JUNIT_DIR": (
+                "${{ inputs.junit-artifact != '' "
+                "&& steps.junit-dir.outputs.path || '' }}"
+            ),
+        },
+        {"JUNIT_ARTIFACT": "${{ inputs.junit-artifact }}"},
         {"JUNIT_PATH": "${{ inputs.junit-path }}"},
     )
 

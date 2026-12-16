@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import json
 import os
 import re
 import shutil
@@ -56,6 +57,8 @@ _INERT_SCRIPTS = {"scripts/ci/actions/post-pr-comment.sh"}
 RICH_COVERAGE = "Generate rich coverage summary"
 COVERAGE_DOWNLOAD = "Download coverage artifact"
 RESULTS_DOWNLOAD = "Download results documents"
+JUNIT_DOWNLOAD = "Download JUnit reports"
+_BY_PATTERN = (RESULTS_DOWNLOAD, JUNIT_DOWNLOAD)
 POST_FILE = "Publish test summary from file"
 POST_TABLE = "Publish test summary from coverage table"
 
@@ -228,12 +231,17 @@ class _Job:
     root: Path
     artifacts: Mapping[str, Mapping[str, Path]]
     run: Run
+    checkout: Mapping[str, Path]
     workdir: Path = field(init=False)
 
     def __post_init__(self) -> None:
         self.workdir = self.root / "checkout"
         self.workdir.mkdir(parents=True)
         (self.root / "runner-temp").mkdir()
+        # Files the caller's checkout already holds (committed or stale).
+        for relative, source in self.checkout.items():
+            (self.workdir / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, self.workdir / relative)
 
     def environment(self, env: Mapping[str, Any], outputs: Path) -> dict[str, str]:
         """Render a step's ``env:`` plus what the runner always provides."""
@@ -264,7 +272,8 @@ class _Job:
     def download(self, entry: Mapping[str, Any], by_pattern: bool) -> bool:
         """Simulate download-artifact over this run's uploads."""
         options = entry["with"]
-        target = Path(string(render(options["path"], self.run.context)))
+        # A relative path is the checkout, as on the runner.
+        target = self.workdir / string(render(options["path"], self.run.context))
         wanted = string(
             render(options["pattern" if by_pattern else "name"], self.run.context)
         )
@@ -320,8 +329,8 @@ def _run_step(
     """Run one admitted publisher step; return whether it passed and its outputs."""
     name = str(entry.get("name", ""))
     outputs = job.root / f"step-{index}.out"
-    if name in (COVERAGE_DOWNLOAD, RESULTS_DOWNLOAD):
-        return job.download(entry, by_pattern=name == RESULTS_DOWNLOAD), {}
+    if name == COVERAGE_DOWNLOAD or name in _BY_PATTERN:
+        return job.download(entry, by_pattern=name in _BY_PATTERN), {}
     if name == RICH_COVERAGE:
         return job.rich_coverage(entry, outputs)
     if name == POST_FILE:
@@ -348,6 +357,7 @@ def _driven(entry: Mapping[str, Any]) -> bool:
     if entry.get("name") in (
         COVERAGE_DOWNLOAD,
         RESULTS_DOWNLOAD,
+        JUNIT_DOWNLOAD,
         RICH_COVERAGE,
         POST_FILE,
         POST_TABLE,
@@ -369,6 +379,7 @@ def _publisher_steps() -> list[dict[str, Any]]:
         RICH_COVERAGE,
         COVERAGE_DOWNLOAD,
         RESULTS_DOWNLOAD,
+        JUNIT_DOWNLOAD,
         POST_FILE,
         POST_TABLE,
     } - names
@@ -382,22 +393,45 @@ def run_publisher(
     facade: str,
     context: Mapping[str, Any],
     artifacts: Mapping[str, Mapping[str, Path]],
+    checkout: Mapping[str, Path] | None = None,
 ) -> Run | None:
     """Run ``facade``'s comment job; None when its ``if:`` does not admit ``context``.
 
     ``artifacts`` maps each artifact this run uploaded to its files
-    (path inside the artifact: source file).
+    (path inside the artifact: source file); ``checkout`` maps files the
+    caller's checkout already holds to their source.
     """
     caller = publisher_job(facade)
     if not admitted(caller.get("if"), context):
         return None
+    return run_caller(root, caller, context, artifacts, checkout)
+
+
+def run_direct(
+    root: Path,
+    given: Mapping[str, Any],
+    artifacts: Mapping[str, Mapping[str, Path]],
+    checkout: Mapping[str, Path] | None = None,
+) -> Run:
+    """Run the publisher as a direct caller's job with ``with: given`` would."""
+    return run_caller(root, {"with": dict(given)}, PULL_REQUEST, artifacts, checkout)
+
+
+def run_caller(
+    root: Path,
+    caller: Mapping[str, Any],
+    context: Mapping[str, Any],
+    artifacts: Mapping[str, Mapping[str, Path]],
+    checkout: Mapping[str, Path] | None = None,
+) -> Run:
+    """Run the publisher's steps for an admitted caller job ``caller``."""
     run = Run()
     run.context = (
         publisher_inputs(caller, context)
         | dict(PULL_REQUEST)
         | {"job.status": "success", "runner.temp": str(root / "runner-temp")}
     )
-    job = _Job(root=root, artifacts=artifacts, run=run)
+    job = _Job(root=root, artifacts=artifacts, run=run, checkout=checkout or {})
     for index, entry in enumerate(_publisher_steps()):
         if not _driven(entry):
             # Hardening, checkouts and the PR lookup: nothing here reads them.
@@ -455,3 +489,25 @@ def run_script_step(
     )
     # Workflow commands such as ::error go to stdout as often as stderr.
     return process.returncode, read_outputs(outputs), process.stdout + process.stderr
+
+
+def istanbul_summary(directory: Path, percent: int) -> Path:
+    """Write an Istanbul coverage summary at ``percent`` on every metric."""
+    covered = {"total": 10, "covered": percent // 10, "skipped": 0, "pct": percent}
+    path = directory / f"istanbul-{percent}.json"
+    metrics = ("lines", "statements", "functions", "branches")
+    path.write_text(
+        json.dumps({"total": dict.fromkeys(metrics, covered)}), encoding="utf-8"
+    )
+    return path
+
+
+def assert_no_post(run: Run, *errors: str) -> None:
+    """The job failed with ``errors`` in its log and posted nothing."""
+    if not run.failed or run.posted_by:
+        raise WiringError(
+            f"expected a failed job and no post, got {run.posted_by!r}:\n{run.stderr}"
+        )
+    missing = [error for error in errors if error not in run.stderr]
+    if missing:
+        raise WiringError(f"log lacks {missing!r}:\n{run.stderr}")

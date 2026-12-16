@@ -185,8 +185,61 @@ SH
 		run cat "$GITHUB_OUTPUT"
 		assert_output "history-summary=results unavailable"
 		run cat state
-		assert_output "none"
+		assert_output "$(printf 'state=none\nverdict=none')"
 	done
+}
+
+@test "render-test-summary: omitted counts are no counts, given zeroes are measured (#1787)" {
+	: >"$GITHUB_OUTPUT"
+	run env TESTS_PASSED= TESTS_FAILED= TESTS_TOTAL= RESULTS_STATE_FILE=state TEST_SUITE_NAME=x \
+		JOB_RESULT=failure COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md 'Status: ❌ FAILED'
+	assert_file_contains_literal out.md 'reported no test counts'
+	assert_file_not_contains out.md '| **Total** |'
+	run cat "$GITHUB_OUTPUT"
+	assert_output "history-summary=results unavailable"
+	run cat state
+	assert_output "$(printf 'state=none\nverdict=none')"
+	: >"$GITHUB_OUTPUT"
+	run env TESTS_PASSED=0 TESTS_FAILED=0 TESTS_TOTAL=0 RESULTS_STATE_FILE=state TEST_SUITE_NAME=x \
+		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	assert_file_contains_literal out.md 'No tests ran'
+	assert_file_contains_literal out.md '| **Total** | **0** |'
+	run cat "$GITHUB_OUTPUT"
+	assert_output "history-summary=0 tests"
+	run cat state
+	assert_output "$(printf 'state=ok\nverdict=none')"
+}
+
+@test "render-test-summary: the verdict follows the counts, not the job result (#1787)" {
+	run env TESTS_PASSED=2 TESTS_FAILED=1 TESTS_TOTAL=3 RESULTS_STATE_FILE=state TEST_SUITE_NAME=x \
+		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cat state
+	assert_output "$(printf 'state=ok\nverdict=failed')"
+	run env TESTS_PASSED=3 TESTS_FAILED=0 TESTS_TOTAL=3 RESULTS_STATE_FILE=state TEST_SUITE_NAME=x \
+		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	run cat state
+	assert_output "$(printf 'state=ok\nverdict=passed')"
+	mkdir -p legs/x-results
+	cp "${PROJECT_ROOT}/tests/fixtures/results/valid-full.json" legs/x-results/results.json
+	run env RESULTS_STATE_FILE=state RESULTS_DIR=legs RESULTS_ARTIFACT_PATTERN=x-results TEST_SUITE_NAME=x \
+		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
+	assert_success
+	run cat state
+	assert_output "$(printf 'state=ok\nverdict=failed')"
+}
+
+@test "render-test-summary: junit-artifact without its download directory fails (#1787)" {
+	mkdir -p junit-download/reports
+	printf '<testsuite tests="1"><testcase name="t"/></testsuite>\n' >junit-download/reports/report.xml
+	run env JUNIT_ARTIFACT=reports JUNIT_DIR= TEST_SUITE_NAME=x JOB_RESULT=success COMMENT_OUTPUT=out.md \
+		bash "$ACTIONS/render-test-summary.sh"
+	assert_failure
+	assert_output --partial "::error title=JUnit directory missing::"
+	assert_file_not_exists out.md
 }
 
 @test "render-test-summary: TEST_COUNTS_UNAVAILABLE with a results or JUnit source fails (#1787)" {
@@ -197,17 +250,17 @@ SH
 	assert_file_not_exists out.md
 }
 
-@test "render-test-summary: RESULTS_STATE_FILE says ok, unavailable or error, outputs unchanged (#1787)" {
+@test "render-test-summary: RESULTS_STATE_FILE gives the state and verdict, outputs unchanged (#1787)" {
 	run env RESULTS_STATE_FILE=state TESTS_PASSED=3 TESTS_TOTAL=3 TEST_SUITE_NAME=x JOB_RESULT=success \
 		COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	run cat state
-	assert_output "ok"
+	assert_output "$(printf 'state=ok\nverdict=passed')"
 	run env RESULTS_STATE_FILE=state RESULTS_DIR=absent RESULTS_ARTIFACT_PATTERN=x-results TEST_SUITE_NAME=x \
 		JOB_RESULT=cancelled COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	run cat state
-	assert_output "unavailable"
+	assert_output "$(printf 'state=unavailable\nverdict=none')"
 	mkdir -p legs/x-results
 	cp "${PROJECT_ROOT}/tests/fixtures/results/valid-error-no-tests.json" legs/x-results/results.json
 	: >"$GITHUB_OUTPUT"
@@ -215,7 +268,7 @@ SH
 		JOB_RESULT=success COMMENT_OUTPUT=out.md bash "$ACTIONS/render-test-summary.sh"
 	assert_success
 	run cat state
-	assert_output "error"
+	assert_output "$(printf 'state=error\nverdict=none')"
 	run grep -c results-state "$GITHUB_OUTPUT"
 	assert_output "0"
 }

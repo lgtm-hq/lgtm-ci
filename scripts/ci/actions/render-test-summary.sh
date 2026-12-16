@@ -20,7 +20,14 @@
 #                       is an error. COVERAGE_PERCENT still applies (a JUnit
 #                       report carries no coverage).
 #                       With none of the three set the legacy TESTS_* /
-#                       COVERAGE_PERCENT environment is rendered as before
+#                       COVERAGE_PERCENT environment is rendered as before,
+#                       unless TESTS_PASSED, TESTS_FAILED and TESTS_TOTAL are
+#                       all empty: no counts were given, which renders as
+#                       TEST_COUNTS_UNAVAILABLE does (#1787). A given 0 is a
+#                       measured zero and renders as one
+#   JUNIT_ARTIFACT      (optional) The junit-artifact input: set with an empty
+#                       JUNIT_DIR it fails, as the download directory was not
+#                       created (#1787)
 #   EXPECTED_COUNT      (optional) Number of legs RESULTS_DIR (or JUNIT_DIR
 #                       artifacts) must contain
 #   RESULTS_ARTIFACT_PATTERN, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA
@@ -43,12 +50,14 @@
 #                       the counts are unavailable instead of rendering the
 #                       TESTS_* inputs, so no total or zero-count history is
 #                       shown; with any of them set it is an error
-#   RESULTS_STATE_FILE  (optional) Where to write the results state: ok, none
-#                       (TEST_COUNTS_UNAVAILABLE), unavailable (no results
-#                       artifact) or error (a document without real counts).
-#                       compose-coverage-summary.sh reads it to decide whether
-#                       the producer's status must be shown above a rich
-#                       coverage table (#1787)
+#   RESULTS_STATE_FILE  (optional) Where to write two lines for
+#                       compose-coverage-summary.sh (#1787), which decides
+#                       from them whether the test summary must be shown above
+#                       a rich coverage table: state=ok, none (no counts
+#                       given), unavailable (no results artifact) or error (a
+#                       document without real counts); and verdict=passed
+#                       (counts with tests run and none failed), failed (a
+#                       failed count or a failed document) or none
 #   TESTS_TOTAL_EXCLUDES_SKIPPED  "true": the total is passed + failed
 #                       (the Rust reusable's historical total), so no Other
 #                       row shows; the comment's Total row is still the sum
@@ -121,7 +130,7 @@ _identity() {
 # reason shown.
 _render_without_counts() {
 	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
-	_results_state "$1"
+	_results_state "$1" none
 	TESTS_PASSED=0 TESTS_FAILED=0 TESTS_SKIPPED=0 TESTS_TOTAL=0 TESTS_XFAILED="" TESTS_XPASSED="" \
 		COVERAGE_PERCENT="" RESULTS_INCOMPLETE="" RESULTS_PARSE_STATUS="ok" \
 		RESULTS_UNAVAILABLE="$2" JOB_RESULT="$result" \
@@ -147,15 +156,38 @@ render_no_counts() {
 	_render_without_counts none "${why} and it reported no test counts"
 }
 
-# The results state for the publisher (#1787); see the header. A file of its
-# own, so the step's outputs stay as they were.
+# The results state and test verdict for the publisher (#1787); see the
+# header. A file of its own, so the step's outputs stay as they were.
 _results_state() {
-	[[ -z "${RESULTS_STATE_FILE:-}" ]] || printf '%s\n' "$1" >"$RESULTS_STATE_FILE"
+	[[ -z "${RESULTS_STATE_FILE:-}" ]] || printf 'state=%s\nverdict=%s\n' "$1" "$2" >"$RESULTS_STATE_FILE"
+}
+
+# The verdict over counts: failed when any failed, passed when tests ran and
+# none failed, none otherwise (no tests, or a count that is not a number).
+_count_verdict() {
+	local failed="${1:-0}" total="${2:-0}"
+	if [[ ! "$failed" =~ ^[0-9]{1,9}$ ]]; then
+		printf 'none'
+	elif ((10#$failed > 0)); then
+		printf 'failed'
+	elif [[ "$total" =~ ^[0-9]{1,9}$ ]] && ((10#$total > 0)); then
+		printf 'passed'
+	else
+		printf 'none'
+	fi
 }
 
 if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" && (-n "$RESULTS_FILE" || -n "$RESULTS_DIR" || -n "$JUNIT_DIR") ]]; then
 	echo "::error title=conflicting test summary sources::test-counts-unavailable cannot be" \
 		"set together with results-artifact-pattern or junit-artifact" >&2
+	exit 1
+fi
+
+# A JUnit source names reports to count (#1787): without the fresh download
+# directory, nothing may be read from the checkout instead.
+if [[ -n "${JUNIT_ARTIFACT:-}" && -z "$JUNIT_DIR" ]]; then
+	echo "::error title=JUnit directory missing::junit-artifact is set but JUNIT_DIR is" \
+		"empty: the JUnit download directory was not created" >&2
 	exit 1
 fi
 
@@ -173,7 +205,11 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 			"but RESULTS_DIR is empty: the results download directory was not created" >&2
 		exit 1
 	fi
-	if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" ]]; then
+	# No counts given at all (#1787): the publisher's count inputs default to
+	# empty, so this is checked before anything reads them as numbers. A given
+	# 0 is a measured zero.
+	if [[ "${TEST_COUNTS_UNAVAILABLE:-}" == "true" ||
+		(-z "${TESTS_PASSED:-}" && -z "${TESTS_FAILED:-}" && -z "${TESTS_TOTAL:-}") ]]; then
 		render_no_counts
 	fi
 	# Legacy direct callers of reusable-publish-test-summary.yml still pass
@@ -182,7 +218,7 @@ if [[ -z "$RESULTS_FILE" && -z "$RESULTS_DIR" && -z "$JUNIT_DIR" ]]; then
 	# environment (GITHUB_ENV) must not reach the generator (#1702), nor
 	# may a RESULTS_UNEXPECTED_PASSES_FILE (#1831).
 	unset RESULTS_EXPECTED_FAILURES_FILE RESULTS_UNEXPECTED_PASSES_FILE
-	_results_state ok
+	_results_state ok "$(_count_verdict "${TESTS_FAILED:-}" "${TESTS_TOTAL:-}")"
 	exec bash "$SCRIPT_DIR/generate-test-summary.sh"
 fi
 
@@ -387,10 +423,18 @@ export RESULTS_INCOMPLETE
 # An errored document (missing or invalid native report) carries no real counts.
 if [[ "$RESULTS_STATUS" == "error" ]]; then
 	RESULTS_PARSE_STATUS="error"
-	_results_state error
+	_results_state error none
 else
 	RESULTS_PARSE_STATUS="ok"
-	_results_state ok
+	# A failed document fails the verdict even with no failed count; a
+	# cut-short run has no verdict over its partial counts.
+	verdict="$(_count_verdict "$TESTS_FAILED" "$TESTS_TOTAL")"
+	if [[ "$RESULTS_STATUS" == "failed" ]]; then
+		verdict="failed"
+	elif [[ -n "$RESULTS_INCOMPLETE" || "$RESULTS_STATUS" != "passed" ]] && [[ "$verdict" == "passed" ]]; then
+		verdict="none"
+	fi
+	_results_state ok "$verdict"
 fi
 export RESULTS_PARSE_STATUS
 export TESTS_PASSED TESTS_FAILED TESTS_SKIPPED TESTS_TOTAL COVERAGE_PERCENT

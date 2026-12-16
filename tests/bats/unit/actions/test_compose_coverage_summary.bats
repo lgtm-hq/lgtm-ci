@@ -23,23 +23,52 @@ teardown() {
 	teardown_temp_dir
 }
 
-@test "compose-coverage-summary.sh: a passed producer with real or no counts keeps the table alone" {
-	local state
-	for state in ok none; do
-		printf '%s\n' "$state" >"$RESULTS_STATE_FILE"
-		: >"$GITHUB_OUTPUT"
-		JOB_RESULT=success run bash "$SCRIPT"
-		assert_success
-		run cat "$GITHUB_OUTPUT"
-		assert_output "mode=coverage"
-	done
+# state_file STATE VERDICT: what render-test-summary.sh writes.
+state_file() {
+	printf 'state=%s\nverdict=%s\n' "$1" "$2" >"$RESULTS_STATE_FILE"
+}
+
+@test "compose-coverage-summary.sh: only success with real, passing counts keeps the table alone" {
+	state_file ok passed
+	JOB_RESULT=success run bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "mode=coverage"
 	run grep -c 'Code Coverage Report' "$COMMENT_OUTPUT"
 	assert_output "0"
 }
 
+@test "compose-coverage-summary.sh: failed tests behind a green job go above the table" {
+	printf '### 📊 Status: ❌ FAILED\n\n| Failed | 2 |\n' >"$TEST_SUMMARY_FILE"
+	state_file ok failed
+	JOB_RESULT=success run bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "mode=combined"
+	run cat "$COMMENT_OUTPUT"
+	assert_line --index 0 "### 📊 Status: ❌ FAILED"
+	assert_output --partial "| Failed | 2 |"
+	assert_output --partial "### 📊 Coverage status: ✅ PASSED"
+	refute_output --partial "### 📊 Status: ✅ PASSED"
+}
+
+@test "compose-coverage-summary.sh: no counts (none) after success keeps the notice above the table" {
+	printf '### 📊 Status: ⚠️ NO COUNTS\n\nthe test job passed and it reported no test counts\n' \
+		>"$TEST_SUMMARY_FILE"
+	state_file none none
+	JOB_RESULT=success run bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "mode=combined"
+	run cat "$COMMENT_OUTPUT"
+	assert_line --index 0 "### 📊 Status: ⚠️ NO COUNTS"
+	assert_output --partial "reported no test counts"
+	assert_output --partial "### 📊 Coverage status: ✅ PASSED"
+}
+
 @test "compose-coverage-summary.sh: a failed or cancelled producer goes above the table" {
 	local result
-	printf 'ok\n' >"$RESULTS_STATE_FILE"
+	state_file ok passed
 	for result in failure cancelled skipped; do
 		printf '### 📊 Status: %s\n' "$result" >"$TEST_SUMMARY_FILE"
 		: >"$GITHUB_OUTPUT"
@@ -55,11 +84,12 @@ teardown() {
 	done
 }
 
-@test "compose-coverage-summary.sh: missing or countless results after success are not hidden" {
-	local state
-	for state in unavailable error ""; do
+@test "compose-coverage-summary.sh: missing, countless or unverified results after success are not hidden" {
+	local pair
+	for pair in "unavailable none" "error none" "ok none" "ok " " passed"; do
 		printf '### 📊 Status: ⚠️ NO COUNTS\n' >"$TEST_SUMMARY_FILE"
-		printf '%s' "$state" >"$RESULTS_STATE_FILE"
+		# "state verdict", either side possibly empty.
+		state_file "${pair% *}" "${pair#* }"
 		: >"$GITHUB_OUTPUT"
 		JOB_RESULT=success run bash "$SCRIPT"
 		assert_success
@@ -70,7 +100,7 @@ teardown() {
 	done
 }
 
-@test "compose-coverage-summary.sh: a state file that is missing reads as not ok" {
+@test "compose-coverage-summary.sh: a state file that is missing reads as not passing" {
 	rm -f "$RESULTS_STATE_FILE"
 	JOB_RESULT=success run bash "$SCRIPT"
 	assert_success
@@ -80,7 +110,8 @@ teardown() {
 
 @test "compose-coverage-summary.sh: no rendered test summary fails rather than posting the table alone" {
 	: >"$TEST_SUMMARY_FILE"
-	JOB_RESULT=failure run bash "$SCRIPT"
+	state_file ok failed
+	JOB_RESULT=success run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error title=test summary missing::"
 	run cat "$GITHUB_OUTPUT"

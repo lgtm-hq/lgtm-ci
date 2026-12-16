@@ -15,24 +15,33 @@ on:
       tests-passed:
         description: >-
           Number of tests passed. Ignored with results-artifact-pattern or
-          junit-artifact
+          junit-artifact. Empty (the default) with tests-passed,
+          tests-failed and tests-total all empty means no counts were given:
+          the comment keeps job-result and says the counts are unavailable,
+          as test-counts-unavailable does (#1787). "0" is a measured zero
         required: false
         type: string
-        default: "0"
+        default: ""
       tests-failed:
         description: >-
           Number of tests failed. Ignored with results-artifact-pattern or
-          junit-artifact
+          junit-artifact. Empty (the default) with tests-passed,
+          tests-failed and tests-total all empty means no counts were given:
+          the comment keeps job-result and says the counts are unavailable,
+          as test-counts-unavailable does (#1787). "0" is a measured zero
         required: false
         type: string
-        default: "0"
+        default: ""
       tests-total:
         description: >-
           Total number of tests. Ignored with results-artifact-pattern or
-          junit-artifact
+          junit-artifact. Empty (the default) with tests-passed,
+          tests-failed and tests-total all empty means no counts were given:
+          the comment keeps job-result and says the counts are unavailable,
+          as test-counts-unavailable does (#1787). "0" is a measured zero
         required: false
         type: string
-        default: "0"
+        default: ""
       tests-skipped:
         description: >-
           Number of tests skipped, digits only (empty: 0; any other value is
@@ -920,23 +929,40 @@ jobs:
       # matching artifact at all is decided by job-result (#1787).
       - name: Download results documents
         # Whatever renderer posts (#1787): a rich coverage table never stands
-        # in for the test results this caller named.
-        if: inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
+        # in for the test results this caller named. Never without the
+        # directory above: an empty path would download into the checkout.
+        if: >-
+          inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
+          && steps.results-dir.outputs.path != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.results-artifact-pattern }}
           path: ${{ steps.results-dir.outputs.path }}
           merge-multiple: false
-      # JUnit reports (#1686): one sub-directory per artifact, each read into
-      # one results.v1 leg by render-test-summary.sh.
-      - name: Download JUnit reports
+      # A new, empty directory under runner.temp for the JUnit download
+      # (#1787), as for the results above: a junit-download directory in the
+      # caller's checkout could hand the renderer reports the caller committed,
+      # in place of a missing upload or beside a partial one.
+      - name: Create JUnit download directory
+        id: junit-dir
         if: >-
           inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
           && inputs.prebuilt-test-summary-file == ''
+        shell: bash
+        env:
+          DOWNLOAD_LABEL: junit
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
+      # JUnit reports (#1686): one sub-directory per artifact, each read into
+      # one results.v1 leg by render-test-summary.sh. Never without the
+      # directory above.
+      - name: Download JUnit reports
+        if: >-
+          inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
+          && inputs.prebuilt-test-summary-file == '' && steps.junit-dir.outputs.path != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.junit-artifact }}
-          path: junit-download
+          path: ${{ steps.junit-dir.outputs.path }}
           merge-multiple: false
       # Runs beside a rich coverage table too (#1787): it validates the test
       # results (missing after success, malformed or miscounted fails the job)
@@ -949,7 +975,9 @@ jobs:
           # The directory the download step wrote into, never a path in the
           # caller's checkout (#1787).
           RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path || '' }}
-          JUNIT_DIR: ${{ inputs.junit-artifact != '' && 'junit-download' || '' }}
+          JUNIT_DIR: ${{ inputs.junit-artifact != '' && steps.junit-dir.outputs.path || '' }}
+          # Set with an empty JUNIT_DIR, the renderer fails (#1787).
+          JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
           JUNIT_PATH: ${{ inputs.junit-path }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
           # Identity of the expected results artifact, named when it is

@@ -508,9 +508,12 @@ def test_download_feeds_the_renderer_and_stays_strict(workflow: dict[Any, Any]) 
     )
     assert_that(download).does_not_contain_key("continue-on-error")
     make_dir = _step(workflow, RESULTS_DIR_STEP)
+    # The download also needs the directory's path (#1787): never the checkout.
+    assert_that(" ".join(str(download["if"]).split())).is_equal_to(
+        f"{make_dir['if']} && steps.results-dir.outputs.path != ''",
+    )
     assert_that(make_dir).contains_entry(
         {"id": "results-dir"},
-        {"if": download["if"]},
         {"shell": "bash"},
         {"run": f"bash .lgtm-ci-tooling/{MAKE_DIR.relative_to(PROJECT_ROOT)}"},
     )

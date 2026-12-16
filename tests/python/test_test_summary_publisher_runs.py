@@ -35,7 +35,9 @@ from publisher_run import (
     RUN_ID,
     SHA,
     Run,
+    assert_no_post,
     facade_context,
+    istanbul_summary,
     job_outputs,
     run_publisher,
     run_script_step,
@@ -66,22 +68,9 @@ def _results(fixture: str) -> dict[str, Path]:
     return {"results.json": RESULTS / fixture}
 
 
-def _istanbul(tmp_path: Path, percent: int) -> Path:
-    """Write an Istanbul coverage summary at ``percent`` on every metric."""
-    covered = {"total": 10, "covered": percent // 10, "skipped": 0, "pct": percent}
-    path = tmp_path / f"istanbul-{percent}.json"
-    metrics = ("lines", "statements", "functions", "branches")
-    path.write_text(
-        json.dumps({"total": dict.fromkeys(metrics, covered)}), encoding="utf-8"
-    )
-    return path
-
-
 def _assert_no_post(run: Run, *errors: str) -> None:
     """The job failed with ``errors`` in its log and posted nothing."""
-    assert_that(run.failed).described_as(run.stderr).is_true()
-    assert_that(run.stderr).contains(*errors)
-    assert_that(run.posted_by).is_empty()
+    assert_no_post(run, *errors)
 
 
 # E2E Playwright: one exact artifact, the producer's own result.
@@ -382,7 +371,7 @@ def _node_artifacts(
     leg = context | {"matrix.node-version": "22"}
     artifacts = {
         upload_name(NODE, "test-vitest", "Upload coverage for test summary", leg): {
-            "coverage/coverage-summary.json": _istanbul(tmp_path, percent),
+            "coverage/coverage-summary.json": istanbul_summary(tmp_path, percent),
         },
     }
     if results is not None:
@@ -565,7 +554,9 @@ def test_coverage_failure_after_collection_keeps_status_above_the_table(
     """With a merged report the table is shown, below the producer's failure."""
     context = _coverage_context("failure", "coverage/coverage-summary.json")
     artifacts = {
-        "coverage-report": {"coverage/coverage-summary.json": _istanbul(tmp_path, 100)},
+        "coverage-report": {
+            "coverage/coverage-summary.json": istanbul_summary(tmp_path, 100)
+        },
         "coverage-report-results": _results("valid-full.json"),
     }
     run = _ran(run_publisher(tmp_path, COVERAGE, context, artifacts))
@@ -637,7 +628,9 @@ def test_custom_node_failure_with_coverage_keeps_its_status_above_the_table(
         base | {"steps.aggregate.outputs.passed": "false"},
     )
     artifacts = {
-        "web-coverage": {"coverage/coverage-summary.json": _istanbul(tmp_path, 100)}
+        "web-coverage": {
+            "coverage/coverage-summary.json": istanbul_summary(tmp_path, 100)
+        }
     }
     run = _ran(run_publisher(tmp_path, NODE_CUSTOM, context, artifacts))
     assert_that(run.failed).described_as(run.stderr).is_false()

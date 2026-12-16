@@ -1611,17 +1611,28 @@ more documents than expected, fails the publisher whatever the result.
 **With a rich coverage table.** The results are downloaded and checked
 whether or not the table is shown, so a usable coverage report never stands in
 for them: missing results after `success`, or a malformed or miscounted
-download, fail the job. When the producer succeeded with real counts, the
-table is the comment, as before. Otherwise (a `job-result` other than
-`success`, no results, or a document without counts) the comment is the test
-summary, with its status, counts or missing-results diagnostic, and the full
-table below it under **Coverage status**, threshold verdicts included.
+download, fail the job. The table is the whole comment only when `job-result`
+is `success` and the counts are real and passing: tests ran and none failed,
+whether they come from results.v1 documents, JUnit reports or the `tests-*`
+inputs. Otherwise the comment is the test summary, with its status, counts or
+diagnostic, and the full table below it under **Coverage status**, threshold
+verdicts included. That covers a `job-result` other than `success`, missing
+results, a document without counts, no counts at all, no tests, and failed
+tests behind a job that succeeded.
 
-**Without any counts.** A caller that has no test counts at all sets
+**Downloads.** The results documents and the JUnit reports are each
+downloaded into a new, empty directory under the runner's temporary directory,
+never into the caller's checkout, so a `results.json` or a `junit-download/`
+report committed there never stands in for a missing upload or completes a
+partial one.
+
+**Without any counts.** `tests-passed`, `tests-failed` and `tests-total`
+default to empty. A caller that leaves all three empty, with no results or
+JUnit source, gave no counts. So does one that sets
 `test-counts-unavailable: true`. The comment keeps `job-result` and says the
 counts are unavailable, with no totals and a `results unavailable` history
-entry, instead of rendering the `tests-*` defaults as zero tests. Measured
-counts, zero included, render as before.
+entry, instead of rendering zero tests. Counts given as `0` are measured
+zeroes and render as `No tests ran`.
 
 Which producer states reach the comment job, and the `job-result` each
 facade passes:
