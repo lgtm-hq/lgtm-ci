@@ -1,61 +1,61 @@
 # SPDX-License-Identifier: MIT
 """The pytest-results producer, upload and publisher chain, end to end (#1834).
 
-Simulates ``examples/pytest-pipenv.yml`` on one runner: its test job's steps
-run in their real order under their real ``if:`` conditions, with the real
-``scripts/examples/pytest-pipenv.sh`` (``pipx``, ``pipenv`` and ``docker``
-stubbed), the action's script steps (``tests/helpers/pytest_results_action.sh``)
-and an upload that keeps the example's constant artifact name. The publish
-job then runs the publisher's own scripts with the inputs the example passes:
-``make-results-download-dir.sh``, a download of every artifact the pattern
-matches, and ``render-test-summary.sh``.
+Simulates ``examples/pytest-pipenv.yml`` on one runner. Its test job's steps
+run in their real order, each ``if:`` evaluated by ``gha_expr`` (the implicit
+``success()`` included), with the real ``scripts/examples/pytest-pipenv.sh``
+(``pipx``, ``pipenv`` and ``docker`` stubbed), the action's script steps
+(``tests/helpers/pytest_results_action.sh``) and an upload that keeps the
+example's constant artifact name. The example's publish job is then admitted
+or skipped by its own ``needs:`` and ``if:``, and when admitted runs the
+publisher's own steps through ``publisher_run`` with the inputs the example
+passes.
 
 Each run below exercises one outcome the consumer feedback on #1871 names:
 setup failure before pytest, failing tests with a valid JUnit XML report, a
 missing report, and a passing run. A failed producer must keep its result,
 and a producer without a document must show the results as unavailable.
 
-This is a simulation, not hosted evidence: GitHub's expression engine, the
-artifact service and the action-path download are modelled here, not run.
-The step-condition evaluator accepts only the expression forms the example
-uses today and fails on any other, so a change to the example's wiring
-breaks this test instead of passing unexamined.
+This is a simulation, not hosted evidence: GitHub's runner, the artifact
+service and the action-path download are modelled here, not run. A step
+this simulation does not know fails the test instead of passing unexamined.
 """
 
 from __future__ import annotations
 
+import copy
 import fnmatch
+import json
 import os
-import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
 from assertpy import assert_that
+from publisher_run import (
+    PULL_REQUEST,
+    admitted,
+    read_outputs,
+    render,
+    run_caller,
+)
+from publisher_run import Run as PublisherRun
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = PROJECT_ROOT / "examples/pytest-pipenv.yml"
 EXAMPLE_SCRIPT = PROJECT_ROOT / "scripts/examples/pytest-pipenv.sh"
 DRIVER = PROJECT_ROOT / "tests/helpers/pytest_results_action.sh"
 SCRIPTS = PROJECT_ROOT / "scripts"
-MAKE_DIR = SCRIPTS / "ci/actions/make-results-download-dir.sh"
-RENDER = SCRIPTS / "ci/actions/render-test-summary.sh"
-PUBLISHER = PROJECT_ROOT / ".github/workflows/reusable-publish-test-summary.yml"
 PYTEST_FIXTURES = PROJECT_ROOT / "tests/fixtures/pytest"
 JUNIT_FIXTURES = PROJECT_ROOT / "tests/fixtures/junit"
-RUN_ID = "4242424242"
-SHA = "89abcdef0123456789abcdef0123456789abcdef"
-EXPRESSION = re.compile(r"^\$\{\{\s*(?P<body>.*?)\s*\}\}$", re.DOTALL)
-STEP_OUTCOME = re.compile(
-    r"^steps\.(?P<step>[\w-]+)\.outcome\s*(?P<op>==|!=)\s*'(?P<value>\w+)'$",
-)
-STEP_OUTPUT = re.compile(r"^steps\.(?P<step>[\w-]+)\.outputs\.(?P<name>[\w-]+)$")
-NEEDS_RESULT = re.compile(r"^needs\.(?P<job>[\w-]+)\.result$")
-EVENT_NAME = re.compile(r"^github\.event_name\s*==\s*'(?P<value>\w+)'$")
+ACTION = "lgtm-hq/lgtm-ci/.github/actions/pytest-results@"
+INERT_USES = ("step-security/harden-runner@", "actions/checkout@")
+INERT_NAMES = {"Verify harden-runner agent", "Recheck harden-runner agent"}
+GUARD = "${{ !cancelled() && github.event_name == 'pull_request' }}"
 
 
 @dataclass(frozen=True)
@@ -82,122 +82,28 @@ class Run:
     Attributes:
         outcomes: step id or name to its outcome (success, failure, skipped).
         job_result: the test job's result as ``needs.test.result`` reads it.
-        artifacts: uploaded artifact names.
-        render_returncode: exit status of the publisher's renderer.
-        render_log: the renderer's standard error.
-        comment: the comment the renderer wrote.
+        artifacts: uploaded artifact name to its files (path: source).
+        publisher: the publish job's run, or None when its ``if:`` skipped it.
     """
 
     outcomes: dict[str, str] = field(default_factory=dict)
     job_result: str = ""
-    artifacts: list[str] = field(default_factory=list)
-    render_returncode: int = -1
-    render_log: str = ""
-    comment: str = ""
+    artifacts: dict[str, dict[str, Path]] = field(default_factory=dict)
+    publisher: PublisherRun | None = None
 
-
-def _load_yaml(path: Path) -> dict[Any, Any]:
-    """Return one workflow file as a mapping."""
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(loaded, dict):
-        raise TypeError(f"{path} is not a YAML mapping")
-    return loaded
+    @property
+    def comment(self) -> str:
+        """The comment the publisher posted, empty when it did not run."""
+        return self.publisher.comment if self.publisher else ""
 
 
 @pytest.fixture(name="example", scope="module")
 def fixture_example() -> dict[Any, Any]:
     """The shipped example workflow."""
-    return _load_yaml(EXAMPLE)
-
-
-def _expression(value: str) -> str:
-    """Return the body of a ``${{ }}`` expression, or the bare condition."""
-    match = EXPRESSION.match(value.strip())
-    return match.group("body") if match else value.strip()
-
-
-def _condition(
-    value: str | None,
-    outcomes: dict[str, str],
-    event: str,
-    failed: bool,
-) -> bool:
-    """Evaluate a step or job ``if:`` the way the example's forms behave.
-
-    Args:
-        value: the ``if:`` text, or None for the implicit ``success()``.
-        outcomes: outcomes of the steps run so far, by id.
-        event: the triggering event name.
-        failed: whether an earlier step of the job failed.
-
-    Returns:
-        Whether the step or job runs.
-
-    Raises:
-        ValueError: for any form this simulation does not model.
-    """
-    if value is None:
-        return not failed
-    body = _expression(value)
-    if "||" in body or "(" in body.replace("cancelled()", ""):
-        raise ValueError(f"unmodelled condition {value!r}: extend the simulation")
-    # Without a status function GitHub prepends success(): the step is
-    # skipped after any earlier failure.
-    if "cancelled()" not in body and failed:
-        return False
-    for term in (part.strip() for part in body.split("&&")):
-        if term == "!cancelled()":
-            continue
-        if match := STEP_OUTCOME.match(term):
-            actual = outcomes.get(match.group("step"), "skipped")
-            equal = actual == match.group("value")
-            if equal != (match.group("op") == "=="):
-                return False
-            continue
-        if match := EVENT_NAME.match(term):
-            if event != match.group("value"):
-                return False
-            continue
-        raise ValueError(f"unmodelled condition term {term!r} in {value!r}")
-    return True
-
-
-def _resolve(value: Any, outputs: dict[str, dict[str, str]], needs: str) -> str:
-    """Resolve a ``with:`` value: a literal, a step output or a job result.
-
-    Args:
-        value: the ``with:`` value.
-        outputs: step outputs by step id.
-        needs: the test job's result.
-
-    Returns:
-        The value as the runner would pass it.
-
-    Raises:
-        ValueError: for any expression this simulation does not model.
-    """
-    text = str(value)
-    match = EXPRESSION.match(text.strip())
-    if not match:
-        return text
-    body = match.group("body")
-    if step := STEP_OUTPUT.match(body):
-        return outputs.get(step.group("step"), {}).get(step.group("name"), "")
-    if NEEDS_RESULT.match(body):
-        return needs
-    raise ValueError(f"unmodelled expression {text!r}: extend the simulation")
-
-
-def _read_outputs(path: Path) -> dict[str, str]:
-    """Parse a ``GITHUB_OUTPUT`` file of single-line ``name=value`` entries."""
-    if not path.is_file():
-        return {}
-    values: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        name, separator, value = line.partition("=")
-        if separator:
-            values[name] = value
-    return values
+    loaded = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise TypeError(f"{EXAMPLE} is not a YAML mapping")
+    return loaded
 
 
 def _stub(bin_dir: Path, name: str, body: str) -> None:
@@ -231,9 +137,7 @@ def _stubs(tmp_path: Path, scenario: Scenario) -> Path:
         "pipenv",
         "\n".join(
             [
-                'if [[ "$1" == sync ]]; then exit '
-                + str(scenario.install_exit)
-                + "; fi",
+                f'if [[ "$1" == sync ]]; then exit {scenario.install_exit}; fi',
                 'if [[ "$1 $2" != "run pytest" ]]; then exit 97; fi',
                 'for arg in "$@"; do',
                 '\tcase "$arg" in',
@@ -248,74 +152,74 @@ def _stubs(tmp_path: Path, scenario: Scenario) -> Path:
     return bin_dir
 
 
-def _base_env(tmp_path: Path, bin_dir: Path) -> dict[str, str]:
-    """Return the runner environment every simulated step shares."""
-    return {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "HOME": str(tmp_path),
-        "RUNNER_TEMP": str(tmp_path / "runner-temp"),
-        "GITHUB_WORKSPACE": str(tmp_path / "workspace"),
-    }
-
-
-def _run_step(
+def _command(
     step: dict[str, Any],
-    workspace: Path,
-    environment: dict[str, str],
-    outputs: dict[str, dict[str, str]],
-    artifacts: Path,
-) -> tuple[str, dict[str, str]]:
-    """Run one step of the example's test job and return its outcome and outputs.
+    context: dict[str, Any],
+) -> tuple[list[str], dict[str, str]]:
+    """Return the command a script or pytest-results step runs, and its env.
 
     Raises:
         ValueError: for a step kind this simulation does not model.
     """
-    uses = str(step.get("uses", ""))
-    output_file = workspace.parent / f"output-{len(outputs)}"
-    output_file.write_text("", encoding="utf-8")
-    step_env = environment | {"GITHUB_OUTPUT": str(output_file)}
-    if uses.startswith(("step-security/harden-runner@", "actions/checkout@")):
-        return "success", {}
-    if step.get("name") in {
-        "Verify harden-runner agent",
-        "Recheck harden-runner agent",
-    }:
-        return "success", {}
-    if uses.startswith("lgtm-hq/lgtm-ci/.github/actions/pytest-results@"):
-        with_ = step.get("with", {})
+    if str(step.get("uses", "")).startswith(ACTION):
         inputs = {
-            f"INPUT_{name.upper().replace('-', '_')}": _resolve(value, outputs, "")
-            for name, value in with_.items()
+            f"INPUT_{name.upper().replace('-', '_')}": str(render(value, context) or "")
+            for name, value in step.get("with", {}).items()
         }
-        command = ["bash", str(DRIVER), str(SCRIPTS)]
-        step_env |= inputs
-    elif uses.startswith("actions/upload-artifact@"):
-        with_ = step["with"]
-        source = workspace / _resolve(with_["path"], outputs, "")
-        if not source.is_file():
-            outcome = (
-                "failure" if with_.get("if-no-files-found") == "error" else "success"
-            )
-            return outcome, {}
-        target = artifacts / str(with_["name"])
-        target.mkdir(parents=True)
-        shutil.copy(source, target / source.name)
-        return "success", {}
-    elif "run" in step and step.get("env", {}).get("STEP"):
-        step_env |= {str(k): str(v) for k, v in step["env"].items()}
-        command = ["bash", "-c", str(step["run"])]
-    else:
-        raise ValueError(f"unmodelled step {step.get('name') or uses!r}")
+        return ["bash", str(DRIVER), str(SCRIPTS)], inputs
+    if "run" in step and step.get("env", {}).get("STEP"):
+        env = {str(key): str(value) for key, value in step["env"].items()}
+        return ["bash", "-c", str(step["run"])], env
+    raise ValueError(f"unmodelled step {step.get('name') or step.get('uses')!r}")
+
+
+def _upload(
+    step: dict[str, Any],
+    context: dict[str, Any],
+    workspace: Path,
+    run: Run,
+) -> bool:
+    """Record a single-file upload under its artifact name; return success."""
+    options = step["with"]
+    source = workspace / str(render(options["path"], context) or "")
+    if not source.is_file():
+        return bool(options.get("if-no-files-found") != "error")
+    # One file uploads at the artifact's root under its own name.
+    run.artifacts[str(options["name"])] = {source.name: source}
+    return True
+
+
+def _run_step(
+    step: dict[str, Any],
+    context: dict[str, Any],
+    workspace: Path,
+    run: Run,
+    bin_dir: Path,
+) -> tuple[bool, dict[str, str]]:
+    """Run one admitted step of the example's test job; return success and outputs."""
+    uses = str(step.get("uses", ""))
+    if uses.startswith(INERT_USES) or step.get("name") in INERT_NAMES:
+        return True, {}
+    if uses.startswith("actions/upload-artifact@"):
+        return _upload(step, context, workspace, run), {}
+    command, env = _command(step, context)
+    output = workspace.parent / "step-output"
+    output.write_text("", encoding="utf-8")
     process = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
+        args=command,
         cwd=workspace,
-        env=step_env,
+        env=env
+        | {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(workspace.parent),
+            "GITHUB_WORKSPACE": str(workspace),
+            "GITHUB_OUTPUT": str(output),
+        },
+        text=True,
+        capture_output=True,
+        check=False,
     )
-    outcome = "success" if process.returncode == 0 else "failure"
-    return outcome, _read_outputs(output_file)
+    return process.returncode == 0, read_outputs(output)
 
 
 def _simulate(
@@ -323,112 +227,49 @@ def _simulate(
     example: dict[Any, Any],
     scenario: Scenario,
 ) -> Run:
-    """Run the example's test and publish jobs for one scenario."""
+    """Run the example's test job, then its publish job, for one scenario."""
     workspace = tmp_path / "workspace"
     (workspace / "scripts/examples").mkdir(parents=True)
     shutil.copy(EXAMPLE_SCRIPT, workspace / "scripts/examples/pytest-pipenv.sh")
-    (tmp_path / "runner-temp").mkdir()
-    artifacts = tmp_path / "artifacts"
-    artifacts.mkdir()
-    environment = _base_env(tmp_path, _stubs(tmp_path, scenario))
+    bin_dir = _stubs(tmp_path, scenario)
     run = Run()
-    outputs: dict[str, dict[str, str]] = {}
-    failed = False
+    context: dict[str, Any] = dict(PULL_REQUEST) | {"job.status": "success"}
     test_job = example["jobs"]["test"]
     assert_that(test_job).does_not_contain_key("continue-on-error")
     for index, step in enumerate(test_job["steps"]):
         assert_that(step).does_not_contain_key("continue-on-error")
         key = str(step.get("id") or step.get("name") or index)
-        if not _condition(step.get("if"), run.outcomes, "pull_request", failed):
+        if not admitted(step.get("if"), context):
             run.outcomes[key] = "skipped"
+            context[f"steps.{key}.outcome"] = "skipped"
             continue
-        outcome, step_outputs = _run_step(
-            step,
-            workspace,
-            environment,
-            outputs,
-            artifacts,
-        )
-        run.outcomes[key] = outcome
-        outputs[key] = step_outputs
-        failed = failed or outcome == "failure"
-    run.job_result = "failure" if failed else "success"
-    run.artifacts = sorted(path.name for path in artifacts.iterdir())
-    _publish(tmp_path, example, run, artifacts, environment)
+        passed, outputs = _run_step(step, context, workspace, run, bin_dir)
+        run.outcomes[key] = "success" if passed else "failure"
+        context[f"steps.{key}.outcome"] = run.outcomes[key]
+        for name, value in outputs.items():
+            context[f"steps.{key}.outputs.{name}"] = value
+        if not passed:
+            context["job.status"] = "failure"
+    run.job_result = str(context["job.status"])
+    _publish(tmp_path, example, run)
     return run
 
 
-def _render_env(
-    tmp_path: Path,
-    with_: dict[str, str],
-    output: Path,
-    download: Path,
-) -> dict[str, str]:
-    """Return the render step's environment as the publisher sets it."""
-    publisher = _load_yaml(PUBLISHER)
-    triggers = publisher["on"] if "on" in publisher else publisher[True]
-    default = triggers["workflow_call"]["inputs"]["coverage-enabled"]["default"]
-    return {
-        "GITHUB_OUTPUT": str(output),
-        "RESULTS_DIR": str(download),
-        "EXPECTED_COUNT": with_.get("results-expected-count", ""),
-        "RESULTS_ARTIFACT_PATTERN": with_["results-artifact-pattern"],
-        "TEST_SUITE_NAME": with_["test-suite-name"],
-        # The rich coverage step does not run, so this is the input as given.
-        "COVERAGE_ENABLED": str(with_.get("coverage-enabled", default)).lower(),
-        "JOB_RESULT": with_["job-result"],
-        "RESULTS_STATE_FILE": str(tmp_path / "runner-temp/test-summary-results-state"),
-        "GITHUB_RUN_ID": RUN_ID,
-        "GITHUB_RUN_ATTEMPT": "1",
-        "GITHUB_SHA": SHA,
-        "GITHUB_REPOSITORY": "octo-org/octo-repo",
-        "GITHUB_SERVER_URL": "https://github.com",
-        "COMMENT_OUTPUT": "test-summary.md",
-    }
+def _publish(tmp_path: Path, example: dict[Any, Any], run: Run) -> None:
+    """Run the example's publish job as GitHub would after the test job.
 
-
-def _publish(
-    tmp_path: Path,
-    example: dict[Any, Any],
-    run: Run,
-    artifacts: Path,
-    environment: dict[str, str],
-) -> None:
-    """Run the publisher's download and render steps with the example's inputs."""
+    The job needs the test job, so its status functions read that job's
+    result: a condition without one implies ``success()`` and skips the job
+    after a failed test job.
+    """
     job = example["jobs"]["test-summary"]
-    assert_that(_condition(job["if"], {}, "pull_request", failed=False)).is_true()
-    assert_that(job["uses"]).starts_with(
-        "lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@",
-    )
-    with_ = {
-        name: _resolve(value, {}, run.job_result) for name, value in job["with"].items()
+    assert_that(job["needs"]).is_equal_to("test")
+    context = dict(PULL_REQUEST) | {
+        "needs.test.result": run.job_result,
+        "job.status": run.job_result,
     }
-    output = tmp_path / "publisher-output"
-    output.touch()
-    subprocess.run(
-        ["bash", str(MAKE_DIR)],
-        check=True,
-        capture_output=True,
-        env=environment | {"GITHUB_OUTPUT": str(output)},
-    )
-    download = Path(_read_outputs(output)["path"])
-    # download-artifact with a pattern and merge-multiple: false puts each
-    # matching artifact in a directory of its own name.
-    for artifact in artifacts.iterdir():
-        if fnmatch.fnmatchcase(artifact.name, with_["results-artifact-pattern"]):
-            shutil.copytree(artifact, download / artifact.name)
-    process = subprocess.run(
-        ["bash", str(RENDER)],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env=environment | _render_env(tmp_path, with_, output, download),
-    )
-    run.render_returncode = process.returncode
-    run.render_log = process.stderr
-    comment = tmp_path / "test-summary.md"
-    run.comment = comment.read_text(encoding="utf-8") if comment.is_file() else ""
+    if admitted(job.get("if"), context):
+        run.publisher = run_caller(tmp_path / "publisher", job, context, run.artifacts)
 
 
 def _artifact_name(example: dict[Any, Any]) -> str:
@@ -439,21 +280,31 @@ def _artifact_name(example: dict[Any, Any]) -> str:
     raise AssertionError("the example uploads no artifact")
 
 
+def _published(run: Run) -> PublisherRun:
+    """Return the publisher's run, failing when the publish job was skipped."""
+    assert_that(run.publisher).described_as("publish job admitted").is_not_none()
+    publisher = cast(PublisherRun, run.publisher)
+    assert_that(publisher.failed).described_as(publisher.stderr).is_false()
+    return publisher
+
+
 def test_artifact_name_is_constant_and_the_pattern_matches_it(
     example: dict[Any, Any],
 ) -> None:
     """The upload name is a literal that the publisher's pattern matches."""
     name = _artifact_name(example)
     assert_that(name).does_not_contain("${{")
-    pattern = example["jobs"]["test-summary"]["with"]["results-artifact-pattern"]
-    assert_that(fnmatch.fnmatchcase(name, pattern)).is_true()
-    assert_that(example["jobs"]["test-summary"]["with"]["job-result"]).is_equal_to(
-        "${{ needs.test.result }}",
-    )
+    job = example["jobs"]["test-summary"]
+    assert_that(
+        fnmatch.fnmatchcase(name, job["with"]["results-artifact-pattern"]),
+    ).is_true()
+    assert_that(job["with"]["job-result"]).is_equal_to("${{ needs.test.result }}")
+    assert_that(job["if"]).is_equal_to(GUARD)
 
 
 def test_passing_run_publishes_its_counts(
-    tmp_path: Path, example: dict[Any, Any]
+    tmp_path: Path,
+    example: dict[Any, Any],
 ) -> None:
     """A passing run uploads its document and the comment shows PASSED with counts."""
     run = _simulate(
@@ -465,13 +316,16 @@ def test_passing_run_publishes_its_counts(
         ),
     )
     assert_that(run.outcomes).contains_entry(
-        {"pytest": "success"}, {"results": "success"}
+        {"pytest": "success"},
+        {"results": "success"},
     )
     assert_that(run.job_result).is_equal_to("success")
-    assert_that(run.artifacts).is_equal_to([_artifact_name(example)])
-    assert_that(run.render_returncode).described_as(run.render_log).is_equal_to(0)
+    assert_that(list(run.artifacts)).is_equal_to([_artifact_name(example)])
+    _published(run)
     assert_that(run.comment).contains(
-        "PASSED", "| **Total** | **3** |", "| Passed | 3 |"
+        "PASSED",
+        "| **Total** | **3** |",
+        "| Passed | 3 |",
     )
     assert_that(run.comment).does_not_contain("unavailable")
 
@@ -490,8 +344,8 @@ def test_setup_failure_before_pytest_shows_results_unavailable(
     )
     assert_that(run.job_result).is_equal_to("failure")
     assert_that(run.artifacts).is_empty()
-    assert_that(run.render_returncode).described_as(run.render_log).is_equal_to(0)
-    assert_that(run.render_log).contains(
+    publisher = _published(run)
+    assert_that(publisher.stderr).contains(
         "::warning title=test results unavailable::the test job failed and ",
         f"has no artifact matching {_artifact_name(example)}",
     )
@@ -523,14 +377,26 @@ def test_failing_tests_with_valid_junit_publish_their_counts(
         {"Upload test results": "success"},
     )
     assert_that(run.job_result).is_equal_to("failure")
-    assert_that(run.artifacts).is_equal_to([_artifact_name(example)])
-    assert_that(run.render_returncode).described_as(run.render_log).is_equal_to(0)
+    assert_that(list(run.artifacts)).is_equal_to([_artifact_name(example)])
+    _published(run)
     assert_that(run.comment).contains(
         "Status: ❌ FAILED",
         "| **Total** | **9** |",
         "| Failed | 3 |",
     )
     assert_that(run.comment).does_not_contain("unavailable")
+    # The JUnit report's marker reasons, not the JSON report's tracebacks:
+    # proves the example passes its JUnit file to the action.
+    uploaded = run.artifacts[_artifact_name(example)]["results.json"]
+    document = json.loads(uploaded.read_text(encoding="utf-8"))
+    reasons = {
+        test["id"]: test["reason"] for test in document["expected_failures"]["tests"]
+    }
+    assert_that(reasons).contains_entry(
+        {"pkg/test_x.py::TestC::test_p[1]": "param reason"},
+        {"pkg/test_x.py::TestC::test_p[2]": "param reason"},
+    )
+    assert_that(reasons["pkg/test_x.py::test_xfail_raises"]).starts_with("TICKET-12 ")
 
 
 @pytest.mark.parametrize("pytest_exit", [4, 0])
@@ -555,8 +421,10 @@ def test_missing_report_fails_the_action_and_shows_results_unavailable(
     )
     assert_that(run.job_result).is_equal_to("failure")
     assert_that(run.artifacts).is_empty()
-    assert_that(run.render_returncode).described_as(run.render_log).is_equal_to(0)
-    assert_that(run.render_log).contains("::warning title=test results unavailable::")
+    publisher = _published(run)
+    assert_that(publisher.stderr).contains(
+        "::warning title=test results unavailable::",
+    )
     assert_that(run.comment).contains(
         "Status: ❌ FAILED",
         "**Build:** ⚠️ Test results unavailable",
@@ -565,29 +433,36 @@ def test_missing_report_fails_the_action_and_shows_results_unavailable(
     assert_that(run.comment).does_not_contain("PASSED")
 
 
-def test_condition_without_a_status_function_implies_success() -> None:
-    """A condition with no status function is skipped after a failure, as on GitHub."""
-    outcomes = {"pytest": "failure"}
+def test_event_only_job_condition_skips_publication_after_a_failure(
+    tmp_path: Path,
+    example: dict[Any, Any],
+) -> None:
+    """Without !cancelled(), a failed test job skips the publisher: no comment."""
+    event_only = "${{ github.event_name == 'pull_request' }}"
+    failed = dict(PULL_REQUEST) | {"job.status": "failure"}
+    assert_that(admitted(event_only, failed)).is_false()
+    assert_that(admitted(GUARD, failed)).is_true()
+    assert_that(admitted(event_only, dict(PULL_REQUEST))).is_true()
+    unguarded = copy.deepcopy(example)
+    unguarded["jobs"]["test-summary"]["if"] = event_only
+    run = _simulate(tmp_path, unguarded, Scenario(install_exit=1))
+    assert_that(run.job_result).is_equal_to("failure")
+    assert_that(run.publisher).is_none()
+    assert_that(run.comment).is_empty()
+
+
+def test_step_condition_without_a_status_function_implies_success() -> None:
+    """A step condition with no status function is skipped after a failure."""
+    failed = {"steps.pytest.outcome": "failure", "job.status": "failure"}
     condition = "${{ steps.pytest.outcome != 'skipped' }}"
-    assert_that(_condition(condition, outcomes, "pull_request", True)).is_false()
-    assert_that(
-        _condition(
-            "${{ !cancelled() && " + condition[4:], outcomes, "pull_request", True
-        ),
-    ).is_true()
+    assert_that(admitted(condition, failed)).is_false()
+    guarded = "${{ !cancelled() && steps.pytest.outcome != 'skipped' }}"
+    assert_that(admitted(guarded, failed)).is_true()
 
 
-def test_condition_evaluator_refuses_forms_it_does_not_model() -> None:
-    """An unmodelled condition stops the simulation instead of guessing."""
-    assert_that(_condition).raises(ValueError).when_called_with(
-        "${{ always() }}",
+def test_unknown_step_kind_stops_the_simulation() -> None:
+    """A step this simulation does not model fails instead of passing unexamined."""
+    assert_that(_command).raises(ValueError).when_called_with(
+        {"name": "Deploy", "uses": "octo-org/deploy@v1"},
         {},
-        "pull_request",
-        False,
-    )
-    assert_that(_condition).raises(ValueError).when_called_with(
-        "${{ success() || failure() }}",
-        {},
-        "pull_request",
-        False,
     )

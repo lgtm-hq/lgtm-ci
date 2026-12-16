@@ -182,9 +182,11 @@ step as `run-pytest`'s.
     if-no-files-found: error
 ```
 
-Leave `continue-on-error` off the pytest step: failing tests should fail the
-job, so the publisher's `job-result: ${{ needs.<job>.result }}` is the real
-result.
+Leave `continue-on-error` off the pytest step, and have your test script exit
+with pytest's own exit code after it writes the `exit-code` output (as
+[`scripts/examples/pytest-pipenv.sh`](../../scripts/examples/pytest-pipenv.sh)
+does). Failing tests then fail the job, the steps above still write and
+upload the document, and the publisher's `job-result` is the real result.
 
 **Outputs:** `results-json` (workspace-relative path of the document,
 `results/pytest/<matrix-value or default>/results.json`), `status`,
@@ -236,9 +238,28 @@ keep their behavior: their parse step warns about a missing report and
 records the run as `error`.
 
 **Publishing.** The action uploads nothing. Upload `results-json` and call
-`reusable-publish-test-summary.yml` with `results-artifact-pattern` set to
-the artifact name and `job-result` set to the test job's result. With the
-conditions above, the comment shows:
+`reusable-publish-test-summary.yml` from a job that needs the test job, with
+`results-artifact-pattern` set to the artifact name and `job-result` set to
+the test job's result:
+
+```yaml
+test-summary:
+  needs: test
+  # !cancelled() is required: without a status function GitHub implies
+  # success() and skips this job whenever the test job failed.
+  if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+  uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
+  permissions:
+    contents: read
+    pull-requests: write
+  with:
+    test-suite-name: Python Tests
+    results-artifact-pattern: pytest-results
+    results-expected-count: "1"
+    job-result: ${{ needs.test.result }}
+```
+
+With the conditions above, the comment shows:
 
 | The test job                                 | Artifact | Comment                                  |
 | -------------------------------------------- | -------- | ---------------------------------------- |
