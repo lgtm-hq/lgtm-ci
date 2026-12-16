@@ -263,7 +263,8 @@ entries:
       security-events: write
     runners: [ubuntu-26.04]
     package-managers: []
-    prerequisites: []
+    prerequisites:
+      - "With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`"
     limitations: []
     check-names:
       - "Classify Platforms"
@@ -291,7 +292,8 @@ entries:
       security-events: write
     runners: [ubuntu-26.04]
     package-managers: []
-    prerequisites: []
+    prerequisites:
+      - "With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`"
     limitations: []
     check-names:
       - "Build and Push"
@@ -314,6 +316,7 @@ entries:
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
+      - "With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`"
       - "Grant the caller job every scope listed under Permissions, also for `push: false`: GitHub
           validates the union statically. A caller that only validates can call
           `reusable-docker-multiplatform-validate` with `contents: read` instead (#1081)"
@@ -344,7 +347,8 @@ entries:
       security-events: write
     runners: [ubuntu-26.04]
     package-managers: []
-    prerequisites: []
+    prerequisites:
+      - "With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`"
     limitations: []
     check-names:
       - "Docker build per platform"
@@ -365,6 +369,7 @@ entries:
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
+      - "With `scan: true`, the runner needs Git 2.28 or newer for sparse checkout of `.trivyignore`"
       - "Pass the per-platform `matrix` (platform, slug, runner, qemu per entry), as
           `reusable-docker.yml`'s classify job does; arm64 legs need an arm64 runner such as
           `ubuntu-24.04-arm`"

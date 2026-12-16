@@ -153,13 +153,30 @@ checkout_policy() {
 	[ ! -s "$GITHUB_OUTPUT" ]
 }
 
-@test "Docker policy rejects workflow commands, an occupied output path and a redirected checkout" {
+assert_policy_command_rejected() {
 	mkdir source
-	printf '::warning::untrusted\n' >source/.trivyignore
+	printf '%s\n' "$1" >source/.trivyignore
 	checkout_policy
 	run bash "$BOOTSTRAP/resolve-trivyignore.sh"
-	assert_failure
+	assert_failure 1
 	assert_output --partial 'Workflow commands'
+	[ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "Docker policy rejects a workflow command after a non-breaking space (U+00A0)" {
+	assert_policy_command_rejected $'\xc2\xa0::warning::untrusted'
+}
+
+@test "Docker policy rejects a workflow command after an ideographic space (U+3000)" {
+	assert_policy_command_rejected $'\xe3\x80\x80::warning::untrusted'
+}
+
+@test "Docker policy rejects a workflow command marker inside a printable comment" {
+	assert_policy_command_rejected '# ::add-mask::CVE-2026-1234'
+}
+
+@test "Docker policy rejects workflow commands, an occupied output path and a redirected checkout" {
+	assert_policy_command_rejected '::warning::untrusted'
 	: >"$checkout/.trivyignore"
 	ln -s "$checkout/.trivyignore" trivyignores
 	run bash "$BOOTSTRAP/resolve-trivyignore.sh"

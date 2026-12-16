@@ -1234,17 +1234,21 @@ With `scan: true`, both scan paths in `reusable-docker-build.yml`, each
 multi-platform validation leg and the published manifest scan use the
 caller repository's root `.trivyignore` at the triggering commit
 (`github.sha`). Neither `source-ref` nor `tooling-ref` selects exceptions.
-The policy checkout requests only that file in a fresh directory, with
-credential persistence disabled. Scans require Git 2.28 or newer to avoid
+Each scan checks out only that file in a fresh `.lgtm-ci-trivy.*` directory
+with credential persistence disabled. The directory remains until workspace
+cleanup. Self-hosted runners that retain workspaces may accumulate these
+directories across jobs. Later scans never reuse them.
+Scans require Git 2.28 or newer to avoid
 a full archive download on runners without sparse checkout support.
 Build jobs still check out their build context separately.
 
 The workflows pass a regular file to Trivy through `trivyignores`. A missing
 file leaves the scan unsuppressed, even if a different build ref supplies a
 file. Nested files have no effect. A symlink, directory or other non-regular
-entry fails the job. The pinned action prints the file and writes to
-`trivyignores` in the workspace, so keep workflow commands out of the policy
-and leave that output path free. The gate rejects both hazards.
+entry fails the job. The pinned action prints the file, so the gate rejects
+the workflow command markers `::` and `##[` anywhere in the file, including
+comments. The action writes to `trivyignores` in the workspace. The gate
+also rejects an occupied output path.
 
 Keep each exception specific and record the reason in a comment.
 `ignore-unfixed` stays false and has no workflow input. Coordinate rollout

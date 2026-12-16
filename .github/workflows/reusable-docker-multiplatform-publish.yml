@@ -3967,7 +3967,7 @@ jobs:
             exit 1
           fi
           # The pinned action prints this file and writes its combined list in the workspace.
-          if LC_ALL=C grep -aEq '(^|[[:cntrl:]])[[:space:]]*::|##\[' "$file"; then
+          if LC_ALL=C grep -aEq '::|##\[' "$file"; then
             echo '::error::Workflow commands are not allowed in .trivyignore' >&2
             exit 1
           elif [[ $? != 1 ]]; then
