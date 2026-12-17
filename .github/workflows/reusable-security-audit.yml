@@ -14,7 +14,7 @@ on:
         required: false
         type: string
         # yamllint disable-line rule:line-length
-        default: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
+        default: "ghcr.io/lgtm-hq/py-lintro@sha256:a276707a67beee852580a3b8650c1de0acad041437de48d7487a664b10a71cac"
       audit-script:
         description: >-
           Path to security audit script (repo checkout or tooling checkout).
@@ -673,7 +673,7 @@ jobs:
         env:
           # Keep this Renovate-managed copy aligned with the lintro-image default.
           # yamllint disable-line rule:line-length
-          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"
+          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:a276707a67beee852580a3b8650c1de0acad041437de48d7487a664b10a71cac"
           WORKSPACE: ${{ github.workspace }}/${{ inputs.working-directory }}
           COMMENT_FILE: ${{ inputs.comment-file }}
           AUDIT_SCRIPT: ${{ inputs.audit-script }}
