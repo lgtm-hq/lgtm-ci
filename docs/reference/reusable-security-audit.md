@@ -19,7 +19,7 @@
 ## Inputs
 
 - `job-name` (string, optional, default `"Security Audit"`) — GitHub check run name for the audit job
-- `lintro-image` (string, optional, default `"ghcr.io/lgtm-hq/py-lintro@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80"`) — Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)
+- `lintro-image` (string, optional, default `"ghcr.io/lgtm-hq/py-lintro@sha256:a276707a67beee852580a3b8650c1de0acad041437de48d7487a664b10a71cac"`) — Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)
 - `audit-script` (string, optional, default `".lgtm-ci-tooling/scripts/ci/security/run-lintro-audit.sh"`) — Path to security audit script (repo checkout or tooling checkout). Defaults to tooling run-lintro-audit.sh.
 - `fail-script` (string, optional, default `".lgtm-ci-tooling/scripts/ci/security/fail-audit.sh"`) — Path to explicit fail step script after continue-on-error audit
 - `working-directory` (string, optional, default `"."`) — Working directory for the audit scan
