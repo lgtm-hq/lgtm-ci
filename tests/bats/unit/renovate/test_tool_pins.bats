@@ -52,10 +52,37 @@ _pin() {
 }
 
 @test "renovate.json: digest-only versions.env updates are never automerged" {
-	run jq -r '.packageRules[] | select(.matchFileNames != null and (.matchFileNames | index("scripts/ci/versions.env"))) | "\(.matchUpdateTypes | join(",")) automerge=\(.automerge)"' \
+	run jq -r '.packageRules[] | select(.matchFileNames != null and (.matchFileNames | index("scripts/ci/versions.env")) and .matchUpdateTypes != null) | "\(.matchUpdateTypes | join(",")) automerge=\(.automerge)"' \
 		"$RENOVATE_JSON"
 	assert_success
 	assert_output "digest automerge=false"
+	# No later versions.env rule may turn automerge back on for every update type.
+	run jq -r '.packageRules[] | select(.matchFileNames != null and (.matchFileNames | index("scripts/ci/versions.env")) and .automerge == true) | .description' \
+		"$RENOVATE_JSON"
+	assert_success
+	assert_output ""
+}
+
+@test "renovate.json: the AI review lintro default updates in its own group (#1943)" {
+	run jq -r '.packageRules[] | select(.matchFileNames == ["scripts/ci/versions.env"] and .matchPackageNames == ["lintro"]) | "\(.groupSlug) automerge=\(.automerge)"' \
+		"$RENOVATE_JSON"
+	assert_success
+	# automerge is inherited from the preset's lintro rule (minor/patch only).
+	assert_output "lintro-ai-review-default automerge=null"
+}
+
+@test "renovate.json: lintro updates are fix(deps) and rebase only on conflict (#1943)" {
+	run jq -r '.packageRules[] | select(.matchPackageNames == ["lintro", "ghcr.io/lgtm-hq/py-lintro"]) | "\(.semanticCommitType)(\(.semanticCommitScope)) rebaseWhen=\(.rebaseWhen)"' \
+		"$RENOVATE_JSON"
+	assert_success
+	assert_output "fix(deps) rebaseWhen=conflicted"
+}
+
+@test "renovate.json: the py-lintro digest manager covers generated reference docs (#1943)" {
+	run jq -r '.customManagers[] | select(.depNameTemplate == "ghcr.io/lgtm-hq/py-lintro") | .managerFilePatterns[]' \
+		"$RENOVATE_JSON"
+	assert_success
+	assert_line '/^docs/reference/[^/]+\.md$/'
 }
 
 @test "renovate.json: validator accepts the config (recorded run)" {

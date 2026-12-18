@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: MIT
+"""Tests for ``scripts/ci/maintenance/check-lintro-pins.py`` (#1943).
+
+The check fails when a lintro version or image pin exists that no Renovate
+manager updates, so a second, unmanaged lintro pin cannot drift silently.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from assertpy import assert_that
+
+SCRIPT = "scripts/ci/maintenance/check-lintro-pins.py"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DIGEST_A = "sha256:" + "a" * 64
+DIGEST_B = "sha256:" + "b" * 64
+RENOVATE = {
+    "customManagers": [
+        {
+            "customType": "regex",
+            "description": "versions.env",
+            "managerFilePatterns": ["/^scripts/ci/versions\\.env$/"],
+            "matchStrings": [
+                "# renovate: datasource=(?<datasource>[a-z-]+) "
+                "depName=(?<depName>\\S+)\\s*\\n"
+                'DEFAULT_[A-Z0-9_]+_VERSION="(?<currentValue>[0-9.]+)"',
+            ],
+        },
+        {
+            "customType": "regex",
+            "description": "image",
+            "managerFilePatterns": ["/^\\.github/workflows/q\\.yml$/"],
+            "matchStrings": [
+                "ghcr\\.io/lgtm-hq/py-lintro@(?<currentDigest>sha256:[a-f0-9]+)"
+            ],
+        },
+    ],
+}
+VERSIONS_ENV = (
+    '# renovate: datasource=pypi depName=lintro\nDEFAULT_LINTRO_VERSION="0.190.0"\n'
+)
+
+
+@pytest.fixture(name="checker", scope="module")
+def fixture_checker(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    """Load the checker once per module."""
+    return load_script(SCRIPT)
+
+
+def make_repo(root: Path, files: dict[str, str]) -> Path:
+    """Write a minimal repository with renovate.json and the given files."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "renovate.json").write_text(json.dumps(RENOVATE), encoding="utf-8")
+    for rel_path, text in files.items():
+        path = root / rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def managed_files(digest: str = DIGEST_A) -> dict[str, str]:
+    """Return a repository whose lintro pins are all managed."""
+    return {
+        "scripts/ci/versions.env": VERSIONS_ENV,
+        "pyproject.toml": (
+            '[project.optional-dependencies]\ndev = ["lintro==0.190.0"]\n'
+        ),
+        ".github/workflows/q.yml": f'default: "ghcr.io/lgtm-hq/py-lintro@{digest}"\n',
+        "docs/workflows/testing.md": (
+            "Update pyproject.toml line 31 to: lintro==0.184.2\n"
+        ),
+    }
+
+
+def test_managed_pins_pass(checker: ModuleType, tmp_path: Path) -> None:
+    """Regex-managed, pep621-managed and allowlisted pins are all accepted."""
+    report = checker.scan(root=make_repo(tmp_path, managed_files()))
+
+    assert_that(report.ok).is_true()
+    assert_that(report.unmanaged).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "text", "kind"),
+    [
+        ("scripts/ci/install.sh", "uv pip install lintro==0.191.0\n", "pypi"),
+        ("scripts/ci/install.sh", 'uv tool install "lintro[ai]@0.191.0"\n', "pypi"),
+        (".github/actions/x/action.yml", 'LINTRO_VERSION: "0.191.0"\n', "assignment"),
+        (".github/workflows/r.yml", "      lintro-version: '0.191.0'\n", "input"),
+        (
+            ".github/workflows/r.yml",
+            "image: ghcr.io/lgtm-hq/py-lintro:0.191.0\n",
+            "image",
+        ),
+        (
+            ".github/workflows/other.yml",
+            f"image: ghcr.io/lgtm-hq/py-lintro@{DIGEST_A}\n",
+            "image",
+        ),
+    ],
+)
+def test_unmanaged_pin_fails(
+    checker: ModuleType,
+    tmp_path: Path,
+    rel_path: str,
+    text: str,
+    kind: str,
+) -> None:
+    """A lintro pin outside every manager is reported with its file and kind."""
+    files = managed_files() | {rel_path: text}
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.ok).is_false()
+    assert_that([(pin.path, str(pin.kind)) for pin in report.unmanaged]).is_equal_to(
+        [(rel_path, kind)],
+    )
+
+
+def test_pyproject_assignment_is_not_builtin_managed(
+    checker: ModuleType, tmp_path: Path
+) -> None:
+    """pep621 owns dependency strings in pyproject.toml, not other pin shapes."""
+    files = managed_files()
+    files["pyproject.toml"] += 'LINTRO_VERSION = "0.191.0"\n'
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that([str(pin.kind) for pin in report.unmanaged]).is_equal_to(["assignment"])
+
+
+def test_versions_env_line_without_annotation_fails(
+    checker: ModuleType, tmp_path: Path
+) -> None:
+    """A second lintro variable in versions.env without an annotation is unmanaged."""
+    files = managed_files()
+    files["scripts/ci/versions.env"] = VERSIONS_ENV + 'OTHER_LINTRO_VERSION="0.180.0"\n'
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that([pin.line for pin in report.unmanaged]).is_equal_to([3])
+
+
+def test_disagreeing_digests_fail(checker: ModuleType, tmp_path: Path) -> None:
+    """Two managed image copies on different digests are a drift failure."""
+    files = managed_files()
+    files[
+        ".github/workflows/q.yml"
+    ] += f'other: "ghcr.io/lgtm-hq/py-lintro@{DIGEST_B}"\n'
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.unmanaged).is_empty()
+    assert_that(sorted(report.digests)).is_equal_to([DIGEST_A, DIGEST_B])
+    assert_that(report.ok).is_false()
+
+
+def test_stale_allowlist_entry_fails(checker: ModuleType, tmp_path: Path) -> None:
+    """An allowlist entry that no longer matches a pin must be removed."""
+    files = managed_files()
+    del files["docs/workflows/testing.md"]
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.stale_allowlist).is_length(1)
+    assert_that(report.ok).is_false()
+
+
+def test_tests_and_lockfiles_are_out_of_scope(
+    checker: ModuleType, tmp_path: Path
+) -> None:
+    """Fixtures under tests/, uv.lock and CHANGELOG.md are out of scope."""
+    files = managed_files() | {
+        "tests/fixtures/x.yml": "lintro==0.1.0\n",
+        "uv.lock": 'name = "lintro"\nversion = "0.190.0"\nlintro==0.190.0\n',
+        "CHANGELOG.md": "- bump lintro==0.100.0\n",
+    }
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.ok).is_true()
+
+
+def test_render_names_each_failure(checker: ModuleType, tmp_path: Path) -> None:
+    """Every failure becomes one GitHub error annotation."""
+    files = managed_files() | {"scripts/ci/install.sh": "pip install lintro==0.191.0\n"}
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    lines = checker.render(report=report)
+
+    assert_that(lines).is_length(1)
+    assert_that(lines[0]).starts_with("::error file=scripts/ci/install.sh,line=1::")
+
+
+def test_main_exit_codes(checker: ModuleType, tmp_path: Path) -> None:
+    """main exits 0 on a clean repository and 1 when a pin is unmanaged."""
+    clean = make_repo(tmp_path / "clean", managed_files())
+    dirty = make_repo(
+        tmp_path / "dirty",
+        managed_files() | {"scripts/ci/install.sh": "pip install lintro==0.191.0\n"},
+    )
+
+    assert_that(checker.main(argv=["--root", str(clean)])).is_equal_to(0)
+    assert_that(checker.main(argv=["--root", str(dirty)])).is_equal_to(1)
+
+
+def test_repository_lintro_pins_are_all_managed(checker: ModuleType) -> None:
+    """This repository has no lintro pin that Renovate does not update."""
+    report = checker.scan(root=PROJECT_ROOT)
+
+    assert_that(checker.render(report=report)).is_empty()
+    assert_that(report.ok).is_true()
