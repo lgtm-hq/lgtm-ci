@@ -18,12 +18,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
-    import osv_versions
+    import version_order
 except ImportError:  # python3 -I leaves scripts/ci/lib off sys.path
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-    import osv_versions
+    import version_order
 
 # Dotted versions of two or three numeric parts, optionally v-prefixed, with a
 # pre-release or build suffix. Four-part numbers (IP addresses) never match.
@@ -190,7 +190,7 @@ class UnorderedVersion(ValueError):
 
 
 def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
-    """Order a version per PEP 440 (lib/osv_versions.py): dev < a < b < rc <
+    """Order a version per PEP 440 (lib version_order): dev < a < b < rc <
     final < post, trailing zero release parts dropped (1.2 == 1.2.0).
 
     Raises:
@@ -199,7 +199,7 @@ def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
             ignore, a "-N" suffix (PEP 440 post, semver pre-release), or more
             than three release parts.
     """
-    key: tuple[object, ...] | None = osv_versions.pep440_key(f"{numbers}{suffix}")
+    key: tuple[object, ...] | None = version_order.pep440_key(f"{numbers}{suffix}")
     # "-1" is a PEP 440 post-release but a semver pre-release (below the
     # release): ecosystems disagree on its direction, so never order it.
     ambiguous = suffix[:1] == "-" and suffix[1:2].isdigit()
