@@ -36,7 +36,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track pinned py-lintro Docker image digests",
+      "description": "Track pinned py-lintro Docker image digests. docs/reference/** is generated from the workflow input defaults by render_workflows.py; Renovate must rewrite it in the same branch or the Doc Pins check fails every image bump.",
       "managerFilePatterns": [
         "/^\\.github/workflows/reusable-quality-lint\\.yml$/",
         "/^\\.github/workflows/reusable-security-audit\\.yml$/",
@@ -44,6 +44,7 @@
         "/^\\.github/actions/run-quality/action\\.yml$/",
         "/^README\\.md$/",
         "/^docs/README\\.md$/",
+        "/^docs/reference/[^/]+\\.md$/",
         "/^\\.github/actions/README\\.md$/"
       ],
       "matchStrings": [
@@ -216,6 +217,28 @@
       "description": "Group each AI review CLI's versions.env pin with its lockfile under scripts/ci/ai-review-cli so the two cannot drift (#1096)",
       "groupName": "ai-review-cli codex",
       "matchPackageNames": ["@openai/codex"],
+      "automerge": false
+    },
+    {
+      "description": "A minor or patch lintro update ships consumer-visible defaults, so it is fix(deps) and opens a version PR (a chore(deps) title never releases, #1412). lintro branches are rebased only on conflict: behind-base-branch (what auto becomes with automerge) rebased #1796 on every main push, about 70 force-pushes in 8 days, each restarting a 15-minute CI, and the rulesets do not require an up-to-date branch. A red lintro PR still recovers once main is fixed: pull_request CI tests the merge with current main, so the next lintro release (a new push) reruns it against the fix, and the PR's rebase checkbox rebuilds the branch on demand (#1943).",
+      "matchPackageNames": ["lintro", "ghcr.io/lgtm-hq/py-lintro"],
+      "semanticCommitType": "fix",
+      "semanticCommitScope": "deps",
+      "rebaseWhen": "conflicted",
+      "prPriority": 5
+    },
+    {
+      "description": "Keep the AI review default (DEFAULT_LINTRO_VERSION, read by reusable-ai-review.yml) out of the preset's lintro group. It changes nothing lgtm-ci lints itself with, so it automerges within one CI run of a lintro release. The image and pyproject.toml bump stays grouped: its bundled tools can reformat lgtm-ci's own files (shfmt 3.15.0 on #1796), and that fix must not hold the consumer default back. Automerge still comes from the preset's 'Automerge lintro group except majors' rule, which matches by package name, not group (#1943).",
+      "matchFileNames": ["scripts/ci/versions.env"],
+      "matchPackageNames": ["lintro"],
+      "groupName": "lintro ai-review default",
+      "groupSlug": "lintro-ai-review-default"
+    },
+    {
+      "description": "A major lintro release can change what callers get, so it is never fix(deps) and never automerged: the title is feat(deps)! (a breaking change that needs a migration note) and it waits for review (#1943). Listed after the fix(deps) rule so it wins for majors.",
+      "matchPackageNames": ["lintro", "ghcr.io/lgtm-hq/py-lintro"],
+      "matchUpdateTypes": ["major"],
+      "commitMessagePrefix": "feat(deps)!:",
       "automerge": false
     },
     {

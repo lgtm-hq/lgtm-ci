@@ -114,6 +114,8 @@ steps:
 
 ## [Lintro version and source](contract/lintro.md)
 
+### [Keeping lintro current](contract/lintro.md#keeping-lintro-current)
+
 ## [Live release state, duplicate-PR guard and recovery (#910) {#version-pr-live-state}](contract/release-state.md)
 
 ### [Version pr live state](contract/release-state.md)

@@ -83,6 +83,8 @@ its inputs, secrets, outputs and examples.
 
 ## [AI code review (`reusable-ai-review.yml`)](guides/ai-review.md)
 
+### [Keeping lintro current](guides/ai-review.md#keeping-lintro-current)
+
 ## [All checks gate (`reusable-all-checks-gate.yml`)](guides/all-checks.md)
 
 ### [Gate for consumers](guides/all-checks.md#gate-for-consumers)
