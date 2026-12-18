@@ -270,6 +270,32 @@ def test_main_writes_title_and_table(
     )
 
 
+def test_a_later_affected_range_with_a_fix_counts(describer: ModuleType) -> None:
+    """Several ranges of one package: any fixed version makes it ``fixed``."""
+    record = {
+        "affected": [
+            {"package": {"ecosystem": "npm", "name": "pkg"}},
+            {
+                "package": {"ecosystem": "npm", "name": "pkg"},
+                "ranges": [{"events": [{"introduced": "2.0"}, {"fixed": "2.1"}]}],
+            },
+        ],
+    }
+
+    found = describer.categorise(record, inventory(("npm", "pkg", "2.1")))
+
+    assert_that(found.category).is_equal_to("fixed")
+    assert_that(found.locked).is_equal_to("pkg 2.1")
+
+
+def test_expired_rows_that_do_not_fit_are_counted(describer: ModuleType) -> None:
+    """With the row budget spent on removals, expired entries still show."""
+    text = describer.render([], [], 0, 3)
+
+    assert_that(text).contains("### Expired suppressions left in place")
+    assert_that(text).contains("3 more expired suppression(s) are listed")
+
+
 def test_unreadable_inventory_is_unknown(describer: ModuleType, tmp_path: Path) -> None:
     """A scan that printed nothing usable leaves the locked column unknown."""
     scan = tmp_path / "inventory.json"
@@ -277,3 +303,5 @@ def test_unreadable_inventory_is_unknown(describer: ModuleType, tmp_path: Path) 
 
     assert_that(describer.read_inventory(str(scan))).is_none()
     assert_that(describer.read_inventory(None)).is_none()
+    scan.write_text('{"results": []}', encoding="utf-8")
+    assert_that(describer.read_inventory(str(scan))).is_none()

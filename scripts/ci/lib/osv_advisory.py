@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -28,6 +29,7 @@ from typing import Any, NamedTuple
 
 OSV_API = "https://api.osv.dev/v1/vulns/"
 RECORD_LIMIT = 4_000_000
+FETCH_BUDGET = 90
 PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 Inventory = dict[tuple[str, str], set[str]]
@@ -66,7 +68,7 @@ def read_inventory(path: str | None) -> Inventory | None:
 
     Returns:
         The versions per normalised (ecosystem, name), or None when the file
-        is missing or not the shape osv-scanner prints.
+        is missing, lists no package, or is not the shape osv-scanner prints.
     """
     if not path:
         return None
@@ -80,7 +82,7 @@ def read_inventory(path: str | None) -> Inventory | None:
                 locked.setdefault(key, set()).add(str(pkg.get("version", "")))
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    return locked
+    return locked or None  # a scan that listed nothing tells nothing
 
 
 def fetch(vuln_id: str) -> object:
@@ -94,7 +96,7 @@ def fetch(vuln_id: str) -> object:
     )
     try:
         # nosemgrep: dynamic-urllib-use-detected - fixed https base, quoted ID
-        with urllib.request.urlopen(request, timeout=15) as response:  # nosec B310
+        with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
             body: bytes = response.read(RECORD_LIMIT + 1)[:RECORD_LIMIT]
         return json.loads(body)
     except (OSError, ValueError, RecursionError):
@@ -105,7 +107,8 @@ def load_records(ids: list[str]) -> dict[str, dict[str, Any]]:
     """Return the OSV record of each plain ID that could be read.
 
     ``OSV_RECORDS_FILE``, when set, is a JSON object of ID to record and
-    nothing is fetched (tests).
+    nothing is fetched (tests). Fetches stop after ``FETCH_BUDGET`` seconds
+    in all; the IDs left show "unknown".
     """
     offline = os.environ.get("OSV_RECORDS_FILE")
     if offline is not None:
@@ -116,7 +119,12 @@ def load_records(ids: list[str]) -> dict[str, dict[str, Any]]:
         source = given if isinstance(given, dict) else {}
         records = {i: source.get(i) for i in ids}
     else:
-        records = {i: fetch(i) for i in ids if PLAIN_ID.fullmatch(i)}
+        deadline = time.monotonic() + FETCH_BUDGET
+        records = {
+            i: fetch(i) if time.monotonic() < deadline else None
+            for i in ids
+            if PLAIN_ID.fullmatch(i)
+        }
     return {i: r for i, r in records.items() if isinstance(r, dict)}
 
 
@@ -155,10 +163,16 @@ def _locked_for(
 ) -> list[tuple[Package, set[str]]]:
     """Return each affected package locked here, with its versions."""
     found = []
+    seen: set[tuple[str, str]] = set()
     for pkg in packages:
-        versions = (inventory or {}).get(norm(pkg.ecosystem, pkg.name))
-        if versions:
-            found.append((pkg, versions))
+        key = norm(pkg.ecosystem, pkg.name)
+        versions = (inventory or {}).get(key)
+        if versions and key not in seen:
+            seen.add(key)
+            fixed = {
+                f for p in packages if norm(p.ecosystem, p.name) == key for f in p.fixed
+            }
+            found.append((pkg._replace(fixed=tuple(sorted(fixed))), versions))
     return found
 
 
@@ -178,7 +192,7 @@ def categorise(record: dict[str, Any] | None, inventory: Inventory | None) -> Fi
         why = f"OSV marks it withdrawn on {withdrawn[:10]}"
         return Finding(names, locked_text or "not locked", "withdrawn", why)
     if locked:
-        pkg, versions = locked[0]
+        pkg, versions = next(((p, v) for p, v in locked if p.fixed), locked[0])
         if pkg.fixed:
             why = f"{pkg.name} is locked at {versions_text(versions)}; "
             why += f"OSV lists a fix in {', '.join(pkg.fixed)}"

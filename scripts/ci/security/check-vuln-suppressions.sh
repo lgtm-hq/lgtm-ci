@@ -403,40 +403,56 @@ for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
 done
 
 # One cleanup branch per suppression file (#1940). The default file keeps
-# the plain name; another CONFIG_PATH adds a suffix made of its letters,
-# digits, dots and dashes, so two files never share a branch.
+# the plain name; another CONFIG_PATH adds a readable suffix (its letters and
+# digits, other runs of characters as one "-", cut to 40) and the first 8
+# hex digits of the path's git blob hash, so two files never share a branch
+# and the name is always a valid ref (no ".", so no ".." or ".lock").
 CLEANUP_BRANCH="chore/vuln-suppression-cleanup"
 _config_name="${OSV_TOML#./}"
 if [[ "$_config_name" != ".osv-scanner.toml" ]]; then
-	_config_suffix=$(printf '%s' "$_config_name" | LC_ALL=C tr -c 'A-Za-z0-9.-' '-' | LC_ALL=C tr -s '-')
-	_config_suffix="${_config_suffix#[-.]}"
-	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix:0:60}"
-	CLEANUP_BRANCH="${CLEANUP_BRANCH%[-.]}"
+	_config_suffix=$(printf '%s' "$_config_name" | LC_ALL=C tr -c 'A-Za-z0-9' '-' | LC_ALL=C tr -s '-')
+	_config_suffix="${_config_suffix#-}"
+	_config_suffix="${_config_suffix:0:40}"
+	_config_hash=$(printf '%s' "$_config_name" | git hash-object --stdin)
+	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix%-}-${_config_hash:0:8}"
 fi
 # Branches earlier releases opened, one per run.
 LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
 
 # The open cleanup PRs of this check, as "number<TAB>branch<TAB>url" lines in
 # CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Only branches
-# of this repository count (never a fork's), and only the fixed branch or a
-# legacy timestamped one; the GitHub search the earlier releases used never
-# matched their own title, which is how duplicates piled up (#1940).
+# of this repository count (never a fork's). The PR on the fixed branch is
+# looked up by its head, so it is found however many PRs are open; the
+# legacy timestamped ones by a scan of the newest 200 open PRs. The GitHub
+# search the earlier releases used never matched their own title, which is
+# how duplicates piled up (#1940).
 CLEANUP_PRS=""
 CURRENT_PR_URL=""
+_PR_FIELDS="number,headRefName,isCrossRepository,url"
+_PR_ROW='"\(.number)\t\(.headRefName)\t\(.url)"'
 list_cleanup_prs() {
-	local branch="$CLEANUP_BRANCH" pattern="$LEGACY_BRANCH_PATTERN"
-	CLEANUP_PRS=$(run_guarded gh pr list --repo "$REPO" --state open --limit 200 \
-		--json number,headRefName,isCrossRepository,url \
-		--jq ".[] | select(.isCrossRepository | not)
-			| select(.headRefName == \"${branch}\" or (.headRefName | test(\"${pattern}\")))
-			| \"\\(.number)\\t\\(.headRefName)\\t\\(.url)\"") || return 1
-	local number head url
+	local current legacy number head url
+	current=$(run_guarded gh pr list --repo "$REPO" --state open --head "$CLEANUP_BRANCH" \
+		--limit 10 --json "$_PR_FIELDS" \
+		--jq ".[] | select((.isCrossRepository | not) and .headRefName == \"${CLEANUP_BRANCH}\") | ${_PR_ROW}") ||
+		return 1
+	legacy=$(run_guarded gh pr list --repo "$REPO" --state open --limit 200 --json "$_PR_FIELDS" \
+		--jq ".[] | select((.isCrossRepository | not) and (.headRefName | test(\"${LEGACY_BRANCH_PATTERN}\"))) | ${_PR_ROW}") ||
+		return 1
+	CLEANUP_PRS="${current}${current:+${legacy:+$'\n'}}${legacy}"
 	while IFS=$'\t' read -r number head url; do
-		if [[ "$head" == "$branch" ]]; then
+		if [[ "$head" == "$CLEANUP_BRANCH" && -z "$CURRENT_PR_URL" ]]; then
 			CURRENT_PR_URL="$url"
 		fi
-	done <<<"$CLEANUP_PRS"
+	done <<<"$current"
 }
+
+# The comment on a superseded PR. A legacy branch never named its file, so
+# the comment does not claim the current PR covers the same one.
+superseded_comment() {
+	printf 'Closed by the vulnerability suppression check: its cleanup PRs now live on one fixed branch per suppression file and are updated in place (lgtm-hq/lgtm-ci#1940). The current cleanup PR for %s is %s.' "$COMMIT_PATH_SHOWN" "$1"
+}
+COMMIT_PATH_SHOWN="${OSV_TOML#./}"
 
 # Close every listed cleanup PR except <keep-url>, with <comment>, and delete
 # its branch. Failures only warn: the cleanup itself already succeeded.
@@ -667,6 +683,22 @@ Detected by the weekly vuln-suppression-check workflow."
 		fi
 	fi
 
+	# A person pushed to the open PR (the bot's branch holds exactly one
+	# commit on the default branch): resetting would drop their work, so the
+	# PR is left as it is. A compare that cannot be read counts as edited.
+	if [[ -n "$CURRENT_PR_URL" && "$SAME_EDIT" != true ]]; then
+		AHEAD_BY=$(gh api "repos/${REPO}/compare/${BASE_SHA}...${BRANCH}" --jq '.ahead_by' 2>/dev/null || true)
+		if ! [[ "$AHEAD_BY" =~ ^[01]$ ]]; then
+			github_annotation "::warning::The cleanup PR has commits besides the check's own, so it was left unchanged. Merge or close it to let the check update it again."
+			log_plain "[WARN] ${CURRENT_PR_URL} has commits besides the cleanup commit; left unchanged"
+			close_cleanup_prs "$(superseded_comment "$CURRENT_PR_URL")" "$CURRENT_PR_URL"
+			if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
+				exit 1
+			fi
+			exit 0
+		fi
+	fi
+
 	if [[ "$SAME_EDIT" == true ]]; then
 		log_plain "[INFO] Cleanup PR ${CURRENT_PR_URL} already has this edit; no new commit"
 	else
@@ -816,7 +848,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		done
 	fi
 
-	close_cleanup_prs "Superseded by ${PR_URL}, which the vulnerability suppression check now keeps up to date (one cleanup PR per suppression file)." "$PR_URL"
+	close_cleanup_prs "$(superseded_comment "$PR_URL")" "$PR_URL"
 else
 	log_info "No file changes needed."
 fi

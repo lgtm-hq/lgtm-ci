@@ -687,6 +687,7 @@ EOF
 	git -C "$MOCK_GIT_REPO" checkout -q -- .osv-scanner.toml
 	: >"$MOCK_GH_LOG"
 	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="abc123abc123abc123abc123abc123abc123abc1"
 
 	run_check_script
 	assert_success
@@ -697,8 +698,11 @@ EOF
 	assert_failure
 	[ "$(cat "$MOCK_PR_EDIT_TITLE")" = "chore(security): remove 1 stale vulnerability suppression (GHSA-stale-2222)" ]
 	grep -qF 'GHSA-stale-2222' "$MOCK_PR_EDIT_BODY"
-	# The branch moved to the current default branch head plus the edit.
-	grep -qF "refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	# The existing branch was force-moved to the default branch head plus the edit.
+	[ "$(_commit_input | jq -r '.expectedHeadOid')" = "$BASE_SHA" ]
+	grep -qF -- "api -X PATCH repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup -f sha=abc123abc123abc123abc123abc123abc123abc1 -F force=true" "$MOCK_GH_LOG"
+	run grep -F -- "-f ref=refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
 }
 
 @test "vuln-suppressions: an open PR that already has the edit gets no new commit (#1940)" {
@@ -720,6 +724,24 @@ EOF
 	assert_failure
 }
 
+@test "vuln-suppressions: an open PR with commits from a person is left unchanged (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup" "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_AHEAD_BY=2
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::The cleanup PR has commits besides the check's own"
+	run grep -E " graphql |^pr edit |^pr create " "$MOCK_GH_LOG"
+	assert_failure
+	run grep -F "pr close 40 " "$MOCK_GH_LOG"
+	assert_success
+}
+
 @test "vuln-suppressions: superseded cleanup PRs are closed with a link and their branches deleted (#1940)" {
 	setup_suppression_repo
 	write_stale_only_toml
@@ -738,7 +760,7 @@ EOF
 	assert_output --partial "Closed cleanup PR #40"
 	assert_output --partial "Closed cleanup PR #42"
 
-	run grep -F "pr close 40 --repo test-org/test-repo --comment Superseded by https://github.com/test-org/test-repo/pull/50" "$MOCK_GH_LOG"
+	run grep -F "pr close 40 --repo test-org/test-repo --comment Closed by the vulnerability suppression check: its cleanup PRs now live on one fixed branch per suppression file and are updated in place (lgtm-hq/lgtm-ci#1940). The current cleanup PR for .osv-scanner.toml is https://github.com/test-org/test-repo/pull/50." "$MOCK_GH_LOG"
 	assert_success
 	run grep -F "pr close 42 " "$MOCK_GH_LOG"
 	assert_success
@@ -956,7 +978,23 @@ ecosystem = \"npm\""
 
 	run_check_script
 	assert_success
-	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup-sub-dir-osv.toml"
+	local hash
+	hash=$(printf '%s' "sub dir/osv.toml" | git hash-object --stdin)
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup-sub-dir-osv-toml-${hash:0:8}"
+}
+
+@test "vuln-suppressions: the cleanup PR is found by its head however many PRs are open (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place"
+	grep -qE -- "^pr list --repo test-org/test-repo --state open --head chore/vuln-suppression-cleanup " "$MOCK_GH_LOG"
 }
 
 # Fake python3 at the front of PATH, answering the version probe with

@@ -22,7 +22,8 @@ Environment:
     CONFIG_PATH          Suppression TOML (default: .osv-scanner.toml)
     REMOVE_IDS_FILE      JSON array of the IDs being removed (required)
     CLASSIFICATION_FILE  The classification JSON; its ``expired`` IDs and
-                         ``expired_until`` dates are listed (optional)
+                         ``expired_until`` dates are listed (optional; an
+                         unreadable file lists none)
     INVENTORY_FILE       ``osv-scanner scan --all-packages --format json``
                          output, for the locked versions (optional; missing
                          or unreadable means "unknown")
@@ -135,25 +136,37 @@ def _reasons() -> dict[str, rules.SuppressionEntry]:
     return by_id
 
 
-def _id_list(path: str, key: str | None = None) -> list[str]:
-    """Read a JSON array of strings (or ``key`` of an object) from ``path``."""
+def _id_list(path: str) -> list[str]:
+    """Read the remove list: a JSON array of strings, or fail."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
         _fail(f"cannot read {rules.shown(path)}: {type(exc).__name__}")
-    value = data.get(key) if key and isinstance(data, dict) else data
     if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
         _fail(f"{rules.shown(path)} does not hold an array of IDs")
     return list(dict.fromkeys(value))
 
 
-def _expired_until(path: str | None) -> dict[str, str]:
-    """Return the classification's ``expired_until`` map, or nothing."""
+def _classification(path: str | None) -> dict[str, Any]:
+    """Return the classification JSON object, or nothing when unreadable."""
     try:
         data = json.loads(Path(path or "").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
-    until = data.get("expired_until") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _expired(data: dict[str, Any]) -> list[str]:
+    """Return the classification's expired IDs, or none when malformed."""
+    value = data.get("expired")
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(i for i in value if isinstance(i, str)))
+
+
+def _expired_until(data: dict[str, Any]) -> dict[str, str]:
+    """Return the classification's ``expired_until`` map, or nothing."""
+    until = data.get("expired_until")
     if not isinstance(until, dict):
         return {}
     return {k: v for k, v in until.items() if isinstance(v, str)}
@@ -211,19 +224,31 @@ def table(rows: list[Row]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render(removed: list[Row], kept: list[Row], total: int) -> str:
+def render(
+    removed: list[Row],
+    kept: list[Row],
+    total: int,
+    expired_total: int = 0,
+) -> str:
     """Return the Markdown section for the PR body and the job summary."""
     parts = ["### Removed suppressions\n\n", table(removed)]
     if total > len(removed):
         more = total - len(removed)
         parts.append(f"\n... and {more} more; the job log lists every one.\n")
-    if kept:
+    expired_total = max(expired_total, len(kept))
+    if expired_total:
         parts += [
             "\n### Expired suppressions left in place\n\n",
             "Expiry means the timebox lapsed, not that the vulnerability is gone. ",
             "These entries fail the check until each is renewed or remediated.\n\n",
-            table(kept),
         ]
+        if kept:
+            parts.append(table(kept))
+        if expired_total > len(kept):
+            more = expired_total - len(kept)
+            parts.append(
+                f"\n{more} more expired suppression(s) are listed in the job summary.\n"
+            )
     return "".join(parts)
 
 
@@ -234,8 +259,8 @@ def main() -> None:
         _fail("usage: REMOVE_IDS_FILE=<ids.json> describe_stale_suppressions.py <dir>")
     out_dir = Path(sys.argv[1])
     stale = _id_list(remove_ids)
-    classification = os.environ.get("CLASSIFICATION_FILE")
-    expired = _id_list(classification, "expired") if classification else []
+    classification = _classification(os.environ.get("CLASSIFICATION_FILE"))
+    expired = _expired(classification)
     shown_ids = stale[:LIST_LIMIT] + expired[: max(0, LIST_LIMIT - len(stale))]
     lookups = Lookups(
         advisory.load_records(shown_ids),
@@ -245,7 +270,7 @@ def main() -> None:
     )
     removed, kept = build_rows(stale, expired, lookups)
     (out_dir / "title.txt").write_text(title(stale) + "\n", encoding="utf-8")
-    table_md = render(removed, kept, len(stale))
+    table_md = render(removed, kept, len(stale), len(expired))
     (out_dir / "table.md").write_text(table_md, encoding="utf-8")
 
 

@@ -104,7 +104,11 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
 #   - api repos/<repo> --jq .default_branch: main
-#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); any other branch: HTTP 404
+#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); .../branches/<cleanup
+#     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
+#     branch: HTTP 404
+#   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
+#   - api .../compare/<base>...<branch>: MOCK_AHEAD_BY (default 1)
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
@@ -199,9 +203,25 @@ case "$args" in
 	echo "$MOCK_BASE_SHA"
 	exit 0
 	;;
+*"/branches/chore/vuln-suppression-cleanup "*)
+	if [[ -n "${MOCK_CLEANUP_BRANCH_HEAD:-}" ]]; then
+		echo "$MOCK_CLEANUP_BRANCH_HEAD"
+		exit 0
+	fi
+	echo "gh: Branch not found (HTTP 404)" >&2
+	exit 1
+	;;
+*" -X PATCH "*"/git/refs/heads/"*)
+	echo '{}'
+	exit 0
+	;;
 *"/branches/"*)
 	echo "gh: Branch not found (HTTP 404)" >&2
 	exit 1
+	;;
+*"/compare/"*)
+	echo "${MOCK_AHEAD_BY-1}"
+	exit 0
 	;;
 *"/contents/"*"?ref=chore/"*)
 	if [[ -n "${MOCK_BRANCH_BLOB:-}" ]]; then

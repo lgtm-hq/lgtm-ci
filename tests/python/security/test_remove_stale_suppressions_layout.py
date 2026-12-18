@@ -232,9 +232,9 @@ def test_neighbouring_comments_and_section_headers_survive(
 
 
 @pytest.mark.parametrize(
-    ("remove_id", "expected", "removed_comments"),
+    ("remove_id", "expected", "touching"),
     [
-        ("X", "# inside X\n\n# loose note\n\n" + block("KEEP"), []),
+        ("X", "# inside X\n\n# loose note\n\n" + block("KEEP"), [(3, "# inside X")]),
         ("KEEP", block("X", "# inside X", "", "# loose note"), []),
     ],
 )
@@ -242,7 +242,7 @@ def test_comments_inside_a_block_and_section_comments(
     remover: ModuleType,
     remove_id: str,
     expected: str,
-    removed_comments: list[tuple[int, str]],
+    touching: list[tuple[int, str]],
 ) -> None:
     """Comments after a removed table's last key line stay.
 
@@ -252,7 +252,8 @@ def test_comments_inside_a_block_and_section_comments(
     content = block("X", "# inside X", "", "# loose note", "") + block("KEEP")
 
     assert_that(remove(remover, content, remove_id)).is_equal_to(expected)
-    assert_that(lost(remover, content, remove_id)).is_equal_to(removed_comments)
+    assert_that(lost(remover, content, remove_id)).is_empty()
+    assert_that(nearby(remover, content, remove_id)).is_equal_to(touching)
 
 
 def test_a_section_comment_survives_between_kept_blocks(remover: ModuleType) -> None:
