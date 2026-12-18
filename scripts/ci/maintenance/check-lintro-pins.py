@@ -14,7 +14,7 @@ holds:
 * a regex ``customManagers`` entry in ``renovate.json`` captures it;
 * it is a requirement string in a ``pyproject.toml`` dependency table, which
   Renovate's pep621 manager updates (not a comment or a ``[tool.*]`` value);
-* it is listed in ``ALLOWLIST`` below with a reason.
+* it is listed in ``ALLOWLIST`` in ``lintro_pin_rules.py`` with a reason.
 
 It also fails when the image digest copies disagree, and when an allowlist
 entry no longer matches anything. Offline; reads files only.
@@ -344,7 +344,7 @@ def render(report: Report) -> list[str]:
                 f"::error::py-lintro digest copies disagree: {digest} at {where}"
             )
     lines.extend(
-        f"::error::stale ALLOWLIST entry in check-lintro-pins.py: {path} ({kind})"
+        f"::error::stale ALLOWLIST entry in lintro_pin_rules.py: {path} ({kind})"
         f" has no {text!r}"
         for path, kind, text in report.stale_allowlist
     )

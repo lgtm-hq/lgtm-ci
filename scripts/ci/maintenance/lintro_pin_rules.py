@@ -18,11 +18,17 @@ class PinKind(StrEnum):
     PYPI = auto()
     ASSIGNMENT = auto()
     INPUT = auto()
+    FLAG = auto()
     IMAGE = auto()
 
 
-# X.Y or X.Y.Z, optionally v-prefixed.
-VERSION = r"v?\d+\.\d+(?:\.\d+)?"
+# X.Y or X.Y.Z, optionally v-prefixed, not followed by more version text.
+VERSION = r"v?\d+\.\d+(?:\.\d+)?(?!\.?\w)"
+# A pin value: a quoted or bare version literal, optionally behind shell
+# defaults (${A:-X}, ${A:=X}, nested ${A:-${B:-X}}) or an Actions expression
+# fallback (${{ a || 'X' }}). Anything else, such as ${{ matrix.python-3.14 }},
+# is not a pin.
+VALUE = r"[\"']?(?:(?:\$\{\w+:?[-=])+|\$\{\{[^}\n]*?\|\|[ \t]*[\"'])?" + VERSION
 DIGEST_REF = r"@sha256:[0-9a-f]{64}"
 IMAGE_TAG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
 PIN_PATTERNS: tuple[tuple[PinKind, re.Pattern[str]], ...] = (
@@ -33,28 +39,35 @@ PIN_PATTERNS: tuple[tuple[PinKind, re.Pattern[str]], ...] = (
             rf"(?<![\w-])lintro(?:\[[^\]\n]*\])?\s*(?:===?|~=|!=|>=|<=|>|<|@)\s*{VERSION}",
         ),
     ),
-    # DEFAULT_LINTRO_VERSION="X.Y.Z", lintro_version="X.Y",
-    # LINTRO_VERSION="${LINTRO_VERSION:-X.Y.Z}", LINTRO_VERSION: ${{ a || 'X.Y' }}
+    # DEFAULT_LINTRO_VERSION="X", lintro_version=X, "lintro_version": "X",
+    # LINTRO_VERSION="${LINTRO_VERSION:-X}", ${LINTRO_VERSION:=X},
+    # LINTRO_VERSION: ${{ a || 'X' }}
     (
         PinKind.ASSIGNMENT,
         re.compile(
-            r"\b\w*lintro_version\s*[:=]\s*[\"']?"
-            rf"(?:\$\{{\{{?[^}}\n]*?(?::-|-|\|\|)\s*[\"']?)?{VERSION}",
+            rf"(?<![\w-])[\"']?\w*lintro_version[\"']?[ \t]*(?::?[-=]|:)[ \t]*{VALUE}",
             re.IGNORECASE,
         ),
     ),
-    # lintro-version: "X.Y.Z" (a with: value or an inline input default)
-    (PinKind.INPUT, re.compile(rf"\blintro-version:[ \t]*[\"']?{VERSION}")),
-    # lintro-version: input block whose default: "X.Y.Z" sits a few lines below
+    # lintro-version: "X" or ${{ inputs.lintro-version || 'X' }} (with: value or
+    # an inline input default)
+    (PinKind.INPUT, re.compile(rf"(?<![\w-])lintro-version:[ \t]*{VALUE}")),
+    # lintro-version: input block whose own default: "X" sits a few lines below.
+    # Only a default: at the input's direct child indent counts; a default:
+    # inside a description block or a deeper mapping does not.
     (
         PinKind.INPUT,
         re.compile(
             r"^(?P<ind>[ \t]*)lintro-version:[ \t]*(?:#[^\n]*)?\n"
-            r"(?:(?P=ind)[ \t]+[^\n]*\n|[ \t]*\n)*?"
-            rf"(?P=ind)[ \t]+default:[ \t]*[\"']?{VERSION}",
+            r"(?:[ \t]*\n)*"
+            r"(?=(?P<child>(?P=ind)[ \t]+)\S)"
+            r"(?:(?P=child)(?!default:)\S[^\n]*\n|(?P=child)[ \t]+[^\n]*\n|[ \t]*\n)*?"
+            rf"(?P=child)default:[ \t]*{VALUE}",
             re.MULTILINE,
         ),
     ),
+    # --lintro-version X / --lintro-version=X (a CLI flag in a script)
+    (PinKind.FLAG, re.compile(rf"--lintro-version(?:=|[ \t]+){VALUE}")),
     # ghcr.io/lgtm-hq/py-lintro@sha256:<hex>, py-lintro:<any tag>, or tag@digest
     (
         PinKind.IMAGE,

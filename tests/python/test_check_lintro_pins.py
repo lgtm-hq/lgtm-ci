@@ -126,6 +126,24 @@ def test_managed_pins_pass(checker: ModuleType, tmp_path: Path) -> None:
             "image: ghcr.io/lgtm-hq/py-lintro:latest\n",
             "image",
         ),
+        (
+            ".github/workflows/r.yml",
+            "      lintro-version: ${{ inputs.lintro-version || '0.191.0' }}\n",
+            "input",
+        ),
+        (
+            "scripts/ci/install.sh",
+            ': "${LINTRO_VERSION:=0.191.0}"\n',
+            "assignment",
+        ),
+        (
+            "scripts/ci/install.sh",
+            'LINTRO_VERSION="${INPUT_LINTRO:-${DEFAULT:-0.191.0}}"\n',
+            "assignment",
+        ),
+        ("scripts/ci/pins.json", '{"lintro_version": "0.191.0"}\n', "assignment"),
+        ("scripts/ci/review.sh", "lintro-review --lintro-version 0.191.0\n", "flag"),
+        ("scripts/ci/review.sh", "lintro-review --lintro-version=0.191\n", "flag"),
         ("scripts/ci/install.sh", 'uv tool install "lintro[ai]@0.191.0"\n', "pypi"),
         (".github/actions/x/action.yml", 'LINTRO_VERSION: "0.191.0"\n', "assignment"),
         (".github/workflows/r.yml", "      lintro-version: '0.191.0'\n", "input"),
@@ -221,6 +239,56 @@ def test_pyproject_pins_outside_dependency_tables_fail(
     assert_that([pin.text for pin in report.unmanaged]).is_equal_to(
         ["lintro==0.191.0"],
     )
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "text"),
+    [
+        (".github/actions/x/action.yml", "LINTRO_VERSION: ${{ matrix.python-3.14 }}\n"),
+        (".github/actions/x/action.yml", "lintro-version: ${{ inputs.v || '' }}\n"),
+        (
+            ".github/workflows/r.yml",
+            "      lintro-version:\n"
+            "        description: >-\n"
+            "          Leave empty; default: 0.191.0 is only an example.\n"
+            "        type: string\n"
+            '        default: ""\n',
+        ),
+        (
+            ".github/workflows/r.yml",
+            "      lintro-version:\n"
+            "        type: string\n"
+            "        options:\n"
+            '          default: "0.191.0"\n',
+        ),
+    ],
+)
+def test_non_pin_shapes_are_not_reported(
+    checker: ModuleType,
+    tmp_path: Path,
+    rel_path: str,
+    text: str,
+) -> None:
+    """Expressions without a version literal and non-direct default: keys pass."""
+    files = managed_files() | {rel_path: text}
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.unmanaged).is_empty()
+
+
+def test_stale_allowlist_message_names_the_rules_module(
+    checker: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The stale-entry error points at lintro_pin_rules.py, where ALLOWLIST lives."""
+    files = managed_files()
+    del files["docs/workflows/testing.md"]
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    lines = checker.render(report=report)
+
+    assert_that(lines[0]).contains("stale ALLOWLIST entry in lintro_pin_rules.py")
 
 
 def test_pyproject_assignment_is_not_builtin_managed(
