@@ -495,11 +495,12 @@ def run_writer(
 
 
 MERGED = "d" * 40
-OPEN_PR = {
+OPEN_PR: dict[str, Any] = {
     f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": TIP}},
     f"repos/{REPO}/pulls/1950": {
         "state": "open",
         "head": {"sha": HEAD},
+        "merged": True,
         "merge_commit_sha": MERGED,
     },
     f"repos/{REPO}/commits/{MERGED}": {"parents": [{"sha": TIP}]},
@@ -525,6 +526,9 @@ def test_merge_is_a_squash_bound_to_the_checked_head(
                 "--squash",
                 "--match-head-commit",
                 HEAD,
+                "--body",
+                "Tool-pin-only release merged by release-auto-merge.yml (#1946)."
+                f"\n\nRelease-Base: {TIP}",
             ]
         ]
     )
@@ -832,4 +836,133 @@ def test_a_merge_that_landed_on_another_parent_fails_red(
     out = capsys.readouterr().out
     assert_that(out).starts_with("::error title=tool-pin release::merged as dddddddd")
     assert_that(out).contains("eeeeeeee 'feat: sneak in'")
-    assert_that(out).contains("Stop the release tag")
+    assert_that(out).contains("release-auto-tag.yml refuses to tag it")
+
+
+def test_merge_requires_github_to_report_the_pr_merged(
+    writer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A merge_commit_sha alone (GitHub sets one for open PRs) is not proof."""
+    reads = {"n": 0}
+    open_pr = OPEN_PR[f"repos/{REPO}/pulls/1950"] | {"merged": False}
+
+    def api(path: str) -> Any:
+        """Report the PR open (merged: false) on every read."""
+        reads["n"] += 1
+        return open_pr if path.endswith("/pulls/1950") else OPEN_PR[path]
+
+    for key, value in WRITE_ENV.items():
+        monkeypatch.setenv(key, value)
+    code = writer.main("merge", api=api, run=lambda _argv: None)
+
+    assert_that(code).is_equal_to(1)
+    assert_that(capsys.readouterr().out).contains("does not report the PR merged")
+
+
+# --- release-auto-tag: refuse to tag a bot merge that left its approved base
+
+
+@pytest.fixture(name="base_check", scope="module")
+def fixture_base_check(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    """Load verify-release-base.py."""
+    return load_script("scripts/ci/release/verify-release-base.py")
+
+
+RELEASE = "f" * 40
+
+
+def release_commit(message: str, parent: str) -> dict[str, Any]:
+    """API replies for a release commit and the compare it may need."""
+    return {
+        f"repos/{REPO}/commits/{RELEASE}": {
+            "commit": {"message": message},
+            "parents": [{"sha": parent}],
+        },
+        f"repos/{REPO}/compare/{TIP}...{'e' * 40}": {
+            "commits": [{"sha": "e" * 40, "commit": {"message": "feat: sneak in"}}],
+        },
+    }
+
+
+def run_base_check(
+    base_check: ModuleType, replies: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> int:
+    """Run verify-release-base.py against ``replies``."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("COMMIT_SHA", RELEASE)
+    code: int = base_check.main(api=replies.__getitem__)
+    return code
+
+
+def test_a_bot_release_on_its_approved_base_is_tagged(
+    base_check: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first parent equals the Release-Base trailer: tag."""
+    message = f"chore(release): version 0.127.0 (#1950)\n\nbody\n\nRelease-Base: {TIP}"
+
+    assert_that(
+        run_base_check(base_check, release_commit(message, TIP), monkeypatch)
+    ).is_zero()
+
+
+def test_a_human_merged_release_is_tagged_as_before(
+    base_check: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No trailer: a person merged it, nothing to verify."""
+    replies = release_commit("chore(release): version 0.127.0 (#1950)", "e" * 40)
+
+    assert_that(run_base_check(base_check, replies, monkeypatch)).is_zero()
+    assert_that(capsys.readouterr().out).contains("a person merged this release")
+
+
+def test_a_bot_release_off_its_approved_base_is_not_tagged(
+    base_check: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A push slipped in before the merge: no tag, and the commits are named."""
+    message = f"chore(release): version 0.127.0\n\nRelease-Base: {TIP}"
+
+    code = run_base_check(base_check, release_commit(message, "e" * 40), monkeypatch)
+
+    assert_that(code).is_equal_to(1)
+    out = capsys.readouterr().out
+    assert_that(out).starts_with("::error title=release base::")
+    assert_that(out).contains("eeeeeeee 'feat: sneak in'")
+    assert_that(out).contains("Not tagging")
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "Release-Base: not-a-sha",
+        f"Release-Base: {TIP}\nRelease-Base: {TIP}",
+    ],
+)
+def test_a_malformed_release_base_is_not_tagged(
+    base_check: ModuleType, monkeypatch: pytest.MonkeyPatch, trailer: str
+) -> None:
+    """A malformed or repeated trailer refuses the tag."""
+    replies = release_commit(f"chore(release): version 0.127.0\n\n{trailer}", TIP)
+
+    assert_that(run_base_check(base_check, replies, monkeypatch)).is_equal_to(1)
+
+
+def test_tagging_waits_for_the_base_check() -> None:
+    """auto-tag runs only after verify-release-base passed or was skipped."""
+    jobs = load_workflow("release-auto-tag.yml")["jobs"]
+    verify = jobs["verify-release-base"]
+    assert_that(verify["if"]).is_equal_to("github.event_name == 'push'")
+    assert_that(verify["permissions"]).is_equal_to({"contents": "read"})
+    run = next(
+        s for s in verify["steps"] if "verify-release-base.py" in str(s.get("run"))
+    )
+    assert_that(run["env"]["COMMIT_SHA"]).is_equal_to("${{ github.sha }}")
+    tag = jobs["auto-tag"]
+    assert_that(tag["needs"]).is_equal_to("verify-release-base")
+    assert_that(tag["if"]).contains("needs.verify-release-base.result == 'success'")
+    assert_that(tag["if"]).contains("needs.verify-release-base.result == 'skipped'")

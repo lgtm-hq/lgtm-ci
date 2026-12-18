@@ -11,9 +11,10 @@ check verified) and the head HEAD_SHA. It then squash-merges with
 ``--match-head-commit``, which GitHub refuses when the head moved. Nothing is
 left armed, and GitHub still enforces every ruleset requirement.
 
-After the merge it checks that the merge commit's first parent is
-BASE_SHA; if a push slipped in between, it fails red naming the extra
-commits, so a person stops the tag.
+The squash merge body carries a ``Release-Base: <BASE_SHA>`` trailer;
+release-auto-tag.yml refuses to tag a release whose first parent differs.
+After the merge this step also checks the merged state and the first
+parent, and fails red naming any extra commits.
 
 ``disarm`` turns off auto-merge the release bot enabled on an ineligible
 version PR.
@@ -37,6 +38,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 api_module = importlib.import_module("tool_pin_api")
 gh_api, gh = api_module.gh_api, api_module.gh
+describe_commits, TRAILER = api_module.describe_commits, api_module.TRAILER
 
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -68,6 +70,11 @@ def merge(api: Api, run: Run, env: dict[str, str]) -> str | None:
             "--squash",
             "--match-head-commit",
             head,
+            # release-auto-tag.yml refuses to tag a release whose first parent
+            # is not this approved base (verify-release-base.py).
+            "--body",
+            f"Tool-pin-only release merged by release-auto-merge.yml (#1946).\n\n"
+            f"{TRAILER}: {base}",
         ]
     )
     return verify_merge(api, env)
@@ -81,20 +88,18 @@ def verify_merge(api: Api, env: dict[str, str]) -> str | None:
     tag.
     """
     repo, base = env["GITHUB_REPOSITORY"], env["BASE_SHA"]
-    merged = api(f"repos/{repo}/pulls/{env['PR_NUMBER']}").get("merge_commit_sha")
-    if not merged:
-        return "merged, but GitHub reports no merge commit to verify"
+    pr = api(f"repos/{repo}/pulls/{env['PR_NUMBER']}")
+    merged = pr.get("merge_commit_sha")
+    if pr.get("merged") is not True or not merged:
+        return "merge call returned, but GitHub does not report the PR merged"
     parents = [p.get("sha") for p in api(f"repos/{repo}/commits/{merged}")["parents"]]
     if parents[:1] == [base]:
         return None
-    extra = api(f"repos/{repo}/compare/{base}...{parents[0]}").get("commits", [])
-    names = ", ".join(
-        f"{c['sha'][:8]} {str(c['commit']['message']).splitlines()[0]!r}" for c in extra
-    )
+    names = describe_commits(api, repo, base, parents[0])
     return (
         f"merged as {merged[:8]} on {parents[0][:8]}, not the checked {base[:8]}:"
         f" unchecked commits in this release: {names or 'unknown'}."
-        " Stop the release tag and review them."
+        " release-auto-tag.yml refuses to tag it; review them."
     )
 
 

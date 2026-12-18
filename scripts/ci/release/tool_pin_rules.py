@@ -31,7 +31,12 @@ VERSION = re.compile(
     r"(?<![\w.])v?(\d+(?:\.\d+){1,2})"
     r"(?:-?((?:a|b|rc|alpha|beta|pre|dev)[.-]?\d*))?(?![\w.])",
 )
-URL = re.compile(r"https?://[^\s\"'<>]+")
+# Anything URL-shaped, any scheme, backslashes included, so a strict check
+# sees exactly what a client would parse.
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]*", re.IGNORECASE)
+# The only lock-file URL form accepted: https, a bare registry host (no
+# userinfo, port or backslash), a plain path, no query or fragment.
+STRICT_URL = re.compile(r"https://([a-z0-9.-]+)/[A-Za-z0-9@._/+-]+")
 # Inside a URL path: a hex segment (PyPI's ab/cd/<hash> directories) and a
 # version inside a file name (codex-0.177.4.tgz, lintro-0.191.0-py3...whl).
 HEX_SEGMENT = re.compile(r"[0-9a-f]{2}|[0-9a-f]{32,128}")
@@ -157,14 +162,45 @@ def _url_shape(match: re.Match[str]) -> str:
     return f"<{url.hostname}{'/'.join(segments)}>"
 
 
+def url_problem(url: str, hosts: tuple[str, ...]) -> str | None:
+    """Return why a lock-file URL is not a plain https URL on a registry host."""
+    strict = STRICT_URL.fullmatch(url)
+    if strict is None:
+        return f"URL {url[:60]!r} is not a plain https registry URL"
+    if strict.group(1) not in hosts:
+        return f"URL on {strict.group(1)}, not {', '.join(hosts)}"
+    return None
+
+
 def lock_normalize(line: str) -> str:
     """Normalize a lock-file line: same host and package, any version or hash."""
     return normalize(LOCK_FIELD.sub("<field>", URL.sub(_url_shape, line)))
 
 
-def _version_key(numbers: str, pre: str) -> tuple[tuple[int, ...], int, str]:
-    """Order versions; a pre-release sorts below its final release."""
-    return tuple(map(int, numbers.split("."))), 0 if pre else 1, pre
+# PEP 440 pre-release labels in order; semver identifiers outside this map
+# compare as text after every known label, as semver orders them.
+PRE_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "pre": 3, "rc": 3}
+PRE_PART = re.compile(r"\d+|[A-Za-z]+")
+
+
+def _pre_key(pre: str) -> tuple[tuple[int, int, str], ...]:
+    """Order pre-release parts: numbers numerically, PEP 440 labels by rank."""
+    return tuple(
+        (
+            (0, int(part), "")
+            if part.isdigit()
+            else (1, PRE_RANK.get(part.lower(), len(PRE_RANK)), part.lower())
+        )
+        for part in PRE_PART.findall(pre)
+    )
+
+
+def _version_key(
+    numbers: str,
+    pre: str,
+) -> tuple[tuple[int, ...], int, tuple[tuple[int, int, str], ...]]:
+    """Order versions; a pre-release sorts below its final release, rc10 > rc2."""
+    return tuple(map(int, numbers.split("."))), 0 if pre else 1, _pre_key(pre)
 
 
 def downgraded(old: str, new: str) -> bool:
@@ -199,11 +235,13 @@ def line_problems(loc: Location, path: str, patch: str) -> list[str]:
 def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
     """Return why one removed/added line pair is not a pin swap."""
     if loc.manifest is not None:
-        for url in URL.findall(old + " " + new):
-            host = urlsplit(url).hostname or ""
-            if host not in loc.hosts:
-                hosts = ", ".join(loc.hosts)
-                return [f"{path}: URL on {host or 'no host'}, not {hosts}"]
+        old_urls, new_urls = URL.findall(old), URL.findall(new)
+        if len(old_urls) != len(new_urls):
+            return [f"{path}: adds or drops a URL, not only swaps a version"]
+        for url in old_urls + new_urls:
+            problem = url_problem(url, loc.hosts)
+            if problem is not None:
+                return [f"{path}: {problem}"]
         same = lock_normalize(old) == lock_normalize(new)
     else:
         same = normalize(old) == normalize(new)

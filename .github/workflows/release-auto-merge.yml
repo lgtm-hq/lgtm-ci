@@ -21,9 +21,10 @@
 # ruleset's signature and linear-history rules, not the required-check
 # rulesets, so GitHub still enforces required checks and resolved threads.
 # A main push between the tip read and the merge call is the one remaining
-# window: after merging, the step checks that the merge commit's first
-# parent is the checked tip and otherwise fails red naming the extra
-# commits, so a person stops the release tag. disarm turns off auto-merge
+# window. The squash merge carries a Release-Base: <checked tip> trailer,
+# and release-auto-tag.yml refuses to tag a release whose first parent is
+# not that commit, naming the unchecked commits; this step also fails red
+# after the merge in that case. disarm turns off auto-merge
 # the release bot itself enabled on an ineligible version PR; auto-merge a
 # person enabled is left alone.
 #

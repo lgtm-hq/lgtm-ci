@@ -24,3 +24,15 @@ def gh(argv: list[str]) -> None:
     if argv[:1] != ["gh"]:
         raise ValueError(f"not a gh command: {argv[:1]}")
     subprocess.run(argv, check=True, timeout=60)  # noqa: S603
+
+
+TRAILER = "Release-Base"
+
+
+def describe_commits(api: Any, repo: str, base: str, head: str) -> str:
+    """Name the commits in ``base..head`` as ``<short> '<title>'``, comma-separated."""
+    commits = api(f"repos/{repo}/compare/{base}...{head}").get("commits", [])
+    return ", ".join(
+        f"{c['sha'][:8]} {str(c['commit']['message']).splitlines()[0]!r}"
+        for c in commits
+    )

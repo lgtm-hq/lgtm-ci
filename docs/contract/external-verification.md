@@ -290,9 +290,11 @@ is turned off; auto-merge a person enabled is left alone. Patch and minor
 releases qualify alike; any other release is merged by hand.
 
 One window remains: a push to the default branch between the tip read and the
-merge call. After merging, the step checks that the merge commit's first
-parent is the checked tip; if not, it fails red and names the extra commits,
-so a person stops the release tag. The lintro PyPI pins wait three hours after
+merge call. The squash merge body carries a `Release-Base: <checked tip>`
+trailer, and `release-auto-tag.yml` verifies it before tagging: a release whose
+first parent is not that commit is not tagged, and the job names the unchecked
+commits. A release a person merged has no trailer and is tagged as before. The
+merge step also fails red after merging in that case. The lintro PyPI pins wait three hours after
 a lintro release before Renovate proposes them, so a burst of fix-ups usually
 becomes one bump and one release.
 

@@ -279,3 +279,75 @@ def test_only_in_place_modifications_qualify(rules: ModuleType, status: str) -> 
     assert_that(problems).is_equal_to(
         [f"scripts/ci/versions.env is {status}, not modified in place"],
     )
+
+
+NPM_OK = "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example\\\\@registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+        "https://evil.example\\@registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+        "https://user@registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+        "https://registry.npmjs.org:8443/@openai/codex/-/codex-0.179.0.tgz",
+        "http://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+        f"{NPM_OK}?x=1",
+        f"{NPM_OK}#frag",
+        "https://registry.npmjs.org.evil.example/@openai/codex/-/codex-0.179.0.tgz",
+    ],
+)
+def test_lock_urls_must_be_plain_https_registry_urls(
+    rules: ModuleType, url: str
+) -> None:
+    """Backslashes, userinfo, ports, http, queries and fragments are refused."""
+    patch = NPM_PATCH.replace(NPM_OK, url)
+
+    problems = rules.file_problems(
+        "scripts/ci/ai-review-cli/codex/package-lock.json", patch, LOCK_PATHS
+    )
+
+    assert_that(problems).is_not_empty()
+
+
+def test_a_uv_lock_backslash_url_is_refused(rules: ModuleType) -> None:
+    """The strict URL check applies to uv.lock too."""
+    patch = UV_LOCK.replace(
+        "https://files.pythonhosted.org/packages/0f",
+        "https://evil.example\\@files.pythonhosted.org/packages/0f",
+    )
+
+    problems = rules.file_problems("uv.lock", patch, {"uv.lock", "pyproject.toml"})
+
+    assert_that(" ".join(problems)).contains("not a plain https registry URL")
+
+
+def test_a_lock_line_must_keep_its_url(rules: ModuleType) -> None:
+    """Replacing a URL with text shaped like its normal form is not a swap."""
+    patch = NPM_PATCH.replace(
+        NPM_OK, "<registry.npmjs.org/@openai/codex/-/codex-<v>.tgz>"
+    )
+
+    problems = rules.file_problems(
+        "scripts/ci/ai-review-cli/codex/package-lock.json", patch, LOCK_PATHS
+    )
+
+    assert_that(" ".join(problems)).contains("adds or drops a URL")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("1.2.3rc10", "1.2.3rc2", True),
+        ("1.2.3rc2", "1.2.3rc10", False),
+        ("1.2.3b1", "1.2.3rc1", False),
+        ("1.2.3rc1", "1.2.3b1", True),
+        ("1.2.3-beta.11", "1.2.3-beta.2", True),
+        ("1.2.3-alpha.1", "1.2.3-beta.1", False),
+    ],
+)
+def test_pre_release_numbers_compare_numerically(
+    rules: ModuleType, old: str, new: str, expected: bool
+) -> None:
+    """rc10 is newer than rc2; labels order dev < a < b < rc."""
+    assert_that(rules.downgraded(f"x {old}", f"x {new}")).is_equal_to(expected)
