@@ -377,11 +377,27 @@ still runs one serial kcov process with a 15-minute suite limit.
 
 With `duration`, the matrix setup job reads one reviewed
 `.github/<artifact-prefix>-bats-durations.json` from the **calling repository**.
-It reads the Git blob at the event's default-branch commit, the base SHA on a
-pull request or merge group targeting that branch, or the pushed SHA on the
-default branch. A PR editing the file cannot supply its own history. Its first
-run before the snapshot lands uses hash. This needs only the existing checkout
-and no Actions API access at setup time.
+`bats_sharding.py snapshot-ref` picks the commit per event:
+
+| Event                                                                     | Snapshot commit                  |
+| ------------------------------------------------------------------------- | -------------------------------- |
+| `push` to the default branch                                              | the pushed commit (`GITHUB_SHA`) |
+| `pull_request`, `pull_request_target` (any base, fork or not)             | the default branch's current tip |
+| `merge_group`                                                             | the default branch's current tip |
+| anything else (`push` to another branch, `workflow_dispatch`, `schedule`) | the default branch's current tip |
+
+The tip is `refs/heads/<default>`, resolved once when setup fetches it. A
+pull request's `base.sha` is never used: it stays at the commit the PR was
+opened against, which may predate the snapshot or a refresh of it (#1949). A
+queued merge group's `base_sha` is not used either: for an entry behind another
+it is the previous entry's queue commit, not a default-branch commit. The PR
+head is never read, so a PR editing the file cannot supply its own history.
+
+Setup fetches **exactly that commit or ref** into a separate sparse checkout
+(`.lgtm-ci-bats-snapshot`, only the durations file) and reads the Git blob
+there, so the plan never depends on which parents the repository checkout
+holds. When a SHA was chosen, the checkout must be at it. No Actions API access
+is needed at setup time.
 
 Setup uses the current checkout's discovered paths. It ignores removed paths,
 gives unrecorded paths the median of the remaining measurements, sorts by
@@ -392,11 +408,19 @@ filters the original BATS arguments in order. A retry reuses this assignment.
 A missing plan or mismatched discovery fails the leg to prevent gaps or overlap.
 An assigned empty shard still writes its zero-test TAP and completion markers.
 
-Setup selects `cksum(path) % N` for the whole matrix on a missing or invalid
-snapshot, no positive matching measurements, a fork repository, an unsupported
-event, or a base commit outside the shallow checkout. The same applies above
-2 MiB of snapshot data or 96 KiB of plan data. The job log identifies the
-source run and attempt or announces the fallback. No leg fetches history.
+The fallback is never silent. Setup selects `cksum(path) % N` for the whole
+matrix, with a `::warning::` that names the reason, when the snapshot fetch
+failed (rate limit or outage: the fetch step continues on error, and an
+absent or empty `.lgtm-ci-bats-snapshot` is never mistaken for the enclosing
+checkout), the chosen commit has no snapshot (a caller's first run, before the
+file lands), the snapshot is invalid or recorded for another repository (a copy
+under another namespace), no measurement matches a discovered path, or the
+snapshot exceeds 2 MiB or the plan 96 KiB. Setup **fails** instead when the
+inputs are wrong: the snapshot checkout is at another commit than the chosen
+SHA, the chosen ref is neither a SHA nor `refs/heads/<default>`, or the event
+names no valid default branch (checked with git's ref-name rules; `HEAD` is
+refused) or pushed commit. The job log identifies the snapshot commit and
+source run, and no leg fetches history.
 
 ##### Refreshing the reviewed snapshot
 

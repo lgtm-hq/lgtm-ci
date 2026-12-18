@@ -76,8 +76,11 @@ on:
       shard-strategy:
         description: >-
           Coverage shard assignment, hash (default) or duration. Duration uses
-          a reviewed default-branch snapshot of per-file BATS times. Missing
-          or unusable history selects hash for the entire matrix.
+          a reviewed default-branch snapshot of per-file BATS times, fetched at
+          the pushed commit on a default-branch push, else at the default
+          branch's current tip. A missing or unusable snapshot
+          or a failed fetch selects hash for the entire matrix with a
+          warning; a checkout at the wrong commit fails the setup job.
         required: false
         type: string
         default: "hash"
@@ -1541,8 +1544,8 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The PR merge commit's first parent holds the reviewed snapshot.
-          fetch-depth: ${{ inputs.shard-strategy == 'duration' && 2 || 1 }}
+          # Discovery only; the duration snapshot has its own checkout (#1949).
+          fetch-depth: 1
           persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
@@ -1627,6 +1630,31 @@ jobs:
           STEP: coverage-shards
           SHARD_TOTAL: ${{ inputs.coverage-shards }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/generate-matrix.sh
+      # #1949: read the reviewed snapshot at the pushed commit on a
+      # default-branch push, else at the default branch's current tip. Never
+      # the PR head, a stale pull_request.base.sha or a queue commit. Fetch
+      # exactly that commit or ref, so the repository checkout's parents no
+      # longer matter and a PR opened before the snapshot existed still gets
+      # the duration plan.
+      - name: Choose BATS duration snapshot commit
+        id: snapshot-ref
+        if: inputs.shard-strategy == 'duration'
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/bats_sharding.py snapshot-ref
+      - name: Fetch BATS duration snapshot
+        if: inputs.shard-strategy == 'duration'
+        # A failed fetch (rate limit, outage) must not fail setup: the plan
+        # then finds no snapshot checkout and uses hash with a warning.
+        continue-on-error: true
+        # Pinned to SHA for supply chain security
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.snapshot-ref.outputs.ref }}
+          path: .lgtm-ci-bats-snapshot
+          fetch-depth: 1
+          sparse-checkout: .github/${{ inputs.artifact-prefix }}-bats-durations.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Plan coverage shards
         id: assignment
         shell: bash
@@ -1637,17 +1665,9 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          # Only read the immutable default-branch commit from this event.
-          SNAPSHOT_SHA: >-
-            ${{ !github.event.repository.fork && (
-            github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
-            && github.event.pull_request.base.sha ||
-            github.event_name == 'merge_group'
-            && github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch)
-            && github.event.merge_group.base_sha ||
-            github.event_name == 'push'
-            && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-            && github.sha) || '' }}
+          # Read only the snapshot checkout, pinned to the chosen commit.
+          SNAPSHOT_DIR: ${{ inputs.shard-strategy == 'duration' && '.lgtm-ci-bats-snapshot' || '' }}
+          SNAPSHOT_REF: ${{ steps.snapshot-ref.outputs.ref }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/bats_sharding.py plan
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

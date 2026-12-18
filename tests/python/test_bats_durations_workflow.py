@@ -103,6 +103,7 @@ def test_aggregate_publishes_durations_on_main_only(workflow: str) -> None:
 )
 def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
     """A PR cannot supply history and an absent setup output fails closed."""
+    # pylint: disable=too-many-locals  # One assertion chain per workflow step.
     jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
     setup = jobs["shard-setup"]
     assert_that(setup["permissions"]).is_equal_to({"contents": "read"})
@@ -110,27 +111,42 @@ def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
     assert_that(validation["run"]).ends_with("bats_sharding.py validate")
     steps = setup["steps"]
     checkout_at, checkout = _by_name(steps, "Checkout repository")
-    assert_that(checkout["with"]["fetch-depth"]).contains("'duration' && 2 || 1")
+    # #1949: discovery needs no history; the snapshot has its own checkout.
+    assert_that(checkout["with"]["fetch-depth"]).is_equal_to(1)
     matrix_at = _by_name(steps, "Generate coverage shard matrix")[0]
+    ref_at, ref = _by_name(steps, "Choose BATS duration snapshot commit")
+    fetch_at, fetch = _by_name(steps, "Fetch BATS duration snapshot")
     plan_at, plan = _by_name(steps, "Plan coverage shards")
-    assert_that([checkout_at, matrix_at, plan_at]).is_sorted()
+    assert_that([checkout_at, matrix_at, ref_at, fetch_at, plan_at]).is_sorted()
+    duration_only = "inputs.shard-strategy == 'duration'"
+    assert_that(ref["if"]).is_equal_to(duration_only)
+    assert_that(ref["run"]).ends_with("bats_sharding.py snapshot-ref")
+    assert_that(fetch["if"]).is_equal_to(duration_only)
+    # A failed fetch falls back to hash with a warning instead of failing setup.
+    assert_that(fetch["continue-on-error"]).is_true()
+    assert_that(fetch["uses"]).starts_with("actions/checkout@")
+    assert_that(fetch["with"]).is_equal_to(
+        {
+            "ref": "${{ steps.snapshot-ref.outputs.ref }}",
+            "path": ".lgtm-ci-bats-snapshot",
+            "fetch-depth": 1,
+            "sparse-checkout": (
+                ".github/${{ inputs.artifact-prefix }}-bats-durations.json"
+            ),
+            "sparse-checkout-cone-mode": False,
+            "persist-credentials": False,
+        },
+    )
     assert_that(plan["run"]).ends_with("bats_sharding.py plan")
     assert_that(plan["env"]["SHARD_STRATEGY"]).is_equal_to(
         "${{ inputs.shard-strategy }}"
     )
-    source = plan["env"]["SNAPSHOT_SHA"]
-    for guard in (
-        "!github.event.repository.fork",
-        "github.base_ref == github.event.repository.default_branch",
-        "github.event.pull_request.base.sha",
-        "github.event.merge_group.base_ref",
-        "github.event.merge_group.base_sha",
-        "github.event_name == 'push'",
-        "github.ref == format('refs/heads/{0}', "
-        "github.event.repository.default_branch)",
-    ):
-        assert_that(source).contains(guard)
-    assert_that(source).does_not_contain("head.sha")
+    assert_that(plan["env"]["SNAPSHOT_DIR"]).contains(".lgtm-ci-bats-snapshot")
+    assert_that(plan["env"]["SNAPSHOT_REF"]).is_equal_to(
+        "${{ steps.snapshot-ref.outputs.ref }}"
+    )
+    assert_that(plan["env"]).does_not_contain_key("SNAPSHOT_SHA")
+    assert_that(str(setup)).does_not_contain("head.sha")
     assert_that(setup["outputs"]["plan"]).is_equal_to(
         "${{ steps.assignment.outputs.plan }}"
     )
@@ -141,7 +157,9 @@ def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
         "${{ needs.shard-setup.outputs.plan || 'invalid' }}",
     )
     assert_that(run["env"]["KCOV_SUITE_TIMEOUT_MINUTES"]).is_equal_to("15")
-    assert_that(run["env"]).does_not_contain_key("SNAPSHOT_SHA", "SHARD_STRATEGY")
+    assert_that(run["env"]).does_not_contain_key(
+        "SNAPSHOT_SHA", "SNAPSHOT_DIR", "SNAPSHOT_REF", "SHARD_STRATEGY"
+    )
     gate = _by_name(jobs["aggregate"]["steps"], "Fail if a coverage shard failed")[1]
     assert_that(_condition(gate)).contains("needs.test-sharded.result != 'success'")
 
