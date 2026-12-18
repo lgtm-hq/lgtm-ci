@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.126.1] - 2026-12-18
+
+### Fixed
+
+- **security**: keep one descriptive vuln-suppression cleanup PR per repo (#1947)
+  (ef7d92f)
+- **quality**: persist the mypy cache across lint runs (#1956) (6c52f04)
+- **test-shell**: fetch the duration snapshot commit instead of relying on checkout
+  parents (#1951) (9d9ef67)
+- **renovate**: land lintro bumps and release them without catch-ups (#1945) (9cd69a8)
+
 ## [0.126.0] - 2026-12-18
 
 ### Added
@@ -4146,7 +4157,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.1...HEAD
+[0.126.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.126.1
 [0.126.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.125.0
 [0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
