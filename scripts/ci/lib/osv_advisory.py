@@ -16,10 +16,13 @@ Categories (see :func:`categorise`):
                   range or newer than the last affected one, OSV no longer
                   lists it, or the record could not be read
 
-Versions are compared numerically (a leading ``v`` dropped, a pre-release
-suffix sorting before its release). Only SEMVER and ECOSYSTEM ranges count:
-a GIT range's events are commit hashes, never shown as versions. A version
-that cannot be compared is described without a claim about the range.
+Versions are compared with their ecosystem's rules (``osv_versions.py``:
+SemVer for npm, crates.io, Go and others, PEP 440 for PyPI). In any other
+ecosystem, or for a version those rules cannot read, no claim about the
+range is made. The range that covers a version is the one with the highest
+start at or below it, and only that range's fix is named. Only SEMVER and
+ECOSYSTEM ranges count: a GIT range's events are commit hashes, never shown
+as versions.
 """
 
 from __future__ import annotations
@@ -32,6 +35,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, NamedTuple
+
+try:
+    import osv_versions
+except ImportError:  # python3 -I leaves this lib/ directory off sys.path
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import osv_versions
 
 OSV_API = "https://api.osv.dev/v1/vulns/"
 RECORD_LIMIT = 4_000_000
@@ -179,53 +190,58 @@ def affected(record: dict[str, Any]) -> list[Package]:
     return packages
 
 
-_VERSION = re.compile(r"v?(\d+(?:\.\d+)*)(.*)")
+def _covering(
+    ecosystem: str,
+    version: str,
+    spans: tuple[Span, ...],
+) -> tuple[Span | None, bool]:
+    """Return the range that covers ``version``, and whether it was decidable.
+
+    The covering range is the one with the highest ``introduced`` at or below
+    ``version``; None when every range starts above it.
+    """
+    best: Span | None = None
+    for span in spans:
+        inside = osv_versions.at_least(ecosystem, version, span.introduced)
+        if inside is None:
+            return None, False
+        if not inside:
+            continue
+        if best is None or osv_versions.at_least(
+            ecosystem, span.introduced, best.introduced
+        ):
+            best = span
+    return best, True
 
 
-def version_key(version: str) -> tuple[tuple[int, ...], int, str] | None:
-    """Return a sort key for ``version``, or None when it cannot be compared."""
-    match = _VERSION.fullmatch(version.strip())
-    if not match:
-        return None
-    numbers = tuple(int(part) for part in match.group(1).split("."))
-    numbers += (0,) * (8 - len(numbers))
-    suffix = match.group(2)
-    return numbers[:8], 0 if suffix and suffix[0] in "-~abcr" else 1, suffix
-
-
-def _at_least(version: str, bound: str) -> bool | None:
-    """Return ``version >= bound``, or None when either cannot be compared."""
-    if bound == "0":
-        return True
-    left, right = version_key(version), version_key(bound)
-    if left is None or right is None:
-        return None
-    return left >= right
-
-
-def explain(name: str, version: str, spans: tuple[Span, ...]) -> tuple[bool, str]:
+def explain(
+    ecosystem: str,
+    name: str,
+    version: str,
+    spans: tuple[Span, ...],
+) -> tuple[bool, str]:
     """Return whether ``version`` is fixed, and why it is no longer affected."""
     shown = f"{name} {version}"
     generic = f"OSV no longer lists {shown} as affected"
-    inside_any = False
-    for span in spans:
-        inside = _at_least(version, span.introduced)
-        if inside is None:
-            return False, generic
-        if not inside:
-            continue
-        if span.fixed is not None and _at_least(version, span.fixed):
-            return True, f"{shown} is at or above the fix {span.fixed}"
-        last = span.last_affected
-        if last is not None and version != last and _at_least(version, last):
-            return False, f"{shown} is newer than the last affected {last}"
-        inside_any = True
-    if spans and not inside_any:
-        first = min(
+    span, decidable = _covering(ecosystem, version, spans)
+    if not decidable or not spans:
+        return False, generic
+    if span is None:
+        starts = sorted(
             (s.introduced for s in spans),
-            key=lambda v: version_key(v) or ((), 0, v),
+            key=lambda v: osv_versions.version_key(ecosystem, v)
+            or osv_versions.version_key(ecosystem, "0.0.0"),
         )
-        return False, f"the affected range (from {first}) no longer covers {shown}"
+        return False, f"the affected range (from {starts[0]}) no longer covers {shown}"
+    if span.fixed is not None and osv_versions.at_least(ecosystem, version, span.fixed):
+        return True, f"{shown} is at or above the fix {span.fixed}"
+    last = span.last_affected
+    if (
+        last is not None
+        and version != last
+        and osv_versions.at_least(ecosystem, version, last)
+    ):
+        return False, f"{shown} is newer than the last affected {last}"
     return False, generic
 
 
@@ -270,7 +286,7 @@ def categorise(record: dict[str, Any] | None, inventory: Inventory | None) -> Fi
         return Finding(names, locked_text or "not locked", "withdrawn", why)
     if locked:
         results = [
-            explain(pkg.name, v, pkg.spans)
+            explain(pkg.ecosystem, pkg.name, v, pkg.spans)
             for pkg, versions in locked[:3]
             for v in sorted(x for x in versions if x)
         ]

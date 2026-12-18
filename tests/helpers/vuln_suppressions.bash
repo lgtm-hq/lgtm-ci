@@ -110,8 +110,9 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
 #     branch: HTTP 404
 #   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
-#   - api .../compare/<base>...<branch>: applies the real --jq filter to
-#     MOCK_COMPARE_JSON (default: one commit of the check's own)
+#   - api .../compare/<base>...<head>: applies the real --jq filter to
+#     MOCK_COMPARE_JSON (default: one commit of the check's own: web-flow,
+#     verified, bot author, marker line)
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
@@ -161,7 +162,7 @@ case "$args" in
 	;;
 *"/compare/"*)
 	json="${MOCK_COMPARE_JSON:-}"
-	[[ -n "$json" ]] || json='{"total_commits":1,"commits":[{"sha":"b1","parents":[{"sha":"base"}],"commit":{"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}]}'
+	[[ -n "$json" ]] || json='{"total_commits":1,"commits":[{"sha":"b1","parents":[{"sha":"base"}],"committer":{"login":"web-flow"},"author":{"login":"github-actions[bot]","type":"Bot"},"commit":{"verification":{"verified":true},"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}]}'
 	jq -r "$filter" <<<"$json"
 	exit $?
 	;;
@@ -304,21 +305,34 @@ mock_open_prs() {
 	export MOCK_OPEN_PRS_JSON="[${items}]"
 }
 
+# The check's own cleanup commit as the compare API lists it.
+BOT_COMPARE_COMMIT='{"sha":"b1","parents":[{"sha":"base"}],"committer":{"login":"web-flow"},"author":{"login":"github-actions[bot]","type":"Bot"},"commit":{"verification":{"verified":true},"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}'
+
 # A compare payload for the cleanup branch guard: the check's own commit
-# followed by the given extra commits, each "sha:parent[,parent]:message".
+# (unless MOCK_COMPARE_NO_BOT=true) followed by the given commits, each
+# "sha:parent[,parent]:message[:who]". who is "web" for a commit GitHub made
+# (web-flow, verified, user author), "bot" for one shaped like the check's
+# own, and anything else (default) for a local commit pushed by a person.
 mock_compare_commits() {
-	local spec sha parents message items list p
-	items='{"sha":"b1","parents":[{"sha":"base"}],"commit":{"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}'
+	local spec sha parents message who items="" list p committer verified author
+	[[ "${MOCK_COMPARE_NO_BOT:-false}" == "true" ]] || items="$BOT_COMPARE_COMMIT"
 	for spec in "$@"; do
-		IFS=: read -r sha parents message <<<"$spec"
+		IFS=: read -r sha parents message who <<<"$spec"
 		list=""
 		IFS=, read -ra _parents <<<"$parents"
 		for p in "${_parents[@]}"; do
 			list+="${list:+,}{\"sha\":\"${p}\"}"
 		done
-		items+=",{\"sha\":\"${sha}\",\"parents\":[${list}],\"commit\":{\"message\":\"${message}\"}}"
+		committer="a-person" verified=false author='{"login":"a-person","type":"User"}'
+		case "$who" in
+		web) committer="web-flow" verified=true ;;
+		bot) committer="web-flow" verified=true author='{"login":"github-actions[bot]","type":"Bot"}' ;;
+		esac
+		items+="${items:+,}{\"sha\":\"${sha}\",\"parents\":[${list}],\"committer\":{\"login\":\"${committer}\"},\"author\":${author},\"commit\":{\"verification\":{\"verified\":${verified}},\"message\":\"${message}\"}}"
 	done
-	export MOCK_COMPARE_JSON="{\"total_commits\":$((1 + $#)),\"commits\":[${items}]}"
+	export MOCK_COMPARE_JSON="{\"total_commits\":$#,\"commits\":[${items}]}"
+	[[ "${MOCK_COMPARE_NO_BOT:-false}" == "true" ]] ||
+		MOCK_COMPARE_JSON="{\"total_commits\":$((1 + $#)),\"commits\":[${items}]}"
 }
 
 # Inventory for the --all-packages scan: each argument is

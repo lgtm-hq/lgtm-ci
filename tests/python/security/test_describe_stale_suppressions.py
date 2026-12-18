@@ -333,22 +333,92 @@ def test_main_writes_title_and_table(
     )
 
 
-def test_a_later_affected_range_with_a_fix_counts(describer: ModuleType) -> None:
-    """Several ranges of one package: any fixed version makes it ``fixed``."""
-    record = {
+def _ranged(ecosystem: str, *ranges: tuple[str, str]) -> dict[str, Any]:
+    """Return a record with one affected package and ``(introduced, fixed)`` ranges."""
+    return {
         "affected": [
-            {"package": {"ecosystem": "npm", "name": "pkg"}},
+            {"package": {"ecosystem": ecosystem, "name": "pkg"}},
             {
-                "package": {"ecosystem": "npm", "name": "pkg"},
-                "ranges": [{"events": [{"introduced": "2.0"}, {"fixed": "2.1"}]}],
+                "package": {"ecosystem": ecosystem, "name": "pkg"},
+                "ranges": [
+                    {"type": "ECOSYSTEM", "events": [{"introduced": i}, {"fixed": f}]}
+                    for i, f in ranges
+                ],
             },
         ],
     }
 
-    found = describer.categorise(record, inventory(("npm", "pkg", "2.1")))
 
-    assert_that(found.category).is_equal_to("fixed")
-    assert_that(found.locked).is_equal_to("pkg 2.1")
+@pytest.mark.parametrize(
+    ("ecosystem", "ranges", "locked", "expected"),
+    [
+        (
+            "npm",
+            [("0", "1.5.0"), ("2.0.0", "2.3.0")],
+            "2.4.0",
+            ("fixed", "pkg 2.4.0 is at or above the fix 2.3.0"),
+        ),
+        (
+            "npm",
+            [("1.0.0-rc.1", "1.0.0-rc.10")],
+            "1.0.0-rc.9",
+            ("not-returned", "OSV no longer lists pkg 1.0.0-rc.9 as affected"),
+        ),
+        (
+            "npm",
+            [("1.0.0-rc.1", "1.0.0-rc.10")],
+            "1.0.0-rc.10",
+            ("fixed", "pkg 1.0.0-rc.10 is at or above the fix 1.0.0-rc.10"),
+        ),
+        (
+            "PyPI",
+            [("0.5", "1.0")],
+            "1.0.dev1",
+            ("not-returned", "OSV no longer lists pkg 1.0.dev1 as affected"),
+        ),
+        (
+            "PyPI",
+            [("0.5", "1.0")],
+            "1.0.post1",
+            ("fixed", "pkg 1.0.post1 is at or above the fix 1.0"),
+        ),
+        (
+            "Debian:12",
+            [("0", "1:10.0")],
+            "1:2.0",
+            ("not-returned", "OSV no longer lists pkg 1:2.0 as affected"),
+        ),
+        (
+            "Debian:12",
+            [("0", "1:2.0")],
+            "1:10.0",
+            ("not-returned", "OSV no longer lists pkg 1:10.0 as affected"),
+        ),
+    ],
+    ids=[
+        "covering-range-fix",
+        "semver-rc-below",
+        "semver-rc-equal",
+        "pep440-dev-below",
+        "pep440-post",
+        "unknown-ecosystem-below",
+        "unknown-ecosystem-never-fixed",
+    ],
+)
+def test_fixed_follows_ecosystem_rules(
+    describer: ModuleType,
+    ecosystem: str,
+    ranges: list[tuple[str, str]],
+    locked: str,
+    expected: tuple[str, str],
+) -> None:
+    """``fixed`` needs the covering range's fix by the ecosystem's rules."""
+    found = describer.categorise(
+        _ranged(ecosystem, *ranges),
+        inventory((ecosystem.split(":")[0].casefold(), "pkg", locked)),
+    )
+
+    assert_that((found.category, found.evidence)).is_equal_to(expected)
 
 
 def test_expired_rows_that_do_not_fit_are_counted(describer: ModuleType) -> None:

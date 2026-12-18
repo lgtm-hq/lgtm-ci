@@ -731,8 +731,8 @@ EOF
 	mock_osv_probe "$(probe_json GHSA-active-1111)"
 	mock_gh_for_cleanup_pr
 	mock_open_prs "7:chore/vuln-suppression-cleanup" "40:chore/remove-stale-vulns-20261123141240-1-1-1"
-	export MOCK_CLEANUP_BRANCH_HEAD="h1"
-	mock_compare_commits "h1:b1:drop a stale comment"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:drop a stale comment"
 
 	run_check_script
 	assert_success
@@ -750,9 +750,10 @@ EOF
 	mock_osv_probe "$(probe_json GHSA-active-1111)"
 	mock_gh_for_cleanup_pr
 	mock_open_prs "7:chore/vuln-suppression-cleanup"
-	export MOCK_CLEANUP_BRANCH_HEAD="m1"
-	# GitHub's "Update branch": a merge of the cleanup commit with a base commit.
-	mock_compare_commits "m1:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="2222222222222222222222222222222222222222"
+	# GitHub's "Update branch": a web-flow merge of the cleanup commit with a
+	# base commit.
+	mock_compare_commits "2222222222222222222222222222222222222222:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup:web"
 
 	run_check_script
 	assert_success
@@ -767,8 +768,8 @@ EOF
 	mock_osv_probe "$(probe_json GHSA-active-1111)"
 	mock_gh_for_cleanup_pr
 	mock_open_prs "7:chore/vuln-suppression-cleanup"
-	export MOCK_CLEANUP_BRANCH_HEAD="m2"
-	mock_compare_commits "h1:b1:Merge branch 'other' into chore/vuln-suppression-cleanup" "m2:b1,h1:Merge"
+	export MOCK_CLEANUP_BRANCH_HEAD="3333333333333333333333333333333333333333"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:a change on another branch" "3333333333333333333333333333333333333333:b1,1111111111111111111111111111111111111111:Merge:web"
 
 	run_check_script
 	assert_success
@@ -777,14 +778,85 @@ EOF
 	assert_failure
 }
 
+@test "vuln-suppressions: an amended cleanup commit with the marker kept is a person's work (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	# Amended locally and force-pushed: same message, but committed by the
+	# person and not verified.
+	export MOCK_COMPARE_NO_BOT=true
+	mock_compare_commits "1111111111111111111111111111111111111111:base:chore(security): x\\n\\nDetected by the weekly vuln-suppression-check workflow."
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH |^pr edit " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a local merge of the base is a person's work (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="2222222222222222222222222222222222222222"
+	# Merged locally (it may hold hand edits or a conflict resolution), so it
+	# is neither web-flow nor verified.
+	mock_compare_commits "2222222222222222222222222222222222222222:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: two commits shaped like the check's own are not rewritten (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:again\\n\\nDetected by the weekly vuln-suppression-check workflow.:bot"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: the reset is pinned to the head the guard checked (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="abc123abc123abc123abc123abc123abc123abc1"
+
+	run_check_script
+	assert_success
+	grep -qF -- "compare/${BASE_SHA}...abc123abc123abc123abc123abc123abc123abc1 " "$MOCK_GH_LOG"
+	assert_output --partial "Moved branch chore/vuln-suppression-cleanup from abc123abc123abc123abc123abc123abc123abc1"
+}
+
 @test "vuln-suppressions: a cleanup branch without a PR is not reset over a person's commits (#1940)" {
 	setup_suppression_repo
 	write_stale_only_toml
 
 	mock_osv_probe '{"results":[]}'
 	mock_gh_for_cleanup_pr
-	export MOCK_CLEANUP_BRANCH_HEAD="h1"
-	mock_compare_commits "h1:b1:work in progress"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:work in progress"
 
 	run_check_script
 	assert_success
@@ -802,8 +874,8 @@ EOF
 	mock_osv_probe "$(probe_json GHSA-active-1111)"
 	mock_gh_for_cleanup_pr
 	mock_open_prs "7:chore/vuln-suppression-cleanup"
-	export MOCK_CLEANUP_BRANCH_HEAD="h1"
-	mock_compare_commits "h1:b1:keep this"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:keep this"
 
 	run_check_script
 	assert_success

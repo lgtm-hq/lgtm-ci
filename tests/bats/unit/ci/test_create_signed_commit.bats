@@ -21,6 +21,8 @@ NEW_OID="abc123abc123abc123abc123abc123abc123abc1"
 #     MOCK_MOVE_FAIL=true
 #   - branches lookup: HTTP 500 when MOCK_BRANCH_LOOKUP_FAIL=true; after a
 #     PATCH it prints MOCK_BRANCH_SHA_AFTER_MOVE when that is set
+#   - branches lookup: from the second lookup on, prints
+#     MOCK_BRANCH_SHA_LATER when that is set (a push in between)
 #   - -X DELETE: succeeds (reset cleanup of the temporary branch)
 #   - repo lookup (--jq .default_branch): prints MOCK_DEFAULT_BRANCH (main),
 #     or HTTP 500 when MOCK_DEFAULT_BRANCH_FAIL=true
@@ -53,8 +55,12 @@ if [[ "$args" == *"/branches/"* ]]; then
 		echo "gh: Branch not found (HTTP 404)" >&2
 		exit 1
 	fi
+	lookups=$(($(cat "${MOCK_GH_LOG}.lookups" 2>/dev/null || echo 0) + 1))
+	echo "$lookups" >"${MOCK_GH_LOG}.lookups"
 	if [[ -n "${MOCK_BRANCH_SHA_AFTER_MOVE:-}" && -f "${MOCK_GH_LOG}.moved" ]]; then
 		echo "${MOCK_BRANCH_SHA_AFTER_MOVE}"
+	elif [[ -n "${MOCK_BRANCH_SHA_LATER:-}" && "$lookups" -gt 1 ]]; then
+		echo "${MOCK_BRANCH_SHA_LATER}"
 	else
 		echo "${MOCK_BRANCH_SHA}"
 	fi
@@ -243,6 +249,52 @@ _input() {
 	assert_success
 	run grep -F "refs/heads/homebrew/lintro-1.2.3 -f sha=${BASE_SHA}" "$MOCK_GH_LOG"
 	assert_failure
+}
+
+@test "create-signed-commit: reset does not overwrite a push made while the commit was created" {
+	export MOCK_BRANCH_SHA_LATER="feedfacefeedfacefeedfacefeedfacefeedface"
+
+	run bash "$SCRIPT" \
+		--mode reset \
+		--branch "homebrew/lintro-1.2.3" \
+		--base "$BASE_SHA" \
+		--message "msg" \
+		--file "Formula/lintro.rb"
+
+	assert_failure
+	assert_output --partial "moved from ${HEAD_SHA} to feedfacefeedfacefeedfacefeedfacefeedface while the commit was made"
+	run grep -F -- "-X PATCH" "$MOCK_GH_LOG"
+	assert_failure
+	run grep -qE "api -X DELETE repos/lgtm-hq/example/git/refs/heads/signed-commit-tmp/" "$MOCK_GH_LOG"
+	assert_success
+}
+
+@test "create-signed-commit: reset refuses a branch that is not at --expected-head" {
+	run bash "$SCRIPT" \
+		--mode reset \
+		--branch "homebrew/lintro-1.2.3" \
+		--base "$BASE_SHA" \
+		--expected-head "feedfacefeedfacefeedfacefeedfacefeedface" \
+		--message "msg" \
+		--file "Formula/lintro.rb"
+
+	assert_failure
+	assert_output --partial "head moved: expected feedfacefeedfacefeedfacefeedfacefeedface, found ${HEAD_SHA}"
+	run grep -E "graphql|git/refs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "create-signed-commit: reset with --expected-head none refuses an existing branch" {
+	run bash "$SCRIPT" \
+		--mode reset \
+		--branch "homebrew/lintro-1.2.3" \
+		--base "$BASE_SHA" \
+		--expected-head none \
+		--message "msg" \
+		--file "Formula/lintro.rb"
+
+	assert_failure
+	assert_output --partial "expected none, found ${HEAD_SHA}"
 }
 
 @test "create-signed-commit: reset leaves the target untouched when the commit fails" {

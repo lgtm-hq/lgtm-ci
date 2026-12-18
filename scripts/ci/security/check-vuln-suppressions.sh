@@ -457,35 +457,52 @@ list_cleanup_prs() {
 }
 
 # A person's work on a cleanup branch is never reset away, closed or deleted
-# (#1940). The check's own commits carry this line in their message.
+# (#1940). The check's own commit is made through createCommitOnBranch, so
+# GitHub commits it as web-flow, signs it (verified), credits a bot author,
+# and its message carries this line.
 BOT_COMMIT_MARKER="Detected by the weekly vuln-suppression-check workflow."
+# The head branch_is_rewritable saw, or "none" for a branch that does not
+# exist; the reset is refused if the branch has moved away from it since.
+BRANCH_HEAD_SEEN=""
 
 # Status 0 when <branch> may be rewritten or deleted: it does not exist, or
-# every commit it has beyond <base> is the check's own cleanup commit or a
-# merge whose other parents are all on <base> (GitHub's "Update branch").
-# Any other commit, a merge that brings in branch-only work, a comparison too
-# long to list, or a lookup that fails gives status 1.
+# the commits it has beyond <base> are at most one commit of the check's own
+# (web-flow, verified, bot author, marker line) and merges GitHub made with
+# "Update branch" (web-flow, verified, every other parent on <base>). An
+# amended or hand-made commit, a local merge (it is not web-flow verified,
+# so it may carry edits or a conflict resolution), a merge that brings in
+# branch-only work, a second bot commit, a comparison too long to list, or a
+# lookup that fails gives status 1. The comparison is pinned to the head
+# read first, which BRANCH_HEAD_SEEN keeps for the reset.
 branch_is_rewritable() {
-	local base="$1" branch="$2" err others
+	local base="$1" branch="$2" err head others
+	BRANCH_HEAD_SEEN=""
 	err=$(mktemp)
-	if ! gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' >/dev/null 2>"$err"; then
+	if ! head=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>"$err"); then
 		if grep -qiE 'not found|HTTP 404' "$err"; then
 			rm -f "$err"
+			BRANCH_HEAD_SEEN=none
 			return 0
 		fi
 		rm -f "$err"
 		return 1
 	fi
 	rm -f "$err"
-	others=$(gh api "repos/${REPO}/compare/${base}...${branch}" --jq "
+	[[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+	others=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq "
+		def web: (.committer.login // \"\") == \"web-flow\" and .commit.verification.verified == true;
+		def ours: (.parents | length) == 1 and web and (.author.type // \"\") == \"Bot\"
+			and (.commit.message | contains(\"${BOT_COMMIT_MARKER}\"));
 		if .total_commits > (.commits | length) then \"unknown\" else
 		[.commits[].sha] as \$own
+		| ([.commits[] | select(ours)] | length) as \$bots
 		| [.commits[] | select(
 			if (.parents | length) > 1
-			then any(.parents[1:][].sha; . as \$p | any(\$own[]; . == \$p))
-			else (.commit.message | contains(\"${BOT_COMMIT_MARKER}\") | not) end)]
-		| length end" 2>/dev/null) || return 1
-	[[ "$others" == 0 ]]
+			then (web | not) or any(.parents[1:][].sha; . as \$p | any(\$own[]; . == \$p))
+			else (ours | not) end)]
+		| if \$bots > 1 then \"many\" else length end end" 2>/dev/null) || return 1
+	[[ "$others" == 0 ]] || return 1
+	BRANCH_HEAD_SEEN="$head"
 }
 
 # The comment on a superseded PR. A legacy branch never named its file, so
@@ -764,6 +781,7 @@ Detected by the weekly vuln-suppression-check workflow."
 			--branch "$BRANCH"
 			--mode reset
 			--base "$BASE_SHA"
+			--expected-head "${BRANCH_HEAD_SEEN:-none}"
 			--message "$COMMIT_HEADLINE"
 			--body "$COMMIT_BODY"
 		)
