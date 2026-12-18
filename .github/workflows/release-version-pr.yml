@@ -17,10 +17,10 @@ jobs:
     with:
       max-bump: minor
       bump-change: supersede
-      # Patch releases (fix(deps) tool bumps such as lintro) ship once their
-      # checks pass, so a consumer following releases picks them up without
-      # anyone merging by hand. Minor releases still get a reviewed merge
-      # (#1943).
+      # Every patch version PR (fix commits only, including fix(deps) tool
+      # bumps such as lintro) merges itself once its required checks pass, so
+      # a consumer following releases picks them up without anyone merging by
+      # hand. A minor release (any feat) still waits for a merge (#1943).
       auto-merge: true
       auto-merge-patch-only: true
       # Tier changes, deprecations and removals from catalog/catalog.yml (#1082).

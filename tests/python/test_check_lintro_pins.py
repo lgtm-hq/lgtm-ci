@@ -72,6 +72,7 @@ def managed_files(digest: str = DIGEST_A) -> dict[str, str]:
         ),
         ".github/workflows/q.yml": f'default: "ghcr.io/lgtm-hq/py-lintro@{digest}"\n',
         "docs/workflows/testing.md": (
+            "Compared: line 31 (lintro==0.184.1)\n"
             "Update pyproject.toml line 31 to: lintro==0.184.2\n"
         ),
     }
@@ -160,6 +161,37 @@ def test_disagreeing_digests_fail(checker: ModuleType, tmp_path: Path) -> None:
     assert_that(report.ok).is_false()
 
 
+def test_allowlist_covers_only_the_listed_text(
+    checker: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A new pin in an allowlisted file is still unmanaged."""
+    files = managed_files()
+    files["docs/workflows/testing.md"] += "Run: uv pip install lintro==0.191.0\n"
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that([pin.text for pin in report.unmanaged]).is_equal_to(
+        ["lintro==0.191.0"],
+    )
+
+
+def test_tag_and_digest_ref_counts_its_digest(
+    checker: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A tag@digest ref is one pin whose digest joins the agreement check."""
+    files = managed_files()
+    files[
+        ".github/workflows/q.yml"
+    ] += f'other: "ghcr.io/lgtm-hq/py-lintro:0.190.0@{DIGEST_B}"\n'
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that([pin.line for pin in report.unmanaged]).is_equal_to([2])
+    assert_that(sorted(report.digests)).is_equal_to([DIGEST_A, DIGEST_B])
+
+
 def test_stale_allowlist_entry_fails(checker: ModuleType, tmp_path: Path) -> None:
     """An allowlist entry that no longer matches a pin must be removed."""
     files = managed_files()
@@ -167,7 +199,7 @@ def test_stale_allowlist_entry_fails(checker: ModuleType, tmp_path: Path) -> Non
 
     report = checker.scan(root=make_repo(tmp_path, files))
 
-    assert_that(report.stale_allowlist).is_length(1)
+    assert_that(report.stale_allowlist).is_length(2)
     assert_that(report.ok).is_false()
 
 

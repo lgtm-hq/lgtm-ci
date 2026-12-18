@@ -60,15 +60,23 @@ PIN_PATTERNS: tuple[tuple[PinKind, re.Pattern[str]], ...] = (
     (PinKind.ASSIGNMENT, re.compile(rf"\b\w*LINTRO_VERSION\s*[:=]\s*[\"']?{VERSION}")),
     # lintro-version: "X.Y.Z" (workflow input default or with: value)
     (PinKind.INPUT, re.compile(rf"\blintro-version:\s*[\"']?{VERSION}")),
-    # ghcr.io/lgtm-hq/py-lintro@sha256:<64 hex> or py-lintro:X.Y.Z
-    (PinKind.IMAGE, re.compile(rf"py-lintro(?:@sha256:[0-9a-f]{{64}}|:{VERSION})")),
+    # ghcr.io/lgtm-hq/py-lintro@sha256:<64 hex>, py-lintro:X.Y.Z, or both
+    (
+        PinKind.IMAGE,
+        re.compile(
+            rf"py-lintro(?::{VERSION}(?:@sha256:[0-9a-f]{{64}})?|@sha256:[0-9a-f]{{64}})",
+        ),
+    ),
 )
-DIGEST = re.compile(r"py-lintro@(sha256:[0-9a-f]{64})")
+DIGEST = re.compile(r"py-lintro(?::[^@\s]+)?@(sha256:[0-9a-f]{64})")
 
-# Paths Renovate never scans (tests/ is in renovate.json ignorePaths) or that
-# record history rather than pin anything.
+# Paths Renovate never scans (tests/ is in renovate.json ignorePaths), that
+# record history rather than pin anything, or that hold this check's own
+# allowlist text.
 EXCLUDED_PREFIXES: tuple[str, ...] = ("tests/", ".git/")
-EXCLUDED_FILES: frozenset[str] = frozenset({"uv.lock", "CHANGELOG.md"})
+EXCLUDED_FILES: frozenset[str] = frozenset(
+    {"uv.lock", "CHANGELOG.md", "scripts/ci/maintenance/check-lintro-pins.py"},
+)
 SKIPPED_DIRS: frozenset[str] = frozenset(
     {".git", "node_modules", ".venv", "dist", ".astro", "__pycache__"},
 )
@@ -78,11 +86,12 @@ BUILTIN_MANAGED: dict[str, tuple[PinKind, str]] = {
     "pyproject.toml": (PinKind.PYPI, "Renovate pep621 manager"),
 }
 
-# (path, kind) -> reason. Keep this short; every entry is a pin nobody bumps.
-ALLOWLIST: dict[tuple[str, PinKind], str] = {
-    ("docs/workflows/testing.md", PinKind.PYPI): (
-        "illustrative validate-lintro-version error output; no workflow reads it"
-    ),
+# (path, kind, exact pin text) -> reason. Keep this short; every entry is a
+# pin nobody bumps. Keyed on the text so a new pin in the same file still fails.
+ILLUSTRATIVE = "illustrative validate-lintro-version output; no workflow reads it"
+ALLOWLIST: dict[tuple[str, PinKind, str], str] = {
+    ("docs/workflows/testing.md", PinKind.PYPI, "lintro==0.184.1"): ILLUSTRATIVE,
+    ("docs/workflows/testing.md", PinKind.PYPI, "lintro==0.184.2"): ILLUSTRATIVE,
 }
 
 
@@ -104,7 +113,7 @@ class Report:
 
     unmanaged: list[Pin]
     digests: dict[str, list[Pin]]
-    stale_allowlist: list[tuple[str, PinKind]]
+    stale_allowlist: list[tuple[str, PinKind, str]]
 
     @property
     def ok(self) -> bool:
@@ -271,7 +280,7 @@ def scan(root: Path) -> Report:
     config = matcher.load_renovate_config(path=root / "renovate.json")
     unmanaged: list[Pin] = []
     digests: dict[str, list[Pin]] = {}
-    allowlist_hits: set[tuple[str, PinKind]] = set()
+    allowlist_hits: set[tuple[str, PinKind, str]] = set()
     for rel_path in list_files(root=root):
         text = read_text(path=root / rel_path)
         if text is None or "lintro" not in text.lower():
@@ -288,7 +297,7 @@ def scan(root: Path) -> Report:
                 digests.setdefault(digest.group(1), []).append(pin)
             if is_managed(pin=pin, spans=spans):
                 continue
-            key = (pin.path, pin.kind)
+            key = (pin.path, pin.kind, pin.text)
             if key in ALLOWLIST:
                 allowlist_hits.add(key)
                 continue
@@ -319,8 +328,8 @@ def render(report: Report) -> list[str]:
             )
     lines.extend(
         f"::error::stale ALLOWLIST entry in check-lintro-pins.py: {path} ({kind})"
-        " has no pin"
-        for path, kind in report.stale_allowlist
+        f" has no {text!r}"
+        for path, kind, text in report.stale_allowlist
     )
     return lines
 

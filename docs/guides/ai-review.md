@@ -280,8 +280,8 @@ See [the migration guide](../migration/v0.79.md).
 
 ## Keeping lintro current
 
-Moving the `uses:` pin to a newer lgtm-ci release is the only step needed to get
-a newer lintro. [Lintro version and source](../contract/lintro.md#keeping-lintro-current)
+With `lintro-version` unset, moving the `uses:` pin to a newer lgtm-ci release is
+the only step needed to get a newer lintro; a set value freezes it. [Lintro version and source](../contract/lintro.md#keeping-lintro-current)
 says what an adopter's Renovate needs so those pins move on their own (#1943).
 
 <!-- End guidance -->

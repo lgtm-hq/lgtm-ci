@@ -32,7 +32,8 @@ you edit it again (#1943).
 
 lgtm-ci forwards each lintro release without manual work. Renovate bumps the
 default in its own `fix(deps)` pull request and automerges it when green. The
-resulting patch version PR also auto-merges. The py-lintro image used by
+resulting patch version PR also auto-merges; when a minor release is already
+pending, the lintro change ships with it instead. The py-lintro image used by
 `reusable-quality-lint.yml` and `reusable-security-audit.yml` follows in a
 separate update, because a new image can need formatting fixes in lgtm-ci itself.
 `scripts/ci/maintenance/check-lintro-pins.py` fails CI if a lintro pin appears that
@@ -72,9 +73,11 @@ For an adopter's Renovate to bump its lgtm-ci pins:
   `lgtm-hq/lgtm-ci` if that matters to you.
 - **Extra SHA pins.** The built-in manager does not see a `tooling-ref:` input
   or an `actions/checkout` `ref:` pin of lgtm-ci, even with a version comment.
-  Drop `tooling-ref` (it is deprecated and defaults to the workflow pin, #995),
-  or copy the four `lgtm-ci` regex managers from the `lgtm-hq/.github`
-  `renovate-config.json` preset.
+  A `tooling-ref` left behind after a `uses:` bump fails the job by default
+  (it must equal `job.workflow_sha`), so sort this out before you turn on
+  automerge: drop `tooling-ref` (it is deprecated and defaults to the workflow
+  pin, #995), or copy the four `lgtm-ci` regex managers from the
+  `lgtm-hq/.github` `renovate-config.json` preset so both pins move in one PR.
 - **Renovate on GitHub Enterprise Server** needs a github.com token
   (`GITHUB_COM_TOKEN` or a `hostRules` entry) to read lgtm-ci's tags.
 

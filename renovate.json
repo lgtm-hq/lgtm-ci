@@ -228,7 +228,7 @@
       "prPriority": 5
     },
     {
-      "description": "Keep the AI review default (DEFAULT_LINTRO_VERSION, read by reusable-ai-review.yml) out of the preset's lintro group. It changes nothing lgtm-ci lints itself with, so it automerges within one CI run of a lintro release. The image and pyproject.toml bump stays grouped: its bundled tools can reformat lgtm-ci's own files (shfmt 3.15.0 on #1796), and that fix must not hold the consumer default back (#1943).",
+      "description": "Keep the AI review default (DEFAULT_LINTRO_VERSION, read by reusable-ai-review.yml) out of the preset's lintro group. It changes nothing lgtm-ci lints itself with, so it automerges within one CI run of a lintro release. The image and pyproject.toml bump stays grouped: its bundled tools can reformat lgtm-ci's own files (shfmt 3.15.0 on #1796), and that fix must not hold the consumer default back. Automerge still comes from the preset's 'Automerge lintro group except majors' rule, which matches by package name, not group (#1943).",
       "matchFileNames": ["scripts/ci/versions.env"],
       "matchPackageNames": ["lintro"],
       "groupName": "lintro ai-review default",
