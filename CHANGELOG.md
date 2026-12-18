@@ -19,6 +19,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.126.0] - 2026-12-18
+
+### Added
+
+- **site**: add the Astro and turbo-themes docs site for GitHub Pages (#1925) (750c9be)
+
+### Changed
+
+- **repo**: generate workflow references and split the caller guides (#1923) (256fa47)
+- **readme**: add a pinned quick start and group stable components by task (#1921)
+  (12424a7)
+- **deps**: catch up on all Renovate updates (#1942) (f62b3c3)
+- **deps**: update dependency anchore/grype to 0.124.0 (minor) (#1941) (dee392d)
+- **deps**: run site jobs on Node 26 and keep TypeScript 6 for astro check (#1809)
+  (edd0058)
+- **deps**: catch up on all Renovate updates (#1936) (3435166)
+- **deps**: update dependency @playwright/test to 1.66.0 (minor) (#1927) (baa9108)
+- **deps**: update dependency lgtm-hq/lgtm-ci to 0.125.0 (minor) (#1924) (2248109)
+
+### Fixed
+
+- **deps**: update astro monorepo (#1928) (0fb4f03)
+- **deps**: update dependency @openai/codex to 0.177.4 (patch) (#1906) (edc964d)
+- **release**: escape HTML-like placeholders in changelog entries (#1930) (8bd199c)
+
 ## [0.125.0] - 2026-12-16
 
 ### Added
@@ -4121,7 +4146,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...HEAD
+[0.126.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.125.0
 [0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
 [0.123.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.122.0...v0.123.0
