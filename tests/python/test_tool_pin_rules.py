@@ -384,6 +384,9 @@ def test_pep440_order_is_dev_pre_final_post(
         ("1.0.0", "1.0.0-canary"),
         ("1.0.0", "1.0.0+build.7"),
         ("1.0.0-nightly", "1.0.1"),
+        ("1.2.3", "1.2.3-1"),
+        ("1.2.3", "1.2.3-01"),
+        ("1.2.3", "1.2.3-1.dev2"),
     ],
 )
 def test_a_suffix_the_check_cannot_order_fails_closed(

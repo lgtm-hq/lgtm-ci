@@ -196,10 +196,14 @@ def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
     Raises:
         UnorderedVersion: PEP 440 cannot read it (for example -nightly,
             -hotfix, -next.4), it has a local "+..." label PEP 440 would
-            ignore, or more than three release parts.
+            ignore, a "-N" suffix (PEP 440 post, semver pre-release), or more
+            than three release parts.
     """
     key: tuple[object, ...] | None = osv_versions.pep440_key(f"{numbers}{suffix}")
-    if key is None or "+" in suffix or len(numbers.split(".")) > 3:
+    # "-1" is a PEP 440 post-release but a semver pre-release (below the
+    # release): ecosystems disagree on its direction, so never order it.
+    ambiguous = suffix[:1] == "-" and suffix[1:2].isdigit()
+    if key is None or ambiguous or "+" in suffix or len(numbers.split(".")) > 3:
         raise UnorderedVersion(f"{numbers}{suffix}")
     return key
 
