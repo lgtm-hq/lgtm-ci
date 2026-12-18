@@ -6,6 +6,19 @@
 # are reported or removed via a cleanup PR; expired entries are
 # left untouched and flagged for manual review with a non-zero exit.
 #
+# One cleanup PR per suppression file (#1940): it lives on a fixed branch
+# (chore/vuln-suppression-cleanup, with a suffix for a CONFIG_PATH other than
+# .osv-scanner.toml) and each run updates it in place. Every other open
+# cleanup PR from this check (on that branch, or on the timestamped
+# chore/remove-stale-vulns-* branches of earlier releases) is closed with a
+# link to the current one, and its branch deleted. When nothing on the
+# default branch is stale any more (removed by hand, or needed again), the
+# open cleanup PRs are closed instead. The title gives the count and the IDs;
+# the body has one row per advisory (link, package, locked versions, why it
+# is stale with evidence, the original reason), built by
+# describe_stale_suppressions.py from the OSV record and an osv-scanner
+# --all-packages inventory.
+#
 # The cleanup commit is created through the GitHub API
 # (scripts/ci/git/create-signed-commit.sh, reset mode on the default branch
 # head), so GitHub signs it and it merges where required_signatures is
@@ -18,7 +31,8 @@
 #
 # Environment:
 #   CLEANUP_MODE       - pull-request (default when unset) or report (no edits or GitHub calls)
-#   GH_TOKEN           - GitHub token with contents:write and pull-requests:write (pull-request only)
+#   GH_TOKEN           - GitHub token with contents:write and pull-requests:write
+#                        (pull-request only; also closes superseded cleanup PRs)
 #   GITHUB_REPOSITORY  - Target repository (owner/repo); required to open a cleanup PR
 #   CONFIG_PATH        - Suppression TOML path (default: .osv-scanner.toml)
 #   WORKFLOW_FILE      - Caller workflow filename for PR footer link (optional)
@@ -58,9 +72,13 @@ Detect stale or expired vulnerability suppressions in .osv-scanner.toml.
 
 Runs osv-scanner recursively without suppressions to scan all
 supported lockfiles and see which suppressed vulnerabilities are still
-present. Opens a PR removing entries that are stale (vuln resolved),
-committed through the GitHub API so the commit is signed by GitHub.
-Labels are added best-effort after the PR is created.
+present. Keeps one PR, on the fixed branch chore/vuln-suppression-cleanup,
+removing entries that are stale (vuln resolved): updated in place on each
+run, committed through the GitHub API so the commit is signed by GitHub.
+Earlier cleanup PRs are closed in its favour, and all of them are closed
+when nothing is stale any more. The body has one row per advisory (link,
+package, locked versions, why it is stale, original reason). Labels are
+added best-effort.
 Expired entries (past ignoreUntil) are left untouched and flagged for
 manual review, causing a non-zero exit.
 
@@ -139,8 +157,11 @@ FIRST_PASS_FILE=""
 REMOVE_IDS_FILE=""
 REMOVER_LOG=""
 PR_CREATE_LOG=""
+CLASSIFICATION_FILE=""
+INVENTORY_FILE=""
+DESCRIBE_DIR=""
 PROBE_CONFIG=$(mktemp)
-trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"}' EXIT
+trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"} ${CLASSIFICATION_FILE:+"$CLASSIFICATION_FILE"} ${INVENTORY_FILE:+"$INVENTORY_FILE"}; [[ -z "$DESCRIBE_DIR" ]] || rm -rf "$DESCRIBE_DIR"' EXIT
 PROBE_STDERR=$(mktemp)
 printf 'ScanGoModVersion = true\n' >"$PROBE_CONFIG"
 
@@ -313,9 +334,11 @@ if ! run_guarded run_python -I "$SCRIPTS_DIR/classify-suppressions.py" --check-p
 fi
 
 log_info "Probing osv-scanner without suppressions..."
+PROBE_USED_CONFIG="$PROBE_CONFIG"
 run_probe "$PROBE_CONFIG"
 if [[ "$PROBE_EXIT" -gt 1 ]] && grep -q 'unknown keys in config file' "$PROBE_STDERR"; then
 	log_info "osv-scanner rejected ScanGoModVersion (releases before 2.4.0 scan go.mod by default); probing again with an empty config"
+	PROBE_USED_CONFIG=/dev/null
 	run_probe /dev/null
 fi
 replay_untrusted <"$PROBE_STDERR"
@@ -379,7 +402,79 @@ for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
 	log_plain "[WARN] Stale: $id"
 done
 
+# One cleanup branch per suppression file (#1940). The default file keeps
+# the plain name; another CONFIG_PATH adds a suffix made of its letters,
+# digits, dots and dashes, so two files never share a branch.
+CLEANUP_BRANCH="chore/vuln-suppression-cleanup"
+_config_name="${OSV_TOML#./}"
+if [[ "$_config_name" != ".osv-scanner.toml" ]]; then
+	_config_suffix=$(printf '%s' "$_config_name" | LC_ALL=C tr -c 'A-Za-z0-9.-' '-' | LC_ALL=C tr -s '-')
+	_config_suffix="${_config_suffix#[-.]}"
+	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix:0:60}"
+	CLEANUP_BRANCH="${CLEANUP_BRANCH%[-.]}"
+fi
+# Branches earlier releases opened, one per run.
+LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
+
+# The open cleanup PRs of this check, as "number<TAB>branch<TAB>url" lines in
+# CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Only branches
+# of this repository count (never a fork's), and only the fixed branch or a
+# legacy timestamped one; the GitHub search the earlier releases used never
+# matched their own title, which is how duplicates piled up (#1940).
+CLEANUP_PRS=""
+CURRENT_PR_URL=""
+list_cleanup_prs() {
+	local branch="$CLEANUP_BRANCH" pattern="$LEGACY_BRANCH_PATTERN"
+	CLEANUP_PRS=$(run_guarded gh pr list --repo "$REPO" --state open --limit 200 \
+		--json number,headRefName,isCrossRepository,url \
+		--jq ".[] | select(.isCrossRepository | not)
+			| select(.headRefName == \"${branch}\" or (.headRefName | test(\"${pattern}\")))
+			| \"\\(.number)\\t\\(.headRefName)\\t\\(.url)\"") || return 1
+	local number head url
+	while IFS=$'\t' read -r number head url; do
+		if [[ "$head" == "$branch" ]]; then
+			CURRENT_PR_URL="$url"
+		fi
+	done <<<"$CLEANUP_PRS"
+}
+
+# Close every listed cleanup PR except <keep-url>, with <comment>, and delete
+# its branch. Failures only warn: the cleanup itself already succeeded.
+close_cleanup_prs() {
+	local comment="$1" keep="${2:-}" number head url
+	[[ -n "$CLEANUP_PRS" ]] || return 0
+	while IFS=$'\t' read -r number head url; do
+		[[ -n "$number" && "$url" != "$keep" ]] || continue
+		if ! [[ "$number" =~ ^[0-9]+$ ]] ||
+			! [[ "$head" == "$CLEANUP_BRANCH" || "$head" =~ $LEGACY_BRANCH_PATTERN ]]; then
+			continue
+		fi
+		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
+			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
+		else
+			github_annotation "::warning::Could not close the earlier cleanup PR #${number}; close it by hand"
+			continue
+		fi
+		if ! run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${head}" >/dev/null; then
+			log_plain "[WARN] Could not delete branch ${head} of the closed PR #${number}"
+		fi
+	done <<<"$CLEANUP_PRS"
+}
+
 if [[ "$(<"$REMOVE_IDS_FILE")" == "[]" ]]; then
+	# Nothing on the default branch is stale any more: every open cleanup PR
+	# proposes removals that are already done there, or entries that are
+	# needed again, so each one is closed (#1940).
+	if [[ "$CLEANUP_MODE" == pull-request ]]; then
+		REPO="${GITHUB_REPOSITORY:-}"
+		if [[ -z "$REPO" ]]; then
+			log_plain "[WARN] GITHUB_REPOSITORY is not set; open cleanup PRs were not checked"
+		elif ! list_cleanup_prs; then
+			github_annotation "::warning::Could not list the open cleanup PRs; any that are left are not closed"
+		else
+			close_cleanup_prs "Closed: nothing in this PR is still stale on the default branch. Its suppressions were already removed there, or osv-scanner reports their vulnerabilities again."
+		fi
+	fi
 	if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
 		exit 1
 	fi
@@ -405,10 +500,38 @@ for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
 	listed=$((listed + 1))
 done
 
+# The title and the per-advisory table (#1940). Display only: nothing here
+# decides what is removed. The inventory scan lists every locked package (no
+# vulnerability filter) with the config the probe used; it is read only for
+# the "Locked here" column, so its stderr is dropped and a failed scan only
+# makes that column "unknown". A failed description falls back to the plain
+# list above.
+COMMIT_HEADLINE="chore(security): remove stale vulnerability suppressions"
+DESCRIPTION="### Removed suppressions
+
+${STALE_LIST}"
+describe_stale() {
+	DESCRIBE_DIR=$(mktemp -d)
+	INVENTORY_FILE=$(mktemp)
+	CLASSIFICATION_FILE=$(mktemp)
+	printf '%s\n' "$CLASSIFICATION_JSON" >"$CLASSIFICATION_FILE"
+	osv-scanner scan --recursive --format json --all-packages --no-call-analysis=all \
+		--config "$PROBE_USED_CONFIG" . >"$INVENTORY_FILE" 2>/dev/null || true
+	if ! CLASSIFICATION_FILE="$CLASSIFICATION_FILE" INVENTORY_FILE="$INVENTORY_FILE" \
+		REMOVE_IDS_FILE="$REMOVE_IDS_FILE" \
+		run_guarded run_python -I "$SCRIPTS_DIR/describe_stale_suppressions.py" "$DESCRIBE_DIR"; then
+		log_plain "[WARN] Could not describe the stale suppressions; the PR lists their IDs only"
+		return 0
+	fi
+	COMMIT_HEADLINE=$(head -n 1 "$DESCRIBE_DIR/title.txt")
+	DESCRIPTION=$(<"$DESCRIBE_DIR/table.md")
+}
+describe_stale
+
 if [[ "$CLEANUP_MODE" == report ]]; then
 	github_annotation "::warning::Stale vulnerability suppressions found. This run only reports them and leaves the file unchanged."
 	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-		printf '## Stale vulnerability suppressions (report only)\n\n%s\n' "$STALE_LIST" >>"$GITHUB_STEP_SUMMARY"
+		printf '## Stale vulnerability suppressions (report only)\n\n%s\n' "$DESCRIPTION" >>"$GITHUB_STEP_SUMMARY"
 	fi
 	if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
 		exit 1
@@ -416,29 +539,22 @@ if [[ "$CLEANUP_MODE" == report ]]; then
 	exit 0
 fi
 
-# Check for an existing cleanup PR. Stale removal for one is already pending,
-# so skip re-opening it, but still flag any expired entries for manual review.
-PR_LIST_OUTPUT=""
-PR_LIST_EXIT=0
-PR_LIST_OUTPUT=$(
-	gh pr list --state open \
-		--search "chore(security): remove stale vulnerability" \
-		--json number --jq '.[0].number // empty' 2>&1
-) || PR_LIST_EXIT=$?
-if [[ "$PR_LIST_EXIT" -ne 0 ]]; then
-	log_plain "[ERROR] gh pr list failed: $PR_LIST_OUTPUT"
+REPO="${GITHUB_REPOSITORY:-}"
+if [[ -z "$REPO" ]]; then
+	log_error "GITHUB_REPOSITORY is required to create the cleanup commit"
 	exit 1
 fi
-if [[ -n "$PR_LIST_OUTPUT" ]]; then
-	log_plain "[INFO] Cleanup PR #${PR_LIST_OUTPUT} already open. Skipping stale removal."
-	if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
-		exit 1
-	fi
-	exit 0
+
+# Every open cleanup PR from this check, before anything is written: a list
+# that cannot be read stops the run, so it never opens a second PR.
+if ! list_cleanup_prs; then
+	log_plain "[ERROR] Could not list the open cleanup PRs of ${REPO}; nothing was changed"
+	exit 1
 fi
 
 # The remover's stderr is kept to replay it and to list, in the PR body, the
-# comments the edit deleted ("Removed comment line N: <JSON string>"). On a
+# comments the edit deleted ("Removed comment line N: <JSON string>") and the
+# kept comments that touch a removed table ("Kept comment line N: ..."). On a
 # refusal it has written nothing and printed one ERROR line.
 REMOVER_LOG=$(mktemp)
 REMOVER_EXIT=0
@@ -451,10 +567,14 @@ fi
 # Each line reads 'line N: "<text>"', cut to 300 characters: it starts with
 # "line" (or "..."), so it cannot close the fenced block it is shown in, and
 # the JSON string holds no control characters, "##[" or "::".
-REMOVED_COMMENTS=$(awk -v max="$LIST_LIMIT" '
-	/^Removed comment / { n++; if (n <= max) print substr(substr($0, 17), 1, 300) }
-	END { if (n > max) printf "... and %d more comment lines; the job log lists every one\n", n - max }
-' "$REMOVER_LOG")
+comment_lines() {
+	awk -v max="$LIST_LIMIT" -v prefix="$1" '
+		index($0, prefix) == 1 { n++; if (n <= max) print substr(substr($0, length(prefix) - 4), 1, 300) }
+		END { if (n > max) printf "... and %d more comment lines; the job log lists every one\n", n - max }
+	' "$REMOVER_LOG"
+}
+REMOVED_COMMENTS=$(comment_lines "Removed comment line ")
+KEPT_COMMENTS=$(comment_lines "Kept comment line ")
 
 # Delete the file only when nothing but whitespace is left: a kept file
 # header or section comment stays, so no comment is lost without a report.
@@ -494,11 +614,6 @@ if [[ "$DIFF_STATUS" -gt 1 ]]; then
 fi
 
 if [[ "$DIFF_STATUS" -eq 1 ]]; then
-	REPO="${GITHUB_REPOSITORY:-}"
-	if [[ -z "$REPO" ]]; then
-		log_error "GITHUB_REPOSITORY is required to create the cleanup commit"
-		exit 1
-	fi
 	SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
 	# createCommitOnBranch takes plain repo-relative paths.
 	COMMIT_PATH="${OSV_TOML#./}"
@@ -531,35 +646,52 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 		exit 1
 	fi
 
-	# Unique per run: two runs in the same second must never share a branch,
-	# or reset mode would move one run's open PR onto the other's commit.
-	BRANCH="chore/remove-stale-vulns-$(date +%Y%m%d%H%M%S)-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${RANDOM}"
+	# One branch per suppression file (#1940): every run resets it to the
+	# default branch head plus this edit, and an open PR on it is updated in
+	# place. The concurrency group keeps two writers from running at once.
+	BRANCH="$CLEANUP_BRANCH"
 	COMPARE_URL="${SERVER_URL}/${REPO}/compare/${DEFAULT_BRANCH}...${BRANCH}?expand=1"
-	COMMIT_HEADLINE="chore(security): remove stale vulnerability suppressions"
 	COMMIT_BODY="The following suppressions are no longer needed:
 ${STALE_LIST}
 Detected by the weekly vuln-suppression-check workflow."
 
-	commit_args=(
-		--repository "$REPO"
-		--branch "$BRANCH"
-		--mode reset
-		--base "$BASE_SHA"
-		--message "$COMMIT_HEADLINE"
-		--body "$COMMIT_BODY"
-	)
-	if [[ -f "$OSV_TOML" ]]; then
-		commit_args+=(--file "$COMMIT_PATH")
-	else
-		commit_args+=(--delete "$COMMIT_PATH")
+	# The open PR already carries this exact edit: no new commit, so its
+	# checks and reviews are not restarted. Only a file the branch still has
+	# can be compared; a deletion is always committed again.
+	SAME_EDIT=false
+	if [[ -n "$CURRENT_PR_URL" && -f "$OSV_TOML" ]]; then
+		BRANCH_BLOB=$(gh api "repos/${REPO}/contents/${COMMIT_PATH}?ref=${BRANCH}" --jq '.sha' 2>/dev/null || true)
+		EDIT_BLOB=$(git hash-object -- "$OSV_TOML")
+		if [[ -n "$BRANCH_BLOB" && "$BRANCH_BLOB" == "$EDIT_BLOB" ]]; then
+			SAME_EDIT=true
+		fi
 	fi
 
-	# GitHub creates and signs the commit (createCommitOnBranch), so it merges
-	# where required_signatures is enforced. Reset mode creates the branch only
-	# once the commit exists, so a failed commit never leaves a branch behind.
-	if ! run_logged bash "$SCRIPTS_DIR/../git/create-signed-commit.sh" "${commit_args[@]}"; then
-		log_error "Failed to create the signed cleanup commit; no branch was created"
-		exit 1
+	if [[ "$SAME_EDIT" == true ]]; then
+		log_plain "[INFO] Cleanup PR ${CURRENT_PR_URL} already has this edit; no new commit"
+	else
+		commit_args=(
+			--repository "$REPO"
+			--branch "$BRANCH"
+			--mode reset
+			--base "$BASE_SHA"
+			--message "$COMMIT_HEADLINE"
+			--body "$COMMIT_BODY"
+		)
+		if [[ -f "$OSV_TOML" ]]; then
+			commit_args+=(--file "$COMMIT_PATH")
+		else
+			commit_args+=(--delete "$COMMIT_PATH")
+		fi
+
+		# GitHub creates and signs the commit (createCommitOnBranch), so it
+		# merges where required_signatures is enforced. Reset mode moves the
+		# branch only once the commit exists, so a failed commit never leaves a
+		# branch behind or changes an open PR.
+		if ! run_logged bash "$SCRIPTS_DIR/../git/create-signed-commit.sh" "${commit_args[@]}"; then
+			log_error "Failed to create the signed cleanup commit; ${BRANCH} was not changed"
+			exit 1
+		fi
 	fi
 
 	WF_URL="${SERVER_URL}/${REPO}/actions"
@@ -568,20 +700,28 @@ Detected by the weekly vuln-suppression-check workflow."
 	fi
 
 	PR_BODY="## Summary
-- Remove stale vulnerability suppressions whose vulnerability is resolved
+- Remove ${#STALE_IDS[@]} vulnerability suppression(s) from \`${COMMIT_PATH}\` that osv-scanner no longer needs
+- This PR is updated in place by each run of the check; earlier cleanup PRs are closed in its favour
+
+${DESCRIPTION}
 "
-	if [[ -n "$STALE_LIST" ]]; then
-		PR_BODY="${PR_BODY}
-### Removed (stale)
-${STALE_LIST}"
-	fi
 	if [[ -n "$REMOVED_COMMENTS" ]]; then
 		PR_BODY="${PR_BODY}
 ### Comment lines removed with these entries
-Check that none of them explained an entry that is still in the file.
+Only comments inside a removed table go. Check that none of them explained an entry that is still in the file.
 
 \`\`\`text
 ${REMOVED_COMMENTS}
+\`\`\`
+"
+	fi
+	if [[ -n "$KEPT_COMMENTS" ]]; then
+		PR_BODY="${PR_BODY}
+### Comment lines next to removed entries (left in place)
+These comments touch a removed table but are outside it, so they were kept. Delete any that only described a removed entry.
+
+\`\`\`text
+${KEPT_COMMENTS}
 \`\`\`
 "
 	fi
@@ -602,54 +742,66 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 ---
 *Auto-created by [vuln-suppression-check](${WF_URL}).*"
 
-	# Labels are applied after creation so a missing label can never block the
-	# PR (creating a PR with an unknown label rejects the whole command). The
-	# create call's stderr is kept (the EXIT trap removes it) so a refusal can
-	# be recognised. It is still only shown through replay_untrusted, and it
-	# only chooses between the fixed messages below; none of its text is used.
-	PR_URL=""
-	PR_CREATE_EXIT=0
-	PR_CREATE_LOG=$(mktemp)
-	PR_URL=$(gh pr create \
-		--repo "$REPO" \
-		--head "$BRANCH" \
-		--base "$DEFAULT_BRANCH" \
-		--title "$COMMIT_HEADLINE" \
-		--body "$PR_BODY" 2>"$PR_CREATE_LOG") || PR_CREATE_EXIT=$?
-	if [[ -s "$PR_CREATE_LOG" ]]; then
-		replay_untrusted <"$PR_CREATE_LOG"
-	fi
-	if [[ "$PR_CREATE_EXIT" -ne 0 ]]; then
-		# GitHub's refusal when the repository or organisation setting "Allow
-		# GitHub Actions to create and approve pull requests" is off. A re-run
-		# meets the same refusal, so no message suggests one.
-		if grep -qF 'not permitted to create or approve pull requests' "$PR_CREATE_LOG"; then
-			CREATE_CAUSE="GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository's Actions settings (and first in the organisation's, when it is off there), or set \`cleanup-app-token: true\` and pass the App secrets to open the PR with an App token. Without one of these changes every run fails the same way."
-		else
-			CREATE_CAUSE="Creating the cleanup PR failed; the job log shows gh's error. Fix the cause it names before running the workflow again."
-		fi
-		# The PR may exist even though gh reported an error; never delete its
-		# branch. If the lookup itself fails we cannot tell, so leave the branch.
-		if ! PR_URL=$(run_guarded gh pr list --repo "$REPO" --head "$BRANCH" --state open \
-			--json url --jq '.[0].url // empty'); then
-			github_annotation "::error::$CREATE_CAUSE" >&2
-			log_plain "[ERROR] Creating the cleanup PR failed and checking for an existing PR on $BRANCH also failed; leaving the branch in place: $COMPARE_URL"
-			write_cleanup_failure_summary "$CREATE_CAUSE It could not be verified whether a PR exists, so the branch was left in place." "left in place"
+	if [[ -n "$CURRENT_PR_URL" ]]; then
+		if ! run_guarded gh pr edit "$CURRENT_PR_URL" --repo "$REPO" \
+			--title "$COMMIT_HEADLINE" --body "$PR_BODY" >/dev/null; then
+			log_plain "[ERROR] Could not update the title and body of ${CURRENT_PR_URL}; its branch has the current edit"
 			exit 1
 		fi
-		if [[ -z "$PR_URL" ]]; then
-			github_annotation "::error::$CREATE_CAUSE" >&2
-			log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
-			if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
-				log_plain "[INFO] Deleted branch $BRANCH"
-				write_cleanup_failure_summary "$CREATE_CAUSE The branch was deleted." "deleted"
+		PR_URL="$CURRENT_PR_URL"
+		log_plain "[SUCCESS] Cleanup PR updated in place on branch $BRANCH: $PR_URL"
+	else
+		# Labels are applied after creation so a missing label can never block
+		# the PR (creating a PR with an unknown label rejects the whole command).
+		# The create call's stderr is kept (the EXIT trap removes it) so a
+		# refusal can be recognised. It is still only shown through
+		# replay_untrusted, and it only chooses between the fixed messages
+		# below; none of its text is used.
+		PR_URL=""
+		PR_CREATE_EXIT=0
+		PR_CREATE_LOG=$(mktemp)
+		PR_URL=$(gh pr create \
+			--repo "$REPO" \
+			--head "$BRANCH" \
+			--base "$DEFAULT_BRANCH" \
+			--title "$COMMIT_HEADLINE" \
+			--body "$PR_BODY" 2>"$PR_CREATE_LOG") || PR_CREATE_EXIT=$?
+		if [[ -s "$PR_CREATE_LOG" ]]; then
+			replay_untrusted <"$PR_CREATE_LOG"
+		fi
+		if [[ "$PR_CREATE_EXIT" -ne 0 ]]; then
+			# GitHub's refusal when the repository or organisation setting "Allow
+			# GitHub Actions to create and approve pull requests" is off. A re-run
+			# meets the same refusal, so no message suggests one.
+			if grep -qF 'not permitted to create or approve pull requests' "$PR_CREATE_LOG"; then
+				CREATE_CAUSE="GitHub refused to create the cleanup PR: this repository (or its organisation) does not allow GitHub Actions to create pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository's Actions settings (and first in the organisation's, when it is off there), or set \`cleanup-app-token: true\` and pass the App secrets to open the PR with an App token. Without one of these changes every run fails the same way."
 			else
-				log_plain "[ERROR] Could not delete branch $BRANCH; open the PR or delete it manually: $COMPARE_URL"
-				write_cleanup_failure_summary "$CREATE_CAUSE The branch could not be deleted." "left in place"
+				CREATE_CAUSE="Creating the cleanup PR failed; the job log shows gh's error. Fix the cause it names before running the workflow again."
 			fi
-			exit 1
+			# The PR may exist even though gh reported an error; never delete its
+			# branch. If the lookup itself fails we cannot tell, so leave the branch.
+			if ! PR_URL=$(run_guarded gh pr list --repo "$REPO" --head "$BRANCH" --state open \
+				--json url --jq '.[0].url // empty'); then
+				github_annotation "::error::$CREATE_CAUSE" >&2
+				log_plain "[ERROR] Creating the cleanup PR failed and checking for an existing PR on $BRANCH also failed; leaving the branch in place: $COMPARE_URL"
+				write_cleanup_failure_summary "$CREATE_CAUSE It could not be verified whether a PR exists, so the branch was left in place." "left in place"
+				exit 1
+			fi
+			if [[ -z "$PR_URL" ]]; then
+				github_annotation "::error::$CREATE_CAUSE" >&2
+				log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
+				if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
+					log_plain "[INFO] Deleted branch $BRANCH"
+					write_cleanup_failure_summary "$CREATE_CAUSE The branch was deleted." "deleted"
+				else
+					log_plain "[ERROR] Could not delete branch $BRANCH; open the PR or delete it manually: $COMPARE_URL"
+					write_cleanup_failure_summary "$CREATE_CAUSE The branch could not be deleted." "left in place"
+				fi
+				exit 1
+			fi
+			log_plain "[WARN] PR creation reported an error, but $PR_URL exists for $BRANCH"
 		fi
-		log_plain "[WARN] PR creation reported an error, but $PR_URL exists for $BRANCH"
+		log_plain "[SUCCESS] Cleanup PR created on branch $BRANCH: $PR_URL"
 	fi
 
 	if [[ -n "${CLEANUP_PR_LABELS}" ]]; then
@@ -664,7 +816,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		done
 	fi
 
-	log_plain "[SUCCESS] Cleanup PR created on branch $BRANCH: $PR_URL"
+	close_cleanup_prs "Superseded by ${PR_URL}, which the vulnerability suppression check now keeps up to date (one cleanup PR per suppression file)." "$PR_URL"
 else
 	log_info "No file changes needed."
 fi

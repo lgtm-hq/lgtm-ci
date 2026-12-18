@@ -35,8 +35,9 @@ probe_json() {
 	printf '{"results":[{"source":{"path":"/repo/package-lock.json","type":"lockfile"},"packages":[%s]}]}' "$packages"
 }
 
-# osv-scanner mock: every scan prints <json> on stdout and <stderr> on stderr
-# and exits <status>. Each call appends its arguments to osv-args. The default status is the one osv-scanner 2.7.1 uses:
+# osv-scanner mock: every probe scan prints <json> on stdout and <stderr> on
+# stderr and exits <status>; the --all-packages inventory scan prints
+# inventory.json (write_inventory) or a clean scan, and exits 0. Each call appends its arguments to osv-args. The default status is the one osv-scanner 2.7.1 uses:
 # 1 when the JSON reports a vulnerability, otherwise 0.
 # Usage: mock_osv_probe <json> [status] [stderr]
 mock_osv_probe() {
@@ -53,6 +54,10 @@ mock_osv_probe() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>'${BATS_TEST_TMPDIR}/osv-args'
 case " \$* " in
+*" --all-packages "*)
+	cat '${BATS_TEST_TMPDIR}/inventory.json' 2>/dev/null || printf '{"results":[]}'
+	exit 0
+	;;
 *" scan "*)
 	cat '${BATS_TEST_TMPDIR}/probe.json'
 	cat '${BATS_TEST_TMPDIR}/probe.stderr' >&2
@@ -68,13 +73,16 @@ EOF
 }
 
 # Optional first argument: bats' expected-status flag, e.g. -127, for runs
-# that end in a scanner error.
+# that end in a scanner error. OSV records come from OSV_RECORDS_FILE (see
+# write_osv_records); without one the describer finds none and never goes
+# to the network.
 run_check_script() {
 	run "$@" bash -c "
 		cd '$MOCK_GIT_REPO'
 		export GITHUB_WORKSPACE='$MOCK_GIT_REPO'
 		export GH_TOKEN='$GH_TOKEN'
 		export CLEANUP_PR_LABELS='${CLEANUP_PR_LABELS-security,dependencies,automation}'
+		export OSV_RECORDS_FILE='${OSV_RECORDS_FILE:-${BATS_TEST_TMPDIR}/no-osv-records.json}'
 		export PATH='$PATH'
 		'$SCRIPT' 2>&1
 	"
@@ -84,7 +92,11 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 # Recording gh mock covering the cleanup flow, including the gh api calls made
 # by the real scripts/ci/git/create-signed-commit.sh (reset mode):
-#   - pr list --search: no open cleanup PR
+#   - pr list --limit (the open cleanup PRs): applies the real --jq filter
+#     to MOCK_OPEN_PRS_JSON (default: none open)
+#   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
+#   - pr edit --title: saves the title and body to MOCK_PR_EDIT_TITLE and
+#     MOCK_PR_EDIT_BODY; fails when MOCK_PR_EDIT_FAIL=true
 #   - pr list --head: MOCK_PR_AFTER_FAIL (a PR that exists despite an error);
 #     exits 1 when MOCK_PR_LIST_HEAD_FAIL=true
 #   - pr create: prints the PR URL, or fails when MOCK_PR_CREATE_FAIL=true,
@@ -93,6 +105,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
 #   - api repos/<repo> --jq .default_branch: main
 #   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); any other branch: HTTP 404
+#   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
+#     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
 #     MOCK_CONTENTS_SHA when set
 #   - api graphql: saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
@@ -105,6 +119,10 @@ mock_gh_for_cleanup_pr() {
 	export MOCK_GH_GRAPHQL_PAYLOAD="${BATS_TEST_TMPDIR}/graphql-payload.json"
 	export MOCK_PR_URL="$pr_url"
 	export MOCK_BASE_SHA="$BASE_SHA"
+	export MOCK_PR_EDIT_TITLE="${BATS_TEST_TMPDIR}/pr-edit-title"
+	export MOCK_PR_EDIT_BODY="${BATS_TEST_TMPDIR}/pr-edit-body"
+	export MOCK_PR_CREATE_BODY="${BATS_TEST_TMPDIR}/pr-create-body"
+	export MOCK_PR_CREATE_TITLE="${BATS_TEST_TMPDIR}/pr-create-title"
 	: >"$MOCK_GH_LOG"
 
 	cat >"${mock_bin}/gh" <<'MOCK'
@@ -112,7 +130,28 @@ mock_gh_for_cleanup_pr() {
 echo "$*" >>"$MOCK_GH_LOG"
 args=" $* "
 case "$args" in
-*" pr list "*"--search"*) exit 0 ;;
+*" pr list "*"--limit"*)
+	filter=""
+	while [[ $# -gt 0 ]]; do
+		[[ "$1" == "--jq" ]] && filter="$2"
+		shift
+	done
+	jq -r "$filter" <<<"${MOCK_OPEN_PRS_JSON:-[]}"
+	exit $?
+	;;
+*" pr close "*)
+	[[ "${MOCK_CLOSE_FAIL:-false}" == "true" ]] && exit 1
+	exit 0
+	;;
+*" pr edit "*" --title "*)
+	[[ "${MOCK_PR_EDIT_FAIL:-false}" == "true" ]] && exit 1
+	while [[ $# -gt 0 ]]; do
+		[[ "$1" == "--title" ]] && printf '%s' "$2" >"$MOCK_PR_EDIT_TITLE"
+		[[ "$1" == "--body" ]] && printf '%s' "$2" >"$MOCK_PR_EDIT_BODY"
+		shift
+	done
+	exit 0
+	;;
 *" pr list "*"--head"*)
 	if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
 		echo "gh: Server Error (HTTP 502)" >&2
@@ -122,6 +161,11 @@ case "$args" in
 	exit 0
 	;;
 *" pr create "*)
+	for ((i = 1; i < $#; i++)); do
+		next=$((i + 1))
+		[[ "${!i}" == "--title" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_TITLE"
+		[[ "${!i}" == "--body" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_BODY"
+	done
 	if [[ "${MOCK_PR_CREATE_FAIL:-false}" == "true" ]]; then
 		if [[ -n "${MOCK_PR_CREATE_STDERR_FILE:-}" ]]; then
 			cat "$MOCK_PR_CREATE_STDERR_FILE" >&2
@@ -157,6 +201,14 @@ case "$args" in
 	;;
 *"/branches/"*)
 	echo "gh: Branch not found (HTTP 404)" >&2
+	exit 1
+	;;
+*"/contents/"*"?ref=chore/"*)
+	if [[ -n "${MOCK_BRANCH_BLOB:-}" ]]; then
+		echo "$MOCK_BRANCH_BLOB"
+		exit 0
+	fi
+	echo "gh: Not Found (HTTP 404)" >&2
 	exit 1
 	;;
 *"/contents/"*)
@@ -205,4 +257,34 @@ commit_toml() {
 
 _committed_toml() {
 	_commit_input | jq -r '.fileChanges.additions[0].contents' | base64 -d
+}
+
+# Open PRs for the cleanup-PR lookup: each argument is "number:branch", or
+# "number:branch:fork" for a PR from a fork. Sets MOCK_OPEN_PRS_JSON.
+mock_open_prs() {
+	local spec number branch fork items=""
+	for spec in "$@"; do
+		IFS=: read -r number branch fork <<<"$spec"
+		items+="${items:+,}{\"number\":${number},\"headRefName\":\"${branch}\",\"isCrossRepository\":$([[ -n "$fork" ]] && echo true || echo false),\"url\":\"https://github.com/test-org/test-repo/pull/${number}\"}"
+	done
+	export MOCK_OPEN_PRS_JSON="[${items}]"
+}
+
+# Inventory for the --all-packages scan: each argument is
+# "ecosystem:name:version".
+write_inventory() {
+	local spec eco name version packages=""
+	for spec in "$@"; do
+		IFS=: read -r eco name version <<<"$spec"
+		packages+="${packages:+,}{\"package\":{\"name\":\"${name}\",\"version\":\"${version}\",\"ecosystem\":\"${eco}\"}}"
+	done
+	printf '{"results":[{"source":{"path":"/repo/package-lock.json","type":"lockfile"},"packages":[%s]}]}' \
+		"$packages" >"${BATS_TEST_TMPDIR}/inventory.json"
+}
+
+# OSV records the describer reads instead of the API: stdin is a JSON object
+# of ID to record. Sets OSV_RECORDS_FILE.
+write_osv_records() {
+	export OSV_RECORDS_FILE="${BATS_TEST_TMPDIR}/osv-records.json"
+	cat >"$OSV_RECORDS_FILE"
 }

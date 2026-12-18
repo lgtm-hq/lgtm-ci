@@ -227,7 +227,7 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial 'Removed: "X#\u0023[error]forged-id"'
-	assert_output --partial 'Removed comment line 4: "# #\u0023[error]forged"'
+	assert_output --partial 'Kept comment line 4: "# #\u0023[error]forged"'
 	refute_output --partial "##["
 	! grep -qF "##[" "$MOCK_GH_LOG"
 	! grep -qF "##[" "$GITHUB_STEP_SUMMARY"
@@ -247,9 +247,9 @@ EOF
 
 	run_check_script
 	assert_success
-	grep -qF -- '- `GHSA-stale-050` (stale' "$MOCK_GH_LOG"
-	! grep -qF -- '- `GHSA-stale-051` (stale' "$MOCK_GH_LOG"
-	grep -qF -- "- ... and 10 more; the job log lists every one" "$MOCK_GH_LOG"
+	grep -qF -- '| [`GHSA-stale-050`](' "$MOCK_PR_CREATE_BODY"
+	! grep -qF -- '`GHSA-stale-051`' "$MOCK_PR_CREATE_BODY"
+	grep -qF -- "... and 10 more; the job log lists every one" "$MOCK_PR_CREATE_BODY"
 	assert_output --partial "Stale: GHSA-stale-060"
 	_committed_toml | grep -qx 'id = "GHSA-keep"'
 	run bash -c "jq -r '.variables.input.fileChanges.additions[0].contents' '$MOCK_GH_GRAPHQL_PAYLOAD' | base64 -d | grep -c 'GHSA-stale'"

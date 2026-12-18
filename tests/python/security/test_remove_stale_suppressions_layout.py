@@ -51,6 +51,15 @@ def lost(remover: ModuleType, content: str, *ids: str) -> list[tuple[int, str]]:
     return comments
 
 
+def nearby(remover: ModuleType, content: str, *ids: str) -> list[tuple[int, str]]:
+    """Return the kept comment lines that touch a removed table."""
+    comments: list[tuple[int, str]] = remover.remove_stale_ignored_vulns(
+        content,
+        set(ids),
+    ).nearby
+    return comments
+
+
 # --- which entries go
 
 
@@ -112,7 +121,7 @@ def test_an_empty_list_changes_nothing(remover: ModuleType) -> None:
 
     result = remover.remove_stale_ignored_vulns(content, set())
 
-    assert_that(tuple(result)).is_equal_to((content, set(), []))
+    assert_that(tuple(result)).is_equal_to((content, set(), [], []))
 
 
 def test_block_ends_at_the_next_table_header(remover: ModuleType) -> None:
@@ -174,26 +183,58 @@ def test_comment_directly_above_the_next_header_survives(
     assert_that(lost(remover, content, "X")).is_empty()
 
 
-def test_comment_directly_above_a_removed_header_is_removed_and_reported(
+def test_comment_directly_above_a_removed_header_stays_and_is_reported(
     remover: ModuleType,
 ) -> None:
-    """A comment touching the removed header goes with it and is listed.
+    """A comment touching the removed header from above stays (#1940).
 
-    A note about ``KEEP`` written there would go too: the rule cannot tell
-    what a comment is about, which is why every removed comment is reported.
+    It may be about ``X`` or be a note or section header for what follows;
+    the rule cannot tell, so it is kept and listed for a reviewer.
     """
-    content = block("KEEP") + "\n# Why X is ignored\n# (two lines)\n" + block("X")
+    comments = "# Why X is ignored\n# (two lines)\n"
+    content = block("KEEP") + "\n" + comments + block("X")
 
-    assert_that(remove(remover, content, "X")).is_equal_to(block("KEEP"))
-    assert_that(lost(remover, content, "X")).is_equal_to(
+    assert_that(remove(remover, content, "X")).is_equal_to(
+        block("KEEP") + "\n" + comments,
+    )
+    assert_that(lost(remover, content, "X")).is_empty()
+    assert_that(nearby(remover, content, "X")).is_equal_to(
         [(4, "# Why X is ignored"), (5, "# (two lines)")],
     )
+
+
+def test_neighbouring_comments_and_section_headers_survive(
+    remover: ModuleType,
+) -> None:
+    """Only the table goes: history notes and the next section header stay.
+
+    The layout of lgtm-hq/Rustume#1143, whose cleanup also deleted the notes
+    after the block and the next section's header (#1940).
+    """
+    before = "# --- Blocked transitive dependencies ---\n\n"
+    after = (
+        "# Removed stale GHSA-old: no longer returned by OSV.\n"
+        "# Removed GHSA-older (#1113): range revised.\n"
+        "\n"
+        "# --- npm: license metadata ---\n"
+        "# Re-verified 2026-07-25.\n"
+        "\n"
+    )
+    overrides = '[[PackageOverrides]]\nname = "astro"\n'
+    gone = block("GHSA-gone", "ignoreUntil = 2027-01-27", 'reason = """r"""')
+    content = before + gone + "\n" + after + overrides
+
+    assert_that(remove(remover, content, "GHSA-gone")).is_equal_to(
+        before + after + overrides,
+    )
+    assert_that(lost(remover, content, "GHSA-gone")).is_empty()
+    assert_that(nearby(remover, content, "GHSA-gone")).is_empty()
 
 
 @pytest.mark.parametrize(
     ("remove_id", "expected", "removed_comments"),
     [
-        ("X", "# loose note\n\n" + block("KEEP"), [(3, "# inside X")]),
+        ("X", "# inside X\n\n# loose note\n\n" + block("KEEP"), []),
         ("KEEP", block("X", "# inside X", "", "# loose note"), []),
     ],
 )
@@ -203,10 +244,10 @@ def test_comments_inside_a_block_and_section_comments(
     expected: str,
     removed_comments: list[tuple[int, str]],
 ) -> None:
-    """A comment inside a removed block goes; one set off by blanks stays.
+    """Comments after a removed table's last key line stay.
 
-    ``# loose note`` has a blank line on both sides, so it survives removing
-    ``X`` even if it was about ``X``.
+    ``# inside X`` follows the last key line, so it is outside the table and
+    survives removing ``X`` even if it was about ``X``.
     """
     content = block("X", "# inside X", "", "# loose note", "") + block("KEEP")
 
@@ -263,28 +304,32 @@ def test_inline_comments_on_removed_lines_are_reported(
 
 
 @pytest.mark.parametrize(
-    ("tail", "line"),
-    [("\n# last note\n", 4), ("\n# last note", 4), ("# right after X\n\n", 3)],
+    ("tail", "expected", "touching"),
+    [
+        ("\n# last note\n", "# last note\n", []),
+        ("\n# last note", "# last note", []),
+        ("# right after X\n\n", "# right after X\n\n", [(3, "# right after X")]),
+    ],
 )
-def test_a_comment_without_a_blank_line_after_it_goes(
+def test_a_comment_after_the_last_table_stays(
     remover: ModuleType,
     tail: str,
-    line: int,
+    expected: str,
+    touching: list[tuple[int, str]],
 ) -> None:
-    """At the end of the file a comment needs a blank line after it to stay."""
+    """A comment after the last key line is outside the table and stays."""
     content = block("X") + tail
 
-    assert_that(remove(remover, content, "X")).is_empty()
-    assert_that(lost(remover, content, "X")).is_equal_to(
-        [(line, tail.strip())],
-    )
+    assert_that(remove(remover, content, "X")).is_equal_to(expected)
+    assert_that(lost(remover, content, "X")).is_empty()
+    assert_that(nearby(remover, content, "X")).is_equal_to(touching)
 
 
 @pytest.mark.parametrize(
     ("header", "expected"),
     [
         ("# File header\n\n", "# File header\n\n"),
-        ("# File header\n# touching X\n", "# File header\n# touching X\n"),
+        ("# File header\n# touching X\n", "# File header\n# touching X\n\n"),
     ],
     ids=["separated", "touching"],
 )

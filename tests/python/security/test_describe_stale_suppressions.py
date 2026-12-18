@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: MIT
+"""Tests for ``scripts/ci/security/describe_stale_suppressions.py`` (#1940).
+
+The describer writes the cleanup PR's title and its per-advisory table: the
+reason category and evidence from the OSV record and the locked versions
+from an osv-scanner ``--all-packages`` inventory, with every value escaped.
+It never fetches in these tests: ``OSV_RECORDS_FILE`` supplies the records.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from assertpy import assert_that
+
+SCRIPT = "scripts/ci/security/describe_stale_suppressions.py"
+
+WITHDRAWN = {
+    "id": "GHSA-gcqx-w48m-w2h4",
+    "withdrawn": "2026-11-16T18:55:38Z",
+    "affected": [{"package": {"ecosystem": "npm", "name": "deepmerge"}}],
+}
+FIXED = {
+    "id": "GHSA-qwgh-2vcv-g2f7",
+    "affected": [
+        {
+            "package": {"ecosystem": "crates.io", "name": "block_buffer"},
+            "ranges": [{"events": [{"introduced": "0.11.0"}, {"fixed": "0.12.1"}]}],
+        },
+    ],
+}
+NO_FIX = {
+    "id": "PYSEC-1",
+    "affected": [{"package": {"ecosystem": "PyPI", "name": "Foo.Bar"}}],
+}
+
+
+@pytest.fixture(name="describer", scope="module")
+def fixture_describer(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    """Load the describer once per module."""
+    return load_script(SCRIPT)
+
+
+def inventory(*packages: tuple[str, str, str]) -> dict[tuple[str, str], set[str]]:
+    """Return an inventory map as ``read_inventory`` builds it."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for eco, name, version in packages:
+        found.setdefault((eco, name), set()).add(version)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("record", "locked", "expected"),
+    [
+        (
+            WITHDRAWN,
+            inventory(("npm", "deepmerge", "4.3.1")),
+            (
+                "deepmerge (npm)",
+                "deepmerge 4.3.1",
+                "withdrawn",
+                "OSV marks it withdrawn on 2026-11-16",
+            ),
+        ),
+        (
+            FIXED,
+            inventory(("crates.io", "block-buffer", "0.12.1")),
+            (
+                "block_buffer (crates.io)",
+                "block_buffer 0.12.1",
+                "fixed",
+                "block_buffer is locked at 0.12.1; OSV lists a fix in 0.12.1",
+            ),
+        ),
+        (
+            NO_FIX,
+            inventory(("pypi", "foo-bar", "2.0")),
+            (
+                "Foo.Bar (PyPI)",
+                "Foo.Bar 2.0",
+                "not-returned",
+                "OSV no longer lists Foo.Bar 2.0 as affected",
+            ),
+        ),
+        (
+            NO_FIX,
+            inventory(),
+            (
+                "Foo.Bar (PyPI)",
+                "not locked",
+                "not-returned",
+                "Foo.Bar is in no scanned lockfile",
+            ),
+        ),
+        (
+            NO_FIX,
+            None,
+            (
+                "Foo.Bar (PyPI)",
+                "unknown",
+                "not-returned",
+                "osv-scanner no longer reports it here",
+            ),
+        ),
+        (
+            None,
+            inventory(),
+            (
+                "unknown",
+                "unknown",
+                "not-returned",
+                "osv-scanner no longer reports it here; "
+                "the OSV record could not be read",
+            ),
+        ),
+    ],
+    ids=["withdrawn", "fixed", "no-fix", "not-locked", "no-inventory", "no-record"],
+)
+def test_categorise(
+    describer: ModuleType,
+    record: dict[str, Any] | None,
+    locked: dict[tuple[str, str], set[str]] | None,
+    expected: tuple[str, str, str, str],
+) -> None:
+    """Each category carries its evidence; names match per ecosystem."""
+    assert_that(tuple(describer.categorise(record, locked))).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a | b", "a &#124; b"),
+        ("<script>@team</script>", "&#60;script&#62;&#64;team&#60;/script&#62;"),
+        (
+            "`x` ::warning:: ##[error]",
+            "&#96;x&#96; &#58;&#58;warning&#58;&#58; &#35;&#35;&#91;error&#93;",
+        ),
+        ("line\none\ttab", "line one tab"),
+        ("&#64;", "&#38;&#35;64;"),
+    ],
+    ids=["pipe", "html-mention", "commands", "whitespace", "entity"],
+)
+def test_cell_is_inert_markdown(
+    describer: ModuleType, text: str, expected: str
+) -> None:
+    """No table break, HTML, mention, code span or runner command survives."""
+    assert_that(describer.cell(text)).is_equal_to(expected)
+
+
+def test_cell_is_cut(describer: ModuleType) -> None:
+    """A long value is cut before escaping, so entities stay whole."""
+    assert_that(describer.cell("x" * 400, limit=10)).is_equal_to("xxxxxxx...")
+
+
+@pytest.mark.parametrize(
+    ("vuln_id", "expected"),
+    [
+        (
+            "GHSA-gcqx-w48m-w2h4",
+            "[`GHSA-gcqx-w48m-w2h4`](https://github.com/advisories/GHSA-gcqx-w48m-w2h4)",
+        ),
+        (
+            "RUSTSEC-2024-0001",
+            "[`RUSTSEC-2024-0001`](https://osv.dev/vulnerability/RUSTSEC-2024-0001)",
+        ),
+        ("A`|b", '`"A\\u0060\\u007cb"`'),
+    ],
+)
+def test_advisory_link(describer: ModuleType, vuln_id: str, expected: str) -> None:
+    """Plain IDs link to their advisory; any other ID is only shown, escaped."""
+    assert_that(describer.advisory_link(vuln_id)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("stale", "expected"),
+    [
+        (
+            ["GHSA-a"],
+            "chore(security): remove 1 stale vulnerability suppression (GHSA-a)",
+        ),
+        (
+            ["A", "B", "C", "D", "E"],
+            "chore(security): remove 5 stale vulnerability suppressions "
+            "(A, B, C and 2 more)",
+        ),
+    ],
+)
+def test_title(describer: ModuleType, stale: list[str], expected: str) -> None:
+    """The title gives the count and the first IDs."""
+    assert_that(describer.title(stale)).is_equal_to(expected)
+
+
+def test_main_writes_title_and_table(
+    describer: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End to end: removed rows with the original reason, expired rows apart."""
+    config = tmp_path / "osv.toml"
+    config.write_text(
+        '[[IgnoredVulns]]\nid = "GHSA-gcqx-w48m-w2h4"\nreason = "build only | dev"\n\n'
+        '[[IgnoredVulns]]\nid = "GHSA-old"\nignoreUntil = 2020-01-01\n'
+        'reason = "past"\n',
+        encoding="utf-8",
+    )
+    ids = tmp_path / "ids.json"
+    ids.write_text('["GHSA-gcqx-w48m-w2h4"]', encoding="utf-8")
+    classification = tmp_path / "classification.json"
+    classification.write_text(
+        json.dumps(
+            {"expired": ["GHSA-old"], "expired_until": {"GHSA-old": "2020-01-01"}}
+        ),
+        encoding="utf-8",
+    )
+    records = tmp_path / "records.json"
+    records.write_text(json.dumps({"GHSA-gcqx-w48m-w2h4": WITHDRAWN}), encoding="utf-8")
+    scan = tmp_path / "inventory.json"
+    scan.write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "ecosystem": "npm",
+                                    "name": "deepmerge",
+                                    "version": "4.3.1",
+                                }
+                            }
+                        ]
+                    },
+                ],
+            },
+        ),
+        encoding="utf-8",
+    )
+    for name, value in {
+        "CONFIG_PATH": config,
+        "REMOVE_IDS_FILE": ids,
+        "CLASSIFICATION_FILE": classification,
+        "OSV_RECORDS_FILE": records,
+        "INVENTORY_FILE": scan,
+    }.items():
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.setattr("sys.argv", [SCRIPT, str(tmp_path)])
+    monkeypatch.setattr(describer.advisory, "fetch", pytest.fail)
+
+    describer.main()
+
+    assert_that((tmp_path / "title.txt").read_text(encoding="utf-8")).is_equal_to(
+        "chore(security): remove 1 stale vulnerability suppression "
+        "(GHSA-gcqx-w48m-w2h4)\n",
+    )
+    table = (tmp_path / "table.md").read_text(encoding="utf-8")
+    assert_that(table).contains(
+        "| deepmerge (npm) | deepmerge 4.3.1 | withdrawn "
+        "| OSV marks it withdrawn on 2026-11-16 "
+        "| build only &#124; dev |",
+    )
+    assert_that(table).contains("### Expired suppressions left in place")
+    assert_that(table).contains(
+        "| expired | timebox ended 2020-01-01; "
+        "left in place, renew or remediate | past |",
+    )
+
+
+def test_unreadable_inventory_is_unknown(describer: ModuleType, tmp_path: Path) -> None:
+    """A scan that printed nothing usable leaves the locked column unknown."""
+    scan = tmp_path / "inventory.json"
+    scan.write_text("not json", encoding="utf-8")
+
+    assert_that(describer.read_inventory(str(scan))).is_none()
+    assert_that(describer.read_inventory(None)).is_none()
