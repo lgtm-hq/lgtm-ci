@@ -1637,13 +1637,6 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          # On a same-repository PR into the default branch, read the merge
-          # commit's first parent (the current default-branch tip) instead of
-          # pull_request.base.sha, which stays at the commit the PR was opened
-          # against and is missing from the depth-2 checkout once the default
-          # branch moves (#1943). SNAPSHOT_SHA still gates which events qualify.
-          SNAPSHOT_FROM_MERGE_PARENT: >-
-            ${{ github.event_name == 'pull_request' && 'true' || '' }}
           # Only read the immutable default-branch commit from this event.
           SNAPSHOT_SHA: >-
             ${{ !github.event.repository.fork && (
