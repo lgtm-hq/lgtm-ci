@@ -139,7 +139,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=131,
+        copies=133,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -148,7 +148,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=170,
+        copies=173,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

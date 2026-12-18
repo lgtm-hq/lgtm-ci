@@ -32,8 +32,10 @@ you edit it again (#1943).
 
 Each lintro release reaches lgtm-ci main without manual work. Renovate bumps the
 default in its own `fix(deps)` pull request and automerges it when green, and
-that commit opens or updates a version PR. Version PRs are still merged by hand
-(issue #1946 proposes auto-merging releases that only carry tool-pin bumps). A
+that commit opens or updates a version PR. A version PR that releases only such
+tool-pin bumps merges itself once the canary and every required check pass
+([Tool-pin releases merge themselves](external-verification.md#tool-pin-releases-merge-themselves-1946));
+any other release is merged by hand. A
 major lintro release is typed `feat(deps)!` and waits for review. The py-lintro
 image used by
 `reusable-quality-lint.yml` and `reusable-security-audit.yml` follows in a

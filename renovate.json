@@ -240,6 +240,13 @@
       "matchUpdateTypes": ["major"],
       "commitMessagePrefix": "feat(deps)!:",
       "automerge": false
+    },
+    {
+      "description": "Release age for every lintro PyPI pin (the AI-review default in scripts/ci/versions.env, and pyproject.toml/uv.lock, which the lintro group bumps with the py-lintro image): lintro often ships several fix-ups within hours, and each bump can become its own auto-merged lgtm-ci release (#1946). Waiting 3 hours, with no PR before then, collapses most bursts. The ghcr.io/lgtm-hq/py-lintro digest cannot be aged (GHCR exposes no release timestamp, so Renovate would hold it forever); the grouped image bump still waits, because Validate Lintro Version requires pyproject.toml to match the image.",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["lintro"],
+      "minimumReleaseAge": "3 hours",
+      "internalChecksFilter": "strict"
     }
   ]
 }
