@@ -2039,10 +2039,12 @@ EOF2
 _duration_plan() {
 	cat >"$MOCK_BIN/git" <<'GIT'
 #!/usr/bin/env bash
-case "$2" in
--s) echo 512 ;;
-blob)
-	printf '{"schema_version":1,"sha":"%s","run_id":42,"run_attempt":1,"repository":"example/repo","branch":"main","workflow":"example/repo/ci.yml","artifact":"shell-bats-durations","event":"push","conclusion":"success","durations":{"tests/alpha.bats":1,"tests/beta.bats":3,"tests/gone.bats":9}}\n' "$SNAPSHOT_SHA"
+# Called as: git -C <snapshot dir> rev-parse|cat-file ...
+case "$3:$4" in
+rev-parse:*) echo "$SNAPSHOT_REF" ;;
+cat-file:-s) echo 512 ;;
+cat-file:blob)
+	printf '{"schema_version":1,"sha":"%s","run_id":42,"run_attempt":1,"repository":"example/repo","branch":"main","workflow":"example/repo/ci.yml","artifact":"shell-bats-durations","event":"push","conclusion":"success","durations":{"tests/alpha.bats":1,"tests/beta.bats":3,"tests/gone.bats":9}}\n' "$SNAPSHOT_REF"
 	;;
 *) exit 1 ;;
 esac
@@ -2052,7 +2054,7 @@ GIT
 	(
 		cd "$BATS_TEST_TMPDIR" || exit 1
 		env SHARD_STRATEGY=duration SHARD_TOTAL=3 TEST_PATH=tests \
-			SNAPSHOT_SHA="$(printf '%040d' 1)" ARTIFACT_PREFIX=shell \
+			SNAPSHOT_DIR=.lgtm-ci-bats-snapshot SNAPSHOT_REF="$(printf '%040d' 1)" ARTIFACT_PREFIX=shell \
 			DEFAULT_BRANCH=main GITHUB_REPOSITORY=example/repo GITHUB_WORKFLOW_REF=example/repo/ci.yml@main \
 			python3 -I "$PROJECT_ROOT/scripts/ci/actions/bats_sharding.py" plan
 	)
