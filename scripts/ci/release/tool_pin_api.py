@@ -19,6 +19,8 @@ def gh_api(path: str) -> Any:
     return json.loads(result.stdout)
 
 
-def gh(args: list[str]) -> None:
-    """Run one gh write command."""
-    subprocess.run(["gh", *args], check=True, timeout=60)  # noqa: S603,S607
+def gh(argv: list[str]) -> None:
+    """Run one gh write command; ``argv`` names gh itself first."""
+    if argv[:1] != ["gh"]:
+        raise ValueError(f"not a gh command: {argv[:1]}")
+    subprocess.run(argv, check=True, timeout=60)  # noqa: S603

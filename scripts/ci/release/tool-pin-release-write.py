@@ -58,7 +58,17 @@ def merge(api: Api, run: Run, env: dict[str, str]) -> str | None:
     if tip != base:
         return f"{env['DEFAULT_BRANCH']} moved to {tip} after the checks"
     run(
-        ["pr", "merge", number, "--repo", repo, "--squash", "--match-head-commit", head]
+        [
+            "gh",
+            "pr",
+            "merge",
+            number,
+            "--repo",
+            repo,
+            "--squash",
+            "--match-head-commit",
+            head,
+        ]
     )
     return verify_merge(api, env)
 
@@ -114,6 +124,7 @@ def main(command: str, api: Api = gh_api, run: Run = gh) -> int:
             return 1
         run(
             [
+                "gh",
                 "pr",
                 "merge",
                 env["PR_NUMBER"],
