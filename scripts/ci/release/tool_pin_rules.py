@@ -14,7 +14,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from pathlib import Path
 from urllib.parse import urlsplit
+
+try:
+    import version_order
+except ImportError:  # python3 -I leaves scripts/ci/lib off sys.path
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+    import version_order
 
 # Dotted versions of two or three numeric parts, optionally v-prefixed, with a
 # pre-release or build suffix. Four-part numbers (IP addresses) never match.
@@ -30,24 +39,6 @@ PIN_TOKEN = re.compile(
 # A version token as written: v?, numbers, then any suffix characters. The
 # suffix is parsed strictly by version_key; anything it cannot order fails.
 VERSION_TOKEN = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)([0-9A-Za-z.+_-]*)")
-# PEP 440 suffixes: pre-release, then post-release, then development release
-# (semver -alpha.1 / -beta.2 / -rc.3 fits the pre-release part).
-VERSION_SUFFIX = re.compile(
-    r"(?:[-_.]?(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d*))?"
-    r"(?:[-_.]?(post|rev|r)[-_.]?(\d*))?"
-    r"(?:[-_.]?(dev)[-_.]?(\d*))?",
-    re.IGNORECASE,
-)
-PRE_RANK = {
-    "a": 0,
-    "alpha": 0,
-    "b": 1,
-    "beta": 1,
-    "c": 2,
-    "rc": 2,
-    "pre": 2,
-    "preview": 2,
-}
 # Anything URL-shaped, any scheme, backslashes included, so a strict check
 # sees exactly what a client would parse.
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]*", re.IGNORECASE)
@@ -198,34 +189,23 @@ class UnorderedVersion(ValueError):
     """A changed pin version the downgrade check cannot order: fail closed."""
 
 
-VersionKey = tuple[tuple[int, ...], tuple[int, int], int, int]
-
-
-def version_key(numbers: str, suffix: str) -> VersionKey:
-    """Order a version per PEP 440: dev < a < b < rc < final < post.
-
-    Trailing zero release parts are dropped (1.2 == 1.2.0).
+def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
+    """Order a version per PEP 440 (lib version_order): dev < a < b < rc <
+    final < post, trailing zero release parts dropped (1.2 == 1.2.0).
 
     Raises:
-        UnorderedVersion: The suffix is not a PEP 440 / semver pre, post or
-            dev suffix (for example -nightly, -hotfix, -next.4 or +build).
+        UnorderedVersion: PEP 440 cannot read it (for example -nightly,
+            -hotfix, -next.4), it has a local "+..." label PEP 440 would
+            ignore, a "-N" suffix (PEP 440 post, semver pre-release), or more
+            than three release parts.
     """
-    found = VERSION_SUFFIX.fullmatch(suffix)
-    if found is None or len(numbers.split(".")) > 3:
+    key: tuple[object, ...] | None = version_order.pep440_key(f"{numbers}{suffix}")
+    # "-1" is a PEP 440 post-release but a semver pre-release (below the
+    # release): ecosystems disagree on its direction, so never order it.
+    ambiguous = suffix[:1] == "-" and suffix[1:2].isdigit()
+    if key is None or ambiguous or "+" in suffix or len(numbers.split(".")) > 3:
         raise UnorderedVersion(f"{numbers}{suffix}")
-    pre, pre_n, post, post_n, dev, dev_n = found.groups()
-    release = tuple(map(int, numbers.split(".")))
-    while len(release) > 1 and release[-1] == 0:
-        release = release[:-1]
-    if pre:
-        pre_key = (PRE_RANK[pre.lower()], int(pre_n or 0))
-    elif dev and not post:
-        pre_key = (-1, 0)  # 1.0.dev1 sorts before 1.0a1
-    else:
-        pre_key = (len(PRE_RANK), 0)  # no pre-release: after every one
-    post_key = int(post_n or 0) if post else -1
-    dev_key = int(dev_n or 0) if dev else 2**31
-    return release, pre_key, post_key, dev_key
+    return key
 
 
 def _versions(line: str) -> list[tuple[str, str]]:
