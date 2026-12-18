@@ -101,6 +101,15 @@ on:
         required: false
         type: string
         default: "1"
+      mypy-cache:
+        description: >-
+          Persist mypy's incremental cache between runs with actions/cache, so
+          a full-repo mypy check is not cold on every run (#1955). The cache is
+          saved even when lint fails and mypy validates it itself, so a stale
+          entry is slower, never wrong. Set false to always check cold.
+        required: false
+        type: boolean
+        default: true
       lintro-image:
         description: "Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)"
         required: false
@@ -773,6 +782,26 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # mypy cache (#1955): a fresh container on a fresh checkout otherwise
+      # type-checks the whole tree cold, which took 97-182s on hosted runners
+      # and timed out at 180s on about one run in five. The key is unique per
+      # attempt so every run can save; restore falls back to the newest cache
+      # for this working directory, preferring the same lintro image (same
+      # mypy). PR runs can read the default branch's caches, never the reverse.
+      - name: Restore mypy cache
+        if: inputs.mypy-cache
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lintro-mypy-cache
+          key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
+            inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # yamllint disable rule:line-length
+          restore-keys: |
+            lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{ inputs.lintro-image }}-
+            lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-
+          # yamllint enable rule:line-length
       - name: Run lintro quality checks
         id: quality
         shell: bash
@@ -787,7 +816,19 @@ jobs:
           FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
           MAP_HOST_USER: "true"
           SEMGREP_ENABLE_VERSION_CHECK: ${{ inputs.semgrep-enable-version-check }}
+          MYPY_CACHE_HOST_DIR: ${{ inputs.mypy-cache && format('{0}/lintro-mypy-cache', runner.temp) || '' }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/quality/run-lintro-docker.sh"
+      # always(): a run where mypy timed out still wrote the modules it
+      # finished, so the next run starts closer to warm.
+      - name: Save mypy cache
+        if: always() && inputs.mypy-cache && steps.quality.outcome != 'skipped'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lintro-mypy-cache
+          key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
+            inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
       # Classify THIS run's own report. Runs on failure too (always()) because
       # a timeout is exactly the case where the lint step exited non-zero.
       # continue-on-error keeps the verdict strictly advisory: the outputs are

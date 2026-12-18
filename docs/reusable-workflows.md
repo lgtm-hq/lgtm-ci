@@ -175,6 +175,8 @@ its inputs, secrets, outputs and examples.
 
 ### [Semgrep version check (`reusable-quality-lint.yml`)](guides/quality.md#semgrep-version-check-reusable-quality-lintyml)
 
+### [mypy cache (`reusable-quality-lint.yml`, `run-quality`)](guides/quality.md#mypy-cache-reusable-quality-lintyml-run-quality)
+
 ## [Read-only variants](guides/read-only.md)
 
 ## [Release](guides/release.md)

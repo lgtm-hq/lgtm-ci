@@ -21,6 +21,12 @@
 #                  trip that can hang past lintro's version-check timeout; 0
 #                  disables the check and skips that request entirely
 #                  (lgtm-hq/py-lintro#2521).
+#   MYPY_CACHE_HOST_DIR
+#                  Absolute host directory that holds mypy's incremental cache
+#                  (STEP=check only; empty = none). Created if missing, mounted
+#                  at /lintro-cache/mypy and exported as MYPY_CACHE_DIR, which
+#                  overrides any configured cache_dir. Without it every
+#                  container run type-checks the whole tree cold (#1955).
 #
 # GITHUB_ACTIONS=true is forwarded into the container when set, so lintro
 # auto-emits .lintro/artifacts/{sarif,json}/ alongside the console output.
@@ -34,7 +40,7 @@ run-lintro-docker.sh — run lintro inside the full py-lintro container.
 Requires: STEP=check|format, LINTRO_IMAGE=ghcr.io/lgtm-hq/py-lintro@sha256:...
 
 Optional: TOOLS, TOOL_OPTIONS, FAIL_ON_ERROR, WORKSPACE, OUTPUT_LOG, MAP_HOST_USER,
-          SEMGREP_ENABLE_VERSION_CHECK
+          SEMGREP_ENABLE_VERSION_CHECK, MYPY_CACHE_HOST_DIR
 
 MAP_HOST_USER defaults to true on GitHub Actions so the workspace mount is writable.
 Local runs omit --user so the py-lintro entrypoint can gosu to the mount owner.
@@ -65,6 +71,7 @@ fi
 : "${WORKSPACE:=$(pwd)}"
 : "${OUTPUT_LOG:=chk-output.txt}"
 : "${MAP_HOST_USER:=}"
+: "${MYPY_CACHE_HOST_DIR:=}"
 if [[ -z "${MAP_HOST_USER}" ]] && [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
 	MAP_HOST_USER=true
 fi
@@ -96,6 +103,25 @@ if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
 fi
 if [[ "${MAP_HOST_USER}" == "true" ]]; then
 	docker_args+=(--user "$(id -u):$(id -g)")
+fi
+# A fresh container on a fresh checkout throws mypy's .mypy_cache away, so a
+# full-repo check runs cold every time and its wall time tracks runner speed
+# (97-182s on hosted runners vs about 1s warm; #1955). The caller persists this
+# directory between runs (actions/cache); it is created here, before docker
+# run, so it belongs to the runner user rather than root and the --user-mapped
+# container can write to it. mypy validates the cache against its own version,
+# options and source hashes, so a stale cache is slower, never wrong.
+MYPY_CACHE_CONTAINER_DIR=/lintro-cache/mypy
+if [[ "$STEP" == "check" ]] && [[ -n "${MYPY_CACHE_HOST_DIR}" ]]; then
+	if [[ "${MYPY_CACHE_HOST_DIR}" != /* ]]; then
+		log_error "MYPY_CACHE_HOST_DIR must be an absolute path"
+		exit 2
+	fi
+	mkdir -p -- "${MYPY_CACHE_HOST_DIR}"
+	docker_args+=(
+		-v "${MYPY_CACHE_HOST_DIR}:${MYPY_CACHE_CONTAINER_DIR}"
+		-e MYPY_CACHE_DIR="${MYPY_CACHE_CONTAINER_DIR}"
+	)
 fi
 docker_args+=("${LINTRO_IMAGE}")
 

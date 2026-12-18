@@ -36,9 +36,14 @@ jobs:
     uses: ./.github/workflows/reusable-quality-lint.yml
     with:
       job-name: "🛠️ Lintro Code Quality"
-      # mypy:timeout=180: full-repo mypy needs ~40s locally and timed out at
-      # lintro's 60s default on hosted runners with py-lintro 0.184.1 (#1795).
-      lintro-tool-options: "mypy:timeout=180"
+      # mypy:timeout=240 is a safety net for the cold path only. The fix is the
+      # persisted mypy cache (mypy-cache input, #1955): a warm run takes
+      # seconds. A cold run (first after a mypy version change or a cache
+      # eviction) took 97-157s when it passed, and timed out at 180s on 7 of
+      # 36 runs, Dec 17-18. Those runs' pylint, which slows in step with mypy,
+      # took up to 206s, so 240s covers the observed cold worst case with
+      # about 15% headroom. Raise it only on new cold-path evidence (#1795).
+      lintro-tool-options: "mypy:timeout=240"
     permissions:
       contents: read
       packages: read

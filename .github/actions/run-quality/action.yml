@@ -26,6 +26,13 @@ inputs:
     description: "Working directory for linting"
     required: false
     default: "."
+  mypy-cache:
+    description: >-
+      Persist mypy's incremental cache between runs with actions/cache (check
+      mode only), so a full-repo mypy check is not cold on every run (#1955).
+      Set "false" to always check cold.
+    required: false
+    default: "true"
 
 outputs:
   lintro-version:
@@ -61,6 +68,21 @@ runs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
 
+    # mypy cache (#1955): see reusable-quality-lint.yml. A fresh container
+    # otherwise type-checks the whole tree cold on every run.
+    - name: Restore mypy cache
+      if: inputs.mypy-cache == 'true' && inputs.mode == 'check'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lintro-mypy-cache
+        key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
+          inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        # yamllint disable rule:line-length
+        restore-keys: |
+          lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{ inputs.lintro-image }}-
+          lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-
+        # yamllint enable rule:line-length
+
     - name: Run lintro quality checks
       id: lint
       shell: bash
@@ -73,7 +95,21 @@ runs:
         TOOLS: ${{ inputs.tools }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
         LINTRO_IMAGE: ${{ inputs.lintro-image }}
+        MYPY_CACHE_HOST_DIR: >-
+          ${{ inputs.mypy-cache == 'true' && inputs.mode == 'check'
+          && format('{0}/lintro-mypy-cache', runner.temp) || '' }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/quality/run-lintro-docker.sh"
+
+    # always(): a run where mypy timed out still wrote the modules it finished.
+    - name: Save mypy cache
+      if: >-
+        always() && inputs.mypy-cache == 'true' && inputs.mode == 'check'
+        && steps.lint.outcome != 'skipped'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lintro-mypy-cache
+        key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
+          inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     # Classify THIS run's own report. Runs on failure too (always()) because a
     # timeout is exactly the case where the lint step exited non-zero. The
