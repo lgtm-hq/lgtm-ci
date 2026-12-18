@@ -731,15 +731,116 @@ EOF
 	mock_osv_probe "$(probe_json GHSA-active-1111)"
 	mock_gh_for_cleanup_pr
 	mock_open_prs "7:chore/vuln-suppression-cleanup" "40:chore/remove-stale-vulns-20261123141240-1-1-1"
-	export MOCK_AHEAD_BY=2
+	export MOCK_CLEANUP_BRANCH_HEAD="h1"
+	mock_compare_commits "h1:b1:drop a stale comment"
 
 	run_check_script
 	assert_success
-	assert_output --partial "::warning::The cleanup PR has commits besides the check's own"
-	run grep -E " graphql |^pr edit |^pr create " "$MOCK_GH_LOG"
+	assert_output --partial "::warning::The cleanup branch chore/vuln-suppression-cleanup has commits besides the check's own"
+	run grep -E " graphql |^pr edit |^pr create |-X PATCH " "$MOCK_GH_LOG"
 	assert_failure
 	run grep -F "pr close 40 " "$MOCK_GH_LOG"
 	assert_success
+}
+
+@test "vuln-suppressions: a merge that only brings in the base does not freeze the PR (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="m1"
+	# GitHub's "Update branch": a merge of the cleanup commit with a base commit.
+	mock_compare_commits "m1:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place"
+	grep -qF -- "-X PATCH repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+}
+
+@test "vuln-suppressions: a merge that brings in branch-only work protects the branch (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="m2"
+	mock_compare_commits "h1:b1:Merge branch 'other' into chore/vuln-suppression-cleanup" "m2:b1,h1:Merge"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a cleanup branch without a PR is not reset over a person's commits (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_CLEANUP_BRANCH_HEAD="h1"
+	mock_compare_commits "h1:b1:work in progress"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |^pr create |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: nothing stale leaves a PR with a person's commits open (#1940)" {
+	setup_suppression_repo
+	commit_toml <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+EOF
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="h1"
+	mock_compare_commits "h1:b1:keep this"
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::Cleanup PR #7 has commits besides the check's own, so it was left open"
+	run grep -E "^pr close |-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a fork's PR on the cleanup branch name is never used (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "8:chore/vuln-suppression-cleanup:fork"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup"
+	run grep -E "^pr (edit|close) 8 |pull/8 " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a second PR on the cleanup branch is closed without deleting the branch (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup" "9:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
+	grep -qF "pr close 9 " "$MOCK_GH_LOG"
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
 }
 
 @test "vuln-suppressions: superseded cleanup PRs are closed with a link and their branches deleted (#1940)" {
@@ -896,12 +997,12 @@ EOF
 	local title body
 	title=$(cat "$MOCK_PR_CREATE_TITLE")
 	body=$(cat "$MOCK_PR_CREATE_BODY")
-	[ "$title" = "chore(security): remove 3 stale vulnerability suppressions (GHSA-gcqx-w48m-w2h4, GHSA-qwgh-2vcv-g2f7, GHSA-gone-0000-0000)" ]
+	[ "$title" = "chore(security): remove 3 stale suppressions (GHSA-gcqx-w48m-w2h4, +2 more)" ]
 	[ "$(_commit_input | jq -r '.message.headline')" = "$title" ]
 
 	assert_equal "$(grep -c '^| \[`GHSA-' <<<"$body")" "4"
-	grep -qF '| [`GHSA-gcqx-w48m-w2h4`](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) | deepmerge (npm) | deepmerge 4.3.1 | withdrawn | OSV marks it withdrawn on 2026-11-16 | deepmerge&#64;4.3.1 via workbox-build; no patched release |' <<<"$body"
-	grep -qF '| fixed | block&#95;buffer is locked at 0.12.1; OSV lists a fix in 0.12.1 | block-buffer pinned by sha2 |' <<<"$body"
+	grep -qF "| [\`GHSA-gcqx-w48m-w2h4\`](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) | deepmerge (npm) | deepmerge 4.3.1 | withdrawn | OSV marks it withdrawn on 2026-11-16 | deepmerge@$(printf '\xe2\x80\x8b')4.3.1 via workbox-build; no patched release |" <<<"$body"
+	grep -qF '| fixed | block&#95;buffer 0.12.1 is at or above the fix 0.12.1 | block-buffer pinned by sha2 |' <<<"$body"
 	grep -qF '| left-pad (npm) | not locked | not-returned | left-pad is in no scanned lockfile | left-pad &#124; &#60;b&#62;dev&#60;/b&#62; only |' <<<"$body"
 	grep -qF '### Expired suppressions left in place' <<<"$body"
 	grep -qF '| expired | timebox ended 2020-01-01; left in place, renew or remediate | past due |' <<<"$body"
@@ -994,7 +1095,7 @@ ecosystem = \"npm\""
 	run_check_script
 	assert_success
 	assert_output --partial "Cleanup PR updated in place"
-	grep -qE -- "^pr list --repo test-org/test-repo --state open --head chore/vuln-suppression-cleanup " "$MOCK_GH_LOG"
+	grep -qF -- "api --paginate repos/test-org/test-repo/pulls?state=open&per_page=100&head=test-org:chore/vuln-suppression-cleanup " "$MOCK_GH_LOG"
 }
 
 # Fake python3 at the front of PATH, answering the version probe with

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.parse
 from pathlib import Path
@@ -62,7 +63,11 @@ TITLE_IDS = 3
 CELL_LIMIT = 300
 ID_LIMIT = 200
 # One pass (str.translate), so an entity is never escaped again.
-_ESCAPES = str.maketrans({char: f"&#{ord(char)};" for char in "&\\|`<>@[]:#*_"})
+_ESCAPES = str.maketrans({char: f"&#{ord(char)};" for char in "&\\|`<>[]:#*_"})
+# GitHub decodes entities before it links mentions and bare www. addresses,
+# so those are broken with a zero-width space instead.
+_ZWSP = "\u200b"
+TITLE_BUDGET = 80
 _HEADER = "| Advisory | Package | Locked here | Category | Evidence | Original reason |"
 
 # Importable from here for tests and callers.
@@ -101,7 +106,8 @@ def cell(text: str, limit: int = CELL_LIMIT) -> str:
     flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     if len(flat) > limit:
         flat = flat[: limit - 3] + "..."
-    return flat.translate(_ESCAPES)
+    flat = flat.translate(_ESCAPES).replace("@", "@" + _ZWSP)
+    return re.sub(r"(?i)\b(www)\.", lambda m: m.group(1) + _ZWSP + ".", flat)
 
 
 def id_text(vuln_id: str) -> str:
@@ -207,14 +213,29 @@ def build_rows(
 
 
 def title(stale: list[str]) -> str:
-    """Return the PR title: count and the first few IDs."""
+    """Return the PR title: the count and as many IDs as fit TITLE_BUDGET.
+
+    Title checks cap PR titles (90 characters in py-lintro, 100 in
+    commitlint), so IDs that do not fit become "+N more"; the long form
+    "stale vulnerability suppressions" gives way to "stale suppressions"
+    before the last ID is dropped, and without room for any ID the title is
+    the count alone.
+    """
     count = len(stale)
     noun = "suppression" if count == 1 else "suppressions"
-    shown = ", ".join(id_text(i)[:60] for i in stale[:TITLE_IDS])
-    if count > TITLE_IDS:
-        shown += f" and {count - TITLE_IDS} more"
-    text = f"chore(security): remove {count} stale vulnerability {noun} ({shown})"
-    return text if len(text) <= 200 else text[:197] + "..."
+    heads = (
+        f"chore(security): remove {count} stale vulnerability {noun}",
+        f"chore(security): remove {count} stale {noun}",
+    )
+    ids = [id_text(i) for i in stale[:TITLE_IDS]]
+    for head in heads:
+        for shown in range(len(ids), 0, -1):
+            more = count - shown
+            listed = ", ".join(ids[:shown]) + (f", +{more} more" if more else "")
+            text = f"{head} ({listed})"
+            if len(text) <= TITLE_BUDGET:
+                return text
+    return heads[0]
 
 
 def table(rows: list[Row]) -> str:

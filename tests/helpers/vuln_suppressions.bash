@@ -92,13 +92,15 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 # Recording gh mock covering the cleanup flow, including the gh api calls made
 # by the real scripts/ci/git/create-signed-commit.sh (reset mode):
-#   - pr list --limit (the open cleanup PRs): applies the real --jq filter
-#     to MOCK_OPEN_PRS_JSON (default: none open)
+#   - pr list --search (open-trivyignore-pr.sh's open-PR check): none open
+#   - api --paginate .../pulls?... (the open cleanup PRs): applies the real
+#     --jq filter to MOCK_OPEN_PRS_JSON (REST shape, see mock_open_prs;
+#     default: none open). After a pr create attempt, a head= lookup answers
+#     MOCK_PR_AFTER_FAIL (a PR that exists despite an error) instead, and
+#     fails when MOCK_PR_LIST_HEAD_FAIL=true
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
 #   - pr edit --title: saves the title and body to MOCK_PR_EDIT_TITLE and
 #     MOCK_PR_EDIT_BODY; fails when MOCK_PR_EDIT_FAIL=true
-#   - pr list --head: MOCK_PR_AFTER_FAIL (a PR that exists despite an error);
-#     exits 1 when MOCK_PR_LIST_HEAD_FAIL=true
 #   - pr create: prints the PR URL, or fails when MOCK_PR_CREATE_FAIL=true,
 #     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
 #     GraphQL error on stderr
@@ -108,7 +110,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
 #     branch: HTTP 404
 #   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
-#   - api .../compare/<base>...<branch>: MOCK_AHEAD_BY (default 1)
+#   - api .../compare/<base>...<branch>: applies the real --jq filter to
+#     MOCK_COMPARE_JSON (default: one commit of the check's own)
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
@@ -133,14 +136,33 @@ mock_gh_for_cleanup_pr() {
 #!/usr/bin/env bash
 echo "$*" >>"$MOCK_GH_LOG"
 args=" $* "
+filter=""
+for ((i = 1; i < $#; i++)); do
+	next=$((i + 1))
+	[[ "${!i}" == "--jq" ]] && filter="${!next}"
+done
 case "$args" in
-*" pr list "*"--limit"*)
-	filter=""
-	while [[ $# -gt 0 ]]; do
-		[[ "$1" == "--jq" ]] && filter="$2"
-		shift
-	done
-	jq -r "$filter" <<<"${MOCK_OPEN_PRS_JSON:-[]}"
+*" pr list "*"--search"*) exit 0 ;;
+*"/pulls?"*)
+	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="* && -f "${BATS_TEST_TMPDIR}/pr-create-attempted" &&
+		(-n "${MOCK_PR_AFTER_FAIL:-}" || "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true") ]]; then
+		if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
+			echo "gh: Server Error (HTTP 502)" >&2
+			exit 1
+		fi
+		json="[]"
+		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" ]]; then
+			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
+		fi
+	fi
+	jq -r "$filter" <<<"$json"
+	exit $?
+	;;
+*"/compare/"*)
+	json="${MOCK_COMPARE_JSON:-}"
+	[[ -n "$json" ]] || json='{"total_commits":1,"commits":[{"sha":"b1","parents":[{"sha":"base"}],"commit":{"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}]}'
+	jq -r "$filter" <<<"$json"
 	exit $?
 	;;
 *" pr close "*)
@@ -156,15 +178,8 @@ case "$args" in
 	done
 	exit 0
 	;;
-*" pr list "*"--head"*)
-	if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
-		echo "gh: Server Error (HTTP 502)" >&2
-		exit 1
-	fi
-	[[ -n "${MOCK_PR_AFTER_FAIL:-}" ]] && echo "$MOCK_PR_AFTER_FAIL"
-	exit 0
-	;;
 *" pr create "*)
+	: >"${BATS_TEST_TMPDIR}/pr-create-attempted"
 	for ((i = 1; i < $#; i++)); do
 		next=$((i + 1))
 		[[ "${!i}" == "--title" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_TITLE"
@@ -218,10 +233,6 @@ case "$args" in
 *"/branches/"*)
 	echo "gh: Branch not found (HTTP 404)" >&2
 	exit 1
-	;;
-*"/compare/"*)
-	echo "${MOCK_AHEAD_BY-1}"
-	exit 0
 	;;
 *"/contents/"*"?ref=chore/"*)
 	if [[ -n "${MOCK_BRANCH_BLOB:-}" ]]; then
@@ -279,15 +290,35 @@ _committed_toml() {
 	_commit_input | jq -r '.fileChanges.additions[0].contents' | base64 -d
 }
 
-# Open PRs for the cleanup-PR lookup: each argument is "number:branch", or
-# "number:branch:fork" for a PR from a fork. Sets MOCK_OPEN_PRS_JSON.
+# Open PRs for the cleanup-PR lookup, in the REST pulls shape: each
+# argument is "number:branch", or "number:branch:fork" for a PR from a fork.
+# Sets MOCK_OPEN_PRS_JSON.
 mock_open_prs() {
-	local spec number branch fork items=""
+	local spec number branch fork owner items=""
 	for spec in "$@"; do
 		IFS=: read -r number branch fork <<<"$spec"
-		items+="${items:+,}{\"number\":${number},\"headRefName\":\"${branch}\",\"isCrossRepository\":$([[ -n "$fork" ]] && echo true || echo false),\"url\":\"https://github.com/test-org/test-repo/pull/${number}\"}"
+		owner="test-org"
+		[[ -z "$fork" ]] || owner="someone-else"
+		items+="${items:+,}{\"number\":${number},\"html_url\":\"https://github.com/test-org/test-repo/pull/${number}\",\"head\":{\"ref\":\"${branch}\",\"repo\":{\"full_name\":\"${owner}/test-repo\"}}}"
 	done
 	export MOCK_OPEN_PRS_JSON="[${items}]"
+}
+
+# A compare payload for the cleanup branch guard: the check's own commit
+# followed by the given extra commits, each "sha:parent[,parent]:message".
+mock_compare_commits() {
+	local spec sha parents message items list p
+	items='{"sha":"b1","parents":[{"sha":"base"}],"commit":{"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}'
+	for spec in "$@"; do
+		IFS=: read -r sha parents message <<<"$spec"
+		list=""
+		IFS=, read -ra _parents <<<"$parents"
+		for p in "${_parents[@]}"; do
+			list+="${list:+,}{\"sha\":\"${p}\"}"
+		done
+		items+=",{\"sha\":\"${sha}\",\"parents\":[${list}],\"commit\":{\"message\":\"${message}\"}}"
+	done
+	export MOCK_COMPARE_JSON="{\"total_commits\":$((1 + $#)),\"commits\":[${items}]}"
 }
 
 # Inventory for the --all-packages scan: each argument is

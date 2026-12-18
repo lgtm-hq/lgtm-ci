@@ -9,11 +9,17 @@ library only; the describer loads it under ``python3 -I`` through a
 
 Categories (see :func:`categorise`):
     withdrawn     the OSV record has ``withdrawn`` set
-    fixed         an affected package is locked here and OSV lists a fixed
-                  version, so osv-scanner no longer matches the locked one
+    fixed         every locked version of an affected package is at or
+                  above a fixed version of the range it falls in
     not-returned  osv-scanner no longer reports it: the package is in no
-                  scanned lockfile, OSV no longer lists the locked version,
-                  or the record could not be read
+                  scanned lockfile, a locked version is below every affected
+                  range or newer than the last affected one, OSV no longer
+                  lists it, or the record could not be read
+
+Versions are compared numerically (a leading ``v`` dropped, a pre-release
+suffix sorting before its release). Only SEMVER and ECOSYSTEM ranges count:
+a GIT range's events are commit hashes, never shown as versions. A version
+that cannot be compared is described without a claim about the range.
 """
 
 from __future__ import annotations
@@ -35,12 +41,20 @@ PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 Inventory = dict[tuple[str, str], set[str]]
 
 
+class Span(NamedTuple):
+    """One affected range: where it starts, its fix, its last affected one."""
+
+    introduced: str
+    fixed: str | None
+    last_affected: str | None
+
+
 class Package(NamedTuple):
-    """An affected package from an OSV record."""
+    """An affected package from an OSV record, with its version ranges."""
 
     ecosystem: str
     name: str
-    fixed: tuple[str, ...]
+    spans: tuple[Span, ...]
 
 
 class Finding(NamedTuple):
@@ -128,28 +142,91 @@ def load_records(ids: list[str]) -> dict[str, dict[str, Any]]:
     return {i: r for i, r in records.items() if isinstance(r, dict)}
 
 
-def _fixed_versions(item: dict[str, Any]) -> tuple[str, ...]:
-    """Return the ``fixed`` events of one ``affected`` item."""
-    fixed: list[str] = []
+def _spans(item: dict[str, Any]) -> tuple[Span, ...]:
+    """Return the SEMVER and ECOSYSTEM ranges of one ``affected`` item."""
+    spans: list[Span] = []
     ranges = item.get("ranges")
     for span in ranges if isinstance(ranges, list) else []:
-        events = span.get("events") if isinstance(span, dict) else None
+        if not isinstance(span, dict) or span.get("type") == "GIT":
+            continue
+        events = span.get("events")
+        start, fixed, last = "0", None, None
         for event in events if isinstance(events, list) else []:
-            if isinstance(event, dict) and isinstance(event.get("fixed"), str):
-                fixed.append(event["fixed"])
-    return tuple(fixed)
+            if not isinstance(event, dict):
+                continue
+            if isinstance(event.get("introduced"), str):
+                if fixed is not None or last is not None:
+                    spans.append(Span(start, fixed, last))
+                    fixed, last = None, None
+                start = event["introduced"]
+            if isinstance(event.get("fixed"), str):
+                fixed = event["fixed"]
+            if isinstance(event.get("last_affected"), str):
+                last = event["last_affected"]
+        spans.append(Span(start, fixed, last))
+    return tuple(spans)
 
 
 def affected(record: dict[str, Any]) -> list[Package]:
-    """Return the record's affected packages with their fixed versions."""
+    """Return the record's affected packages with their version ranges."""
     packages: list[Package] = []
     items = record.get("affected")
     for item in items if isinstance(items, list) else []:
         pkg = item.get("package") if isinstance(item, dict) else None
         if isinstance(pkg, dict):
             eco, name = str(pkg.get("ecosystem", "")), str(pkg.get("name", ""))
-            packages.append(Package(eco, name, _fixed_versions(item)))
+            packages.append(Package(eco, name, _spans(item)))
     return packages
+
+
+_VERSION = re.compile(r"v?(\d+(?:\.\d+)*)(.*)")
+
+
+def version_key(version: str) -> tuple[tuple[int, ...], int, str] | None:
+    """Return a sort key for ``version``, or None when it cannot be compared."""
+    match = _VERSION.fullmatch(version.strip())
+    if not match:
+        return None
+    numbers = tuple(int(part) for part in match.group(1).split("."))
+    numbers += (0,) * (8 - len(numbers))
+    suffix = match.group(2)
+    return numbers[:8], 0 if suffix and suffix[0] in "-~abcr" else 1, suffix
+
+
+def _at_least(version: str, bound: str) -> bool | None:
+    """Return ``version >= bound``, or None when either cannot be compared."""
+    if bound == "0":
+        return True
+    left, right = version_key(version), version_key(bound)
+    if left is None or right is None:
+        return None
+    return left >= right
+
+
+def explain(name: str, version: str, spans: tuple[Span, ...]) -> tuple[bool, str]:
+    """Return whether ``version`` is fixed, and why it is no longer affected."""
+    shown = f"{name} {version}"
+    generic = f"OSV no longer lists {shown} as affected"
+    inside_any = False
+    for span in spans:
+        inside = _at_least(version, span.introduced)
+        if inside is None:
+            return False, generic
+        if not inside:
+            continue
+        if span.fixed is not None and _at_least(version, span.fixed):
+            return True, f"{shown} is at or above the fix {span.fixed}"
+        last = span.last_affected
+        if last is not None and version != last and _at_least(version, last):
+            return False, f"{shown} is newer than the last affected {last}"
+        inside_any = True
+    if spans and not inside_any:
+        first = min(
+            (s.introduced for s in spans),
+            key=lambda v: version_key(v) or ((), 0, v),
+        )
+        return False, f"the affected range (from {first}) no longer covers {shown}"
+    return False, generic
 
 
 def versions_text(versions: set[str]) -> str:
@@ -161,7 +238,7 @@ def _locked_for(
     packages: list[Package],
     inventory: Inventory | None,
 ) -> list[tuple[Package, set[str]]]:
-    """Return each affected package locked here, with its versions."""
+    """Return each affected package locked here, with all its ranges merged."""
     found = []
     seen: set[tuple[str, str]] = set()
     for pkg in packages:
@@ -169,10 +246,10 @@ def _locked_for(
         versions = (inventory or {}).get(key)
         if versions and key not in seen:
             seen.add(key)
-            fixed = {
-                f for p in packages if norm(p.ecosystem, p.name) == key for f in p.fixed
-            }
-            found.append((pkg._replace(fixed=tuple(sorted(fixed))), versions))
+            spans = tuple(
+                s for p in packages if norm(p.ecosystem, p.name) == key for s in p.spans
+            )
+            found.append((pkg._replace(spans=spans), versions))
     return found
 
 
@@ -192,13 +269,15 @@ def categorise(record: dict[str, Any] | None, inventory: Inventory | None) -> Fi
         why = f"OSV marks it withdrawn on {withdrawn[:10]}"
         return Finding(names, locked_text or "not locked", "withdrawn", why)
     if locked:
-        pkg, versions = next(((p, v) for p, v in locked if p.fixed), locked[0])
-        if pkg.fixed:
-            why = f"{pkg.name} is locked at {versions_text(versions)}; "
-            why += f"OSV lists a fix in {', '.join(pkg.fixed)}"
-            return Finding(names, locked_text, "fixed", why)
-        why = f"OSV no longer lists {pkg.name} {versions_text(versions)} as affected"
-        return Finding(names, locked_text, "not-returned", why)
+        results = [
+            explain(pkg.name, v, pkg.spans)
+            for pkg, versions in locked[:3]
+            for v in sorted(x for x in versions if x)
+        ]
+        fixed = bool(results) and all(done for done, _ in results)
+        why = "; ".join(text for _, text in results)
+        category = "fixed" if fixed else "not-returned"
+        return Finding(names, locked_text, category, why or "unknown")
     if inventory is None or not packages:
         why = "osv-scanner no longer reports it here"
         return Finding(names, locked_text or "unknown", "not-returned", why)

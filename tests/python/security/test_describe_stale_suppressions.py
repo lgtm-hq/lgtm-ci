@@ -30,7 +30,13 @@ FIXED = {
     "affected": [
         {
             "package": {"ecosystem": "crates.io", "name": "block_buffer"},
-            "ranges": [{"events": [{"introduced": "0.11.0"}, {"fixed": "0.12.1"}]}],
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [{"introduced": "0.11.0"}, {"fixed": "0.12.1"}],
+                },
+                {"type": "GIT", "events": [{"introduced": "0"}, {"fixed": "a1b2c3d4"}]},
+            ],
         },
     ],
 }
@@ -74,7 +80,32 @@ def inventory(*packages: tuple[str, str, str]) -> dict[tuple[str, str], set[str]
                 "block_buffer (crates.io)",
                 "block_buffer 0.12.1",
                 "fixed",
-                "block_buffer is locked at 0.12.1; OSV lists a fix in 0.12.1",
+                "block_buffer 0.12.1 is at or above the fix 0.12.1",
+            ),
+        ),
+        (
+            FIXED,
+            inventory(("crates.io", "block-buffer", "0.10.4")),
+            (
+                "block_buffer (crates.io)",
+                "block_buffer 0.10.4",
+                "not-returned",
+                "the affected range (from 0.11.0) no longer covers block_buffer 0.10.4",
+            ),
+        ),
+        (
+            FIXED,
+            inventory(
+                ("crates.io", "block-buffer", "0.10.4"),
+                ("crates.io", "block-buffer", "0.12.1"),
+            ),
+            (
+                "block_buffer (crates.io)",
+                "block_buffer 0.10.4, 0.12.1",
+                "not-returned",
+                "the affected range (from 0.11.0) no longer covers "
+                "block_buffer 0.10.4; "
+                "block_buffer 0.12.1 is at or above the fix 0.12.1",
             ),
         ),
         (
@@ -119,7 +150,16 @@ def inventory(*packages: tuple[str, str, str]) -> dict[tuple[str, str], set[str]
             ),
         ),
     ],
-    ids=["withdrawn", "fixed", "no-fix", "not-locked", "no-inventory", "no-record"],
+    ids=[
+        "withdrawn",
+        "fixed",
+        "below-range",
+        "mixed",
+        "no-fix",
+        "not-locked",
+        "no-inventory",
+        "no-record",
+    ],
 )
 def test_categorise(
     describer: ModuleType,
@@ -135,7 +175,8 @@ def test_categorise(
     ("text", "expected"),
     [
         ("a | b", "a &#124; b"),
-        ("<script>@team</script>", "&#60;script&#62;&#64;team&#60;/script&#62;"),
+        ("<script>@team</script>", "&#60;script&#62;@\u200bteam&#60;/script&#62;"),
+        ("see www.example.com", "see www\u200b.example.com"),
         (
             "`x` ::warning:: ##[error]",
             "&#96;x&#96; &#58;&#58;warning&#58;&#58; &#35;&#35;&#91;error&#93;",
@@ -143,12 +184,16 @@ def test_categorise(
         ("line\none\ttab", "line one tab"),
         ("&#64;", "&#38;&#35;64;"),
     ],
-    ids=["pipe", "html-mention", "commands", "whitespace", "entity"],
+    ids=["pipe", "html-mention", "www-autolink", "commands", "whitespace", "entity"],
 )
 def test_cell_is_inert_markdown(
     describer: ModuleType, text: str, expected: str
 ) -> None:
-    """No table break, HTML, mention, code span or runner command survives."""
+    """No table break, HTML, code span or runner command survives.
+
+    GitHub decodes entities before it links ``@`` mentions and ``www.``
+    addresses, so those carry a zero-width space instead of an entity.
+    """
     assert_that(describer.cell(text)).is_equal_to(expected)
 
 
@@ -186,13 +231,31 @@ def test_advisory_link(describer: ModuleType, vuln_id: str, expected: str) -> No
         (
             ["A", "B", "C", "D", "E"],
             "chore(security): remove 5 stale vulnerability suppressions "
-            "(A, B, C and 2 more)",
+            "(A, B, C, +2 more)",
+        ),
+        (
+            ["GHSA-gcqx-w48m-w2h4"],
+            "chore(security): remove 1 stale vulnerability suppression "
+            "(GHSA-gcqx-w48m-w2h4)",
+        ),
+        (
+            ["GHSA-gcqx-w48m-w2h4", "GHSA-qwgh-2vcv-g2f7"],
+            "chore(security): remove 2 stale suppressions "
+            "(GHSA-gcqx-w48m-w2h4, +1 more)",
+        ),
+        (
+            ["X" * 90],
+            "chore(security): remove 1 stale vulnerability suppression",
         ),
     ],
+    ids=["one", "five", "ghsa", "two-ghsa", "too-long"],
 )
 def test_title(describer: ModuleType, stale: list[str], expected: str) -> None:
-    """The title gives the count and the first IDs."""
-    assert_that(describer.title(stale)).is_equal_to(expected)
+    """The title gives the count and as many IDs as fit the budget."""
+    text = describer.title(stale)
+
+    assert_that(text).is_equal_to(expected)
+    assert_that(len(text)).is_less_than_or_equal_to(describer.TITLE_BUDGET)
 
 
 def test_main_writes_title_and_table(
