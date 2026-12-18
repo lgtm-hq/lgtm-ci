@@ -953,6 +953,22 @@ EOF
 	refute_output
 }
 
+@test "external-canary: a skipped PR never emits the pass verdict (#1946)" {
+	printf 'README.md\n' >"$BATS_TEST_TMPDIR/files.txt"
+	run env -u GH_TOKEN EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" \
+		bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	refute_output --partial "external canary verdict"
+}
+
+@test "external-canary: a full green run emits the pass verdict for the candidate (#1946)" {
+	all_green_snapshot
+	run env EVENT_NAME=pull_request EVENT_ACTION=synchronize PR_NUMBER=42 PR_LABELS="needs-external-canary" \
+		bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	assert_output --partial "::notice title=external canary verdict::pass ${CANDIDATE}"
+}
+
 @test "external-canary: the canary-informational label turns a gate failure into a warning" {
 	{
 		run_row python.yml completed failure 11
@@ -967,6 +983,9 @@ EOF
 	assert_success
 	run grep -F "gate-failures=1" "$GITHUB_OUTPUT"
 	assert_success
+	# #1946: a waived failure is green but never a pass verdict.
+	run grep -F "external canary verdict" <<<"$output"
+	refute_output
 }
 
 @test "external-canary: the override label does nothing when every gate passes" {

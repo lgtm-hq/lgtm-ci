@@ -110,6 +110,7 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
         "Publish version PR from the validated head",
     ),
     ("reusable-release-version-pr.yml", "version-pr", "Enable auto-merge"),
+    ("release-auto-merge.yml", "arm", "Enable auto-merge"),
     (
         "reusable-sbom-release-upload.yml",
         "upload-release-assets",

@@ -90,6 +90,8 @@ steps:
 
 ### [The canary](contract/external-verification.md#the-canary)
 
+### [Tool-pin releases merge themselves (#1946)](contract/external-verification.md#tool-pin-releases-merge-themselves-1946)
+
 ## [Fork PR summaries and reports](contract/fork-reports.md)
 
 ### [Rustume example](contract/fork-reports.md#rustume-example)

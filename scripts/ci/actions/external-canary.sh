@@ -1215,6 +1215,11 @@ main() {
 		[[ -z "$inconclusive" ]] || _write_summary "" "> ⚠️ **Blocking inconclusive.** ${instruction}"
 		return 1
 	fi
+	# The one machine-readable pass verdict (#1946): release-auto-merge.yml
+	# reads it from this job's check-run annotations before it arms auto-merge
+	# on a version PR. Only a full run with no gate failure gets here; the
+	# skip, inactive-PR and canary-informational paths return before it.
+	github_annotation "::notice title=external canary verdict::pass ${sha}"
 	log_success "all applicable gates passed on ${FIXTURE_REPO}@${CANARY_BRANCH}"
 }
 

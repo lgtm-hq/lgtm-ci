@@ -217,6 +217,14 @@
       "groupName": "ai-review-cli codex",
       "matchPackageNames": ["@openai/codex"],
       "automerge": false
+    },
+    {
+      "description": "Release age for the lintro AI-review default (DEFAULT_LINTRO_VERSION in scripts/ci/versions.env, the only lintro pin the regex manager reads): lintro often ships several fix-ups within a few hours, and each bump can become its own auto-merged lgtm-ci release (#1946). Waiting 3 hours, with no PR before then, collapses most bursts into one bump and one release.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["lintro"],
+      "minimumReleaseAge": "3 hours",
+      "internalChecksFilter": "strict"
     }
   ]
 }

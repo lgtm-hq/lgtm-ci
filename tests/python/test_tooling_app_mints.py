@@ -463,7 +463,7 @@ def test_a_workflow_without_a_mint_is_exempt(tree: Tree) -> None:
 def test_every_mint_job_here_is_held_or_mints_another_app(
     validator: ModuleType,
 ) -> None:
-    """In this repository only three jobs are exempt: each mints its own App."""
+    """In this repository only four jobs are exempt: each mints its own App."""
     app, descend = validator.app, validator.descend
     root_dir = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     exempt = []
@@ -482,6 +482,7 @@ def test_every_mint_job_here_is_held_or_mints_another_app(
         [
             "duplication-scan.yml:duplication-scan",
             "external-consumer-canary.yml:canary",
+            "release-auto-merge.yml:arm",
             "runner-governor.yml:governor",
         ],
     )

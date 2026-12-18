@@ -49,6 +49,12 @@ EXPECTED_PERMISSIONS: dict[str, dict[str, str]] = {
         "permission-contents": "write",
         "permission-workflows": "write",
     },
+    # Arms auto-merge on a tool-pin-only version PR (#1946): GitHub refuses
+    # enablePullRequestAutoMerge without contents: write. Never workflows.
+    "workflows/release-auto-merge.yml:arm:app-token": {
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    },
     "workflows/reusable-ai-review.yml:ai-review:lintro-review-app": {
         "permission-issues": "write",
         "permission-pull-requests": "write",
