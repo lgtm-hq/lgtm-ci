@@ -2,8 +2,10 @@
 """Compare package versions the way their ecosystem does, or not at all.
 
 Used by ``osv_advisory.py`` to decide whether a locked version is at or
-above a fix (#1940). Display only, and deliberately narrow: SemVer 2.0.0 for
-npm, crates.io, Go, Packagist, Pub, Hex and NuGet, PEP 440 for PyPI. Any
+above a fix (#1940), and by ``release/tool_pin_rules.py`` (``pep440_key``) to
+refuse tool-pin downgrades (#1946): the one PEP 440 ordering in lgtm-ci.
+Deliberately narrow: SemVer 2.0.0 for npm, crates.io, Go, Packagist, Pub, Hex
+and NuGet, PEP 440 for PyPI. Any
 other ecosystem, or a version its rules cannot read, gives None, and the
 caller then makes no claim about the range. Standard library only.
 """
@@ -63,7 +65,7 @@ def _semver_key(version: str) -> _Key | None:
     return _Key((core, 0, ids))
 
 
-def _pep440_key(version: str) -> _Key | None:
+def pep440_key(version: str) -> _Key | None:
     """Return the PEP 440 ordering key of ``version``."""
     match = _PEP440.fullmatch(version.strip())
     if not match:
@@ -89,7 +91,7 @@ def version_key(ecosystem: str, version: str) -> _Key | None:
     """Return a sort key for ``version`` in ``ecosystem``, or None if unknown."""
     eco = ecosystem.split(":", 1)[0].casefold()
     if eco == "pypi":
-        return _pep440_key(version)
+        return pep440_key(version)
     if eco in _SEMVER_ECOSYSTEMS:
         return _semver_key(version)
     return None
