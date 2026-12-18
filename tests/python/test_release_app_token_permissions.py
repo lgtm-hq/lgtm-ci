@@ -49,7 +49,8 @@ EXPECTED_PERMISSIONS: dict[str, dict[str, str]] = {
         "permission-contents": "write",
         "permission-workflows": "write",
     },
-    # Merges a tool-pin-only version PR, or turns stray auto-merge off (#1946): GitHub refuses
+    # Merges a tool-pin-only version PR, or turns the release bot's own
+    # auto-merge off (#1946): GitHub refuses
     # enablePullRequestAutoMerge without contents: write. Never workflows.
     "workflows/release-auto-merge.yml:release:app-token": {
         "permission-contents": "write",

@@ -2,35 +2,43 @@
 """What a managed tool-pin bump may change (#1946). Pure; no I/O.
 
 Used by ``tool-pin-release-gate.py``. A commit qualifies only when every file
-it touches is a managed tool-pin location and every changed line is a
-version or digest swap of a pin there, compared pairwise per hunk, with no
-downgrade. Lock files may change only beside their manifest and only within
-the package registry hosts.
+it touches is a modified (not added, removed or renamed) managed tool-pin
+location and every changed line is a version or digest swap of a pin there:
+compared pairwise per hunk, one changed line per annotated pin, with no
+downgrade (pre-releases count as lower). Lock files may change only beside
+their manifest, only on their registry hosts and only for the same package.
 """
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from urllib.parse import urlsplit
 
+# Dotted versions of two or three numeric parts, optionally v-prefixed, with a
+# pre-release or build suffix. Four-part numbers (IP addresses) never match.
+_VERSION = r"v?\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.]+)?"
 # Version and digest tokens a pin bump may change: sha256 digests, 40/64-hex
-# commit or content digests, and dotted versions (optionally v-prefixed, with
-# a pre-release or build suffix).
+# commit or content digests, and versions.
 PIN_TOKEN = re.compile(
     r"sha256:[0-9a-f]{64}"
     r"|(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"
     r"|(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])"
-    r"|(?<![\w.])v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.]+)?(?![\w.])",
+    rf"|(?<![\w.]){_VERSION}(?![\w.])",
 )
-VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)(?![\w.])")
+VERSION = re.compile(
+    r"(?<![\w.])v?(\d+(?:\.\d+){1,2})"
+    r"(?:-?((?:a|b|rc|alpha|beta|pre|dev)[.-]?\d*))?(?![\w.])",
+)
 URL = re.compile(r"https?://[^\s\"'<>]+")
-# Lock-file fields that legitimately change with a version: URLs (host kept),
-# integrity hashes, sizes and upload times.
+# Inside a URL path: a hex segment (PyPI's ab/cd/<hash> directories) and a
+# version inside a file name (codex-0.177.4.tgz, lintro-0.191.0-py3...whl).
+HEX_SEGMENT = re.compile(r"[0-9a-f]{2}|[0-9a-f]{32,128}")
+SEGMENT_VERSION = re.compile(r"\d+(?:\.\d+){1,2}(?:(?:a|b|rc|dev|post)\d+)?")
+# Lock-file fields that legitimately change with a version.
 LOCK_FIELD = re.compile(
-    r"https?://([^/\s\"']+)[^\s\"']*"
-    r"|sha(?:256|384|512)[:-][A-Za-z0-9+/=]+"
+    r"sha(?:256|384|512)[:-][A-Za-z0-9+/=]+"
     r"|(?<=size = )\d+"
     r'|(?<=upload-time = ")[^"]+',
 )
@@ -44,7 +52,7 @@ class Location:
     glob: str
     # Each changed line must contain this text (None: no line constraint).
     needle: str | None = None
-    # Each changed block must follow a context line with a renovate annotation.
+    # Each change is one line right below a renovate annotation.
     annotated: bool = False
     # A lock file: its manifest (same directory) must change in the commit.
     manifest: str | None = None
@@ -52,21 +60,16 @@ class Location:
 
 
 LINTRO_IMAGE = "py-lintro@sha256:"
+PYPI_HOSTS = ("files.pythonhosted.org", "pypi.org")
+CLI_DIR = "scripts/ci/ai-review-cli"
 MANAGED: tuple[Location, ...] = (
     Location("scripts/ci/versions.env", annotated=True),
     Location("pyproject.toml", needle='"lintro'),
+    Location("uv.lock", manifest="pyproject.toml", hosts=PYPI_HOSTS),
+    Location(f"{CLI_DIR}/claude/package.json", needle='"@anthropic-ai/claude-code"'),
+    Location(f"{CLI_DIR}/codex/package.json", needle='"@openai/codex"'),
     Location(
-        "uv.lock",
-        manifest="pyproject.toml",
-        hosts=("files.pythonhosted.org", "pypi.org"),
-    ),
-    Location(
-        "scripts/ci/ai-review-cli/claude/package.json",
-        needle='"@anthropic-ai/claude-code"',
-    ),
-    Location("scripts/ci/ai-review-cli/codex/package.json", needle='"@openai/codex"'),
-    Location(
-        "scripts/ci/ai-review-cli/*/package-lock.json",
+        f"{CLI_DIR}/*/package-lock.json",
         manifest="package.json",
         hosts=("registry.npmjs.org",),
     ),
@@ -85,9 +88,15 @@ MANAGED: tuple[Location, ...] = (
 )
 
 
+def glob_match(path: str, glob: str) -> bool:
+    """Match ``path`` against ``glob`` segment by segment; ``*`` never spans ``/``."""
+    parts, globs = path.split("/"), glob.split("/")
+    return len(parts) == len(globs) and all(map(fnmatchcase, parts, globs))
+
+
 def location(path: str) -> Location | None:
     """Return the managed location for ``path``, or None when it is not one."""
-    return next((loc for loc in MANAGED if fnmatch.fnmatchcase(path, loc.glob)), None)
+    return next((loc for loc in MANAGED if glob_match(path, loc.glob)), None)
 
 
 def hunks(patch: str) -> list[list[tuple[str, str]]]:
@@ -138,18 +147,30 @@ def normalize(line: str) -> str:
     return PIN_TOKEN.sub("<pin>", line)
 
 
+def _url_shape(match: re.Match[str]) -> str:
+    """Keep a URL's host and package path; blank hash segments and versions."""
+    url = urlsplit(match.group(0))
+    segments = [
+        "<h>" if HEX_SEGMENT.fullmatch(seg) else SEGMENT_VERSION.sub("<v>", seg)
+        for seg in url.path.split("/")
+    ]
+    return f"<{url.hostname}{'/'.join(segments)}>"
+
+
 def lock_normalize(line: str) -> str:
-    """Normalize a lock-file line: keep URL hosts, drop hashes and sizes."""
-    return normalize(LOCK_FIELD.sub(lambda m: f"<{m.group(1) or 'field'}>", line))
+    """Normalize a lock-file line: same host and package, any version or hash."""
+    return normalize(LOCK_FIELD.sub("<field>", URL.sub(_url_shape, line)))
+
+
+def _version_key(numbers: str, pre: str) -> tuple[tuple[int, ...], int, str]:
+    """Order versions; a pre-release sorts below its final release."""
+    return tuple(map(int, numbers.split("."))), 0 if pre else 1, pre
 
 
 def downgraded(old: str, new: str) -> bool:
     """Return whether any version in ``new`` is lower than its partner in ``old``."""
     pairs = zip(VERSION.findall(old), VERSION.findall(new), strict=False)
-    return any(
-        tuple(map(int, after.split("."))) < tuple(map(int, before.split(".")))
-        for before, after in pairs
-    )
+    return any(_version_key(*after) < _version_key(*before) for before, after in pairs)
 
 
 def line_problems(loc: Location, path: str, patch: str) -> list[str]:
@@ -162,9 +183,11 @@ def line_problems(loc: Location, path: str, patch: str) -> list[str]:
             if len(removed) != len(added):
                 problems.append(f"{path}: adds or removes lines, not only swaps pins")
                 continue
-            if loc.annotated and (context is None or ANNOTATION not in context):
+            if loc.annotated and (
+                len(removed) != 1 or context is None or ANNOTATION not in context
+            ):
                 problems.append(
-                    f"{path}: changes a line without a renovate annotation above it"
+                    f"{path}: changes other than one line under a renovate annotation",
                 )
             for old, new in zip(removed, added, strict=True):
                 problems.extend(_pair_problems(loc, path, old, new))
@@ -179,9 +202,8 @@ def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
         for url in URL.findall(old + " " + new):
             host = urlsplit(url).hostname or ""
             if host not in loc.hosts:
-                return [
-                    f"{path}: URL on {host or 'no host'}, not {', '.join(loc.hosts)}"
-                ]
+                hosts = ", ".join(loc.hosts)
+                return [f"{path}: URL on {host or 'no host'}, not {hosts}"]
         same = lock_normalize(old) == lock_normalize(new)
     else:
         same = normalize(old) == normalize(new)
@@ -194,15 +216,21 @@ def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
     return []
 
 
-def file_problems(path: str, patch: str | None, paths: set[str]) -> list[str]:
+def file_problems(
+    path: str,
+    patch: str | None,
+    paths: set[str],
+    status: str = "modified",
+) -> list[str]:
     """Return why a changed file is not a managed tool-pin bump."""
+    if status != "modified":
+        return [f"{path} is {status}, not modified in place"]
     loc = location(path)
     if loc is None:
         return [f"{path} is not a managed tool-pin location"]
     if loc.manifest is not None:
-        manifest = (
-            f"{path.rsplit('/', 1)[0]}/{loc.manifest}" if "/" in path else loc.manifest
-        )
+        directory = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+        manifest = f"{directory}{loc.manifest}"
         if manifest not in paths:
             return [f"{path} changes without {manifest}"]
     if patch is None:

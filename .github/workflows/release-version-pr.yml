@@ -19,8 +19,9 @@ jobs:
       bump-change: supersede
       # needs-external-canary makes the External Consumer Canary run the full
       # fixture set on every version PR. A full pass lets
-      # release-auto-merge.yml arm auto-merge when the release holds only
-      # Renovate tool-pin bumps (#1946); any other release is merged by hand.
+      # release-auto-merge.yml merge the version PR when the release holds
+      # only Renovate tool-pin bumps (#1946); any other release is merged by
+      # hand.
       pr-labels: "release-bump,needs-external-canary"
       # Tier changes, deprecations and removals from catalog/catalog.yml (#1082).
       catalog-release-notes: true

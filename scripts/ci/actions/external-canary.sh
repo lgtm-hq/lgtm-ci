@@ -1228,8 +1228,8 @@ main() {
 		return 1
 	fi
 	# The one machine-readable pass verdict (#1946): release-auto-merge.yml
-	# reads it from this job's check-run annotations before it arms auto-merge
-	# on a version PR. Only a full run with no gate failure gets here; the
+	# reads it from this job's check-run annotations before it merges a
+	# version PR. Only a full run with no gate failure gets here; the
 	# skip, inactive-PR and canary-informational paths return before it, and
 	# a run where no gate actually passed (all not_applicable) gets none.
 	if [[ -n "$(passed_gates <<<"$results")" ]]; then

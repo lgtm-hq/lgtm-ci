@@ -11,7 +11,12 @@ check verified) and the head HEAD_SHA. It then squash-merges with
 ``--match-head-commit``, which GitHub refuses when the head moved. Nothing is
 left armed, and GitHub still enforces every ruleset requirement.
 
-``disarm`` turns off auto-merge on an ineligible version PR.
+After the merge it checks that the merge commit's first parent is
+BASE_SHA; if a push slipped in between, it fails red naming the extra
+commits, so a person stops the tag.
+
+``disarm`` turns off auto-merge the release bot enabled on an ineligible
+version PR.
 
 Usage:
     python3 scripts/ci/release/tool-pin-release-write.py merge|disarm
@@ -21,34 +26,22 @@ Usage:
 
 from __future__ import annotations
 
-import json
+import importlib
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+api_module = importlib.import_module("tool_pin_api")
+gh_api, gh = api_module.gh_api, api_module.gh
 
 SHA = re.compile(r"[0-9a-f]{40}")
 
 Api = Callable[[str], Any]
 Run = Callable[[list[str]], None]
-
-
-def gh_api(path: str) -> Any:
-    """GET a GitHub API path with gh and return the parsed JSON."""
-    result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["gh", "api", "-X", "GET", path],  # noqa: S607 - gh on PATH
-        check=True,
-        capture_output=True,
-        timeout=60,
-    )
-    return json.loads(result.stdout)
-
-
-def gh(args: list[str]) -> None:
-    """Run one gh write command."""
-    subprocess.run(["gh", *args], check=True, timeout=60)  # noqa: S603,S607
 
 
 def merge(api: Api, run: Run, env: dict[str, str]) -> str | None:
@@ -57,16 +50,42 @@ def merge(api: Api, run: Run, env: dict[str, str]) -> str | None:
     base, head = env["BASE_SHA"], env["HEAD_SHA"]
     if not (number.isdigit() and SHA.fullmatch(base) and SHA.fullmatch(head)):
         return "PR_NUMBER, BASE_SHA or HEAD_SHA is malformed"
-    tip = api(f"repos/{repo}/git/ref/heads/{env['DEFAULT_BRANCH']}")["object"]["sha"]
-    if tip != base:
-        return f"{env['DEFAULT_BRANCH']} moved to {tip} after the checks"
+    # PR first, then the tip: the tip read is the last thing before the merge.
     pr = api(f"repos/{repo}/pulls/{number}")
     if pr.get("state") != "open" or (pr.get("head") or {}).get("sha") != head:
         return "the version PR closed or its head moved after the checks"
+    tip = api(f"repos/{repo}/git/ref/heads/{env['DEFAULT_BRANCH']}")["object"]["sha"]
+    if tip != base:
+        return f"{env['DEFAULT_BRANCH']} moved to {tip} after the checks"
     run(
         ["pr", "merge", number, "--repo", repo, "--squash", "--match-head-commit", head]
     )
-    return None
+    return verify_merge(api, env)
+
+
+def verify_merge(api: Api, env: dict[str, str]) -> str | None:
+    """Return a loud reason when the merge did not land directly on BASE_SHA.
+
+    A push to the default branch between the tip read and the merge call
+    puts unchecked commits into the release; name them so a person stops the
+    tag.
+    """
+    repo, base = env["GITHUB_REPOSITORY"], env["BASE_SHA"]
+    merged = api(f"repos/{repo}/pulls/{env['PR_NUMBER']}").get("merge_commit_sha")
+    if not merged:
+        return "merged, but GitHub reports no merge commit to verify"
+    parents = [p.get("sha") for p in api(f"repos/{repo}/commits/{merged}")["parents"]]
+    if parents[:1] == [base]:
+        return None
+    extra = api(f"repos/{repo}/compare/{base}...{parents[0]}").get("commits", [])
+    names = ", ".join(
+        f"{c['sha'][:8]} {str(c['commit']['message']).splitlines()[0]!r}" for c in extra
+    )
+    return (
+        f"merged as {merged[:8]} on {parents[0][:8]}, not the checked {base[:8]}:"
+        f" unchecked commits in this release: {names or 'unknown'}."
+        " Stop the release tag and review them."
+    )
 
 
 def main(command: str, api: Api = gh_api, run: Run = gh) -> int:
@@ -84,7 +103,8 @@ def main(command: str, api: Api = gh_api, run: Run = gh) -> int:
     if command == "merge":
         reason = merge(api, run, env)
         if reason is not None:
-            print(f"::error title=tool-pin release::not merged: {reason}")
+            prefix = "" if reason.startswith("merged") else "not merged: "
+            print(f"::error title=tool-pin release::{prefix}{reason}")
             return 1
         print(f"merged version PR #{env['PR_NUMBER']} at {env['HEAD_SHA']}")
         return 0

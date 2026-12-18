@@ -31,6 +31,10 @@ IMAGE = (
     f'@@ -9 +9 @@\n-  default: "ghcr.io/lgtm-hq/py-lintro@{OLD}"\n'
     f'+  default: "ghcr.io/lgtm-hq/py-lintro@{NEW}"'
 )
+CANARY_RUNS_PATH = (
+    f"repos/{REPO}/actions/workflows/external-consumer-canary.yml/runs"
+    f"?head_sha={HEAD}&event=pull_request&per_page=1"
+)
 ENV = {
     "GITHUB_REPOSITORY": REPO,
     "HEAD_SHA": HEAD,
@@ -74,7 +78,8 @@ def pin_commit(
         "detail": signed(RENOVATE)
         | {
             "files": [
-                {"filename": p} | ({} if d is None else {"patch": d})
+                {"filename": p, "status": "modified"}
+                | ({} if d is None else {"patch": d})
                 for p, d in files or [("scripts/ci/versions.env", VERSIONS_ENV)]
             ]
         },
@@ -100,7 +105,7 @@ TOOL_PINS = [
 
 def world(released: list[dict[str, Any]]) -> dict[str, Any]:
     """API replies for a clean, canary-passed version PR on the current tip."""
-    version = signed(BOT) | {
+    version: dict[str, Any] = signed(BOT) | {
         "parents": [{"sha": TIP}],
         "files": [{"filename": "CHANGELOG.md"}],
     }
@@ -127,7 +132,7 @@ def world(released: list[dict[str, Any]]) -> dict[str, Any]:
             "mergeable_state": "clean",
             "auto_merge": None,
         },
-        f"repos/{REPO}/actions/workflows/external-consumer-canary.yml/runs?head_sha={HEAD}&event=pull_request&per_page=1": {
+        CANARY_RUNS_PATH: {
             "workflow_runs": [{"id": 77, "conclusion": "success"}],
         },
         f"repos/{REPO}/actions/runs/77/jobs?filter=latest": {
@@ -162,7 +167,9 @@ def world(released: list[dict[str, Any]]) -> dict[str, Any]:
         replies[f"repos/{REPO}/commits/{c['sha']}"] = c["detail"]
         replies[f"repos/{REPO}/commits/{c['sha']}/pulls"] = c["pulls"]
         number = c["pulls"][0]["number"] if c["pulls"] else 0
-        replies[f"repos/{REPO}/pulls/{number}/commits?per_page=100"] = c["pr_commits"]
+        replies[f"repos/{REPO}/pulls/{number}/commits?per_page=100&page=1"] = c[
+            "pr_commits"
+        ]
     return replies
 
 
@@ -255,7 +262,7 @@ def bot_commit_in_pr(c: dict[str, Any]) -> None:
         ),
     ],
 )
-def test_mixed_commits_keep_the_merge_manual(
+def test_mixed_commits_keep_the_merge_manual(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     gate: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -381,7 +388,7 @@ def test_stale_or_forged_version_pr_is_refused(  # pylint: disable=too-many-argu
     ("key", "change"),
     [
         (
-            f"actions/workflows/external-consumer-canary.yml/runs?head_sha={HEAD}&event=pull_request&per_page=1",
+            CANARY_RUNS_PATH.removeprefix(f"repos/{REPO}/"),
             lambda r: r["workflow_runs"][0].update(conclusion="failure"),
         ),
         (
@@ -415,11 +422,11 @@ def test_canary_red_or_unproven_is_refused(
 def test_ineligible_pr_with_auto_merge_on_is_disarmed(
     gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Auto-merge left on a version PR that fails a check is turned off."""
+    """Auto-merge the release bot enabled on a failing version PR is turned off."""
     replies = edit(
         world(TOOL_PINS),
         "pulls/1950",
-        lambda c: c.update(auto_merge={"merge_method": "squash"}),
+        lambda c: c.update(auto_merge={"enabled_by": {"login": BOT}}),
     )
     replies = edit(
         replies, "check-runs/555/annotations?per_page=100", lambda r: r.clear()
@@ -487,9 +494,15 @@ def run_writer(
     return code, writes
 
 
+MERGED = "d" * 40
 OPEN_PR = {
     f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": TIP}},
-    f"repos/{REPO}/pulls/1950": {"state": "open", "head": {"sha": HEAD}},
+    f"repos/{REPO}/pulls/1950": {
+        "state": "open",
+        "head": {"sha": HEAD},
+        "merge_commit_sha": MERGED,
+    },
+    f"repos/{REPO}/commits/{MERGED}": {"parents": [{"sha": TIP}]},
 }
 
 
@@ -526,7 +539,7 @@ def test_merge_is_a_squash_bound_to_the_checked_head(
         ),
         (
             f"repos/{REPO}/pulls/1950",
-            {"state": "open", "head": {"sha": "c" * 40}},
+            {"state": "open", "head": {"sha": "c" * 40}, "merge_commit_sha": None},
             "head moved",
         ),
         (
@@ -536,7 +549,7 @@ def test_merge_is_a_squash_bound_to_the_checked_head(
         ),
     ],
 )
-def test_merge_refuses_when_main_or_the_head_moved(
+def test_merge_refuses_when_main_or_the_head_moved(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     writer: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -576,9 +589,9 @@ def load_workflow(name: str) -> dict[Any, Any]:
 
 
 def test_wakes_on_gate_or_canary_for_same_repo_release_branches() -> None:
-    """Any conclusion counts (a red state may need disarming); same-repo release/ only."""
+    """Any conclusion counts (a red state may need disarming); same-repo only."""
     workflow = load_workflow("release-auto-merge.yml")
-    trigger = workflow.get("on", workflow.get(True))
+    trigger: dict[str, Any] = workflow.get("on", workflow.get(True)) or {}
     assert_that(trigger["workflow_run"]["workflows"]).is_equal_to(
         ["All Checks Gate", "External Consumer Canary"]
     )
@@ -652,3 +665,170 @@ def test_every_lintro_pypi_pin_waits_before_renovate_proposes_it() -> None:
         {"internalChecksFilter": "strict"},
     )
     assert_that(rules[0]).does_not_contain_key("matchManagers", "matchFileNames")
+
+
+def test_human_auto_merge_is_never_touched(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Auto-merge a person enabled stays on even when the check fails."""
+    replies = edit(
+        world(TOOL_PINS),
+        "pulls/1950",
+        lambda c: c.update(auto_merge={"enabled_by": {"login": "a-maintainer"}}),
+    )
+    replies = edit(
+        replies, "check-runs/555/annotations?per_page=100", lambda r: r.clear()
+    )
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("none")
+    assert_that(capsys.readouterr().out).contains("enabled by a-maintainer alone")
+
+
+def test_unknown_mergeability_is_re_read_with_backoff(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """'unknown' is re-read until GitHub settles; then the release merges."""
+    replies = world(TOOL_PINS)
+    states = iter(["unknown", "unknown", "clean"])
+    pr_key = f"repos/{REPO}/pulls/1950"
+    clean = replies[pr_key]
+    delays: list[float] = []
+    monkeypatch.setattr(gate, "SLEEP", delays.append)
+
+    def api(path: str) -> Any:
+        """Answer the PR read with the next mergeability state."""
+        if path == pr_key:
+            return clean | {"mergeable_state": next(states)}
+        return replies[path]
+
+    for key, value in ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    assert_that(gate.main(api=api)).is_zero()
+
+    assert_that((tmp_path / "out").read_text(encoding="utf-8")).contains("action=merge")
+    assert_that(delays).is_equal_to([2.0, 4.0])
+
+
+def test_mergeability_that_stays_unknown_is_refused(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """After the backoff, a still-unknown state refuses the merge."""
+    monkeypatch.setattr(gate, "SLEEP", lambda _delay: None)
+    replies = edit(
+        world(TOOL_PINS), "pulls/1950", lambda c: c.update(mergeable_state="unknown")
+    )
+
+    assert_that(run_gate(gate, replies, monkeypatch, tmp_path)["action"]).is_equal_to(
+        "none"
+    )
+
+
+def test_pr_commits_are_read_on_every_page(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An agent commit on the second page of a Renovate PR is still found."""
+    commits = [pin_commit("1" * 40)]
+    commits[0]["pr_commits"] = [signed(RENOVATE)] * 100
+    replies = world(commits)
+    number = commits[0]["pulls"][0]["number"]
+    replies[f"repos/{REPO}/pulls/{number}/commits?per_page=100&page=2"] = [
+        signed("lgtm-ai-bot[bot]"),
+    ]
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("none")
+    assert_that(capsys.readouterr().out).contains("has a commit not verified")
+
+
+def test_a_pr_with_250_commits_is_refused(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """At GitHub's 250-commit listing cap the PR may be cut, so it is refused."""
+    commits = [pin_commit("1" * 40)]
+    replies = world(commits)
+    number = commits[0]["pulls"][0]["number"]
+    for page in (1, 2, 3):
+        size = 100 if page < 3 else 50
+        replies[f"repos/{REPO}/pulls/{number}/commits?per_page=100&page={page}"] = [
+            signed(RENOVATE),
+        ] * size
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("none")
+    assert_that(capsys.readouterr().out).contains("lists 250 commits")
+
+
+def test_a_renamed_pin_file_is_refused(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The commit's file status reaches the rules: a rename is not a bump."""
+    commits = [pin_commit("1" * 40)]
+    commits[0]["detail"]["files"][0].update(
+        status="renamed", previous_filename="scripts/ci/old.env"
+    )
+
+    out = run_gate(gate, world(commits), monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("none")
+    assert_that(capsys.readouterr().out).contains("is renamed, not modified in place")
+
+
+def test_merge_reads_the_pr_before_the_tip(
+    writer: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tip is the last read before the merge call."""
+    reads: list[str] = []
+
+    def api(path: str) -> Any:
+        """Record each read."""
+        reads.append(path)
+        return OPEN_PR[path]
+
+    for key, value in WRITE_ENV.items():
+        monkeypatch.setenv(key, value)
+    assert_that(writer.main("merge", api=api, run=lambda _args: None)).is_zero()
+
+    assert_that(reads[:2]).is_equal_to(
+        [f"repos/{REPO}/pulls/1950", f"repos/{REPO}/git/ref/heads/main"],
+    )
+
+
+def test_a_merge_that_landed_on_another_parent_fails_red(
+    writer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A push between the tip read and the merge is named so a person stops the tag."""
+    slipped = "e" * 40
+    replies = OPEN_PR | {
+        f"repos/{REPO}/commits/{MERGED}": {"parents": [{"sha": slipped}]},
+        f"repos/{REPO}/compare/{TIP}...{slipped}": {
+            "commits": [{"sha": slipped, "commit": {"message": "feat: sneak in\n"}}],
+        },
+    }
+
+    code, writes = run_writer(writer, "merge", replies, monkeypatch)
+
+    assert_that(code).is_equal_to(1)
+    assert_that(writes).is_length(1)
+    out = capsys.readouterr().out
+    assert_that(out).starts_with("::error title=tool-pin release::merged as dddddddd")
+    assert_that(out).contains("eeeeeeee 'feat: sneak in'")
+    assert_that(out).contains("Stop the release tag")

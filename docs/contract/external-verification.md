@@ -280,17 +280,20 @@ Its read-only check passes only when all of these hold:
   files, annotated action pins), by swapping versions or digests pairwise
   with no downgrade. Lock files must stay on their registry hosts.
 
-The merge step then re-reads the default-branch tip and the PR head and
-squash-merges bound to that head. Nothing is armed, so a later refresh of the
-version PR cannot inherit an auto-merge. GitHub still enforces every ruleset
-requirement. Auto-merge that someone left on a version PR that fails the check
-is turned off. Patch and minor releases qualify alike; any other release is
-merged by hand.
+The merge step then re-reads the PR head and, last, the default-branch tip,
+and squash-merges bound to that head. Nothing is armed, so a later refresh of
+the version PR cannot inherit an auto-merge. The release App bypasses only the
+`main` ruleset's signature and linear-history rules, not the required-check
+rulesets, so GitHub still enforces required checks and resolved threads.
+Auto-merge the release bot itself enabled on a version PR that fails the check
+is turned off; auto-merge a person enabled is left alone. Patch and minor
+releases qualify alike; any other release is merged by hand.
 
-One window remains: a push to the default branch between the re-read and the
-merge call. Only a ruleset that requires up-to-date branches closes it fully,
-which is an owner decision. The lintro PyPI pins wait three hours after a
-lintro release before Renovate proposes them, so a burst of fix-ups usually
+One window remains: a push to the default branch between the tip read and the
+merge call. After merging, the step checks that the merge commit's first
+parent is the checked tip; if not, it fails red and names the extra commits,
+so a person stops the release tag. The lintro PyPI pins wait three hours after
+a lintro release before Renovate proposes them, so a burst of fix-ups usually
 becomes one bump and one release.
 
 <!-- End guidance -->

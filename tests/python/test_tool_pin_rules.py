@@ -88,9 +88,11 @@ def test_managed_pin_swaps_pass(
         ),
         (
             "scripts/ci/versions.env",
-            '@@ -1 +1 @@\n-DEFAULT_LINTRO_VERSION="0.190.0"\n+DEFAULT_LINTRO_VERSION="0.191.0"',
+            "@@ -1 +1 @@\n"
+            '-DEFAULT_LINTRO_VERSION="0.190.0"\n'
+            '+DEFAULT_LINTRO_VERSION="0.191.0"',
             set(),
-            "without a renovate annotation",
+            "one line under a renovate annotation",
         ),
         (
             "scripts/ci/versions.env",
@@ -125,7 +127,7 @@ def test_anything_else_is_refused(
     paths: set[str],
     reason: str,
 ) -> None:
-    """Unmanaged paths, other lines, missing annotations, downgrades and odd locks fail."""
+    """Unmanaged paths, other lines, missing annotations, downgrades, odd locks fail."""
     problems = rules.file_problems(path, patch, paths)
 
     assert_that(problems).is_not_empty()
@@ -165,3 +167,115 @@ def test_unexpected_patch_text_is_refused(rules: ModuleType) -> None:
     problems = rules.file_problems("scripts/ci/versions.env", "@@ -1 +1 @@\n*x", set())
 
     assert_that(" ".join(problems)).contains("unexpected patch line")
+
+
+NPM_PATCH = (
+    "@@ -5,2 +5,2 @@\n"
+    '-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4.tgz",\n'
+    '+      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",'
+)
+LOCK_PATHS = {
+    "scripts/ci/ai-review-cli/codex/package-lock.json",
+    "scripts/ci/ai-review-cli/codex/package.json",
+}
+
+
+def test_a_version_bump_of_the_same_lock_package_passes(rules: ModuleType) -> None:
+    """Same registry, same package path, only the version differs."""
+    problems = rules.file_problems(
+        "scripts/ci/ai-review-cli/codex/package-lock.json", NPM_PATCH, LOCK_PATHS
+    )
+
+    assert_that(problems).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("path", "patch", "paths"),
+    [
+        (
+            "scripts/ci/ai-review-cli/codex/package-lock.json",
+            NPM_PATCH.replace(
+                "@openai/codex/-/codex-0.179.0.tgz", "evil-pkg/-/evil-pkg-9.9.9.tgz"
+            ),
+            LOCK_PATHS,
+        ),
+        (
+            "uv.lock",
+            UV_LOCK.replace("/lintro-0.191.0.tar.gz", "/evil-9.9.9.tar.gz"),
+            {"uv.lock", "pyproject.toml"},
+        ),
+    ],
+)
+def test_a_lock_url_for_another_package_is_refused(
+    rules: ModuleType, path: str, patch: str, paths: set[str]
+) -> None:
+    """A lock URL may change its version, never its package, even on the same host."""
+    problems = rules.file_problems(path, patch, paths)
+
+    assert_that(" ".join(problems)).contains("changes more than version or digest")
+
+
+def test_two_lines_under_one_annotation_are_refused(rules: ModuleType) -> None:
+    """Each renovate annotation covers one pin line, so a two-line swap fails."""
+    patch = (
+        "@@ -1,3 +1,3 @@\n # renovate: datasource=pypi depName=lintro\n"
+        '-DEFAULT_LINTRO_VERSION="0.190.0"\n-DEFAULT_X_VERSION="1.0.0"\n'
+        '+DEFAULT_LINTRO_VERSION="0.191.0"\n+DEFAULT_X_VERSION="1.0.1"'
+    )
+
+    problems = rules.file_problems("scripts/ci/versions.env", patch, set())
+
+    assert_that(" ".join(problems)).contains("one line under a renovate annotation")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("0.131.0", "0.131.0-rc1", True),
+        ("0.131.0", "0.131.0rc1", True),
+        ("0.131.0rc1", "0.131.0", False),
+        ("0.131.0", "0.131.1", False),
+        ("1.2", "1.10", False),
+    ],
+)
+def test_pre_releases_sort_below_their_release(
+    rules: ModuleType, old: str, new: str, expected: bool
+) -> None:
+    """Moving from a release to its pre-release is a downgrade."""
+    assert_that(rules.downgraded(f"x {old}", f"x {new}")).is_equal_to(expected)
+
+
+def test_an_ip_address_is_not_a_version(rules: ModuleType) -> None:
+    """Changing an IP address is not a version swap."""
+    patch = (
+        "@@ -1,2 +1,2 @@\n # renovate: x\n"
+        '-DEFAULT_HOST_VERSION="10.0.0.1"\n+DEFAULT_HOST_VERSION="10.0.0.2"'
+    )
+
+    problems = rules.file_problems("scripts/ci/versions.env", patch, set())
+
+    assert_that(" ".join(problems)).contains("changes more than version or digest")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/ci/ai-review-cli/codex/nested/package-lock.json",
+        "docs/reference/sub/page.md",
+    ],
+)
+def test_globs_do_not_cross_directories(rules: ModuleType, path: str) -> None:
+    """A '*' in a managed location matches one path segment only."""
+    assert_that(rules.location(path)).is_none()
+
+
+@pytest.mark.parametrize("status", ["renamed", "added", "removed", "copied"])
+def test_only_in_place_modifications_qualify(rules: ModuleType, status: str) -> None:
+    """A renamed, added, removed or copied file is never a pin bump."""
+    problems = rules.file_problems(
+        "scripts/ci/versions.env", VERSIONS_ENV, set(), status=status
+    )
+
+    assert_that(problems).is_equal_to(
+        [f"scripts/ci/versions.env is {status}, not modified in place"],
+    )

@@ -14,15 +14,18 @@
 # swaps versions or digests in managed tool-pin locations
 # (scripts/ci/release/tool_pin_rules.py). Patch and minor releases qualify.
 #
-# tool-pin-release-write.py merge then re-reads the default-branch tip and
-# the PR head immediately
-# before a squash merge with --match-head-commit, which GitHub refuses when
-# the head moved. Nothing is left armed, so no later refresh can inherit an
-# armed state; GitHub still enforces every ruleset requirement on the merge
-# (required checks, resolved threads). disarm turns off auto-merge that
-# someone else left on an ineligible version PR. A main push between the
-# re-read and the merge call is the one remaining window; only a ruleset
-# requiring up-to-date branches closes it fully (owner decision).
+# tool-pin-release-write.py merge then re-reads the PR head and, last, the
+# default-branch tip, and squash-merges with --match-head-commit, which
+# GitHub refuses when the head moved. Nothing is left armed, so no later
+# refresh can inherit an armed state. The release App bypasses only the main
+# ruleset's signature and linear-history rules, not the required-check
+# rulesets, so GitHub still enforces required checks and resolved threads.
+# A main push between the tip read and the merge call is the one remaining
+# window: after merging, the step checks that the merge commit's first
+# parent is the checked tip and otherwise fails red naming the extra
+# commits, so a person stops the release tag. disarm turns off auto-merge
+# the release bot itself enabled on an ineligible version PR; auto-merge a
+# person enabled is left alone.
 #
 # The job does not join the release-version-pr concurrency group: a queued
 # job there replaces a pending release run, which would drop a refresh.
@@ -58,10 +61,10 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    # One decision at a time; a pending run is replaced by a newer one,
-    # which re-reads everything.
+    # One decision per head at a time: keyed by head SHA, so a run for a
+    # stale head can never replace a pending run for the newest one.
     concurrency:
-      group: release-tool-pin-merge-${{ github.repository }}
+      group: release-tool-pin-merge-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     permissions:
       # Check out the gate script from the default branch
