@@ -39,12 +39,36 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def merge_parent() -> str:
+    """Return the first parent of the checked-out PR merge commit.
+
+    pull_request.base.sha is the default-branch commit the PR was opened
+    against and does not move when the default branch does. The merge commit
+    GitHub builds (github.sha) has the current default-branch tip as its first
+    parent, and the depth-2 checkout fetches only that parent, so a stale
+    base.sha is not in the clone and the plan fell back to hash (#1943).
+    """
+    merge = os.environ.get("GITHUB_SHA", "")
+    line = subprocess.run(
+        ["git", "rev-list", "--parents", "-n", "1", "HEAD"],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    ).stdout.decode("ascii", errors="replace")
+    commits = line.split()
+    if len(commits) != 3 or commits[0] != merge or not SHA.fullmatch(commits[1]):
+        raise ValueError("HEAD is not this event's PR merge commit")
+    return commits[1]
+
+
 def read_snapshot() -> dict[str, Any]:
     """Read only the caller's pinned default-branch blob, never the PR copy."""
     revision = os.environ.get("SNAPSHOT_SHA", "")
     prefix = os.environ["ARTIFACT_PREFIX"]
     if not SHA.fullmatch(revision) or not re.fullmatch(r"[A-Za-z0-9_.]+", prefix):
         raise ValueError("no trusted snapshot source")
+    if os.environ.get("SNAPSHOT_FROM_MERGE_PARENT") == "true":
+        revision = merge_parent()
     blob = f"{revision}:.github/{prefix}-bats-durations.json"
 
     def git_object(option: str) -> bytes:
