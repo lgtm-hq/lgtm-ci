@@ -35,8 +35,9 @@ probe_json() {
 	printf '{"results":[{"source":{"path":"/repo/package-lock.json","type":"lockfile"},"packages":[%s]}]}' "$packages"
 }
 
-# osv-scanner mock: every scan prints <json> on stdout and <stderr> on stderr
-# and exits <status>. Each call appends its arguments to osv-args. The default status is the one osv-scanner 2.7.1 uses:
+# osv-scanner mock: every probe scan prints <json> on stdout and <stderr> on
+# stderr and exits <status>; the --all-packages inventory scan prints
+# inventory.json (write_inventory) or a clean scan, and exits 0. Each call appends its arguments to osv-args. The default status is the one osv-scanner 2.7.1 uses:
 # 1 when the JSON reports a vulnerability, otherwise 0.
 # Usage: mock_osv_probe <json> [status] [stderr]
 mock_osv_probe() {
@@ -53,6 +54,10 @@ mock_osv_probe() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>'${BATS_TEST_TMPDIR}/osv-args'
 case " \$* " in
+*" --all-packages "*)
+	cat '${BATS_TEST_TMPDIR}/inventory.json' 2>/dev/null || printf '{"results":[]}'
+	exit 0
+	;;
 *" scan "*)
 	cat '${BATS_TEST_TMPDIR}/probe.json'
 	cat '${BATS_TEST_TMPDIR}/probe.stderr' >&2
@@ -68,13 +73,16 @@ EOF
 }
 
 # Optional first argument: bats' expected-status flag, e.g. -127, for runs
-# that end in a scanner error.
+# that end in a scanner error. OSV records come from OSV_RECORDS_FILE (see
+# write_osv_records); without one the describer finds none and never goes
+# to the network.
 run_check_script() {
 	run "$@" bash -c "
 		cd '$MOCK_GIT_REPO'
 		export GITHUB_WORKSPACE='$MOCK_GIT_REPO'
 		export GH_TOKEN='$GH_TOKEN'
 		export CLEANUP_PR_LABELS='${CLEANUP_PR_LABELS-security,dependencies,automation}'
+		export OSV_RECORDS_FILE='${OSV_RECORDS_FILE:-${BATS_TEST_TMPDIR}/no-osv-records.json}'
 		export PATH='$PATH'
 		'$SCRIPT' 2>&1
 	"
@@ -84,15 +92,29 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 # Recording gh mock covering the cleanup flow, including the gh api calls made
 # by the real scripts/ci/git/create-signed-commit.sh (reset mode):
-#   - pr list --search: no open cleanup PR
-#   - pr list --head: MOCK_PR_AFTER_FAIL (a PR that exists despite an error);
-#     exits 1 when MOCK_PR_LIST_HEAD_FAIL=true
+#   - pr list --search (open-trivyignore-pr.sh's open-PR check): none open
+#   - api --paginate .../pulls?... (the open cleanup PRs): applies the real
+#     --jq filter to MOCK_OPEN_PRS_JSON (REST shape, see mock_open_prs;
+#     default: none open). After a pr create attempt, a head= lookup answers
+#     MOCK_PR_AFTER_FAIL (a PR that exists despite an error) instead, and
+#     fails when MOCK_PR_LIST_HEAD_FAIL=true
+#   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
+#   - pr edit --title: saves the title and body to MOCK_PR_EDIT_TITLE and
+#     MOCK_PR_EDIT_BODY; fails when MOCK_PR_EDIT_FAIL=true
 #   - pr create: prints the PR URL, or fails when MOCK_PR_CREATE_FAIL=true,
 #     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
 #     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
 #   - api repos/<repo> --jq .default_branch: main
-#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); any other branch: HTTP 404
+#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); .../branches/<cleanup
+#     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
+#     branch: HTTP 404
+#   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
+#   - api .../compare/<base>...<head>: applies the real --jq filter to
+#     MOCK_COMPARE_JSON (default: one commit of the check's own: web-flow,
+#     verified, bot author, marker line)
+#   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
+#     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
 #     MOCK_CONTENTS_SHA when set
 #   - api graphql: saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
@@ -105,23 +127,65 @@ mock_gh_for_cleanup_pr() {
 	export MOCK_GH_GRAPHQL_PAYLOAD="${BATS_TEST_TMPDIR}/graphql-payload.json"
 	export MOCK_PR_URL="$pr_url"
 	export MOCK_BASE_SHA="$BASE_SHA"
+	export MOCK_PR_EDIT_TITLE="${BATS_TEST_TMPDIR}/pr-edit-title"
+	export MOCK_PR_EDIT_BODY="${BATS_TEST_TMPDIR}/pr-edit-body"
+	export MOCK_PR_CREATE_BODY="${BATS_TEST_TMPDIR}/pr-create-body"
+	export MOCK_PR_CREATE_TITLE="${BATS_TEST_TMPDIR}/pr-create-title"
 	: >"$MOCK_GH_LOG"
 
 	cat >"${mock_bin}/gh" <<'MOCK'
 #!/usr/bin/env bash
 echo "$*" >>"$MOCK_GH_LOG"
 args=" $* "
+filter=""
+for ((i = 1; i < $#; i++)); do
+	next=$((i + 1))
+	[[ "${!i}" == "--jq" ]] && filter="${!next}"
+done
 case "$args" in
 *" pr list "*"--search"*) exit 0 ;;
-*" pr list "*"--head"*)
-	if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
-		echo "gh: Server Error (HTTP 502)" >&2
-		exit 1
+*"/pulls?"*)
+	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="* && -f "${BATS_TEST_TMPDIR}/pr-create-attempted" &&
+		(-n "${MOCK_PR_AFTER_FAIL:-}" || "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true") ]]; then
+		if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
+			echo "gh: Server Error (HTTP 502)" >&2
+			exit 1
+		fi
+		json="[]"
+		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" ]]; then
+			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
+		fi
 	fi
-	[[ -n "${MOCK_PR_AFTER_FAIL:-}" ]] && echo "$MOCK_PR_AFTER_FAIL"
+	jq -r "$filter" <<<"$json"
+	exit $?
+	;;
+*"/compare/"*)
+	json="${MOCK_COMPARE_JSON:-}"
+	[[ -n "$json" ]] || json='{"total_commits":1,"commits":[{"sha":"b1","parents":[{"sha":"base"}],"committer":{"login":"web-flow"},"author":{"login":"github-actions[bot]","type":"Bot"},"commit":{"verification":{"verified":true},"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}]}'
+	jq -r "$filter" <<<"$json"
+	exit $?
+	;;
+*" pr close "*)
+	[[ "${MOCK_CLOSE_FAIL:-false}" == "true" ]] && exit 1
+	exit 0
+	;;
+*" pr edit "*" --title "*)
+	[[ "${MOCK_PR_EDIT_FAIL:-false}" == "true" ]] && exit 1
+	while [[ $# -gt 0 ]]; do
+		[[ "$1" == "--title" ]] && printf '%s' "$2" >"$MOCK_PR_EDIT_TITLE"
+		[[ "$1" == "--body" ]] && printf '%s' "$2" >"$MOCK_PR_EDIT_BODY"
+		shift
+	done
 	exit 0
 	;;
 *" pr create "*)
+	: >"${BATS_TEST_TMPDIR}/pr-create-attempted"
+	for ((i = 1; i < $#; i++)); do
+		next=$((i + 1))
+		[[ "${!i}" == "--title" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_TITLE"
+		[[ "${!i}" == "--body" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_BODY"
+	done
 	if [[ "${MOCK_PR_CREATE_FAIL:-false}" == "true" ]]; then
 		if [[ -n "${MOCK_PR_CREATE_STDERR_FILE:-}" ]]; then
 			cat "$MOCK_PR_CREATE_STDERR_FILE" >&2
@@ -155,8 +219,28 @@ case "$args" in
 	echo "$MOCK_BASE_SHA"
 	exit 0
 	;;
+*"/branches/chore/vuln-suppression-cleanup "*)
+	if [[ -n "${MOCK_CLEANUP_BRANCH_HEAD:-}" ]]; then
+		echo "$MOCK_CLEANUP_BRANCH_HEAD"
+		exit 0
+	fi
+	echo "gh: Branch not found (HTTP 404)" >&2
+	exit 1
+	;;
+*" -X PATCH "*"/git/refs/heads/"*)
+	echo '{}'
+	exit 0
+	;;
 *"/branches/"*)
 	echo "gh: Branch not found (HTTP 404)" >&2
+	exit 1
+	;;
+*"/contents/"*"?ref=chore/"*)
+	if [[ -n "${MOCK_BRANCH_BLOB:-}" ]]; then
+		echo "$MOCK_BRANCH_BLOB"
+		exit 0
+	fi
+	echo "gh: Not Found (HTTP 404)" >&2
 	exit 1
 	;;
 *"/contents/"*)
@@ -205,4 +289,67 @@ commit_toml() {
 
 _committed_toml() {
 	_commit_input | jq -r '.fileChanges.additions[0].contents' | base64 -d
+}
+
+# Open PRs for the cleanup-PR lookup, in the REST pulls shape: each
+# argument is "number:branch", or "number:branch:fork" for a PR from a fork.
+# Sets MOCK_OPEN_PRS_JSON.
+mock_open_prs() {
+	local spec number branch fork owner items=""
+	for spec in "$@"; do
+		IFS=: read -r number branch fork <<<"$spec"
+		owner="test-org"
+		[[ -z "$fork" ]] || owner="someone-else"
+		items+="${items:+,}{\"number\":${number},\"html_url\":\"https://github.com/test-org/test-repo/pull/${number}\",\"head\":{\"ref\":\"${branch}\",\"repo\":{\"full_name\":\"${owner}/test-repo\"}}}"
+	done
+	export MOCK_OPEN_PRS_JSON="[${items}]"
+}
+
+# The check's own cleanup commit as the compare API lists it.
+BOT_COMPARE_COMMIT='{"sha":"b1","parents":[{"sha":"base"}],"committer":{"login":"web-flow"},"author":{"login":"github-actions[bot]","type":"Bot"},"commit":{"verification":{"verified":true},"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}'
+
+# A compare payload for the cleanup branch guard: the check's own commit
+# (unless MOCK_COMPARE_NO_BOT=true) followed by the given commits, each
+# "sha:parent[,parent]:message[:who]". who is "web" for a commit GitHub made
+# (web-flow, verified, user author), "bot" for one shaped like the check's
+# own, and anything else (default) for a local commit pushed by a person.
+mock_compare_commits() {
+	local spec sha parents message who items="" list p committer verified author
+	[[ "${MOCK_COMPARE_NO_BOT:-false}" == "true" ]] || items="$BOT_COMPARE_COMMIT"
+	for spec in "$@"; do
+		IFS=: read -r sha parents message who <<<"$spec"
+		list=""
+		IFS=, read -ra _parents <<<"$parents"
+		for p in "${_parents[@]}"; do
+			list+="${list:+,}{\"sha\":\"${p}\"}"
+		done
+		committer="a-person" verified=false author='{"login":"a-person","type":"User"}'
+		case "$who" in
+		web) committer="web-flow" verified=true ;;
+		bot) committer="web-flow" verified=true author='{"login":"github-actions[bot]","type":"Bot"}' ;;
+		esac
+		items+="${items:+,}{\"sha\":\"${sha}\",\"parents\":[${list}],\"committer\":{\"login\":\"${committer}\"},\"author\":${author},\"commit\":{\"verification\":{\"verified\":${verified}},\"message\":\"${message}\"}}"
+	done
+	export MOCK_COMPARE_JSON="{\"total_commits\":$#,\"commits\":[${items}]}"
+	[[ "${MOCK_COMPARE_NO_BOT:-false}" == "true" ]] ||
+		MOCK_COMPARE_JSON="{\"total_commits\":$((1 + $#)),\"commits\":[${items}]}"
+}
+
+# Inventory for the --all-packages scan: each argument is
+# "ecosystem:name:version".
+write_inventory() {
+	local spec eco name version packages=""
+	for spec in "$@"; do
+		IFS=: read -r eco name version <<<"$spec"
+		packages+="${packages:+,}{\"package\":{\"name\":\"${name}\",\"version\":\"${version}\",\"ecosystem\":\"${eco}\"}}"
+	done
+	printf '{"results":[{"source":{"path":"/repo/package-lock.json","type":"lockfile"},"packages":[%s]}]}' \
+		"$packages" >"${BATS_TEST_TMPDIR}/inventory.json"
+}
+
+# OSV records the describer reads instead of the API: stdin is a JSON object
+# of ID to record. Sets OSV_RECORDS_FILE.
+write_osv_records() {
+	export OSV_RECORDS_FILE="${BATS_TEST_TMPDIR}/osv-records.json"
+	cat >"$OSV_RECORDS_FILE"
 }

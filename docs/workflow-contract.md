@@ -255,3 +255,5 @@ steps:
 ## [Tooling App credential (#1622)](contract/tooling-app.md)
 
 ## [Vulnerability suppression check (osv-scanner)](contract/vulnerability-suppression.md)
+
+### [Cleanup PR title and body](contract/vulnerability-suppression.md#cleanup-pr-title-and-body)

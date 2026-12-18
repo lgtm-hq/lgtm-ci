@@ -257,7 +257,7 @@ EOF
 	[ "$(_commit_input | jq -r '.expectedHeadOid')" = "$BASE_SHA" ]
 	[ "$(_commit_input | jq -r '.branch.repositoryNameWithOwner')" = "test-org/test-repo" ]
 	[[ "$(_commit_input | jq -r '.branch.branchName')" == signed-commit-tmp/* ]]
-	[ "$(_commit_input | jq -r '.message.headline')" = "chore(security): remove stale vulnerability suppressions" ]
+	[ "$(_commit_input | jq -r '.message.headline')" = "chore(security): remove 1 stale vulnerability suppression (GHSA-stale-2222)" ]
 	[[ "$(_commit_input | jq -r '.message.body')" == *'GHSA-stale-2222'* ]]
 	[ "$(_commit_input | jq -r '.fileChanges.additions | length')" = "1" ]
 	[ "$(_commit_input | jq -r '.fileChanges.additions[0].path')" = ".osv-scanner.toml" ]
@@ -266,9 +266,9 @@ EOF
 	run bash -c "jq -r '.variables.input.fileChanges.additions[0].contents' '$MOCK_GH_GRAPHQL_PAYLOAD' | base64 -d | grep -q 'GHSA-stale-2222'"
 	assert_failure
 
-	run grep -E "git/refs -f ref=refs/heads/chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+ -f sha=abc123abc123abc123abc123abc123abc123abc1" "$MOCK_GH_LOG"
+	run grep -E "git/refs -f ref=refs/heads/chore/vuln-suppression-cleanup -f sha=abc123abc123abc123abc123abc123abc123abc1" "$MOCK_GH_LOG"
 	assert_success
-	run grep -E "pr create --repo test-org/test-repo --head chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+ --base main" "$MOCK_GH_LOG"
+	run grep -E "pr create --repo test-org/test-repo --head chore/vuln-suppression-cleanup --base main" "$MOCK_GH_LOG"
 	assert_success
 
 	# Nothing is committed or pushed with the git CLI.
@@ -393,13 +393,13 @@ EOF
 	assert_output --partial "Failed to create the cleanup PR"
 	refute_output --partial "Cleanup PR created"
 
-	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+$" "$MOCK_GH_LOG"
+	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup$" "$MOCK_GH_LOG"
 	assert_success
 	run grep -F "pr edit" "$MOCK_GH_LOG"
 	assert_failure
 
 	grep -qF "Stale vulnerability suppression cleanup failed" "$GITHUB_STEP_SUMMARY"
-	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(deleted\)' "$GITHUB_STEP_SUMMARY"
+	grep -qE 'chore/vuln-suppression-cleanup` \(deleted\)' "$GITHUB_STEP_SUMMARY"
 }
 
 # An unrecognised create error keeps a generic message that does not name the
@@ -439,8 +439,8 @@ EOF
 	assert_failure
 	assert_output --partial "Could not delete branch"
 
-	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(left in place\)' "$GITHUB_STEP_SUMMARY"
-	grep -qE 'https://github.com/test-org/test-repo/compare/main\.\.\.chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+\?expand=1' "$GITHUB_STEP_SUMMARY"
+	grep -qE 'chore/vuln-suppression-cleanup` \(left in place\)' "$GITHUB_STEP_SUMMARY"
+	grep -qE 'https://github.com/test-org/test-repo/compare/main\.\.\.chore/vuln-suppression-cleanup\?expand=1' "$GITHUB_STEP_SUMMARY"
 	grep -qF "The branch could not be deleted." "$GITHUB_STEP_SUMMARY"
 	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
 }
@@ -460,7 +460,7 @@ EOF
 
 	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
 	assert_failure
-	grep -qE 'chore/remove-stale-vulns-[0-9]{14}-[A-Za-z0-9]+-[0-9]+-[0-9]+` \(left in place\)' "$GITHUB_STEP_SUMMARY"
+	grep -qE 'chore/vuln-suppression-cleanup` \(left in place\)' "$GITHUB_STEP_SUMMARY"
 	grep -qF "It could not be verified whether a PR exists" "$GITHUB_STEP_SUMMARY"
 	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
 }
@@ -525,7 +525,7 @@ write_refused_create_stderr() {
 	assert_output --partial '`cleanup-app-token: true`'
 	refute_output --partial "Fix the cause it names"
 
-	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup$" "$MOCK_GH_LOG"
 	assert_success
 
 	grep -qF "does not allow GitHub Actions to create pull requests" "$GITHUB_STEP_SUMMARY"
@@ -668,65 +668,506 @@ EOF
 	grep -q 'GHSA-expired-3333' "$MOCK_GIT_REPO/.osv-scanner.toml"
 }
 
-@test "vuln-suppressions: skips when cleanup PR already open for stale-only" {
+@test "vuln-suppressions: an open cleanup PR is updated in place, not duplicated (#1940)" {
 	setup_suppression_repo
-	cat >"$MOCK_GIT_REPO/.osv-scanner.toml" <<'EOF'
-[[IgnoredVulns]]
-id = "GHSA-stale-2222"
-ignoreUntil = 2099-12-31
-reason = "resolved upstream"
-EOF
-	(
-		cd "$MOCK_GIT_REPO" || exit 1
-		git add .osv-scanner.toml
-		git commit -q --amend --no-edit
-	)
+	write_stale_and_active_toml
 
-	mock_osv_probe '{"results":[]}'
-	mock_command_multi "gh" '
-		*pr\ list*) echo -n "99";;
-		*) exit 1;;
-	'
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/7"
+
+	# First scheduled run: no cleanup PR yet, so one is created on the fixed branch.
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup"
+	run grep -c "^pr create " "$MOCK_GH_LOG"
+	assert_output "1"
+
+	# Second run with the same finding: the PR from the first run is open, so
+	# it is updated in place and no second PR is opened.
+	git -C "$MOCK_GIT_REPO" checkout -q -- .osv-scanner.toml
+	: >"$MOCK_GH_LOG"
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="abc123abc123abc123abc123abc123abc123abc1"
 
 	run_check_script
 	assert_success
-	assert_output --partial "Cleanup PR #99 already open"
+	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
+	run grep -F "pr create " "$MOCK_GH_LOG"
+	assert_failure
+	run grep -F "pr close " "$MOCK_GH_LOG"
+	assert_failure
+	[ "$(cat "$MOCK_PR_EDIT_TITLE")" = "chore(security): remove 1 stale vulnerability suppression (GHSA-stale-2222)" ]
+	grep -qF 'GHSA-stale-2222' "$MOCK_PR_EDIT_BODY"
+	# The existing branch was force-moved to the default branch head plus the edit.
+	[ "$(_commit_input | jq -r '.expectedHeadOid')" = "$BASE_SHA" ]
+	grep -qF -- "api -X PATCH repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup -f sha=abc123abc123abc123abc123abc123abc123abc1 -F force=true" "$MOCK_GH_LOG"
+	run grep -F -- "-f ref=refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
 }
 
-@test "vuln-suppressions: flags expired for review even when a cleanup PR is open" {
+@test "vuln-suppressions: an open PR that already has the edit gets no new commit (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	# The blob the edit produces: the file without the stale entry.
+	export MOCK_BRANCH_BLOB
+	MOCK_BRANCH_BLOB=$(printf '%s\n' '[[IgnoredVulns]]' 'id = "GHSA-active-1111"' 'ignoreUntil = 2099-12-31' 'reason = "still present"' | git hash-object --stdin)
+
+	run_check_script
+	assert_success
+	assert_output --partial "already has this edit; no new commit"
+	assert_output --partial "Cleanup PR updated in place"
+	run grep -F " graphql " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: an open PR with commits from a person is left unchanged (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup" "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:drop a stale comment"
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::The cleanup branch chore/vuln-suppression-cleanup has commits besides the check's own"
+	run grep -E " graphql |^pr edit |^pr create |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+	run grep -F "pr close 40 " "$MOCK_GH_LOG"
+	assert_success
+}
+
+@test "vuln-suppressions: a merge that only brings in the base does not freeze the PR (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="2222222222222222222222222222222222222222"
+	# GitHub's "Update branch": a web-flow merge of the cleanup commit with a
+	# base commit.
+	mock_compare_commits "2222222222222222222222222222222222222222:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup:web"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place"
+	grep -qF -- "-X PATCH repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+}
+
+@test "vuln-suppressions: a merge that brings in branch-only work protects the branch (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="3333333333333333333333333333333333333333"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:a change on another branch" "3333333333333333333333333333333333333333:b1,1111111111111111111111111111111111111111:Merge:web"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: an amended cleanup commit with the marker kept is a person's work (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	# Amended locally and force-pushed: same message, but committed by the
+	# person and not verified.
+	export MOCK_COMPARE_NO_BOT=true
+	mock_compare_commits "1111111111111111111111111111111111111111:base:chore(security): x\\n\\nDetected by the weekly vuln-suppression-check workflow."
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH |^pr edit " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a local merge of the base is a person's work (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="2222222222222222222222222222222222222222"
+	# Merged locally (it may hold hand edits or a conflict resolution), so it
+	# is neither web-flow nor verified.
+	mock_compare_commits "2222222222222222222222222222222222222222:b1,base-2:Merge branch 'main' into chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: two commits shaped like the check's own are not rewritten (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:again\\n\\nDetected by the weekly vuln-suppression-check workflow.:bot"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: the reset is pinned to the head the guard checked (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="abc123abc123abc123abc123abc123abc123abc1"
+
+	run_check_script
+	assert_success
+	grep -qF -- "compare/${BASE_SHA}...abc123abc123abc123abc123abc123abc123abc1 " "$MOCK_GH_LOG"
+	assert_output --partial "Moved branch chore/vuln-suppression-cleanup from abc123abc123abc123abc123abc123abc123abc1"
+}
+
+@test "vuln-suppressions: a cleanup branch without a PR is not reset over a person's commits (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:work in progress"
+
+	run_check_script
+	assert_success
+	assert_output --partial "has commits besides the check's own"
+	run grep -E " graphql |^pr create |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: nothing stale leaves a PR with a person's commits open (#1940)" {
+	setup_suppression_repo
+	commit_toml <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+EOF
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:keep this"
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::Cleanup PR #7 has commits besides the check's own, so it was left open"
+	run grep -E "^pr close |-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a fork's PR on the cleanup branch name is never used (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "8:chore/vuln-suppression-cleanup:fork"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup"
+	run grep -E "^pr (edit|close) 8 |pull/8 " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a second PR on the cleanup branch is closed without deleting the branch (#1940)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup" "9:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
+	grep -qF "pr close 9 " "$MOCK_GH_LOG"
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: superseded cleanup PRs are closed with a link and their branches deleted (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs \
+		"40:chore/remove-stale-vulns-20261123141240-45191667697-1-22370" \
+		"42:chore/remove-stale-vulns-20261130150146-46445460720-1-26546" \
+		"43:feature/unrelated" \
+		"44:chore/remove-stale-vulns-20261201000000-1-1-1:fork"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup"
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "Closed cleanup PR #42"
+
+	run grep -F "pr close 40 --repo test-org/test-repo --comment Closed by the vulnerability suppression check: its cleanup PRs now live on one fixed branch per suppression file and are updated in place (lgtm-hq/lgtm-ci#1940). The current cleanup PR for .osv-scanner.toml is https://github.com/test-org/test-repo/pull/50." "$MOCK_GH_LOG"
+	assert_success
+	run grep -F "pr close 42 " "$MOCK_GH_LOG"
+	assert_success
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-20261123141240-45191667697-1-22370" "$MOCK_GH_LOG"
+	assert_success
+	# Neither an unrelated PR nor one from a fork is touched.
+	run grep -E "^pr close (43|44) " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a failed close only warns (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_CLOSE_FAIL=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::Could not close the earlier cleanup PR #40"
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: removals already on the base open no PR and close the bot PRs proposing them (#1940)" {
+	setup_suppression_repo
+	# The stale entry was removed by hand on the default branch; only an
+	# active one is left.
+	cat >"$MOCK_GIT_REPO/.osv-scanner.toml" <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+ignoreUntil = 2099-12-31
+reason = "still present"
+EOF
+	git -C "$MOCK_GIT_REPO" add .osv-scanner.toml
+	git -C "$MOCK_GIT_REPO" commit -q --amend --no-edit
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs \
+		"1105:chore/remove-stale-vulns-20261102120750-41442110378-1-22365" \
+		"7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #1105"
+	assert_output --partial "Closed cleanup PR #7"
+	run grep -F "pr close 1105 --repo test-org/test-repo --comment Closed: nothing in this PR is still stale on the default branch." "$MOCK_GH_LOG"
+	assert_success
+	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: report mode never lists or closes PRs (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	mock_open_prs "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export CLEANUP_MODE=report
+
+	run_check_script
+	assert_success
+	[ ! -s "$MOCK_GH_LOG" ]
+	grep -qF "### Removed suppressions" "$GITHUB_STEP_SUMMARY"
+}
+
+@test "vuln-suppressions: a failed PR list stops before any write (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_OPEN_PRS_JSON='not json'
+
+	run_check_script
+	assert_failure
+	assert_output --partial "Could not list the open cleanup PRs of test-org/test-repo; nothing was changed"
+	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	assert_failure
+	grep -q 'GHSA-stale-2222' "$MOCK_GIT_REPO/.osv-scanner.toml"
+}
+
+@test "vuln-suppressions: the PR body has one row per advisory with package, locked version, category and reason (#1940)" {
 	setup_suppression_repo
 	cat >"$MOCK_GIT_REPO/.osv-scanner.toml" <<'EOF'
 [[IgnoredVulns]]
-id = "GHSA-stale-2222"
-ignoreUntil = 2099-12-31
-reason = "resolved upstream"
+id = "GHSA-gcqx-w48m-w2h4"
+ignoreUntil = 2027-01-27
+reason = "deepmerge@4.3.1 via workbox-build; no patched release"
+
+[[IgnoredVulns]]
+id = "GHSA-qwgh-2vcv-g2f7"
+ignoreUntil = 2027-01-27
+reason = "block-buffer pinned by sha2"
+
+[[IgnoredVulns]]
+id = "GHSA-gone-0000-0000"
+ignoreUntil = 2027-01-27
+reason = "left-pad | <b>dev</b> only"
 
 [[IgnoredVulns]]
 id = "GHSA-expired-4444"
 ignoreUntil = 2020-01-01
 reason = "past due"
 EOF
-	(
-		cd "$MOCK_GIT_REPO" || exit 1
-		git add .osv-scanner.toml
-		git commit -q --amend --no-edit
-	)
+	git -C "$MOCK_GIT_REPO" add .osv-scanner.toml
+	git -C "$MOCK_GIT_REPO" commit -q --amend --no-edit
 
 	mock_osv_probe "$(probe_json GHSA-expired-4444)"
-	mock_command_multi "gh" '
-		*pr\ list*) echo -n "99";;
-		*) exit 1;;
-	'
+	mock_gh_for_cleanup_pr
+	write_inventory "npm:deepmerge:4.3.1" "crates.io:block-buffer:0.12.1" "npm:other:1.0.0"
+	write_osv_records <<'EOF'
+{
+  "GHSA-gcqx-w48m-w2h4": {"id": "GHSA-gcqx-w48m-w2h4", "withdrawn": "2026-11-16T18:55:38Z",
+    "affected": [{"package": {"ecosystem": "npm", "name": "deepmerge"},
+      "ranges": [{"type": "SEMVER", "events": [{"introduced": "4.2.0"}, {"last_affected": "4.3.1"}]}]}]},
+  "GHSA-qwgh-2vcv-g2f7": {"id": "GHSA-qwgh-2vcv-g2f7",
+    "affected": [{"package": {"ecosystem": "crates.io", "name": "block_buffer"},
+      "ranges": [{"type": "SEMVER", "events": [{"introduced": "0.11.0"}, {"fixed": "0.12.1"}]}]}]},
+  "GHSA-gone-0000-0000": {"id": "GHSA-gone-0000-0000",
+    "affected": [{"package": {"ecosystem": "npm", "name": "left-pad"}}]}
+}
+EOF
 
 	run_check_script
-	assert_failure
-	assert_output --partial "Cleanup PR #99 already open"
-	assert_output --partial "Expired suppression(s) require manual review"
-	assert_output --partial "GHSA-expired-4444 (until 2020-01-01)"
+	assert_failure # the expired entry still fails the check
+	assert_output --partial "Cleanup PR created"
 
-	# Nothing removed when a cleanup PR is already open.
-	grep -q 'GHSA-stale-2222' "$MOCK_GIT_REPO/.osv-scanner.toml"
-	grep -q 'GHSA-expired-4444' "$MOCK_GIT_REPO/.osv-scanner.toml"
+	local title body
+	title=$(cat "$MOCK_PR_CREATE_TITLE")
+	body=$(cat "$MOCK_PR_CREATE_BODY")
+	[ "$title" = "chore(security): remove 3 stale suppressions (GHSA-gcqx-w48m-w2h4, +2 more)" ]
+	[ "$(_commit_input | jq -r '.message.headline')" = "$title" ]
+
+	assert_equal "$(grep -c '^| \[`GHSA-' <<<"$body")" "4"
+	grep -qF "| [\`GHSA-gcqx-w48m-w2h4\`](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) | deepmerge (npm) | deepmerge 4.3.1 | withdrawn | OSV marks it withdrawn on 2026-11-16 | deepmerge@$(printf '\xe2\x80\x8b')4.3.1 via workbox-build; no patched release |" <<<"$body"
+	grep -qF '| fixed | block&#95;buffer 0.12.1 is at or above the fix 0.12.1 | block-buffer pinned by sha2 |' <<<"$body"
+	grep -qF '| left-pad (npm) | not locked | not-returned | left-pad is in no scanned lockfile | left-pad &#124; &#60;b&#62;dev&#60;/b&#62; only |' <<<"$body"
+	grep -qF '### Expired suppressions left in place' <<<"$body"
+	grep -qF '| expired | timebox ended 2020-01-01; left in place, renew or remediate | past due |' <<<"$body"
+	run grep -F '<b>' <<<"$body"
+	assert_failure
+}
+
+@test "vuln-suppressions: the cleanup edit keeps comments on both sides of the removed table (#1940)" {
+	setup_suppression_repo
+	commit_toml <<'EOF'
+# Suppressions for this repository.
+
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+ignoreUntil = 2099-12-31
+reason = "still present"
+
+# --- Blocked transitive dependencies (re-checked 2026-10-29) ---
+
+[[IgnoredVulns]]
+id = "GHSA-stale-2222"
+# inside the table
+ignoreUntil = 2099-12-31
+reason = """resolved upstream"""
+
+# Removed stale GHSA-ch52-4w7c-c8xp: no longer returned by OSV.
+# Removed GHSA-qwgh-2vcv-g2f7 (2026-11-06, #1113): range revised.
+
+# --- npm: license metadata missing from bun.lock ---
+# Re-verified 2026-07-25.
+[[PackageOverrides]]
+name = "astro"
+ecosystem = "npm"
+EOF
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+
+	run_check_script
+	assert_success
+
+	run _committed_toml
+	assert_output "# Suppressions for this repository.
+
+[[IgnoredVulns]]
+id = \"GHSA-active-1111\"
+ignoreUntil = 2099-12-31
+reason = \"still present\"
+
+# --- Blocked transitive dependencies (re-checked 2026-10-29) ---
+
+# Removed stale GHSA-ch52-4w7c-c8xp: no longer returned by OSV.
+# Removed GHSA-qwgh-2vcv-g2f7 (2026-11-06, #1113): range revised.
+
+# --- npm: license metadata missing from bun.lock ---
+# Re-verified 2026-07-25.
+[[PackageOverrides]]
+name = \"astro\"
+ecosystem = \"npm\""
+	grep -qF 'line 12: "# inside the table"' "$MOCK_PR_CREATE_BODY"
+	grep -qF '### Comment lines removed with these entries' "$MOCK_PR_CREATE_BODY"
+}
+
+@test "vuln-suppressions: a second suppression file gets its own cleanup branch (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+	mkdir -p "$MOCK_GIT_REPO/sub dir"
+	git -C "$MOCK_GIT_REPO" mv .osv-scanner.toml "sub dir/osv.toml"
+	git -C "$MOCK_GIT_REPO" commit -q --amend --no-edit
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export CONFIG_PATH="sub dir/osv.toml"
+
+	run_check_script
+	assert_success
+	local hash
+	hash=$(printf '%s' "sub dir/osv.toml" | git hash-object --stdin)
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup-sub-dir-osv-toml-${hash:0:8}"
+}
+
+@test "vuln-suppressions: the cleanup PR is found by its head however many PRs are open (#1940)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place"
+	grep -qF -- "api --paginate repos/test-org/test-repo/pulls?state=open&per_page=100&head=test-org:chore/vuln-suppression-cleanup " "$MOCK_GH_LOG"
 }
 
 # Fake python3 at the front of PATH, answering the version probe with
@@ -921,17 +1362,19 @@ EOF
 	assert_success
 	assert_output --partial "WARNING: left alone, not understood: entry 2, id '\"GHSA-gone\\nSTALE\\tGHSA-keep\"'"
 	assert_output --partial "Removed: GHSA-stale-2222"
-	assert_output --partial 'Removed comment line 7: "# Why GHSA-stale-2222 was ignored"'
+	assert_output --partial 'Kept comment line 7: "# Why GHSA-stale-2222 was ignored"'
 
 	_committed_toml | grep -qx 'id = "GHSA-keep"'
 	_committed_toml | grep -qxF 'id = "GHSA-gone\nSTALE\tGHSA-keep"'
-	run bash -c "jq -r '.variables.input.fileChanges.additions[0].contents' '$MOCK_GH_GRAPHQL_PAYLOAD' | base64 -d | grep -q 'GHSA-stale-2222'"
+	run bash -c "jq -r '.variables.input.fileChanges.additions[0].contents' '$MOCK_GH_GRAPHQL_PAYLOAD' | base64 -d | grep -qF 'id = \"GHSA-stale-2222\"'"
 	assert_failure
 
-	# The PR body lists the removed id and the removed comment line, escaped.
-	grep -qF -- '- `GHSA-stale-2222` (stale' "$MOCK_GH_LOG"
-	grep -qF '### Comment lines removed with these entries' "$MOCK_GH_LOG"
-	grep -qxF 'line 7: "# Why GHSA-stale-2222 was ignored"' "$MOCK_GH_LOG"
+	# The PR body has one row for the removed id, and lists the kept comment
+	# that touches its table (#1940), escaped.
+	assert_equal "$(grep -c '^| \[`GHSA-' "$MOCK_PR_CREATE_BODY")" "1"
+	grep -qF '| [`GHSA-stale-2222`](https://github.com/advisories/GHSA-stale-2222) |' "$MOCK_PR_CREATE_BODY"
+	grep -qF '### Comment lines next to removed entries (left in place)' "$MOCK_PR_CREATE_BODY"
+	grep -qxF 'line 7: "# Why GHSA-stale-2222 was ignored"' "$MOCK_PR_CREATE_BODY"
 }
 
 @test "vuln-suppressions: a refused removal still flags expired entries and fails (#1613)" {

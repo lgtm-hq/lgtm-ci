@@ -29,7 +29,10 @@ inputs:
     required: false
     default: "append"
   expected-head:
-    description: "append mode: full SHA the branch head must equal"
+    description: >-
+      append mode: full SHA the branch head must equal. reset mode (optional):
+      the full SHA the branch must be at, or none when it must not exist; the
+      head is checked again right before the move either way
     required: false
     default: ""
   base:

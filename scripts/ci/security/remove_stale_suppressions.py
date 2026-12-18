@@ -10,31 +10,32 @@ array-of-tables blocks of ``IgnoredVulns`` are ever removed; every other
 table (for example ``[[PackageOverrides]]``) stays where it is.
 
 Block ownership:
-    A block runs from its header to the next table header. Comment lines
-    directly above a header, with no blank line in between, belong to that
-    header's block and are removed with it, except a comment run that starts
-    on the first line of the file: that is the file header, and it is never
-    removed. Inside a removed block, a comment paragraph with a blank line
-    directly before it and directly after it (a section comment such as
-    ``# ---- Go toolchain ----``) is kept, together with the blank lines after
-    it. Every other line of a removed block goes with it: its key lines, a
-    comment between them or directly after the last one, and blank lines.
+    A removed block is exactly its table: the header line through its last
+    key line (the last line before the next table header that is not blank
+    and not a whole-line comment, a multi-line string counting as key lines).
+    A comment between those lines, or after a key or the header on one of
+    them, is inside the table and goes with it. Every line outside the table
+    stays where it is: comments directly above the header, comments after the
+    last key line, section headers such as ``# ---- Go toolchain ----``,
+    history notes, the file header and other tables (#1940).
 
-    The rule cannot tell what a comment is about. A note about a kept entry
-    written directly above the next header goes with that next block when it
-    is removed, and a note about a removed entry that is set off by blank
-    lines on both sides stays. Every comment the edit deletes, whole-line or
-    after a key or header (found outside strings), is printed to stderr as
-    ``Removed comment line N: "<text>"`` for the caller to show to a
-    reviewer. The text is JSON-quoted, so it is one ASCII line, and ``##[``
-    and ``::`` are escaped so the runner cannot read it as a command.
+    Every comment the edit deletes (whole-line, or after a key or header,
+    found outside strings) is printed to stderr as
+    ``Removed comment line N: "<text>"``. A comment run that touches a removed
+    table from above, or directly follows its last key line, is kept but may
+    have been about the removed entry, so each of its lines is printed as
+    ``Kept comment line N: "<text>"`` for a reviewer to check. Line numbers
+    are those of the original file. The text is JSON-quoted, so it is one
+    ASCII line, and ``##[`` and ``::`` are escaped so the runner cannot read
+    it as a command.
 
 Blank lines:
-    The blank lines that end a removed block go with it, so the separator
-    before the removed block now separates its neighbours. Blank lines left
-    at the end of the file are trimmed to the number the original file ended
-    with, and a file without a final newline keeps having none (its new last
-    line loses its line ending).
+    When the lines kept before a removed table end with a blank line (or
+    nothing is kept before it), the blank lines that directly follow the
+    table go with it, so the separator before the table now separates its
+    neighbours. Blank lines left at the end of the file are trimmed to the
+    number the original file ended with, and a file without a final newline
+    keeps having none (its new last line loses its line ending).
 
 Fail closed:
     Every listed ID must be in the file: the caller derives the list from the
@@ -96,11 +97,12 @@ class RemovalError(Exception):
 
 
 class Rewrite(NamedTuple):
-    """The edited file and what the edit removed."""
+    """The edited file and what the edit removed or left next to a removal."""
 
     content: str
     removed: set[str]
     comments: list[tuple[int, str]]
+    nearby: list[tuple[int, str]]
 
 
 def no_commands(text: str) -> str:
@@ -234,99 +236,111 @@ def _entry_id(entry: object) -> str | None:
 
 
 class _Block(NamedTuple):
-    """One table block: its first line, its header line, and its kind."""
+    """One table block: its header line, and whether it is ``IgnoredVulns``."""
 
-    start: int
     header: int
     ignored: bool
 
 
 def _blocks(lines: list[str], outside: list[bool]) -> list[_Block]:
-    """Return every table block in file order.
+    """Return every table header in file order."""
+    return [
+        _Block(index, bool(_IGNORED_HEADER.match(line)))
+        for index, line in enumerate(lines)
+        if outside[index] and _HEADER.match(line)
+    ]
 
-    A block starts at the comment lines directly above its header, unless
-    that comment run starts on the first line of the file (the file header).
+
+def _is_key_line(lines: list[str], outside: list[bool], index: int) -> bool:
+    """Tell whether line ``index`` belongs to a table's keys.
+
+    A line that starts inside a multi-line string is part of a value; any
+    other line counts unless it is blank or a whole-line comment.
     """
-    blocks: list[_Block] = []
-    for index, line in enumerate(lines):
-        if not outside[index] or not _HEADER.match(line):
-            continue
-        start = index
-        while start > 0 and outside[start - 1] and _is_comment(lines[start - 1]):
-            start -= 1
-        if start == 0:
-            start = index
-        blocks.append(_Block(start, index, bool(_IGNORED_HEADER.match(line))))
-    return blocks
+    line = lines[index]
+    return not outside[index] or not (_is_blank(line) or _is_comment(line))
 
 
-def _comment_run_end(
+def _table_end(lines: list[str], outside: list[bool], header: int, end: int) -> int:
+    """Return the index after the last key line of the table at ``header``."""
+    last = header
+    for index in range(header + 1, end):
+        if _is_key_line(lines, outside, index):
+            last = index
+    return last + 1
+
+
+def _touching_comments(
     lines: list[str],
     outside: list[bool],
-    index: int,
-    end: int,
-) -> int:
-    """Return the index after the comment run that starts at ``index``."""
-    while index < end and outside[index] and _is_comment(lines[index]):
-        index += 1
-    return index
+    indexes: range,
+) -> list[tuple[int, str]]:
+    """Return ``(line number, text)`` for the comment lines in ``indexes``."""
+    return [
+        (index + 1, lines[index].rstrip("\r\n"))
+        for index in indexes
+        if outside[index] and _is_comment(lines[index])
+    ]
 
 
-def _split_removed(
+def _nearby(
+    lines: list[str],
+    outside: list[bool],
+    header: int,
+    table_end: int,
+) -> list[tuple[int, str]]:
+    """Return the kept comment runs that touch a removed table.
+
+    The run directly above ``header`` and the run directly after the table's
+    last key line, each up to the first line that is not a comment.
+    """
+    above = header
+    while above > 0 and outside[above - 1] and _is_comment(lines[above - 1]):
+        above -= 1
+    below = table_end
+    while below < len(lines) and outside[below] and _is_comment(lines[below]):
+        below += 1
+    return _touching_comments(lines, outside, range(above, header)) + (
+        _touching_comments(lines, outside, range(table_end, below))
+    )
+
+
+def _removed_comments(
     lines: list[str],
     scan: _Scan,
-    block: _Block,
-    end: int,
-) -> tuple[list[str], list[tuple[int, str]]]:
-    """Split a removed block into the lines it keeps and the comments it loses.
-
-    Returns:
-        The section comments kept (each with the blank lines after it), and
-        ``(line number, text)`` for every comment removed: whole comment
-        lines, and the comment after a key or header on a removed line.
-    """
-    kept: list[str] = []
+    header: int,
+    table_end: int,
+) -> list[tuple[int, str]]:
+    """Return ``(line number, text)`` for every comment inside a removed table."""
     lost: list[tuple[int, str]] = []
-    index = block.start
-    while index < end:
-        run_end = _comment_run_end(lines, scan.outside, index, end)
-        if run_end == index:
-            at = scan.comment_at[index]
-            if at is not None:
-                lost.append((index + 1, lines[index][at:].rstrip("\r\n")))
-            index += 1
+    for index in range(header, table_end):
+        if scan.outside[index] and _is_comment(lines[index]):
+            lost.append((index + 1, lines[index].rstrip("\r\n")))
             continue
-        section = (
-            index > block.header
-            and _is_blank(lines[index - 1])
-            and run_end < end
-            and _is_blank(lines[run_end])
-        )
-        if section:
-            after = run_end
-            while after < end and _is_blank(lines[after]):
-                after += 1
-            kept.extend(lines[index:after])
-            run_end = after
-        else:
-            for number in range(index, run_end):
-                lost.append((number + 1, lines[number].rstrip("\r\n")))
-        index = run_end
-    return kept, lost
+        at = scan.comment_at[index]
+        if at is not None:
+            lost.append((index + 1, lines[index][at:].rstrip("\r\n")))
+    return lost
 
 
-def _kept_lines(
-    lines: list[str],
-    drop: list[bool],
-) -> tuple[list[str], list[tuple[int, str]]]:
-    """Return ``lines`` without the ``[[IgnoredVulns]]`` blocks marked in drop.
+class _Kept(NamedTuple):
+    """The lines an edit keeps, and the comments it removed or left nearby."""
+
+    lines: list[str]
+    lost: list[tuple[int, str]]
+    nearby: list[tuple[int, str]]
+
+
+def _kept_lines(lines: list[str], drop: list[bool]) -> _Kept:
+    """Return ``lines`` without the ``[[IgnoredVulns]]`` tables marked in drop.
 
     Args:
         lines: The file split by :func:`split_lines`.
         drop: One flag per entry tomllib reads, in file order.
 
     Returns:
-        The kept lines, and the comment lines removed with their numbers.
+        The kept lines, the comment lines removed, and the kept comment lines
+        that touch a removed table, each with its line number.
 
     Raises:
         RemovalError: When the header lines do not match tomllib's entries.
@@ -340,18 +354,22 @@ def _kept_lines(
             f"{len(drop)} entries; refusing to edit the file by line",
         )
 
-    out = lines[: blocks[0].start]
-    lost: list[tuple[int, str]] = []
+    kept = _Kept(list(lines[: blocks[0].header]), [], [])
     flags = iter(drop)
     for number, block in enumerate(blocks):
-        end = blocks[number + 1].start if number + 1 < len(blocks) else len(lines)
-        if block.ignored and next(flags):
-            kept, removed = _split_removed(lines, scan, block, end)
-            out.extend(kept)
-            lost.extend(removed)
-        else:
-            out.extend(lines[block.start : end])
-    return out, lost
+        end = blocks[number + 1].header if number + 1 < len(blocks) else len(lines)
+        if not (block.ignored and next(flags)):
+            kept.lines.extend(lines[block.header : end])
+            continue
+        table_end = _table_end(lines, scan.outside, block.header, end)
+        kept.lost.extend(_removed_comments(lines, scan, block.header, table_end))
+        kept.nearby.extend(_nearby(lines, scan.outside, block.header, table_end))
+        tail = table_end
+        if not kept.lines or _is_blank(kept.lines[-1]):
+            while tail < end and _is_blank(lines[tail]):
+                tail += 1
+        kept.lines.extend(lines[tail:end])
+    return kept
 
 
 def _trailing_blank_count(lines: list[str]) -> int:
@@ -436,7 +454,8 @@ def remove_stale_ignored_vulns(content: str, remove_ids: set[str]) -> Rewrite:
         remove_ids: Vulnerability IDs to remove; every one must be in the file.
 
     Returns:
-        The rewritten content, the IDs removed, and the comment lines removed.
+        The rewritten content, the IDs removed, the comment lines removed,
+        and the kept comment lines that touch a removed table.
 
     Raises:
         RemovalError: When ``content`` is not TOML, a listed ID is not in it,
@@ -455,14 +474,15 @@ def remove_stale_ignored_vulns(content: str, remove_ids: set[str]) -> Rewrite:
             f"file ({names}); the list does not match the file",
         )
     if not remove_ids:
-        return Rewrite(content, set(), [])
+        return Rewrite(content, set(), [], [])
 
     lines = split_lines(content)
     drop = [_entry_id(item) in remove_ids for item in entries]
-    out, comments = _kept_lines(lines, drop)
-    rewritten = "".join(_tidy_end(out, lines))
+    kept = _kept_lines(lines, drop)
+    rewritten = "".join(_tidy_end(kept.lines, lines))
     verify_rewrite(rewritten, expected_document(data, remove_ids))
-    return Rewrite(rewritten, set(remove_ids), comments)
+    nearby = sorted(set(kept.nearby))
+    return Rewrite(rewritten, set(remove_ids), kept.lost, nearby)
 
 
 def _remove_ids_source() -> tuple[str, str]:
@@ -579,6 +599,9 @@ def run(toml_path: Path) -> None:
     for number, text in result.comments:
         quoted = no_commands(json.dumps(text))
         print(f"Removed comment line {number}: {quoted}", file=sys.stderr)
+    for number, text in result.nearby:
+        quoted = no_commands(json.dumps(text))
+        print(f"Kept comment line {number}: {quoted}", file=sys.stderr)
 
 
 def main() -> None:

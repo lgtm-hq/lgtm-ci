@@ -26,7 +26,12 @@
 #                      the temporary branch is deleted. <branch> is never
 #                      parked at --base, and a failed commit leaves it
 #                      untouched. The repository's default branch is never
-#                      reset.
+#                      reset. Optional --expected-head is the head the caller
+#                      checked (or "none" for a branch that must not exist);
+#                      a branch elsewhere is refused before any write. Right
+#                      before the move, the head is read again and must still
+#                      be the one read at the start, so a push in between is
+#                      never overwritten.
 #
 # Environment variables:
 #   GH_TOKEN             - Token with contents:write (a GitHub App token for
@@ -68,6 +73,8 @@ Usage: create-signed-commit.sh --branch <name> --message <headline>
                    reset: make the branch exactly --base plus this commit
                    (committed on a temporary branch, then moved in one step)
   --expected-head  append: SHA the branch head must equal
+                   reset (optional): SHA the branch must be at, or "none"
+                   when it must not exist
   --base           reset: SHA the branch is rebuilt on
   --message        Commit message headline (single line)
   --body           Optional commit message body
@@ -241,6 +248,14 @@ point_branch_at() {
 		log_info "Created branch ${branch} at ${oid}"
 		return 0
 	fi
+	# Compare and swap: the forced move happens only while the branch is still
+	# at the head read at the start, so a push in between is kept.
+	local now
+	now="$(current_branch_head "$repo" "$branch" "$WORK_DIR/recheck.err")" || return 1
+	if [[ "$now" != "$previous" ]]; then
+		log_error "${branch} moved from ${previous} to ${now:-nothing} while the commit was made; it was not moved, so that change is kept"
+		return 1
+	fi
 	gh api -X PATCH "repos/${repo}/git/refs/heads/${branch}" \
 		-f sha="$oid" -F force=true >/dev/null || return 1
 	log_info "Moved branch ${branch} from ${previous} to ${oid}"
@@ -400,9 +415,8 @@ main() {
 			log_error "reset mode requires --base"
 			return 1
 		fi
-		if [[ -n "$expected_head" ]]; then
-			log_error "--expected-head is only valid with --mode append"
-			return 1
+		if [[ -n "$expected_head" && "$expected_head" != "none" ]]; then
+			validate_oid "--expected-head" "$expected_head" || return 1
 		fi
 		validate_oid "--base" "$base" || return 1
 		;;
@@ -453,6 +467,10 @@ main() {
 	else
 		refuse_default_branch "$repo" "$branch" || return 1
 		previous_head="$(current_branch_head "$repo" "$branch" "$WORK_DIR/branch.err")" || return 1
+		if [[ -n "$expected_head" && "${previous_head:-none}" != "$expected_head" ]]; then
+			log_error "Branch ${branch} head moved: expected ${expected_head}, found ${previous_head:-none}; ${branch} was not changed"
+			return 1
+		fi
 		create_temp_branch "$repo" "$temp_branch" "$base" || {
 			log_error "Could not create temporary branch ${temp_branch}; ${branch} was not changed"
 			return 1

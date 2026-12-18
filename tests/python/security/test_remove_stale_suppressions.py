@@ -160,10 +160,12 @@ def test_reports_each_removed_comment_line(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Deleted comments, whole or inline, are listed by number, JSON-quoted.
+    """Deleted and nearby comments are listed by number, JSON-quoted.
 
-    ``##[`` and ``::`` are escaped so the runner cannot read a deleted comment
-    or an unusual ID as a command; a JSON reader still gets the same text.
+    Comments inside a removed table go; the one touching it from above stays
+    and is listed as kept (#1940). ``##[`` and ``::`` are escaped so the
+    runner cannot read a comment or an unusual ID as a command; a JSON reader
+    still gets the same text.
     """
     path = workspace / TOML
     path.write_text(
@@ -180,10 +182,10 @@ def test_reports_each_removed_comment_line(
     assert_that(err).is_equal_to(
         "Removed: X\n"
         'Removed: "Y#\\u0023[error]forged:\\u003aid"\n'
-        'Removed comment line 4: "# Why X #\\u0023[error]forged"\n'
         'Removed comment line 5: "# X header note"\n'
         'Removed comment line 7: "# a \\"quote\\"\\tand a tab"\n'
-        'Removed comment line 8: "# KEEP must be reviewed manually"\n',
+        'Removed comment line 8: "# KEEP must be reviewed manually"\n'
+        'Kept comment line 4: "# Why X #\\u0023[error]forged"\n',
     )
     assert_that(err).does_not_contain("##[").does_not_contain("::")
 
