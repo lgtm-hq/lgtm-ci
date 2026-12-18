@@ -75,6 +75,12 @@ def managed_files(digest: str = DIGEST_A) -> dict[str, str]:
             "Compared: line 31 (lintro==0.184.1)\n"
             "Update pyproject.toml line 31 to: lintro==0.184.2\n"
         ),
+        "scripts/ci/actions/classify-lint-timeout.py": (
+            '"""Re-derived against lintro >= 0.93.0."""\n'
+        ),
+        "scripts/ci/security/format-security-comment.py": (
+            "#: key lintro >= 0.94 attaches\n"
+        ),
     }
 
 
@@ -90,6 +96,36 @@ def test_managed_pins_pass(checker: ModuleType, tmp_path: Path) -> None:
     ("rel_path", "text", "kind"),
     [
         ("scripts/ci/install.sh", "uv pip install lintro==0.191.0\n", "pypi"),
+        ("scripts/ci/install.sh", "uv pip install lintro==0.191\n", "pypi"),
+        ("scripts/ci/install.sh", "uv pip install 'lintro>=0.191'\n", "pypi"),
+        ("scripts/ci/install.sh", "uv pip install 'lintro~=0.191.0'\n", "pypi"),
+        (
+            "scripts/ci/install.sh",
+            'LINTRO_VERSION="${LINTRO_VERSION:-0.191.0}"\n',
+            "assignment",
+        ),
+        ("scripts/ci/install.sh", 'lintro_version="0.191.0"\n', "assignment"),
+        ("scripts/ci/install.sh", "local lintro_version=0.191\n", "assignment"),
+        (
+            ".github/actions/x/action.yml",
+            "LINTRO_VERSION: ${{ inputs.lintro-version || '0.191.0' }}\n",
+            "assignment",
+        ),
+        (
+            ".github/workflows/r.yml",
+            "      lintro-version:\n"
+            "        description: >-\n"
+            "          Pinned lintro PyPI version.\n"
+            "\n"
+            "        type: string\n"
+            '        default: "0.191.0"\n',
+            "input",
+        ),
+        (
+            ".github/workflows/r.yml",
+            "image: ghcr.io/lgtm-hq/py-lintro:latest\n",
+            "image",
+        ),
         ("scripts/ci/install.sh", 'uv tool install "lintro[ai]@0.191.0"\n', "pypi"),
         (".github/actions/x/action.yml", 'LINTRO_VERSION: "0.191.0"\n', "assignment"),
         (".github/workflows/r.yml", "      lintro-version: '0.191.0'\n", "input"),
@@ -120,6 +156,70 @@ def test_unmanaged_pin_fails(
     assert_that(report.ok).is_false()
     assert_that([(pin.path, str(pin.kind)) for pin in report.unmanaged]).is_equal_to(
         [(rel_path, kind)],
+    )
+
+
+def test_input_default_of_a_sibling_input_is_not_a_lintro_pin(
+    checker: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A default: under the next input does not belong to lintro-version."""
+    files = managed_files() | {
+        ".github/workflows/r.yml": (
+            "      lintro-version:\n"
+            "        type: string\n"
+            '        default: ""\n'
+            "      python-version:\n"
+            '        default: "3.14"\n'
+        ),
+    }
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.ok).is_true()
+
+
+@pytest.mark.parametrize(
+    "pyproject",
+    [
+        '[project]\nname = "x"\ndependencies = [\n  "lintro==0.191.0",\n]\n',
+        '[dependency-groups]\ndev = ["lintro[ai]>=0.191"]\n',
+    ],
+)
+def test_pyproject_dependency_tables_are_managed(
+    checker: ModuleType,
+    tmp_path: Path,
+    pyproject: str,
+) -> None:
+    """Requirement strings in pep621 dependency tables are Renovate-managed."""
+    files = managed_files() | {"pyproject.toml": pyproject}
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that(report.unmanaged).is_empty()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "# keep in sync: lintro==0.191.0\n",
+        '[tool.example]\nrequirement = "lintro==0.191.0"\n',
+        '[project.urls]\nnote = "lintro==0.191.0"\n',
+    ],
+)
+def test_pyproject_pins_outside_dependency_tables_fail(
+    checker: ModuleType,
+    tmp_path: Path,
+    extra: str,
+) -> None:
+    """A lintro pin in a pyproject comment or a non-dependency table is unmanaged."""
+    files = managed_files()
+    files["pyproject.toml"] += extra
+
+    report = checker.scan(root=make_repo(tmp_path, files))
+
+    assert_that([pin.text for pin in report.unmanaged]).is_equal_to(
+        ["lintro==0.191.0"],
     )
 
 

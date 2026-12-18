@@ -220,7 +220,7 @@
       "automerge": false
     },
     {
-      "description": "Every lintro update ships consumer-visible defaults, so it is fix(deps) and opens a patch version PR (a chore(deps) title never releases, #1412). lintro branches are rebased only on conflict: with automerge and rebaseWhen auto, Renovate rebased #1796 on every main push (about 70 force-pushes in 8 days), restarting CI each time, and the rulesets do not require an up-to-date branch (#1943).",
+      "description": "A minor or patch lintro update ships consumer-visible defaults, so it is fix(deps) and opens a version PR (a chore(deps) title never releases, #1412). lintro branches are rebased only on conflict: behind-base-branch (what auto becomes with automerge) rebased #1796 on every main push, about 70 force-pushes in 8 days, each restarting a 15-minute CI, and the rulesets do not require an up-to-date branch. A red lintro PR still recovers once main is fixed: pull_request CI tests the merge with current main, so the next lintro release (a new push) reruns it against the fix, and the PR's rebase checkbox rebuilds the branch on demand (#1943).",
       "matchPackageNames": ["lintro", "ghcr.io/lgtm-hq/py-lintro"],
       "semanticCommitType": "fix",
       "semanticCommitScope": "deps",
@@ -233,6 +233,13 @@
       "matchPackageNames": ["lintro"],
       "groupName": "lintro ai-review default",
       "groupSlug": "lintro-ai-review-default"
+    },
+    {
+      "description": "A major lintro release can change what callers get, so it is never fix(deps) and never automerged: the title is feat(deps)! (a breaking change that needs a migration note) and it waits for review (#1943). Listed after the fix(deps) rule so it wins for majors.",
+      "matchPackageNames": ["lintro", "ghcr.io/lgtm-hq/py-lintro"],
+      "matchUpdateTypes": ["major"],
+      "commitMessagePrefix": "feat(deps)!:",
+      "automerge": false
     }
   ]
 }

@@ -8,10 +8,12 @@ lintro is pinned in a few deliberate places: ``DEFAULT_LINTRO_VERSION`` in
 quality and security workflows and their docs. Each is updated by a Renovate
 manager. A pin no manager sees drifts silently, which is how consumers end up
 on an old lintro. This check finds every lintro version or image pin in the
-repository and fails unless one of these holds:
+repository (shapes in ``lintro_pin_rules.py``) and fails unless one of these
+holds:
 
 * a regex ``customManagers`` entry in ``renovate.json`` captures it;
-* a built-in Renovate manager owns the file (``pyproject.toml``: pep621);
+* it is a requirement string in a ``pyproject.toml`` dependency table, which
+  Renovate's pep621 manager updates (not a comment or a ``[tool.*]`` value);
 * it is listed in ``ALLOWLIST`` below with a reason.
 
 It also fails when the image digest copies disagree, and when an allowlist
@@ -26,73 +28,43 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
-import re
+import runpy
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
-from enum import StrEnum, auto
 from pathlib import Path
-from types import ModuleType
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MATCHER_PATH = Path(__file__).resolve().parent / "match-renovate-pins.py"
+RULES_PATH = Path(__file__).resolve().parent / "lintro_pin_rules.py"
 
 
-class PinKind(StrEnum):
-    """Shape of a lintro pin."""
+def load_namespace(path: Path) -> SimpleNamespace:
+    """Run a sibling script and return its globals (``python3 -I`` drops the dir).
 
-    PYPI = auto()
-    ASSIGNMENT = auto()
-    INPUT = auto()
-    IMAGE = auto()
+    Args:
+        path: File to run; it only defines names.
+
+    Returns:
+        The script's top-level names as attributes.
+    """
+    return SimpleNamespace(**runpy.run_path(str(path)))
 
 
-VERSION = r"v?\d+\.\d+\.\d+"
-PIN_PATTERNS: tuple[tuple[PinKind, re.Pattern[str]], ...] = (
-    # lintro==X.Y.Z, lintro[ai]==X.Y.Z, lintro@X.Y.Z (uvx / uv tool install)
-    (
-        PinKind.PYPI,
-        re.compile(rf"(?<![\w-])lintro(?:\[[^\]\n]*\])?\s*(?:===?|@)\s*{VERSION}"),
-    ),
-    # DEFAULT_LINTRO_VERSION="X.Y.Z", LINTRO_VERSION: X.Y.Z
-    (PinKind.ASSIGNMENT, re.compile(rf"\b\w*LINTRO_VERSION\s*[:=]\s*[\"']?{VERSION}")),
-    # lintro-version: "X.Y.Z" (workflow input default or with: value)
-    (PinKind.INPUT, re.compile(rf"\blintro-version:\s*[\"']?{VERSION}")),
-    # ghcr.io/lgtm-hq/py-lintro@sha256:<64 hex>, py-lintro:X.Y.Z, or both
-    (
-        PinKind.IMAGE,
-        re.compile(
-            rf"py-lintro(?::{VERSION}(?:@sha256:[0-9a-f]{{64}})?|@sha256:[0-9a-f]{{64}})",
-        ),
-    ),
-)
-DIGEST = re.compile(r"py-lintro(?::[^@\s]+)?@(sha256:[0-9a-f]{64})")
-
-# Paths Renovate never scans (tests/ is in renovate.json ignorePaths), that
-# record history rather than pin anything, or that hold this check's own
-# allowlist text.
-EXCLUDED_PREFIXES: tuple[str, ...] = ("tests/", ".git/")
-EXCLUDED_FILES: frozenset[str] = frozenset(
-    {"uv.lock", "CHANGELOG.md", "scripts/ci/maintenance/check-lintro-pins.py"},
-)
-SKIPPED_DIRS: frozenset[str] = frozenset(
-    {".git", "node_modules", ".venv", "dist", ".astro", "__pycache__"},
-)
-
-# Files a built-in Renovate manager owns, per pin kind.
-BUILTIN_MANAGED: dict[str, tuple[PinKind, str]] = {
-    "pyproject.toml": (PinKind.PYPI, "Renovate pep621 manager"),
-}
-
-# (path, kind, exact pin text) -> reason. Keep this short; every entry is a
-# pin nobody bumps. Keyed on the text so a new pin in the same file still fails.
-ILLUSTRATIVE = "illustrative validate-lintro-version output; no workflow reads it"
-ALLOWLIST: dict[tuple[str, PinKind, str], str] = {
-    ("docs/workflows/testing.md", PinKind.PYPI, "lintro==0.184.1"): ILLUSTRATIVE,
-    ("docs/workflows/testing.md", PinKind.PYPI, "lintro==0.184.2"): ILLUSTRATIVE,
-}
+rules = load_namespace(path=RULES_PATH)
+PinKind = rules.PinKind
+PIN_PATTERNS = rules.PIN_PATTERNS
+DIGEST = rules.DIGEST
+EXCLUDED_PREFIXES = rules.EXCLUDED_PREFIXES
+EXCLUDED_FILES = rules.EXCLUDED_FILES
+SKIPPED_DIRS = rules.SKIPPED_DIRS
+PEP621_FILE = rules.PEP621_FILE
+PEP621_TABLES = rules.PEP621_TABLES
+TABLE_HEADER = rules.TABLE_HEADER
+ALLOWLIST = rules.ALLOWLIST
 
 
 @dataclass(frozen=True)
@@ -101,7 +73,7 @@ class Pin:
 
     path: str
     line: int
-    kind: PinKind
+    kind: str
     text: str
     start: int
     end: int
@@ -113,7 +85,7 @@ class Report:
 
     unmanaged: list[Pin]
     digests: dict[str, list[Pin]]
-    stale_allowlist: list[tuple[str, PinKind, str]]
+    stale_allowlist: list[tuple[str, str, str]]
 
     @property
     def ok(self) -> bool:
@@ -123,22 +95,13 @@ class Report:
         )
 
 
-def load_matcher() -> ModuleType:
+def load_matcher() -> SimpleNamespace:
     """Load match-renovate-pins.py, which owns the renovate.json regex logic.
 
     Returns:
-        The loaded matcher module.
-
-    Raises:
-        ImportError: When the matcher cannot be loaded.
+        The matcher's functions as attributes.
     """
-    spec = importlib.util.spec_from_file_location("match_renovate_pins", MATCHER_PATH)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {MATCHER_PATH}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_namespace(path=MATCHER_PATH)
 
 
 def is_excluded(rel_path: str) -> bool:
@@ -221,7 +184,7 @@ def find_pins(rel_path: str, text: str) -> list[Pin]:
 
 
 def managed_spans(
-    matcher: ModuleType,
+    matcher: SimpleNamespace,
     config: dict[str, object],
     rel_path: str,
     text: str,
@@ -251,18 +214,72 @@ def managed_spans(
     return spans
 
 
-def is_managed(pin: Pin, spans: list[tuple[int, int]]) -> bool:
-    """Return whether a pin is captured by a regex manager or a built-in one.
+def pep621_requirements(text: str) -> list[str]:
+    """Return the requirement strings Renovate's pep621 manager reads.
+
+    Args:
+        text: pyproject.toml contents.
+
+    Returns:
+        Strings from project.dependencies, project.optional-dependencies and
+        dependency-groups; empty when the file does not parse.
+    """
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return []
+    project = data.get("project", {})
+    groups: list[object] = [project.get("dependencies", [])]
+    groups.extend(project.get("optional-dependencies", {}).values())
+    groups.extend(data.get("dependency-groups", {}).values())
+    return [
+        item
+        for group in groups
+        if isinstance(group, list)
+        for item in group
+        if isinstance(item, str)
+    ]
+
+
+def is_pep621_managed(pin: Pin, text: str, requirements: list[str]) -> bool:
+    """Return whether a pyproject.toml pin is a real dependency entry.
+
+    Args:
+        pin: The pin.
+        text: pyproject.toml contents.
+        requirements: Output of pep621_requirements for the same text.
+
+    Returns:
+        True when the pin sits uncommented in a dependency table and is part
+        of a requirement string the pep621 manager reads.
+    """
+    if pin.path != PEP621_FILE or pin.kind != PinKind.PYPI:
+        return False
+    line_start = text.rfind("\n", 0, pin.start) + 1
+    if "#" in text[line_start : pin.start]:
+        return False
+    headers = [m for m in TABLE_HEADER.finditer(text) if m.start() < pin.start]
+    if not headers or headers[-1].group(1) not in PEP621_TABLES:
+        return False
+    return any(pin.text in requirement for requirement in requirements)
+
+
+def is_managed(pin: Pin, spans: list[tuple[int, int]], text: str) -> bool:
+    """Return whether a pin is captured by a regex manager or the pep621 one.
 
     Args:
         pin: The pin.
         spans: Captured spans in the pin's file.
+        text: The pin's file contents.
 
     Returns:
         True when Renovate updates this pin.
     """
-    builtin = BUILTIN_MANAGED.get(pin.path)
-    if builtin is not None and builtin[0] == pin.kind:
+    if is_pep621_managed(
+        pin=pin,
+        text=text,
+        requirements=pep621_requirements(text=text) if pin.path == PEP621_FILE else [],
+    ):
         return True
     return any(start < pin.end and pin.start < end for start, end in spans)
 
@@ -280,7 +297,7 @@ def scan(root: Path) -> Report:
     config = matcher.load_renovate_config(path=root / "renovate.json")
     unmanaged: list[Pin] = []
     digests: dict[str, list[Pin]] = {}
-    allowlist_hits: set[tuple[str, PinKind, str]] = set()
+    allowlist_hits: set[tuple[str, str, str]] = set()
     for rel_path in list_files(root=root):
         text = read_text(path=root / rel_path)
         if text is None or "lintro" not in text.lower():
@@ -295,7 +312,7 @@ def scan(root: Path) -> Report:
             digest = DIGEST.search(pin.text)
             if digest is not None:
                 digests.setdefault(digest.group(1), []).append(pin)
-            if is_managed(pin=pin, spans=spans):
+            if is_managed(pin=pin, spans=spans, text=text):
                 continue
             key = (pin.path, pin.kind, pin.text)
             if key in ALLOWLIST:

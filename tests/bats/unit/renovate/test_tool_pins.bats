@@ -72,10 +72,20 @@ _pin() {
 }
 
 @test "renovate.json: lintro updates are fix(deps) and rebase only on conflict (#1943)" {
-	run jq -r '.packageRules[] | select(.matchPackageNames == ["lintro", "ghcr.io/lgtm-hq/py-lintro"]) | "\(.semanticCommitType)(\(.semanticCommitScope)) rebaseWhen=\(.rebaseWhen)"' \
+	run jq -r '.packageRules[] | select(.matchPackageNames == ["lintro", "ghcr.io/lgtm-hq/py-lintro"] and .matchUpdateTypes == null) | "\(.semanticCommitType)(\(.semanticCommitScope)) rebaseWhen=\(.rebaseWhen)"' \
 		"$RENOVATE_JSON"
 	assert_success
 	assert_output "fix(deps) rebaseWhen=conflicted"
+}
+
+@test "renovate.json: a major lintro update is feat(deps)!, never automerged, and wins over fix(deps) (#1943)" {
+	run jq -r '[.packageRules[] | select(.matchPackageNames == ["lintro", "ghcr.io/lgtm-hq/py-lintro"])] | map("\(.matchUpdateTypes // ["any"] | join(",")) prefix=\(.commitMessagePrefix) automerge=\(.automerge)") | .[]' \
+		"$RENOVATE_JSON"
+	assert_success
+	# Later packageRules win, so the major rule must come after the fix(deps) rule.
+	assert_equal "${lines[0]}" "any prefix=null automerge=null"
+	assert_equal "${lines[1]}" "major prefix=feat(deps)!: automerge=false"
+	assert_equal "${#lines[@]}" 2
 }
 
 @test "renovate.json: the py-lintro digest manager covers generated reference docs (#1943)" {

@@ -30,10 +30,12 @@ to a newer lgtm-ci release is the only step needed to get a newer lintro. Leave
 `lintro-version` and `lintro-image` unset: a value there freezes lintro until
 you edit it again (#1943).
 
-lgtm-ci forwards each lintro release without manual work. Renovate bumps the
-default in its own `fix(deps)` pull request and automerges it when green. The
-resulting patch version PR also auto-merges; when a minor release is already
-pending, the lintro change ships with it instead. The py-lintro image used by
+Each lintro release reaches lgtm-ci main without manual work. Renovate bumps the
+default in its own `fix(deps)` pull request and automerges it when green, and
+that commit opens or updates a version PR. Version PRs are still merged by hand
+(issue #1946 proposes auto-merging releases that only carry tool-pin bumps). A
+major lintro release is typed `feat(deps)!` and waits for review. The py-lintro
+image used by
 `reusable-quality-lint.yml` and `reusable-security-audit.yml` follows in a
 separate update, because a new image can need formatting fixes in lgtm-ci itself.
 `scripts/ci/maintenance/check-lintro-pins.py` fails CI if a lintro pin appears that
@@ -49,8 +51,11 @@ For an adopter's Renovate to bump its lgtm-ci pins:
 - **Keep the `# vX.Y.Z` comment on the pin line.** Renovate reads it to know which
   release the SHA is. Without it, a bare SHA is tracked as a digest of the default
   branch, not of releases.
-- **Merge or automerge the PRs.** Lintro bumps ship as lgtm-ci patch releases, and
-  Renovate does not automerge by default. Automerging patches is enough for lintro:
+- **Merge or automerge the PRs.** Renovate does not automerge by default. A lintro
+  bump often ships inside a **minor** lgtm-ci release (any pending `feat` makes the
+  release minor), so automerging only patches still leaves most lintro updates
+  waiting for you. To follow lintro without work, automerge lgtm-ci minor and
+  patch updates, gated by your own required checks:
 
   ```json
   {
@@ -60,12 +65,18 @@ For an adopter's Renovate to bump its lgtm-ci pins:
         "matchManagers": ["github-actions"],
         "matchPackageNames": ["lgtm-hq/lgtm-ci"],
         "groupName": "lgtm-ci",
-        "matchUpdateTypes": ["patch"],
+        "matchUpdateTypes": ["minor", "patch"],
         "automerge": true
       }
     ]
   }
   ```
+
+  The trade-off: lgtm-ci is `0.x`, and its breaking changes are released as
+  minors (titled with `!` and described in `docs/migration/`). With minor
+  automerge, your CI is the only thing that catches one. If you prefer to read
+  those first, automerge `patch` only and merge minors yourself; a lintro bump in a
+  minor release then waits for that merge.
 
 - **Minimum release age.** `config:best-practices` sets one only for npm, so lgtm-ci
   PRs open as soon as a release is tagged. A `minimumReleaseAge` you set for every
