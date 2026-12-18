@@ -79,8 +79,8 @@ on:
           a reviewed default-branch snapshot of per-file BATS times, fetched at
           the pushed commit on a default-branch push, else at the default
           branch's current tip. A missing or unusable snapshot
-          selects hash for the entire matrix with a warning; a snapshot that
-          cannot be fetched fails the setup job.
+          or a failed fetch selects hash for the entire matrix with a
+          warning; a checkout at the wrong commit fails the setup job.
         required: false
         type: string
         default: "hash"
@@ -1643,6 +1643,9 @@ jobs:
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/bats_sharding.py snapshot-ref
       - name: Fetch BATS duration snapshot
         if: inputs.shard-strategy == 'duration'
+        # A failed fetch (rate limit, outage) must not fail setup: the plan
+        # then finds no snapshot checkout and uses hash with a warning.
+        continue-on-error: true
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

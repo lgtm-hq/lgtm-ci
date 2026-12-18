@@ -49,7 +49,7 @@ class SnapshotUnavailable(RuntimeError):
 
 
 class NoSnapshot(ValueError):
-    """The snapshot commit holds no durations file: warn and use hash."""
+    """No usable snapshot checkout or file (fetch failed, first run): warn, use hash."""
 
 
 def valid_branch(name: object) -> bool:
@@ -61,7 +61,7 @@ def valid_branch(name: object) -> bool:
     Returns:
         True for names such as ``main``, ``release/1.x`` or ``dev+next``.
     """
-    if not isinstance(name, str) or name in ("", "@"):
+    if not isinstance(name, str) or name in ("", "@", "HEAD"):
         return False
     broken = (
         REF_FORBIDDEN.search(name),
@@ -99,7 +99,10 @@ def snapshot_ref() -> tuple[str, str]:
             no valid commit.
     """
     event = _event()
-    default = (event.get("repository") or {}).get("default_branch", "")
+    repository = event.get("repository")
+    default = (
+        repository.get("default_branch", "") if isinstance(repository, dict) else ""
+    )
     if not valid_branch(default):
         raise ValueError(f"event payload has no valid default branch: {default!r}")
     default_ref = f"refs/heads/{default}"
@@ -141,9 +144,10 @@ def read_snapshot() -> dict[str, Any]:
     """Read only the pinned default-branch blob from the snapshot checkout.
 
     Raises:
-        SnapshotUnavailable: The snapshot checkout is missing, unreadable or
-            not at the commit snapshot-ref chose.
-        NoSnapshot: That commit has no durations file.
+        SnapshotUnavailable: The checkout is not at the commit snapshot-ref
+            chose, or SNAPSHOT_REF is neither a SHA nor the default branch.
+        NoSnapshot: No snapshot checkout (the fetch failed), an unreadable
+            one, or no durations file at that commit.
         ValueError: The prefix is invalid or the blob is too large or not an
             object.
     """
@@ -152,13 +156,18 @@ def read_snapshot() -> dict[str, Any]:
         raise ValueError("invalid artifact prefix")
     directory = os.environ.get("SNAPSHOT_DIR", "")
     if not directory:
-        raise SnapshotUnavailable(
-            "SNAPSHOT_DIR is not set; the snapshot was not fetched"
-        )
+        raise NoSnapshot("SNAPSHOT_DIR is not set; the snapshot was not fetched")
+    # git -C walks up to an enclosing repository when the directory is not one
+    # itself (a failed fetch leaves it empty or absent): only a checkout whose
+    # top level is the directory counts, never the PR's own checkout around it.
+    top = _git(directory, "rev-parse", "--show-toplevel")
+    toplevel = top.stdout.decode("utf-8", errors="replace").strip()
+    if top.returncode != 0 or Path(toplevel).resolve() != Path(directory).resolve():
+        raise NoSnapshot(f"no snapshot checkout in {directory} (the fetch failed)")
     head = _git(directory, "rev-parse", "--verify", "HEAD^{commit}")
     revision = head.stdout.decode("ascii", errors="replace").strip()
     if head.returncode != 0 or not SHA.fullmatch(revision):
-        raise SnapshotUnavailable(f"cannot read the snapshot checkout in {directory}")
+        raise NoSnapshot(f"cannot read the snapshot checkout in {directory}")
     expected = os.environ.get("SNAPSHOT_REF", "")
     default = os.environ.get("DEFAULT_BRANCH", "")
     if SHA.fullmatch(expected):
@@ -180,7 +189,7 @@ def read_snapshot() -> dict[str, Any]:
         raise ValueError("snapshot too large")
     data = _git(directory, "cat-file", "blob", blob)
     if data.returncode != 0:
-        raise SnapshotUnavailable(f"cannot read {path} at {revision}")
+        raise NoSnapshot(f"cannot read {path} at {revision}")
     doc = json.loads(data.stdout, object_pairs_hook=_unique)
     if not isinstance(doc, dict):
         raise ValueError("expected a snapshot object")
@@ -314,6 +323,22 @@ def select(files: list[str], value: str, index: int, total: int) -> list[str]:
     ]
 
 
+def snapshot_ref_command() -> int:
+    """Write the chosen snapshot ref; annotate and fail on a malformed event."""
+    try:
+        ref, reason = snapshot_ref()
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as err:
+        print(f"::error title=BATS duration snapshot ref::{type(err).__name__}: {err}")
+        return 1
+    if not os.environ.get("GITHUB_OUTPUT"):
+        print("::error title=BATS duration snapshot ref::GITHUB_OUTPUT is not set")
+        return 1
+    print(f"BATS duration snapshot: {ref} ({reason})")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"ref={ref}", file=output)
+    return 0
+
+
 def main(command: str) -> int:
     """Validate the choice on both paths and pass only the setup plan to legs."""
     if command == "select":
@@ -327,17 +352,7 @@ def main(command: str) -> int:
             print(path)
         return 0
     if command == "snapshot-ref":
-        try:
-            ref, reason = snapshot_ref()
-        except (OSError, ValueError, KeyError) as err:
-            print(
-                f"::error title=BATS duration snapshot ref::{type(err).__name__}: {err}"
-            )
-            return 1
-        print(f"BATS duration snapshot: {ref} ({reason})")
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            print(f"ref={ref}", file=output)
-        return 0
+        return snapshot_ref_command()
     strategy = os.environ["SHARD_STRATEGY"]
     if strategy not in ("hash", "duration"):
         print("::error::shard-strategy must be hash or duration")

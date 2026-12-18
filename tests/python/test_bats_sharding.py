@@ -17,6 +17,7 @@ SNAPSHOT = Path(__file__).resolve().parents[2] / ".github/shell-bats-durations.j
 BASE = "a" * 40
 SNAP_DIR = "snap"
 BLOB = f"{BASE}:.github/shell-bats-durations.json"
+TOPLEVEL = ["git", "-C", SNAP_DIR, "rev-parse", "--show-toplevel"]
 REV_PARSE = ["git", "-C", SNAP_DIR, "rev-parse", "--verify", "HEAD^{commit}"]
 
 
@@ -29,6 +30,7 @@ def git_stub(  # pylint: disable=too-many-arguments  # One knob per Git reply.
     size_rc: int = 0,
     blob_rc: int = 0,
     snapshot_at: str | None = None,
+    toplevel: str | None = None,
 ) -> Callable[..., subprocess.CompletedProcess[bytes]]:
     """Answer the snapshot checkout's rev-parse and cat-file calls.
 
@@ -40,6 +42,9 @@ def git_stub(  # pylint: disable=too-many-arguments  # One knob per Git reply.
         """Simulate Git in the sparse snapshot checkout."""
         if calls is not None:
             calls.append(args)
+        if args[3:5] == ["rev-parse", "--show-toplevel"]:
+            top = toplevel if toplevel is not None else str(Path(args[2]).resolve())
+            return subprocess.CompletedProcess(args, 0, stdout=f"{top}\n".encode())
         if args[3] == "rev-parse":
             return subprocess.CompletedProcess(
                 args, head_rc, stdout=f"{head}\n".encode()
@@ -123,7 +128,7 @@ def test_plan_binds_all_legs_to_one_discovery(
     assert_that(mod.main("plan")).is_zero()
     value = Path("output").read_text(encoding="utf-8").strip().removeprefix("plan=")
     assert_that(calls).is_equal_to(
-        [REV_PARSE]
+        [TOPLEVEL, REV_PARSE]
         + [["git", "-C", SNAP_DIR, "cat-file", opt, BLOB] for opt in ("-s", "blob")]
     )
     paths = ["./tests/new file.bats", "./tests/a.bats", "./tests/b.bats"]
@@ -134,7 +139,7 @@ def test_plan_binds_all_legs_to_one_discovery(
     assert_that(mod.select(files=paths, value=value, index=1, total=2)).is_equal_to(
         groups[1]
     )
-    assert_that(calls).is_length(3)
+    assert_that(calls).is_length(4)
     for altered, count in [(paths[:-1], 2), (paths, 3)]:
         assert_that(mod.select).raises(ValueError).when_called_with(
             files=altered,
@@ -210,10 +215,11 @@ def test_no_base_and_explicit_hash(
     mod: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Hash never consults history. A missing snapshot checkout fails. Typos fail."""
+    """Hash never consults history. No snapshot checkout falls back. Typos fail."""
     monkeypatch.setenv("SNAPSHOT_DIR", "")
-    assert_that(mod.main("plan")).is_equal_to(1)
-    assert_that(Path("output").exists()).is_false()
+    assert_that(mod.main("plan")).is_zero()
+    assert_that(Path("output").read_text(encoding="utf-8")).is_equal_to("plan=hash\n")
+    Path("output").unlink()
     monkeypatch.setattr(mod, "read_snapshot", lambda: pytest.fail("unexpected read"))
     monkeypatch.setenv("SHARD_STRATEGY", "hash")
     assert_that(mod.main("plan")).is_zero()
@@ -385,6 +391,14 @@ def test_a_default_branch_such_as_dev_plus_next_is_accepted(
             "no valid default branch",
         ),
         ("push", {"repository": {}}, {}, "no valid default branch"),
+        ("push", {"repository": "x"}, {}, "no valid default branch"),
+        ("push", {"repository": ["x"]}, {}, "no valid default branch"),
+        (
+            "push",
+            {"repository": {"default_branch": "HEAD"}},
+            {},
+            "no valid default branch",
+        ),
         (
             "push",
             {},
@@ -415,6 +429,22 @@ def test_snapshot_ref_rejects_a_malformed_event_with_an_annotation(  # pylint: d
     assert_that(out).starts_with("::error title=BATS duration snapshot ref::")
     assert_that(out).contains(reason)
     assert_that(Path("output").exists()).is_false()
+
+
+def test_missing_github_output_is_an_annotation(
+    mod: ModuleType,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """snapshot-ref without GITHUB_OUTPUT fails with ::error, not a KeyError."""
+    del snapshot
+    write_event(monkeypatch, "pull_request", pr_payload())
+    monkeypatch.delenv("GITHUB_OUTPUT")
+
+    assert_that(mod.main("snapshot-ref")).is_equal_to(1)
+
+    assert_that(capsys.readouterr().out).contains("GITHUB_OUTPUT is not set")
 
 
 def test_unreadable_event_payload_is_an_annotation(
@@ -472,11 +502,7 @@ def test_pr_opened_before_the_snapshot_existed_gets_the_duration_plan(
 @pytest.mark.parametrize(
     ("stub", "env", "reason"),
     [
-        ({"head_rc": 128}, {}, "cannot read the snapshot checkout"),
-        ({"head": "not-a-sha"}, {}, "cannot read the snapshot checkout"),
         ({"head": "b" * 40}, {}, "not the chosen"),
-        ({"blob_rc": 128}, {}, "cannot read .github/shell-bats-durations.json"),
-        ({}, {"SNAPSHOT_DIR": ""}, "SNAPSHOT_DIR is not set"),
         ({}, {"SNAPSHOT_REF": ""}, "is neither a commit SHA nor refs/heads/main"),
         ({}, {"SNAPSHOT_REF": "refs/heads/topic"}, "is neither a commit SHA nor"),
         ({}, {"SNAPSHOT_REF": "main"}, "is neither a commit SHA nor"),
@@ -496,7 +522,7 @@ def test_unreadable_snapshot_checkout_fails_loudly(  # pylint: disable=too-many-
     env: dict[str, str],
     reason: str,
 ) -> None:
-    """Data that should exist but cannot be read is an error, not a hash plan."""
+    """A checkout at the wrong commit or a bad ref is an error, not a hash plan."""
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(
@@ -530,6 +556,9 @@ def test_tip_ref_accepts_whatever_commit_was_fetched(
     [
         ({"size_rc": 128}, None, None, "no .github/shell-bats-durations.json at"),
         ({}, "repository", "other/repo", "snapshot provenance mismatch"),
+        ({"head_rc": 128}, None, None, "cannot read the snapshot checkout"),
+        ({"head": "not-a-sha"}, None, None, "cannot read the snapshot checkout"),
+        ({"blob_rc": 128}, None, None, "cannot read .github/shell-bats-durations.json"),
     ],
 )
 def test_missing_or_foreign_snapshot_warns_visibly(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -542,7 +571,7 @@ def test_missing_or_foreign_snapshot_warns_visibly(  # pylint: disable=too-many-
     bad: object,
     reason: str,
 ) -> None:
-    """A first run or a copied snapshot uses hash, never silently."""
+    """A first run, a copied snapshot or an unreadable checkout uses hash, visibly."""
     if field is not None:
         snapshot[field] = bad
     monkeypatch.setattr(
@@ -556,3 +585,65 @@ def test_missing_or_foreign_snapshot_warns_visibly(  # pylint: disable=too-many-
     assert_that(out).starts_with("::warning title=BATS duration plan unavailable::")
     assert_that(out).contains(reason)
     assert_that(out).does_not_contain("::notice::")
+
+
+@pytest.mark.parametrize(
+    ("env", "toplevel", "reason"),
+    [
+        ({"SNAPSHOT_DIR": ""}, None, "SNAPSHOT_DIR is not set"),
+        ({}, "/somewhere/else", "no snapshot checkout in snap (the fetch failed)"),
+    ],
+)
+def test_failed_fetch_falls_back_to_hash_with_a_warning(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    mod: ModuleType,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env: dict[str, str],
+    toplevel: str | None,
+    reason: str,
+) -> None:
+    """A failed fetch never fails setup, and the PR's own checkout is never read."""
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        git_stub(data=json.dumps(snapshot).encode(), calls=calls, toplevel=toplevel),
+    )
+
+    assert_that(mod.main("plan")).is_zero()
+
+    assert_that(Path("output").read_text(encoding="utf-8")).is_equal_to("plan=hash\n")
+    out = capsys.readouterr().out
+    assert_that(out).starts_with("::warning title=BATS duration plan unavailable::")
+    assert_that(out).contains(reason)
+    assert_that([args[3:5] for args in calls]).does_not_contain(["cat-file", "-s"])
+
+
+def test_an_empty_snapshot_dir_inside_a_checkout_is_not_that_checkout(
+    mod: ModuleType,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Real Git: an empty .lgtm-ci-bats-snapshot inside a repository falls back."""
+    del snapshot
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".lgtm-ci-bats-snapshot").mkdir()
+    monkeypatch.setenv("SNAPSHOT_DIR", ".lgtm-ci-bats-snapshot")
+    monkeypatch.setenv("SNAPSHOT_REF", "refs/heads/main")
+
+    assert_that(mod.plan(total=2)).is_equal_to("hash")
+
+    assert_that(capsys.readouterr().out).contains(
+        "no snapshot checkout in .lgtm-ci-bats-snapshot"
+    )
+
+
+def test_head_is_not_a_branch_name(mod: ModuleType) -> None:
+    """HEAD is a symbolic ref, never a default branch."""
+    assert_that(mod.valid_branch("HEAD")).is_false()
+    assert_that(mod.valid_branch("HEAD-next")).is_true()

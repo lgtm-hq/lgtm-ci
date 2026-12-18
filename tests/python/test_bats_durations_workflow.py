@@ -122,6 +122,8 @@ def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
     assert_that(ref["if"]).is_equal_to(duration_only)
     assert_that(ref["run"]).ends_with("bats_sharding.py snapshot-ref")
     assert_that(fetch["if"]).is_equal_to(duration_only)
+    # A failed fetch falls back to hash with a warning instead of failing setup.
+    assert_that(fetch["continue-on-error"]).is_true()
     assert_that(fetch["uses"]).starts_with("actions/checkout@")
     assert_that(fetch["with"]).is_equal_to(
         {

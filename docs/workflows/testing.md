@@ -409,15 +409,18 @@ A missing plan or mismatched discovery fails the leg to prevent gaps or overlap.
 An assigned empty shard still writes its zero-test TAP and completion markers.
 
 The fallback is never silent. Setup selects `cksum(path) % N` for the whole
-matrix, with a `::warning::` that names the reason, when the chosen commit has
-no snapshot (a caller's first run, before the file lands), the snapshot is
-invalid or recorded for another repository (a copy under another namespace),
-no measurement matches a discovered path, or the snapshot exceeds 2 MiB or the
-plan 96 KiB. Setup **fails** instead when the data should exist: the snapshot
-checkout is missing, unreadable or not at the chosen commit, the chosen ref is
-neither a SHA nor `refs/heads/<default>`, or the event names no valid default
-branch (checked with git's ref-name rules) or pushed commit. The job log
-identifies the snapshot commit and source run, and no leg fetches history.
+matrix, with a `::warning::` that names the reason, when the snapshot fetch
+failed (rate limit or outage: the fetch step continues on error, and an
+absent or empty `.lgtm-ci-bats-snapshot` is never mistaken for the enclosing
+checkout), the chosen commit has no snapshot (a caller's first run, before the
+file lands), the snapshot is invalid or recorded for another repository (a copy
+under another namespace), no measurement matches a discovered path, or the
+snapshot exceeds 2 MiB or the plan 96 KiB. Setup **fails** instead when the
+inputs are wrong: the snapshot checkout is at another commit than the chosen
+SHA, the chosen ref is neither a SHA nor `refs/heads/<default>`, or the event
+names no valid default branch (checked with git's ref-name rules; `HEAD` is
+refused) or pushed commit. The job log identifies the snapshot commit and
+source run, and no leg fetches history.
 
 ##### Refreshing the reviewed snapshot
 

@@ -2041,6 +2041,7 @@ _duration_plan() {
 #!/usr/bin/env bash
 # Called as: git -C <snapshot dir> rev-parse|cat-file ...
 case "$3:$4" in
+rev-parse:--show-toplevel) echo "$PWD/$2" ;;
 rev-parse:*) echo "$SNAPSHOT_REF" ;;
 cat-file:-s) echo 512 ;;
 cat-file:blob)
