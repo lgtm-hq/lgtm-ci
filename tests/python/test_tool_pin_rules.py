@@ -351,3 +351,58 @@ def test_pre_release_numbers_compare_numerically(
 ) -> None:
     """rc10 is newer than rc2; labels order dev < a < b < rc."""
     assert_that(rules.downgraded(f"x {old}", f"x {new}")).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("1.2.3post2", "1.2.3post1", True),
+        ("1.0.0.post1", "1.0.0", True),
+        ("1.0.0", "1.0.0.post1", False),
+        ("1.0.0", "1.0.0.dev5", True),
+        ("1.0.0a1", "1.0.0.dev1", True),
+        ("1.0.0rc1", "1.0.0.dev1", True),
+        ("1.0.0.dev1", "1.0.0a1", False),
+        ("1.2.0", "1.2", False),
+        ("1.2", "1.2.0", False),
+        ("1.2.0", "1.1.9", True),
+    ],
+)
+def test_pep440_order_is_dev_pre_final_post(
+    rules: ModuleType, old: str, new: str, expected: bool
+) -> None:
+    """post > final > rc > b > a > dev; trailing zero release parts are equal."""
+    assert_that(rules.downgraded(f"x {old}", f"x {new}")).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("1.2.3", "1.2.3-nightly"),
+        ("1.0.0", "1.0.0-hotfix"),
+        ("1.0.0-next.4", "1.0.0-next.5"),
+        ("1.0.0", "1.0.0-canary"),
+        ("1.0.0", "1.0.0+build.7"),
+        ("1.0.0-nightly", "1.0.1"),
+    ],
+)
+def test_a_suffix_the_check_cannot_order_fails_closed(
+    rules: ModuleType, old: str, new: str
+) -> None:
+    """An unknown suffix on either side is refused, so a person merges it."""
+    patch = (
+        "@@ -1,2 +1,2 @@\n # renovate: datasource=pypi depName=x\n"
+        f'-DEFAULT_X_VERSION="{old}"\n+DEFAULT_X_VERSION="{new}"'
+    )
+
+    with pytest.raises(rules.UnorderedVersion):
+        rules.downgraded(f"x {old}", f"x {new}")
+    problems = rules.file_problems("scripts/ci/versions.env", patch, set())
+    assert_that(" ".join(problems)).contains("cannot order version")
+
+
+def test_lock_urls_are_not_read_as_versions(rules: ModuleType) -> None:
+    """A file name in a lock URL (codex-0.177.4.tgz) is not an unordered version."""
+    assert_that(
+        rules.downgraded(NPM_PATCH.split("\n")[1], NPM_PATCH.split("\n")[2])
+    ).is_false()

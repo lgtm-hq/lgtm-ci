@@ -27,10 +27,27 @@ PIN_TOKEN = re.compile(
     r"|(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])"
     rf"|(?<![\w.]){_VERSION}(?![\w.])",
 )
-VERSION = re.compile(
-    r"(?<![\w.])v?(\d+(?:\.\d+){1,2})"
-    r"(?:-?((?:a|b|rc|alpha|beta|pre|dev)[.-]?\d*))?(?![\w.])",
+# A version token as written: v?, numbers, then any suffix characters. The
+# suffix is parsed strictly by version_key; anything it cannot order fails.
+VERSION_TOKEN = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)([0-9A-Za-z.+_-]*)")
+# PEP 440 suffixes: pre-release, then post-release, then development release
+# (semver -alpha.1 / -beta.2 / -rc.3 fits the pre-release part).
+VERSION_SUFFIX = re.compile(
+    r"(?:[-_.]?(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d*))?"
+    r"(?:[-_.]?(post|rev|r)[-_.]?(\d*))?"
+    r"(?:[-_.]?(dev)[-_.]?(\d*))?",
+    re.IGNORECASE,
 )
+PRE_RANK = {
+    "a": 0,
+    "alpha": 0,
+    "b": 1,
+    "beta": 1,
+    "c": 2,
+    "rc": 2,
+    "pre": 2,
+    "preview": 2,
+}
 # Anything URL-shaped, any scheme, backslashes included, so a strict check
 # sees exactly what a client would parse.
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]*", re.IGNORECASE)
@@ -177,36 +194,60 @@ def lock_normalize(line: str) -> str:
     return normalize(LOCK_FIELD.sub("<field>", URL.sub(_url_shape, line)))
 
 
-# PEP 440 pre-release labels in order; semver identifiers outside this map
-# compare as text after every known label, as semver orders them.
-PRE_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "pre": 3, "rc": 3}
-PRE_PART = re.compile(r"\d+|[A-Za-z]+")
+class UnorderedVersion(ValueError):
+    """A changed pin version the downgrade check cannot order: fail closed."""
 
 
-def _pre_key(pre: str) -> tuple[tuple[int, int, str], ...]:
-    """Order pre-release parts: numbers numerically, PEP 440 labels by rank."""
-    return tuple(
-        (
-            (0, int(part), "")
-            if part.isdigit()
-            else (1, PRE_RANK.get(part.lower(), len(PRE_RANK)), part.lower())
-        )
-        for part in PRE_PART.findall(pre)
-    )
+VersionKey = tuple[tuple[int, ...], tuple[int, int], int, int]
 
 
-def _version_key(
-    numbers: str,
-    pre: str,
-) -> tuple[tuple[int, ...], int, tuple[tuple[int, int, str], ...]]:
-    """Order versions; a pre-release sorts below its final release, rc10 > rc2."""
-    return tuple(map(int, numbers.split("."))), 0 if pre else 1, _pre_key(pre)
+def version_key(numbers: str, suffix: str) -> VersionKey:
+    """Order a version per PEP 440: dev < a < b < rc < final < post.
+
+    Trailing zero release parts are dropped (1.2 == 1.2.0).
+
+    Raises:
+        UnorderedVersion: The suffix is not a PEP 440 / semver pre, post or
+            dev suffix (for example -nightly, -hotfix, -next.4 or +build).
+    """
+    found = VERSION_SUFFIX.fullmatch(suffix)
+    if found is None or len(numbers.split(".")) > 3:
+        raise UnorderedVersion(f"{numbers}{suffix}")
+    pre, pre_n, post, post_n, dev, dev_n = found.groups()
+    release = tuple(map(int, numbers.split(".")))
+    while len(release) > 1 and release[-1] == 0:
+        release = release[:-1]
+    if pre:
+        pre_key = (PRE_RANK[pre.lower()], int(pre_n or 0))
+    elif dev and not post:
+        pre_key = (-1, 0)  # 1.0.dev1 sorts before 1.0a1
+    else:
+        pre_key = (len(PRE_RANK), 0)  # no pre-release: after every one
+    post_key = int(post_n or 0) if post else -1
+    dev_key = int(dev_n or 0) if dev else 2**31
+    return release, pre_key, post_key, dev_key
+
+
+def _versions(line: str) -> list[tuple[str, str]]:
+    """Return the version tokens of a line, URLs removed (lock URLs keep theirs)."""
+    return [
+        (numbers, suffix.rstrip("."))
+        for numbers, suffix in VERSION_TOKEN.findall(URL.sub(" ", line))
+    ]
 
 
 def downgraded(old: str, new: str) -> bool:
-    """Return whether any version in ``new`` is lower than its partner in ``old``."""
-    pairs = zip(VERSION.findall(old), VERSION.findall(new), strict=False)
-    return any(_version_key(*after) < _version_key(*before) for before, after in pairs)
+    """Return whether any changed version in ``new`` is lower than in ``old``.
+
+    Raises:
+        UnorderedVersion: A changed version has a suffix this cannot order.
+    """
+    pairs = zip(_versions(old), _versions(new), strict=False)
+    return any(
+        version_key(*after) < version_key(*before)
+        for before, after in pairs
+        if before != after
+    )
 
 
 def line_problems(loc: Location, path: str, patch: str) -> list[str]:
@@ -232,6 +273,16 @@ def line_problems(loc: Location, path: str, patch: str) -> list[str]:
     return problems
 
 
+def _order_problems(path: str, old: str, new: str) -> list[str]:
+    """Refuse a downgrade, and any changed version this cannot order."""
+    try:
+        if downgraded(old, new):
+            return [f"{path}: downgrades a pin"]
+    except UnorderedVersion as err:
+        return [f"{path}: cannot order version {err}; a person must merge this"]
+    return []
+
+
 def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
     """Return why one removed/added line pair is not a pin swap."""
     if loc.manifest is not None:
@@ -249,9 +300,7 @@ def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
         return [f"{path}: changes more than version or digest tokens"]
     if loc.needle is not None and (loc.needle not in old or loc.needle not in new):
         return [f"{path}: changes a line that is not its managed pin"]
-    if downgraded(old, new):
-        return [f"{path}: downgrades a pin"]
-    return []
+    return _order_problems(path, old, new)
 
 
 def file_problems(
