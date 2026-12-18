@@ -377,19 +377,27 @@ still runs one serial kcov process with a 15-minute suite limit.
 
 With `duration`, the matrix setup job reads one reviewed
 `.github/<artifact-prefix>-bats-durations.json` from the **calling repository**.
-`bats_sharding.py snapshot-ref` picks the commit from the event payload:
+`bats_sharding.py snapshot-ref` picks the commit per event:
 
-- the pushed SHA on a push to the default branch;
-- the base SHA on a pull request (including one from a fork) or merge group
-  targeting the default branch;
-- the default branch's tip for any other event or base (a PR into a release
-  branch, a push to another branch, `workflow_dispatch`).
+| Event                                                                     | Snapshot commit                  |
+| ------------------------------------------------------------------------- | -------------------------------- |
+| `push` to the default branch                                              | the pushed commit (`GITHUB_SHA`) |
+| `pull_request`, `pull_request_target` (any base, fork or not)             | the default branch's current tip |
+| `merge_group`                                                             | the default branch's current tip |
+| anything else (`push` to another branch, `workflow_dispatch`, `schedule`) | the default branch's current tip |
 
-It never picks the PR head. Setup then fetches **exactly that commit** into a
-separate sparse checkout (`.lgtm-ci-bats-snapshot`, only the durations file) and
-reads the Git blob there, so the plan never depends on which parents the
-repository checkout holds (#1949). A PR editing the file cannot supply its own
-history. No Actions API access is needed at setup time.
+The tip is `refs/heads/<default>`, resolved once when setup fetches it. A
+pull request's `base.sha` is never used: it stays at the commit the PR was
+opened against, which may predate the snapshot or a refresh of it (#1949). A
+queued merge group's `base_sha` is not used either: for an entry behind another
+it is the previous entry's queue commit, not a default-branch commit. The PR
+head is never read, so a PR editing the file cannot supply its own history.
+
+Setup fetches **exactly that commit or ref** into a separate sparse checkout
+(`.lgtm-ci-bats-snapshot`, only the durations file) and reads the Git blob
+there, so the plan never depends on which parents the repository checkout
+holds. When a SHA was chosen, the checkout must be at it. No Actions API access
+is needed at setup time.
 
 Setup uses the current checkout's discovered paths. It ignores removed paths,
 gives unrecorded paths the median of the remaining measurements, sorts by
@@ -405,8 +413,10 @@ matrix, with a `::warning::` that names the reason, when the chosen commit has
 no snapshot (a caller's first run, before the file lands), the snapshot is
 invalid or recorded for another repository (a copy under another namespace),
 no measurement matches a discovered path, or the snapshot exceeds 2 MiB or the
-plan 96 KiB. If the snapshot checkout itself is missing, unreadable or not at
-the chosen commit, setup **fails** instead: that data should exist. The job log
+plan 96 KiB. Setup **fails** instead when the data should exist: the snapshot
+checkout is missing, unreadable or not at the chosen commit, the chosen ref is
+neither a SHA nor `refs/heads/<default>`, or the event names no valid default
+branch (checked with git's ref-name rules) or pushed commit. The job log
 identifies the snapshot commit and source run, and no leg fetches history.
 
 ##### Refreshing the reviewed snapshot

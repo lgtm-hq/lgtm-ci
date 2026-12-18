@@ -6,12 +6,16 @@ Only setup reads the reviewed snapshot. Its output is either "hash" or a
 list of owners in sorted repository path order, bound to the discovered
 paths and shard count. A leg cannot change strategies on a local error.
 
-``snapshot-ref`` picks the default-branch commit the snapshot is read from,
-from the event payload alone, and the workflow fetches exactly that commit
-into its own sparse checkout (``SNAPSHOT_DIR``). The plan never depends on
-which parents the repository checkout happens to hold (#1949). A missing or
-mismatched snapshot checkout fails the step; a snapshot that is absent or
-unusable at that commit falls back to hash with a visible warning.
+``snapshot-ref`` picks where the snapshot is read from: the pushed commit
+on a push to the default branch, otherwise the default branch's current tip
+(``refs/heads/<default>``). A pull request's ``base.sha`` and a queued merge
+group's ``base_sha`` are not used: the first stays at the commit the PR was
+opened against, and the second can be the previous queue entry. The workflow
+fetches exactly that commit or ref into its own sparse checkout
+(``SNAPSHOT_DIR``), so the plan never depends on which parents the
+repository checkout holds (#1949). A missing or mismatched snapshot checkout,
+or a malformed event, fails the step; a snapshot that is absent or unusable
+at that commit falls back to hash with a visible warning.
 """
 
 from __future__ import annotations
@@ -36,7 +40,8 @@ collector = importlib.import_module("bats-durations")
 MAX_PLAN = 96 * 1024
 MAX_SNAPSHOT = 2 * 1024 * 1024
 SHA = re.compile("[0-9a-f]{40}")
-BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
+# git check-ref-format: no control characters, space, ~ ^ : ? * [ or \\.
+REF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 
 
 class SnapshotUnavailable(RuntimeError):
@@ -45,6 +50,31 @@ class SnapshotUnavailable(RuntimeError):
 
 class NoSnapshot(ValueError):
     """The snapshot commit holds no durations file: warn and use hash."""
+
+
+def valid_branch(name: object) -> bool:
+    """Return whether ``name`` is a branch name git check-ref-format accepts.
+
+    Args:
+        name: Candidate branch name, without ``refs/heads/``.
+
+    Returns:
+        True for names such as ``main``, ``release/1.x`` or ``dev+next``.
+    """
+    if not isinstance(name, str) or name in ("", "@"):
+        return False
+    broken = (
+        REF_FORBIDDEN.search(name),
+        any(token in name for token in ("..", "@{", "//")),
+        name.startswith(("-", "/")),
+        name.endswith(("/", ".")),
+    )
+    if any(broken):
+        return False
+    return all(
+        part and not part.startswith(".") and not part.endswith(".lock")
+        for part in name.split("/")
+    )
 
 
 def _event() -> dict[str, Any]:
@@ -57,56 +87,36 @@ def _event() -> dict[str, Any]:
 
 
 def snapshot_ref() -> tuple[str, str]:
-    """Return the default-branch commit or ref to read the snapshot from.
+    """Return the commit or ref to read the snapshot from.
 
     Returns:
-        (ref, reason): a commit SHA when the event names a default-branch
-        commit, otherwise refs/heads/<default branch>, resolved once by the
-        snapshot checkout. Never the PR head or a non-default branch.
+        (ref, reason): the pushed SHA on a push to the default branch,
+        otherwise refs/heads/<default branch>, resolved once by the snapshot
+        checkout. Never the PR head, a stale PR base or a queue commit.
+
+    Raises:
+        ValueError: The event names no valid default branch, or a push to it
+            no valid commit.
     """
     event = _event()
     default = (event.get("repository") or {}).get("default_branch", "")
-    if not isinstance(default, str) or not BRANCH.fullmatch(default):
-        raise ValueError("event payload has no default branch")
+    if not valid_branch(default):
+        raise ValueError(f"event payload has no valid default branch: {default!r}")
     default_ref = f"refs/heads/{default}"
     name = os.environ.get("GITHUB_EVENT_NAME", "")
-    candidates: list[tuple[bool, object, str]] = []
-    if name == "push":
-        candidates.append(
-            (
-                os.environ.get("GITHUB_REF") == default_ref,
-                os.environ.get("GITHUB_SHA"),
-                "the pushed default-branch commit",
-            ),
-        )
-    elif name in ("pull_request", "pull_request_target"):
-        base = (event.get("pull_request") or {}).get("base") or {}
-        candidates.append(
-            (
-                base.get("ref") == default,
-                base.get("sha"),
-                "the pull request's default-branch base",
-            ),
-        )
-    elif name == "merge_group":
-        group = event.get("merge_group") or {}
-        candidates.append(
-            (
-                group.get("base_ref") == default_ref,
-                group.get("base_sha"),
-                "the merge queue's default-branch base",
-            ),
-        )
-    for applies, sha, reason in candidates:
-        if not applies:
-            continue
-        if not isinstance(sha, str) or not SHA.fullmatch(sha):
-            raise ValueError(f"event payload has no valid commit for {reason}")
-        return sha, reason
-    return (
-        default_ref,
-        f"the {default} tip ({name or 'this'} event names no {default} commit)",
-    )
+    if name == "push" and os.environ.get("GITHUB_REF") == default_ref:
+        sha = os.environ.get("GITHUB_SHA", "")
+        if not SHA.fullmatch(sha):
+            raise ValueError(f"push to {default} has no valid GITHUB_SHA: {sha!r}")
+        return sha, f"the pushed {default} commit"
+    stale_base = "pull_request.base.sha stays at the commit the PR was opened against"
+    reasons = {
+        "pull_request": stale_base,
+        "pull_request_target": stale_base,
+        "merge_group": "a queued entry's base_sha can be the previous queue commit",
+    }
+    why = reasons.get(name, f"{name or 'this'} event names no current {default} commit")
+    return default_ref, f"the current {default} tip ({why})"
 
 
 def _git(directory: str, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -150,9 +160,16 @@ def read_snapshot() -> dict[str, Any]:
     if head.returncode != 0 or not SHA.fullmatch(revision):
         raise SnapshotUnavailable(f"cannot read the snapshot checkout in {directory}")
     expected = os.environ.get("SNAPSHOT_REF", "")
-    if SHA.fullmatch(expected) and expected != revision:
+    default = os.environ.get("DEFAULT_BRANCH", "")
+    if SHA.fullmatch(expected):
+        if expected != revision:
+            raise SnapshotUnavailable(
+                f"snapshot checkout is at {revision}, not the chosen {expected}",
+            )
+    elif not (valid_branch(default) and expected == f"refs/heads/{default}"):
         raise SnapshotUnavailable(
-            f"snapshot checkout is at {revision}, not the chosen {expected}",
+            f"SNAPSHOT_REF {expected!r} is neither a commit SHA nor"
+            f" refs/heads/{default or '<default branch>'}",
         )
     path = f".github/{prefix}-bats-durations.json"
     blob = f"{revision}:{path}"
@@ -310,7 +327,13 @@ def main(command: str) -> int:
             print(path)
         return 0
     if command == "snapshot-ref":
-        ref, reason = snapshot_ref()
+        try:
+            ref, reason = snapshot_ref()
+        except (OSError, ValueError, KeyError) as err:
+            print(
+                f"::error title=BATS duration snapshot ref::{type(err).__name__}: {err}"
+            )
+            return 1
         print(f"BATS duration snapshot: {ref} ({reason})")
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             print(f"ref={ref}", file=output)

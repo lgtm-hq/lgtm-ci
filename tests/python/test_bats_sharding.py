@@ -28,8 +28,13 @@ def git_stub(  # pylint: disable=too-many-arguments  # One knob per Git reply.
     head_rc: int = 0,
     size_rc: int = 0,
     blob_rc: int = 0,
+    snapshot_at: str | None = None,
 ) -> Callable[..., subprocess.CompletedProcess[bytes]]:
-    """Answer the snapshot checkout's rev-parse and cat-file calls."""
+    """Answer the snapshot checkout's rev-parse and cat-file calls.
+
+    With ``snapshot_at``, only that commit holds the durations file; any other
+    revision answers like Git for a missing path (exit 128).
+    """
 
     def git(args: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Simulate Git in the sparse snapshot checkout."""
@@ -39,6 +44,8 @@ def git_stub(  # pylint: disable=too-many-arguments  # One knob per Git reply.
             return subprocess.CompletedProcess(
                 args, head_rc, stdout=f"{head}\n".encode()
             )
+        if snapshot_at is not None and not args[5].startswith(f"{snapshot_at}:"):
+            return subprocess.CompletedProcess(args, 128, stdout=b"")
         if args[4] == "-s":
             return subprocess.CompletedProcess(
                 args, size_rc, stdout=str(len(data)).encode()
@@ -275,86 +282,44 @@ def write_event(
 
 
 PR_HEAD = "f" * 40
+STALE_BASE = "2" * 40
+TIP = "c" * 40
+MAIN = "refs/heads/main"
+
+
+def pr_payload(base_ref: str = "main", fork: bool = False) -> dict[str, Any]:
+    """A pull request event whose base.sha is stale."""
+    return {
+        "pull_request": {
+            "base": {"ref": base_ref, "sha": STALE_BASE},
+            "head": {"sha": PR_HEAD, "repo": {"fork": fork}},
+        },
+    }
 
 
 @pytest.mark.parametrize(
     ("name", "payload", "env", "expected"),
     [
-        (
-            "push",
-            {},
-            {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "1" * 40},
-            "1" * 40,
-        ),
-        (
-            "push",
-            {},
-            {"GITHUB_REF": "refs/heads/topic", "GITHUB_SHA": "1" * 40},
-            "refs/heads/main",
-        ),
-        (
-            "pull_request",
-            {
-                "pull_request": {
-                    "base": {"ref": "main", "sha": "2" * 40},
-                    "head": {"sha": PR_HEAD},
-                }
-            },
-            {},
-            "2" * 40,
-        ),
-        (
-            "pull_request",
-            {
-                "pull_request": {
-                    "base": {"ref": "main", "sha": "3" * 40},
-                    "head": {"sha": PR_HEAD, "repo": {"fork": True}},
-                },
-            },
-            {},
-            "3" * 40,
-        ),
-        (
-            "pull_request",
-            {
-                "pull_request": {
-                    "base": {"ref": "release/1.x", "sha": "4" * 40},
-                    "head": {"sha": PR_HEAD},
-                }
-            },
-            {},
-            "refs/heads/main",
-        ),
-        (
-            "pull_request_target",
-            {
-                "pull_request": {
-                    "base": {"ref": "main", "sha": "5" * 40},
-                    "head": {"sha": PR_HEAD},
-                }
-            },
-            {},
-            "5" * 40,
-        ),
+        ("push", {}, {"GITHUB_REF": MAIN, "GITHUB_SHA": "1" * 40}, "1" * 40),
+        ("push", {}, {"GITHUB_REF": "refs/heads/topic", "GITHUB_SHA": "1" * 40}, MAIN),
+        ("pull_request", pr_payload(), {}, MAIN),
+        ("pull_request", pr_payload(fork=True), {}, MAIN),
+        ("pull_request", pr_payload(base_ref="release/1.x"), {}, MAIN),
+        ("pull_request_target", pr_payload(), {}, MAIN),
         (
             "merge_group",
-            {"merge_group": {"base_ref": "refs/heads/main", "base_sha": "6" * 40}},
+            {"merge_group": {"base_ref": MAIN, "base_sha": "6" * 40}},
             {},
-            "6" * 40,
+            MAIN,
         ),
         (
             "merge_group",
             {"merge_group": {"base_ref": "refs/heads/next", "base_sha": "7" * 40}},
             {},
-            "refs/heads/main",
+            MAIN,
         ),
-        (
-            "workflow_dispatch",
-            {},
-            {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "8" * 40},
-            "refs/heads/main",
-        ),
-        ("schedule", {}, {}, "refs/heads/main"),
+        ("workflow_dispatch", {}, {"GITHUB_REF": MAIN, "GITHUB_SHA": "8" * 40}, MAIN),
+        ("schedule", {}, {}, MAIN),
     ],
 )
 def test_snapshot_ref_follows_the_event(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -366,7 +331,7 @@ def test_snapshot_ref_follows_the_event(  # pylint: disable=too-many-arguments,t
     env: dict[str, str],
     expected: str,
 ) -> None:
-    """Push, PR (fork or not), merge queue and other events each name one ref."""
+    """Only a default-branch push pins a SHA; everything else reads the tip."""
     del snapshot
     write_event(monkeypatch, name, payload)
     for key, value in env.items():
@@ -377,47 +342,129 @@ def test_snapshot_ref_follows_the_event(  # pylint: disable=too-many-arguments,t
     out = Path("output").read_text(encoding="utf-8")
     assert_that(out).is_equal_to(f"ref={expected}\n")
     assert_that(out).does_not_contain(PR_HEAD)
+    assert_that(out).does_not_contain(STALE_BASE)
 
 
-@pytest.mark.parametrize(
-    ("name", "payload"),
-    [
-        (
-            "pull_request",
-            {"pull_request": {"base": {"ref": "main", "sha": "not-a-sha"}}},
-        ),
-        ("merge_group", {"merge_group": {"base_ref": "refs/heads/main"}}),
-        ("push", {"repository": {"default_branch": "bad branch"}}),
-        ("push", {"repository": {}}),
-    ],
-)
-def test_snapshot_ref_rejects_a_malformed_event(
+def test_a_default_branch_such_as_dev_plus_next_is_accepted(
     mod: ModuleType,
     snapshot: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Branch names follow git's ref rules, not a narrow character class."""
+    del snapshot
+    write_event(
+        monkeypatch, "pull_request", {"repository": {"default_branch": "dev+next"}}
+    )
+
+    assert_that(mod.main("snapshot-ref")).is_zero()
+
+    assert_that(Path("output").read_text(encoding="utf-8")).is_equal_to(
+        "ref=refs/heads/dev+next\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "payload", "env", "reason"),
+    [
+        (
+            "push",
+            {"repository": {"default_branch": "bad branch"}},
+            {},
+            "no valid default branch",
+        ),
+        (
+            "push",
+            {"repository": {"default_branch": "a..b"}},
+            {},
+            "no valid default branch",
+        ),
+        (
+            "push",
+            {"repository": {"default_branch": "x.lock"}},
+            {},
+            "no valid default branch",
+        ),
+        ("push", {"repository": {}}, {}, "no valid default branch"),
+        (
+            "push",
+            {},
+            {"GITHUB_REF": MAIN, "GITHUB_SHA": "not-a-sha"},
+            "no valid GITHUB_SHA",
+        ),
+    ],
+)
+def test_snapshot_ref_rejects_a_malformed_event_with_an_annotation(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    mod: ModuleType,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     name: str,
     payload: dict[str, Any],
+    env: dict[str, str],
+    reason: str,
 ) -> None:
-    """A default-branch event without a valid commit, or no default branch, fails."""
+    """A bad default branch or push commit is a ::error, never a traceback."""
     del snapshot
     write_event(monkeypatch, name, payload)
-    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
-    monkeypatch.setenv("GITHUB_SHA", "1" * 40)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
 
-    assert_that(mod.main).raises(ValueError).when_called_with("snapshot-ref")
+    assert_that(mod.main("snapshot-ref")).is_equal_to(1)
+
+    out = capsys.readouterr().out
+    assert_that(out).starts_with("::error title=BATS duration snapshot ref::")
+    assert_that(out).contains(reason)
+    assert_that(Path("output").exists()).is_false()
 
 
-def test_stale_pr_base_still_gets_the_duration_plan(
+def test_unreadable_event_payload_is_an_annotation(
     mod: ModuleType,
     snapshot: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The snapshot checkout holds the base even when main moved after the PR opened."""
-    monkeypatch.setattr(subprocess, "run", git_stub(data=json.dumps(snapshot).encode()))
+    """A missing or non-JSON event file fails with ::error."""
+    del snapshot
+    Path("event.json").write_text("not json", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", "event.json")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
 
+    assert_that(mod.main("snapshot-ref")).is_equal_to(1)
+
+    assert_that(capsys.readouterr().out).starts_with(
+        "::error title=BATS duration snapshot ref::"
+    )
+
+
+def test_pr_opened_before_the_snapshot_existed_gets_the_duration_plan(
+    mod: ModuleType,
+    snapshot: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the current tip holds the snapshot; the PR's stale base does not."""
+    data = json.dumps(snapshot).encode()
+    write_event(monkeypatch, "pull_request", pr_payload())
+    assert_that(mod.main("snapshot-ref")).is_zero()
+    ref = Path("output").read_text(encoding="utf-8").removeprefix("ref=").strip()
+    Path("output").unlink()
+
+    # Planning at the stale base would find no snapshot there.
+    monkeypatch.setenv("SNAPSHOT_REF", STALE_BASE)
+    monkeypatch.setattr(
+        subprocess, "run", git_stub(data=data, head=STALE_BASE, snapshot_at=TIP)
+    )
+    assert_that(mod.plan(total=2)).is_equal_to("hash")
+    assert_that(capsys.readouterr().out).contains(
+        f"no .github/shell-bats-durations.json at {STALE_BASE}"
+    )
+
+    # The ref snapshot-ref chose checks out the tip, which has it.
+    monkeypatch.setenv("SNAPSHOT_REF", ref)
+    monkeypatch.setattr(
+        subprocess, "run", git_stub(data=data, head=TIP, snapshot_at=TIP)
+    )
     assert_that(mod.main("plan")).is_zero()
-
     assert_that(Path("output").read_text(encoding="utf-8")).starts_with("plan=[2,")
     assert_that(capsys.readouterr().out).contains("BATS duration plan from run")
 
@@ -430,6 +477,14 @@ def test_stale_pr_base_still_gets_the_duration_plan(
         ({"head": "b" * 40}, {}, "not the chosen"),
         ({"blob_rc": 128}, {}, "cannot read .github/shell-bats-durations.json"),
         ({}, {"SNAPSHOT_DIR": ""}, "SNAPSHOT_DIR is not set"),
+        ({}, {"SNAPSHOT_REF": ""}, "is neither a commit SHA nor refs/heads/main"),
+        ({}, {"SNAPSHOT_REF": "refs/heads/topic"}, "is neither a commit SHA nor"),
+        ({}, {"SNAPSHOT_REF": "main"}, "is neither a commit SHA nor"),
+        (
+            {},
+            {"SNAPSHOT_REF": MAIN, "DEFAULT_BRANCH": "a..b"},
+            "is neither a commit SHA nor",
+        ),
     ],
 )
 def test_unreadable_snapshot_checkout_fails_loudly(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -461,10 +516,10 @@ def test_tip_ref_accepts_whatever_commit_was_fetched(
     snapshot: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A branch-name ref is resolved once by the checkout; no SHA to compare."""
-    monkeypatch.setenv("SNAPSHOT_REF", "refs/heads/main")
+    """refs/heads/<default> is resolved once by the checkout; no SHA to compare."""
+    monkeypatch.setenv("SNAPSHOT_REF", MAIN)
     monkeypatch.setattr(
-        subprocess, "run", git_stub(data=json.dumps(snapshot).encode(), head="c" * 40)
+        subprocess, "run", git_stub(data=json.dumps(snapshot).encode(), head=TIP)
     )
 
     assert_that(mod.plan(total=2)).is_not_equal_to("hash")

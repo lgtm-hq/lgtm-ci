@@ -74,7 +74,8 @@ on:
         description: >-
           Coverage shard assignment, hash (default) or duration. Duration uses
           a reviewed default-branch snapshot of per-file BATS times, fetched at
-          the event's default-branch commit. A missing or unusable snapshot
+          the pushed commit on a default-branch push, else at the default
+          branch's current tip. A missing or unusable snapshot
           selects hash for the entire matrix with a warning; a snapshot that
           cannot be fetched fails the setup job.
         required: false
@@ -1592,11 +1593,12 @@ jobs:
           STEP: coverage-shards
           SHARD_TOTAL: ${{ inputs.coverage-shards }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/generate-matrix.sh
-      # #1949: pick the default-branch commit that holds the reviewed
-      # snapshot from the event payload (the push, the PR or merge queue base,
-      # else the default-branch tip), never the PR head, and fetch exactly that
-      # commit. The repository checkout's parents no longer matter, so a PR
-      # opened before the default branch moved still gets the duration plan.
+      # #1949: read the reviewed snapshot at the pushed commit on a
+      # default-branch push, else at the default branch's current tip. Never
+      # the PR head, a stale pull_request.base.sha or a queue commit. Fetch
+      # exactly that commit or ref, so the repository checkout's parents no
+      # longer matter and a PR opened before the snapshot existed still gets
+      # the duration plan.
       - name: Choose BATS duration snapshot commit
         id: snapshot-ref
         if: inputs.shard-strategy == 'duration'
