@@ -308,3 +308,103 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-quality-lint.yml"
 	' "$WORKFLOW"
 	assert_success
 }
+
+# --------------------------------------------------------------------------
+# Persistent mypy cache (#1955): without it every run type-checks the whole
+# tree cold inside a fresh container and times out on slow hosted runners.
+# --------------------------------------------------------------------------
+
+# Prints one step block (from its "- name:" line to the next step).
+_step_block() {
+	local file="$1" name="$2" indent="$3"
+	awk -v name="$name" -v indent="$indent" '
+		index($0, indent "- name: " name) == 1 { in_step = 1; print; next }
+		in_step && index($0, indent "- name: ") == 1 { exit }
+		in_step { print }
+	' "$file"
+}
+
+# Prints the key: entry of a cache step (including its continuation line).
+_cache_key() {
+	_step_block "$@" | awk '
+		/^ +key:/ { k = 1; print; next }
+		k && /^ +[a-z-]+:/ { exit }
+		k && /^ +#/ { exit }
+		k { print }
+	'
+}
+
+@test "reusable-quality-lint: mypy-cache defaults to true" {
+	run awk '/^      mypy-cache:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
+		"$WORKFLOW"
+	assert_success
+	assert_output --partial "type: boolean"
+	assert_output --partial "default: true"
+	assert_output --partial "required: false"
+}
+
+@test "reusable-quality-lint: mypy cache is restored before lint and saved after it" {
+	run awk '
+		/^      - name: Restore mypy cache$/ { restore = NR }
+		/^      - name: Run lintro quality checks$/ { lint = NR }
+		/^      - name: Save mypy cache$/ { save = NR }
+		END { exit !(restore && lint && save && restore < lint && lint < save) }
+	' "$WORKFLOW"
+	assert_success
+}
+
+@test "reusable-quality-lint: mypy cache steps are gated, pinned and non-fatal" {
+	run _step_block "$WORKFLOW" "Restore mypy cache" "      "
+	assert_success
+	assert_output --partial "if: inputs.mypy-cache"
+	assert_output --partial "continue-on-error: true"
+	assert_output --regexp "uses: actions/cache/restore@[0-9a-f]{40} "
+	assert_output --partial 'path: ${{ runner.temp }}/lintro-mypy-cache'
+
+	# always(): a run where mypy timed out still saves the modules it finished.
+	run _step_block "$WORKFLOW" "Save mypy cache" "      "
+	assert_success
+	assert_output --partial "if: always() && inputs.mypy-cache && steps.quality.outcome != 'skipped'"
+	assert_output --partial "continue-on-error: true"
+	assert_output --regexp "uses: actions/cache/save@[0-9a-f]{40} "
+	assert_output --partial 'path: ${{ runner.temp }}/lintro-mypy-cache'
+}
+
+# The save key must be the restore key, or a run's save never matches the
+# next run's restore-keys prefix.
+@test "reusable-quality-lint: mypy cache save key matches the restore key" {
+	local restore save
+	restore="$(_cache_key "$WORKFLOW" "Restore mypy cache" "      ")"
+	save="$(_cache_key "$WORKFLOW" "Save mypy cache" "      ")"
+	[[ -n "$restore" ]]
+	assert_equal "$save" "$restore"
+	[[ "$restore" == *'run_id'* && "$restore" == *'run_attempt'* ]]
+	[[ "$restore" == *'inputs.working-directory'* && "$restore" == *'inputs.lintro-image'* ]]
+}
+
+@test "reusable-quality-lint: lint step hands the cache directory to the container" {
+	run _step_block "$WORKFLOW" "Run lintro quality checks" "      "
+	assert_success
+	assert_output --partial "MYPY_CACHE_HOST_DIR: \${{ inputs.mypy-cache && format('{0}/lintro-mypy-cache', runner.temp) || '' }}"
+}
+
+@test "reusable-quality-lint: run-quality action persists the mypy cache too" {
+	local action="${PROJECT_ROOT}/.github/actions/run-quality/action.yml"
+	run awk '/^  mypy-cache:$/{show=1;next} show&&/^  [a-z]/ {exit} show{print}' "$action"
+	assert_success
+	assert_output --partial 'default: "true"'
+	run awk '
+		/^    - name: Restore mypy cache$/ { restore = NR }
+		/^    - name: Run lintro quality checks$/ { lint = NR }
+		/^    - name: Save mypy cache$/ { save = NR }
+		END { exit !(restore && lint && save && restore < lint && lint < save) }
+	' "$action"
+	assert_success
+	run _step_block "$action" "Run lintro quality checks" "    "
+	assert_output --partial "MYPY_CACHE_HOST_DIR:"
+	assert_output --partial "format('{0}/lintro-mypy-cache', runner.temp)"
+	run _step_block "$action" "Save mypy cache" "    "
+	assert_output --partial "always()"
+	assert_equal "$(_cache_key "$action" "Save mypy cache" "    ")" \
+		"$(_cache_key "$action" "Restore mypy cache" "    ")"
+}

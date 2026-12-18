@@ -329,3 +329,80 @@ EOF
 	assert_file_contains_literal "$GITHUB_OUTPUT" "lintro-version=1.2.3"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "status=passed"
 }
+
+# A fresh container on a fresh checkout discards mypy's .mypy_cache, so every
+# run type-checked the whole tree cold and timed out on slow runners (#1955).
+# The caller persists a host directory; the script mounts it and points mypy
+# at it through MYPY_CACHE_DIR, which overrides any configured cache_dir.
+@test "run-lintro-docker.sh check mounts MYPY_CACHE_HOST_DIR and exports MYPY_CACHE_DIR" {
+	mock_command_record docker ""
+	mkdir -p "${BATS_TEST_TMPDIR}/ws"
+	cd "${BATS_TEST_TMPDIR}/ws" || exit 1
+	local cache_dir="${BATS_TEST_TMPDIR}/mypy-cache"
+
+	run env STEP=check LINTRO_IMAGE=img:tag MAP_HOST_USER=false \
+		MYPY_CACHE_HOST_DIR="${cache_dir}" bash "${SCRIPT}"
+
+	assert_success
+	local calls="${BATS_TEST_TMPDIR}/mock_calls_docker"
+	assert_file_contains_literal "${calls}" "-v ${cache_dir}:/lintro-cache/mypy"
+	assert_file_contains_literal "${calls}" "-e MYPY_CACHE_DIR=/lintro-cache/mypy"
+}
+
+# Created by the script (the runner user) before docker run: a directory that
+# docker creates for a missing bind source is root-owned, and the --user-mapped
+# container could not write the cache into it.
+@test "run-lintro-docker.sh check creates a missing MYPY_CACHE_HOST_DIR" {
+	mock_command_record docker ""
+	mkdir -p "${BATS_TEST_TMPDIR}/ws"
+	cd "${BATS_TEST_TMPDIR}/ws" || exit 1
+	local cache_dir="${BATS_TEST_TMPDIR}/nested/mypy-cache"
+
+	run env STEP=check LINTRO_IMAGE=img:tag MAP_HOST_USER=false \
+		MYPY_CACHE_HOST_DIR="${cache_dir}" bash "${SCRIPT}"
+
+	assert_success
+	assert_dir_exists "${cache_dir}"
+}
+
+@test "run-lintro-docker.sh check omits the mypy cache when MYPY_CACHE_HOST_DIR is unset" {
+	mock_command_record docker ""
+	mkdir -p "${BATS_TEST_TMPDIR}/ws"
+	cd "${BATS_TEST_TMPDIR}/ws" || exit 1
+
+	run env -u MYPY_CACHE_HOST_DIR STEP=check LINTRO_IMAGE=img:tag MAP_HOST_USER=false \
+		bash "${SCRIPT}"
+
+	assert_success
+	run grep -qF -- "MYPY_CACHE_DIR" "${BATS_TEST_TMPDIR}/mock_calls_docker"
+	assert_failure
+	run grep -qF -- "/lintro-cache/mypy" "${BATS_TEST_TMPDIR}/mock_calls_docker"
+	assert_failure
+}
+
+@test "run-lintro-docker.sh check rejects a relative MYPY_CACHE_HOST_DIR" {
+	mock_command_record docker ""
+	mkdir -p "${BATS_TEST_TMPDIR}/ws"
+	cd "${BATS_TEST_TMPDIR}/ws" || exit 1
+
+	run env STEP=check LINTRO_IMAGE=img:tag MAP_HOST_USER=false \
+		MYPY_CACHE_HOST_DIR=relative/cache bash "${SCRIPT}"
+
+	assert_failure
+	assert_equal "2" "$status"
+	assert_output --partial "MYPY_CACHE_HOST_DIR must be an absolute path"
+	[[ ! -e "${BATS_TEST_TMPDIR}/ws/relative/cache" ]]
+}
+
+@test "run-lintro-docker.sh format ignores MYPY_CACHE_HOST_DIR" {
+	mock_command_record docker ""
+	mkdir -p "${BATS_TEST_TMPDIR}/ws"
+	cd "${BATS_TEST_TMPDIR}/ws" || exit 1
+
+	run env STEP=format LINTRO_IMAGE=img:tag \
+		MYPY_CACHE_HOST_DIR="${BATS_TEST_TMPDIR}/mypy-cache" bash "${SCRIPT}"
+
+	assert_success
+	run grep -qF -- "MYPY_CACHE_DIR" "${BATS_TEST_TMPDIR}/mock_calls_docker"
+	assert_failure
+}
