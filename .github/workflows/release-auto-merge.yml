@@ -1,33 +1,42 @@
 # SPDX-License-Identifier: MIT
 # For license details, see the repository root LICENSE file.
 ---
-# Auto-merge a version PR that only releases tool-pin bumps (#1946).
+# Merge a version PR that only releases managed tool-pin bumps (#1946).
 #
-# Release PRs carry the needs-external-canary label (release-version-pr.yml),
-# so the External Consumer Canary runs the full fixture set on them. When such
-# a run completes, scripts/ci/release/tool-pin-release-gate.py checks that:
-# the canary recorded a full pass for this exact head (its "external canary
-# verdict" notice; a skipped or canary-informational run never emits it), the
-# head is the release bot's one open version PR, and every commit it releases
-# is a Renovate fix(deps) commit whose diff changes only version and digest
-# tokens. Then the release App arms squash auto-merge bound to that head, and
-# GitHub still waits for every required check and resolved thread. Patch and
-# minor releases qualify alike; any other commit keeps the merge manual.
+# Version PRs carry the needs-external-canary label (release-version-pr.yml),
+# so the External Consumer Canary runs the full fixture set on them, and the
+# All Checks Gate waits for it. When either completes for a release/ branch,
+# scripts/ci/release/tool-pin-release-gate.py verifies, read-only:
+# GitHub reports the PR clean; the latest canary run for the head recorded a
+# full pass ("external canary verdict"); the PR is exactly one verified
+# release-bot commit on the default branch's current tip; and every commit
+# released since the last tag is a merged, verified Renovate PR that only
+# swaps versions or digests in managed tool-pin locations
+# (scripts/ci/release/tool_pin_rules.py). Patch and minor releases qualify.
+#
+# tool-pin-release-write.py merge then re-reads the default-branch tip and
+# the PR head immediately
+# before a squash merge with --match-head-commit, which GitHub refuses when
+# the head moved. Nothing is left armed, so no later refresh can inherit an
+# armed state; GitHub still enforces every ruleset requirement on the merge
+# (required checks, resolved threads). disarm turns off auto-merge that
+# someone else left on an ineligible version PR. A main push between the
+# re-read and the merge call is the one remaining window; only a ruleset
+# requiring up-to-date branches closes it fully (owner decision).
+#
+# The job does not join the release-version-pr concurrency group: a queued
+# job there replaces a pending release run, which would drop a refresh.
 #
 # workflow_run runs only the default-branch definition and scripts; nothing
 # from the pull request is checked out or executed.
-name: Release - Auto-merge Tool-pin Releases
+name: Release - Merge Tool-pin Releases
 
 'on':
   workflow_run:
-    workflows: [External Consumer Canary]
+    workflows: [All Checks Gate, External Consumer Canary]
     types: [completed]
 
 permissions: {}
-
-concurrency:
-  group: release-auto-merge-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
 
 env:
   # GitHub API and the default-branch checkout only.
@@ -40,15 +49,20 @@ env:
   # lgtm-ci-egress-presets:end
 
 jobs:
-  arm:
-    name: Arm auto-merge for a tool-pin-only release
+  release:
+    name: Merge a tool-pin-only version PR
+    # Any conclusion: a red or stale state may need auto-merge turned off.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.event == 'pull_request'
+      github.event.workflow_run.event == 'pull_request'
       && startsWith(github.event.workflow_run.head_branch, 'release/')
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    # One decision at a time; a pending run is replaced by a newer one,
+    # which re-reads everything.
+    concurrency:
+      group: release-tool-pin-merge-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       # Check out the gate script from the default branch
       contents: read
@@ -56,7 +70,7 @@ jobs:
       actions: read
       # Read the canary job's verdict annotation
       checks: read
-      # Find the version PR for the canary's head
+      # Find and read the version PR and the released PRs
       pull-requests: read
     steps:
       - name: Harden runner
@@ -418,35 +432,44 @@ jobs:
           sparse-checkout: scripts/ci/
           persist-credentials: false
 
-      - name: Decide whether the release is tool pins only
+      - name: Check the version PR
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          RELEASE_BOT_LOGINS: lgtm-release-bot[bot]
-          PIN_AUTHORS: renovate[bot]
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_BOT: lgtm-release-bot[bot]
+          PIN_AUTHOR: renovate[bot]
+          RELEASE_FILES: CHANGELOG.md
         run: python3 -I scripts/ci/release/tool-pin-release-gate.py
 
       - name: Create release App token
         id: app-token
-        if: steps.gate.outputs.eligible == 'true'
+        if: steps.gate.outputs.action == 'merge' || steps.gate.outputs.action == 'disarm'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          # Auto-merge needs both; keep them literal so the token never
-          # inherits everything the App holds.
+          # Merging and auto-merge changes need both; keep them literal so
+          # the token never inherits everything the App holds.
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Recheck harden-runner agent before Enable auto-merge
+      - name: Turn off auto-merge on an ineligible version PR
+        if: steps.gate.outputs.action == 'disarm'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.gate.outputs.pr-number }}
+        run: python3 -I scripts/ci/release/tool-pin-release-write.py disarm
+
+      - name: Recheck harden-runner agent before Merge version PR
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success'
-          && (steps.gate.outputs.eligible == 'true') }}
+          && (steps.gate.outputs.action == 'merge') }}
         timeout-minutes: 1
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -541,14 +564,19 @@ jobs:
           fi
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
-      - name: Enable auto-merge
-        if: steps.gate.outputs.eligible == 'true'
+
+      - name: Merge version PR
+        if: steps.gate.outputs.action == 'merge'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR_NUMBER: ${{ steps.gate.outputs.pr-number }}
-          # GitHub refuses the merge if the head moved after the canary.
+          # Re-read right before merging: the default-branch tip must still be
+          # the version commit's parent, and the PR head the checked head.
+          BASE_SHA: ${{ steps.gate.outputs.base-sha }}
           HEAD_SHA: ${{ steps.gate.outputs.head-sha }}
-        run: bash scripts/ci/release/enable-auto-merge.sh
+        run: python3 -I scripts/ci/release/tool-pin-release-write.py merge
 
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

@@ -110,7 +110,7 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
         "Publish version PR from the validated head",
     ),
     ("reusable-release-version-pr.yml", "version-pr", "Enable auto-merge"),
-    ("release-auto-merge.yml", "arm", "Enable auto-merge"),
+    ("release-auto-merge.yml", "release", "Merge version PR"),
     (
         "reusable-sbom-release-upload.yml",
         "upload-release-assets",
@@ -191,6 +191,11 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
         "notify",
         "Notify main workflow failure",
     ): "files an issue; 'gh pr merge --disable-auto' is advice in its text",
+    (
+        "release-auto-merge.yml",
+        "release",
+        "Turn off auto-merge on an ineligible version PR",
+    ): "only turns auto-merge off (gh pr merge --disable-auto); publishes nothing",
     **{
         (workflow, job, name): _PR_COMMENT
         for workflow, job, names in (
@@ -300,6 +305,8 @@ PUBLISH_PRIMITIVES: dict[str, re.Pattern[str]] = {
         ),
         "gh release write": rf"{_GH}\s+release\s+(?:create|upload|edit|delete)\b",
         "gh pr create/merge": rf"{_GH}\s+pr\s+(?:create|merge)\b",
+        # Python argv lists: ["pr", "merge", ...] passed to a gh wrapper.
+        "gh pr create/merge (Python argv)": r"[\"']pr[\"']\s*,\s*[\"'](?:create|merge)[\"']",
         "gh repo create/delete": rf"{_GH}\s+repo\s+(?:create|delete)\b",
         "git push": rf"{_tool('git')}\s+push\b",
         "npm publish": rf"{_tool('npm')}\s+publish\b",

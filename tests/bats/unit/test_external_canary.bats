@@ -1283,6 +1283,18 @@ EOF
 	assert_success
 }
 
+@test "external-canary: passed_gates lists only gates that passed, never not_applicable ones (#1946)" {
+	local rows
+	rows="$(printf 'python.yml\tnot_applicable\t\tp\nrust.yml\tnot_applicable\t\tp\n')"
+	ROWS="$rows" run bash "$CANARY_EVAL" "passed_gates <<<\"\$ROWS\""
+	assert_success
+	assert_output ""
+	rows="$(printf 'python.yml\tsuccess\t\tp\nrust.yml\tnot_applicable\t\tp\nverify-negative.yml\tfailure\t\tq\n')"
+	ROWS="$rows" run bash "$CANARY_EVAL" "passed_gates <<<\"\$ROWS\""
+	assert_success
+	assert_output "python.yml"
+}
+
 @test "external-canary: failed_gates counts removed_by_candidate for any role and skips not_applicable gates" {
 	local rows
 	rows="$(printf 'python.yml\tnot_applicable\t\tp\nverify-negative.yml\tremoved_by_candidate\t\tp\nrelease-version-pr.yml\tremoved_by_candidate\t\tp\nverify-negative.yml\tvia_probe\t\tq\n')"

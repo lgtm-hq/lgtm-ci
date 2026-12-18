@@ -259,26 +259,39 @@ the canary like any inconclusive gate: it is never a pass.
 ## Tool-pin releases merge themselves (#1946)
 
 Every lgtm-ci version PR carries the `needs-external-canary` label, so the
-canary runs the full fixture set on it. A full run with no gate failure ends
-with one notice, `external canary verdict: pass <sha>`. A skipped run, or one
-whose failures the `canary-informational` label waived, never emits it.
+canary runs the full fixture set on it. A full run in which at least one gate
+passed and none failed ends with one notice, `external canary verdict: pass
+<sha>`. A skipped run, a run whose failures the `canary-informational` label
+waived, and a run where every gate was `not_applicable` never emit it.
 
-`release-auto-merge.yml` runs when a canary run completes. It arms squash
-auto-merge, bound to the canary's head, only when all of these hold:
+`release-auto-merge.yml` runs whenever the All Checks Gate (which waits for
+the canary) or the canary completes for a same-repository `release/` branch.
+Its read-only check passes only when all of these hold:
 
-- the canary run succeeded on a pull request for that head and carries the
-  pass verdict for it;
-- the head is the release bot's one open version PR on a `release/` branch;
-- every commit the PR releases since the latest tag is a `fix(deps)` commit
-  by Renovate whose diff changes nothing but version and digest tokens (a lock
-  file only beside its manifest).
+- GitHub reports the version PR `clean`, and it is the release bot's one open
+  version PR into the default branch.
+- The latest canary run for its head carries the pass verdict for that head.
+- The PR is exactly one commit on the default branch's **current** tip: a
+  GitHub-verified release-bot commit touching only `CHANGELOG.md`.
+- Every commit on the default branch since the latest tag is the merge of one
+  Renovate PR whose commits are all Renovate's and verified. It changes only
+  managed tool-pin locations (`tool_pin_rules.py`: `versions.env` pins, the
+  lintro PyPI and image pins, the AI review CLI manifests and their lock
+  files, annotated action pins), by swapping versions or digests pairwise
+  with no downgrade. Lock files must stay on their registry hosts.
 
-Patch and minor releases qualify alike. GitHub auto-merge then still waits
-for every required check and resolved review thread. Any other commit, such
-as a `feat`, a non-dependency `fix` or a pin bump that edits other lines,
-leaves the version PR for a manual merge. The lintro AI-review default waits
-three hours after a lintro release before Renovate proposes it, so a burst of
-lintro fix-ups usually becomes one bump and one release.
+The merge step then re-reads the default-branch tip and the PR head and
+squash-merges bound to that head. Nothing is armed, so a later refresh of the
+version PR cannot inherit an auto-merge. GitHub still enforces every ruleset
+requirement. Auto-merge that someone left on a version PR that fails the check
+is turned off. Patch and minor releases qualify alike; any other release is
+merged by hand.
+
+One window remains: a push to the default branch between the re-read and the
+merge call. Only a ruleset that requires up-to-date branches closes it fully,
+which is an owner decision. The lintro PyPI pins wait three hours after a
+lintro release before Renovate proposes them, so a burst of fix-ups usually
+becomes one bump and one release.
 
 <!-- End guidance -->
 

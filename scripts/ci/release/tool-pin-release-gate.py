@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Decide whether a version PR may auto-merge: tool-pin bumps only (#1946).
+"""Decide whether a version PR only releases managed tool-pin bumps (#1946).
 
-Runs from release-auto-merge.yml after an External Consumer Canary run
-completes. It writes ``eligible=true`` (plus the PR number and head) only when
-all of these hold, and otherwise explains why not without failing:
+Read-only. It writes ``action=merge`` with the PR number, head
+and default-branch tip only when all of these hold; otherwise ``action=none``,
+or ``action=disarm`` when the version PR has auto-merge on:
 
-* the canary run concluded success on a pull request, for this exact head,
-  and its job carries the ``external canary verdict`` notice ``pass <head>``
-  (a full run with no gate failure; a skipped or waived run never emits it);
-* the head belongs to one open, same-repository version PR opened by the
-  release bot on a ``release/`` branch, titled ``chore(release): version X.Y.Z``;
-* every commit the PR releases (since the latest release tag, apart from the
-  bot's own version commit) is a ``fix(deps):`` commit by a pin author
-  (Renovate) whose diff changes nothing but version and digest tokens. A lock
-  file may change only beside its manifest in the same commit.
+* the head is the release bot's one open, same-repository version PR on a
+  ``release/`` branch, titled ``chore(release): version X.Y.Z``, and GitHub
+  reports it mergeable (``clean``);
+* the latest External Consumer Canary run for that head succeeded on a pull
+  request and its job carries the ``external canary verdict`` notice
+  ``pass <head>``;
+* the PR is exactly one commit on top of the default branch's current tip: a
+  verified release-bot commit (committer web-flow) touching only release files;
+* every commit on the default branch since the latest release tag came from a
+  merged Renovate PR whose commits are all Renovate's and verified, and
+  changes only managed tool-pin locations by swapping versions or digests
+  (``tool_pin_rules.py``).
 
-Patch and minor releases qualify alike. GitHub auto-merge then still waits for
-every required check. Uses ``gh api`` with GH_TOKEN (read-only scopes).
+A separate write script (tool-pin-release-write) performs the merge or disarm.
 
 Usage:
     python3 scripts/ci/release/tool-pin-release-gate.py
@@ -27,184 +29,35 @@ Usage:
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
-import posixpath
 import re
 import subprocess
 import sys
-from collections import Counter
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-CANARY_WORKFLOW = ".github/workflows/external-consumer-canary.yml"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+rules = importlib.import_module("tool_pin_rules")
+
+CANARY_WORKFLOW = "external-consumer-canary.yml"
 CANARY_JOB = "🐤 External Consumer Canary"
 VERDICT_TITLE = "external canary verdict"
 SHA = re.compile(r"[0-9a-f]{40}")
 PIN_TITLE = re.compile(r"fix\(deps\): \S")
 RELEASE_TITLE = re.compile(r"chore\(release\): version \d+\.\d+\.\d+")
-# Version and digest tokens a pin bump may change: sha256 digests, 40/64-hex
-# commit or content digests, and dotted versions (optionally v-prefixed, with
-# a pre-release or build suffix).
-PIN_TOKEN = re.compile(
-    r"sha256:[0-9a-f]{64}"
-    r"|(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"
-    r"|(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])"
-    r"|(?<![\w.])v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.]+)?(?![\w.])",
-)
-LOCKFILE_MANIFESTS = {"uv.lock": "pyproject.toml", "package-lock.json": "package.json"}
+WEB_FLOW = "web-flow"
+# GitHub's compare and commit endpoints truncate at these sizes.
+MAX_FILES = 300
+MAX_PR_COMMITS = 250
 
 Api = Callable[[str], Any]
 
 
-@dataclass(frozen=True)
-class ChangedFile:
-    """One file a commit changes, with its unified diff when GitHub sends it."""
-
-    path: str
-    patch: str | None
-
-
-@dataclass(frozen=True)
-class Commit:
-    """One released commit."""
-
-    sha: str
-    title: str
-    author: str
-    files: tuple[ChangedFile, ...]
-
-
-def normalize(line: str) -> str:
-    """Replace every version and digest token with a placeholder."""
-    return PIN_TOKEN.sub("<pin>", line)
-
-
-def pin_only(patch: str) -> bool:
-    """Return whether a diff changes only version and digest tokens.
-
-    Args:
-        patch: Unified diff hunks of one file.
-
-    Returns:
-        True when the removed and added lines are equal once tokens are
-        normalized, and at least one line changed.
-    """
-    removed: list[str] = []
-    added: list[str] = []
-    for line in patch.splitlines():
-        if line.startswith("-") and not line.startswith("---"):
-            removed.append(line[1:])
-        elif line.startswith("+") and not line.startswith("+++"):
-            added.append(line[1:])
-    if not removed or removed == added:
-        return False
-    return Counter(map(normalize, removed)) == Counter(map(normalize, added))
-
-
-def commit_problems(commit: Commit, pin_authors: frozenset[str]) -> list[str]:
-    """Return why a released commit is not a managed tool-pin bump.
-
-    Args:
-        commit: The commit.
-        pin_authors: Logins allowed to author tool-pin bumps.
-
-    Returns:
-        Reasons; empty when the commit qualifies.
-    """
-    short = commit.sha[:8]
-    problems: list[str] = []
-    if not PIN_TITLE.match(commit.title):
-        problems.append(f"{short} is not a fix(deps) commit: {commit.title!r}")
-    if commit.author not in pin_authors:
-        problems.append(
-            f"{short} is by {commit.author or 'an unknown author'}, not a pin author"
-        )
-    if not commit.files:
-        problems.append(f"{short} changes no files")
-    paths = {changed.path for changed in commit.files}
-    for changed in commit.files:
-        manifest_name = LOCKFILE_MANIFESTS.get(posixpath.basename(changed.path))
-        if manifest_name is not None:
-            manifest = posixpath.join(posixpath.dirname(changed.path), manifest_name)
-            if manifest not in paths:
-                problems.append(f"{short} changes {changed.path} without {manifest}")
-            continue
-        if changed.patch is None:
-            problems.append(f"{short} {changed.path}: no diff to verify")
-        elif not pin_only(changed.patch):
-            problems.append(
-                f"{short} {changed.path} changes more than version or digest tokens"
-            )
-    return problems
-
-
-def decide(
-    commits: Iterable[Commit],
-    release_bots: frozenset[str],
-    pin_authors: frozenset[str],
-) -> list[str]:
-    """Return why the release may not auto-merge; empty means it may.
-
-    Args:
-        commits: Commits between the latest release tag and the PR head.
-        release_bots: Logins of the release bot.
-        pin_authors: Logins allowed to author tool-pin bumps.
-
-    Returns:
-        Reasons; empty when every released commit is a tool-pin bump.
-    """
-    released = [
-        commit
-        for commit in commits
-        if not (commit.author in release_bots and RELEASE_TITLE.fullmatch(commit.title))
-    ]
-    if not released:
-        return ["the version PR releases no commits"]
-    return [
-        problem
-        for commit in released
-        for problem in commit_problems(commit, pin_authors)
-    ]
-
-
-def canary_passed(annotations: Iterable[dict[str, Any]], head: str) -> bool:
-    """Return whether the canary job annotated a pass for ``head``."""
-    return any(
-        item.get("title") == VERDICT_TITLE
-        and item.get("annotation_level") == "notice"
-        and str(item.get("message", "")).strip() == f"pass {head}"
-        for item in annotations
-    )
-
-
-def pr_problems(
-    pr: dict[str, Any], head: str, repo: str, release_bots: frozenset[str]
-) -> list[str]:
-    """Return why a pull request is not this head's version PR."""
-    checks = [
-        (pr.get("state") == "open", "is not open"),
-        ((pr.get("head") or {}).get("sha") == head, "head is not the canary's commit"),
-        (
-            str((pr.get("head") or {}).get("ref", "")).startswith("release/"),
-            "is not on a release/ branch",
-        ),
-        (
-            ((pr.get("head") or {}).get("repo") or {}).get("full_name") == repo,
-            "comes from another repository",
-        ),
-        (
-            (pr.get("user") or {}).get("login") in release_bots,
-            "was not opened by the release bot",
-        ),
-        (
-            bool(RELEASE_TITLE.fullmatch(str(pr.get("title", "")))),
-            "is not titled chore(release): version X.Y.Z",
-        ),
-    ]
-    return [f"#{pr.get('number')} {reason}" for ok, reason in checks if not ok]
+class Refused(Exception):
+    """A check failed; the message says which."""
 
 
 def gh_api(path: str) -> Any:
@@ -218,103 +71,197 @@ def gh_api(path: str) -> Any:
     return json.loads(result.stdout)
 
 
-def released_commits(api: Api, repo: str, head: str) -> list[Commit]:
-    """Return the commits between the latest release tag and ``head``."""
-    tag = api(f"repos/{repo}/releases/latest")["tag_name"]
-    compare = api(f"repos/{repo}/compare/{tag}...{head}")
-    commits = []
-    for item in compare.get("commits", []):
-        detail = api(f"repos/{repo}/commits/{item['sha']}")
-        commits.append(
-            Commit(
-                sha=item["sha"],
-                title=str(item["commit"]["message"]).split("\n", 1)[0],
-                author=str((item.get("author") or {}).get("login", "")),
-                files=tuple(
-                    ChangedFile(path=entry["filename"], patch=entry.get("patch"))
-                    for entry in detail.get("files", [])
-                ),
-            ),
-        )
-    return commits
+def require(ok: object, reason: str) -> None:
+    """Raise Refused with ``reason`` unless ``ok``."""
+    if not ok:
+        raise Refused(reason)
 
 
-def evaluate(api: Api, env: dict[str, str]) -> tuple[list[str], int | None]:
-    """Run every check; return (reasons, PR number). No reasons means eligible."""
-    repo, head, run_id = env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["RUN_ID"]
-    release_bots = frozenset(env["RELEASE_BOT_LOGINS"].split(","))
-    pin_authors = frozenset(env["PIN_AUTHORS"].split(","))
-    if not SHA.fullmatch(head) or not run_id.isdigit():
-        return ["HEAD_SHA or RUN_ID is malformed"], None
-    run = api(f"repos/{repo}/actions/runs/{run_id}")
-    if (
-        run.get("conclusion"),
-        run.get("event"),
-        run.get("head_sha"),
-        run.get("path"),
-    ) != (
-        "success",
-        "pull_request",
-        head,
-        CANARY_WORKFLOW,
-    ):
-        return [
-            "the canary run is not a successful pull_request run of this head"
-        ], None
-    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest").get("jobs", [])
-    job = next((item for item in jobs if item.get("name") == CANARY_JOB), None)
-    if job is None or job.get("conclusion") != "success":
-        return ["the canary job did not succeed"], None
-    check_run = str(job.get("check_run_url", "")).rsplit("/", 1)[-1]
-    annotations = api(f"repos/{repo}/check-runs/{check_run}/annotations?per_page=100")
-    if not canary_passed(annotations, head):
-        return [
-            f"the canary did not record a full pass for {head} (skipped or waived)"
-        ], None
-    prs = [
-        pr
-        for pr in api(f"repos/{repo}/commits/{head}/pulls")
-        if not pr_problems(pr, head, repo, release_bots)
-    ]
-    if len(prs) != 1:
-        return [
-            f"{len(prs)} open version PRs from the release bot have this head"
-        ], None
+def verified_by(detail: dict[str, Any], author: str) -> bool:
+    """Return whether a commit is GitHub-signed (web-flow) and by ``author``."""
+    commit = detail.get("commit") or {}
     return (
-        decide(released_commits(api, repo, head), release_bots, pin_authors),
-        prs[0]["number"],
+        (detail.get("author") or {}).get("login") == author
+        and (detail.get("committer") or {}).get("login") == WEB_FLOW
+        and (commit.get("verification") or {}).get("verified") is True
     )
 
 
+def version_pr(api: Api, env: dict[str, str], head: str) -> dict[str, Any]:
+    """Return the release bot's single open version PR at ``head``."""
+    repo = env["GITHUB_REPOSITORY"]
+    found = [
+        pr
+        for pr in api(f"repos/{repo}/commits/{head}/pulls")
+        if pr.get("state") == "open"
+        and (pr.get("head") or {}).get("sha") == head
+        and str((pr.get("head") or {}).get("ref", "")).startswith("release/")
+        and ((pr.get("head") or {}).get("repo") or {}).get("full_name") == repo
+        and (pr.get("base") or {}).get("ref") == env["DEFAULT_BRANCH"]
+        and (pr.get("user") or {}).get("login") == env["RELEASE_BOT"]
+        and RELEASE_TITLE.fullmatch(str(pr.get("title", "")))
+    ]
+    require(
+        len(found) == 1,
+        f"{len(found)} open version PRs from the release bot have head {head}",
+    )
+    return found[0]
+
+
+def check_canary(api: Api, repo: str, head: str) -> None:
+    """Require a full canary pass recorded for ``head``."""
+    runs = api(
+        f"repos/{repo}/actions/workflows/{CANARY_WORKFLOW}/runs"
+        f"?head_sha={head}&event=pull_request&per_page=1",
+    ).get("workflow_runs", [])
+    require(
+        runs and runs[0].get("conclusion") == "success",
+        "the latest canary run for this head did not succeed",
+    )
+    jobs = api(f"repos/{repo}/actions/runs/{runs[0]['id']}/jobs?filter=latest").get(
+        "jobs", []
+    )
+    job = next((item for item in jobs if item.get("name") == CANARY_JOB), None)
+    require(
+        job and job.get("conclusion") == "success", "the canary job did not succeed"
+    )
+    check_run = str(job.get("check_run_url", "")).rsplit("/", 1)[-1]
+    notes = api(f"repos/{repo}/check-runs/{check_run}/annotations?per_page=100")
+    require(
+        any(
+            n.get("title") == VERDICT_TITLE
+            and n.get("annotation_level") == "notice"
+            and str(n.get("message", "")).strip() == f"pass {head}"
+            for n in notes
+        ),
+        f"the canary did not record a full pass for {head} (skipped, waived or nothing applicable)",
+    )
+
+
+def check_version_commit(api: Api, env: dict[str, str], head: str, tip: str) -> None:
+    """Require exactly one verified release-bot commit on top of ``tip``."""
+    repo = env["GITHUB_REPOSITORY"]
+    compare = api(f"repos/{repo}/compare/{tip}...{head}")
+    require(
+        compare.get("ahead_by") == 1 and compare.get("behind_by") == 0,
+        f"the version PR is not exactly one commit on the current {env['DEFAULT_BRANCH']} tip",
+    )
+    detail = api(f"repos/{repo}/commits/{head}")
+    require(
+        [p.get("sha") for p in detail.get("parents", [])] == [tip],
+        "the version commit's parent is not the current tip",
+    )
+    require(
+        verified_by(detail, env["RELEASE_BOT"]),
+        "the version commit is not a verified release-bot commit",
+    )
+    require(
+        RELEASE_TITLE.fullmatch(str(detail["commit"]["message"]).split("\n", 1)[0]),
+        "the version commit is not titled chore(release): version X.Y.Z",
+    )
+    allowed = set(env["RELEASE_FILES"].split(","))
+    files = {entry["filename"] for entry in detail.get("files", [])}
+    require(
+        files and files <= allowed,
+        f"the version commit touches {sorted(files - allowed) or 'nothing'}, not only {sorted(allowed)}",
+    )
+
+
+def check_released_commit(api: Api, env: dict[str, str], item: dict[str, Any]) -> None:
+    """Require one released commit to be a verified Renovate tool-pin bump."""
+    repo, sha, author = env["GITHUB_REPOSITORY"], item["sha"], env["PIN_AUTHOR"]
+    short = sha[:8]
+    title = str(item["commit"]["message"]).split("\n", 1)[0]
+    require(PIN_TITLE.match(title), f"{short} is not a fix(deps) commit: {title!r}")
+    detail = api(f"repos/{repo}/commits/{sha}")
+    require(verified_by(detail, author), f"{short} is not a verified {author} commit")
+    files = detail.get("files", [])
+    require(0 < len(files) < MAX_FILES, f"{short} lists {len(files)} files")
+    pulls = [
+        pr
+        for pr in api(f"repos/{repo}/commits/{sha}/pulls")
+        if pr.get("merge_commit_sha") == sha and pr.get("merged_at")
+    ]
+    require(
+        len(pulls) == 1 and (pulls[0].get("user") or {}).get("login") == author,
+        f"{short} is not the merge of one {author} PR",
+    )
+    commits = api(f"repos/{repo}/pulls/{pulls[0]['number']}/commits?per_page=100")
+    require(
+        0 < len(commits) < MAX_PR_COMMITS,
+        f"{short}: PR #{pulls[0]['number']} lists {len(commits)} commits",
+    )
+    for commit in commits:
+        require(
+            verified_by(commit, author),
+            f"{short}: PR #{pulls[0]['number']} has a commit not verified as {author}'s",
+        )
+    paths = {entry["filename"] for entry in files}
+    problems = [
+        problem
+        for entry in files
+        for problem in rules.file_problems(entry["filename"], entry.get("patch"), paths)
+    ]
+    require(not problems, f"{short}: {problems[0]}" if problems else "")
+
+
+def check(api: Api, env: dict[str, str]) -> dict[str, str]:
+    """Run every check; return the outputs to write."""
+    repo, head, default = (
+        env["GITHUB_REPOSITORY"],
+        env["HEAD_SHA"],
+        env["DEFAULT_BRANCH"],
+    )
+    require(SHA.fullmatch(head), "HEAD_SHA is malformed")
+    pr = version_pr(api, env, head)
+    outputs = {"pr-number": str(pr["number"]), "head-sha": head}
+    try:
+        pr = api(f"repos/{repo}/pulls/{pr['number']}")
+        require(
+            pr.get("mergeable_state") == "clean",
+            f"GitHub reports the PR {pr.get('mergeable_state')!r}, not clean",
+        )
+        check_canary(api, repo, head)
+        tip = api(f"repos/{repo}/git/ref/heads/{default}")["object"]["sha"]
+        check_version_commit(api, env, head, tip)
+        tag = api(f"repos/{repo}/releases/latest")["tag_name"]
+        compare = api(f"repos/{repo}/compare/{tag}...{tip}")
+        released = compare.get("commits", [])
+        require(released, f"nothing on {default} since {tag}")
+        require(
+            compare.get("total_commits") == len(released),
+            "the compare listing is truncated",
+        )
+        for item in released:
+            check_released_commit(api, env, item)
+    except Refused as err:
+        print(f"::notice title=tool-pin release::not merging: {err}")
+        return outputs | {"action": "disarm" if pr.get("auto_merge") else "none"}
+    return outputs | {"action": "merge", "base-sha": tip}
+
+
 def main(api: Api = gh_api) -> int:
-    """Write the decision to GITHUB_OUTPUT and the step summary."""
+    """Write the decision; a refusal is a notice, never a red job."""
     env = {
         key: os.environ.get(key, "")
         for key in (
             "GITHUB_REPOSITORY",
             "HEAD_SHA",
-            "RUN_ID",
-            "RELEASE_BOT_LOGINS",
-            "PIN_AUTHORS",
+            "DEFAULT_BRANCH",
+            "RELEASE_BOT",
+            "PIN_AUTHOR",
+            "RELEASE_FILES",
         )
     }
-    reasons, number = evaluate(api, env)
-    eligible = not reasons and number is not None
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        print(f"eligible={'true' if eligible else 'false'}", file=output)
-        if eligible:
-            print(f"pr-number={number}", file=output)
-            print(f"head-sha={env['HEAD_SHA']}", file=output)
-    lines = (
-        [f"Version PR #{number} releases only tool-pin bumps; arming auto-merge."]
-        if eligible
-        else ["Not arming auto-merge:", *(f"- {reason}" for reason in reasons)]
-    )
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with Path(summary).open("a", encoding="utf-8") as handle:
-            print("## Tool-pin release auto-merge", "", *lines, sep="\n", file=handle)
-    print("\n".join(lines))
+    try:
+        outputs = check(api, env)
+    except Refused as err:
+        outputs = {"action": "none"}
+        print(f"::notice title=tool-pin release::not merging: {err}")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+        for key, value in outputs.items():
+            print(f"{key}={value}", file=handle)
+    print(f"tool-pin release: action={outputs['action']}")
     return 0
 
 

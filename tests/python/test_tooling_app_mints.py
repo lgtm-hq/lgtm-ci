@@ -482,7 +482,7 @@ def test_every_mint_job_here_is_held_or_mints_another_app(
         [
             "duplication-scan.yml:duplication-scan",
             "external-consumer-canary.yml:canary",
-            "release-auto-merge.yml:arm",
+            "release-auto-merge.yml:release",
             "runner-governor.yml:governor",
         ],
     )

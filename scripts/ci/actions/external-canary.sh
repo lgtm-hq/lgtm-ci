@@ -996,6 +996,18 @@ failed_gates() {
 	done < <(tr '\t' '\037')
 }
 
+# Print the gate workflows (stdin: result rows) whose verdict is pass. A run
+# where every gate is not_applicable passes nothing and earns no verdict (#1946).
+passed_gates() {
+	local file conclusion _url _name _error evidence _rest
+	while IFS=$'\x1f' read -r file conclusion _url _name _error evidence _rest; do
+		[[ -n "$file" ]] || continue
+		is_gate "$file" || continue
+		[[ "$(verdict_for "$file" "$conclusion" "$evidence")" == "pass" ]] && printf '%s\n' "$file"
+	done < <(tr '\t' '\037')
+	return 0
+}
+
 # Print the gate rows (stdin: result rows) whose verdict is inconclusive, as
 # workflow and conclusion. These block and no label can waive them.
 inconclusive_gates() {
@@ -1218,8 +1230,13 @@ main() {
 	# The one machine-readable pass verdict (#1946): release-auto-merge.yml
 	# reads it from this job's check-run annotations before it arms auto-merge
 	# on a version PR. Only a full run with no gate failure gets here; the
-	# skip, inactive-PR and canary-informational paths return before it.
-	github_annotation "::notice title=external canary verdict::pass ${sha}"
+	# skip, inactive-PR and canary-informational paths return before it, and
+	# a run where no gate actually passed (all not_applicable) gets none.
+	if [[ -n "$(passed_gates <<<"$results")" ]]; then
+		github_annotation "::notice title=external canary verdict::pass ${sha}"
+	else
+		log_info "no gate applied to ${sha}; no pass verdict"
+	fi
 	log_success "all applicable gates passed on ${FIXTURE_REPO}@${CANARY_BRANCH}"
 }
 
