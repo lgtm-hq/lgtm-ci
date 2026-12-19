@@ -14,7 +14,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 # dir containing only reusable-*.yml is safe.
 WORKFLOWS_DIR="${WORKFLOWS_DIR:-$REPO_ROOT/.github/workflows}"
 
-HARDEN_SHA='a0aec960f8e7f7f2a0335a089fb53d28a4bedeab' # v2.24.0
+HARDEN_SHA='2729a7c62761011636927c1fdd6ae297c79cf96c' # v2.24.1
 # Tag is parsed from the HARDEN_SHA comment so Renovate's one-line bump
 # stays the error-message SSoT (do not hardcode vX.Y.Z here).
 HARDEN_TAG="$(sed -nE "s/^HARDEN_SHA='[a-f0-9]{40}' # (v[0-9.]+).*/\1/p" "${BASH_SOURCE[0]}")"
