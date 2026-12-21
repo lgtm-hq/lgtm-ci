@@ -14,8 +14,9 @@ identity to the public Rekor log; github-attestation uses GitHub's private
 Sigstore instance (no public log); digest checks same-run SHA-256 digests only.
 auto picks keyless only for a confirmed public repository, github-attestation
 for a private or internal one, and fails when the visibility is unknown.
-MODE=report (reusable-sbom.yml's report mode) accepts only verification: auto
-and reaches public Sigstore only for an attestation from a confirmed public
+MODE=report or an empty MODE (reusable-sbom.yml's report mode) accepts only
+verification: auto, refuses create-attestation on an unconfirmed visibility and
+reaches public Sigstore only for an attestation from a confirmed public
 repository. Standard library only: run as `python3 -I` from the tooling checkout.
 """
 
@@ -132,7 +133,18 @@ def resolve_report() -> None:
             " leave it at auto in report mode",
         )
         raise CheckError
-    public = flag("CREATE_ATTESTATION", "false") and visibility() == "public"
+    attest = flag("CREATE_ATTESTATION", "false")
+    seen = visibility()
+    if attest and seen is None:
+        # actions/attest picks public Sigstore from visibility alone, so an
+        # unconfirmed payload must stop the job before it attests (#1960).
+        fail(
+            "create-attestation cannot confirm the repository visibility"
+            " (github.event.repository.visibility and .private are missing or"
+            " disagree); refusing to attest. Set create-attestation: false",
+        )
+        raise CheckError
+    public = attest and seen == "public"
     check_endpoints(
         os.environ.get("ALLOWED_ENDPOINTS", ""),
         public=public,
@@ -143,10 +155,14 @@ def resolve_report() -> None:
 def resolve_env() -> str:
     """Resolve the mode from the environment and check the caller's endpoints.
 
+    MODE is set by reusable-sbom.yml, where an empty value means report, as in
+    validate-sbom-mode.sh and the sbom job's condition; the uploader never sets
+    MODE, and an absent MODE means release-assets.
+
     Returns:
-        The concrete release mode, or '' in report mode (MODE=report).
+        The concrete release mode, or '' in report mode (MODE=report or empty).
     """
-    if os.environ.get("MODE", "release-assets") == "report":
+    if os.environ.get("MODE", "release-assets") in ("report", ""):
         resolve_report()
         return ""
     sign = flag("SIGN", "true")

@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
+# Bats isolates each test environment, including exported variables.
+# shellcheck disable=SC2030,SC2031
 # Purpose: Unit tests for scripts/ci/actions/generate-sbom-release-assets.sh
 
 load "../../../helpers/common"

@@ -171,7 +171,7 @@ _sleep_call_count() {
 }
 
 @test "sign-sbom-release-assets: fails when no sbom files present" {
-	rm -f "${SBOM_DIR}"/*
+	rm -f "${SBOM_DIR:?}"/*
 	_mock_cosign_bundle
 	run env SIGN=true bash "$SCRIPT"
 	assert_failure

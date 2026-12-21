@@ -166,6 +166,16 @@ def test_attest_failure_names_both_remedies(
         "github..com:443",
         "github.com..:443",
         "gith\u212aub.com:443",
+        # Round 2 P2: legacy IPv4 notations the system parser accepts.
+        "0x7f.0x1:443",
+        "0177.0.0.1:443",
+        "0177.1:443",
+        "2130706433:443",
+        "127.1:443",
+        "0x7f.0.0.1:443",
+        "1.2.3.0x4:443",
+        "0X7F.0X1:443",
+        "0x7f.0x1.:443",
     ],
 )
 def test_private_modes_refuse_ambiguous_or_public_endpoints(
@@ -182,11 +192,16 @@ def test_private_modes_refuse_ambiguous_or_public_endpoints(
 def test_private_modes_accept_exact_hosts(
     mode: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Exact names, any case, a trailing dot and newlines all pass."""
+    """Exact names, any case, a trailing dot and newlines all pass.
+
+    Hex-looking labels are fine where the last label is a real top-level domain.
+    """
     visible(monkeypatch, "private", "true")
     monkeypatch.setenv("VERIFICATION", "digest")
     monkeypatch.setenv(
-        "ALLOWED_ENDPOINTS", "github.com:443\nAPI.github.com.:443  mirror.example:8443"
+        "ALLOWED_ENDPOINTS",
+        "github.com:443\nAPI.github.com.:443  mirror.example:8443"
+        " 0x7f.example:443 mirror.0xcafe.io.:443",
     )
     assert_that(mode.resolve_env()).is_equal_to("digest")
 
@@ -222,7 +237,7 @@ def test_report_mode_refuses_any_verification_but_auto(
         (("public", "false"), "true", True),
         (("public", "false"), "false", False),
         (("private", "true"), "true", False),
-        (("public", ""), "true", False),
+        (("public", ""), "false", False),
     ],
 )
 def test_report_mode_reaches_public_sigstore_only_for_a_public_attestation(
@@ -244,6 +259,93 @@ def test_report_mode_reaches_public_sigstore_only_for_a_public_attestation(
             mode.resolve_env()
     monkeypatch.setenv("ALLOWED_ENDPOINTS", "")
     assert_that(mode.resolve_env()).is_equal_to("")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [("public", "true"), ("private", "false"), ("public", ""), ("", ""), ("", "true")],
+)
+def test_report_attestation_refuses_unconfirmed_visibility(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, event: tuple[str, str]
+) -> None:
+    """actions/attest signs publicly on visibility alone, so it never runs unconfirmed.
+
+    Round 2 P1: the validate job used to pass these with the private preset
+    while the attest step still chose public Sigstore from `visibility`.
+    """
+    visible(monkeypatch, *event)
+    monkeypatch.setenv("MODE", "report")
+    monkeypatch.setenv("CREATE_ATTESTATION", "true")
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+    # Without an attestation there is nothing to sign: report mode still runs.
+    monkeypatch.setenv("CREATE_ATTESTATION", "false")
+    assert_that(mode.resolve_env()).is_equal_to("")
+
+
+@pytest.mark.parametrize(
+    ("event", "endpoints"),
+    [
+        (("public", "false"), ""),
+        (("private", "true"), "github.com:443"),
+        (("internal", "true"), ""),
+    ],
+)
+def test_report_attestation_runs_on_confirmed_visibility(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    event: tuple[str, str],
+    endpoints: str,
+) -> None:
+    """A consistent payload still attests in report mode."""
+    visible(monkeypatch, *event)
+    monkeypatch.setenv("MODE", "report")
+    monkeypatch.setenv("CREATE_ATTESTATION", "true")
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", endpoints)
+    assert_that(mode.resolve_env()).is_equal_to("")
+
+
+@pytest.mark.parametrize("verification", ["digest", "keyless-public", "keyless"])
+def test_an_empty_mode_is_report_mode(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, verification: str
+) -> None:
+    """MODE='' runs the report job, so it gets report-mode validation (Round 2 P2).
+
+    validate-sbom-mode.sh and the sbom job's condition both read an empty mode
+    as report; the resolver used to check it as release-assets instead.
+    """
+    visible(monkeypatch, "public", "false")
+    monkeypatch.setenv("MODE", "")
+    monkeypatch.setenv("VERIFICATION", verification)
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+
+
+def test_an_empty_mode_keeps_public_sigstore_out_of_a_private_report(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A private report with MODE='' cannot append a Rekor endpoint."""
+    visible(monkeypatch, "private", "true")
+    monkeypatch.setenv("MODE", "")
+    monkeypatch.setenv("CREATE_ATTESTATION", "true")
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "rekor.sigstore.dev:443")
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+    monkeypatch.setenv("VERIFICATION", "keyless-public")
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+    monkeypatch.delenv("VERIFICATION")
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "")
+    assert_that(mode.resolve_env()).is_equal_to("")
+
+
+def test_an_absent_mode_is_release_assets(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The uploader sets no MODE; it keeps resolving a release mode."""
+    visible(monkeypatch, "private", "true")
+    monkeypatch.setenv("VERIFICATION", "digest")
+    assert_that(mode.resolve_env()).is_equal_to("digest")
 
 
 def test_report_mode_refuses_a_malformed_create_attestation(

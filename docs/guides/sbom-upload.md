@@ -79,10 +79,13 @@ anything is signed, and outputs the result as `verification-mode`.
 - The producer checks out `refs/tags/<release-tag>`, never a branch of the
   same name, and fails unless the checked-out commit is the one that tag
   names on GitHub.
-- Report mode accepts only `verification: auto`. Its optional
-  `create-attestation` reaches public Sigstore only from a repository whose
-  event payload says public in both fields; otherwise report mode uses the
-  `sbom-private` preset as well.
+- Report mode (`mode: report` or an empty `mode`) accepts only
+  `verification: auto`. Its optional `create-attestation` reaches public
+  Sigstore only from a repository whose event payload says public in both
+  fields, and fails in the validate job when `visibility` and `private` are
+  missing or disagree, because `actions/attest` would choose public signing
+  from `visibility` alone. Otherwise report mode uses the `sbom-private`
+  preset as well.
 - Egress: without public Sigstore (`github-attestation`, `digest`, or a
   report without a public attestation) the jobs use the `sbom-private` and
   `sbom-upload-private` presets, which hold no `*.sigstore.dev` host. Each
@@ -101,10 +104,12 @@ or newer) on the runner; GitHub-hosted images have it.
 
 - **Expected names only.** By default the artifact may hold only the names
   release-assets mode writes: `sbom.spdx.json`, `sbom.cyclonedx.json`,
-  `sbom.cyclonedx.xml`, `sbom.spdx`, `sbom.syft.json`, and each one's
-  `.bundle`. To allow fewer formats, set `expected-files` to a space- or
-  newline-separated subset of complete pairs, for example
-  `sbom.spdx.json sbom.spdx.json.bundle`. A blank list or another name fails.
+  `sbom.cyclonedx.xml`, `sbom.spdx`, `sbom.syft.json`, and, in a signed
+  mode, each one's `.bundle`. To allow fewer formats, set `expected-files` to
+  a space- or newline-separated subset. A signed mode needs complete pairs,
+  for example `sbom.spdx.json sbom.spdx.json.bundle`. `verification: digest`
+  takes bare SBOM names, for example `sbom.spdx.json`, and refuses any
+  `.bundle` name. A blank list or another name fails.
   The job checks the raw ZIP directory before extracting files. It rejects
   - a file not on the list, including hidden files;
   - a subdirectory, a symlink or another non-regular file;

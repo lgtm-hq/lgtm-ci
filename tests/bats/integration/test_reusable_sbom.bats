@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
+# Runner expressions and workflow text intentionally use literal quotes.
+# shellcheck disable=SC2016
 # Purpose: Contract tests for reusable-sbom workflow inputs and scan wiring (#480)
 
 load "../../helpers/common"

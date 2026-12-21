@@ -667,16 +667,6 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}
           persist-credentials: false
-      - name: Warn on explicit tooling-ref override
-        # hashFiles guards callers that pin a tooling-ref predating the script.
-        if: >-
-          inputs.tooling-ref != ''
-          && hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh') != ''
-        shell: bash
-        env:
-          TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref }}
-          WORKFLOW_SHA: ${{ job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh
       - name: Refuse a diverging tooling-ref
         # Workflow-owned: generated from check-tooling-ref-divergence.sh by
         # sync_inline_blocks.py, so the override tree never judges itself (#1450).
@@ -736,6 +726,16 @@ jobs:
             "GHES or mirror callers that must diverge can set tooling-ref-allow-divergence: true."
           exit 1
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
+      - name: Warn on explicit tooling-ref override
+        # hashFiles guards callers that pin a tooling-ref predating the script.
+        if: >-
+          inputs.tooling-ref != ''
+          && hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh') != ''
+        shell: bash
+        env:
+          TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh
       - name: Check SBOM upload inputs
         # Before the upload job starts (#1960): the verification mode and the
         # caller's allowed-endpoints are checked here, under the private
@@ -1316,16 +1316,6 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}
           persist-credentials: false
-      - name: Warn on explicit tooling-ref override
-        # hashFiles guards callers that pin a tooling-ref predating the script.
-        if: >-
-          inputs.tooling-ref != ''
-          && hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh') != ''
-        shell: bash
-        env:
-          TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref }}
-          WORKFLOW_SHA: ${{ job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh
       - name: Refuse a diverging tooling-ref
         # Workflow-owned: generated from check-tooling-ref-divergence.sh by
         # sync_inline_blocks.py, so the override tree never judges itself (#1450).
@@ -1385,6 +1375,16 @@ jobs:
             "GHES or mirror callers that must diverge can set tooling-ref-allow-divergence: true."
           exit 1
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
+      - name: Warn on explicit tooling-ref override
+        # hashFiles guards callers that pin a tooling-ref predating the script.
+        if: >-
+          inputs.tooling-ref != ''
+          && hashFiles('.lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh') != ''
+        shell: bash
+        env:
+          TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh
       - name: Check SBOM upload inputs
         # Before the download (#1750): an artifact-id such as "12x" would
         # otherwise reach download-artifact, which parses it as 12. Also

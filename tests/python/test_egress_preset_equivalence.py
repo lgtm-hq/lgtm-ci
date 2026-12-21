@@ -748,7 +748,9 @@ def _sbom_scenarios(name: str) -> Iterator[dict[str, Any]]:
     # The uploader has no mode, sign or create-attestation input.
     producer = name == "reusable-sbom.yml"
     flags: tuple[bool | None, ...] = (True, False) if producer else (None,)
-    for mode in ("report", "release-assets") if producer else (None,):
+    # An explicitly empty mode runs the report job (Round 2 P2).
+    modes = ("report", "", "release-assets") if producer else (None,)
+    for mode in modes:
         for sign in flags:
             for attest in flags:
                 for verification in VERIFICATIONS:
@@ -825,6 +827,45 @@ def test_sigstore_egress_matches_the_mode_resolver(
         accepted = _python_public(resolver, monkeypatch, scenario)
         if accepted is not None:
             assert_that(public).described_as(str(scenario)).is_equal_to(accepted)
+
+
+def test_report_attestation_signs_where_its_egress_allows(
+    resolver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attest step's signing choice matches the egress the job gets.
+
+    actions/attest picks public Sigstore when visibility is public, whatever
+    `private` says. Every report scenario that passes validation and attests
+    must therefore get public egress exactly when that choice is public
+    (Round 2 P1); contradictory or missing visibility must fail validation.
+    """
+    name = "reusable-sbom.yml"
+    document = _workflows()[name]
+    expression = _embedded(document)[SIGSTORE.removeprefix("env.")]
+    sbom = document["jobs"]["sbom"]
+    # The attest step runs only after the validate job passes.
+    assert_that(sbom["needs"]).contains("validate")
+    attest = next(step for step in sbom["steps"] if step.get("id") == "attest")
+    assert_that(str(attest["if"])).contains("inputs.create-attestation")
+    checked = 0
+    for scenario in _sbom_scenarios(name):
+        if scenario["inputs.mode"] == "release-assets":
+            continue
+        if not scenario["inputs.create-attestation"]:
+            continue
+        if _python_public(resolver, monkeypatch, scenario) is None:
+            continue
+        checked += 1
+        signs_public = scenario["github.event.repository.visibility"] == "public"
+        public = _truthy(evaluate(expression, scenario))
+        assert_that(public).described_as(str(scenario)).is_equal_to(signs_public)
+        confirmed = (
+            scenario["github.event.repository.visibility"],
+            scenario["github.event.repository.private"],
+        ) in (("public", False), ("private", True), ("internal", True))
+        assert_that(confirmed).described_as(str(scenario)).is_true()
+    # Report and empty mode, sign on and off, three confirmed visibilities.
+    assert_that(checked).is_equal_to(2 * 2 * 3)
 
 
 def test_sbom_guards_check_the_requested_preset_under_the_private_baseline() -> None:

@@ -6,12 +6,13 @@ harden-runner's agent lower-cases DNS names, drops a trailing dot and honours
 `*.` wildcards, so a string test such as endswith('sigstore.dev') misses
 `rekor.sigstore.dev.:443` and `*.dev:443`. Without public Sigstore egress,
 every entry must therefore be one exact `host:port` DNS name, never a
-wildcard, URL, IP literal or anything else the agent could widen, and no
-host may sit at or under sigstore.dev. Standard library only: imported by
-sbom_release_mode.py, which runs as `python3 -I`.
+wildcard, URL, IP literal in any notation or anything else the agent could
+widen, and no host may sit at or under sigstore.dev. Standard library only:
+imported by sbom_release_mode.py, which runs as `python3 -I`.
 """
 
 import re
+import socket
 
 from sbom_release_inputs import CheckError, fail, shown
 
@@ -20,6 +21,8 @@ from sbom_release_inputs import CheckError, fail, shown
 SEPARATORS = re.compile(r"[ \n]+")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 PORT = re.compile(r"[1-9][0-9]{0,4}")
+# A last label in decimal, octal or hex: no top-level domain looks like this.
+NUMERIC = re.compile(r"0x[0-9a-f]*|[0-9]+")
 PUBLIC_SIGSTORE = "sigstore.dev"
 
 
@@ -35,8 +38,20 @@ def host_name(entry: str) -> str | None:
     labels = name.split(".")
     if len(labels) < 2 or not all(LABEL.fullmatch(label) for label in labels):
         return None
-    # An all-numeric last label is an IPv4 literal (or no real top-level domain).
-    return None if labels[-1].isdigit() else name
+    # A numeric last label is no real top-level domain, and the system parser
+    # reads legacy forms such as 0x7f.0x1, 0177.1 or 127.1 as IPv4 (#1960).
+    if NUMERIC.fullmatch(labels[-1]) or is_ipv4(name):
+        return None
+    return name
+
+
+def is_ipv4(name: str) -> bool:
+    """Return whether the system IPv4 parser accepts a name in any notation."""
+    try:
+        socket.inet_aton(name)
+    except OSError:
+        return False
+    return True
 
 
 def is_public_sigstore(name: str) -> bool:

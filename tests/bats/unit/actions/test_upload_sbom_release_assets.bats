@@ -1,5 +1,8 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
+# Runner expressions and workflow text intentionally use literal quotes.
+# Bats isolates each test environment, including exported variables.
+# shellcheck disable=SC2016,SC2030,SC2031
 # Purpose: Unit tests for scripts/ci/actions/upload-sbom-release-assets.sh and
 # the checks it runs first in scripts/ci/actions/sbom_release_plan.py and
 # scripts/ci/actions/sbom_release_inputs.py (#1750).
@@ -726,7 +729,7 @@ assert_no_gh_call() {
 @test "upload-sbom-release-assets.sh: rejects expected names GitHub would rewrite" {
 	local name
 	for name in sbom.spdx.json. sbom..spdx.json; do
-		rm -f "${SBOM_ARTIFACT_DIR}"/*
+		rm -f "${SBOM_ARTIFACT_DIR:?}"/*
 		printf '{}' >"${SBOM_ARTIFACT_DIR}/${name}"
 		: >"${GH_CALLS}"
 		run env EXPECTED_FILES="$name" bash "$SCRIPT"
@@ -1211,4 +1214,64 @@ _attested_artifact() {
 		EXPECTED_DIGESTS="$(printf '%064d  sbom.spdx.json' 0)" python3 -I "$PLAN" check-inputs
 	assert_failure
 	assert_output --partial "never contacts public Sigstore"
+}
+
+# Write the run block of every step after the inline tooling checkout of the
+# uploader's <job>, up to its input check, to <dir>/NN.sh in step order.
+_steps_after_tooling_checkout() {
+	"$PY" - "${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" "$1" "$2" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+workflow, job, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+steps = yaml.safe_load(Path(workflow).read_text())["jobs"][job]["steps"]
+start = next(
+    index
+    for index, step in enumerate(steps)
+    if str(step.get("uses", "")).startswith("actions/checkout@")
+    and (step.get("with") or {}).get("path") == ".lgtm-ci-tooling"
+)
+count = 0
+for step in steps[start + 1 :]:
+    if "run" in step:
+        count += 1
+        (out / f"{count:02d}.sh").write_text(step["run"])
+    if step.get("name") == "Check SBOM upload inputs":
+        break
+print(count)
+PY
+}
+
+# Round 2 P1: the caller-selected tree must not run before its pin is judged.
+@test "uploader: the divergence guard runs before any script from the tooling tree (#1960)" {
+	require_python_yaml
+	local job steps work tooling marker head
+	local other="0123456789abcdef0123456789abcdef01234567"
+	for job in validate upload-release-assets; do
+		steps="${BATS_TEST_TMPDIR}/${job}-steps" work="${BATS_TEST_TMPDIR}/${job}-work"
+		tooling="${work}/.lgtm-ci-tooling" marker="${BATS_TEST_TMPDIR}/${job}-ran"
+		mkdir -p "$steps" "${tooling}/scripts/ci/actions"
+		run _steps_after_tooling_checkout "$job" "$steps"
+		assert_success
+		# The caller-selected tree plants scripts that record that they ran.
+		printf '#!/usr/bin/env bash\ntouch "${MARKER}"\n' \
+			>"${tooling}/scripts/ci/actions/warn-tooling-ref-override.sh"
+		printf 'import os, pathlib\npathlib.Path(os.environ["MARKER"]).touch()\n' \
+			>"${tooling}/scripts/ci/actions/sbom_release_plan.py"
+		git -C "$tooling" init -q
+		git -C "$tooling" -c user.name=t -c user.email=t@example.com \
+			-c commit.gpgsign=false commit -q --allow-empty -m planted
+		head="$(git -C "$tooling" rev-parse HEAD)"
+		# Run the steps in order as the runner does; the first failure stops the job.
+		run env MARKER="$marker" TOOLING_REF_OVERRIDE=v0.1.0 WORKFLOW_SHA="$other" \
+			ALLOW_DIVERGENCE=false \
+			bash -c 'cd "$1" && for step in "$2"/*.sh; do bash -e "$step" || exit 1; done' \
+			_ "$work" "$steps"
+		assert_failure
+		assert_output --partial "::error title=tooling-ref divergence::"
+		assert_output --partial "$head"
+		[[ ! -e "$marker" ]] || fail "${job}: a tooling-tree script ran before the divergence guard"
+	done
 }
