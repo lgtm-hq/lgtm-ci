@@ -120,6 +120,7 @@ def test_no_matching_artifact_fails(tmp_path: Path) -> None:
         ("a}b", "has unbalanced braces"),
         ("reports\\", "ends with a backslash"),
         ("a\nb", "holds a control character"),
+        ("  \t ", "is empty"),
     ],
 )
 def test_refused_patterns_fail_before_any_download(
@@ -247,3 +248,80 @@ def test_malformed_sentinel_name_fails(tmp_path: Path) -> None:
     completed = _render(tmp_path, download, "../x")
     assert_that(completed.returncode).is_equal_to(1)
     assert_that(completed.stderr).contains("JUNIT_SENTINEL is malformed")
+
+
+SIBLING = "lgtm-ci-junit-sentinel-7-1-" + "a" * 32
+
+
+def _sentinel_artifact(
+    tmp_path: Path, name: str, content: str | None = None
+) -> dict[str, dict[str, Path]]:
+    """Return a sentinel artifact ``name`` as prepare-junit-download.sh writes it.
+
+    ``content`` replaces the marker's contents (default: the name and a newline).
+    """
+    marker = tmp_path / "sibling-sentinel" / name / "lgtm-ci-junit-sentinel"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(f"{name}\n" if content is None else content, encoding="utf-8")
+    return {name: {"lgtm-ci-junit-sentinel": marker}}
+
+
+def test_sibling_publisher_sentinel_is_not_a_leg(tmp_path: Path) -> None:
+    """Another publish's sentinel in the same run matched by ``*`` is left out."""
+    artifacts = {
+        "test-reports-1": {"junit.xml": BOMB},
+        **_sentinel_artifact(tmp_path, SIBLING),
+    }
+    run = _publish(
+        tmp_path,
+        artifacts,
+        **{"junit-artifact": "*", "results-expected-count": "1"},
+    )
+    assert_that(run.failed).described_as(run.stderr).is_false()
+    assert_that(run.stderr).contains(
+        "::warning title=JUnit report unreadable::test-reports-1: junit.xml",
+    ).does_not_contain("JUnit report missing")
+
+
+def test_sibling_publisher_sentinel_alone_still_fails(tmp_path: Path) -> None:
+    """With only another publish's sentinel matched, no artifact matched."""
+    run = _publish(
+        tmp_path,
+        _sentinel_artifact(tmp_path, SIBLING),
+        **{"junit-artifact": "*"},
+    )
+    assert_that(run.failed).is_true()
+    assert_that(run.posted_by).is_empty()
+    assert_that(run.stderr).contains(NOT_MATCHED)
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["something else\n", f"{SIBLING}\nextra\n", SIBLING],
+)
+def test_lookalike_sentinel_is_still_a_leg(tmp_path: Path, content: str) -> None:
+    """An artifact named like a sentinel whose marker differs is never dropped."""
+    run = _publish(
+        tmp_path,
+        _sentinel_artifact(tmp_path, SIBLING, content),
+        **{"junit-artifact": "*"},
+    )
+    assert_that(run.failed).is_true()
+    assert_that(run.stderr).contains(
+        f"::error title=JUnit report missing::artifact {SIBLING} has no file",
+    )
+
+
+def test_surrounding_whitespace_is_trimmed(tmp_path: Path) -> None:
+    """``' reports-* '`` matches as ``reports-*`` did through download-artifact."""
+    artifacts = {
+        "reports-a": {"junit.xml": MIXED},
+        "reports-b": {"junit.xml": MIXED},
+    }
+    run = _publish(
+        tmp_path,
+        artifacts,
+        **{"junit-artifact": " reports-* ", "results-expected-count": "2"},
+    )
+    assert_that(run.failed).described_as(run.stderr).is_false()
+    assert_that(run.comment).contains("| Passed | 4 |", "| Failed | 6 |")

@@ -41,6 +41,12 @@ _output() {
 	[[ "$(_output pattern)" == "{a\\,b{c,d},$(_output name)}" ]]
 }
 
+@test "prepare-junit-download.sh: trims surrounding blanks before composing" {
+	JUNIT_ARTIFACT=$' \treports-* \t' run bash "$SCRIPT"
+	assert_success
+	[[ "$(_output pattern)" == "{reports-*,$(_output name)}" ]]
+}
+
 @test "prepare-junit-download.sh: a malformed run id falls back to zero" {
 	GITHUB_RUN_ID='1;x' JUNIT_ARTIFACT=x run bash "$SCRIPT"
 	assert_success
@@ -49,7 +55,7 @@ _output() {
 
 @test "prepare-junit-download.sh: refuses patterns whose meaning would change" {
 	local pattern
-	for pattern in '' '!x' '#x' '.x' '{a,.b}' '{a' 'a}' 'a\'; do
+	for pattern in '' '!x' '#x' '.x' '{a,.b}' '{a' 'a}' "a\\" ' ' $'\t \t'; do
 		: >"$GITHUB_OUTPUT"
 		JUNIT_ARTIFACT="$pattern" run bash "$SCRIPT"
 		assert_failure

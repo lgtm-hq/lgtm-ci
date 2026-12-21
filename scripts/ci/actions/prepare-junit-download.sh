@@ -16,6 +16,9 @@
 # the sentinel out of the legs. No permission or egress host is added: the
 # upload uses the same Actions artifact service as the download.
 #
+# Leading and trailing blanks of the input are trimmed, and a blank input is
+# refused as empty.
+#
 # The caller's pattern keeps its minimatch meaning inside the braces: its
 # top-level commas are escaped. Patterns whose meaning would change, or that
 # could name a "." or ".." directory, are refused: a leading "!" (negation)
@@ -43,7 +46,11 @@ refuse() {
 	exit 1
 }
 
+# Leading and trailing blanks are dropped first, as download-artifact's own
+# input reading trims them; inside the braces they would stay part of the name.
 pattern="${JUNIT_ARTIFACT:-}"
+pattern="${pattern#"${pattern%%[![:blank:]]*}"}"
+pattern="${pattern%"${pattern##*[![:blank:]]}"}"
 [[ -n "$pattern" ]] || refuse "junit-artifact is empty"
 if [[ -z "${RUNNER_TEMP:-}" || ! -d "$RUNNER_TEMP" ]]; then
 	echo "::error title=junit download sentinel::RUNNER_TEMP is not a directory" >&2
@@ -69,7 +76,7 @@ length=${#pattern}
 while ((index < length)); do
 	char="${pattern:index:1}"
 	index=$((index + 1))
-	if [[ "$char" == '\' ]]; then
+	if [[ "$char" == "\\" ]]; then
 		((index < length)) || refuse "junit-artifact ends with a backslash"
 		escaped+="${char}${pattern:index:1}"
 		index=$((index + 1))

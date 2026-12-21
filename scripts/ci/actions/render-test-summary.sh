@@ -280,14 +280,34 @@ publish_unreadable_reasons() {
 	fi
 }
 
+# A publisher sentinel artifact's directory (#1959; prepare-junit-download.sh):
+# a name of the sentinel shape holding only the marker file, a regular file
+# whose contents are exactly that name and a newline. A broad junit-artifact
+# such as "*" also matches the sentinels other publishes in the same run
+# uploaded; those are left out like this publish's own. A directory that only
+# looks like one stays a leg, so a caller's artifact is never dropped unseen.
+readonly JUNIT_SENTINEL_FILE="lgtm-ci-junit-sentinel"
+readonly JUNIT_SENTINEL_SHAPE="^${JUNIT_SENTINEL_FILE}-[0-9]{1,20}-[0-9]{1,10}-[0-9a-f]{32}\$"
+is_junit_sentinel_dir() {
+	local dir="$1" name="${1##*/}" marker="${1}/${JUNIT_SENTINEL_FILE}" size
+	[[ "$name" =~ $JUNIT_SENTINEL_SHAPE ]] || return 1
+	[[ -d "$dir" && ! -L "$dir" && -f "$marker" && ! -L "$marker" ]] || return 1
+	[[ "$(find "$dir" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] || return 1
+	size="$(wc -c <"$marker" | tr -d ' ')" || return 1
+	((size == ${#name} + 1)) || return 1
+	# The size is the name and one byte, and the contents without their
+	# trailing newline are the name: so that byte is the newline.
+	[[ "$(<"$marker")" == "$name" ]]
+}
+
 # The download matched the sentinel artifact as well as the caller's (#1959;
 # prepare-junit-download.sh): then JUNIT_DIR holds one directory per artifact,
 # the sentinel's among them. The sentinel alone means the caller's pattern
 # matched nothing, and download-artifact extracted its one file into
 # JUNIT_DIR. Any other layout fails rather than guessing the leg names.
 junit_sentinel_layout() {
-	local sentinel_file="lgtm-ci-junit-sentinel" stray
-	if [[ ! "$JUNIT_SENTINEL" =~ ^${sentinel_file}-[0-9]+-[0-9]+-[0-9a-f]{32}$ ]]; then
+	local sentinel_file="$JUNIT_SENTINEL_FILE" stray
+	if [[ ! "$JUNIT_SENTINEL" =~ $JUNIT_SENTINEL_SHAPE ]]; then
 		echo "::error title=JUnit download unreadable::JUNIT_SENTINEL is malformed" >&2
 		exit 1
 	fi
@@ -297,8 +317,7 @@ junit_sentinel_layout() {
 		exit 1
 	fi
 	stray="$(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 ! -type d -print -quit)"
-	if [[ ! -d "${JUNIT_DIR}/${JUNIT_SENTINEL}" || -L "${JUNIT_DIR}/${JUNIT_SENTINEL}" ||
-		-n "$stray" ]]; then
+	if ! is_junit_sentinel_dir "${JUNIT_DIR}/${JUNIT_SENTINEL}" || [[ -n "$stray" ]]; then
 		echo "::error title=JUnit download unreadable::the download is not one directory" \
 			"per artifact, so no leg can be named after its artifact" >&2
 		exit 1
@@ -318,8 +337,15 @@ if [[ -n "$JUNIT_DIR" ]]; then
 	if [[ -n "${JUNIT_SENTINEL:-}" ]]; then
 		junit_sentinel_layout
 	fi
-	mapfile -t artifacts < <(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 -type d \
-		! -name "${JUNIT_SENTINEL:-/}" | LC_ALL=C sort)
+	# Every genuine publisher sentinel is left out, this publish's and any
+	# other publish's in the same run that the caller's pattern matched.
+	artifacts=()
+	while IFS= read -r artifact; do
+		if [[ -n "${JUNIT_SENTINEL:-}" ]] && is_junit_sentinel_dir "$artifact"; then
+			continue
+		fi
+		artifacts+=("$artifact")
+	done < <(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
 	if ((${#artifacts[@]} == 0)); then
 		echo "::error title=JUnit artifact missing::no artifact matched junit-artifact" >&2
 		exit 1

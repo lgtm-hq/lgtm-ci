@@ -195,9 +195,13 @@ download path, which would lose its name and turn its folders into legs. So befo
 the workflow uploads a one-file sentinel artifact with a random name
 (`lgtm-ci-junit-sentinel-<run>-<attempt>-<random>`, kept for one day) and downloads
 `{<junit-artifact>,<sentinel>}`. Every artifact of yours then has its own directory and is one leg
-named after it, whether one or several match, and the sentinel alone means none matched. The
-upload uses the same artifact service as the download, so this too adds no permission or host.
-Your pattern keeps its meaning inside the braces. A pattern that would not is refused with
+named after it, whether one or several match, and the sentinel alone means none matched. A
+broad pattern such as `*` also matches the sentinels other publishes in the same run uploaded;
+every directory that is a genuine sentinel (that name shape, holding only the one marker file
+with that name in it) is left out of the legs, and anything else stays a leg. The upload uses
+the same artifact service as the download, so this too adds no permission or host. Leading and
+trailing blanks of your pattern are trimmed, as `actions/download-artifact` trims its own inputs,
+and your pattern keeps its meaning inside the braces. A pattern that would not is refused with
 "invalid junit-artifact": one starting with `!` or `#`, with unbalanced braces, ending in a
 backslash, holding a control character, or with an alternative starting with `.`.
 
