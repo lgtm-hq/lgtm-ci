@@ -278,7 +278,9 @@ Its read-only check passes only when all of these hold:
   managed tool-pin locations (`tool_pin_rules.py`: `versions.env` pins, the
   lintro PyPI and image pins, the AI review CLI manifests and their lock
   files, annotated action pins), by swapping versions or digests pairwise
-  with no downgrade. Lock files must stay on their registry hosts.
+  with no downgrade. Python pins are ordered by PEP 440 and every other pin
+  by SemVer, and a version never turns into a digest or back. Lock files
+  must stay on their registry hosts.
 
 The merge step then re-reads the PR head and, last, the default-branch tip,
 and squash-merges bound to that head. Nothing is armed, so a later refresh of
@@ -288,6 +290,11 @@ rulesets, so GitHub still enforces required checks and resolved threads.
 Auto-merge the release bot itself enabled on a version PR that fails the check
 is turned off; auto-merge a person enabled is left alone. Patch and minor
 releases qualify alike; any other release is merged by hand.
+
+To pause unattended release merges without editing the workflow, set the
+repository variable `LGTM_CI_AUTO_MERGE_RELEASES` to `false`; the job is then
+skipped entirely (no merge and no disarm). Delete the variable, or set any
+other value, to resume.
 
 One window remains: a push to the default branch between the tip read and the
 merge call. The squash merge body carries a `Release-Base: <checked tip>`

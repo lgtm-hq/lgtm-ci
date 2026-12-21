@@ -416,11 +416,13 @@ if [[ "$_config_name" != ".osv-scanner.toml" ]]; then
 	_config_hash=$(printf '%s' "$_config_name" | git hash-object --stdin)
 	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix%-}-${_config_hash:0:8}"
 fi
-# Branches earlier releases opened, one per run.
+# Branches earlier releases opened, one per run. Their names never said which
+# suppression file they edit, so one is closed only when it targets the
+# default branch and changes nothing but this run's file (#1971).
 LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
 
-# The open cleanup PRs of this check, as "number<TAB>branch<TAB>url" lines in
-# CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Every lookup
+# The open cleanup PRs of this check, as "number<TAB>branch<TAB>url<TAB>base"
+# lines in CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Every lookup
 # reads the REST pulls list and keeps only PRs whose head is in this
 # repository before anything else, so a fork's PR on a branch of the same
 # name never counts. The PR on the fixed branch is asked for by its head;
@@ -429,7 +431,7 @@ LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
 # which is how duplicates piled up (#1940).
 CLEANUP_PRS=""
 CURRENT_PR_URL=""
-_PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)"'
+_PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)\t\(.base.ref)"'
 
 # Print the same-repository open PRs whose head matches the jq condition
 # <select>; <query> is appended to the pulls URL.
@@ -445,11 +447,11 @@ current_cleanup_prs() {
 }
 
 list_cleanup_prs() {
-	local current legacy number head url
+	local current legacy number head url base
 	current=$(current_cleanup_prs) || return 1
 	legacy=$(same_repo_prs "" "(.head.ref | test(\"${LEGACY_BRANCH_PATTERN}\"))") || return 1
 	CLEANUP_PRS="${current}${current:+${legacy:+$'\n'}}${legacy}"
-	while IFS=$'\t' read -r number head url; do
+	while IFS=$'\t' read -r number head url base; do
 		if [[ -n "$url" && -z "$CURRENT_PR_URL" ]]; then
 			CURRENT_PR_URL="$url"
 		fi
@@ -512,17 +514,33 @@ superseded_comment() {
 }
 COMMIT_PATH_SHOWN="${OSV_TOML#./}"
 
+# Status 0 when legacy cleanup PR <number> with base <base> belongs to this
+# run's suppression file: it targets DEFAULT_BRANCH and its only changed file
+# is COMMIT_PATH_SHOWN. Another file's PR, another base, more files or a
+# lookup that fails gives status 1, so the PR is left alone (#1971).
+legacy_pr_is_ours() {
+	local number="$1" base="$2" files
+	[[ -n "${DEFAULT_BRANCH:-}" && "$base" == "$DEFAULT_BRANCH" ]] || return 1
+	files=$(gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
+		--jq '.[].filename' 2>/dev/null) || return 1
+	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
+}
+
 # Close every listed cleanup PR except <keep-url>, with <comment>, and delete
 # its branch. A PR whose branch holds a person's commits (compared with
 # <base>) is left open. The cleanup branch is never deleted while a PR on it
 # is kept. Failures only warn: the cleanup itself already succeeded.
 close_cleanup_prs() {
-	local comment="$1" base="$2" keep="${3:-}" number head url
+	local comment="$1" base="$2" keep="${3:-}" number head url pr_base
 	[[ -n "$CLEANUP_PRS" ]] || return 0
-	while IFS=$'\t' read -r number head url; do
+	while IFS=$'\t' read -r number head url pr_base; do
 		[[ -n "$number" && "$url" != "$keep" ]] || continue
 		if ! [[ "$number" =~ ^[0-9]+$ ]] ||
 			! [[ "$head" == "$CLEANUP_BRANCH" || "$head" =~ $LEGACY_BRANCH_PATTERN ]]; then
+			continue
+		fi
+		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! legacy_pr_is_ours "$number" "$pr_base"; then
+			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: it does not change only ${COMMIT_PATH_SHOWN} on the default branch"
 			continue
 		fi
 		if ! branch_is_rewritable "$base" "$head"; then
@@ -558,6 +576,7 @@ if [[ "$(<"$REMOVE_IDS_FILE")" == "[]" ]]; then
 		elif [[ -z "$_default_branch" ]] || ! list_cleanup_prs; then
 			github_annotation "::warning::Could not list the open cleanup PRs; any that are left are not closed"
 		else
+			DEFAULT_BRANCH="$_default_branch"
 			close_cleanup_prs "Closed: nothing in this PR is still stale on the default branch. Its suppressions were already removed there, or osv-scanner reports their vulnerabilities again." "$_default_branch"
 		fi
 	fi
@@ -761,7 +780,15 @@ Detected by the weekly vuln-suppression-check workflow."
 	# A person pushed to the cleanup branch, with or without an open PR on
 	# it: resetting would drop their work, so the branch and its PR are left
 	# as they are (branch_is_rewritable; "Update branch" merges do not count).
-	if [[ "$SAME_EDIT" != true ]] && ! branch_is_rewritable "$BASE_SHA" "$BRANCH"; then
+	# When the branch already has this edit nothing is reset, but a person's
+	# commits there mean the PR text may no longer describe it, so its title
+	# and body are kept (#1971).
+	KEEP_PR_TEXT=false
+	if [[ "$SAME_EDIT" == true ]]; then
+		if ! branch_is_rewritable "$BASE_SHA" "$BRANCH"; then
+			KEEP_PR_TEXT=true
+		fi
+	elif ! branch_is_rewritable "$BASE_SHA" "$BRANCH"; then
 		github_annotation "::warning::The cleanup branch ${BRANCH} has commits besides the check's own, so it was left unchanged. Merge or close its PR, or delete the branch, to let the check update it again."
 		log_plain "[WARN] ${BRANCH} has commits besides the cleanup commit; left unchanged"
 		if [[ -n "$CURRENT_PR_URL" ]]; then
@@ -849,7 +876,10 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 ---
 *Auto-created by [vuln-suppression-check](${WF_URL}).*"
 
-	if [[ -n "$CURRENT_PR_URL" ]]; then
+	if [[ "$KEEP_PR_TEXT" == true ]]; then
+		PR_URL="$CURRENT_PR_URL"
+		github_annotation "::warning::The cleanup branch ${BRANCH} has commits besides the check's own, so the title and body of ${PR_URL} were left unchanged"
+	elif [[ -n "$CURRENT_PR_URL" ]]; then
 		if ! run_guarded gh pr edit "$CURRENT_PR_URL" --repo "$REPO" \
 			--title "$COMMIT_HEADLINE" --body "$PR_BODY" >/dev/null; then
 			log_plain "[ERROR] Could not update the title and body of ${CURRENT_PR_URL}; its branch has the current edit"

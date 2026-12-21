@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# pylint: disable=too-many-lines  # One case per gate rule over shared API fixtures.
 """Tests for the tool-pin release path (#1946): gate, write script, wiring."""
 
 from __future__ import annotations
@@ -144,7 +145,7 @@ def world(released: list[dict[str, Any]]) -> dict[str, Any]:
                 }
             ],
         },
-        f"repos/{REPO}/check-runs/555/annotations?per_page=100": [
+        f"repos/{REPO}/check-runs/555/annotations?per_page=50&page=1": [
             {
                 "title": "external canary verdict",
                 "annotation_level": "notice",
@@ -395,13 +396,13 @@ def test_stale_or_forged_version_pr_is_refused(  # pylint: disable=too-many-argu
             "actions/runs/77/jobs?filter=latest",
             lambda r: r["jobs"][0].update(conclusion="failure"),
         ),
-        ("check-runs/555/annotations?per_page=100", lambda r: r.clear()),
+        ("check-runs/555/annotations?per_page=50&page=1", lambda r: r.clear()),
         (
-            "check-runs/555/annotations?per_page=100",
+            "check-runs/555/annotations?per_page=50&page=1",
             lambda r: r[0].update(message="pass " + "c" * 40),
         ),
         (
-            "check-runs/555/annotations?per_page=100",
+            "check-runs/555/annotations?per_page=50&page=1",
             lambda r: r[0].update(annotation_level="warning"),
         ),
     ],
@@ -429,7 +430,7 @@ def test_ineligible_pr_with_auto_merge_on_is_disarmed(
         lambda c: c.update(auto_merge={"enabled_by": {"login": BOT}}),
     )
     replies = edit(
-        replies, "check-runs/555/annotations?per_page=100", lambda r: r.clear()
+        replies, "check-runs/555/annotations?per_page=50&page=1", lambda r: r.clear()
     )
 
     out = run_gate(gate, replies, monkeypatch, tmp_path)
@@ -685,7 +686,7 @@ def test_human_auto_merge_is_never_touched(
         lambda c: c.update(auto_merge={"enabled_by": {"login": "a-maintainer"}}),
     )
     replies = edit(
-        replies, "check-runs/555/annotations?per_page=100", lambda r: r.clear()
+        replies, "check-runs/555/annotations?per_page=50&page=1", lambda r: r.clear()
     )
 
     out = run_gate(gate, replies, monkeypatch, tmp_path)
@@ -966,3 +967,49 @@ def test_tagging_waits_for_the_base_check() -> None:
     assert_that(tag["needs"]).is_equal_to("verify-release-base")
     assert_that(tag["if"]).contains("needs.verify-release-base.result == 'success'")
     assert_that(tag["if"]).contains("needs.verify-release-base.result == 'skipped'")
+
+
+# --- canary annotations past one page and the kill-switch (#1971)
+
+ANNOTATIONS = f"repos/{REPO}/check-runs/555/annotations?per_page=50"
+NOISE = {"title": "fixture", "annotation_level": "warning", "message": "x"}
+
+
+def test_a_verdict_after_fifty_annotations_is_found(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """GitHub returns 50 annotations a page; the verdict on page 3 still counts."""
+    replies = world(TOOL_PINS)
+    verdict = replies[f"{ANNOTATIONS}&page=1"][0]
+    replies[f"{ANNOTATIONS}&page=1"] = [NOISE] * 50
+    replies[f"{ANNOTATIONS}&page=2"] = [NOISE] * 50
+    replies[f"{ANNOTATIONS}&page=3"] = [NOISE, verdict]
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("merge")
+
+
+def test_an_endless_annotation_listing_is_refused(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every page full up to the bound: refuse rather than read forever."""
+    replies = world(TOOL_PINS)
+    verdict = replies[f"{ANNOTATIONS}&page=1"][0]
+    for page in range(1, gate.MAX_ANNOTATION_PAGES + 1):
+        replies[f"{ANNOTATIONS}&page={page}"] = [NOISE] * 49 + [verdict]
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("none")
+    assert_that(capsys.readouterr().out).contains("annotations")
+
+
+def test_a_repository_variable_pauses_release_merges() -> None:
+    """LGTM_CI_AUTO_MERGE_RELEASES=false skips the job; unset keeps it running."""
+    job = load_workflow("release-auto-merge.yml")["jobs"]["release"]
+
+    assert_that(job["if"]).contains("vars.LGTM_CI_AUTO_MERGE_RELEASES != 'false'")

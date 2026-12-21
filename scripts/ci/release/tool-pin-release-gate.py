@@ -55,6 +55,10 @@ WEB_FLOW = "web-flow"
 MAX_FILES = 300
 MAX_PR_COMMITS = 250
 PAGE = 100
+# Check-run annotations come at most 50 per page whatever per_page asks for;
+# read every page (#1971), up to a bound that refuses an endless listing.
+ANNOTATION_PAGE = 50
+MAX_ANNOTATION_PAGES = 20
 # GitHub computes mergeability lazily: re-read "unknown" with backoff.
 MERGEABLE_DELAYS = (2.0, 4.0, 8.0)
 SLEEP: Callable[[float], None] = time.sleep
@@ -121,7 +125,9 @@ def check_canary(api: Api, repo: str, head: str) -> None:
     if job is None or job.get("conclusion") != "success":
         raise Refused("the canary job did not succeed")
     check_run = str(job.get("check_run_url", "")).rsplit("/", 1)[-1]
-    notes = api(f"repos/{repo}/check-runs/{check_run}/annotations?per_page=100")
+    notes = check_run_annotations(
+        api, f"repos/{repo}/check-runs/{check_run}/annotations"
+    )
     require(
         any(
             n.get("title") == VERDICT_TITLE
@@ -131,6 +137,20 @@ def check_canary(api: Api, repo: str, head: str) -> None:
         ),
         f"the canary did not record a full pass for {head}"
         " (skipped, waived or nothing applicable)",
+    )
+
+
+def check_run_annotations(api: Api, path: str) -> list[Any]:
+    """Read every page of a check run's annotations."""
+    notes: list[Any] = []
+    for page in range(1, MAX_ANNOTATION_PAGES + 1):
+        batch = api(f"{path}?per_page={ANNOTATION_PAGE}&page={page}")
+        notes.extend(batch)
+        if len(batch) < ANNOTATION_PAGE:
+            return notes
+    raise Refused(
+        f"the canary job has over {ANNOTATION_PAGE * MAX_ANNOTATION_PAGES}"
+        " annotations",
     )
 
 

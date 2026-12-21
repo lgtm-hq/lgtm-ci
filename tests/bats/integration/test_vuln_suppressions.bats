@@ -724,6 +724,26 @@ EOF
 	assert_failure
 }
 
+@test "vuln-suppressions: an open PR with the edit and a person's commits keeps its text (#1971)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_BRANCH_BLOB
+	MOCK_BRANCH_BLOB=$(printf '%s\n' '[[IgnoredVulns]]' 'id = "GHSA-active-1111"' 'ignoreUntil = 2099-12-31' 'reason = "still present"' | git hash-object --stdin)
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:also bump a lock file"
+
+	run_check_script
+	assert_success
+	assert_output --partial "the title and body of https://github.com/test-org/test-repo/pull/7 were left unchanged"
+	run grep -E " graphql |^pr edit .* --title |^pr create |-X PATCH " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -e "$MOCK_PR_EDIT_TITLE" ]
+}
+
 @test "vuln-suppressions: an open PR with commits from a person is left unchanged (#1940)" {
 	setup_suppression_repo
 	write_stale_and_active_toml
@@ -941,6 +961,54 @@ EOF
 	assert_success
 	# Neither an unrelated PR nor one from a fork is touched.
 	run grep -E "^pr close (43|44) " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: legacy PRs for another file, base or more files stay open (#1971)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1" \
+		"41:chore/remove-stale-vulns-20261123141240-2-1-1" \
+		"42:chore/remove-stale-vulns-20261123141240-3-1-1::release" \
+		"45:chore/remove-stale-vulns-20261123141240-4-1-1" \
+		"46:chore/remove-stale-vulns-20261123141240-5-1-1"
+	export MOCK_PR_FILES_41='[{"filename":"services/api/.osv-scanner.toml"}]'
+	export MOCK_PR_FILES_45='[{"filename":".osv-scanner.toml"},{"filename":"README.md"}]'
+	export MOCK_PR_FILES_46=fail
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "Left cleanup PR #41 (chore/remove-stale-vulns-20261123141240-2-1-1) open"
+	run grep -E "^pr close (41|42|45|46) " "$MOCK_GH_LOG"
+	assert_failure
+	run grep -E -- "-X DELETE .*remove-stale-vulns-20261123141240-[2-5]-" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a second file's run never closes the default file's legacy PR (#1971)" {
+	setup_suppression_repo
+	write_stale_only_toml
+	mkdir -p "$MOCK_GIT_REPO/services/api"
+	git -C "$MOCK_GIT_REPO" mv .osv-scanner.toml services/api/.osv-scanner.toml
+	git -C "$MOCK_GIT_REPO" commit -q --amend --no-edit
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1" \
+		"41:chore/remove-stale-vulns-20261123141240-2-1-1"
+	export MOCK_PR_FILES_41='[{"filename":"services/api/.osv-scanner.toml"}]'
+	export CONFIG_PATH="services/api/.osv-scanner.toml"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #41"
+	run grep -E "^pr close 40 " "$MOCK_GH_LOG"
 	assert_failure
 }
 

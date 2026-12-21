@@ -56,10 +56,14 @@ jobs:
   release:
     name: Merge a tool-pin-only version PR
     # Any conclusion: a red or stale state may need auto-merge turned off.
+    # Kill-switch (#1971): the repository variable
+    # LGTM_CI_AUTO_MERGE_RELEASES=false pauses this job (no merge, no disarm)
+    # without editing the workflow; unset or any other value runs it.
     if: >-
       github.event.workflow_run.event == 'pull_request'
       && startsWith(github.event.workflow_run.head_branch, 'release/')
       && github.event.workflow_run.head_repository.full_name == github.repository
+      && vars.LGTM_CI_AUTO_MERGE_RELEASES != 'false'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # One decision per head at a time: keyed by head SHA, so a run for a

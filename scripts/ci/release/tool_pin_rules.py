@@ -5,8 +5,10 @@ Used by ``tool-pin-release-gate.py``. A commit qualifies only when every file
 it touches is a modified (not added, removed or renamed) managed tool-pin
 location and every changed line is a version or digest swap of a pin there:
 compared pairwise per hunk, one changed line per annotated pin, with no
-downgrade (pre-releases count as lower). Lock files may change only beside
-their manifest, only on their registry hosts and only for the same package.
+downgrade (pre-releases count as lower). Versions are ordered by their
+ecosystem: PEP 440 for Python pins, SemVer for everything else (#1971).
+Lock files may change only beside their manifest, only on their registry
+hosts and only for the same package.
 """
 
 from __future__ import annotations
@@ -29,12 +31,13 @@ except ImportError:  # python3 -I leaves scripts/ci/lib off sys.path
 # pre-release or build suffix. Four-part numbers (IP addresses) never match.
 _VERSION = r"v?\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.]+)?"
 # Version and digest tokens a pin bump may change: sha256 digests, 40/64-hex
-# commit or content digests, and versions.
+# commit or content digests, and versions. Each kind keeps its own
+# placeholder, so a version can never be swapped for a digest (#1971).
 PIN_TOKEN = re.compile(
-    r"sha256:[0-9a-f]{64}"
-    r"|(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"
-    r"|(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])"
-    rf"|(?<![\w.]){_VERSION}(?![\w.])",
+    r"(?P<sha256>sha256:[0-9a-f]{64})"
+    r"|(?P<hex64>(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f]))"
+    r"|(?P<hex40>(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f]))"
+    rf"|(?P<version>(?<![\w.]){_VERSION}(?![\w.]))",
 )
 # A version token as written: v?, numbers, then any suffix characters. The
 # suffix is parsed strictly by version_key; anything it cannot order fails.
@@ -56,6 +59,14 @@ LOCK_FIELD = re.compile(
     r'|(?<=upload-time = ")[^"]+',
 )
 ANNOTATION = "# renovate:"
+# SemVer 2.0.0 pre-release: dot-separated identifiers, numeric ones without
+# leading zeros. Build metadata ("+...") is refused separately.
+SEMVER_PRE = re.compile(
+    r"-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)",
+)
+PEP440 = "pep440"
+SEMVER = "semver"
 
 
 @dataclass(frozen=True)
@@ -70,15 +81,23 @@ class Location:
     # A lock file: its manifest (same directory) must change in the commit.
     manifest: str | None = None
     hosts: tuple[str, ...] = ()
+    # How versions here are ordered. None: from the renovate annotation
+    # (datasource=pypi is PEP 440, anything else SemVer).
+    ecosystem: str | None = SEMVER
 
 
 LINTRO_IMAGE = "py-lintro@sha256:"
 PYPI_HOSTS = ("files.pythonhosted.org", "pypi.org")
 CLI_DIR = "scripts/ci/ai-review-cli"
 MANAGED: tuple[Location, ...] = (
-    Location("scripts/ci/versions.env", annotated=True),
-    Location("pyproject.toml", needle='"lintro'),
-    Location("uv.lock", manifest="pyproject.toml", hosts=PYPI_HOSTS),
+    Location("scripts/ci/versions.env", annotated=True, ecosystem=None),
+    Location("pyproject.toml", needle='"lintro', ecosystem=PEP440),
+    Location(
+        "uv.lock",
+        manifest="pyproject.toml",
+        hosts=PYPI_HOSTS,
+        ecosystem=PEP440,
+    ),
     Location(f"{CLI_DIR}/claude/package.json", needle='"@anthropic-ai/claude-code"'),
     Location(f"{CLI_DIR}/codex/package.json", needle='"@openai/codex"'),
     Location(
@@ -94,10 +113,14 @@ MANAGED: tuple[Location, ...] = (
     Location("docs/README.md", needle=LINTRO_IMAGE),
     Location(".github/actions/README.md", needle=LINTRO_IMAGE),
     Location("docs/reference/*.md", needle=LINTRO_IMAGE),
-    Location(".github/actions/scan-vulnerabilities/action.yml", annotated=True),
-    Location(".github/actions/setup-python/action.yml", annotated=True),
-    Location(".github/actions/setup-node/action.yml", annotated=True),
-    Location(".github/actions/run-pytest/action.yml", annotated=True),
+    Location(
+        ".github/actions/scan-vulnerabilities/action.yml",
+        annotated=True,
+        ecosystem=None,
+    ),
+    Location(".github/actions/setup-python/action.yml", annotated=True, ecosystem=None),
+    Location(".github/actions/setup-node/action.yml", annotated=True, ecosystem=None),
+    Location(".github/actions/run-pytest/action.yml", annotated=True, ecosystem=None),
 )
 
 
@@ -156,8 +179,8 @@ def blocks(
 
 
 def normalize(line: str) -> str:
-    """Replace every version and digest token with a placeholder."""
-    return PIN_TOKEN.sub("<pin>", line)
+    """Replace every version and digest token with a placeholder of its kind."""
+    return PIN_TOKEN.sub(lambda m: f"<{m.lastgroup}>", line)
 
 
 def _url_shape(match: re.Match[str]) -> str:
@@ -189,6 +212,35 @@ class UnorderedVersion(ValueError):
     """A changed pin version the downgrade check cannot order: fail closed."""
 
 
+def ecosystem_of(loc: Location, context: str | None) -> str:
+    """Return how ``loc`` orders versions; annotated pins say via datasource."""
+    if loc.ecosystem is not None:
+        return loc.ecosystem
+    return PEP440 if context and "datasource=pypi" in context.split() else SEMVER
+
+
+def semver_key(numbers: str, suffix: str) -> tuple[object, ...]:
+    """Order a version per SemVer 2.0.0: a pre-release sorts below its release.
+
+    Raises:
+        UnorderedVersion: The suffix is not a SemVer pre-release (PEP 440
+            forms such as rc1 or .post1), it carries "+" build metadata,
+            or it has more than three release parts.
+    """
+    parts = numbers.split(".")
+    pre = SEMVER_PRE.fullmatch(suffix) if suffix else None
+    if (suffix and pre is None) or len(parts) > 3:
+        raise UnorderedVersion(f"{numbers}{suffix}")
+    release = tuple(int(n) for n in parts) + (0,) * (3 - len(parts))
+    if pre is None:
+        return (release, 1, ())
+    ids = tuple(
+        (0, int(item), "") if item.isdigit() else (1, 0, item)
+        for item in pre.group(1).split(".")
+    )
+    return (release, 0, ids)
+
+
 def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
     """Order a version per PEP 440 (lib version_order): dev < a < b < rc <
     final < post, trailing zero release parts dropped (1.2 == 1.2.0).
@@ -216,18 +268,18 @@ def _versions(line: str) -> list[tuple[str, str]]:
     ]
 
 
-def downgraded(old: str, new: str) -> bool:
+def downgraded(old: str, new: str, ecosystem: str = PEP440) -> bool:
     """Return whether any changed version in ``new`` is lower than in ``old``.
 
     Raises:
-        UnorderedVersion: A changed version has a suffix this cannot order.
+        UnorderedVersion: A changed version has a suffix this cannot order,
+            or the two lines do not hold the same number of versions.
     """
-    pairs = zip(_versions(old), _versions(new), strict=False)
-    return any(
-        version_key(*after) < version_key(*before)
-        for before, after in pairs
-        if before != after
-    )
+    before, after = _versions(old), _versions(new)
+    if len(before) != len(after):
+        raise UnorderedVersion(f"{len(before)} versions against {len(after)}")
+    key = semver_key if ecosystem == SEMVER else version_key
+    return any(key(*b) > key(*a) for b, a in zip(before, after, strict=True) if b != a)
 
 
 def line_problems(loc: Location, path: str, patch: str) -> list[str]:
@@ -246,25 +298,32 @@ def line_problems(loc: Location, path: str, patch: str) -> list[str]:
                 problems.append(
                     f"{path}: changes other than one line under a renovate annotation",
                 )
+            ecosystem = ecosystem_of(loc, context)
             for old, new in zip(removed, added, strict=True):
-                problems.extend(_pair_problems(loc, path, old, new))
+                problems.extend(_pair_problems(loc, path, (old, new), ecosystem))
     if not changed:
         problems.append(f"{path}: no change to verify")
     return problems
 
 
-def _order_problems(path: str, old: str, new: str) -> list[str]:
+def _order_problems(path: str, old: str, new: str, ecosystem: str) -> list[str]:
     """Refuse a downgrade, and any changed version this cannot order."""
     try:
-        if downgraded(old, new):
+        if downgraded(old, new, ecosystem):
             return [f"{path}: downgrades a pin"]
     except UnorderedVersion as err:
         return [f"{path}: cannot order version {err}; a person must merge this"]
     return []
 
 
-def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
+def _pair_problems(
+    loc: Location,
+    path: str,
+    pair: tuple[str, str],
+    ecosystem: str,
+) -> list[str]:
     """Return why one removed/added line pair is not a pin swap."""
+    old, new = pair
     if loc.manifest is not None:
         old_urls, new_urls = URL.findall(old), URL.findall(new)
         if len(old_urls) != len(new_urls):
@@ -280,7 +339,7 @@ def _pair_problems(loc: Location, path: str, old: str, new: str) -> list[str]:
         return [f"{path}: changes more than version or digest tokens"]
     if loc.needle is not None and (loc.needle not in old or loc.needle not in new):
         return [f"{path}: changes a line that is not its managed pin"]
-    return _order_problems(path, old, new)
+    return _order_problems(path, old, new, ecosystem)
 
 
 def file_problems(

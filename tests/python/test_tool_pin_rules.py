@@ -409,3 +409,95 @@ def test_lock_urls_are_not_read_as_versions(rules: ModuleType) -> None:
     assert_that(
         rules.downgraded(NPM_PATCH.split("\n")[1], NPM_PATCH.split("\n")[2])
     ).is_false()
+
+
+CODEX_JSON = "scripts/ci/ai-review-cli/codex/package.json"
+
+
+def codex_bump(old: str, new: str) -> str:
+    """Return a package.json patch moving @openai/codex from ``old`` to ``new``."""
+    return f'@@ -7 +7 @@\n-    "@openai/codex": "{old}"\n+    "@openai/codex": "{new}"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("1.2.3", "1.2.3-post.1", "downgrades a pin"),
+        ("1.2.3", "1.2.3-1", "downgrades a pin"),
+        ("1.2.3", "1.2.3-rc.1", "downgrades a pin"),
+        ("1.2.3-beta.11", "1.2.3-beta.2", "downgrades a pin"),
+        ("1.2.3-beta.1", "1.2.3-alpha.9", "downgrades a pin"),
+        ("1.2.3-alpha.1", "1.2.3-alpha", "downgrades a pin"),
+        ("1.2.3", "1.2.3.post1", "changes more than version or digest"),
+        ("1.2.3", "1.2.4rc1", "changes more than version or digest"),
+        ("1.2.3", "1.2.4+b7", "cannot order version"),
+        ("1.2.3", "1.2.4-01", "cannot order version"),
+    ],
+)
+def test_npm_pins_are_ordered_by_semver(
+    rules: ModuleType, old: str, new: str, reason: str
+) -> None:
+    """Every SemVer pre-release sorts below its release (#1971)."""
+    problems = rules.file_problems(CODEX_JSON, codex_bump(old, new), set())
+
+    assert_that(" ".join(problems)).contains(reason)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("1.2.3", "1.2.4"),
+        ("1.2.3-rc.1", "1.2.3"),
+        ("1.2.3-alpha.2", "1.2.3-beta.1"),
+        ("1.2.3-beta.2", "1.2.3-beta.11"),
+        ("1.2.3-alpha", "1.2.3-alpha.1"),
+    ],
+)
+def test_npm_semver_upgrades_pass(rules: ModuleType, old: str, new: str) -> None:
+    """SemVer upgrades of an npm pin still qualify."""
+    assert_that(rules.file_problems(CODEX_JSON, codex_bump(old, new), set())).is_empty()
+
+
+def test_the_annotation_datasource_picks_the_ordering(rules: ModuleType) -> None:
+    """A -post.1 suffix is a PEP 440 upgrade for PyPI but a SemVer downgrade."""
+    patch = (
+        "@@ -1,2 +1,2 @@\n # renovate: datasource={ds} depName=x\n"
+        '-DEFAULT_X_VERSION="1.2.3"\n+DEFAULT_X_VERSION="1.2.3-post.1"'
+    )
+
+    pypi = rules.file_problems(
+        "scripts/ci/versions.env", patch.format(ds="pypi"), set()
+    )
+    npm = rules.file_problems("scripts/ci/versions.env", patch.format(ds="npm"), set())
+
+    assert_that(pypi).is_empty()
+    assert_that(" ".join(npm)).contains("downgrades a pin")
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (f'X="1.2.3" # {"a" * 40}', f'X="{"a" * 40}" # 1.2.3'),
+        (f'X="1.2.3" # {"b" * 64}', f'X="{"b" * 64}" # 1.2.3'),
+        (f'X="{"a" * 40}"', f'X="{"c" * 64}"'),
+        (f'X="{"c" * 64}"', f'X="sha256:{"c" * 64}"'),
+    ],
+)
+def test_a_version_or_digest_never_turns_into_another_kind(
+    rules: ModuleType, old: str, new: str
+) -> None:
+    """Placeholders keep the kind, so a version-to-hash swap is refused (#1971)."""
+    patch = (
+        "@@ -1,2 +1,2 @@\n # renovate: datasource=github-tags depName=x\n"
+        f"-{old}\n+{new}"
+    )
+
+    problems = rules.file_problems("scripts/ci/versions.env", patch, set())
+
+    assert_that(" ".join(problems)).contains("changes more than version or digest")
+
+
+def test_unequal_version_counts_are_refused(rules: ModuleType) -> None:
+    """downgraded() pairs versions exactly; a count mismatch cannot pass (#1971)."""
+    with pytest.raises(rules.UnorderedVersion):
+        rules.downgraded("x 1.2.3 1.2.4", "x 1.2.4")
