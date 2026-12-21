@@ -136,27 +136,61 @@ resolve_review_shape() {
 	esac
 }
 
+# What Lintro's run JSON proves about its checkout (#1954). Prints no_tree,
+# head or unknown. lintro's JSON has no checkout field, so:
+#   - no_tree: delta_reason no_tree, or a no_tree_for_agent row in a real
+#     coverage_degradations array. An explicit no-tree signal always wins.
+#   - head: a delta_reason lintro only reaches after its no-tree check
+#     (delta, delta_failed, same_head, not_ancestor, base_moved), or a CLI
+#     run whose degradation array has no no_tree_for_agent row (lintro adds
+#     that row to every CLI run without a tree).
+#   - unknown: anything else, including missing or malformed fields.
+review_checkout_evidence() {
+	jq -r '
+		def rows: [.coverage_degradations, .metadata.coverage_degradations]
+			| map(select(type == "array")) | add // [];
+		def arrays: [.coverage_degradations, .metadata.coverage_degradations]
+			| any(type == "array");
+		(.metadata.delta_reason) as $reason
+		| if ($reason == "no_tree")
+			or (rows | any(type == "object" and .reason == "no_tree_for_agent"))
+		then "no_tree"
+		elif ($reason | type) == "string"
+			and ($reason | IN("delta", "delta_failed", "same_head", "not_ancestor", "base_moved"))
+		then "head"
+		elif .metadata.transport == "cli" and arrays then "head"
+		else "unknown" end
+	' "$1" 2>/dev/null
+}
+
 # One job-summary line with what the review ran with (#1954), so a run
-# without a head tree is visible without opening the JSON. lintro's JSON has
-# no checkout field: a run without a tree reports delta_reason no_tree or a
-# no_tree_for_agent degradation.
+# without a head tree is visible without opening the JSON. Checkout reads
+# "head tree" only on positive evidence, never by default. Codex (openai on
+# the CLI transport, either auth mode) is pinned to the empty review cwd and
+# denied the HOME that holds Lintro's head tree, so its line says the tree
+# served Lintro only.
 summarize_review_shape() {
-	local out_file="$1" depth strictness no_tree checkout="unknown (no review JSON)"
+	local out_file="$1" depth strictness evidence checkout="unknown (no review JSON)"
 	depth="${AI_REVIEW_DEPTH:-lintro default}"
 	strictness="${AI_REVIEW_STRICTNESS:-lintro default}"
 	if jq -e 'type == "object" and (.metadata | type) == "object"' "$out_file" >/dev/null 2>&1; then
-		depth="$(jq -r '.metadata.depth // empty | tostring' "$out_file" 2>/dev/null || true)"
-		strictness="$(jq -r '.metadata.strictness // empty | tostring' "$out_file" 2>/dev/null || true)"
-		no_tree="$(jq -r '[.metadata.delta_reason == "no_tree",
-			((.coverage_degradations // []) | any(.reason? == "no_tree_for_agent"))] | any' \
-			"$out_file" 2>/dev/null || true)"
-		checkout="head tree"
-		if [[ "$no_tree" == true ]]; then
-			checkout="none (no tree, degraded)"
-		fi
+		evidence="$(review_checkout_evidence "$out_file")" || evidence=""
+		case "$evidence" in
+		no_tree) checkout="none (no tree, degraded)" ;;
+		head) checkout="head tree" ;;
+		*) checkout="unknown (no checkout evidence in review JSON)" ;;
+		esac
+		depth="$(jq -r '.metadata.depth
+			| if type == "number" and . == floor and . >= 1 and . <= 3
+			then tostring else "unknown" end' "$out_file" 2>/dev/null)" || depth=unknown
+		strictness="$(jq -r '.metadata.strictness
+			| if type == "string" then . else "unknown" end' "$out_file" 2>/dev/null)" || strictness=unknown
 	fi
-	[[ "$depth" =~ ^[1-9]$ || "$depth" == "lintro default" ]] || depth=unknown
+	[[ "$depth" =~ ^[1-3]$ || "$depth" == "lintro default" ]] || depth=unknown
 	[[ "$strictness" =~ ^(focused|balanced|thorough)$ || "$strictness" == "lintro default" ]] || strictness=unknown
+	if [[ "$checkout" == "head tree" && "${LINTRO_AI_PROVIDER:-}" == openai && "${LINTRO_AI_TRANSPORT:-}" == cli ]]; then
+		checkout="head tree (Lintro delta only; the Codex sandbox cannot read it)"
+	fi
 	lintro_summary_append "AI review checkout: ${checkout} · depth: ${depth} · strictness: ${strictness}"
 	if [[ "$checkout" == none* ]]; then
 		github_annotation "::warning::lintro review ran without the PR head tree (no_tree): no repository context, whole diff re-read"

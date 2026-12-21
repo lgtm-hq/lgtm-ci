@@ -20,16 +20,20 @@ an empty Git repository and a `{}` `.lintro-config.yaml` (#1954). Its `origin`
 is the reviewed repository's HTTPS URL, and nothing from the PR is checked out
 there. Lintro fetches `refs/pull/<n>/head` into it, requires the head GitHub
 reports, and checks that head out with its agent configuration masked in its
-own cache under the private invocation HOME. The agent reads that tree, Lintro
-computes incremental ranges, and large PRs whose diff GitHub refuses are
-rebuilt from the fetched commits. No reviewed worktree or Git configuration is
+own cache under the private invocation HOME. Lintro computes incremental
+ranges from that tree (a round still reads the whole diff when the checkout or
+the range fails), and large PRs whose diff GitHub refuses are rebuilt from the
+fetched commits. No reviewed worktree or Git configuration is
 imported. System/global Git configuration and templates are disabled, hooks
 are disabled, and the token-free credential helper serves only the workflow
 read token for the exact HTTPS repository. Fetch/post tokens and all
 Git-context environment variables are removed before invoking a provider CLI.
-The private HOME, which holds the head tree, stays denied to Codex, so a Codex
-agent still sees only the empty directory. When the head cannot be fetched or
-checked out, Lintro runs without a tree; the job summary and a warning say so.
+The private HOME, which holds the head tree, stays denied to Codex in both auth
+modes, so a Codex agent still sees only the empty directory: there the tree
+serves Lintro's delta, not the agent, and the job summary says so. The summary
+reports a head tree only when the review JSON proves one, and `unknown` when it
+does not. When the head cannot be fetched or checked out, Lintro runs without a
+tree; the job summary and a warning say so.
 
 <!-- End guidance -->
 

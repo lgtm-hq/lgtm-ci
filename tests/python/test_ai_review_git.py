@@ -505,3 +505,189 @@ def test_lintro_has_no_tree_when_the_head_does_not_match(
     assert_that(worktree).is_none()
     entries = sorted(entry.name for entry in work.iterdir())
     assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])
+
+
+class _GitHttpBackend(BaseHTTPRequestHandler):
+    """Serve one bare repository via git http-backend behind a token challenge."""
+
+    project_root = Path()
+    expected = ""
+    received: list[str] = []
+
+    def _cgi_env(self, path: str, query: str, length: int) -> dict[str, str]:
+        """Build the CGI environment git http-backend reads."""
+        cgi = {
+            "PATH": os.environ["PATH"],
+            "GIT_PROJECT_ROOT": str(self.project_root),
+            "GIT_HTTP_EXPORT_ALL": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "REQUEST_METHOD": self.command,
+            "PATH_INFO": path,
+            "QUERY_STRING": query,
+            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+            "CONTENT_LENGTH": str(length),
+            "REMOTE_USER": "x-access-token",
+        }
+        for header, key in (
+            ("Git-Protocol", "GIT_PROTOCOL"),
+            ("Content-Encoding", "HTTP_CONTENT_ENCODING"),
+        ):
+            if self.headers.get(header):
+                cgi[key] = self.headers[header]
+        return cgi
+
+    def _serve(self) -> None:
+        """Challenge without the read token; otherwise run the CGI backend."""
+        authorization = self.headers.get("Authorization")
+        if authorization is not None:
+            self.received.append(authorization)
+        if authorization != self.expected:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="GitHub"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        path, _, query = self.path.partition("?")
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        output = subprocess.run(
+            ["git", "http-backend"],
+            env=self._cgi_env(path, query, len(body)),
+            input=body,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        ).stdout
+        head, _, payload = output.partition(b"\r\n\r\n")
+        status, headers = 200, []
+        for line in head.decode().split("\r\n"):
+            name, _, value = line.partition(":")
+            if name.lower() == "status":
+                status = int(value.split()[0])
+            elif name:
+                headers.append((name, value.strip()))
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    # http.server dispatches requests to these exact method names.
+    def do_GET(self) -> None:  # noqa: N802  # pylint: disable=invalid-name
+        """Serve the ref advertisement."""
+        self._serve()
+
+    def do_POST(self) -> None:  # noqa: N802  # pylint: disable=invalid-name
+        """Serve upload-pack requests."""
+        self._serve()
+
+    def log_message(self, *_args: object) -> None:
+        """Keep the test output quiet."""
+
+
+READ_AUTHORIZATION = (
+    "Basic " + base64.b64encode(b"x-access-token:dummy-read-token").decode()
+)
+
+
+@pytest.fixture(name="git_https_origin")
+def fixture_git_https_origin(
+    upstream: tuple[dict[str, str], str, str],
+    https_origin: tuple[str, Path, list[str]],
+    tmp_path: Path,
+) -> Iterator[tuple[str, Path, list[str]]]:
+    """Serve the upstream as ``owner/project.git`` over token-gated HTTPS."""
+    source_env, _base, _head = upstream
+    _challenge, cert, _ = https_origin
+    root = tmp_path / "served"
+    (root / "owner").mkdir(parents=True)
+    (root / "owner/project.git").symlink_to(source_env["GIT_DIR"])
+    received: list[str] = []
+    handler = type(
+        "Handler",
+        (_GitHttpBackend,),
+        {"project_root": root, "expected": READ_AUTHORIZATION, "received": received},
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certfile=cert, keyfile=tmp_path / "key.pem")
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"https://127.0.0.1:{server.server_address[1]}", cert, received
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def assert_no_token_on_disk(root: Path) -> None:
+    """Fail when any regular file under ``root`` holds a dummy token."""
+    secrets = (
+        b"dummy-read-token",
+        b"dummy-write-token",
+        READ_AUTHORIZATION.split()[1].encode(),
+    )
+    files = [
+        path for path in root.rglob("*") if path.is_file() and not path.is_symlink()
+    ]
+    assert_that(files).is_not_empty()
+    for path in files:
+        content = path.read_bytes()
+        for secret in secrets:
+            assert_that(content).described_as(str(path)).does_not_contain(secret)
+
+
+def run_as_lintro(
+    env: dict[str, str],
+    work: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enter the prepared repository with Lintro's private cache beside it."""
+    cache = tmp_path / "private cache"
+    cache.mkdir(mode=0o700)
+    monkeypatch.chdir(work)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv(pr_head_cache.CACHE_DIR_ENV, str(cache))
+    # Linux's shared /tmp fails Lintro's ancestor check; stop at tmp_path.
+    monkeypatch.setattr(pr_head_cache, "_ANCESTOR_ROOT", tmp_path)
+
+
+def test_authenticated_https_checkout_leaves_no_token_on_disk(
+    context: tuple[ModuleType, Path, dict[str, str]],
+    upstream: tuple[dict[str, str], str, str],
+    git_https_origin: tuple[str, Path, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fetch and check out the head over token-gated HTTPS, then scan the disk.
+
+    Combines the helper's HTTPS authentication with Lintro's real PR head
+    checkout (#1268, #1954): after the fetch, neither the read nor the write
+    token is persisted anywhere under the review cwd, Lintro's cache or HOME.
+    """
+    _module, work, env = context
+    head = upstream[2]
+    origin, cert, received = git_https_origin
+    env.update(GITHUB_SERVER_URL=origin, PATH=os.environ["PATH"])
+    git(env, "config", "remote.origin.url", f"{origin}/owner/project.git", cwd=work)
+    run_as_lintro(env, work, tmp_path, monkeypatch)
+    monkeypatch.setenv("GIT_SSL_CAINFO", str(cert))
+    worktree = pr_head.checkout_pr_head(pr_number=42, head_oid=head)
+    try:
+        if worktree is None:
+            pytest.fail("Lintro did not check out the PR head over HTTPS")
+        assert_that(worktree.head_oid).is_equal_to(head)
+        assert_that((Path(worktree.path) / "large.txt").is_file()).is_true()
+        # Git authenticated with the read token, and only with it.
+        assert_that(set(received)).is_equal_to({READ_AUTHORIZATION})
+        # HOME is tmp_path: the review cwd, Lintro's cache and the upstream.
+        assert_no_token_on_disk(Path(env["HOME"]))
+        config = git(env, "config", "--list", "--show-origin", cwd=work).stdout
+        assert_that(config).does_not_contain("dummy-read-token")
+    finally:
+        pr_head.remove_pr_head(worktree)

@@ -418,11 +418,52 @@ def test_codex_auth_is_not_exposed_to_model_tools(
         assert policy["filesystem"]["/dev"] == "none"
         assert policy["network"]["enabled"] is False
         assert Path(env["PATH"].split(":")[0], "codex").is_file()
+        assert_codex_summary_separates_agent_access(home, env)
         return 0
 
     monkeypatch.setattr(AUTH, "invoke", inspect_staged)
     assert AUTH.main() == 0
     assert not AUTH.owned_home().exists()
+
+
+def assert_codex_summary_separates_agent_access(
+    home: Path,
+    env: dict[str, str],
+) -> None:
+    """The real summary, under this staged child env, qualifies Codex access."""
+    lintro = home / "tmp/fake-lintro"
+    lintro.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' \'{"metadata":{"depth":2,"strictness":"balanced",'
+        '"delta_reason":"delta","transport":"cli"},"coverage_degradations":[]}\'\n',
+    )
+    lintro.chmod(0o700)
+    summary = home / "tmp/summary.md"
+    result = subprocess.run(
+        ["/bin/bash", str(SCRIPT.parent / "run-ai-review.sh")],
+        env={
+            **env,
+            "STEP": "run",
+            "LINTRO_BIN": str(lintro),
+            "GITHUB_REPOSITORY": "owner/project",
+            "PR_NUMBER": "1",
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_OUTPUT": str(home / "tmp/output"),
+            "LINTRO_REVIEW_STATE_DIR": str(home / "tmp/state"),
+        },
+        cwd=home / "tmp",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert_that(result.returncode).described_as(
+        result.stdout + result.stderr,
+    ).is_zero()
+    assert_that(summary.read_text()).contains(
+        "AI review checkout: head tree (Lintro delta only; "
+        "the Codex sandbox cannot read it) · depth: 2",
+    )
 
 
 def test_prepare_execution_without_credentials(

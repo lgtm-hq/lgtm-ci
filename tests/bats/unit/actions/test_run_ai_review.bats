@@ -895,3 +895,87 @@ write_argv_lintro() {
 	run cat "$summary"
 	assert_output --partial "AI review checkout: unknown (no review JSON) · depth: lintro default · strictness: focused"
 }
+
+@test "run: an explicit no-tree signal wins over a malformed degradation list" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary"
+	bin="$(write_argv_lintro '{"metadata":{"delta_reason":"no_tree"},"coverage_degradations":"bad"}')"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+	assert_success
+	assert_output --partial "::warning::lintro review ran without the PR head tree"
+	run cat "$summary"
+	assert_output --partial "AI review checkout: none (no tree, degraded)"
+	refute_output --partial "head tree"
+}
+
+@test "run: job summary never claims a head tree without checkout evidence" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	for json in \
+		'{"metadata":{}}' \
+		'{"metadata":{"delta_reason":"first_round"},"coverage_degradations":[]}' \
+		'{"metadata":{"delta_reason":7},"coverage_degradations":"bad"}' \
+		'{"metadata":{"transport":"cli"},"coverage_degradations":"bad"}' \
+		'{"metadata":{"transport":"api"},"coverage_degradations":[]}'; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "$json")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		refute_output --partial "::warning::lintro review ran without the PR head tree"
+		run cat "$summary"
+		assert_output --partial "AI review checkout: unknown (no checkout evidence in review JSON)"
+		refute_output --partial "head tree"
+	done
+}
+
+@test "run: job summary accepts lintro's head-only delta reasons and a clean CLI run" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	for json in \
+		'{"metadata":{"delta_reason":"same_head"}}' \
+		'{"metadata":{"delta_reason":"delta_failed"}}' \
+		'{"metadata":{"delta_reason":"first_round","transport":"cli","coverage_degradations":[]}}'; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "$json")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		run cat "$summary"
+		assert_output --partial "AI review checkout: head tree · "
+	done
+}
+
+@test "run: job summary reports only depth 1 to 3 from the review JSON" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" depth
+	for depth in 0 4 '"bad"' '"2"' 2.5 null -1; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "{\"metadata\":{\"depth\":${depth},\"strictness\":\"focused\",\"delta_reason\":\"delta\"}}")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		run cat "$summary"
+		assert_output --partial "AI review checkout: head tree · depth: unknown · strictness: focused"
+	done
+}
+
+@test "run: on Codex the summary separates Lintro's checkout from agent tree access" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	# Both Codex auth modes (api_key, oauth) run as openai on the CLI transport;
+	# ai_review_auth.py forwards only provider and transport to this script.
+	json='{"metadata":{"depth":2,"strictness":"balanced","delta_reason":"delta","transport":"cli"},"coverage_degradations":[]}'
+	bin="$(write_argv_lintro "$json")"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary" \
+		LINTRO_AI_PROVIDER=openai LINTRO_AI_TRANSPORT=cli
+	assert_success
+	run cat "$summary"
+	assert_output --partial "AI review checkout: head tree (Lintro delta only; the Codex sandbox cannot read it) · depth: 2"
+	# Other CLI agents read the tree; only Codex gets the qualifier.
+	rm -f "$summary"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary" \
+		LINTRO_AI_PROVIDER=anthropic LINTRO_AI_TRANSPORT=cli
+	run cat "$summary"
+	assert_output --partial "AI review checkout: head tree · depth: 2"
+	# A Codex run without a tree still reports none and warns.
+	rm -f "$summary"
+	bin="$(write_argv_lintro '{"metadata":{"delta_reason":"first_round","transport":"cli"},"coverage_degradations":[{"reason":"no_tree_for_agent"}]}')"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary" \
+		LINTRO_AI_PROVIDER=openai LINTRO_AI_TRANSPORT=cli
+	assert_output --partial "::warning::lintro review ran without the PR head tree"
+	run cat "$summary"
+	assert_output --partial "AI review checkout: none (no tree, degraded)"
+}
