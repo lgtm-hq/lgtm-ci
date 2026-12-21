@@ -189,6 +189,18 @@ No permission or egress host is added: the artifact download uses the pinned
 `actions/download-artifact` the workflow already uses for `results-artifact-pattern`, under the
 same `contents: read` and `pull-requests: write`.
 
+**One directory per artifact (#1959).** `actions/download-artifact` puts each matched artifact in
+a directory named after it only when two or more match; a single match lands straight in the
+download path, which would lose its name and turn its folders into legs. So before the download
+the workflow uploads a one-file sentinel artifact with a random name
+(`lgtm-ci-junit-sentinel-<run>-<attempt>-<random>`, kept for one day) and downloads
+`{<junit-artifact>,<sentinel>}`. Every artifact of yours then has its own directory and is one leg
+named after it, whether one or several match, and the sentinel alone means none matched. The
+upload uses the same artifact service as the download, so this too adds no permission or host.
+Your pattern keeps its meaning inside the braces. A pattern that would not is refused with
+"invalid junit-artifact": one starting with `!` or `#`, with unbalanced braces, ending in a
+backslash, holding a control character, or with an alternative starting with `.`.
+
 ## Example: replacing a counting script
 
 Before, a caller ran its tests, turned the report into numbers with its own script, and passed

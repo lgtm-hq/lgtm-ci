@@ -6,9 +6,12 @@ scripts in isolation: the facade's comment job ``if:`` and ``with:`` are
 evaluated with ``gha_expr`` over the facade's own input defaults, and the
 publisher's steps then run in workflow order. Each ``run: bash
 .lgtm-ci-tooling/scripts/ci/actions/<script>.sh`` step runs that script with
-the step's rendered ``env:``; the two artifact downloads are simulated from the
+the step's rendered ``env:``; the artifact downloads are simulated from the
 artifacts a test says this run uploaded (download-artifact without a run-id
-reads this run only); the rich coverage action runs its script with the
+reads this run only), with the layout the pinned v8.0.2 writes (#1959): by
+pattern, one directory per artifact only when two or more match, and brace
+alternatives expanded as minimatch does. The JUnit sentinel upload adds its
+artifact to the run. The rich coverage action runs its script with the
 environment its ``action.yml`` maps. Step ``if:`` conditions, outcomes,
 outputs and ``job.status`` are tracked as the runner tracks them, so a failed
 step stops the steps after it and the comment that is posted is the one the
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import itertools
 import json
 import os
 import re
@@ -58,6 +62,7 @@ RICH_COVERAGE = "Generate rich coverage summary"
 COVERAGE_DOWNLOAD = "Download coverage artifact"
 RESULTS_DOWNLOAD = "Download results documents"
 JUNIT_DOWNLOAD = "Download JUnit reports"
+JUNIT_SENTINEL_UPLOAD = "Upload JUnit download sentinel"
 _BY_PATTERN = (RESULTS_DOWNLOAD, JUNIT_DOWNLOAD)
 POST_FILE = "Publish test summary from file"
 POST_TABLE = "Publish test summary from coverage table"
@@ -187,6 +192,42 @@ def publisher_inputs(
     return bound
 
 
+def expand_braces(pattern: str) -> list[str]:
+    """Expand ``{a,b}`` alternatives (nested too) as minimatch does.
+
+    A backslash escapes the next character; escapes of braces and commas are
+    dropped after expansion, as brace-expansion drops them.
+    """
+    depth, start = 0, -1
+    commas: list[int] = []
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "{":
+            if depth == 0:
+                start, commas = index, []
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0 and commas:
+                head, tail = pattern[:start], pattern[index + 1 :]
+                bounds = [start, *commas, index]
+                return [
+                    expanded
+                    for left, right in itertools.pairwise(bounds)
+                    for expanded in expand_braces(
+                        head + pattern[left + 1 : right] + tail
+                    )
+                ]
+        elif char == "," and depth == 1:
+            commas.append(index)
+        index += 1
+    return [re.sub(r"\\([{},])", r"\1", pattern)]
+
+
 def read_outputs(path: Path) -> dict[str, str]:
     """Parse a GITHUB_OUTPUT file (``key=value`` and ``key<<DELIM`` blocks)."""
     outputs: dict[str, str] = {}
@@ -229,7 +270,7 @@ class _Job:
     """State shared by the step handlers of one publisher run."""
 
     root: Path
-    artifacts: Mapping[str, Mapping[str, Path]]
+    artifacts: dict[str, Mapping[str, Path]]
     run: Run
     checkout: Mapping[str, Path]
     workdir: Path = field(init=False)
@@ -277,18 +318,35 @@ class _Job:
         wanted = string(
             render(options["pattern" if by_pattern else "name"], self.run.context)
         )
+        alternatives = expand_braces(wanted) if by_pattern else [wanted]
         matched = [
             name
             for name in self.artifacts
-            if (fnmatch.fnmatchcase(name, wanted) if by_pattern else name == wanted)
+            if any(
+                (
+                    fnmatch.fnmatchcase(name, alternative)
+                    if by_pattern
+                    else name == alternative
+                )
+                for alternative in alternatives
+            )
         ]
         for name in matched:
-            # By pattern, one directory per artifact; by name, its files directly.
-            base = target / name if by_pattern else target
+            # One directory per artifact only by pattern with two or more
+            # matches; otherwise the files land directly in the path.
+            base = target / name if len(matched) > 1 else target
             for relative, source in self.artifacts[name].items():
                 (base / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(source, base / relative)
         return bool(matched) or by_pattern
+
+    def upload(self, entry: Mapping[str, Any]) -> None:
+        """Simulate upload-artifact of one file: it lands at the artifact root."""
+        options = entry["with"]
+        source = Path(string(render(options["path"], self.run.context)))
+        self.artifacts[string(render(options["name"], self.run.context))] = {
+            source.name: source
+        }
 
     def rich_coverage(
         self, entry: Mapping[str, Any], outputs: Path
@@ -329,7 +387,9 @@ def _run_step(
     """Run one admitted publisher step; return whether it passed and its outputs."""
     name = str(entry.get("name", ""))
     outputs = job.root / f"step-{index}.out"
-    if name == COVERAGE_DOWNLOAD or name in _BY_PATTERN:
+    if name == JUNIT_SENTINEL_UPLOAD:
+        job.upload(entry)
+    elif name == COVERAGE_DOWNLOAD or name in _BY_PATTERN:
         return job.download(entry, by_pattern=name in _BY_PATTERN), {}
     if name == RICH_COVERAGE:
         return job.rich_coverage(entry, outputs)
@@ -358,6 +418,7 @@ def _driven(entry: Mapping[str, Any]) -> bool:
         COVERAGE_DOWNLOAD,
         RESULTS_DOWNLOAD,
         JUNIT_DOWNLOAD,
+        JUNIT_SENTINEL_UPLOAD,
         RICH_COVERAGE,
         POST_FILE,
         POST_TABLE,
@@ -380,6 +441,7 @@ def _publisher_steps() -> list[dict[str, Any]]:
         COVERAGE_DOWNLOAD,
         RESULTS_DOWNLOAD,
         JUNIT_DOWNLOAD,
+        JUNIT_SENTINEL_UPLOAD,
         POST_FILE,
         POST_TABLE,
     } - names
@@ -431,7 +493,7 @@ def run_caller(
         | dict(PULL_REQUEST)
         | {"job.status": "success", "runner.temp": str(root / "runner-temp")}
     )
-    job = _Job(root=root, artifacts=artifacts, run=run, checkout=checkout or {})
+    job = _Job(root=root, artifacts=dict(artifacts), run=run, checkout=checkout or {})
     for index, entry in enumerate(_publisher_steps()):
         if not _driven(entry):
             # Hardening, checkouts and the PR lookup: nothing here reads them.
