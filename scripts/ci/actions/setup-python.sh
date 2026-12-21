@@ -8,8 +8,9 @@
 #   PYTHON_VERSION - Python version to install (required for python-install step)
 #
 # Optional environment variables:
-#   PYTHON_PACKAGE_MANAGER - uv (default) or pipenv; checked before any step
-#                            runs (scripts/ci/lib/python/pm.sh, #1972)
+#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv; checked
+#                            before any step runs (scripts/ci/lib/python/pm.sh,
+#                            #1972)
 #   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full");
 #            uv only, a non-empty value fails under any other manager
 #   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
@@ -27,10 +28,12 @@
 # --check` in its own CI).
 #
 # Under pipenv the deps step runs `pipenv verify` and `pipenv sync --dev`
-# in a venv under RUNNER_TEMP (pm.sh), puts that venv on the job's PATH as
-# VIRTUAL_ENV, and writes the outputs package-manager,
-# package-manager-version, run-prefix and venv-path. The interpreter still
-# comes from `uv python install`, so the other steps are the same for both.
+# into a venv in the job's private state directory under RUNNER_TEMP
+# (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
+# run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
+# the outputs package-manager, package-manager-version, run-prefix and
+# venv-path. The interpreter still comes from `uv python install`, so the
+# other steps are the same for both.
 
 set -euo pipefail
 
@@ -90,6 +93,9 @@ deps)
 			exit 2
 		fi
 		py_pm_install "$PY_PM"
+		# run-pytest finds this project's venv through the private state
+		# directory, never through VIRTUAL_ENV.
+		set_github_env LGTM_CI_PYTHON_PM_HOME "$LGTM_CI_PYTHON_PM_HOME"
 		# Later steps run the venv's executables as they are: run-prefix is
 		# empty because the venv is on PATH.
 		set_github_env VIRTUAL_ENV "$PY_PM_VENV"

@@ -5,16 +5,23 @@
 #
 # python_pm_stubs writes into BATS_TEST_TMPDIR/bin:
 #   uv      records "$*" to mock_calls_uv. `python find` prints the fake
-#           interpreter; `venv DIR` makes DIR/bin/python; `pip install` drops
-#           the Pipenv stub into the venv it targets; `run` exits
-#           MOCK_UV_RUN_EXIT.
+#           interpreter; `venv DIR` makes DIR/bin/python (DIR/Scripts/
+#           python.exe with FAKE_WINDOWS=1, as uv does on Windows);
+#           `pip install` records the requirements' pipenv pin to
+#           mock_calls_pipenv_pin and drops the Pipenv stub next to the
+#           --python it targets (pipenv.exe beside python.exe); `run`
+#           exits MOCK_UV_RUN_EXIT.
 #   python  (fakepython) answers pm.sh's probes: its version is
 #           FAKE_PY_VERSION (FAKE_VENV_VERSION inside a project venv), it is
 #           older than 3.11 when FAKE_PY_OLD=1, and it finds the modules
 #           listed in FAKE_MODULES.
 #   pipenv  records "$*" and the environment pm.sh fixes to
-#           mock_calls_pipenv; `verify` exits MOCK_VERIFY_EXIT; `--venv`
-#           makes and prints a project venv under WORKON_HOME.
+#           mock_calls_pipenv, and its own path to mock_calls_pipenv_exe;
+#           `verify` exits MOCK_VERIFY_EXIT; `sync` and `--venv` make the
+#           project venv WORKON_HOME/<project dir name>-abc with python and
+#           a pytest that records its arguments to mock_calls_venv_pytest
+#           and exits MOCK_PYTEST_EXIT; `--venv` prints it, or
+#           MOCK_PIPENV_VENV when set.
 # Nothing here touches the network or a real package manager.
 #
 # Usage: load "../../../helpers/python_pm_stubs"; python_pm_stubs
@@ -26,6 +33,8 @@ python_pm_stubs() {
 	export PYTHON_PM_CALLS="${BATS_TEST_TMPDIR}/mock_calls"
 	: >"${PYTHON_PM_CALLS}_uv"
 	: >"${PYTHON_PM_CALLS}_pipenv"
+	: >"${PYTHON_PM_CALLS}_pipenv_exe"
+	: >"${PYTHON_PM_CALLS}_pipenv_pin"
 
 	cat >"$PYTHON_PM_FAKEPY" <<'PY'
 #!/usr/bin/env bash
@@ -45,12 +54,21 @@ PY
 	echo "  env DONT_LOAD_ENV=${PIPENV_DONT_LOAD_ENV:-} IGNORE_VIRTUALENVS=${PIPENV_IGNORE_VIRTUALENVS:-} NOSPIN=${PIPENV_NOSPIN:-} VENV_IN_PROJECT=${PIPENV_VENV_IN_PROJECT:-} SYSTEM=${PIPENV_SYSTEM:-} VIRTUAL_ENV=${VIRTUAL_ENV:-}"
 	echo "  env PIPFILE=${PIPENV_PIPFILE:-} WORKON_HOME=${WORKON_HOME:-}"
 } >>"${PYTHON_PM_CALLS}_pipenv"
+echo "$0" >>"${PYTHON_PM_CALLS}_pipenv_exe"
+project="${PIPENV_PIPFILE%/Pipfile}"
+venv="${WORKON_HOME}/${project##*/}-abc"
+make_venv() {
+	mkdir -p "${venv}/bin"
+	cp "$PYTHON_PM_FAKEPY" "${venv}/bin/python"
+	printf '#!/usr/bin/env bash\necho "$*" >"${PYTHON_PM_CALLS}_venv_pytest"\necho "venv=$VIRTUAL_ENV"\nexit "${MOCK_PYTEST_EXIT:-0}"\n' >"${venv}/bin/pytest"
+	chmod +x "${venv}/bin/pytest"
+}
 case "${1:-}" in
 verify) exit "${MOCK_VERIFY_EXIT:-0}" ;;
+sync) make_venv ;;
 --venv)
-	mkdir -p "${WORKON_HOME}/project-abc/bin"
-	cp "$PYTHON_PM_FAKEPY" "${WORKON_HOME}/project-abc/bin/python"
-	echo "${WORKON_HOME}/project-abc"
+	make_venv
+	echo "${MOCK_PIPENV_VENV:-$venv}"
 	;;
 esac
 PIPENV
@@ -63,12 +81,21 @@ case "$1 ${2:-}" in
 "python find") echo "$PYTHON_PM_FAKEPY" ;;
 "run "*) exit "${MOCK_UV_RUN_EXIT:-0}" ;;
 "venv "*)
-	mkdir -p "${!#}/bin"
-	cp "$PYTHON_PM_FAKEPY" "${!#}/bin/python"
+	if [[ "${FAKE_WINDOWS:-}" == 1 ]]; then
+		mkdir -p "${!#}/Scripts"
+		cp "$PYTHON_PM_FAKEPY" "${!#}/Scripts/python.exe"
+	else
+		mkdir -p "${!#}/bin"
+		cp "$PYTHON_PM_FAKEPY" "${!#}/bin/python"
+	fi
 	;;
 "pip install")
+	req="${!#}"
+	grep -m1 '^pipenv==' "$req" >>"${PYTHON_PM_CALLS}_pipenv_pin"
 	while [[ $# -gt 0 && "$1" != --python ]]; do shift; done
-	cp "${PYTHON_PM_FAKEPY%/*}/pipenv-stub" "${2%/*}/pipenv"
+	exe=pipenv
+	[[ "$2" != *.exe ]] || exe=pipenv.exe
+	cp "${PYTHON_PM_FAKEPY%/*}/pipenv-stub" "${2%/*}/${exe}"
 	;;
 esac
 exit 0
@@ -79,7 +106,7 @@ UV
 	fi
 }
 
-# Print the recorded calls of one stub (uv or pipenv).
+# Print the recorded calls of one stub (uv, pipenv, pipenv_exe, pipenv_pin).
 python_pm_calls() {
 	cat "${PYTHON_PM_CALLS}_$1"
 }

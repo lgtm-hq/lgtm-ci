@@ -15,12 +15,16 @@
 #                   report for the expected failures' marker reasons; "false"
 #                   adds none (a caller's own plain --junitxml is still read)
 #   WORKING_DIRECTORY - Directory to run tests in
-#   PYTHON_PACKAGE_MANAGER - uv (default) or pipenv (scripts/ci/lib/python/pm.sh).
-#                            Under pipenv the setup step only checks that
-#                            pytest, pytest-json-report and, with coverage,
-#                            pytest-cov are locked and installed, and fails
-#                            naming the missing one; it never installs them.
-#                            The run step runs pytest from the venv.
+#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv
+#                            (scripts/ci/lib/python/pm.sh). Under pipenv the
+#                            setup step only checks that pytest,
+#                            pytest-json-report and, with coverage, pytest-cov
+#                            are locked and installed, and fails naming the
+#                            missing one; it never installs them. The run
+#                            step runs pytest from the venv setup-python made
+#                            for this project. COVERAGE must then be true or
+#                            false (unset means false); any other value,
+#                            empty included, exits 2 in both steps.
 #   EXIT_CODE - pytest exit code (parse step; feeds results.v1 status)
 #   MATRIX_KEY / MATRIX_VALUE - matrix coordinate recorded in results.v1
 #   RESULTS_OUTPUT - results.v1 path (default results/pytest/<matrix-value|default>/results.json)
@@ -48,6 +52,22 @@ source "$SCRIPT_DIR/../lib/testing.sh"
 # shellcheck source=../lib/python/pm.sh
 source "$SCRIPT_DIR/../lib/python/pm.sh"
 PY_PM="$(py_pm_validate)" || exit $?
+
+# Under a manager other than uv, default only an unset COVERAGE and refuse
+# anything but true or false, so a mistyped value cannot silently drop
+# coverage. uv keeps its legacy handling (empty means false, and any value
+# other than true means no coverage).
+pytest_pm_coverage() {
+	[[ "$PY_PM" != "uv" ]] || return 0
+	[[ -n "${COVERAGE+set}" ]] || COVERAGE=false
+	case "$COVERAGE" in
+	true | false) ;;
+	*)
+		printf '::error title=Invalid coverage::coverage must be true or false with package-manager: %s, got %q\n' "$PY_PM" "$COVERAGE" >&2
+		exit 2
+		;;
+	esac
+}
 
 # Decide the JUnit report of the run (#1833) from PYTEST_ARGS, the arguments
 # of the real run without a --junitxml of ours. pytest_junit_plan.py reads
@@ -158,6 +178,7 @@ setup)
 
 	cd "$WORKING_DIRECTORY"
 
+	pytest_pm_coverage
 	log_info "Checking pytest installation..."
 	: "${COVERAGE:=false}"
 
@@ -198,6 +219,7 @@ setup)
 	;;
 
 run)
+	pytest_pm_coverage
 	: "${TEST_PATH:=tests}"
 	: "${COVERAGE:=false}"
 	: "${COVERAGE_FORMAT:=json}"

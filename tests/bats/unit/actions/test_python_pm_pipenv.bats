@@ -3,8 +3,10 @@
 # Purpose: setup-python.sh and run-pytest.sh under
 #          PYTHON_PACKAGE_MANAGER=pipenv (#1972): the selector is checked
 #          before any step, extras are refused, the deps step installs
-#          through pm.sh and exports the venv, and run-pytest fails closed
-#          on missing plugins and runs pytest from the venv, never via uv.
+#          through pm.sh and exports the venv and the job's private state
+#          directory, and run-pytest validates coverage, fails closed on
+#          missing plugins and runs pytest from this project's venv, never
+#          via uv or an unrelated VIRTUAL_ENV.
 
 load "../../../helpers/common"
 load "../../../helpers/mocks"
@@ -17,10 +19,10 @@ setup() {
 	setup_temp_dir
 	save_path
 	python_pm_stubs
-	export RUNNER_TEMP="${BATS_TEST_TMPDIR}/runner-temp"
-	mkdir -p "$RUNNER_TEMP" "${BATS_TEST_TMPDIR}/project"
+	mkdir -p "${BATS_TEST_TMPDIR}/runner-temp" "${BATS_TEST_TMPDIR}/project"
+	RUNNER_TEMP="$(cd "${BATS_TEST_TMPDIR}/runner-temp" && pwd -P)"
 	WORK_DIR="$(cd "${BATS_TEST_TMPDIR}/project" && pwd -P)"
-	export WORK_DIR WORKING_DIRECTORY="$WORK_DIR"
+	export RUNNER_TEMP WORK_DIR WORKING_DIRECTORY="$WORK_DIR"
 	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output" GITHUB_ENV="${BATS_TEST_TMPDIR}/env"
 	export GITHUB_PATH="${BATS_TEST_TMPDIR}/path"
 	: >"$GITHUB_OUTPUT"
@@ -29,6 +31,7 @@ setup() {
 	export PYTHON_PACKAGE_MANAGER=pipenv
 	export RESULTS_OUTPUT="${BATS_TEST_TMPDIR}/results/results.json"
 	unset EXTRAS COVERAGE VIRTUAL_ENV PYTHON_VERSION FAKE_MODULES MOCK_VERIFY_EXIT JUNIT_REASONS
+	unset LGTM_CI_PYTHON_PM_HOME MOCK_PYTEST_EXIT
 }
 
 teardown() {
@@ -44,27 +47,35 @@ _lock() {
 	touch "${WORK_DIR}/Pipfile" "${WORK_DIR}/Pipfile.lock"
 }
 
-_venv() {
-	local venv="${BATS_TEST_TMPDIR}/venv"
-	mkdir -p "${venv}/bin"
-	cp "$PYTHON_PM_FAKEPY" "${venv}/bin/python"
-	cat >"${venv}/bin/pytest" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >"${PYTHON_PM_CALLS}_venv_pytest"
-exit "${MOCK_PYTEST_EXIT:-0}"
-EOF
-	chmod +x "${venv}/bin/pytest"
-	export VIRTUAL_ENV="$venv"
+# Run setup-python's deps step for the project and carry its GITHUB_ENV
+# lines into this test's environment, as the runner does for later steps.
+_installed() {
+	_lock
+	_setup_step deps
+	assert_success
+	local line
+	while IFS= read -r line; do
+		export "${line?}"
+	done <"$GITHUB_ENV"
+	: >"${PYTHON_PM_CALLS}_uv"
+	: >"$GITHUB_OUTPUT"
 }
 
-@test "setup-python pipenv: unknown and auto selectors exit 2 before any step runs" {
+@test "setup-python pipenv: unknown, whitespace and auto selectors exit 2 before any step runs" {
 	local m
-	for m in auto poetry ''; do
+	for m in auto poetry ' '; do
 		PYTHON_PACKAGE_MANAGER="$m" run bash -c "STEP=uv-version bash '$SETUP'"
 		assert_failure 2
 		run python_pm_calls uv
 		assert_output ""
 	done
+}
+
+@test "setup-python: an empty selector is uv, like unset" {
+	PYTHON_PACKAGE_MANAGER="" run bash -c "STEP=uv-version bash '$SETUP'"
+	assert_success
+	run python_pm_calls uv
+	assert_output "--version"
 }
 
 @test "setup-python pipenv: non-empty extras fail fast instead of being ignored" {
@@ -92,16 +103,29 @@ EOF
 	# No uv project install alongside, even with uv files present.
 	run grep -E '^(sync|lock|pip install -r)' "${PYTHON_PM_CALLS}_uv"
 	assert_output ""
-	local venv="${RUNNER_TEMP}/lgtm-ci-python-pm/venvs/project-abc"
+	local homes=("$RUNNER_TEMP"/lgtm-ci-python-pm.*)
+	local home="${homes[0]}"
+	local venv="${home}/venvs/project-abc"
 	run cat "$GITHUB_OUTPUT"
 	assert_output "$(printf '%s\n' package-manager=pipenv \
 		"package-manager-version=$(sed -n 's/^pipenv==\([0-9.]*\).*/\1/p' \
 			"${PROJECT_ROOT}/scripts/ci/python-tools/pipenv/requirements.txt")" \
 		run-prefix= "venv-path=${venv}")"
 	run cat "$GITHUB_ENV"
-	assert_output "VIRTUAL_ENV=${venv}"
+	assert_output "$(printf '%s\n' "LGTM_CI_PYTHON_PM_HOME=${home}" "VIRTUAL_ENV=${venv}")"
 	run cat "$GITHUB_PATH"
 	assert_output "${venv}/bin"
+}
+
+@test "setup-python pipenv: a .venv pointer file fails deps with nothing exported" {
+	_lock
+	printf 'local/myenv\n' >"${WORK_DIR}/.venv"
+	_setup_step deps
+	assert_failure 2
+	assert_output --partial ".venv is a file or symlink"
+	[[ ! -e "${WORK_DIR}/local" ]]
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV" "$GITHUB_PATH"
+	assert_output ""
 }
 
 @test "setup-python pipenv: a missing Pipfile.lock fails naming the uv files found" {
@@ -129,7 +153,7 @@ EOF
 }
 
 @test "run-pytest pipenv setup: present plugins pass without any install" {
-	_venv
+	_installed
 	FAKE_MODULES="pytest pytest_jsonreport pytest_cov" COVERAGE=true \
 		run bash -c "STEP=setup bash '$PYTEST'"
 	assert_success
@@ -138,7 +162,7 @@ EOF
 }
 
 @test "run-pytest pipenv setup: fails closed naming every missing locked package" {
-	_venv
+	_installed
 	FAKE_MODULES="pytest" COVERAGE=true run bash -c "STEP=setup bash '$PYTEST'"
 	assert_failure 1
 	assert_output --partial "Missing from the pipenv environment: pytest-json-report pytest-cov."
@@ -147,15 +171,31 @@ EOF
 }
 
 @test "run-pytest pipenv setup: pytest-cov is only required with coverage" {
-	_venv
+	_installed
 	FAKE_MODULES="pytest_jsonreport" run bash -c "STEP=setup bash '$PYTEST'"
 	assert_failure 1
 	assert_output --partial "Missing from the pipenv environment: pytest."
 	refute_output --partial "pytest-cov"
 }
 
+@test "run-pytest pipenv: COVERAGE other than true or false exits 2 in setup and run" {
+	_installed
+	local value step
+	for value in '' ' ' yes TRUE; do
+		for step in setup run; do
+			: >"${PYTHON_PM_CALLS}_venv_pytest"
+			COVERAGE="$value" FAKE_MODULES="pytest pytest_jsonreport" \
+				run bash -c "STEP=$step bash '$PYTEST'"
+			assert_failure 2
+			assert_output --partial "coverage must be true or false with package-manager: pipenv"
+			run cat "${PYTHON_PM_CALLS}_venv_pytest"
+			assert_output ""
+		done
+	done
+}
+
 @test "run-pytest pipenv run: pytest runs from the venv with the same arguments and exit status" {
-	_venv
+	_installed
 	MOCK_PYTEST_EXIT=3 run bash -c "STEP=run TEST_PATH=tests MARKERS='not slow' bash '$PYTEST'"
 	assert_failure 3
 	run cat "${PYTHON_PM_CALLS}_venv_pytest"
@@ -166,9 +206,25 @@ EOF
 	assert_output ""
 }
 
+@test "run-pytest pipenv run: an exported VIRTUAL_ENV of another project is not used" {
+	_installed
+	local other="${BATS_TEST_TMPDIR}/other-venv"
+	mkdir -p "${other}/bin"
+	printf '#!/usr/bin/env bash\necho other >"%s"\n' "${BATS_TEST_TMPDIR}/other-ran" >"${other}/bin/pytest"
+	chmod +x "${other}/bin/pytest"
+	VIRTUAL_ENV="$other" run bash -c "STEP=run TEST_PATH=tests bash '$PYTEST'"
+	assert_success
+	[[ ! -e "${BATS_TEST_TMPDIR}/other-ran" ]]
+	run cat "${PYTHON_PM_CALLS}_venv_pytest"
+	assert_output --partial "tests --json-report"
+}
+
 @test "run-pytest pipenv setup: without a Pipenv environment it says to run setup-python once" {
-	run bash -c "STEP=setup bash '$PYTEST'"
+	export VIRTUAL_ENV="${BATS_TEST_TMPDIR}/unrelated"
+	mkdir -p "${VIRTUAL_ENV}/bin"
+	cp "$PYTHON_PM_FAKEPY" "${VIRTUAL_ENV}/bin/python"
+	FAKE_MODULES="pytest pytest_jsonreport" run bash -c "STEP=setup bash '$PYTEST'"
 	assert_failure 1
-	assert_output --partial "run setup-python with package-manager: pipenv first"
+	assert_output --partial "run setup-python with package-manager: pipenv and this working-directory first"
 	refute_output --partial "Missing from the pipenv environment"
 }

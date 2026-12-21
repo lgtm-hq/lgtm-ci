@@ -27,16 +27,19 @@ digest decides what they are.
 
 Pipenv is the one tool pinned outside `versions.env`, because its
 dependencies need pins too (#1972). `requirements.in` names the Pipenv
-version; `requirements.txt` beside it is compiled from it with
-`uv pip compile --generate-hashes` (the exact command is in its header) and
-pins Pipenv and every dependency to one version with sha256 hashes.
-`scripts/ci/lib/python/pm.sh` installs it into its own venv under
-`RUNNER_TEMP` with `--require-hashes --only-binary :all:`, so a changed or
-unlisted wheel fails the install and no source build runs. There is no
-caller input for another Pipenv version. Renovate's `pip-compile` manager
-bumps the pin and recompiles the hashes in one pull request, and
+version and `--only-binary :all:`; `requirements.txt` beside it is compiled
+from it with `uv pip compile --generate-hashes` (the exact command is in its
+header, in the `--option=value` form Renovate can parse) and pins Pipenv and
+every dependency to one version with sha256 hashes.
+`scripts/ci/lib/python/pm.sh` installs it with
+`--require-hashes --only-binary :all:` into a directory named after the
+lock's sha256, inside a private per-job directory it makes with `mktemp -d`
+under `RUNNER_TEMP`. A changed or unlisted wheel fails the install, no source
+build runs, and no pre-existing file at a predictable path is ever run. There
+is no caller input for another Pipenv version. Renovate's `pip-compile`
+manager bumps the pin and recompiles the hashes in one pull request, and
 `tests/python/test_pipenv_requirements.py` fails on any unhashed or unpinned
-line.
+line and on a header Renovate cannot parse.
 
 Verification is implemented once, in `scripts/ci/lib/supply_chain.sh`, and
 fails closed:

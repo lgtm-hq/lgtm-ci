@@ -33,6 +33,13 @@ teardown() {
 	assert_success
 }
 
+@test "uv golden: an empty PYTHON_PACKAGE_MANAGER renders main's output byte for byte" {
+	PYTHON_PACKAGE_MANAGER="" python_pm_uv_golden_render "${BATS_TEST_TMPDIR}/empty" >"${BATS_TEST_TMPDIR}/empty.txt"
+	run diff -u "$GOLDEN" "${BATS_TEST_TMPDIR}/empty.txt"
+	assert_success
+	assert_output ""
+}
+
 @test "uv golden: a Node PACKAGE_MANAGER in the job environment does not reach the Python scripts" {
 	PACKAGE_MANAGER=npm python_pm_uv_golden_render "${BATS_TEST_TMPDIR}/npm" >"${BATS_TEST_TMPDIR}/npm.txt"
 	run diff -u "$GOLDEN" "${BATS_TEST_TMPDIR}/npm.txt"
