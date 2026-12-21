@@ -424,3 +424,18 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-ai-review.yml"
     run grep -F 'umask 077' "${PROJECT_ROOT}/scripts/ci/actions/install-ai-review-cli.sh"
     assert_success
 }
+
+@test "reusable-ai-review: review depth and strictness fall back to variables, then lintro (#1954)" {
+	local input
+	for input in review-depth review-strictness; do
+		run awk "/^      ${input}:\$/{f=1;next} f&&/^      [a-z-]+:/{exit} f&&/(type|default):/{print}" "$WORKFLOW"
+		assert_success
+		assert_output --partial "type: string"
+		assert_output --partial 'default: ""'
+	done
+	# Preflight validates before any credential; both review steps pass them.
+	run grep -cF 'AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}' "$WORKFLOW"
+	assert_output "3"
+	run grep -cF 'AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}' "$WORKFLOW"
+	assert_output "3"
+}

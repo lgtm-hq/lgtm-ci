@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Offline Git reconstruction and credential scoping for isolated PR reviews."""
+"""Offline Git context, PR head checkout and credential scoping for reviews."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from types import ModuleType
 
 import pytest
 from assertpy import assert_that
+from lintro.ai.review import pr_head, pr_head_cache
 from lintro.ai.review.context import pr_diff_fallback
 from lintro.ai.review.enums.review_context_error_code import ReviewContextErrorCode
 from lintro.ai.review.exceptions import ReviewContextError
@@ -28,24 +29,28 @@ def fixture_context(
     load_script: Callable[[str], ModuleType],
     tmp_path: Path,
 ) -> tuple[ModuleType, Path, dict[str, str]]:
-    """Prepare private metadata with dummy credentials, without network access."""
+    """Prepare the review cwd with dummy credentials, without network access."""
     module = load_script("scripts/ci/lib/ai_review_git.py")
-    home = tmp_path / "private home"
-    home.mkdir(mode=0o700)
+    work = tmp_path / "private work"
+    work.mkdir(mode=0o700)
+    (work / ".lintro-config.yaml").write_text("{}\n", encoding="utf-8")
     env = {
         "PATH": os.defpath,
+        "HOME": str(tmp_path),
+        "GIT_DIR": "/inherited/elsewhere.git",
         "GH_TOKEN": "dummy-read-token",
         "GITHUB_TOKEN": "dummy-write-token",
         "GITHUB_REPOSITORY": "owner/project",
         "GITHUB_SERVER_URL": "https://github.com",
     }
-    module.prepare_git_context(home=home, env=env)
-    return module, home, env
+    module.prepare_git_context(work=work, env=env)
+    return module, work, env
 
 
 def git(
     env: dict[str, str],
     *args: str,
+    cwd: Path | None = None,
     text: str | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
@@ -53,6 +58,7 @@ def git(
     return subprocess.run(
         ["git", *args],
         env=env,
+        cwd=cwd,
         input=text,
         capture_output=True,
         text=True,
@@ -61,32 +67,65 @@ def git(
     )
 
 
-def test_context_imports_no_worktree_config_or_credentials(
+def test_review_cwd_holds_only_an_empty_repository_and_config(
     context: tuple[ModuleType, Path, dict[str, str]],
 ) -> None:
-    """The bare store contains only fixed settings and a token-free helper."""
-    _module, home, env = context
-    bare = git(env, "rev-parse", "--is-bare-repository").stdout.strip()
-    assert_that(bare).is_equal_to("true")
-    config = (home / "context.git/config").read_text(encoding="utf-8")
+    """The cwd is a token-free repository with no commit and no PR file (#1954)."""
+    _module, work, env = context
+    entries = sorted(entry.name for entry in work.iterdir())
+    assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])
+    assert_that((work / ".lintro-config.yaml").read_text()).is_equal_to("{}\n")
+    top = git(env, "rev-parse", "--show-toplevel", cwd=work).stdout.strip()
+    assert_that(Path(top).resolve()).is_equal_to(work.resolve())
+    bare = git(env, "rev-parse", "--is-bare-repository", cwd=work).stdout.strip()
+    assert_that(bare).is_equal_to("false")
+    head = git(env, "rev-parse", "--verify", "-q", "HEAD", cwd=work, check=False)
+    assert_that(head.returncode).is_not_zero()
+    tracked = git(env, "ls-files", cwd=work).stdout
+    assert_that(tracked).is_empty()
+    config = (work / ".git/config").read_text(encoding="utf-8")
     assert_that(config).contains("https://github.com/owner/project.git")
     assert_that(config).does_not_contain("dummy-read-token", "dummy-write-token")
-    assert_that(list((home / "context.git/hooks").glob("*"))).is_empty()
-    hooks = git(env, "config", "core.hooksPath").stdout.strip()
+    assert_that(list((work / ".git").glob("hooks/*"))).is_empty()
+    hooks = git(env, "config", "core.hooksPath", cwd=work).stdout.strip()
     assert_that(hooks).is_equal_to(os.devnull)
+    assert_that(env).does_not_contain_key("GIT_DIR")
     assert_that(env["GIT_CONFIG_GLOBAL"]).is_equal_to(os.devnull)
     assert_that(env["GIT_CONFIG_NOSYSTEM"]).is_equal_to("1")
+    for path in work.rglob("*"):
+        if path.is_file():
+            content = path.read_bytes()
+            assert_that(content).does_not_contain(b"dummy-read-token")
+            assert_that(content).does_not_contain(b"dummy-write-token")
+
+
+@pytest.mark.parametrize("planted", ["AGENTS.md", "src"])
+def test_review_cwd_with_other_content_is_refused(
+    load_script: Callable[[str], ModuleType],
+    tmp_path: Path,
+    planted: str,
+) -> None:
+    """Anything besides the empty config is refused before Git runs."""
+    module = load_script("scripts/ci/lib/ai_review_git.py")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / planted).mkdir()
+    env = {"PATH": os.defpath, "GITHUB_REPOSITORY": "owner/project"}
+    with pytest.raises(ValueError, match="must be empty"):
+        module.prepare_git_context(work=work, env=env)
+    assert_that((work / ".git").exists()).is_false()
 
 
 def test_git_credential_protocol_uses_only_read_token(
     context: tuple[ModuleType, Path, dict[str, str]],
 ) -> None:
     """Real Git invokes the quoted helper even with spaces in the private path."""
-    _module, _home, env = context
+    _module, work, env = context
     result = git(
         env,
         "credential",
         "fill",
+        cwd=work,
         text="protocol=https\nhost=github.com\npath=owner/project.git\n\n",
     )
     assert_that(result.stdout).contains("password=dummy-read-token")
@@ -106,11 +145,12 @@ def test_multi_valued_attributes_from_git_still_get_the_read_token(
     attributes: str,
 ) -> None:
     """Git forwards repeated ``key[]`` attributes to helpers: not an ambiguity."""
-    _module, _home, env = context
+    _module, work, env = context
     result = git(
         env,
         "credential",
         "fill",
+        cwd=work,
         text=f"{attributes}protocol=https\nhost=github.com\npath=owner/project.git\n\n",
     )
     assert_that(result.stdout).contains(
@@ -194,8 +234,8 @@ def test_real_git_fetch_authenticates_with_the_read_token(
     """Real Git over HTTPS sends the helper's read token, never the write token."""
     module = load_script("scripts/ci/lib/ai_review_git.py")
     server, cert, received = https_origin
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)
+    work = tmp_path / "work"
+    work.mkdir(mode=0o700)
     env = {
         "PATH": os.environ["PATH"],
         "GH_TOKEN": "dummy-read-token",
@@ -203,9 +243,9 @@ def test_real_git_fetch_authenticates_with_the_read_token(
         "GITHUB_REPOSITORY": "owner/project",
         "GITHUB_SERVER_URL": server,
     }
-    module.prepare_git_context(home=home, env=env)
+    module.prepare_git_context(work=work, env=env)
     trusted = dict(env, GIT_SSL_CAINFO=str(cert))
-    result = git(trusted, "ls-remote", "origin", check=False)
+    result = git(trusted, "ls-remote", "origin", cwd=work, check=False)
     expected = base64.b64encode(b"x-access-token:dummy-read-token").decode()
     assert_that(received).is_equal_to([f"Basic {expected}"])
     assert_that(result.returncode).is_not_zero()
@@ -229,7 +269,7 @@ def test_helper_refuses_other_or_ambiguous_destinations(
     credential_request: str,
 ) -> None:
     """An alternate host, repository or duplicate field cannot obtain the read token."""
-    module, _home, env = context
+    module, _work, env = context
     assert_that(module.credential(request=credential_request, env=env)).is_empty()
 
 
@@ -251,11 +291,11 @@ def test_malformed_identity_cannot_initialize_a_context(
     value: str,
 ) -> None:
     """Validation occurs before creating or configuring any Git metadata."""
-    module, _home, env = context
+    module, _work, env = context
     env[key] = value
     destination = tmp_path / "uninitialized"
     with pytest.raises(ValueError, match="Invalid review"):
-        module.prepare_git_context(home=destination, env=env)
+        module.prepare_git_context(work=destination, env=env)
     assert_that(destination.exists()).is_false()
 
 
@@ -263,9 +303,9 @@ def test_context_never_reuses_existing_metadata(
     context: tuple[ModuleType, Path, dict[str, str]],
 ) -> None:
     """A pre-existing repository is refused rather than importing its settings."""
-    module, home, env = context
+    module, work, env = context
     with pytest.raises(FileExistsError):
-        module.prepare_git_context(home=home, env=env)
+        module.prepare_git_context(work=work, env=env)
 
 
 def test_provider_cli_cannot_inherit_the_git_context(
@@ -275,7 +315,9 @@ def test_provider_cli_cannot_inherit_the_git_context(
 ) -> None:
     """The real provider shim drops fetch/post tokens and all Git environment keys."""
     auth = load_script("scripts/ci/actions/ai_review_auth.py")
-    _module, home, env = context
+    _module, _work, env = context
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
     binary_dir = tmp_path / "trusted-cli"
     binary_dir.mkdir()
     binary = binary_dir / "claude"
@@ -299,7 +341,7 @@ def test_provider_cli_cannot_inherit_the_git_context(
         timeout=30,
     )
     assert_that(json.loads(result.stdout)).is_empty()
-    assert_that(env).contains_key("GIT_DIR", "GH_TOKEN", "GITHUB_TOKEN")
+    assert_that(env).contains_key("GIT_CONFIG_GLOBAL", "GH_TOKEN", "GITHUB_TOKEN")
 
 
 @pytest.fixture(name="upstream")
@@ -308,25 +350,43 @@ def fixture_large_upstream(
     tmp_path: Path,
 ) -> tuple[dict[str, str], str, str]:
     """Build a real two-commit PR graph without a checkout or network access."""
-    module, _home, env = context
-    upstream = tmp_path / "upstream"
-    upstream.mkdir()
+    _module, _work, env = context
+    upstream = tmp_path / "upstream.git"
     source_env = dict(env)
     source_env.update(
+        GIT_DIR=str(upstream),
         GIT_AUTHOR_NAME="Fixture",
         GIT_AUTHOR_EMAIL="fixture@example.test",
         GIT_COMMITTER_NAME="Fixture",
         GIT_COMMITTER_EMAIL="fixture@example.test",
     )
-    module.prepare_git_context(home=upstream, env=source_env)
+    git(source_env, "init", "--quiet", "--bare", "--template=", str(upstream))
     empty = git(source_env, "mktree", text="").stdout.strip()
     base = git(source_env, "commit-tree", empty, text="base\n").stdout.strip()
     contents = "large diff fixture\n" * 21001
     blob = git(source_env, "hash-object", "-w", "--stdin", text=contents).stdout.strip()
+    planted = git(
+        source_env,
+        "hash-object",
+        "-w",
+        "--stdin",
+        text="planted agent instructions\n",
+    ).stdout.strip()
+    config = git(
+        source_env,
+        "hash-object",
+        "-w",
+        "--stdin",
+        text="ai:\n  review:\n    depth: 3\n",
+    ).stdout.strip()
     tree = git(
         source_env,
         "mktree",
-        text=f"100644 blob {blob}\tlarge.txt\n",
+        text=(
+            f"100644 blob {config}\t.lintro-config.yaml\n"
+            f"100644 blob {planted}\tAGENTS.md\n"
+            f"100644 blob {blob}\tlarge.txt\n"
+        ),
     ).stdout.strip()
     head = git(
         source_env,
@@ -340,19 +400,16 @@ def fixture_large_upstream(
     return source_env, base, head
 
 
-def test_lintro_reconstructs_a_large_pr_in_an_empty_directory(
+def test_lintro_reconstructs_a_large_pr_in_the_empty_repository(
     context: tuple[ModuleType, Path, dict[str, str]],
     upstream: tuple[dict[str, str], str, str],
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise pinned Lintro's size-refusal fallback with real commits and fetches."""
-    _module, _home, env = context
+    _module, work, env = context
     source_env, base, head = upstream
     # Only the test substitutes a local remote. Production accepts HTTPS only.
-    git(env, "config", "remote.origin.url", source_env["GIT_DIR"])
-    work = tmp_path / "empty"
-    work.mkdir()
+    git(env, "config", "remote.origin.url", source_env["GIT_DIR"], cwd=work)
     monkeypatch.chdir(work)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -388,4 +445,63 @@ def test_lintro_reconstructs_a_large_pr_in_an_empty_directory(
     assert_that(result.diff_source).is_equal_to("local-git")
     assert_that(result.head_ref).is_equal_to(head)
     assert_that(result.unified_diff.count("+large diff fixture")).is_equal_to(21001)
-    assert_that(list(work.iterdir())).is_empty()
+    entries = sorted(entry.name for entry in work.iterdir())
+    assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])
+
+
+@pytest.fixture(name="lintro_repo")
+def fixture_lintro_repo(
+    context: tuple[ModuleType, Path, dict[str, str]],
+    upstream: tuple[dict[str, str], str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, Path, str]:
+    """Run as Lintro does: cwd at the prepared repository, private cache aside."""
+    _module, work, env = context
+    source_env, _base, head = upstream
+    git(env, "config", "remote.origin.url", source_env["GIT_DIR"], cwd=work)
+    cache = tmp_path / "private cache"
+    cache.mkdir(mode=0o700)
+    monkeypatch.chdir(work)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv(pr_head_cache.CACHE_DIR_ENV, str(cache))
+    # Linux's shared /tmp fails Lintro's ancestor check; stop the walk at
+    # this test's private root, as Lintro's own suite does.
+    monkeypatch.setattr(pr_head_cache, "_ANCESTOR_ROOT", tmp_path)
+    return work, cache, head
+
+
+def test_lintro_checks_out_the_verified_head_outside_the_cwd(
+    lintro_repo: tuple[Path, Path, str],
+) -> None:
+    """Pinned Lintro fetches, verifies and masks the head in its cache (#1954)."""
+    work, cache, head = lintro_repo
+    worktree = pr_head.checkout_pr_head(pr_number=42, head_oid=head)
+    try:
+        if worktree is None:
+            pytest.fail("Lintro did not check out the PR head")
+        tree = Path(worktree.path)
+        assert_that(worktree.head_oid).is_equal_to(head)
+        assert_that(worktree.masked).is_true()
+        assert_that(worktree.masked_paths).contains("AGENTS.md")
+        assert_that(tree.resolve().is_relative_to(cache.resolve())).is_true()
+        assert_that((tree / "large.txt").is_file()).is_true()
+        assert_that((tree / "AGENTS.md").exists()).is_false()
+        entries = sorted(entry.name for entry in work.iterdir())
+        assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])
+        # The head's own config stays in the head tree; the cwd keeps ``{}``.
+        assert_that((work / ".lintro-config.yaml").read_text()).is_equal_to("{}\n")
+    finally:
+        pr_head.remove_pr_head(worktree)
+
+
+def test_lintro_has_no_tree_when_the_head_does_not_match(
+    lintro_repo: tuple[Path, Path, str],
+) -> None:
+    """A moved head is refused: the run degrades to no tree, never the ambient cwd."""
+    work, _cache, _head = lintro_repo
+    worktree = pr_head.checkout_pr_head(pr_number=42, head_oid="0" * 40)
+    assert_that(worktree).is_none()
+    entries = sorted(entry.name for entry in work.iterdir())
+    assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])

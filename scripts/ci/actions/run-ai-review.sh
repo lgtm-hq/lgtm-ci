@@ -41,6 +41,8 @@
 #   HEAD_REPO    github.event.pull_request.head.repo.full_name (may be empty).
 #   BASE_REPO    github.repository (owner/name).
 #   PR_NUMBER    Pull request number.
+#   AI_REVIEW_DEPTH, AI_REVIEW_STRICTNESS  Validated here too, so a bad value
+#                fails before any credential is in scope (see run).
 #
 # Environment variables (run):
 #   LINTRO_VERSION     Pinned lintro version (default: DEFAULT_LINTRO_VERSION
@@ -65,6 +67,10 @@
 #   REVIEW_KILL_AFTER_SECONDS  Test hook: timeout --kill-after (default 30).
 #   MAX_DIFF_LINES           Skip the review when additions+deletions exceed
 #                            this. 0 (default) disables the gate.
+#   AI_REVIEW_DEPTH          Optional `--depth` (1, 2 or 3). Empty keeps
+#                            lintro's default and leaves the argv unchanged.
+#   AI_REVIEW_STRICTNESS     Optional `--strictness` (focused, balanced or
+#                            thorough). Empty keeps lintro's default.
 #
 # Environment variables (locate):
 #   GITHUB_REPOSITORY  owner/name of the *consuming* repo (provenance).
@@ -103,6 +109,58 @@ readonly REVIEW_DEFAULT_HINT="Split the PR, or re-run once it is smaller, to get
 
 emit_output() {
 	set_github_output "$1" "$2"
+}
+
+# Validate the caller's review shape (#1954) into review_shape_args. Exact
+# matches only: an invalid value fails the job before lintro runs, and an
+# empty one adds nothing, so lintro's own default applies.
+review_shape_args=()
+resolve_review_shape() {
+	local depth="${AI_REVIEW_DEPTH:-}" strictness="${AI_REVIEW_STRICTNESS:-}"
+	review_shape_args=()
+	case "$depth" in
+	"") ;;
+	1 | 2 | 3) review_shape_args+=(--depth "$depth") ;;
+	*)
+		echo "::error::review-depth must be 1, 2 or 3 (input review-depth or variable LINTRO_REVIEW_DEPTH)" >&2
+		return 1
+		;;
+	esac
+	case "$strictness" in
+	"") ;;
+	focused | balanced | thorough) review_shape_args+=(--strictness "$strictness") ;;
+	*)
+		echo "::error::review-strictness must be focused, balanced or thorough (input review-strictness or variable LINTRO_REVIEW_STRICTNESS)" >&2
+		return 1
+		;;
+	esac
+}
+
+# One job-summary line with what the review ran with (#1954), so a run
+# without a head tree is visible without opening the JSON. lintro's JSON has
+# no checkout field: a run without a tree reports delta_reason no_tree or a
+# no_tree_for_agent degradation.
+summarize_review_shape() {
+	local out_file="$1" depth strictness no_tree checkout="unknown (no review JSON)"
+	depth="${AI_REVIEW_DEPTH:-lintro default}"
+	strictness="${AI_REVIEW_STRICTNESS:-lintro default}"
+	if jq -e 'type == "object" and (.metadata | type) == "object"' "$out_file" >/dev/null 2>&1; then
+		depth="$(jq -r '.metadata.depth // empty | tostring' "$out_file" 2>/dev/null || true)"
+		strictness="$(jq -r '.metadata.strictness // empty | tostring' "$out_file" 2>/dev/null || true)"
+		no_tree="$(jq -r '[.metadata.delta_reason == "no_tree",
+			((.coverage_degradations // []) | any(.reason? == "no_tree_for_agent"))] | any' \
+			"$out_file" 2>/dev/null || true)"
+		checkout="head tree"
+		if [[ "$no_tree" == true ]]; then
+			checkout="none (no tree, degraded)"
+		fi
+	fi
+	[[ "$depth" =~ ^[1-9]$ || "$depth" == "lintro default" ]] || depth=unknown
+	[[ "$strictness" =~ ^(focused|balanced|thorough)$ || "$strictness" == "lintro default" ]] || strictness=unknown
+	lintro_summary_append "AI review checkout: ${checkout} · depth: ${depth} · strictness: ${strictness}"
+	if [[ "$checkout" == none* ]]; then
+		github_annotation "::warning::lintro review ran without the PR head tree (no_tree): no repository context, whole diff re-read"
+	fi
 }
 
 # gh with a short bound so a stuck API call cannot eat the cap margin.
@@ -219,6 +277,7 @@ fi
 # STEP: preflight
 # -----------------------------------------------------------------------------
 if [[ "$STEP" == "preflight" ]]; then
+	resolve_review_shape || exit 1
 	should_run=true
 	skip_reason=""
 
@@ -357,6 +416,7 @@ if [[ "$STEP" == "run" ]]; then
 	: "${PR_NUMBER:?PR_NUMBER is required}"
 
 	blocking="${BLOCKING:-false}"
+	resolve_review_shape || exit 1
 
 	# Recheck for direct script callers; the workflow gates installations first.
 	if review_size_exceeded; then
@@ -376,6 +436,8 @@ if [[ "$STEP" == "run" ]]; then
 	mkdir -p "${LINTRO_REVIEW_STATE_DIR}"
 
 	args=(review --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --post --output json)
+	# ${arr[@]+...}: an empty array is unbound under set -u on bash < 4.4.
+	args+=(${review_shape_args[@]+"${review_shape_args[@]}"})
 
 	out_file="$(mktemp)"
 	err_file="$(mktemp)"
@@ -474,6 +536,7 @@ if [[ "$STEP" == "run" ]]; then
 	emit_output "exit-code" "$exit_code"
 	emit_output "verdict" "$verdict"
 	emit_output "error-kind" "$error_kind"
+	summarize_review_shape "$out_file"
 
 	echo "ai-review: outcome=${outcome} exit=${exit_code} verdict=${verdict:-<none>} error-kind=${error_kind:-<none>} blocking=${blocking}"
 

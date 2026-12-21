@@ -88,6 +88,12 @@ def review_steps(matrix: list[list[str]]) -> str:
             "LINTRO_CLI_BARE": expression("steps.resolve.outputs.cli-bare"),
             "LINTRO_AI_MODEL": expression("steps.resolve.outputs.model"),
             "LINTRO_AI_MAX_COST_USD": expression("steps.resolve.outputs.max-cost-usd"),
+            "AI_REVIEW_DEPTH": expression(
+                "inputs.review-depth || vars.LINTRO_REVIEW_DEPTH",
+            ),
+            "AI_REVIEW_STRICTNESS": expression(
+                "inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS",
+            ),
             "LINTRO_AI_ENABLED": '"1"',
             "LINTRO_AI_REVIEW": '"1"',
         }

@@ -797,3 +797,101 @@ JSON
 	GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR" STEP=skipped-size GITHUB_TOKEN="" run bash "$SCRIPT"
 	assert_success
 }
+
+# --- review depth and strictness (#1954) --------------------------------------
+
+# Fake lintro that records its argv one token per line and prints $1.
+write_argv_lintro() {
+	local json="$1" bin="${BATS_TEST_TMPDIR}/lintro"
+	{
+		echo '#!/usr/bin/env bash'
+		printf 'printf "%%s\\n" "$@" >"%s"\n' "${BATS_TEST_TMPDIR}/argv"
+		printf 'cat <<'\''LINTRO_OUT'\''\n%s\nLINTRO_OUT\n' "$json"
+		echo "exit 0"
+	} >"$bin"
+	chmod +x "$bin"
+	echo "$bin"
+}
+
+@test "run: unset depth and strictness leave the review argv unchanged" {
+	local bin
+	bin="$(write_argv_lintro "$(success_json)")"
+	run run_review LINTRO_BIN="$bin" AI_REVIEW_DEPTH= AI_REVIEW_STRICTNESS=
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/argv"
+	assert_output "$(printf '%s\n' review --pr 1 --repo x/y --post --output json)"
+}
+
+@test "run: depth and strictness reach lintro as --depth and --strictness" {
+	local bin
+	bin="$(write_argv_lintro "$(success_json)")"
+	run run_review LINTRO_BIN="$bin" AI_REVIEW_DEPTH=3 AI_REVIEW_STRICTNESS=thorough
+	assert_success
+	run bash -c "grep -Fx -A1 -- '--depth' '${BATS_TEST_TMPDIR}/argv' | tail -1"
+	assert_output "3"
+	run bash -c "grep -Fx -A1 -- '--strictness' '${BATS_TEST_TMPDIR}/argv' | tail -1"
+	assert_output "thorough"
+}
+
+@test "run: strictness alone adds only --strictness" {
+	local bin
+	bin="$(write_argv_lintro "$(success_json)")"
+	run run_review LINTRO_BIN="$bin" AI_REVIEW_STRICTNESS=focused
+	assert_success
+	run bash -c "grep -Fxc -- '--depth' '${BATS_TEST_TMPDIR}/argv' || true"
+	assert_output "0"
+	run bash -c "grep -Fx -A1 -- '--strictness' '${BATS_TEST_TMPDIR}/argv' | tail -1"
+	assert_output "focused"
+}
+
+@test "run and preflight: invalid depth or strictness fails before lintro runs" {
+	local bin value
+	bin="$(write_argv_lintro "$(success_json)")"
+	for value in 0 4 " 2" "2 " 1.0 "1;x" "--depth"; do
+		run run_review LINTRO_BIN="$bin" AI_REVIEW_DEPTH="$value"
+		assert_failure
+		assert_output --partial "review-depth must be 1, 2 or 3"
+		run env STEP=preflight EVENT_NAME=pull_request HEAD_REPO=x/y BASE_REPO=x/y \
+			PR_NUMBER=1 AI_REVIEW_DEPTH="$value" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "review-depth must be 1, 2 or 3"
+	done
+	for value in strict Thorough "balanced " "focused,thorough"; do
+		run run_review LINTRO_BIN="$bin" AI_REVIEW_STRICTNESS="$value"
+		assert_failure
+		assert_output --partial "review-strictness must be focused, balanced or thorough"
+	done
+	assert_file_not_exist "${BATS_TEST_TMPDIR}/argv"
+}
+
+@test "run: job summary shows head-tree checkout, depth and strictness" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary"
+	bin="$(write_argv_lintro '{"metadata":{"depth":2,"strictness":"thorough","delta_reason":"delta"},"coverage_degradations":[]}')"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary" AI_REVIEW_DEPTH=2
+	assert_success
+	run cat "$summary"
+	assert_output --partial "AI review checkout: head tree · depth: 2 · strictness: thorough"
+}
+
+@test "run: job summary and a warning flag a no-tree review" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	for json in \
+		'{"metadata":{"depth":1,"strictness":"balanced","delta_reason":"no_tree"},"coverage_degradations":[]}' \
+		'{"metadata":{"depth":1,"strictness":"balanced","delta_reason":""},"coverage_degradations":[{"reason":"no_tree_for_agent"}]}'; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "$json")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		assert_output --partial "::warning::lintro review ran without the PR head tree"
+		run cat "$summary"
+		assert_output --partial "AI review checkout: none (no tree, degraded) · depth: 1 · strictness: balanced"
+	done
+}
+
+@test "run: job summary without review JSON reports the requested shape" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary"
+	bin="$(write_fake_lintro "$(error_json)" "" 2)"
+	run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary" AI_REVIEW_STRICTNESS=focused
+	run cat "$summary"
+	assert_output --partial "AI review checkout: unknown (no review JSON) · depth: lintro default · strictness: focused"
+}

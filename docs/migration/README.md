@@ -5,6 +5,7 @@ Apply changes starting with the oldest applicable release.
 
 ## v0.120 and later
 
+- [v0.127](v0.127.md) — Set AI review depth and strictness; check the new summary line.
 - [v0.125](v0.125.md) — **Breaking.** Upload signed SBOM pairs and restrict site deployment
   triggers. Check Vitest and LCOV coverage changes.
 - [v0.124](v0.124.md) — Identify unexpected pytest passes in results and summary comments.
