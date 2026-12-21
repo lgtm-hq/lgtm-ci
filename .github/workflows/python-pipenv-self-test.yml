@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+---
+name: Self-test - Python with Pipenv
+
+# Calls reusable-test-python.yml from this checkout with package-manager:
+# pipenv (#1982) on tests/fixtures/python-pm/pipenv-consumer: a Pipfile.lock
+# in a subdirectory, next to a competing pyproject.toml it must never install
+# from. One call collects coverage behind a threshold and publishes the PR
+# summary; the other runs two Python versions with cache-mode restore-only.
+# A push to main saves the Pipenv download cache, so later pull requests
+# restore it warm. A red suite, a plugin missing from the lockfile and
+# rejected inputs are covered by
+# tests/python/test_reusable_test_python_package_manager.py.
+
+'on':
+  pull_request:
+    # The reusable skips drafts; ready_for_review runs it once a draft is
+    # marked ready (#1471).
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/python-pipenv-self-test.yml'
+      - '.github/workflows/reusable-test-python.yml'
+      - 'scripts/ci/actions/setup-python.sh'
+      - 'scripts/ci/actions/run-pytest.*'
+      - 'scripts/ci/actions/default-branch-push.sh'
+      - 'scripts/ci/lib/python/**'
+      - 'scripts/ci/python-tools/pipenv/**'
+      - 'tests/fixtures/python-pm/pipenv-consumer/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/python-pipenv-self-test.yml'
+      - '.github/workflows/reusable-test-python.yml'
+      - 'scripts/ci/actions/setup-python.sh'
+      - 'scripts/ci/actions/run-pytest.*'
+      - 'scripts/ci/actions/default-branch-push.sh'
+      - 'scripts/ci/lib/python/**'
+      - 'scripts/ci/python-tools/pipenv/**'
+      - 'tests/fixtures/python-pm/pipenv-consumer/**'
+  workflow_dispatch:
+
+permissions: {}
+
+# Replace only superseded PR work. Each non-PR run/attempt needs its own group
+# (same shape as playwright-python-self-test.yml).
+concurrency:
+  group: >-
+    python-pipenv-self-test-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
+    github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  coverage:
+    uses: ./.github/workflows/reusable-test-python.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      job-name: "Pipenv Self-Test"
+      package-manager: pipenv
+      working-directory: tests/fixtures/python-pm/pipenv-consumer
+      test-path: tests
+      coverage: true
+      coverage-threshold: 90
+      upload-coverage: true
+      comment-marker: python-pipenv-self-test
+      artifact-prefix: pipenv_coverage
+      timeout-minutes: 15
+
+  matrix:
+    uses: ./.github/workflows/reusable-test-python.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      job-name: "Pipenv Self-Test Matrix"
+      package-manager: pipenv
+      python-versions: "3.12,3.13"
+      cache-mode: restore-only
+      working-directory: tests/fixtures/python-pm/pipenv-consumer
+      test-path: tests
+      publish-test-summary: false
+      artifact-prefix: pipenv_matrix
+      timeout-minutes: 15

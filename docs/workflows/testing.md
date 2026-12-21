@@ -116,10 +116,29 @@ default 'json'), `coverage-threshold` (default 0) and the per-metric
 `<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
 see [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
-`extras`, `git-deps-host` (default 'github.com'), `git-deps-username`
+`extras` (uv only), `package-manager` (default 'uv'), `cache-mode` (default
+'read-write'), `git-deps-host` (default 'github.com'), `git-deps-username`
 (default 'x-access-token').
 
-The Python workflow caches only `~/.cache/uv`. The new keys cause a one-time cache
+**Pipenv (#1982).** With `package-manager: pipenv` every leg runs
+`pipenv verify` and `pipenv sync --dev` from the `Pipfile.lock` in
+`working-directory`, and pytest runs from that environment, never through uv.
+`pytest`, `pytest-json-report` and, with coverage, `pytest-cov` must be dev
+packages in the lockfile; a missing one fails the leg naming it. The prepare
+job rejects `auto`, an unknown manager, `extras` with `pipenv` and an unknown
+`cache-mode` (exit 2) before any leg installs. A Pipenv leg never touches the
+uv cache: it keeps pip's and Pipenv's download caches under `pipenv-v1-` keys,
+saved only on a push to the default branch (`cache-mode: restore-only` or
+`off` never saves). Rules: [package managers](../contract/package-managers.md);
+hosted self-test: `.github/workflows/python-pipenv-self-test.yml`.
+
+```yaml
+with:
+  package-manager: pipenv
+  working-directory: services/api # holds Pipfile and Pipfile.lock
+```
+
+With uv, the Python workflow caches only `~/.cache/uv`. The new keys cause a one-time cache
 miss and isolate wheels by runner OS, architecture and image. Each run builds a fresh
 virtual environment. By default, `uv cache prune --ci` keeps wheels built from source
 for reuse and removes pre-built wheels, so each run downloads those wheels again.

@@ -265,3 +265,69 @@ PYTEST
 	# branch, include_namespace_packages, omit) is checked table by table in
 	# tests/python/test_coverage_config.py.
 }
+
+# =============================================================================
+# Package managers (#1982): the prepare job validates package-manager,
+# extras and cache-mode before any test leg installs, caches or receives a
+# secret; only a uv leg touches the uv cache.
+# =============================================================================
+
+@test "reusable-test-python: prepare validates the package-manager inputs before the matrix" {
+	run awk '
+		/^  prepare:/ { in_job = 1; next }
+		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
+		in_job && /^      - name: Validate package-manager inputs$/ { validate = NR }
+		in_job && validate && /PYTHON_PACKAGE_MANAGER: \$\{\{ inputs\.package-manager \}\}$/ { sel = 1 }
+		in_job && validate && /CACHE_MODE: \$\{\{ inputs\.cache-mode \}\}$/ { mode = 1 }
+		in_job && validate && /EXTRAS: \$\{\{ inputs\.extras \}\}$/ { extras = 1 }
+		in_job && /^      - name: Generate Python matrix$/ { matrix = NR }
+		END { exit !(validate && sel && mode && extras && validate < matrix) }
+	' "$WORKFLOW"
+	assert_success
+	run grep -F "package-manager: \${{ steps.package-manager.outputs.package-manager }}" "$WORKFLOW"
+	assert_success
+}
+
+@test "reusable-test-python: the validation step exits 2 on every rejected input" {
+	local setup="${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh"
+	local manager
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	for manager in auto " " poetry PIPENV; do
+		run env STEP=validate PYTHON_PACKAGE_MANAGER="$manager" EXTRAS="" CACHE_MODE=read-write bash "$setup"
+		assert_failure 2
+	done
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS=test CACHE_MODE=read-write bash "$setup"
+	assert_failure 2
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" CACHE_MODE=save bash "$setup"
+	assert_failure 2
+	run env STEP=validate PYTHON_PACKAGE_MANAGER="" EXTRAS="" CACHE_MODE=off bash "$setup"
+	assert_failure 2
+	: >"$GITHUB_OUTPUT"
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" CACHE_MODE=restore-only bash "$setup"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "package-manager=pipenv"
+}
+
+@test "reusable-test-python: the test job reads only the validated selector" {
+	run _job_block test
+	assert_success
+	refute_output --partial "inputs.package-manager"
+	refute_line --regexp "^ +PACKAGE_MANAGER:"
+	run grep -c "PYTHON_PACKAGE_MANAGER: \${{ needs.prepare.outputs.package-manager }}" "$WORKFLOW"
+	assert_output 5
+}
+
+@test "reusable-test-python: only a uv leg restores, saves or prunes the uv cache" {
+	local uv_guard="needs.prepare.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''"
+	run _job_if_expressions test
+	assert_success
+	local count
+	count="$(grep -cF "$uv_guard" <<<"$output")"
+	assert_equal "$count" 2
+	# The test job never runs uv or pytest inline: every install and run goes
+	# through setup-python.sh or run-pytest.sh, which dispatch on the selector.
+	run _job_run_commands test
+	refute_line --regexp "(^|[[:space:]])uv (run|pip|sync|cache)"
+	refute_line --regexp "(^|[[:space:]])pipenv "
+}

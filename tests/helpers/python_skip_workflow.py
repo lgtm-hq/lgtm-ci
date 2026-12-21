@@ -197,6 +197,8 @@ def verify_lightweight(jobs: Jobs, steps: Steps, context: Context, work: Path) -
 def verify_real_failure(steps: Steps, context: Context, work: Path) -> None:
     """Run an actual failing pytest through the unchanged workflow shell steps."""
     context["needs.prepare.outputs.pipeline-skip"] = "false"
+    # The prepare job's validation always writes the selector (#1982).
+    context["needs.prepare.outputs.package-manager"] = "uv"
     context["inputs.working-directory"] = str(work)
     context["inputs.test-path"] = "test_failure.py"
     (work / "test_failure.py").write_text(

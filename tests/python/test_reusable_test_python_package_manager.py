@@ -1,0 +1,657 @@
+# SPDX-License-Identifier: MIT
+"""reusable-test-python package managers: uv golden parity, Pipenv (#1982).
+
+The golden file was captured from the reusable's test job before the
+package-manager input existed. Each scenario evaluates every step's ``if:``
+the way the runner does and records which steps run; the steps themselves
+are stored verbatim. Any change to the default uv path (a reworded uv-v3
+cache key, a dropped or reordered step, a new step that runs under uv) fails
+here. The only additions allowed on the uv path are listed in
+``UV_ADDITIONS``: the selector and interpreter variables the Pipenv path
+needs, which the uv scripts ignore.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any, cast
+
+import action_eval  # pylint: disable=import-error
+import gha_expr  # pylint: disable=import-error
+import pytest
+from assertpy import assert_that
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/reusable-test-python.yml"
+GOLDEN = ROOT / "tests/fixtures/python-pm/uv-reusable-golden.json"
+SELECTOR = "${{ needs.prepare.outputs.package-manager }}"
+# The test job's Python window: everything after the harden-runner checks
+# up to the last test step, without the generated tooling App block.
+FIRST, LAST = "Pipeline skip", "Fail on pytest errors"
+GENERATED_IDS = frozenset({"tooling-app-target", "tooling-app-token"})
+PLATFORM = "Linux-X64-ubuntu26"
+STEP_OUTPUTS: dict[str, gha_expr.Value] = {
+    "steps.uv-version.outputs.version": "0.14.0",
+    "steps.run.outputs.exit-code": "1",
+    "steps.run.outputs.coverage-file": "coverage.json",
+    "steps.parse.outputs.coverage-percent": "91.5",
+    "steps.parse.outputs.results-json": "results/pytest/3.12/results.json",
+}
+SCENARIOS = [
+    {"pipeline-skip": s, "platform": p, "git-deps": g, "coverage": c}
+    for s, p, g, c in itertools.product(
+        ("false", "true"), (PLATFORM, ""), ("false", "true"), (False, True)
+    )
+]
+# Step name -> env keys the package-manager work adds to it.
+UV_ADDITIONS: dict[str, frozenset[str]] = {
+    "Install dependencies": frozenset({"PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"}),
+    "Setup pytest": frozenset({"PYTHON_PACKAGE_MANAGER"}),
+    "Run pytest": frozenset({"PYTHON_PACKAGE_MANAGER"}),
+}
+
+
+def load_workflow() -> dict[str, Any]:
+    """Read the reusable as strings only, as the runner sees its scalars."""
+    workflow: dict[str, Any] = action_eval.load_action(WORKFLOW)
+    return workflow
+
+
+def window(workflow: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the test job's Python steps, FIRST through LAST."""
+    steps: list[dict[str, Any]] = workflow["jobs"]["test"]["steps"]
+    names = [step.get("name") for step in steps]
+    chosen = steps[names.index(FIRST) : names.index(LAST) + 1]
+    return [step for step in chosen if step.get("id") not in GENERATED_IDS]
+
+
+def context_for(
+    workflow: dict[str, Any],
+    scenario: dict[str, Any],
+    manager: str = "uv",
+    inputs: dict[str, gha_expr.Value] | None = None,
+) -> dict[str, gha_expr.Value]:
+    """Bind typed inputs, the prepare job's outputs and sentinel step outputs."""
+    given: dict[str, gha_expr.Value] = dict(inputs or {})
+    if scenario.get("coverage"):
+        given.update(
+            {"coverage": True, "upload-coverage": True, "coverage-threshold": 80.0}
+        )
+    context: dict[str, gha_expr.Value] = action_eval.bind_workflow_inputs(
+        workflow, given
+    )
+    context.update(STEP_OUTPUTS)
+    context.update(
+        {
+            "runner.os": "Linux",
+            "env.GIT_DEPS_TOKEN_PRESENT": scenario.get("git-deps", "false"),
+            "needs.prepare.outputs.pipeline-skip": scenario.get(
+                "pipeline-skip", "false"
+            ),
+            # The prepare job's validation writes the selector back, an
+            # empty one as uv.
+            "needs.prepare.outputs.package-manager": manager,
+            "steps.py.outputs.platform": scenario.get("platform", PLATFORM),
+        }
+    )
+    return context
+
+
+def running(
+    workflow: dict[str, Any],
+    context: dict[str, gha_expr.Value],
+) -> list[dict[str, Any]]:
+    """Return the window's steps that run in CONTEXT, in order."""
+    job = {"runs": {"steps": window(workflow)}}
+    return [step for step, _ in action_eval.running_steps(job, context)]
+
+
+def uv_view(step: dict[str, Any]) -> dict[str, Any]:
+    """Drop ``if:`` and the listed env additions from one step."""
+    view = {k: v for k, v in step.items() if k != "if"}
+    extra = UV_ADDITIONS.get(step["name"], frozenset())
+    if "env" in view:
+        view["env"] = {k: v for k, v in view["env"].items() if k not in extra}
+    return view
+
+
+def key_of(scenario: dict[str, Any]) -> str:
+    """Return the golden key of one scenario."""
+    return json.dumps(scenario, sort_keys=True)
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=key_of)
+@pytest.mark.parametrize("manager", ["", "uv", None], ids=["empty", "uv", "default"])
+def test_default_uv_path_matches_golden(
+    scenario: dict[str, Any],
+    manager: str | None,
+) -> None:
+    """With uv, named, empty or by default, every step that runs is unchanged."""
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    workflow = load_workflow()
+    inputs = {} if manager is None else {"package-manager": manager}
+    ran = running(workflow, context_for(workflow, scenario, "uv", inputs))
+    assert_that([step["name"] for step in ran]).is_equal_to(
+        golden["scenarios"][key_of(scenario)]
+    )
+    for step in ran:
+        assert_that(uv_view(step)).described_as(step["name"]).is_equal_to(
+            golden["steps"][step["name"]]
+        )
+
+
+def capture() -> dict[str, Any]:
+    """Build the golden document from the reusable as it is (maintenance aid)."""
+    workflow = load_workflow()
+    steps: dict[str, Any] = {}
+    scenarios: dict[str, list[str]] = {}
+    for scenario in SCENARIOS:
+        ran = running(workflow, context_for(workflow, scenario))
+        scenarios[key_of(scenario)] = [step["name"] for step in ran]
+        steps.update({step["name"]: uv_view(step) for step in ran})
+    return {"steps": steps, "scenarios": scenarios}
+
+
+def test_prepare_validates_before_the_matrix_and_hands_the_selector_on() -> None:
+    """The prepare job checks every package-manager input before anything installs."""
+    workflow = load_workflow()
+    steps = workflow["jobs"]["prepare"]["steps"]
+    names = [step["name"] for step in steps]
+    (validate,) = [step for step in steps if step.get("id") == "package-manager"]
+    assert_that(validate).does_not_contain_key("if", "uses", "continue-on-error")
+    assert_that(validate["env"]).is_equal_to(
+        {
+            "STEP": "validate",
+            "PYTHON_PACKAGE_MANAGER": "${{ inputs.package-manager }}",
+            "EXTRAS": "${{ inputs.extras }}",
+            "CACHE_MODE": "${{ inputs.cache-mode }}",
+        }
+    )
+    assert_that(validate["run"]).ends_with("/scripts/ci/actions/setup-python.sh")
+    assert_that(names.index(validate["name"])).is_less_than(
+        names.index("Generate Python matrix")
+    )
+    assert_that(workflow["jobs"]["prepare"]["outputs"]["package-manager"]).is_equal_to(
+        "${{ steps.package-manager.outputs.package-manager }}"
+    )
+    spec = workflow["on"]["workflow_call"]["inputs"]
+    assert_that(spec["package-manager"]).contains_entry(
+        {"type": "string"}, {"default": "uv"}
+    )
+    assert_that(spec["cache-mode"]).contains_entry(
+        {"type": "string"}, {"default": "read-write"}
+    )
+    # Every job that installs, caches or publishes waits for prepare.
+    for name in ("test", "aggregate", "publish-test-summary"):
+        assert_that(str(workflow["jobs"][name]["needs"])).contains("prepare")
+
+
+def test_selector_reaches_every_python_step_and_never_package_manager() -> None:
+    """Test-job Python steps read the validated selector, never the raw input."""
+    workflow = load_workflow()
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert_that(text.count("${{ inputs.package-manager }}")).is_equal_to(1)
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            assert_that(step.get("env", {})).does_not_contain_key("PACKAGE_MANAGER")
+    by_step = {
+        step["env"]["STEP"]: step
+        for step in workflow["jobs"]["test"]["steps"]
+        if "STEP" in step.get("env", {})
+    }
+    for name in ("python-version", "pipenv-cache", "deps", "setup", "run"):
+        assert_that(by_step[name]["env"]).contains_entry(
+            {"PYTHON_PACKAGE_MANAGER": SELECTOR}
+        )
+    for name in ("python-install", "python-version", "deps"):
+        assert_that(by_step[name]["env"]).contains_entry(
+            {"PYTHON_VERSION": "${{ matrix.python-version }}"}
+        )
+    for name in ("python-install", "python-version", "pipenv-cache", "deps"):
+        assert_that(by_step[name]["working-directory"]).is_equal_to(
+            "${{ inputs.working-directory }}"
+        )
+    for name in ("setup", "run"):
+        assert_that(by_step[name]["env"]).contains_entry(
+            {"WORKING_DIRECTORY": "${{ inputs.working-directory }}"}
+        )
+
+
+@pytest.mark.parametrize("skip", ["true", "false"])
+def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
+    """A skipped pipeline installs nothing under either manager."""
+    workflow = load_workflow()
+    for manager in ("uv", "pipenv"):
+        context = context_for(workflow, {"pipeline-skip": skip}, manager)
+        names = [step["name"] for step in running(workflow, context)]
+        if skip == "true":
+            assert_that(names).is_equal_to(["Pipeline skip"])
+        else:
+            assert_that(names).contains("Install dependencies", "Run pytest")
+
+
+@pytest.mark.parametrize(
+    ("inputs", "status", "message"),
+    [
+        ({"package-manager": "auto"}, 2, "auto is not supported"),
+        ({"package-manager": " "}, 2, "Unsupported Python package manager"),
+        ({"package-manager": "poetry"}, 2, "Unsupported Python package manager"),
+        ({"package-manager": "PIPENV"}, 2, "Unsupported Python package manager"),
+        ({"package-manager": "pipenv", "extras": "test"}, 2, "install-extras is uv"),
+        ({"package-manager": "pipenv", "cache-mode": "rw"}, 2, "cache-mode must be"),
+        ({"package-manager": "uv", "cache-mode": "off"}, 2, "needs package-manager"),
+        ({"cache-mode": ""}, 2, "cache-mode must be"),
+        ({}, 0, "package-manager=uv"),
+        ({"package-manager": ""}, 0, "package-manager=uv"),
+        ({"extras": "test"}, 0, "package-manager=uv"),
+        ({"package-manager": "pipenv"}, 0, "package-manager=pipenv"),
+        ({"package-manager": "pipenv", "cache-mode": "off"}, 0, "=pipenv"),
+        ({"package-manager": "pipenv", "cache-mode": "restore-only"}, 0, "=pipenv"),
+    ],
+    ids=lambda v: json.dumps(v) if isinstance(v, dict) else str(v),
+)
+def test_prepare_validation_fails_closed(
+    tmp_path: Path,
+    inputs: dict[str, str],
+    status: int,
+    message: str,
+) -> None:
+    """The prepare step, run as rendered, exits 2 on every input it rejects."""
+    workflow = load_workflow()
+    (step,) = [
+        s
+        for s in workflow["jobs"]["prepare"]["steps"]
+        if s.get("id") == "package-manager"
+    ]
+    context = action_eval.bind_workflow_inputs(workflow, inputs)
+    runner = StepRunner(tmp_path, {})
+    result = runner.script(step, context, runner.workspace)
+    written = runner.read(runner.output)
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(status)
+    assert_that(result.stderr + written).contains(message)
+    if status:
+        assert_that(written).is_empty()
+    assert_that(runner.calls("uv")).is_empty()
+
+
+PIPENV_LAYOUTS = {
+    "pipfile-only": ("Pipfile", "Pipfile.lock"),
+    "dual-lock": ("Pipfile", "Pipfile.lock", "pyproject.toml", "uv.lock"),
+    "competing-pyproject": ("Pipfile", "Pipfile.lock", "pyproject.toml"),
+}
+UV_CACHE_STEPS = ("Cache uv dependencies", "Prune uv cache")
+APP = "consumer/app"
+
+
+def as_text(value: gha_expr.Value) -> str:
+    """Render a value the way the runner writes it into a step's env."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return "" if value is None else str(value)
+
+
+class StepRunner:
+    """Run the reusable's script steps the way the runner does, with stubs.
+
+    uv, the interpreter and Pipenv are the recording stubs of
+    tests/helpers/python_pm_stubs.bash, so nothing reaches the network. The
+    tooling checkout is a link to this repository.
+    """
+
+    def __init__(self, tmp_path: Path, env: dict[str, str]) -> None:
+        self.workspace = tmp_path / "workspace"
+        self.workspace.mkdir()
+        (self.workspace / ".lgtm-ci-tooling").symlink_to(ROOT)
+        temp = tmp_path / "runner-temp"
+        temp.mkdir()
+        stubs = tmp_path / "stubs"
+        stubs.mkdir()
+        self.output, self.github_env = tmp_path / "output", tmp_path / "env"
+        self.github_path = tmp_path / "path"
+        self.calls_prefix = str(stubs / "mock_calls")
+        self.env = {
+            "PATH": f"{stubs / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "BATS_TEST_TMPDIR": str(stubs),
+            "PYTHON_PM_FAKEPY": str(stubs / "bin/fakepython"),
+            "PYTHON_PM_CALLS": self.calls_prefix,
+            "RUNNER_TEMP": str(temp.resolve()),
+            "GITHUB_WORKSPACE": str(self.workspace),
+            "GITHUB_OUTPUT": str(self.output),
+            "GITHUB_ENV": str(self.github_env),
+            "GITHUB_PATH": str(self.github_path),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            **env,
+        }
+        stub_lib = ROOT / "tests/helpers/python_pm_stubs.bash"
+        self.shell(f'source "{stub_lib}" && python_pm_stubs', tmp_path)
+        self.caches: list[str] = []
+
+    @staticmethod
+    def read(path: Path) -> str:
+        """Return a runner file's text, empty when it does not exist."""
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def calls(self, stub: str) -> list[str]:
+        """Return the calls one stub recorded."""
+        return self.read(Path(f"{self.calls_prefix}_{stub}")).splitlines()
+
+    def shell(
+        self,
+        run: str,
+        cwd: Path,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one ``run:`` body under the runner's default bash options."""
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run],
+            cwd=cwd,
+            env={**self.env, **(env or {})},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def script(
+        self,
+        step: dict[str, Any],
+        context: dict[str, gha_expr.Value],
+        cwd: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        """Render a step's env and run it, as the runner would."""
+        for path in (self.output, self.github_env, self.github_path):
+            path.write_text("", encoding="utf-8")
+        env = {
+            name: as_text(gha_expr.render(value, context))
+            for name, value in step.get("env", {}).items()
+        }
+        return self.shell(step["run"], cwd, env)
+
+    def absorb(self) -> dict[str, str]:
+        """Apply GITHUB_ENV and GITHUB_PATH, and return GITHUB_OUTPUT."""
+        for line in self.read(self.github_env).splitlines():
+            name, _, value = line.partition("=")
+            self.env[name] = value
+        for line in self.read(self.github_path).splitlines():
+            self.env["PATH"] = f"{line}:{self.env['PATH']}"
+        lines = self.read(self.output).splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+class Job:
+    """One run of the test job's Python window for a consumer in a subdirectory.
+
+    ``uses:`` steps do nothing, except that every cache action is recorded
+    and a cache restore reports ``cache-hit`` as WARM says.
+    """
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        layout: tuple[str, ...],
+        *,
+        env: dict[str, str] | None = None,
+        warm: bool = False,
+    ) -> None:
+        self.runner = StepRunner(tmp_path, env or {})
+        self.project = self.runner.workspace / APP
+        (self.project / "tests").mkdir(parents=True)
+        for name in layout:
+            (self.project / name).write_text(f"{name}\n", encoding="utf-8")
+        self.warm = warm
+        self.ran: list[str] = []
+        self.failed: subprocess.CompletedProcess[str] | None = None
+
+    def run(
+        self,
+        manager: str,
+        inputs: dict[str, gha_expr.Value] | None = None,
+        github: dict[str, str] | None = None,
+    ) -> dict[str, gha_expr.Value]:
+        """Run the window up to the report steps, stopping at a failing step.
+
+        GITHUB may set ``event`` and ``ref`` (a pull request by default) and
+        ``python``, the matrix leg's version (3.12 by default).
+        """
+        github = github or {}
+        workflow = load_workflow()
+        given: dict[str, gha_expr.Value] = {"working-directory": APP, "coverage": True}
+        context = context_for(workflow, {}, manager, {**given, **(inputs or {})})
+        context = {k: v for k, v in context.items() if not k.startswith("steps.")}
+        context.update(
+            {
+                "matrix.python-version": github.get("python", "3.12"),
+                "github.event.repository.default_branch": "main",
+            }
+        )
+        self.runner.env.update(
+            {
+                "GITHUB_EVENT_NAME": github.get("event", "pull_request"),
+                "GITHUB_REF": github.get("ref", "refs/pull/7/merge"),
+            }
+        )
+        for step in window(workflow):
+            if step["name"] == "Parse results":
+                break
+            outcome = f"steps.{step.get('id')}.outcome"
+            if not gha_expr.evaluate(step.get("if", "true"), context):
+                context[outcome] = "skipped"
+                continue
+            self.ran.append(step["name"])
+            outputs = self.execute(step, context)
+            if self.failed is not None:
+                break
+            context[outcome] = "success"
+            prefix = f"steps.{step.get('id')}.outputs."
+            context.update({prefix + k: v for k, v in outputs.items()})
+        return context
+
+    def execute(
+        self,
+        step: dict[str, Any],
+        context: dict[str, gha_expr.Value],
+    ) -> dict[str, str]:
+        """Run one script step; a ``uses:`` step only records what it would do."""
+        uses = step.get("uses", "").split("@", 1)[0]
+        run = step.get("run", "").strip().rstrip('"')
+        if uses.startswith("actions/cache"):
+            self.runner.caches.append(f"{step['name']}: {uses}")
+            return {"cache-hit": "true" if self.warm else "false"}
+        if step.get("env", {}).get("STEP") == "python-install":
+            return {"platform": PLATFORM}
+        if not run.endswith(("setup-python.sh", "run-pytest.sh", "branch-push.sh")):
+            return {}
+        cwd = as_text(gha_expr.render(step.get("working-directory", "."), context))
+        result = self.runner.script(step, context, self.runner.workspace / cwd)
+        outputs = self.runner.absorb()
+        if result.returncode and step.get("continue-on-error") != "true":
+            self.failed = result
+        return outputs
+
+
+ALL_PLUGINS = {"FAKE_MODULES": "pytest pytest_jsonreport pytest_cov"}
+
+
+def failure(job: Job) -> subprocess.CompletedProcess[str]:
+    """Return the step result that stopped JOB, failing the test when none did."""
+    assert_that(job.failed).is_not_none()
+    return cast(subprocess.CompletedProcess[str], job.failed)
+
+
+def uv_verbs(job: Job) -> list[str]:
+    """Return the first word of every uv call."""
+    return [call.split()[0] for call in job.runner.calls("uv")]
+
+
+@pytest.mark.parametrize("layout", sorted(PIPENV_LAYOUTS))
+def test_pipenv_consumer_in_a_subdirectory_runs_pytest_from_its_venv(
+    tmp_path: Path,
+    layout: str,
+) -> None:
+    """Pipenv installs from Pipfile.lock and pytest runs from its venv, never uv."""
+    job = Job(tmp_path, PIPENV_LAYOUTS[layout], env=ALL_PLUGINS)
+    context = job.run("pipenv")
+    assert_that(job.failed).is_none()
+    assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
+    assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
+    assert_that(uv_verbs(job)).does_not_contain("sync", "run", "cache", "lock")
+    pip = [c for c in job.runner.calls("uv") if c.startswith("pip install")]
+    assert_that(pip).is_length(1)
+    assert_that(pip[0]).contains("--require-hashes", "--only-binary :all:")
+    pipenv = job.runner.calls("pipenv")
+    assert_that(pipenv).contains("verify")
+    assert_that([c for c in pipenv if c.startswith("sync --dev")]).is_length(1)
+    project = job.project.resolve()
+    assert_that("\n".join(pipenv)).contains(f"env PIPFILE={project}/Pipfile ")
+    pytest_args = job.runner.read(Path(f"{job.runner.calls_prefix}_venv_pytest"))
+    assert_that(pytest_args).contains("tests", "--json-report", "--cov")
+    assert_that(job.runner.caches).is_equal_to(
+        ["Restore Pipenv cache: actions/cache/restore"]
+    )
+
+
+def test_pipenv_python_version_reaches_the_interpreter_lookup(tmp_path: Path) -> None:
+    """A matrix leg's version picks the uv-managed interpreter Pipenv uses."""
+    job = Job(tmp_path, PIPENV_LAYOUTS["pipfile-only"], env=ALL_PLUGINS)
+    job.run("pipenv", github={"python": "3.13"})
+    assert_that(job.failed).is_none()
+    finds = {c for c in job.runner.calls("uv") if c.startswith("python find")}
+    assert_that(finds).is_equal_to(
+        {"python find --system --managed-python --no-config 3.13"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("modules", "coverage", "missing"),
+    [
+        ("pytest", True, "pytest-json-report pytest-cov"),
+        ("pytest pytest_jsonreport", True, "pytest-cov"),
+        ("pytest_jsonreport", False, "pytest"),
+    ],
+)
+def test_pipenv_missing_locked_plugin_fails_naming_it(
+    tmp_path: Path,
+    modules: str,
+    coverage: bool,
+    missing: str,
+) -> None:
+    """A plugin missing from Pipfile.lock fails Setup pytest; nothing installs it."""
+    job = Job(tmp_path, PIPENV_LAYOUTS["dual-lock"], env={"FAKE_MODULES": modules})
+    job.run("pipenv", {"coverage": coverage})
+    failed = failure(job)
+    assert_that(job.ran[-1]).is_equal_to("Setup pytest")
+    assert_that(failed.stderr).contains(
+        f"Missing from the pipenv environment: {missing}."
+    )
+    assert_that(uv_verbs(job)).does_not_contain("run")
+    assert_that(job.runner.calls("uv")).does_not_contain(
+        "pip install pytest pytest-json-report", "pip install pytest-cov"
+    )
+
+
+def test_pipenv_test_failure_reaches_the_exit_code_output(tmp_path: Path) -> None:
+    """A failing suite keeps going to the report steps with its exit code."""
+    env = {**ALL_PLUGINS, "MOCK_PYTEST_EXIT": "1"}
+    job = Job(tmp_path, PIPENV_LAYOUTS["pipfile-only"], env=env)
+    context = job.run("pipenv")
+    assert_that(job.failed).is_none()
+    assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("1")
+
+
+SAVE = "Save Pipenv cache: actions/cache/save"
+RESTORE = "Restore Pipenv cache: actions/cache/restore"
+PUSH = {"event": "push", "ref": "refs/heads/main"}
+
+
+# cache-mode, the event, whether the restore hits, and the cache actions run.
+CACHE_CASES = {
+    "cold-push": ("read-write", PUSH, False, [RESTORE, SAVE]),
+    "warm-push": ("read-write", PUSH, True, [RESTORE]),
+    "pull-request": ("read-write", {}, False, [RESTORE]),
+    "other-branch": (
+        "read-write",
+        {"event": "push", "ref": "refs/heads/topic"},
+        False,
+        [RESTORE],
+    ),
+    "restore-only": ("restore-only", PUSH, False, [RESTORE]),
+    "off": ("off", PUSH, False, []),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CACHE_CASES))
+@pytest.mark.parametrize("layout", ["pipfile-only", "dual-lock"])
+def test_pipenv_cache_saves_only_new_default_branch_entries(
+    tmp_path: Path,
+    layout: str,
+    case: str,
+) -> None:
+    """Only a cold push to the default branch saves; no mode touches the uv cache."""
+    cache_mode, github, warm, expected = CACHE_CASES[case]
+    job = Job(tmp_path, PIPENV_LAYOUTS[layout], env=ALL_PLUGINS, warm=warm)
+    context = job.run("pipenv", {"cache-mode": cache_mode}, github)
+    assert_that(job.failed).is_none()
+    assert_that(job.runner.caches).is_equal_to(expected)
+    assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
+    assert_that(uv_verbs(job)).does_not_contain("cache")
+    if cache_mode == "off":
+        assert_that(context).does_not_contain_key("steps.pipenv-cache.outputs.key")
+        return
+    key = str(context["steps.pipenv-cache.outputs.key"])
+    assert_that(key).starts_with(f"pipenv-v1-{PLATFORM}-")
+    assert_that(key).contains("-3.12.9-")
+    cache = Path(job.runner.env["RUNNER_TEMP"]) / "lgtm-ci-pipenv-cache"
+    assert_that(context["steps.pipenv-cache.outputs.path"]).is_equal_to(str(cache))
+
+
+def test_pipenv_without_a_lockfile_skips_the_cache_and_fails_the_install(
+    tmp_path: Path,
+) -> None:
+    """A Pipfile without Pipfile.lock writes no cache key and fails closed."""
+    job = Job(tmp_path, ("Pipfile", "pyproject.toml", "uv.lock"), env=ALL_PLUGINS)
+    job.run("pipenv", github=PUSH)
+    failed = failure(job)
+    assert_that(job.runner.caches).is_empty()
+    assert_that(job.ran[-1]).is_equal_to("Install dependencies")
+    assert_that(failed.stderr).contains("missing Pipfile.lock", "pyproject.toml")
+
+
+@pytest.mark.parametrize("target", ["", "pip", "pipenv"])
+def test_pipenv_cache_symlink_fails_before_the_restore(
+    tmp_path: Path,
+    target: str,
+) -> None:
+    """A planted link at the cache directory or inside it fails before any restore."""
+    job = Job(tmp_path, PIPENV_LAYOUTS["pipfile-only"], env=ALL_PLUGINS)
+    cache = Path(job.runner.env["RUNNER_TEMP"]) / "lgtm-ci-pipenv-cache"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = cache / target if target else cache
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(elsewhere)
+    job.run("pipenv", github=PUSH)
+    failed = failure(job)
+    assert_that(job.ran[-1]).is_equal_to("Resolve Pipenv cache key")
+    assert_that(failed.stderr).contains("Untrusted Pipenv cache")
+    assert_that(job.runner.caches).is_empty()
+    assert_that(job.runner.calls("pipenv")).is_empty()
+    assert_that(list(elsewhere.iterdir())).is_empty()
+
+
+def test_uv_consumer_still_syncs_caches_and_prunes(tmp_path: Path) -> None:
+    """The default manager keeps uv sync, uv run, the uv cache and its prune."""
+    job = Job(tmp_path, PIPENV_LAYOUTS["dual-lock"])
+    context = job.run("uv", {"coverage": False})
+    assert_that(job.failed).is_none()
+    assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
+    assert_that(job.ran).contains(*UV_CACHE_STEPS)
+    assert_that(job.ran).does_not_contain("Resolve Pipenv cache key")
+    assert_that(job.runner.calls("uv")).contains("sync --frozen", "cache prune --ci")
+    assert_that(job.runner.calls("pipenv")).is_empty()
+    assert_that(job.runner.caches).is_equal_to(["Cache uv dependencies: actions/cache"])
