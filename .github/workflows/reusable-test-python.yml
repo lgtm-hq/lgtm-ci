@@ -1445,7 +1445,9 @@ jobs:
         if: needs.prepare.outputs.pipeline-skip != 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: latest
+          # Same pin as setup-python's uv-version default (test_tool_pins.bats).
+          # renovate: datasource=pypi depName=uv
+          version: "0.14.0"
           enable-cache: false
       - name: Get uv version
         id: uv-version
