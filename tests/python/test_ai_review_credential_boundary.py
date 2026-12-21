@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/actions/ai_review_auth.py"
@@ -381,6 +382,7 @@ def test_codex_auth_is_not_exposed_to_model_tools(
         assert cwd == root / "work"
         assert (cwd / ".lintro-config.yaml").read_text() == "{}\n"
         assert not (home / "work").exists()
+        assert_review_cwd_and_home_hold_no_fetch_token(cwd, home, env)
         assert env["TMPDIR"] == str(home / "tmp")
         assert env["LINTRO_LOG_DIR"] == str(home / "logs")
         assert Path(env["TMPDIR"]).is_dir()
@@ -416,11 +418,52 @@ def test_codex_auth_is_not_exposed_to_model_tools(
         assert policy["filesystem"]["/dev"] == "none"
         assert policy["network"]["enabled"] is False
         assert Path(env["PATH"].split(":")[0], "codex").is_file()
+        assert_codex_summary_separates_agent_access(home, env)
         return 0
 
     monkeypatch.setattr(AUTH, "invoke", inspect_staged)
     assert AUTH.main() == 0
     assert not AUTH.owned_home().exists()
+
+
+def assert_codex_summary_separates_agent_access(
+    home: Path,
+    env: dict[str, str],
+) -> None:
+    """The real summary, under this staged child env, qualifies Codex access."""
+    lintro = home / "tmp/fake-lintro"
+    lintro.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' \'{"metadata":{"depth":2,"strictness":"balanced",'
+        '"delta_reason":"delta","transport":"cli"},"coverage_degradations":[]}\'\n',
+    )
+    lintro.chmod(0o700)
+    summary = home / "tmp/summary.md"
+    result = subprocess.run(
+        ["/bin/bash", str(SCRIPT.parent / "run-ai-review.sh")],
+        env={
+            **env,
+            "STEP": "run",
+            "LINTRO_BIN": str(lintro),
+            "GITHUB_REPOSITORY": "owner/project",
+            "PR_NUMBER": "1",
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_OUTPUT": str(home / "tmp/output"),
+            "LINTRO_REVIEW_STATE_DIR": str(home / "tmp/state"),
+        },
+        cwd=home / "tmp",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert_that(result.returncode).described_as(
+        result.stdout + result.stderr,
+    ).is_zero()
+    assert_that(summary.read_text()).contains(
+        "AI review checkout: head tree (Lintro delta only; "
+        "the Codex sandbox cannot read it) · depth: 2",
+    )
 
 
 def test_prepare_execution_without_credentials(
@@ -714,3 +757,122 @@ def test_marker_fdopen_failure_closes_descriptor(
     assert len(descriptors) == 1
     with pytest.raises(OSError, match="Bad file descriptor"):
         os.fstat(descriptors[0])
+
+
+FETCH_TOKENS = (b"dummy-fetch-token", b"dummy-posting-token")
+
+
+def assert_review_cwd_and_home_hold_no_fetch_token(
+    cwd: Path,
+    home: Path,
+    env: dict[str, str],
+) -> None:
+    """The cwd is only an empty repository; no fetch token is on disk (#1954)."""
+    entries = sorted(entry.name for entry in cwd.iterdir())
+    assert_that(entries).is_equal_to([".git", ".lintro-config.yaml"])
+    tracked = subprocess.run(
+        ["git", "-C", str(cwd), "ls-files"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert_that(tracked.stdout).is_empty()
+    assert_that(env).does_not_contain_key("GIT_DIR")
+    for root in (cwd, home):
+        for path in root.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                content = path.read_bytes()
+                for token in FETCH_TOKENS:
+                    assert_that(content).described_as(str(path)).does_not_contain(
+                        token,
+                    )
+
+
+@pytest.mark.parametrize(
+    "selected",
+    [
+        ["anthropic", "api", "api_key"],
+        ["anthropic", "cli", "api_key"],
+        ["anthropic", "cli", "oauth"],
+        ["cursor", "cli", "api_key"],
+        ["openai", "api", "api_key"],
+    ],
+)
+def test_review_repository_keeps_fetch_tokens_out_of_provider_and_home(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: list[str],
+) -> None:
+    """Every non-Codex tuple gets the empty repository; its CLI child no token."""
+    row = next(row for row in AUTH.matrix_rows() if row[:3] == selected)
+    tmp_path = tmp_path.resolve()
+    runner_home = tmp_path / "runner-home"
+    runner_home.mkdir()
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/lintro").touch()
+    prefix = tmp_path / "ai-tools"
+    probe = (
+        f"#!{sys.executable}\nimport json, os\n"
+        "print(json.dumps(sorted(key for key, value in os.environ.items() "
+        "if key in ('GH_TOKEN', 'GITHUB_TOKEN') or key.startswith('GIT_') "
+        "or 'dummy-fetch-token' in value or 'dummy-posting-token' in value)))\n"
+    )
+    for cli in (prefix / "bin/agent", prefix / "claude/node_modules/.bin/claude"):
+        cli.parent.mkdir(parents=True)
+        cli.write_text(probe)
+        cli.chmod(0o700)
+    for name in {item[4] for item in AUTH.matrix_rows()} | AUTH.COMPETING:
+        monkeypatch.delenv(name, raising=False)
+    for key, value in {
+        "HOME": str(runner_home),
+        "GITHUB_RUN_ID": "1954",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_JOB": "review",
+        "GITHUB_WORKSPACE": str(tmp_path / "workspace"),
+        "GITHUB_REPOSITORY": "owner/project",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "VENV_DIR": str(venv),
+        "AI_TOOLS_PREFIX": str(prefix),
+        "REVIEW_NODE_BIN": sys.executable,
+        "GH_TOKEN": "dummy-fetch-token",
+        "GITHUB_TOKEN": "dummy-posting-token",
+        row[4]: "dummy-provider-key",
+        "LINTRO_AI_PROVIDER": row[0],
+        "LINTRO_AI_TRANSPORT": row[1],
+        "AI_REVIEW_AUTH": row[2],
+        "LINTRO_CLI_BARE": row[6],
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    monkeypatch.chdir(tmp_path)
+    seen: list[Path] = []
+
+    def inspect_staged(
+        home: Path,
+        env: dict[str, str],
+        _redactions: list[str],
+        cwd: Path,
+    ) -> int:
+        assert_that(cwd).is_equal_to(home / "work")
+        # Lintro itself keeps the fetch token for its own helper-scoped fetch.
+        assert_that(env["GH_TOKEN"]).is_equal_to("dummy-fetch-token")
+        assert_review_cwd_and_home_hold_no_fetch_token(cwd, home, env)
+        if row[5]:
+            child = subprocess.run(
+                [row[5], "--version"],
+                env=env,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert_that(json.loads(child.stdout)).is_empty()
+        seen.append(cwd)
+        return 0
+
+    monkeypatch.setattr(AUTH, "invoke", inspect_staged)
+    assert_that(AUTH.main()).is_equal_to(0)
+    assert_that(seen).is_length(1)
+    assert_that(AUTH.owned_home().exists()).is_false()

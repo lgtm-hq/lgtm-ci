@@ -159,34 +159,54 @@ def digests(directory: Path) -> str:
     return "\n".join(lines)
 
 
+def run_resolve() -> int:
+    """Validate VERIFICATION and write the resolved verification-mode output."""
+    mode = resolve_env()
+    write_output("verification-mode", mode)
+    notice(f"SBOM verification mode {mode}: {GUARANTEES[mode]}")
+    return 0
+
+
+def run_attach_bundle() -> int:
+    """Copy the GitHub attestation bundle beside every SBOM in SBOM_DIR."""
+    attach_bundle(Path(os.environ["SBOM_DIR"]), Path(os.environ["BUNDLE"]))
+    return 0
+
+
+def run_digests() -> int:
+    """Write the SHA-256 of every file in SBOM_DIR as expected-digests."""
+    write_output("expected-digests", digests(Path(os.environ["SBOM_DIR"])))
+    return 0
+
+
+def run_attest_failed() -> int:
+    """Print the one-line remedy for a failed GitHub attestation."""
+    fail(
+        "verification: github-attestation could not mint a GitHub"
+        " attestation (needs attestations: write, id-token: write and a"
+        f" plan with private-repository attestations); {REMEDY}",
+    )
+    return 1
+
+
+COMMANDS = {
+    "resolve": run_resolve,
+    "attach-bundle": run_attach_bundle,
+    "digests": run_digests,
+    "attest-failed": run_attest_failed,
+}
+
+
 def main(argv: list[str]) -> int:
-    """Dispatch on the command argument."""
-    command = argv[1] if len(argv) == 2 else ""
+    """Run the command named by the single argument."""
+    handler = COMMANDS.get(argv[1]) if len(argv) == 2 else None
+    if handler is None:
+        fail(f"usage: sbom_release_mode.py {'|'.join(COMMANDS)}")
+        return 2
     try:
-        if command == "resolve":
-            mode = resolve_env()
-            write_output("verification-mode", mode)
-            notice(f"SBOM verification mode {mode}: {GUARANTEES[mode]}")
-        elif command == "attach-bundle":
-            attach_bundle(Path(os.environ["SBOM_DIR"]), Path(os.environ["BUNDLE"]))
-        elif command == "digests":
-            write_output("expected-digests", digests(Path(os.environ["SBOM_DIR"])))
-        elif command == "attest-failed":
-            fail(
-                "verification: github-attestation could not mint a GitHub"
-                " attestation (needs attestations: write, id-token: write and a"
-                f" plan with private-repository attestations); {REMEDY}",
-            )
-            return 1
-        else:
-            fail(
-                "usage: sbom_release_mode.py"
-                " resolve|attach-bundle|digests|attest-failed",
-            )
-            return 2
+        return handler()
     except CheckError:
         return 1
-    return 0
 
 
 if __name__ == "__main__":

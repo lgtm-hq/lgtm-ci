@@ -952,16 +952,37 @@ jobs:
         env:
           DOWNLOAD_LABEL: junit
         run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
+      # download-artifact makes one sub-directory per artifact only when two
+      # or more match (#1959): a sentinel artifact matched beside the caller's
+      # keeps a single JUnit artifact in a directory named after it.
+      - name: Prepare JUnit download sentinel
+        id: junit-sentinel
+        if: steps.junit-dir.outputs.path != ''
+        shell: bash
+        env:
+          JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/prepare-junit-download.sh
+      - name: Upload JUnit download sentinel
+        if: steps.junit-sentinel.outputs.name != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.junit-sentinel.outputs.name }}
+          path: ${{ steps.junit-sentinel.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+          # The name is random, so this never replaces another artifact.
+          overwrite: true
       # JUnit reports (#1686): one sub-directory per artifact, each read into
       # one results.v1 leg by render-test-summary.sh. Never without the
-      # directory above.
+      # directory and the sentinel above.
       - name: Download JUnit reports
         if: >-
           inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
           && inputs.prebuilt-test-summary-file == '' && steps.junit-dir.outputs.path != ''
+          && steps.junit-sentinel.outputs.pattern != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ inputs.junit-artifact }}
+          pattern: ${{ steps.junit-sentinel.outputs.pattern }}
           path: ${{ steps.junit-dir.outputs.path }}
           merge-multiple: false
       # Runs beside a rich coverage table too (#1787): it validates the test
@@ -978,6 +999,7 @@ jobs:
           JUNIT_DIR: ${{ inputs.junit-artifact != '' && steps.junit-dir.outputs.path || '' }}
           # Set with an empty JUNIT_DIR, the renderer fails (#1787).
           JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
+          JUNIT_SENTINEL: ${{ inputs.junit-artifact != '' && steps.junit-sentinel.outputs.name || '' }}
           JUNIT_PATH: ${{ inputs.junit-path }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
           # Identity of the expected results artifact, named when it is

@@ -512,7 +512,8 @@ def test_download_uses_the_pinned_action(workflow: dict[Any, Any]) -> None:
     )
     assert_that(junit["with"]).is_equal_to(
         {
-            "pattern": "${{ inputs.junit-artifact }}",
+            # The caller's pattern and the sentinel's (#1959).
+            "pattern": "${{ steps.junit-sentinel.outputs.pattern }}",
             # A new directory under runner.temp, never the checkout (#1787).
             "path": "${{ steps.junit-dir.outputs.path }}",
             "merge-multiple": False,
@@ -522,6 +523,7 @@ def test_download_uses_the_pinned_action(workflow: dict[Any, Any]) -> None:
         "inputs.junit-artifact != ''",
         "inputs.results-artifact-pattern == ''",
         "steps.junit-dir.outputs.path != ''",
+        "steps.junit-sentinel.outputs.pattern != ''",
     )
     make_dir = _step(workflow, "Create JUnit download directory")
     assert_that(make_dir).contains_entry(
@@ -534,9 +536,17 @@ def test_download_uses_the_pinned_action(workflow: dict[Any, Any]) -> None:
         },
     )
     names = [step.get("name") for step in _steps(workflow)]
-    assert_that(names.index("Create JUnit download directory")).is_equal_to(
-        names.index(JUNIT_DOWNLOAD) - 1,
-    )
+    order = [
+        "Create JUnit download directory",
+        "Prepare JUnit download sentinel",
+        "Upload JUnit download sentinel",
+        JUNIT_DOWNLOAD,
+    ]
+    start = names.index(order[0])
+    assert_that(names[start : start + len(order)]).is_equal_to(order)
+    upload = _step(workflow, "Upload JUnit download sentinel")
+    assert_that(upload["uses"]).matches(r"^actions/upload-artifact@[0-9a-f]{40}$")
+    assert_that(upload["with"]).contains_entry({"retention-days": 1})
 
 
 def test_conflict_is_rejected_before_any_download(workflow: dict[Any, Any]) -> None:
@@ -569,6 +579,12 @@ def test_renderer_receives_the_junit_directory(workflow: dict[Any, Any]) -> None
             ),
         },
         {"JUNIT_ARTIFACT": "${{ inputs.junit-artifact }}"},
+        {
+            "JUNIT_SENTINEL": (
+                "${{ inputs.junit-artifact != '' "
+                "&& steps.junit-sentinel.outputs.name || '' }}"
+            ),
+        },
         {"JUNIT_PATH": "${{ inputs.junit-path }}"},
     )
 
