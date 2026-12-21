@@ -26,6 +26,11 @@
 #                       counts were given, which renders as
 #                       TEST_COUNTS_UNAVAILABLE does (#1787). A given 0 is a
 #                       measured zero and renders as one
+#   JUNIT_SENTINEL      (optional) Name of the sentinel artifact the download
+#                       matched beside the caller's (#1959): its directory is
+#                       left out of the legs, the sentinel alone means no
+#                       artifact matched, and any layout other than one
+#                       directory per artifact fails
 #   JUNIT_ARTIFACT      (optional) The junit-artifact input: set with an empty
 #                       JUNIT_DIR it fails, as the download directory was not
 #                       created (#1787)
@@ -275,6 +280,50 @@ publish_unreadable_reasons() {
 	fi
 }
 
+# A publisher sentinel artifact's directory (#1959; prepare-junit-download.sh):
+# a name of the sentinel shape holding only the marker file, a regular file
+# whose contents are exactly that name and a newline. A broad junit-artifact
+# such as "*" also matches the sentinels other publishes in the same run
+# uploaded; those are left out like this publish's own. A directory that only
+# looks like one stays a leg, so a caller's artifact is never dropped unseen.
+readonly JUNIT_SENTINEL_FILE="lgtm-ci-junit-sentinel"
+readonly JUNIT_SENTINEL_SHAPE="^${JUNIT_SENTINEL_FILE}-[0-9]{1,20}-[0-9]{1,10}-[0-9a-f]{32}\$"
+is_junit_sentinel_dir() {
+	local dir="$1" name="${1##*/}" marker="${1}/${JUNIT_SENTINEL_FILE}" size
+	[[ "$name" =~ $JUNIT_SENTINEL_SHAPE ]] || return 1
+	[[ -d "$dir" && ! -L "$dir" && -f "$marker" && ! -L "$marker" ]] || return 1
+	[[ "$(find "$dir" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] || return 1
+	size="$(wc -c <"$marker" | tr -d ' ')" || return 1
+	((size == ${#name} + 1)) || return 1
+	# Compare bytes: command substitution would drop NUL bytes and the
+	# trailing newline, so a lookalike marker could pass.
+	printf '%s\n' "$name" | cmp -s - "$marker"
+}
+
+# The download matched the sentinel artifact as well as the caller's (#1959;
+# prepare-junit-download.sh): then JUNIT_DIR holds one directory per artifact,
+# the sentinel's among them. The sentinel alone means the caller's pattern
+# matched nothing, and download-artifact extracted its one file into
+# JUNIT_DIR. Any other layout fails rather than guessing the leg names.
+junit_sentinel_layout() {
+	local sentinel_file="$JUNIT_SENTINEL_FILE" stray
+	if [[ ! "$JUNIT_SENTINEL" =~ $JUNIT_SENTINEL_SHAPE ]]; then
+		echo "::error title=JUnit download unreadable::JUNIT_SENTINEL is malformed" >&2
+		exit 1
+	fi
+	if [[ -f "${JUNIT_DIR}/${sentinel_file}" && ! -L "${JUNIT_DIR}/${sentinel_file}" &&
+		"$(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]]; then
+		echo "::error title=JUnit artifact missing::no artifact matched junit-artifact" >&2
+		exit 1
+	fi
+	stray="$(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 ! -type d -print -quit)"
+	if ! is_junit_sentinel_dir "${JUNIT_DIR}/${JUNIT_SENTINEL}" || [[ -n "$stray" ]]; then
+		echo "::error title=JUnit download unreadable::the download is not one directory" \
+			"per artifact, so no leg can be named after its artifact" >&2
+		exit 1
+	fi
+}
+
 # JUnit artifacts (#1686): one results.v1 leg per artifact, then the
 # RESULTS_DIR path below. A missing or empty artifact fails the job by name.
 junit_coverage=""
@@ -285,7 +334,18 @@ if [[ -n "$JUNIT_DIR" ]]; then
 		echo "::error title=JUnit artifact missing::no artifact matched junit-artifact" >&2
 		exit 1
 	fi
-	mapfile -t artifacts < <(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
+	if [[ -n "${JUNIT_SENTINEL:-}" ]]; then
+		junit_sentinel_layout
+	fi
+	# Every genuine publisher sentinel is left out, this publish's and any
+	# other publish's in the same run that the caller's pattern matched.
+	artifacts=()
+	while IFS= read -r artifact; do
+		if [[ -n "${JUNIT_SENTINEL:-}" ]] && is_junit_sentinel_dir "$artifact"; then
+			continue
+		fi
+		artifacts+=("$artifact")
+	done < <(find "$JUNIT_DIR" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
 	if ((${#artifacts[@]} == 0)); then
 		echo "::error title=JUnit artifact missing::no artifact matched junit-artifact" >&2
 		exit 1
