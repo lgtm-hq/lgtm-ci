@@ -47,7 +47,9 @@ egress_preset_names() {
 		build-artifact \
 		shell-test \
 		sbom \
+		sbom-private \
 		sbom-upload \
+		sbom-upload-private \
 		scorecard \
 		osv-scanner \
 		ai-review \
@@ -543,6 +545,24 @@ egress_preset_own_endpoints() {
 		# trust metadata. No OIDC, Fulcio or Rekor API access is needed.
 		egress_preset_own_endpoints github-tooling
 		echo tuf-repo-cdn.sigstore.dev:443
+		;;
+	sbom-upload-private)
+		# reusable-sbom-release-upload.yml without keyless verification (#1960):
+		# no public Sigstore host. github-attestation runs `gh attestation verify
+		# --bundle --no-public-good`, which reads GitHub's own trust root from its
+		# TUF mirror (GitHubTUFMirror in cli/cli
+		# pkg/cmd/attestation/verification/tuf.go); digest needs no extra host.
+		egress_preset_own_endpoints github-tooling
+		echo tuf-repo.github.com:443
+		;;
+	sbom-private)
+		# reusable-sbom.yml in release-assets mode without keyless signing
+		# (#1960): sbom minus every public Sigstore host, so nothing can reach
+		# the public Rekor log. github-attestation signs with GitHub's own
+		# instance (in sbom already) and, like python-dist, verifies the OIDC
+		# token against token.actions.githubusercontent.com (#1824).
+		egress_preset_own_endpoints sbom | grep -v '\.sigstore\.dev:'
+		echo token.actions.githubusercontent.com:443
 		;;
 	sbom)
 		# SBOM + Grype scan + Sigstore attestation/cosign + release asset upload.

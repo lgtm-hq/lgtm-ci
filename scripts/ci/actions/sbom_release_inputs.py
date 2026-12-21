@@ -140,8 +140,11 @@ def partner(name: str) -> str:
     )
 
 
-def expected_names() -> list[str]:
-    """Return the expected-files list (input or default); fail if malformed."""
+def expected_names(*, signed: bool = True) -> list[str]:
+    """Return the expected-files list (input or default); fail if malformed.
+
+    A digest-mode artifact is unsigned: it holds SBOM files only, no bundles.
+    """
     raw = os.environ.get("EXPECTED_FILES", "")
     if "\r" in raw:
         fail("expected-files contains a carriage return; use spaces or newlines")
@@ -149,7 +152,8 @@ def expected_names() -> list[str]:
     if raw and not raw.split():
         fail("expected-files is set but names no file; leave it empty for the default")
         raise CheckError
-    names = raw.split() if raw else list(DEFAULT_EXPECTED)
+    default = DEFAULT_EXPECTED if signed else SBOM_NAMES
+    names = raw.split() if raw else list(default)
     bad = False
     for name in names:
         if problem := name_problem(name):
@@ -158,7 +162,10 @@ def expected_names() -> list[str]:
         elif name not in DEFAULT_EXPECTED:
             fail(f"expected-files entry '{shown(name)}' is outside the SBOM allowlist")
             bad = True
-        elif partner(name) not in names:
+        elif not signed and name.endswith(".bundle"):
+            fail(f"expected-files entry '{name}' is a bundle; digest mode has none")
+            bad = True
+        elif signed and partner(name) not in names:
             fail(f"expected-files must also allow '{partner(name)}'")
             bad = True
     if report_duplicates(names, label="expected-files") or bad:
@@ -166,10 +173,19 @@ def expected_names() -> list[str]:
     return names
 
 
-def expected_digests(names: list[str]) -> dict[str, str] | None:
-    """Parse expected-digests; None only for the empty default (binding off)."""
+def expected_digests(names: list[str], *, signed: bool = True) -> dict[str, str] | None:
+    """Parse expected-digests; None only for the empty default (binding off).
+
+    Digest mode has no other check, so it always requires them.
+    """
     raw = os.environ.get("EXPECTED_DIGESTS", "")
     if raw == "":
+        if not signed:
+            fail(
+                "verification: digest needs expected-digests: pass the producer's"
+                " expected-digests output and require-expected-digests: true",
+            )
+            raise CheckError
         if os.environ.get("REQUIRE_EXPECTED_DIGESTS", "false") == "true":
             fail("expected-digests is empty but require-expected-digests is true")
             raise CheckError
@@ -211,7 +227,7 @@ def artifact_id_problem(artifact_id: str) -> str | None:
     if artifact_id == "none":
         return (
             "is 'none': reusable-sbom.yml ran in report mode, which outputs no"
-            " signed release artifact; use release-assets mode with sign: true"
+            " release artifact; use release-assets mode"
         )
     if not ARTIFACT_ID_RE.fullmatch(artifact_id) or int(artifact_id) > MAX_ARTIFACT_ID:
         return f"is not a decimal artifact ID from 1 to {MAX_ARTIFACT_ID}"
@@ -227,8 +243,13 @@ def check_flag(name: str, *, label: str) -> bool:
     return value == "true"
 
 
-def check_inputs() -> tuple[list[str], dict[str, str] | None, bool]:
-    """Validate every input; return expected names, digests and the replace flag."""
+def check_inputs(
+    *, signed: bool = True
+) -> tuple[list[str], dict[str, str] | None, bool]:
+    """Validate every input; return expected names, digests and the replace flag.
+
+    signed is False in digest mode: no bundles, and expected-digests required.
+    """
     bad = False
     tag = os.environ.get("RELEASE_TAG", "")
     if problem := tag_problem(tag):
@@ -259,8 +280,8 @@ def check_inputs() -> tuple[list[str], dict[str, str] | None, bool]:
     try:
         replace = check_flag("REPLACE_EXISTING_ASSETS", label="replace-existing-assets")
         check_flag("REQUIRE_EXPECTED_DIGESTS", label="require-expected-digests")
-        names = expected_names()
-        digests = expected_digests(names)
+        names = expected_names(signed=signed)
+        digests = expected_digests(names, signed=signed)
     except CheckError:
         bad = True
     if bad:

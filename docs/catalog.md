@@ -368,14 +368,14 @@ SBOM Release Upload
 - **Permissions:** `contents: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
-- **Check names:** `Upload SBOM release assets`
+- **Check names:** `Validate SBOM upload inputs`, `Upload SBOM release assets`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
 
 - Grant the caller job every scope listed under Permissions; GitHub validates the union statically and a smaller block is a `startup_failure` (#735, fixture `perms-negative.yml`)
 - The release for `release-tag` exists and the run carries the SBOM artifact named `artifact-name` (the shape `reusable-sbom.yml` leaves in `release-assets` mode)
-- Every SBOM has a cosign bundle from the pinned `reusable-sbom.yml` producer, caller repository, tag commit and signing run. `expected-files` can narrow the signed pairs (#1750)
+- Every SBOM carries the evidence of its `verification` mode from the pinned `reusable-sbom.yml` producer, caller repository, tag commit and run: a Cosign bundle (`keyless`, `keyless-public`), one shared GitHub attestation bundle (`github-attestation`) or same-run `expected-digests` (`digest`). `expected-files` can narrow the expected names (#1750, #1960)
 - The runner has `python3` 3.10 or newer; GitHub-hosted runners do (#1750)
 
 **Limitations:**

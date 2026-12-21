@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
+# Runner expressions and workflow text intentionally use literal quotes.
+# shellcheck disable=SC2016
 # Purpose: Contract tests for the tooling-ref divergence guard (#1368)
 #
 # A tooling-ref that checks out a commit other than job.workflow_sha runs new
@@ -329,7 +331,7 @@ _override_tree() {
 	mkdir -p "$runs" "$work"
 	run _inline_guard_runs "$runs"
 	assert_success
-	assert_output "13"
+	assert_output "14"
 	head="$(_override_tree "$work")"
 	cd "$work"
 	for script in "$runs"/*.sh; do

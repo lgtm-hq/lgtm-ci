@@ -162,8 +162,8 @@ def verify_blob(
     return claims(cert)
 
 
-def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
-    """Verify every staged pair before either upload list can be published."""
+def producer() -> tuple[str, str, str]:
+    """Return the pinned producer identity, its SHA and the run invocation pattern."""
     pin = os.environ.get("PRODUCER_SHA") or os.environ.get("WORKFLOW_SHA", "")
     tooling = os.environ.get("WORKFLOW_REPOSITORY", "")
     repo = os.environ["GH_REPO"]
@@ -174,6 +174,13 @@ def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
     identity = f"https://github.com/{tooling}/.github/workflows/reusable-sbom.yml@{pin}"
     source = f"https://github.com/{repo}"
     invocation = re.escape(f"{source}/actions/runs/{run}/attempts/") + "[1-9][0-9]*"
+    return identity, pin, invocation
+
+
+def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
+    """Verify every staged pair before either upload list can be published."""
+    identity, pin, invocation = producer()
+    source = f"https://github.com/{os.environ['GH_REPO']}"
     expected = {9: identity, 10: pin, 12: source, 13: commit}
     for name, digest in digests.items():
         if name.endswith(".bundle"):

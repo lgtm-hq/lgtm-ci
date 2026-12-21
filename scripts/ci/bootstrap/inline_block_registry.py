@@ -37,7 +37,7 @@ BLOCKS: dict[str, Block] = {
     # agent check of every reusable that takes egress-preset (#913, #1624).
     "fail-unknown-egress-preset": Block(
         script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=106,
+        copies=107,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     "prepare-trivyignore": Block(
@@ -71,7 +71,7 @@ BLOCKS: dict[str, Block] = {
     ),
     "refuse-diverging-tooling-ref": Block(
         script=".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
-        copies=13,
+        copies=14,
         reason="it judges the tooling checkout, which must not supply its verdict",
     ),
     # The "Validate version update hook inputs" step of the prepare and
@@ -121,16 +121,16 @@ BLOCKS: dict[str, Block] = {
     # reusable-semantic-pr-title.yml (1), the test family (34; read-only
     # variants included), the Docker, link-check, artifact-report and
     # validate reusables (14), the quality-gate, publish, deploy, security
-    # and PR-automation reusables (39) and the build, release and package
+    # and PR-automation reusables (40) and the build, release and package
     # publishing reusables (24).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=112,
+        copies=113,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=112,
+        copies=113,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
@@ -139,7 +139,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=133,
+        copies=134,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -148,7 +148,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=173,
+        copies=175,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

@@ -17,6 +17,12 @@ compares the hosts a job may reach with that baseline:
 - any other name reaches nothing and fails the guard, as an unknown name
   always has.
 
+The SBOM workflows replace the caller's preset with a private one (no public
+Sigstore host) unless ``env.LGTM_CI_SBOM_SIGSTORE_EGRESS`` allows public
+Sigstore (#1960). Their guards must still check the name the caller asked
+for, so a typo fails even when the private baseline is in use; the harness
+evaluates that env expression and checks both outcomes separately.
+
 The baseline is ``render-presets.sh --json`` (each preset's effective list
 from ``presets.sh``). Set ``EGRESS_BASELINE_REF`` to a git revision, for
 example the commit before #1623, to compare with the map each workflow
@@ -25,6 +31,7 @@ embedded at that revision instead.
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import os
@@ -38,6 +45,7 @@ from typing import Any
 
 import pytest
 import yaml
+from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -47,6 +55,7 @@ MAP_KEY = "LGTM_CI_EGRESS_PRESETS"
 GUARD_NAME = "Fail on unknown egress-preset"
 HARDEN_USES = "step-security/harden-runner@"
 SELECTOR = re.compile(r"fromJSON\(env\.LGTM_CI_EGRESS_PRESETS\)\[([^\]]+)\]")
+SIGSTORE = "env.LGTM_CI_SBOM_SIGSTORE_EGRESS"
 
 # ---------------------------------------------------------------------------
 # A small evaluator for the expression subset the selectors use: literals,
@@ -478,6 +487,20 @@ def _context(document: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
     return context
 
 
+def _resolve_env(scenario: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate env values that are expressions, as the runner does at job start."""
+    resolved = dict(scenario)
+    for key, value in scenario.items():
+        if key.startswith("env.") and isinstance(value, str) and "${{" in value:
+            resolved[key] = _text(evaluate(value, scenario))
+    return resolved
+
+
+def _guards_fire(site: Site, scenario: dict[str, Any]) -> list[bool]:
+    """Evaluate every unknown-preset guard `if:` (a bare expression)."""
+    return [_truthy(_Parser(_bare(g), scenario).parse()) for g in site.guards]
+
+
 def _cases() -> Iterator[Any]:
     for name, document in _workflows().items():
         for site in _sites(name, document):
@@ -513,30 +536,89 @@ def test_reachable_hosts_per_preset_match_the_baseline(site: Site) -> None:
     context = _context(document, site.env)
 
     if not preset_inputs:
-        # A fixed preset ('github-minimal', ...): one evaluation.
-        literal = re.findall(r"'([a-z-]+)'", selector[1])
-        reached = frozenset(_text(evaluate(site.expression, context)).split())
-        assert reached == baseline[literal[0]], literal[0]
+        _check_fixed_site(site, context, accepted, baseline, selector[1])
         return
 
+    # Workflows that force a private baseline are checked with public Sigstore
+    # egress both off and on; the others have one outcome.
+    forced: tuple[str | None, ...] = (
+        ("false", "true") if SIGSTORE in context else (None,)
+    )
     for preset_input in preset_inputs:
-        for preset in _all_presets():
-            scenario = {**context, f"inputs.{preset_input}": preset}
-            reached = frozenset(_text(evaluate(site.expression, scenario)).split())
-            # The guard fires only when the selector's other inputs do not
-            # take precedence; the site-quality test job falls back from
-            # test-egress-preset to egress-preset, so setting the latter while
-            # the former has a value would not select it.
-            chosen = _text(evaluate("${{ " + selector[1] + " }}", scenario))
-            # An `if:` is a bare expression; evaluate it as one.
-            fails = [_truthy(_Parser(_bare(g), scenario).parse()) for g in site.guards]
-            if chosen in accepted:
-                assert reached == baseline[chosen], (preset_input, preset)
-                assert not any(fails), (preset_input, preset)
-            else:
-                assert reached == frozenset(), (preset_input, preset)
-                assert site.guards, "no unknown-preset guard in the job"
-                assert all(fails), (preset_input, preset)
+        for preset in (*_all_presets(), "no-such-preset"):
+            for egress in forced:
+                scenario = _resolve_env({**context, f"inputs.{preset_input}": preset})
+                if egress is not None:
+                    scenario[SIGSTORE] = egress
+                where = f"{preset_input}={preset} sigstore={egress}"
+                expect = Expect(accepted, baseline, selector[1], where)
+                _check_scenario(site, scenario, expect)
+
+
+def _check_fixed_site(
+    site: Site,
+    context: dict[str, Any],
+    accepted: set[str],
+    baseline: dict[str, frozenset[str]],
+    selector: str,
+) -> None:
+    """A fixed preset ('github-minimal', 'sbom-private', ...): one evaluation.
+
+    A guard in such a job still checks the caller's egress-preset name.
+    """
+    literal = re.findall(r"'([a-z-]+)'", selector)
+    reached = frozenset(_text(evaluate(site.expression, context)).split())
+    assert_that(reached).described_as(literal[0]).is_equal_to(baseline[literal[0]])
+    for preset in (*_all_presets(), "no-such-preset"):
+        scenario = _resolve_env({**context, "inputs.egress-preset": preset})
+        fails = _guards_fire(site, scenario)
+        if preset in accepted:
+            assert_that(any(fails)).described_as(preset).is_false()
+        else:
+            assert_that(all(fails)).described_as(preset).is_true()
+
+
+@dataclass(frozen=True)
+class Expect:
+    """What one site is checked against.
+
+    Attributes:
+        accepted: Preset names the workflow embeds.
+        baseline: Hosts each preset reaches.
+        selector: The preset-name expression inside the map index.
+        where: A label for assertion messages.
+    """
+
+    accepted: set[str]
+    baseline: dict[str, frozenset[str]]
+    selector: str
+    where: str
+
+
+def _check_scenario(site: Site, scenario: dict[str, Any], expect: Expect) -> None:
+    """Check the hosts one scenario reaches and its guards, separately."""
+    accepted, baseline = expect.accepted, expect.baseline
+    selector, where = expect.selector, expect.where
+    reached = frozenset(_text(evaluate(site.expression, scenario)).split())
+    # The guard fires only when the selector's other inputs do not take
+    # precedence; the site-quality test job falls back from test-egress-preset
+    # to egress-preset, so setting the latter while the former has a value
+    # would not select it.
+    chosen = _text(evaluate("${{ " + selector + " }}", scenario))
+    # The name the caller asked for: what the selector picks when nothing
+    # forces the private baseline in its place.
+    asked = {**scenario, SIGSTORE: "true"}
+    requested = _text(evaluate("${{ " + selector + " }}", asked))
+    fails = _guards_fire(site, scenario)
+    if chosen in accepted:
+        assert_that(reached).described_as(where).is_equal_to(baseline[chosen])
+    else:
+        assert_that(reached).described_as(where).is_empty()
+    if requested in accepted:
+        assert_that(any(fails)).described_as(where).is_false()
+    else:
+        assert_that(site.guards).described_as("guard").is_not_empty()
+        assert_that(all(fails)).described_as(where).is_true()
 
 
 def test_storage_hosts_appear_once_per_workflow() -> None:
@@ -635,3 +717,190 @@ def test_evaluator_still_evaluates_the_operand_it_needs() -> None:
     # NaN is falsy and equals nothing, itself included.
     assert not _truthy(math.nan)
     assert not _equals(math.nan, math.nan)
+
+
+# ---------------------------------------------------------------------------
+# Public Sigstore egress of the SBOM workflows (#1960)
+# ---------------------------------------------------------------------------
+
+SBOM_WORKFLOWS = ("reusable-sbom.yml", "reusable-sbom-release-upload.yml")
+VISIBILITY_CASES = (
+    ("public", False),
+    ("private", True),
+    ("internal", True),
+    ("public", True),
+    ("private", False),
+    ("public", None),
+    (None, None),
+)
+VERIFICATIONS = (
+    "auto",
+    "keyless",
+    "keyless-public",
+    "github-attestation",
+    "digest",
+    "none",
+)
+
+
+def _sbom_scenarios(name: str) -> Iterator[dict[str, Any]]:
+    """Every combination of the inputs and event fields the expression reads."""
+    # The uploader has no mode, sign or create-attestation input.
+    producer = name == "reusable-sbom.yml"
+    flags: tuple[bool | None, ...] = (True, False) if producer else (None,)
+    # An explicitly empty mode runs the report job (Round 2 P2).
+    modes = ("report", "", "release-assets") if producer else (None,)
+    for mode in modes:
+        for sign in flags:
+            for attest in flags:
+                for verification in VERIFICATIONS:
+                    for visibility, private in VISIBILITY_CASES:
+                        yield {
+                            "inputs.mode": mode,
+                            "inputs.sign": sign,
+                            "inputs.create-attestation": attest,
+                            "inputs.verification": verification,
+                            "github.event.repository.visibility": visibility,
+                            "github.event.repository.private": private,
+                        }
+
+
+@pytest.fixture(name="resolver")
+def fixture_resolver(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Load sbom_release_mode as the validate job runs it."""
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "ci" / "actions"))
+    return importlib.import_module("sbom_release_mode")
+
+
+def _python_public(
+    resolver: Any, monkeypatch: pytest.MonkeyPatch, scenario: dict[str, Any]
+) -> bool | None:
+    """Return whether the validate job allows public Sigstore; None if it fails."""
+    env = {
+        "MODE": scenario["inputs.mode"],
+        "SIGN": scenario["inputs.sign"],
+        "CREATE_ATTESTATION": scenario["inputs.create-attestation"],
+        "VERIFICATION": scenario["inputs.verification"],
+        "REPOSITORY_VISIBILITY": scenario["github.event.repository.visibility"],
+        "REPOSITORY_PRIVATE": scenario["github.event.repository.private"],
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, _text(value))
+    if scenario["inputs.mode"] is None:  # the uploader passes none of these
+        for key in ("MODE", "SIGN", "CREATE_ATTESTATION"):
+            monkeypatch.delenv(key)
+    # The public Sigstore host is refused only where egress is private.
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "rekor.sigstore.dev:443")
+    try:
+        resolver.resolve_env()
+    except resolver.CheckError:
+        monkeypatch.setenv("ALLOWED_ENDPOINTS", "")
+        try:
+            resolver.resolve_env()
+        except resolver.CheckError:
+            return None
+        return False
+    return True
+
+
+@pytest.mark.parametrize("name", SBOM_WORKFLOWS)
+def test_sigstore_egress_matches_the_mode_resolver(
+    name: str, resolver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every input the validate job accepts gets the egress it was checked for.
+
+    The expression must allow public Sigstore exactly where the resolver lets
+    allowed-endpoints name it, and never for an unconfirmed visibility unless
+    the caller chose keyless-public.
+    """
+    expression = _embedded(_workflows()[name])[SIGSTORE.removeprefix("env.")]
+    for scenario in _sbom_scenarios(name):
+        public = _truthy(evaluate(expression, scenario))
+        confirmed = (
+            scenario["github.event.repository.visibility"] == "public"
+            and scenario["github.event.repository.private"] is False
+        )
+        if public and not confirmed:
+            assert_that(scenario["inputs.verification"]).described_as(
+                str(scenario)
+            ).is_equal_to("keyless-public")
+        accepted = _python_public(resolver, monkeypatch, scenario)
+        if accepted is not None:
+            assert_that(public).described_as(str(scenario)).is_equal_to(accepted)
+
+
+def test_report_attestation_signs_where_its_egress_allows(
+    resolver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attest step's signing choice matches the egress the job gets.
+
+    actions/attest picks public Sigstore when visibility is public, whatever
+    `private` says. Every report scenario that passes validation and attests
+    must therefore get public egress exactly when that choice is public
+    (Round 2 P1); contradictory or missing visibility must fail validation.
+    """
+    name = "reusable-sbom.yml"
+    document = _workflows()[name]
+    expression = _embedded(document)[SIGSTORE.removeprefix("env.")]
+    sbom = document["jobs"]["sbom"]
+    # The attest step runs only after the validate job passes.
+    assert_that(sbom["needs"]).contains("validate")
+    attest = next(step for step in sbom["steps"] if step.get("id") == "attest")
+    assert_that(str(attest["if"])).contains("inputs.create-attestation")
+    checked = 0
+    for scenario in _sbom_scenarios(name):
+        if scenario["inputs.mode"] == "release-assets":
+            continue
+        if not scenario["inputs.create-attestation"]:
+            continue
+        if _python_public(resolver, monkeypatch, scenario) is None:
+            continue
+        checked += 1
+        signs_public = scenario["github.event.repository.visibility"] == "public"
+        public = _truthy(evaluate(expression, scenario))
+        assert_that(public).described_as(str(scenario)).is_equal_to(signs_public)
+        confirmed = (
+            scenario["github.event.repository.visibility"],
+            scenario["github.event.repository.private"],
+        ) in (("public", False), ("private", True), ("internal", True))
+        assert_that(confirmed).described_as(str(scenario)).is_true()
+    # Report and empty mode, sign on and off, three confirmed visibilities.
+    assert_that(checked).is_equal_to(2 * 2 * 3)
+
+
+def test_sbom_guards_check_the_requested_preset_under_the_private_baseline() -> None:
+    """The four guards after a forced private baseline still refuse a typo."""
+    sites = [
+        case.values[0]
+        for case in CASES
+        if case.values[0].workflow in SBOM_WORKFLOWS
+        and SIGSTORE.removeprefix("env.") in case.values[0].expression
+    ]
+    # reusable-sbom: the sbom and release-assets jobs; the uploader's job.
+    assert_that(sites).is_length(3)
+    guards = {
+        (site.workflow, site.job, guard) for site in sites for guard in site.guards
+    }
+    validate = [
+        (name, job, str(step["if"]))
+        for name in SBOM_WORKFLOWS
+        for job, spec in _workflows()[name]["jobs"].items()
+        if job == "validate"
+        for step in spec["steps"]
+        if step.get("name") == GUARD_NAME
+    ]
+    guards.update(validate)
+    # Three downstream jobs and two validate jobs.
+    assert_that(guards).is_length(5)
+    for name, job, guard in guards:
+        document = _workflows()[name]
+        context = _context(document, _embedded(document))
+        accepted = set(json.loads(context[f"env.{MAP_KEY}"]))
+        for preset in ("no-such-preset", *sorted(accepted)):
+            scenario = _resolve_env({**context, "inputs.egress-preset": preset})
+            # The private baseline is forced: the caller's preset is unused.
+            scenario[SIGSTORE] = "false"
+            fires = _truthy(_Parser(_bare(guard), scenario).parse())
+            assert_that(fires).described_as(f"{name} {job} {preset}").is_equal_to(
+                preset not in accepted
+            )

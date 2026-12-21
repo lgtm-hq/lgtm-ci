@@ -1,5 +1,8 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
+# Runner expressions and workflow text intentionally use literal quotes.
+# Bats isolates each test environment, including exported variables.
+# shellcheck disable=SC2016,SC2030,SC2031
 # Purpose: Unit tests for scripts/ci/actions/upload-sbom-release-assets.sh and
 # the checks it runs first in scripts/ci/actions/sbom_release_plan.py and
 # scripts/ci/actions/sbom_release_inputs.py (#1750).
@@ -20,6 +23,9 @@ setup() {
 	WORKFLOW_SHA="$(printf 'a%.0s' {1..40})"
 	export WORKFLOW_SHA
 	unset SOURCE_RUN_ID PRODUCER_SHA SBOM_ARCHIVE
+	# The pre-#1960 behaviour: keyless on a confirmed public repository.
+	export VERIFICATION=keyless REPOSITORY_VISIBILITY=public REPOSITORY_PRIVATE=false
+	unset ALLOWED_ENDPOINTS
 	export GH_REPO="owner/repo"
 	export RELEASE_TAG="v1.2.3"
 	export ARTIFACT_NAME="sbom"
@@ -72,6 +78,38 @@ case "$1 $2" in
 	cat "${GH_STUB_DIR}/assets.json"
 	;;
 "api -H") cat "${GH_STUB_DIR}/asset-${4##*/}" ;;
+"attestation verify")
+	# Accepts only a GitHub attestation bundle that names the file's digest,
+	# and only without the public-good instance (#1960). Like gh 2.108, it
+	# reads --bundle only from a .json or .jsonl path.
+	[[ " $* " == *" --no-public-good "* && "$4" == --bundle ]] || exit 98
+	case "$5" in
+	*.json | *.jsonl) ;;
+	*)
+		echo "Error: bundle file extension not supported, must be json or jsonl" >&2
+		exit 1
+		;;
+	esac
+	# The stub bundle is the statement itself; print it as gh's verified
+	# statement once the file's digest is one of its subjects (by any name).
+	python3 -c '
+import hashlib, json, sys
+statement = json.load(open(sys.argv[2], encoding="utf-8"))
+sha = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
+if sha not in {s["digest"]["sha256"] for s in statement["subject"]}:
+    sys.exit("digest not attested")
+pin, commit = "a" * 40, "b" * 40
+cert = {
+    "buildSignerURI": "https://github.com/owner/tooling/.github/workflows/reusable-sbom.yml@" + pin,
+    "buildSignerDigest": pin,
+    "sourceRepositoryURI": "https://github.com/owner/repo",
+    "sourceRepositoryDigest": commit,
+    "runInvocationURI": "https://github.com/owner/repo/actions/runs/123/attempts/1",
+}
+result = {"signature": {"certificate": cert}, "statement": statement}
+print(json.dumps([{"verificationResult": result}]))
+' "$3" "$5"
+	;;
 "release upload")
 	printf '%s\n' "${PWD}" >"${GH_STUB_DIR}/upload-cwd"
 	# As gh does: a file argument is `path#label`, split at the first `#`.
@@ -691,7 +729,7 @@ assert_no_gh_call() {
 @test "upload-sbom-release-assets.sh: rejects expected names GitHub would rewrite" {
 	local name
 	for name in sbom.spdx.json. sbom..spdx.json; do
-		rm -f "${SBOM_ARTIFACT_DIR}"/*
+		rm -f "${SBOM_ARTIFACT_DIR:?}"/*
 		printf '{}' >"${SBOM_ARTIFACT_DIR}/${name}"
 		: >"${GH_CALLS}"
 		run env EXPECTED_FILES="$name" bash "$SCRIPT"
@@ -1003,4 +1041,237 @@ except plan.CheckError:
 api --paginate repos/{owner}/{repo}/releases/42/assets?per_page=100
 api repos/{owner}/{repo}/git/ref/tags/v1.2.3
 release upload -- v1.2.3 ./sbom.cyclonedx.json ./sbom.cyclonedx.json.bundle ./sbom.spdx.json ./sbom.spdx.json.bundle'
+}
+
+# --- Verification modes (#1960) ------------------------------------------------
+
+# An unsigned digest-mode artifact: SBOM files only, as reusable-sbom.yml
+# writes them with verification digest.
+_unsigned_artifact() {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	printf '{"bomFormat":"CycloneDX"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
+}
+
+# A stub attestation statement naming each given file by basename and digest.
+_statement() {
+	python3 -c '
+import hashlib, json, os, sys
+subjects = [
+    {"name": os.path.basename(f), "digest": {"sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}}
+    for f in sys.argv[1:]
+]
+print(json.dumps({"_type": "https://in-toto.io/Statement/v1", "subject": subjects}))
+' "$@"
+}
+
+# A github-attestation artifact: one attestation bundle naming every SBOM's
+# name and digest, copied beside each SBOM, as the stub gh accepts it.
+_attested_artifact() {
+	local f bundle="${BATS_TEST_TMPDIR}/attestation.jsonl"
+	_unsigned_artifact
+	_statement "${SBOM_ARTIFACT_DIR}"/*.json >"$bundle"
+	for f in "${SBOM_ARTIFACT_DIR}"/*.json; do
+		cp "$bundle" "$f.bundle"
+	done
+}
+
+@test "verification digest: same-run digests upload the unsigned files, integrity only" {
+	_unsigned_artifact
+	export VERIFICATION=digest
+	run env EXPECTED_DIGESTS="$(_digests_of_artifact)" bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Uploaded 2 SBOM file(s) to release v1.2.3"
+	assert_output --partial "integrity only"
+	run cat "${GH_STUB_DIR}/cosign"
+	assert_failure
+	run grep -c '^attestation' "${GH_CALLS}"
+	assert_output "0"
+}
+
+@test "verification digest: a tampered file is refused before any write" {
+	_unsigned_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	run env VERIFICATION=digest EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the artifact differs from the verified bytes"
+	assert_no_upload
+}
+
+@test "verification digest: missing expected-digests fails even without require-expected-digests" {
+	_unsigned_artifact
+	run env VERIFICATION=digest REQUIRE_EXPECTED_DIGESTS=false bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "verification: digest needs expected-digests"
+	assert_no_gh_call
+}
+
+@test "verification digest: a signed artifact is refused, so a mode mismatch cannot downgrade" {
+	_default_artifact
+	run env VERIFICATION=digest EXPECTED_DIGESTS="$(_digests_of_artifact | grep -v bundle)" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "verification: digest refuses a signed artifact"
+	assert_no_upload
+}
+
+@test "verification github-attestation: auto on a private repository verifies with gh, never cosign" {
+	_attested_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Uploaded 4 SBOM file(s) to release v1.2.3"
+	run grep -c '^attestation verify .* --no-public-good --format json$' "${GH_CALLS}"
+	assert_output "2"
+	run cat "${GH_STUB_DIR}/cosign"
+	assert_failure
+}
+
+@test "verification github-attestation: gh reads each bundle from a private .json copy" {
+	_attested_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_success
+	# gh 2.108 refuses any other --bundle suffix; the release keeps .bundle.
+	run grep -cE '^attestation verify [^ ]+ --bundle [^ ]+\.bundle\.json --repo ' "${GH_CALLS}"
+	assert_output "2"
+	run grep -cE -- '--bundle [^ ]+\.bundle --repo ' "${GH_CALLS}"
+	assert_output "0"
+	run grep -cE '  sbom\.(spdx|cyclonedx)\.json\.bundle$' "${GH_STUB_DIR}/uploaded"
+	assert_output "2"
+}
+
+@test "verification github-attestation: swapped SPDX and CycloneDX bytes are refused" {
+	_attested_artifact
+	local spdx="${SBOM_ARTIFACT_DIR}/sbom.spdx.json" cdx="${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
+	cp "$spdx" "${BATS_TEST_TMPDIR}/swap"
+	cp "$cdx" "$spdx"
+	cp "${BATS_TEST_TMPDIR}/swap" "$cdx"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "GitHub attestation verification failed"
+	assert_no_upload
+}
+
+@test "verification github-attestation: bundles from two statements are refused" {
+	_attested_artifact
+	# Same run, but the CycloneDX file carries a statement of its own.
+	_statement "${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json" "${SBOM_ARTIFACT_DIR}/sbom.spdx.json" |
+		python3 -c 'import json,sys; d=json.load(sys.stdin); d["predicateType"]="other"; print(json.dumps(d))' \
+			>"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "do not share one GitHub attestation bundle"
+	assert_no_upload
+}
+
+@test "verification github-attestation: a tampered file is refused before any write" {
+	_attested_artifact
+	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "GitHub attestation verification failed"
+	assert_no_upload
+}
+
+@test "verification github-attestation: a keyless-signed artifact is refused (mode mismatch)" {
+	_default_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	# Per-file Cosign bundles differ, so the one-statement check refuses first.
+	assert_output --partial "do not share one GitHub attestation bundle"
+	assert_no_upload
+}
+
+@test "verification: none, unknown modes and unknown visibility fail before any gh call" {
+	_default_artifact
+	run env VERIFICATION=none bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'none' was removed"
+	assert_no_gh_call
+	run env VERIFICATION=auto REPOSITORY_VISIBILITY= REPOSITORY_PRIVATE= bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "cannot confirm the repository visibility"
+	assert_no_gh_call
+	run env VERIFICATION=keyless REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "set keyless-public"
+	assert_no_gh_call
+}
+
+@test "sbom_release_plan.py: check-inputs writes the resolved mode and refuses public Sigstore hosts" {
+	local output_file="${BATS_TEST_TMPDIR}/output"
+	run env GITHUB_OUTPUT="$output_file" VERIFICATION=auto REPOSITORY_VISIBILITY=internal \
+		REPOSITORY_PRIVATE=true python3 -I "$PLAN" check-inputs
+	assert_success
+	run sed -n 2p "$output_file"
+	assert_output "github-attestation"
+	run env VERIFICATION=digest ALLOWED_ENDPOINTS="tuf-repo-cdn.sigstore.dev:443" \
+		EXPECTED_DIGESTS="$(printf '%064d  sbom.spdx.json' 0)" python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "never contacts public Sigstore"
+}
+
+# Write the run block of every step after the inline tooling checkout of the
+# uploader's <job>, up to its input check, to <dir>/NN.sh in step order.
+_steps_after_tooling_checkout() {
+	"$PY" - "${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" "$1" "$2" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+workflow, job, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+steps = yaml.safe_load(Path(workflow).read_text())["jobs"][job]["steps"]
+start = next(
+    index
+    for index, step in enumerate(steps)
+    if str(step.get("uses", "")).startswith("actions/checkout@")
+    and (step.get("with") or {}).get("path") == ".lgtm-ci-tooling"
+)
+count = 0
+for step in steps[start + 1 :]:
+    if "run" in step:
+        count += 1
+        (out / f"{count:02d}.sh").write_text(step["run"])
+    if step.get("name") == "Check SBOM upload inputs":
+        break
+print(count)
+PY
+}
+
+# Round 2 P1: the caller-selected tree must not run before its pin is judged.
+@test "uploader: the divergence guard runs before any script from the tooling tree (#1960)" {
+	require_python_yaml
+	local job steps work tooling marker head
+	local other="0123456789abcdef0123456789abcdef01234567"
+	for job in validate upload-release-assets; do
+		steps="${BATS_TEST_TMPDIR}/${job}-steps" work="${BATS_TEST_TMPDIR}/${job}-work"
+		tooling="${work}/.lgtm-ci-tooling" marker="${BATS_TEST_TMPDIR}/${job}-ran"
+		mkdir -p "$steps" "${tooling}/scripts/ci/actions"
+		run _steps_after_tooling_checkout "$job" "$steps"
+		assert_success
+		# The caller-selected tree plants scripts that record that they ran.
+		printf '#!/usr/bin/env bash\ntouch "${MARKER}"\n' \
+			>"${tooling}/scripts/ci/actions/warn-tooling-ref-override.sh"
+		printf 'import os, pathlib\npathlib.Path(os.environ["MARKER"]).touch()\n' \
+			>"${tooling}/scripts/ci/actions/sbom_release_plan.py"
+		git -C "$tooling" init -q
+		git -C "$tooling" -c user.name=t -c user.email=t@example.com \
+			-c commit.gpgsign=false commit -q --allow-empty -m planted
+		head="$(git -C "$tooling" rev-parse HEAD)"
+		# Run the steps in order as the runner does; the first failure stops the job.
+		run env MARKER="$marker" TOOLING_REF_OVERRIDE=v0.1.0 WORKFLOW_SHA="$other" \
+			ALLOW_DIVERGENCE=false \
+			bash -c 'cd "$1" && for step in "$2"/*.sh; do bash -e "$step" || exit 1; done' \
+			_ "$work" "$steps"
+		assert_failure
+		assert_output --partial "::error title=tooling-ref divergence::"
+		assert_output --partial "$head"
+		[[ ! -e "$marker" ]] || fail "${job}: a tooling-tree script ran before the divergence guard"
+	done
 }

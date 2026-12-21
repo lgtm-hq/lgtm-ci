@@ -70,15 +70,26 @@ that is not there (#935). Every `gh release` step in a publisher workflow or
 composite is held to that rule by
 `tests/bats/contract/test_gh_release_repo_context.bats`.
 
-The uploader accepts a flat ZIP of signed release-assets pairs only (#1750).
+The uploader accepts a flat ZIP of release-assets files only (#1750).
 `expected-files` can narrow the producer's list. It cannot authorize other
-names. The uploader checks each staged pair with cosign against the pinned
-`reusable-sbom.yml` identity, GitHub OIDC issuer, caller repository, resolved
-tag commit and signing run. The release must already exist. Optional
-`expected-digests` bind the same bytes to an earlier check. All checks finish
-before the first write. Different bytes require `replace-existing-assets: true`
-and publication is not atomic. The default `sbom-upload` preset includes
-Sigstore trust metadata. For recovery only a caller-side relay needs
+names. How each file is checked depends on `verification` (#1960):
+
+- `keyless` and `keyless-public`: each SBOM with its Cosign bundle, checked
+  with cosign against the pinned `reusable-sbom.yml` identity, GitHub OIDC
+  issuer, caller repository, resolved tag commit and signing run. The default
+  `sbom-upload` preset includes public Sigstore trust metadata.
+- `github-attestation`: each SBOM with one shared GitHub attestation bundle,
+  checked with `gh attestation verify --no-public-good` on a private `.json`
+  copy against the same identity, commit and run; the verified statement's
+  subject names and digests must equal the staged set. The jobs use the
+  `sbom-upload-private` preset.
+- `digest`: SBOM files only, each matched against the producer's same-run
+  `expected-digests`; no signer identity. The jobs use `sbom-upload-private`.
+
+The release must already exist. Optional `expected-digests` bind the same
+bytes to an earlier check (`digest` requires them). All checks finish before
+the first write. Different bytes require `replace-existing-assets: true` and
+publication is not atomic. For recovery only a caller-side relay needs
 `actions: read`. See [upload inputs](../guides/sbom-upload.md#what-the-uploader-accepts-1750)
 and the [attach-only example](../guides/sbom-upload.md#attach-signed-sboms-to-an-existing-release).
 

@@ -174,7 +174,7 @@ unpinned_public_registration_hosts() {
 		*) fail "preset $preset carries ${output} githubapp.com entries, not 0 or 2" ;;
 		esac
 	done < <(bash -c 'source "$1"; egress_preset_names' test "$PRESETS")
-	[[ "${with[*]}" == "docker python-dist sbom rust-release" ]] ||
+	[[ "${with[*]}" == "docker python-dist sbom sbom-private rust-release" ]] ||
 		fail "presets with GitHub's private Sigstore hosts: ${with[*]}"
 }
 
@@ -812,15 +812,12 @@ unpinned_public_registration_hosts() {
 }
 
 @test "version-PR reusable defaults egress-preset to release-version-pr" {
-	local workflow
-	for workflow in reusable-release-version-pr; do
-		run awk '
-			/^      egress-preset:$/ { on = 1; next }
-			on && /^        default:/ { gsub(/"/, "", $2); print $2; exit }
-			on && /^      [a-z-]+:$/ { on = 0 }
-		' "${PROJECT_ROOT}/.github/workflows/${workflow}.yml"
-		assert_output "release-version-pr"
-	done
+	run awk '
+		/^      egress-preset:$/ { on = 1; next }
+		on && /^        default:/ { gsub(/"/, "", $2); print $2; exit }
+		on && /^      [a-z-]+:$/ { on = 0 }
+	' "${PROJECT_ROOT}/.github/workflows/reusable-release-version-pr.yml"
+	assert_output "release-version-pr"
 }
 
 @test "egress preset external-canary is exactly the GitHub API pair" {

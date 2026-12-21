@@ -207,6 +207,8 @@ its inputs, secrets, outputs and examples.
 
 ## [SBOM release upload (`reusable-sbom-release-upload.yml`)](guides/sbom-upload.md)
 
+### [Verification modes (#1960)](guides/sbom-upload.md#verification-modes-1960)
+
 ### [What the uploader accepts (#1750)](guides/sbom-upload.md#what-the-uploader-accepts-1750)
 
 ### [Attach signed SBOMs to an existing release](guides/sbom-upload.md#attach-signed-sboms-to-an-existing-release)

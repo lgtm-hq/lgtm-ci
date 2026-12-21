@@ -24,7 +24,8 @@
 - `target-type` (string, optional, default `"dir"`) — Type of target: dir, image, file
 - `sbom-format` (string, optional, default `"cyclonedx-json"`) — SBOM output format for report mode: cyclonedx-json, spdx-json
 - `formats` (string, optional, default `"spdx-json,cyclonedx-json"`) — Comma-separated Syft formats for release-assets mode (default: spdx-json,cyclonedx-json)
-- `sign` (boolean, optional, default `true`) — Cosign keyless (OIDC) sign SBOM files in release-assets mode
+- `sign` (boolean, optional, default `true`) — Sign or attest SBOM files in release-assets mode, as verification selects. false records digests only (verification-mode digest).
+- `verification` (string, optional, default `"auto"`) — release-assets mode: auto (default), keyless, keyless-public, github-attestation or digest. keyless and keyless-public WRITE the repository, workflow, ref and commit to the PUBLIC Rekor log. auto picks keyless only for a public repository, github-attestation (GitHub's private Sigstore) for a private or internal one, and fails when visibility is unknown. Pass verification-mode to the uploader. Report mode accepts only auto.
 - `scan-vulnerabilities` (boolean, optional, default `true`) — Scan SBOM for vulnerabilities (report mode)
 - `fail-on-severity` (string, optional, default `"critical"`) — Fail on vulnerability severity: critical, high, medium, low, none. Empty string disables the gate (advisory-only).
 - `upload-sarif` (boolean, optional, default `false`) — Upload vulnerability SARIF to GitHub Security
@@ -37,7 +38,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"sbom"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: sbom. Any other name fails (#1623) (default sbom). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"sbom"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: sbom, sbom-private. Any other name fails (#1623) (default sbom). Selected at job start inside every harden-runner step, so it is enforced (#913). Without public Sigstore egress (release-assets mode without keyless signing, or report mode without an attestation from a public repository) the jobs use sbom-private, which has no public Sigstore host, and allowed-endpoints must list exact DNS host:port entries only (#1960).
 - `job-name` (string, optional, default `"SBOM & Supply Chain"`) — GitHub check name for the SBOM job
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `20`) — Job timeout in minutes
@@ -55,3 +56,5 @@
 - `attestation-url` — URL of the attestation, or 'not-run' if attestation was skipped
 - `artifact-id` — ID of the SBOM artifact release-assets mode uploaded, or 'none' in report mode. Pass it to reusable-sbom-release-upload.yml's artifact-id so every job reads that exact artifact (#1750).
 - `artifact-name` — Name of the SBOM artifact release-assets mode uploaded, or 'none' in report mode (#1750).
+- `verification-mode` — The verification mode release-assets mode resolved and used (keyless, keyless-public, github-attestation or digest), or '' in report mode. Pass it as reusable-sbom-release-upload.yml's verification (#1960).
+- `expected-digests` — SHA-256 lines ('&lt;hex&gt; &lt;name&gt;') of every file in the release-assets artifact, computed in this run before the upload. Pass it as the uploader's expected-digests; verification digest requires it (#1960).
