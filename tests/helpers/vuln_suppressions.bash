@@ -98,6 +98,10 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     default: none open). After a pr create attempt, a head= lookup answers
 #     MOCK_PR_AFTER_FAIL (a PR that exists despite an error) instead, and
 #     fails when MOCK_PR_LIST_HEAD_FAIL=true
+#     A head= lookup of a legacy remove-stale-vulns-* branch fails when
+#     MOCK_LEGACY_HEAD_LIST_FAIL=true
+#   - api --paginate .../pulls/<n>/files: applies the real --jq filter to
+#     MOCK_PR_FILES_<n> (default: .osv-scanner.toml only); "fail" fails
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
 #   - pr edit --title: saves the title and body to MOCK_PR_EDIT_TITLE and
 #     MOCK_PR_EDIT_BODY; fails when MOCK_PR_EDIT_FAIL=true
@@ -144,8 +148,22 @@ for ((i = 1; i < $#; i++)); do
 done
 case "$args" in
 *" pr list "*"--search"*) exit 0 ;;
+*"/pulls/"*"/files"*)
+	number="${args#*/pulls/}"
+	number="${number%%/*}"
+	files_var="MOCK_PR_FILES_${number}"
+	json='[{"filename":".osv-scanner.toml"}]'
+	[[ -z "${!files_var:-}" ]] || json="${!files_var}"
+	[[ "$json" != "fail" ]] || exit 1
+	jq -r "$filter" <<<"$json"
+	exit $?
+	;;
 *"/pulls?"*)
 	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="*"remove-stale-vulns-"* && "${MOCK_LEGACY_HEAD_LIST_FAIL:-false}" == "true" ]]; then
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	if [[ "$args" == *"head="* && -f "${BATS_TEST_TMPDIR}/pr-create-attempted" &&
 		(-n "${MOCK_PR_AFTER_FAIL:-}" || "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true") ]]; then
 		if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then
@@ -292,15 +310,17 @@ _committed_toml() {
 }
 
 # Open PRs for the cleanup-PR lookup, in the REST pulls shape: each
-# argument is "number:branch", or "number:branch:fork" for a PR from a fork.
-# Sets MOCK_OPEN_PRS_JSON.
+# argument is "number:branch", "number:branch:fork" for a PR from a fork, or
+# "number:branch::base" for a PR into a base other than main. Sets
+# MOCK_OPEN_PRS_JSON. A PR's changed files (gh api .../pulls/<n>/files) are
+# MOCK_PR_FILES_<n> (REST shape, or "fail"); by default .osv-scanner.toml.
 mock_open_prs() {
-	local spec number branch fork owner items=""
+	local spec number branch fork base owner items=""
 	for spec in "$@"; do
-		IFS=: read -r number branch fork <<<"$spec"
+		IFS=: read -r number branch fork base <<<"$spec"
 		owner="test-org"
 		[[ -z "$fork" ]] || owner="someone-else"
-		items+="${items:+,}{\"number\":${number},\"html_url\":\"https://github.com/test-org/test-repo/pull/${number}\",\"head\":{\"ref\":\"${branch}\",\"repo\":{\"full_name\":\"${owner}/test-repo\"}}}"
+		items+="${items:+,}{\"number\":${number},\"html_url\":\"https://github.com/test-org/test-repo/pull/${number}\",\"base\":{\"ref\":\"${base:-main}\"},\"head\":{\"ref\":\"${branch}\",\"repo\":{\"full_name\":\"${owner}/test-repo\"}}}"
 	done
 	export MOCK_OPEN_PRS_JSON="[${items}]"
 }
