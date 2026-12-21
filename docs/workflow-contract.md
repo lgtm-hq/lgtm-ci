@@ -164,6 +164,18 @@ steps:
 
 ### [Matrix legs and check-run names](contract/rulesets.md#matrix-legs-and-check-run-names)
 
+## [Package managers across Python and Node (#1982)](contract/package-managers.md)
+
+### [Selecting a manager](contract/package-managers.md#selecting-a-manager)
+
+### [Install options](contract/package-managers.md#install-options)
+
+### [Caching](contract/package-managers.md#caching)
+
+### [Python managers](contract/package-managers.md#python-managers)
+
+### [Status](contract/package-managers.md#status)
+
 ## [Permissions by mode](contract/permissions.md)
 
 ### [Direct caller pattern (no orchestrator)](contract/permissions.md#direct-caller-pattern-no-orchestrator)

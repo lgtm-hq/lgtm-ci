@@ -122,3 +122,112 @@ _check_deps() {
 	mv bun.lock bun.lockb
 	_check_deps $'install --frozen-lockfile\ninstall --frozen-lockfile'
 }
+
+# =============================================================================
+# package-manager validation and the npm cache key (#1835)
+# =============================================================================
+
+_validate() {
+	run env STEP=validate PACKAGE_MANAGER="$1" OMIT_DEV="${2:-false}" \
+		IGNORE_SCRIPTS="${3:-false}" CACHE_MODE="${4:-read-write}" bash "$SCRIPT"
+}
+
+@test "setup-node: validate accepts the defaults and every npm option" {
+	_validate bun
+	assert_success
+	assert_output ""
+	local mode
+	for mode in read-write restore-only off; do
+		_validate npm true true "$mode"
+		assert_success
+		assert_output ""
+	done
+}
+
+@test "setup-node: validate rejects auto, pnpm, an empty and an unknown manager with exit 2" {
+	local manager
+	for manager in auto pnpm "" yarn "npm --registry=x"; do
+		_validate "$manager"
+		assert_failure 2
+		assert_output "::error title=setup-node::package-manager must be bun or npm, got '$manager'; it is never inferred"
+	done
+	run cat "$BATS_TEST_TMPDIR/mock_calls_bun"
+	assert_output ""
+}
+
+@test "setup-node: validate rejects non-boolean install options with exit 2" {
+	_validate npm yes
+	assert_failure 2
+	assert_output "::error title=setup-node::omit-dev must be true or false, got: yes"
+	_validate npm false "--ignore-scripts"
+	assert_failure 2
+	assert_output "::error title=setup-node::ignore-scripts must be true or false, got: --ignore-scripts"
+}
+
+@test "setup-node: validate rejects npm-only options and cache modes for bun" {
+	_validate bun true
+	assert_failure 2
+	assert_output "::error title=setup-node::omit-dev is supported with package-manager npm only, not bun"
+	_validate bun false true
+	assert_failure 2
+	assert_output --partial "ignore-scripts is supported with package-manager npm only"
+	_validate bun false false off
+	assert_failure 2
+	assert_output "::error title=setup-node::cache-mode off needs package-manager npm; use cache: false for bun"
+}
+
+@test "setup-node: validate rejects an unknown cache-mode with exit 2" {
+	_validate npm false false read-only
+	assert_failure 2
+	assert_output "::error title=setup-node::cache-mode must be read-write, restore-only or off"
+}
+
+_npm_cache() {
+	run env STEP=npm-cache RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
+		OMIT_DEV="$1" IGNORE_SCRIPTS="$2" CACHE_DEPENDENCY_HASH="$3" bash "$SCRIPT"
+}
+
+@test "setup-node: the npm cache key isolates each install option" {
+	mock_command_record npm "$BATS_TEST_TMPDIR/npm-cache"
+	_npm_cache false false lockhash
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "$(
+		cat <<OUT
+path=$BATS_TEST_TMPDIR/npm-cache
+prefix=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-
+key=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash
+OUT
+	)"
+	local keys=() options
+	for options in "false false" "true false" "false true" "true true"; do
+		: >"$GITHUB_OUTPUT"
+		# shellcheck disable=SC2086 # two words on purpose
+		_npm_cache $options lockhash
+		keys+=("$(grep '^key=' "$GITHUB_OUTPUT")")
+	done
+	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${keys[@]}"
+	assert_output --regexp '^ *4$'
+	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
+	assert_line "config get cache"
+}
+
+@test "setup-node: no npm lockfile hash warns and emits no cache key" {
+	mock_command_record npm "$BATS_TEST_TMPDIR/npm-cache"
+	_npm_cache false false ""
+	assert_success
+	assert_output "::warning title=setup-node::no package-lock.json or npm-shrinkwrap.json in working-directory; npm cache skipped"
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
+	assert_output ""
+}
+
+@test "setup-node: an unreadable npm cache directory skips the cache" {
+	mock_command_record npm "" 1
+	_npm_cache false false lockhash
+	assert_success
+	assert_output --partial "could not read the npm cache directory; npm cache skipped"
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+}

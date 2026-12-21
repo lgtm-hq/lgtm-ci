@@ -1,0 +1,457 @@
+{
+  "outputs": {
+    "bun-version": "1.4.5",
+    "cache-hit": "true",
+    "node-version": "22.0.0"
+  },
+  "scenarios": {
+    "{\"cache\": \"false\", \"frozen-lockfile\": \"false\", \"install-dependencies\": \"false\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        }
+      ]
+    },
+    "{\"cache\": \"false\", \"frozen-lockfile\": \"false\", \"install-dependencies\": \"true\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "FROZEN_LOCKFILE": "${{ inputs['frozen-lockfile'] }}",
+            "STEP": "deps"
+          },
+          "name": "Install dependencies",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash",
+          "working-directory": "${{ inputs.working-directory }}"
+        }
+      ]
+    },
+    "{\"cache\": \"false\", \"frozen-lockfile\": \"true\", \"install-dependencies\": \"false\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        }
+      ]
+    },
+    "{\"cache\": \"false\", \"frozen-lockfile\": \"true\", \"install-dependencies\": \"true\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "FROZEN_LOCKFILE": "${{ inputs['frozen-lockfile'] }}",
+            "STEP": "deps"
+          },
+          "name": "Install dependencies",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash",
+          "working-directory": "${{ inputs.working-directory }}"
+        }
+      ]
+    },
+    "{\"cache\": \"true\", \"frozen-lockfile\": \"false\", \"install-dependencies\": \"false\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "CACHE_DEPENDENCY_HASH": "${{ hashFiles(inputs.cache-dependency-path) }}",
+            "STEP": "bun-cache"
+          },
+          "id": "bun-cache",
+          "name": "Get bun cache directory",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "id": "cache",
+          "name": "Cache bun dependencies",
+          "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+          "with": {
+            "key": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-${{ steps.bun-cache.outputs.hash }}",
+            "path": "${{ steps.bun-cache.outputs.dir }}\n${{ inputs.working-directory }}/node_modules\n",
+            "restore-keys": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-\nbun-${{ runner.os }}-${{ inputs.node-version }}-\nbun-${{ runner.os }}-\n"
+          }
+        }
+      ]
+    },
+    "{\"cache\": \"true\", \"frozen-lockfile\": \"false\", \"install-dependencies\": \"true\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "CACHE_DEPENDENCY_HASH": "${{ hashFiles(inputs.cache-dependency-path) }}",
+            "STEP": "bun-cache"
+          },
+          "id": "bun-cache",
+          "name": "Get bun cache directory",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "id": "cache",
+          "name": "Cache bun dependencies",
+          "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+          "with": {
+            "key": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-${{ steps.bun-cache.outputs.hash }}",
+            "path": "${{ steps.bun-cache.outputs.dir }}\n${{ inputs.working-directory }}/node_modules\n",
+            "restore-keys": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-\nbun-${{ runner.os }}-${{ inputs.node-version }}-\nbun-${{ runner.os }}-\n"
+          }
+        },
+        {
+          "env": {
+            "FROZEN_LOCKFILE": "${{ inputs['frozen-lockfile'] }}",
+            "STEP": "deps"
+          },
+          "name": "Install dependencies",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash",
+          "working-directory": "${{ inputs.working-directory }}"
+        }
+      ]
+    },
+    "{\"cache\": \"true\", \"frozen-lockfile\": \"true\", \"install-dependencies\": \"false\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "CACHE_DEPENDENCY_HASH": "${{ hashFiles(inputs.cache-dependency-path) }}",
+            "STEP": "bun-cache"
+          },
+          "id": "bun-cache",
+          "name": "Get bun cache directory",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "id": "cache",
+          "name": "Cache bun dependencies",
+          "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+          "with": {
+            "key": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-${{ steps.bun-cache.outputs.hash }}",
+            "path": "${{ steps.bun-cache.outputs.dir }}\n${{ inputs.working-directory }}/node_modules\n",
+            "restore-keys": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-\nbun-${{ runner.os }}-${{ inputs.node-version }}-\nbun-${{ runner.os }}-\n"
+          }
+        }
+      ]
+    },
+    "{\"cache\": \"true\", \"frozen-lockfile\": \"true\", \"install-dependencies\": \"true\"}": {
+      "outputs": {
+        "bun-version": "1.4.5",
+        "cache-hit": "true",
+        "node-version": "22.0.0"
+      },
+      "steps": [
+        {
+          "name": "Setup Node.js",
+          "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "with": {
+            "node-version": "${{ inputs.node-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "node-version"
+          },
+          "id": "node-version",
+          "name": "Get Node.js version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "name": "Setup Bun",
+          "uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          "with": {
+            "bun-version": "${{ inputs.bun-version }}"
+          }
+        },
+        {
+          "env": {
+            "STEP": "bun-version"
+          },
+          "id": "bun-version",
+          "name": "Get Bun version",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "env": {
+            "CACHE_DEPENDENCY_HASH": "${{ hashFiles(inputs.cache-dependency-path) }}",
+            "STEP": "bun-cache"
+          },
+          "id": "bun-cache",
+          "name": "Get bun cache directory",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash"
+        },
+        {
+          "id": "cache",
+          "name": "Cache bun dependencies",
+          "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+          "with": {
+            "key": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-${{ steps.bun-cache.outputs.hash }}",
+            "path": "${{ steps.bun-cache.outputs.dir }}\n${{ inputs.working-directory }}/node_modules\n",
+            "restore-keys": "bun-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.bun-version }}-\nbun-${{ runner.os }}-${{ inputs.node-version }}-\nbun-${{ runner.os }}-\n"
+          }
+        },
+        {
+          "env": {
+            "FROZEN_LOCKFILE": "${{ inputs['frozen-lockfile'] }}",
+            "STEP": "deps"
+          },
+          "name": "Install dependencies",
+          "run": "bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh\"",
+          "shell": "bash",
+          "working-directory": "${{ inputs.working-directory }}"
+        }
+      ]
+    }
+  }
+}

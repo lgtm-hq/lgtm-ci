@@ -1,0 +1,119 @@
+# Package managers across Python and Node (#1982)
+
+<!-- Begin guidance -->
+
+Every consumer-facing Python or Node action and reusable workflow in lgtm-ci
+follows one contract for choosing a package manager. `uv` (Python) and `bun`
+(Node) stay the house defaults; mainstream alternatives are opt-in, one
+named input at a time. The Node runner details are in
+[Node package-manager contract](node.md); internal scripts that run Python
+are in [Python on the runner](python.md).
+
+## Selecting a manager
+
+- **One input name.** A surface that installs for one ecosystem takes
+  `package-manager`. A surface that installs for both keeps
+  `package-manager` for Node and adds `python-package-manager` for Python.
+  There are no aliases.
+- **Values.** Python: `uv`, `pipenv`, `poetry`. Node: `bun`, `npm`, `pnpm`.
+  `pip` and Yarn are not in the contract.
+- **Defaults never move silently.** Each entry point keeps the default it
+  shipped with: `uv` on every Python surface, `bun` on `setup-node` and
+  `reusable-site-quality`, `npm` on the Node test, e2e and deploy reusables.
+  The direct runners `run-vitest`, `run-playwright` and `run-lighthouse`
+  require the input. Changing a default is a breaking change.
+- **No `auto`.** The manager is never inferred from lockfiles (#181). A
+  repository with two lockfiles, or a monorepo, would otherwise switch
+  installer and cache without a diff. A lockfile that does not match the
+  selected manager fails, naming both files.
+- **Fail fast.** An unknown value exits 2 before any download, cache restore,
+  secret-bearing step or network access. Reusable workflow inputs cannot be
+  enums, so the first step validates them.
+
+## Install options
+
+- **Named booleans only.** Options are `true`/`false` inputs with a default of
+  `false`, such as `omit-dev` (`npm ci --omit=dev`) and `ignore-scripts`
+  (`--ignore-scripts`). There is no free-form argument input: raw arguments
+  would let a caller pass a registry, a config file or a script. Any other
+  value exits 2.
+- **Arrays, not strings.** Scripts build install arguments in a Bash array
+  and expand it quoted; never `eval` and never an unquoted string.
+  `pm_install_flags` in `scripts/ci/lib/node/pm.sh` is the shared builder.
+- **Only where they fit.** Production-install options exist on setup
+  surfaces, not on test workflows, where `--omit=dev` would remove the test
+  runner. A manager that does not support an option rejects it instead of
+  ignoring it.
+- **Extras.** Python `extras` apply to `uv` only; a non-empty value with
+  `pipenv` or `poetry` fails, because PEP 508 extras, Pipenv categories and
+  Poetry groups are different things.
+
+## Caching
+
+- **Existing keys are frozen.** The `uv-v3-` keys and the Bun keys of
+  `setup-node` stay byte-for-byte as they are; golden tests pin them.
+- **Download caches only.** A new manager caches its download or wheel cache,
+  never a virtual environment or `node_modules`:
+
+  | Manager | Cached path                         | Key                                                                    |
+  | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
+  | npm     | `npm config get cache`              | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
+  | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
+  | Pipenv  | `PIP_CACHE_DIR`, `PIPENV_CACHE_DIR` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
+  | Poetry  | `POETRY_CACHE_DIR`                  | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
+
+- **Options are part of the key**, so two jobs that differ only in an install
+  option never share an entry.
+- **Split restore and save.** `cache-mode` takes `read-write` (default),
+  `restore-only` or `off`. Only a successful push to the default branch saves
+  (`scripts/ci/actions/default-branch-push.sh` compares case-sensitively);
+  pull requests restore only. A manager's own implicit cache (for example
+  `actions/setup-node`'s npm cache) is turned off so that `cache: false` and
+  `cache-mode` are the only controls.
+- **No lockfile, no cache.** An empty lockfile hash skips the cache with a
+  warning instead of writing an entry that never invalidates.
+
+## Python managers
+
+These rules bind the Pipenv and Poetry adapters planned under #1982. Until
+they ship, Python surfaces accept only `uv`.
+
+- **Interpreter.** The pinned `uv python install` provisions the interpreter
+  for every manager, so one tool and one cache identity serve all three and
+  a Pipenv or Poetry project needs no uv setup of its own. Pipenv and Poetry
+  are bound to that interpreter and the environment's version is checked.
+- **Provisioning.** Pipenv and Poetry install from hash-locked requirements
+  (`--require-hashes --only-binary :all:`), recorded in
+  [supplier pins](supplier-pins.md), into an isolated environment under
+  `$RUNNER_TEMP`. There is no caller-chosen, unhashed version input.
+- **Frozen installs.** Pipenv runs `pipenv verify` then `pipenv sync --dev`
+  with `PIPENV_DONT_LOAD_ENV=1`, so a pull request's `.env` file cannot change
+  the job's environment. Lockfiles are never rewritten.
+- **Test plugins fail closed.** `pytest`, `pytest-json-report` and, with
+  coverage, `pytest-cov` must be in the consumer's lockfile. A missing one
+  fails naming the package; lgtm-ci never installs an unpinned package into
+  a locked environment.
+
+## Status
+
+| Surface                                          | Today                                            |
+| ------------------------------------------------ | ------------------------------------------------ |
+| `setup-node`                                     | `bun` (default), `npm` (#1835)                   |
+| Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
+| `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
+| Python actions and reusables                     | `uv` only; Pipenv and Poetry planned under #1982 |
+
+Egress needs no new preset: the `pypi` preset already allows PyPI and the
+Node presets allow `registry.npmjs.org:443`. The `github-tooling` preset
+allows neither, so a `reusable-site-quality` caller that installs packages
+lists the registry hosts in `allowed-endpoints`.
+
+<!-- End guidance -->
+
+<!-- Generated by scripts/ci/docs/render_workflows.py. -->
+
+## Workflow reference
+
+- [`reusable-site-quality`](../reference/reusable-site-quality.md)
+
+[Back to Reusable Workflow Contract](../workflow-contract.md)

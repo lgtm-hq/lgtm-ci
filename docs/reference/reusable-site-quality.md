@@ -14,6 +14,7 @@
 - [Hardening checks before publication and at job completion](../contract/agent-rechecks.md)
 - [Merge queue (`merge_group`)](../contract/merge-queue.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
+- [Package managers across Python and Node (#1982)](../contract/package-managers.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Test summary without results (#1787)](../guides/test-summary.md)
 
