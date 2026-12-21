@@ -4,9 +4,14 @@
 
 Generates an SBOM with Syft, optionally scans it with Grype, and can create a
 Sigstore attestation. `mode: release-assets` generates multi-format SBOMs
-and uploads them as a workflow artifact. Keep `sign: true` for a release.
-`reusable-sbom-release-upload.yml` accepts only signed SBOM and bundle pairs
-(#1750). See the [upload example](sbom-upload.md) and
+and uploads them as a workflow artifact. `verification` (default `auto`)
+picks how the files are signed (#1960): Cosign keyless for a public
+repository, which writes the signer identity to the **public Rekor log**, and
+a GitHub attestation in GitHub's private Sigstore instance for a private or
+internal one. Pass the `verification-mode` and `expected-digests` outputs to
+`reusable-sbom-release-upload.yml`. See the
+[verification modes](sbom-upload.md#verification-modes-1960), the
+[upload example](sbom-upload.md) and
 [Python release layout](../python-release-publish.md).
 
 **Breaking (#480):** `fail-on-severity` previously defaulted to `""` (advisory

@@ -174,7 +174,7 @@ unpinned_public_registration_hosts() {
 		*) fail "preset $preset carries ${output} githubapp.com entries, not 0 or 2" ;;
 		esac
 	done < <(bash -c 'source "$1"; egress_preset_names' test "$PRESETS")
-	[[ "${with[*]}" == "docker python-dist sbom rust-release" ]] ||
+	[[ "${with[*]}" == "docker python-dist sbom sbom-private rust-release" ]] ||
 		fail "presets with GitHub's private Sigstore hosts: ${with[*]}"
 }
 

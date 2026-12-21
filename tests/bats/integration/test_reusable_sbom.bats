@@ -331,7 +331,84 @@ _upload_step() {
 	run grep -F 'default: "sbom-upload"' "$UPLOAD_WORKFLOW"
 	assert_success
 	run _upload_step "Harden runner"
-	assert_output --partial "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload']"
+	assert_output --partial "&& (inputs.egress-preset || 'sbom-upload') || 'sbom-upload-private']"
 	run grep -F 'tuf-repo-cdn.sigstore.dev:443' "$UPLOAD_WORKFLOW"
 	assert_success
+}
+
+# The space-joined host list of one preset in a workflow's rendered map.
+_preset_hosts() {
+	awk -v key="\"$2\":\"" '
+		/lgtm-ci-egress-presets:begin/ { on = 1; next }
+		/lgtm-ci-egress-presets:end/ { on = 0 }
+		on { map = map " " $0 }
+		END {
+			start = index(map, key)
+			if (!start) exit 1
+			rest = substr(map, start + length(key))
+			print substr(rest, 1, index(rest, "\"") - 1)
+		}
+	' "$1"
+}
+
+@test "SBOM private presets: no public Sigstore host on producer or uploader (#1960)" {
+	run _preset_hosts "$WORKFLOW" sbom-private
+	assert_success
+	assert_output --partial "fulcio.githubapp.com:443"
+	assert_output --partial "timestamp.githubapp.com:443"
+	refute_output --partial "sigstore.dev"
+	run _preset_hosts "$UPLOAD_WORKFLOW" sbom-upload-private
+	assert_success
+	assert_output --partial "tuf-repo.github.com:443"
+	refute_output --partial "sigstore.dev"
+	# The keyless presets keep public Sigstore.
+	run _preset_hosts "$WORKFLOW" sbom
+	assert_output --partial "rekor.sigstore.dev:443"
+}
+
+@test "SBOM egress: every harden-runner step and guard picks the private preset unless keyless" {
+	local workflow private steps
+	for workflow in "$WORKFLOW" "$UPLOAD_WORKFLOW"; do
+		private=sbom-private
+		[[ "$workflow" == "$UPLOAD_WORKFLOW" ]] && private=sbom-upload-private
+		steps="$(grep -c 'uses: step-security/harden-runner@' "$workflow")"
+		run grep -c "|| '${private}'\]" "$workflow"
+		assert_output "$((steps * 2))"
+		run grep -F -A3 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$workflow"
+		assert_output --partial "inputs.verification == 'keyless' || inputs.verification == 'keyless-public'"
+		assert_output --partial "inputs.verification == 'auto' && github.event.repository.visibility == 'public'"
+	done
+	# Report mode keeps the sbom preset; release-assets also needs sign.
+	run grep -F -A1 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$WORKFLOW"
+	assert_output --partial "inputs.mode != 'release-assets' || inputs.sign"
+}
+
+@test "SBOM verification input defaults to auto, documents public Rekor, has no none" {
+	run awk '/^      verification:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$WORKFLOW"
+	assert_output --partial 'default: "auto"'
+	assert_output --partial "PUBLIC Rekor"
+	refute_output --partial "none"
+	run awk '/^      verification:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' "$UPLOAD_WORKFLOW"
+	assert_output --partial 'default: "auto"'
+	refute_output --partial "none"
+}
+
+@test "reusable-sbom: validate resolves the mode before release-assets signs or attests" {
+	run grep -F 'verification-mode: ${{ steps.verification.outputs.verification-mode }}' "$WORKFLOW"
+	assert_success
+	run grep -F 'REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}' "$WORKFLOW"
+	assert_success
+	run grep -cF "if: startsWith(needs.validate.outputs.verification-mode, 'keyless')" "$WORKFLOW"
+	assert_output "2"
+	run grep -cF "if: needs.validate.outputs.verification-mode == 'github-attestation'" "$WORKFLOW"
+	assert_output "2"
+	run grep -F 'expected-digests: ${{ steps.digests.outputs.expected-digests }}' "$WORKFLOW"
+	assert_success
+	run grep -E 'uses: actions/attest-build-provenance@[0-9a-f]{40} ' "$WORKFLOW"
+	assert_success
+}
+
+@test "SBOM upload: Cosign is installed only for keyless verification" {
+	run grep -F -A1 "name: Install Cosign" "$UPLOAD_WORKFLOW"
+	assert_output --partial "if: startsWith(steps.check.outputs.verification-mode, 'keyless')"
 }

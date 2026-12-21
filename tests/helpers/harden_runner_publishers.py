@@ -118,6 +118,7 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
     ),
     ("reusable-sbom.yml", "sbom", "Create attestation"),
     ("reusable-sbom.yml", "release-assets", "Sign SBOM files"),
+    ("reusable-sbom.yml", "release-assets", "Attest SBOM files"),
     ("reusable-test-node-publish.yml", "publish", "Publish to GitHub Pages"),
     ("reusable-test-python-publish.yml", "publish", "Publish to GitHub Pages"),
     ("reusable-trivyignore-check.yml", "check", "Open Trivy cleanup PR"),

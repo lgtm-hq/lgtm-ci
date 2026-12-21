@@ -60,7 +60,8 @@ on:
           writes: sbom.spdx.json, sbom.cyclonedx.json, sbom.cyclonedx.xml,
           sbom.spdx, sbom.syft.json and each one's .bundle. Set a subset
           of those exact pairs to narrow the list. Every SBOM requires its
-          matching cosign bundle. Other files and nested paths fail (#1750).
+          matching bundle, except in verification digest, which accepts no
+          bundle. Other files and nested paths fail (#1750).
         required: false
         type: string
         default: ""
@@ -70,7 +71,9 @@ on:
           <name>' line each with two spaces between, as sha256sum writes.
           When set, the artifact must hold exactly the listed files with
           those digests, or nothing is uploaded. Only the empty default turns
-          the check off; a value with no digest line fails (#1750).
+          the check off; a value with no digest line fails (#1750). Pass
+          reusable-sbom.yml's expected-digests output; verification digest
+          requires it (#1960).
         required: false
         type: string
         default: ""
@@ -81,6 +84,17 @@ on:
         required: false
         type: boolean
         default: false
+      verification:
+        description: >-
+          How the files are verified: auto (default), keyless, keyless-public,
+          github-attestation or digest. Pass reusable-sbom.yml's
+          verification-mode output so both use the mode the producer used. auto
+          resolves as the producer does: keyless for a public repository,
+          github-attestation for a private or internal one, failure when
+          unknown. digest is integrity only (#1960).
+        required: false
+        type: string
+        default: "auto"
       replace-existing-assets:
         description: >-
           An existing release asset with an expected name and identical bytes
@@ -133,9 +147,11 @@ on:
       egress-preset:
         description: >-
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
-          Accepted presets: sbom-upload. Any other name fails (#1623)
-          (default sbom-upload). Selected at job start inside every harden-runner
-          step, so it is enforced (#913).
+          Accepted presets: sbom-upload, sbom-upload-private. Any other name
+          fails (#1623) (default sbom-upload). Selected at job start inside
+          every harden-runner step, so it is enforced (#913). A verification
+          other than keyless or keyless-public always uses sbom-upload-private,
+          which has no public Sigstore host (#1960).
         required: false
         type: string
         default: "sbom-upload"
@@ -180,14 +196,23 @@ env:
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).
-  # lgtm-ci-egress-accepts: sbom-upload
+  # lgtm-ci-egress-accepts: sbom-upload,sbom-upload-private
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-
     {"sbom-upload":"github.com:443 api.github.com:443 codeload.github.com:443
     objects.githubusercontent.com:443 raw.githubusercontent.com:443
     release-assets.githubusercontent.com:443 uploads.github.com:443
-    pipelines.actions.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443"}
+    pipelines.actions.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443",
+    "sbom-upload-private":"github.com:443 api.github.com:443 codeload.github.com:443
+    objects.githubusercontent.com:443 raw.githubusercontent.com:443
+    release-assets.githubusercontent.com:443 uploads.github.com:443
+    pipelines.actions.githubusercontent.com:443 tuf-repo.github.com:443"}
   # lgtm-ci-egress-presets:end
+  # Public Sigstore egress only for keyless verification (#1960); mirrors
+  # scripts/ci/actions/sbom_release_mode.py, which refuses the rest first.
+  LGTM_CI_SBOM_SIGSTORE_EGRESS: >-
+    ${{ inputs.verification == 'keyless' || inputs.verification == 'keyless-public'
+    || inputs.verification == 'auto' && github.event.repository.visibility == 'public' }}
 
 jobs:
   upload-release-assets:
@@ -227,7 +252,8 @@ jobs:
             ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
             && inputs.allowed-endpoints
             || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload'],
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
+            && (inputs.egress-preset || 'sbom-upload') || 'sbom-upload-private'],
             inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
@@ -581,7 +607,8 @@ jobs:
         # surface later as an opaque network error. Fail here by name (#913).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom-upload'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
+          && (inputs.egress-preset || 'sbom-upload') || 'sbom-upload-private'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -718,7 +745,9 @@ jobs:
           # lgtm-ci-inline:end refuse-diverging-tooling-ref
       - name: Check SBOM upload inputs
         # Before the download (#1750): an artifact-id such as "12x" would
-        # otherwise reach download-artifact, which parses it as 12.
+        # otherwise reach download-artifact, which parses it as 12. Also
+        # resolves the verification mode (#1960).
+        id: check
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release-tag != '' && inputs.release-tag || github.ref_name }}
@@ -730,6 +759,10 @@ jobs:
           EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
           REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
           REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
+          VERIFICATION: ${{ inputs.verification }}
+          REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          ALLOWED_ENDPOINTS: ${{ inputs.allowed-endpoints }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_plan.py check-inputs
       - name: Download SBOM artifact
         # Pinned to SHA for supply chain security
@@ -744,6 +777,7 @@ jobs:
           # duplicate entries or turn symbolic links into regular files.
           skip-decompress: true
       - name: Install Cosign
+        if: startsWith(steps.check.outputs.verification-mode, 'keyless')
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Recheck harden-runner agent before Upload SBOM to GitHub Release
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
@@ -859,6 +893,10 @@ jobs:
           EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
           REQUIRE_EXPECTED_DIGESTS: ${{ inputs.require-expected-digests }}
           REPLACE_EXISTING_ASSETS: ${{ inputs.replace-existing-assets }}
+          VERIFICATION: ${{ inputs.verification }}
+          REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          ALLOWED_ENDPOINTS: ${{ inputs.allowed-endpoints }}
           SBOM_ARTIFACT_DIR: sbom-artifact
           SBOM_ARCHIVE: "true"
           WORKFLOW_REPOSITORY: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}

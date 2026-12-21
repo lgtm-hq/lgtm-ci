@@ -3,9 +3,10 @@
 <!-- Begin guidance -->
 
 Run the producer on the release commit, usually on a tag push, and pin both
-workflows to the same full commit SHA. Use `mode: release-assets` with
-`sign: true` (the default). Report mode and unsigned artifacts cannot be
-published here. The upload job needs only `contents: write`. The tag and
+workflows to the same full commit SHA. Use `mode: release-assets`. Report mode
+artifacts cannot be published here. Pass the producer's `verification-mode`
+and `expected-digests` outputs to the uploader, so it verifies with the mode
+the producer used. The upload job needs only `contents: write`. The tag and
 release must already exist when that job runs.
 
 ```yaml
@@ -30,7 +31,43 @@ jobs:
     with:
       artifact-id: ${{ needs.sbom.outputs.artifact-id }}
       release-tag: ${{ github.ref_name }}
+      verification: ${{ needs.sbom.outputs.verification-mode }}
+      expected-digests: ${{ needs.sbom.outputs.expected-digests }}
+      require-expected-digests: true
 ```
+
+## Verification modes (#1960)
+
+Both workflows take `verification`. The producer resolves it once, before
+anything is signed, and outputs the result as `verification-mode`.
+
+| Mode                 | Producer                                                 | Uploader checks                                                                    | Public log                                     |
+| -------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `keyless`            | Cosign keyless signature and `.bundle` per SBOM          | `cosign verify-blob`: pinned producer, commit and run                              | **Yes**, public Rekor; public repos only       |
+| `keyless-public`     | Same as `keyless`                                        | Same as `keyless`                                                                  | **Yes**, explicit opt-in for a non-public repo |
+| `github-attestation` | `actions/attest-build-provenance` over every SBOM digest | GitHub CLI attestation check without public good: repo, producer, SHA, commit, run | No, GitHub's private Sigstore instance         |
+| `digest`             | No signature; same-run `expected-digests` output only    | Every file against `expected-digests`; integrity only, no signer                   | No                                             |
+
+- `auto` (the default) is `keyless` for a repository whose event payload says
+  `visibility: public` and `private: false`, and `github-attestation` for
+  `private` or `internal`. A missing or contradictory value fails the job; it
+  never falls back to public Rekor. `sign: false` makes `auto` resolve to
+  `digest`.
+- `keyless` writes the repository, workflow path, ref and commit to the public
+  Rekor log, and those entries cannot be deleted. A non-public repository must
+  pass `keyless-public` to do that on purpose.
+- `github-attestation` needs `attestations: write` and `id-token: write`, and
+  for a private or internal repository a plan with artifact attestations
+  (GitHub Enterprise Cloud). Without them the producer fails with one line
+  that names the two alternatives: `digest` or `keyless-public`.
+- `digest` requires `expected-digests` from the producer's output, never from
+  the artifact; the uploader refuses an artifact that holds bundles.
+- There is no `none`; `digest` is the minimum.
+- Every archive, name, symlink, format, tag and no-clobber check below runs in
+  every mode.
+- Egress: `github-attestation` and `digest` select the `sbom-private` and
+  `sbom-upload-private` presets, which hold no `*.sigstore.dev` host, and
+  refuse an `allowed-endpoints` entry on `sigstore.dev`.
 
 ## What the uploader accepts (#1750)
 

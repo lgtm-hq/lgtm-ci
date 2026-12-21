@@ -20,6 +20,9 @@ setup() {
 	WORKFLOW_SHA="$(printf 'a%.0s' {1..40})"
 	export WORKFLOW_SHA
 	unset SOURCE_RUN_ID PRODUCER_SHA SBOM_ARCHIVE
+	# The pre-#1960 behaviour: keyless on a confirmed public repository.
+	export VERIFICATION=keyless REPOSITORY_VISIBILITY=public REPOSITORY_PRIVATE=false
+	unset ALLOWED_ENDPOINTS
 	export GH_REPO="owner/repo"
 	export RELEASE_TAG="v1.2.3"
 	export ARTIFACT_NAME="sbom"
@@ -72,6 +75,16 @@ case "$1 $2" in
 	cat "${GH_STUB_DIR}/assets.json"
 	;;
 "api -H") cat "${GH_STUB_DIR}/asset-${4##*/}" ;;
+"attestation verify")
+	# Accepts only a GitHub attestation bundle that names the file's digest,
+	# and only without the public-good instance (#1960).
+	[[ " $* " == *" --no-public-good "* && "$4" == --bundle ]] || exit 98
+	sha="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$3")"
+	grep -qF "attested:${sha}" "$5" || { echo "digest not attested" >&2; exit 1; }
+	pin="$(printf 'a%.0s' {1..40})" commit="$(printf 'b%.0s' {1..40})"
+	printf '[{"verificationResult":{"signature":{"certificate":{"buildSignerURI":"%s","buildSignerDigest":"%s","sourceRepositoryURI":"https://github.com/owner/repo","sourceRepositoryDigest":"%s","runInvocationURI":"https://github.com/owner/repo/actions/runs/123/attempts/1"}}}}]\n' \
+		"https://github.com/owner/tooling/.github/workflows/reusable-sbom.yml@${pin}" "$pin" "$commit"
+	;;
 "release upload")
 	printf '%s\n' "${PWD}" >"${GH_STUB_DIR}/upload-cwd"
 	# As gh does: a file argument is `path#label`, split at the first `#`.
@@ -1003,4 +1016,127 @@ except plan.CheckError:
 api --paginate repos/{owner}/{repo}/releases/42/assets?per_page=100
 api repos/{owner}/{repo}/git/ref/tags/v1.2.3
 release upload -- v1.2.3 ./sbom.cyclonedx.json ./sbom.cyclonedx.json.bundle ./sbom.spdx.json ./sbom.spdx.json.bundle'
+}
+
+# --- Verification modes (#1960) ------------------------------------------------
+
+# An unsigned digest-mode artifact: SBOM files only, as reusable-sbom.yml
+# writes them with verification digest.
+_unsigned_artifact() {
+	printf '{"spdxVersion":"SPDX-2.3"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	printf '{"bomFormat":"CycloneDX"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
+}
+
+# A github-attestation artifact: one attestation bundle naming every SBOM's
+# digest, copied beside each SBOM, as the stub gh accepts it.
+_attested_artifact() {
+	local f bundle="${BATS_TEST_TMPDIR}/attestation.jsonl"
+	_unsigned_artifact
+	: >"$bundle"
+	for f in "${SBOM_ARTIFACT_DIR}"/*.json; do
+		printf 'attested:%s\n' "$(_sha "$f")" >>"$bundle"
+	done
+	for f in "${SBOM_ARTIFACT_DIR}"/*.json; do
+		cp "$bundle" "$f.bundle"
+	done
+}
+
+@test "verification digest: same-run digests upload the unsigned files, integrity only" {
+	_unsigned_artifact
+	export VERIFICATION=digest
+	run env EXPECTED_DIGESTS="$(_digests_of_artifact)" bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Uploaded 2 SBOM file(s) to release v1.2.3"
+	assert_output --partial "integrity only"
+	run cat "${GH_STUB_DIR}/cosign"
+	assert_failure
+	run grep -c '^attestation' "${GH_CALLS}"
+	assert_output "0"
+}
+
+@test "verification digest: a tampered file is refused before any write" {
+	_unsigned_artifact
+	local digests
+	digests="$(_digests_of_artifact)"
+	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	run env VERIFICATION=digest EXPECTED_DIGESTS="$digests" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "the artifact differs from the verified bytes"
+	assert_no_upload
+}
+
+@test "verification digest: missing expected-digests fails even without require-expected-digests" {
+	_unsigned_artifact
+	run env VERIFICATION=digest REQUIRE_EXPECTED_DIGESTS=false bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "verification: digest needs expected-digests"
+	assert_no_gh_call
+}
+
+@test "verification digest: a signed artifact is refused, so a mode mismatch cannot downgrade" {
+	_default_artifact
+	run env VERIFICATION=digest EXPECTED_DIGESTS="$(_digests_of_artifact | grep -v bundle)" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "verification: digest refuses a signed artifact"
+	assert_no_upload
+}
+
+@test "verification github-attestation: auto on a private repository verifies with gh, never cosign" {
+	_attested_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Uploaded 4 SBOM file(s) to release v1.2.3"
+	run grep -c '^attestation verify .* --no-public-good --format json$' "${GH_CALLS}"
+	assert_output "2"
+	run cat "${GH_STUB_DIR}/cosign"
+	assert_failure
+}
+
+@test "verification github-attestation: a tampered file is refused before any write" {
+	_attested_artifact
+	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "GitHub attestation verification failed"
+	assert_no_upload
+}
+
+@test "verification github-attestation: a keyless-signed artifact is refused (mode mismatch)" {
+	_default_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "GitHub attestation verification failed"
+	assert_no_upload
+}
+
+@test "verification: none, unknown modes and unknown visibility fail before any gh call" {
+	_default_artifact
+	run env VERIFICATION=none bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "'none' was removed"
+	assert_no_gh_call
+	run env VERIFICATION=auto REPOSITORY_VISIBILITY= REPOSITORY_PRIVATE= bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "cannot confirm the repository visibility"
+	assert_no_gh_call
+	run env VERIFICATION=keyless REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "set keyless-public"
+	assert_no_gh_call
+}
+
+@test "sbom_release_plan.py: check-inputs writes the resolved mode and refuses public Sigstore hosts" {
+	local output_file="${BATS_TEST_TMPDIR}/output"
+	run env GITHUB_OUTPUT="$output_file" VERIFICATION=auto REPOSITORY_VISIBILITY=internal \
+		REPOSITORY_PRIVATE=true python3 -I "$PLAN" check-inputs
+	assert_success
+	run sed -n 2p "$output_file"
+	assert_output "github-attestation"
+	run env VERIFICATION=digest ALLOWED_ENDPOINTS="tuf-repo-cdn.sigstore.dev:443" \
+		EXPECTED_DIGESTS="$(printf '%064d  sbom.spdx.json' 0)" python3 -I "$PLAN" check-inputs
+	assert_failure
+	assert_output --partial "never contacts public Sigstore"
 }

@@ -280,6 +280,17 @@ curl -fsSL https://pypi.org/integrity/<project>/<version>/<file>/provenance | jq
 gh attestation verify ./<sbom>.cdx.json --repo <owner>/<repo>
 ```
 
+Release SBOMs attached by `reusable-sbom-release-upload.yml` carry the
+evidence their verification mode gives (#1960): `keyless` and
+`keyless-public` attach a Cosign bundle whose signer identity is in the public
+Rekor log; `github-attestation` attaches a GitHub attestation bundle from
+GitHub's private Sigstore instance (verify it with the `--bundle
+<sbom>.bundle` and `--no-public-good` flags); `digest` attaches the SBOMs
+only, checked against same-run digests, with no signer identity. A private or
+internal repository gets `github-attestation` by default and must opt in to
+public Rekor with `keyless-public`. See
+[sbom-upload.md](guides/sbom-upload.md#verification-modes-1960).
+
 A consumer's `docs/` SHOULD carry these commands with the placeholders filled in
 for its own artifacts.
 

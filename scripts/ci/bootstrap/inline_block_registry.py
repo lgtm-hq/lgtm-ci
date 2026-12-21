@@ -148,7 +148,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=173,
+        copies=174,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

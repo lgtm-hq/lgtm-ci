@@ -34,11 +34,13 @@ from sbom_release_inputs import (  # noqa: E402
     check_inputs,
     fail,
     name_problem,
+    notice,
     partner,
     report_duplicates,
     shown,
 )
-from sbom_release_verify import tag_commit, verify  # noqa: E402
+from sbom_release_mode import KEYLESS, resolve_env, write_output  # noqa: E402
+from sbom_release_verify import tag_commit, verify, verify_attestation  # noqa: E402
 
 API_DIGEST_RE = re.compile(r"sha256:([0-9a-f]{64})")
 # Asset states the REST API reports; anything but "uploaded" is an upload that
@@ -72,7 +74,7 @@ def artifact_label() -> str:
     return f"ID {artifact_id}" if artifact_id else os.environ.get("ARTIFACT_NAME", "")
 
 
-def scan(root: Path, names: list[str]) -> list[str]:
+def scan(root: Path, names: list[str], *, signed: bool = True) -> list[str]:
     """Return the accepted top-level file names; raise CheckError on any rejection."""
     entries: list[tuple[tuple[str, ...], int]] = []
 
@@ -92,14 +94,21 @@ def scan(root: Path, names: list[str]) -> list[str]:
         raise CheckError
     bad, accepted = False, []
     for parts, mode in entries:
-        if problem := entry_problem(parts, mode=mode, allowed=set(names)):
+        if not signed and parts[-1].endswith(".bundle"):
+            fail(
+                f"artifact entry '{shown(parts[-1])}' is a signature bundle:"
+                " verification: digest refuses a signed artifact; pass the"
+                " producer's verification-mode output instead",
+            )
+            bad = True
+        elif problem := entry_problem(parts, mode=mode, allowed=set(names)):
             fail(problem)
             bad = True
         else:
             accepted.append(parts[0])
     files = [parts[-1] for parts, mode in entries if not stat.S_ISDIR(mode)]
     bad = report_duplicates(files, label="the artifact") or bad
-    for name in accepted:
+    for name in accepted if signed else ():
         if name.endswith(".bundle") and name.removesuffix(".bundle") not in accepted:
             fail(f"artifact file '{name}' is a bundle without its SBOM file")
             bad = True
@@ -312,14 +321,16 @@ def plan_existing(
 
 def plan(plan_dir: Path) -> None:
     """Run every check, stage the accepted bytes and write the upload lists."""
-    names, expected, replace = check_inputs()
+    mode = resolve_env()
+    signed = mode != "digest"
+    names, expected, replace = check_inputs(signed=signed)
     root = Path(os.environ["SBOM_ARTIFACT_DIR"])
     if root.is_symlink():
         fail("SBOM artifact directory is a symlink")
         raise CheckError
     if os.environ.get("SBOM_ARCHIVE") == "true":
         root = unpack(root, names=names, destination=plan_dir / "download")
-    accepted = scan(root, names=names)
+    accepted = scan(root, names=names, signed=signed)
     staging = plan_dir / "files"
     staging.mkdir(mode=0o700)
     digests = stage(root, names=accepted, staging=staging)
@@ -328,7 +339,15 @@ def plan(plan_dir: Path) -> None:
     tag = os.environ["RELEASE_TAG"]
     upload, replacing = plan_existing(tag, digests=digests, replace=replace)
     commit = tag_commit(tag, gh=gh)
-    verify(staging, digests=digests, commit=commit)
+    if mode in KEYLESS:
+        verify(staging, digests=digests, commit=commit)
+    elif signed:
+        verify_attestation(staging, digests=digests, commit=commit)
+    else:
+        notice(
+            "verification: digest is integrity only: the files match the producer's"
+            " same-run SHA-256 digests; no signer identity is checked",
+        )
     binding_notices(expected)
     (plan_dir / "upload.list").write_text("".join(f"{n}\n" for n in upload))
     (plan_dir / "replace.list").write_text("".join(f"{n}\n" for n in replacing))
@@ -340,7 +359,9 @@ def main(argv: list[str]) -> int:
         if argv[1:] == ["defaults"]:
             print("\n".join(DEFAULT_EXPECTED))
         elif argv[1:] == ["check-inputs"]:
-            check_inputs()
+            mode = resolve_env()
+            check_inputs(signed=mode != "digest")
+            write_output("verification-mode", mode)
         elif len(argv) == 3 and argv[1] == "plan":
             plan(Path(argv[2]))
         else:

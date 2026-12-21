@@ -162,8 +162,8 @@ def verify_blob(
     return claims(cert)
 
 
-def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
-    """Verify every staged pair before either upload list can be published."""
+def producer() -> tuple[str, str, str]:
+    """Return the pinned producer identity, its SHA and the run invocation pattern."""
     pin = os.environ.get("PRODUCER_SHA") or os.environ.get("WORKFLOW_SHA", "")
     tooling = os.environ.get("WORKFLOW_REPOSITORY", "")
     repo = os.environ["GH_REPO"]
@@ -174,6 +174,13 @@ def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
     identity = f"https://github.com/{tooling}/.github/workflows/reusable-sbom.yml@{pin}"
     source = f"https://github.com/{repo}"
     invocation = re.escape(f"{source}/actions/runs/{run}/attempts/") + "[1-9][0-9]*"
+    return identity, pin, invocation
+
+
+def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
+    """Verify every staged pair before either upload list can be published."""
+    identity, pin, invocation = producer()
+    source = f"https://github.com/{os.environ['GH_REPO']}"
     expected = {9: identity, 10: pin, 12: source, 13: commit}
     for name, digest in digests.items():
         if name.endswith(".bundle"):
@@ -191,4 +198,69 @@ def verify(staging: Path, *, digests: dict[str, str], commit: str) -> None:
                 raise ValueError
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
             fail(f"{name}: cosign verification or signed provenance check failed")
+            raise CheckError from None
+
+
+def attested(blob: Path, *, identity: str, pin: str, commit: str) -> dict[str, str]:
+    """Verify one SBOM against its GitHub attestation bundle, never public good.
+
+    gh checks the bundle against GitHub's own Sigstore trust root, the SBOM's
+    SHA-256 against the attested subjects, and the repository, signer workflow,
+    signer commit and source commit. Returns the certificate summary.
+    """
+    repo = os.environ["GH_REPO"]
+    workflow = identity.removeprefix("https://").split("@", 1)[0]
+    command = [
+        "gh",
+        "attestation",
+        "verify",
+        str(blob),
+        "--bundle",
+        str(blob.with_name(f"{blob.name}.bundle")),
+        "--repo",
+        repo,
+        "--signer-workflow",
+        workflow,
+        "--signer-digest",
+        pin,
+        "--source-digest",
+        commit,
+        "--no-public-good",
+        "--format",
+        "json",
+    ]
+    result = subprocess.run(command, check=True, capture_output=True, timeout=180)
+    (only,) = json.loads(result.stdout, object_pairs_hook=unique_object)
+    summary = only["verificationResult"]["signature"]["certificate"]
+    if not isinstance(summary, dict):
+        raise ValueError
+    return summary
+
+
+def verify_attestation(staging: Path, *, digests: dict[str, str], commit: str) -> None:
+    """Verify every SBOM's GitHub attestation and bind it to one producer run."""
+    identity, pin, invocation = producer()
+    source = f"https://github.com/{os.environ['GH_REPO']}"
+    run = None
+    for name in sorted(digests):
+        if name.endswith(".bundle"):
+            continue
+        try:
+            cert = attested(staging / name, identity=identity, pin=pin, commit=commit)
+            claimed = (
+                (cert.get("buildSignerURI"), identity),
+                (cert.get("buildSignerDigest"), pin),
+                (cert.get("sourceRepositoryURI"), source),
+                (cert.get("sourceRepositoryDigest"), commit),
+            )
+            uri = cert.get("runInvocationURI")
+            if any(got != want for got, want in claimed):
+                raise ValueError
+            if not isinstance(uri, str) or not re.fullmatch(invocation, uri):
+                raise ValueError
+            if run not in (None, uri):  # one producer run for the whole set
+                raise ValueError
+            run = uri
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+            fail(f"{name}: GitHub attestation verification failed")
             raise CheckError from None
