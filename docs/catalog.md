@@ -2026,7 +2026,7 @@ Setup Node.js with bun or npm and dependency caching
 - **Tier:** preview
 - **Permissions:** `contents: read`
 - **Runners:** —
-- **Package managers:** `bun`, `npm`, `pnpm`
+- **Package managers:** `bun`, `npm`
 
 #### `setup-python`
 

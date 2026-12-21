@@ -5,6 +5,11 @@
 # Optional named options (npm only, "true" or "false", default false):
 #   OMIT_DEV       - add --omit=dev
 #   IGNORE_SCRIPTS - add --ignore-scripts
+#
+# Optional (npm only):
+#   NPM_CACHE_DIR  - pin npm's download cache to this directory, overriding
+#                    any `cache=` in the project's .npmrc, so the directory
+#                    setup-node restores and saves is the one npm writes to
 
 set -euo pipefail
 
@@ -43,10 +48,16 @@ bun)
 	fi
 	;;
 npm)
-	if [[ "$FROZEN_LOCKFILE" == "true" && -f "package-lock.json" ]]; then
+	# The environment outranks every .npmrc, so a project `cache=` setting
+	# cannot move the cache into the workspace or node_modules.
+	if [[ -n "${NPM_CACHE_DIR:-}" ]]; then
+		export npm_config_cache="$NPM_CACHE_DIR"
+	fi
+	# npm ci accepts either lockfile; npm-shrinkwrap.json wins when both exist.
+	if [[ "$FROZEN_LOCKFILE" == "true" && (-f "package-lock.json" || -f "npm-shrinkwrap.json") ]]; then
 		npm ci ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
 	elif [[ "$FROZEN_LOCKFILE" == "true" ]]; then
-		echo "FROZEN_LOCKFILE=true requires package-lock.json for npm install" >&2
+		echo "FROZEN_LOCKFILE=true requires package-lock.json or npm-shrinkwrap.json for npm install" >&2
 		exit 1
 	elif [[ -f "package.json" ]]; then
 		npm install ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}

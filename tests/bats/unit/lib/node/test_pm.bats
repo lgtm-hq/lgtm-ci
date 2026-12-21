@@ -318,10 +318,26 @@ _calls() {
 # pm_install_flags: named boolean install options (#1835)
 # =============================================================================
 
+# These run under the full `set -euo pipefail`, so they go through a script
+# file rather than `bash -c`: kcov's BASH_ENV trace prompt expands
+# ${BASH_SOURCE}, which a `bash -c` child leaves unset (see _pm above).
+_flags_script() {
+	local script="${BATS_TEST_TMPDIR}/flags.sh"
+	cat >"$script" <<'SH'
+set -euo pipefail
+source "$1"
+pm_install_flags
+case "$2" in
+count) echo "${#PM_INSTALL_FLAGS[@]}" ;;
+*) for f in ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}; do printf "<%s>" "$f"; done ;;
+esac
+SH
+	printf '%s\n' "$script"
+}
+
 _flags() {
-	run env OMIT_DEV="$2" IGNORE_SCRIPTS="$3" PACKAGE_MANAGER="$1" bash -c \
-		'set -euo pipefail; source "$1"; pm_install_flags; for f in ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}; do printf "<%s>" "$f"; done' \
-		_ "$PM_LIB"
+	run env OMIT_DEV="$2" IGNORE_SCRIPTS="$3" PACKAGE_MANAGER="$1" \
+		bash "$(_flags_script)" "$PM_LIB" list
 }
 
 @test "pm_install_flags: npm maps each true option to one quoted argument" {
@@ -340,8 +356,8 @@ _flags() {
 		_flags "$manager" false false
 		assert_success
 		assert_output ""
-		run env -u OMIT_DEV -u IGNORE_SCRIPTS PACKAGE_MANAGER="$manager" bash -c \
-			'set -euo pipefail; source "$1"; pm_install_flags; echo "${#PM_INSTALL_FLAGS[@]}"' _ "$PM_LIB"
+		run env -u OMIT_DEV -u IGNORE_SCRIPTS PACKAGE_MANAGER="$manager" \
+			bash "$(_flags_script)" "$PM_LIB" count
 		assert_success
 		assert_output "0"
 	done
@@ -356,6 +372,18 @@ _flags() {
 		_flags npm false "$value"
 		assert_failure 2
 		assert_output "ignore-scripts must be true or false, got: $value"
+	done
+}
+
+@test "pm_install_flags: an explicitly empty option is rejected with exit 2, not read as false" {
+	local manager
+	for manager in bun npm pnpm; do
+		_flags "$manager" "" false
+		assert_failure 2
+		assert_output "omit-dev must be true or false, got: "
+		_flags "$manager" false ""
+		assert_failure 2
+		assert_output "ignore-scripts must be true or false, got: "
 	done
 }
 

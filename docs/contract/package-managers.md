@@ -24,8 +24,11 @@ are in [Python on the runner](python.md).
   require the input. Changing a default is a breaking change.
 - **No `auto`.** The manager is never inferred from lockfiles (#181). A
   repository with two lockfiles, or a monorepo, would otherwise switch
-  installer and cache without a diff. A lockfile that does not match the
-  selected manager fails, naming both files.
+  installer and cache without a diff. A frozen install needs the selected
+  manager's own lockfile and fails without it, naming the files it accepts;
+  other managers' lockfiles are ignored. The one exception is the legacy
+  default Bun path of `setup-node`: without `bun.lock` or `bun.lockb` it
+  still runs an unlocked `bun install`.
 - **Fail fast.** An unknown value exits 2 before any download, cache restore,
   secret-bearing step or network access. Reusable workflow inputs cannot be
   enums, so the first step validates them.
@@ -57,11 +60,16 @@ are in [Python on the runner](python.md).
 
   | Manager | Cached path                         | Key                                                                    |
   | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
-  | npm     | `npm config get cache`              | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
+  | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
   | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
   | Pipenv  | `PIP_CACHE_DIR`, `PIPENV_CACHE_DIR` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `POETRY_CACHE_DIR`                  | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
+- **The surface owns the cache path.** It is never read from project
+  config: a `.npmrc` with `cache=node_modules` would otherwise make a save
+  archive the installed tree. The install is pinned to the cached path
+  through the environment (`npm_config_cache`), which outranks every
+  `.npmrc`.
 - **Options are part of the key**, so two jobs that differ only in an install
   option never share an entry.
 - **Split restore and save.** `cache-mode` takes `read-write` (default),

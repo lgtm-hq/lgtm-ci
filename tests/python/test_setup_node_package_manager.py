@@ -244,9 +244,6 @@ def test_npm_cache_key_hashes_only_npm_lockfiles() -> None:
     """The key tracks the working directory's npm lockfiles and the options."""
     steps = load_action()["runs"]["steps"]
     (resolve,) = [step for step in steps if step.get("id") == "npm-cache"]
-    assert_that(resolve["working-directory"]).is_equal_to(
-        "${{ inputs.working-directory }}"
-    )
     assert_that(" ".join(resolve["env"]["CACHE_DEPENDENCY_HASH"].split())).is_equal_to(
         "${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory),"
         " format('{0}/npm-shrinkwrap.json', inputs.working-directory)) }}",
@@ -257,3 +254,19 @@ def test_npm_cache_key_hashes_only_npm_lockfiles() -> None:
     )
     (save,) = [step for step in steps if step["name"] == SAVE]
     assert_that(save["with"]["path"]).is_equal_to("${{ steps.npm-cache.outputs.path }}")
+
+
+def test_npm_install_uses_the_cached_directory() -> None:
+    """The install pins npm to the restored path; no .npmrc lookup picks it."""
+    steps = load_action()["runs"]["steps"]
+    (resolve,) = [step for step in steps if step.get("id") == "npm-cache"]
+    assert_that(resolve).does_not_contain_key("working-directory")
+    (install,) = [step for step in steps if step["name"] == INSTALL]
+    assert_that(install["env"]).contains_entry(
+        {"NPM_CACHE_DIR": "${{ steps.npm-cache.outputs.path }}"},
+    )
+    for name in (RESTORE, SAVE):
+        (step,) = [step for step in steps if step["name"] == name]
+        assert_that(step["with"]["path"]).is_equal_to(
+            "${{ steps.npm-cache.outputs.path }}",
+        )

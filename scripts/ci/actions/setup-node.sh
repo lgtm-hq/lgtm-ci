@@ -11,7 +11,9 @@
 # For validate: PACKAGE_MANAGER (bun or npm), OMIT_DEV, IGNORE_SCRIPTS,
 #   CACHE_MODE. Any other value exits 2.
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
-#   RUNNER_ARCH, CACHE_DEPENDENCY_HASH (empty skips the cache).
+#   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
+#   The cache directory is fixed under RUNNER_TEMP, never read from npm
+#   config, and the install pins npm to it (NPM_CACHE_DIR).
 #
 # Optional for bun-cache:
 #   CACHE_DEPENDENCY_HASH - Runner hashFiles result. Empty means no match.
@@ -87,10 +89,10 @@ npm-cache)
 		echo "::warning title=setup-node::no package-lock.json or npm-shrinkwrap.json in working-directory; npm cache skipped"
 		exit 0
 	fi
-	if ! cache_dir=$(npm config get cache) || [[ -z "$cache_dir" ]]; then
-		echo "::warning title=setup-node::could not read the npm cache directory; npm cache skipped"
-		exit 0
-	fi
+	# A runner-owned directory, not `npm config get cache`: a project
+	# .npmrc with `cache=node_modules` would otherwise make a default-branch
+	# save archive node_modules. setup-package-manager.sh pins npm to it.
+	cache_dir="${RUNNER_TEMP:?}/lgtm-ci-npm-cache"
 	# The install options are part of the key: jobs that differ only in an
 	# option never share an entry.
 	prefix="npm-v1-${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"

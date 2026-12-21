@@ -89,16 +89,18 @@ dependencies. Set `cache: "false"` to skip caching and the warning.
 ```
 
 With `package-manager: npm` the action never installs Bun. It runs `npm ci`
-in `working-directory` and fails when `package-lock.json` is missing; with
-`frozen-lockfile: "false"` it runs `npm install`. `omit-dev` and
-`ignore-scripts` take only `true` or `false`; there is no free-form argument
-input. Any other `package-manager` value, including `auto`, a non-boolean
-option, or an npm-only option or `cache-mode` with Bun fails in the first step
-with exit code 2, before Node.js is downloaded.
+in `working-directory` and fails when neither `package-lock.json` nor
+`npm-shrinkwrap.json` exists; with `frozen-lockfile: "false"` it runs
+`npm install`. `omit-dev` and `ignore-scripts` take only `true` or `false`;
+there is no free-form argument input. Any other `package-manager` value,
+including `auto`, an empty or non-boolean option, or an npm-only option or
+`cache-mode` with Bun fails in the first step with exit code 2, before
+Node.js is downloaded.
 
-The npm cache holds npm's download cache (`npm config get cache`), never
-`node_modules`, and replaces the implicit cache of `actions/setup-node`. Its
-key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+The npm cache holds npm's download cache in `$RUNNER_TEMP/lgtm-ci-npm-cache`,
+never `node_modules`, and replaces the implicit cache of `actions/setup-node`.
+The install is pinned to that directory, so a `cache=` line in the project's
+`.npmrc` cannot change what is saved. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `package-lock.json` and `npm-shrinkwrap.json` in
 `working-directory`, so jobs that differ in an option never share an entry.
 Without either lockfile the cache is skipped with a warning. `read-write`

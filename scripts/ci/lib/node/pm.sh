@@ -53,8 +53,9 @@ pm_require() {
 }
 
 # Set PM_INSTALL_FLAGS to the install arguments for the named boolean options
-# OMIT_DEV and IGNORE_SCRIPTS (#1835). Each must be "true" or "false" (unset
-# means false), and only npm supports them: `--omit=dev`, `--ignore-scripts`.
+# OMIT_DEV and IGNORE_SCRIPTS (#1835). Each must be "true" or "false"; unset
+# means false, but an explicitly empty value is rejected like any other
+# non-boolean. Only npm supports them: `--omit=dev`, `--ignore-scripts`.
 # There is no free-form argument input, so a caller cannot pass a registry or
 # a config file. Expand the result as "${PM_INSTALL_FLAGS[@]}", never unquoted.
 # Usage: pm_install_flags || exit $?; npm ci ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
@@ -64,7 +65,7 @@ pm_install_flags() {
 	PM_INSTALL_FLAGS=()
 	for spec in OMIT_DEV:omit-dev:--omit=dev IGNORE_SCRIPTS:ignore-scripts:--ignore-scripts; do
 		IFS=: read -r var input flag <<<"$spec"
-		value="${!var:-false}"
+		value="${!var-false}"
 		case "$value" in
 		false) continue ;;
 		true) ;;

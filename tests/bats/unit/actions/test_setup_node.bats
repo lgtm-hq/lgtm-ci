@@ -128,8 +128,8 @@ _check_deps() {
 # =============================================================================
 
 _validate() {
-	run env STEP=validate PACKAGE_MANAGER="$1" OMIT_DEV="${2:-false}" \
-		IGNORE_SCRIPTS="${3:-false}" CACHE_MODE="${4:-read-write}" bash "$SCRIPT"
+	run env STEP=validate PACKAGE_MANAGER="$1" OMIT_DEV="${2-false}" \
+		IGNORE_SCRIPTS="${3-false}" CACHE_MODE="${4:-read-write}" bash "$SCRIPT"
 }
 
 @test "setup-node: validate accepts the defaults and every npm option" {
@@ -164,6 +164,15 @@ _validate() {
 	assert_output "::error title=setup-node::ignore-scripts must be true or false, got: --ignore-scripts"
 }
 
+@test "setup-node: validate rejects explicitly empty install options with exit 2" {
+	_validate npm "" false
+	assert_failure 2
+	assert_output "::error title=setup-node::omit-dev must be true or false, got: "
+	_validate npm false ""
+	assert_failure 2
+	assert_output "::error title=setup-node::ignore-scripts must be true or false, got: "
+}
+
 @test "setup-node: validate rejects npm-only options and cache modes for bun" {
 	_validate bun true
 	assert_failure 2
@@ -184,6 +193,7 @@ _validate() {
 
 _npm_cache() {
 	run env STEP=npm-cache RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
+		RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" \
 		OMIT_DEV="$1" IGNORE_SCRIPTS="$2" CACHE_DEPENDENCY_HASH="$3" bash "$SCRIPT"
 }
 
@@ -194,7 +204,7 @@ _npm_cache() {
 	run cat "$GITHUB_OUTPUT"
 	assert_output "$(
 		cat <<OUT
-path=$BATS_TEST_TMPDIR/npm-cache
+path=$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache
 prefix=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-
 key=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash
 OUT
@@ -209,7 +219,7 @@ OUT
 	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${keys[@]}"
 	assert_output --regexp '^ *4$'
 	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
-	assert_line "config get cache"
+	assert_output ""
 }
 
 @test "setup-node: no npm lockfile hash warns and emits no cache key" {
@@ -223,11 +233,27 @@ OUT
 	assert_output ""
 }
 
-@test "setup-node: an unreadable npm cache directory skips the cache" {
-	mock_command_record npm "" 1
+# A project .npmrc must not choose what the cache archives: with npm's own
+# answer this path would be node_modules, and a default-branch save would
+# upload the installed tree (#1835).
+@test "setup-node: a project .npmrc cache=node_modules does not move the npm cache path" {
+	command -v npm >/dev/null || skip "npm is not installed"
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/npm-project/." .
+	printf 'cache=node_modules\n' >.npmrc
+	run npm config get cache
+	assert_output "$(pwd -P)/node_modules"
 	_npm_cache false false lockhash
 	assert_success
-	assert_output --partial "could not read the npm cache directory; npm cache skipped"
+	run grep '^path=' "$GITHUB_OUTPUT"
+	assert_output "path=$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
+	refute_output --partial node_modules
+}
+
+@test "setup-node: the npm cache needs RUNNER_TEMP" {
+	run env -u RUNNER_TEMP STEP=npm-cache RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
+		OMIT_DEV=false IGNORE_SCRIPTS=false CACHE_DEPENDENCY_HASH=lockhash bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "RUNNER_TEMP"
 	run cat "$GITHUB_OUTPUT"
 	assert_output ""
 }

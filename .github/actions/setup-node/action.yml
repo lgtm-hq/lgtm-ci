@@ -54,7 +54,8 @@ inputs:
   cache-mode:
     description: >-
       npm only: read-write (save on default-branch pushes), restore-only or
-      off. The npm cache holds ~/.npm, never node_modules.
+      off. The npm cache holds npm's download cache in a runner-owned
+      directory, never node_modules.
     required: false
     default: "read-write"
 
@@ -155,8 +156,6 @@ runs:
       id: npm-cache
       if: inputs.package-manager == 'npm' && inputs.cache == 'true' && inputs.cache-mode != 'off'
       shell: bash
-      # Read the cache directory with the same .npmrc files the install uses.
-      working-directory: ${{ inputs.working-directory }}
       env:
         STEP: npm-cache
         NODE_VERSION: ${{ inputs.node-version }}
@@ -204,6 +203,8 @@ runs:
         FROZEN_LOCKFILE: ${{ inputs['frozen-lockfile'] }}
         OMIT_DEV: ${{ inputs.omit-dev }}
         IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        # The directory the cache steps restore and save; empty when skipped.
+        NPM_CACHE_DIR: ${{ steps.npm-cache.outputs.path }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-package-manager.sh"
 
     # Only a successful default-branch push saves; pull requests restore only.
