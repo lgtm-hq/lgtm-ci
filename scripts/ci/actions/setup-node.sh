@@ -13,7 +13,9 @@
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
-#   config, and the install pins npm to it (NPM_CACHE_DIR).
+#   config, and the install pins npm to it (NPM_CACHE_DIR). Both spellings
+#   of npm's cache variable go to GITHUB_ENV, so a later caller install
+#   (install-dependencies: "false") uses the restored directory.
 #
 # Optional for bun-cache:
 #   CACHE_DEPENDENCY_HASH - Runner hashFiles result. Empty means no match.
@@ -100,6 +102,10 @@ npm-cache)
 	set_github_output path "$cache_dir"
 	set_github_output prefix "$prefix"
 	set_github_output key "${prefix}${CACHE_DEPENDENCY_HASH}"
+	# Later job steps get the directory too. GITHUB_ENV cannot unset an
+	# inherited NPM_CONFIG_CACHE, so both spellings carry the same value.
+	set_github_env npm_config_cache "$cache_dir"
+	set_github_env NPM_CONFIG_CACHE "$cache_dir"
 	;;
 
 deps)

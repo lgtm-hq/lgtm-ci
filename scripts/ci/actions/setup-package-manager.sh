@@ -8,8 +8,9 @@
 #
 # Optional (npm only):
 #   NPM_CACHE_DIR  - pin npm's download cache to this directory, overriding
-#                    any `cache=` in the project's .npmrc, so the directory
-#                    setup-node restores and saves is the one npm writes to
+#                    any `cache=` in the project's .npmrc and an inherited
+#                    NPM_CONFIG_CACHE, so the directory setup-node restores
+#                    and saves is the one npm writes to
 
 set -euo pipefail
 
@@ -48,10 +49,14 @@ bun)
 	fi
 	;;
 npm)
-	# The environment outranks every .npmrc, so a project `cache=` setting
-	# cannot move the cache into the workspace or node_modules.
+	# The command line outranks the environment and every .npmrc, so neither
+	# a project `cache=` setting nor an inherited NPM_CONFIG_CACHE (the same
+	# setting; npm picks one by environment order) can move the cache. Both
+	# spellings are aligned too, for anything npm runs in turn.
 	if [[ -n "${NPM_CACHE_DIR:-}" ]]; then
+		unset NPM_CONFIG_CACHE
 		export npm_config_cache="$NPM_CACHE_DIR"
+		PM_INSTALL_FLAGS+=("--cache=$NPM_CACHE_DIR")
 	fi
 	# npm ci accepts either lockfile; npm-shrinkwrap.json wins when both exist.
 	if [[ "$FROZEN_LOCKFILE" == "true" && (-f "package-lock.json" || -f "npm-shrinkwrap.json") ]]; then

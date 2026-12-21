@@ -99,8 +99,12 @@ Node.js is downloaded.
 
 The npm cache holds npm's download cache in `$RUNNER_TEMP/lgtm-ci-npm-cache`,
 never `node_modules`, and replaces the implicit cache of `actions/setup-node`.
-The install is pinned to that directory, so a `cache=` line in the project's
-`.npmrc` cannot change what is saved. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+The install is pinned to that directory with `--cache`, so neither a `cache=`
+line in the project's `.npmrc` nor an inherited `NPM_CONFIG_CACHE` can change
+what is saved. The action also sets `npm_config_cache` and `NPM_CONFIG_CACHE`
+to that directory for later steps in the job, so a caller that sets
+`install-dependencies: "false"` and runs `npm ci` itself uses the restored
+cache. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `package-lock.json` and `npm-shrinkwrap.json` in
 `working-directory`, so jobs that differ in an option never share an entry.
 Without either lockfile the cache is skipped with a warning. `read-write`

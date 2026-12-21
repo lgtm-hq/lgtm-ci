@@ -47,6 +47,19 @@ _calls() {
 	assert_output $'ci --omit=dev --ignore-scripts\nci\ninstall --omit=dev'
 }
 
+@test "setup-package-manager: NPM_CACHE_DIR reaches npm as one --cache argument" {
+	mock_command_record npm
+	touch package.json package-lock.json
+	run env PACKAGE_MANAGER=npm OMIT_DEV=true IGNORE_SCRIPTS=false \
+		NPM_CACHE_DIR="$BATS_TEST_TMPDIR/pinned cache" bash "$SCRIPT"
+	assert_success
+	run env PACKAGE_MANAGER=npm FROZEN_LOCKFILE=false \
+		NPM_CACHE_DIR="$BATS_TEST_TMPDIR/pinned cache" bash "$SCRIPT"
+	assert_success
+	run _calls npm
+	assert_output "ci --omit=dev --cache=$BATS_TEST_TMPDIR/pinned cache"$'\n'"install --cache=$BATS_TEST_TMPDIR/pinned cache"
+}
+
 @test "setup-package-manager: an invalid option fails with exit 2 before npm runs" {
 	mock_command_record npm
 	touch package.json package-lock.json
@@ -160,4 +173,25 @@ _real_npm() {
 	assert_dir_exists "$BATS_TEST_TMPDIR/pinned-cache/_logs"
 	assert_file_not_exists node_modules/_logs
 	assert_file_not_exists node_modules/_cacache
+}
+
+# An inherited uppercase NPM_CONFIG_CACHE names the same npm setting as
+# npm_config_cache, and which one wins depends on environment order. The
+# install must still use NPM_CACHE_DIR, the directory setup-node saves.
+@test "setup-package-manager: NPM_CACHE_DIR outranks an inherited NPM_CONFIG_CACHE" {
+	command -v npm >/dev/null || skip "npm is not installed"
+	cp -R "$FIXTURE/." .
+	mock_command_record bun
+	local inherited="$BATS_TEST_TMPDIR/inherited-cache"
+	local option
+	for option in true false; do
+		run env PACKAGE_MANAGER=npm FROZEN_LOCKFILE="$option" \
+			NPM_CONFIG_CACHE="$inherited" NPM_CACHE_DIR="$BATS_TEST_TMPDIR/pinned-cache" npm_config_offline=true \
+			npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+			bash "$SCRIPT"
+		assert_success
+	done
+	assert_file_exists node_modules/runtime-dep/index.js
+	assert_dir_exists "$BATS_TEST_TMPDIR/pinned-cache/_logs"
+	assert_file_not_exists "$inherited"
 }

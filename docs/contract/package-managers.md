@@ -68,8 +68,9 @@ are in [Python on the runner](python.md).
 - **The surface owns the cache path.** It is never read from project
   config: a `.npmrc` with `cache=node_modules` would otherwise make a save
   archive the installed tree. The install is pinned to the cached path
-  through the environment (`npm_config_cache`), which outranks every
-  `.npmrc`.
+  with `--cache`, which outranks every `.npmrc` and an inherited
+  `NPM_CONFIG_CACHE`. Both spellings of the variable go to `GITHUB_ENV`, so
+  a later caller install uses the restored path too.
 - **Options are part of the key**, so two jobs that differ only in an install
   option never share an entry.
 - **Split restore and save.** `cache-mode` takes `read-write` (default),

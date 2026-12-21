@@ -13,6 +13,9 @@ setup() {
 	scrub_ci_step_env
 	save_path
 	unset FROZEN_LOCKFILE CACHE_DEPENDENCY_HASH
+	# Never write to a real runner's GITHUB_ENV from a test.
+	export GITHUB_ENV="$BATS_TEST_TMPDIR/github_env"
+	: >"$GITHUB_ENV"
 	mock_command_record bun "$BATS_TEST_TMPDIR/cache"
 	cd "$BATS_TEST_TMPDIR"
 }
@@ -229,6 +232,8 @@ OUT
 	assert_output "::warning title=setup-node::no package-lock.json or npm-shrinkwrap.json in working-directory; npm cache skipped"
 	run cat "$GITHUB_OUTPUT"
 	assert_output ""
+	run cat "$GITHUB_ENV"
+	assert_output ""
 	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
 	assert_output ""
 }
@@ -240,7 +245,7 @@ OUT
 	command -v npm >/dev/null || skip "npm is not installed"
 	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/npm-project/." .
 	printf 'cache=node_modules\n' >.npmrc
-	run npm config get cache
+	run env -u npm_config_cache -u NPM_CONFIG_CACHE npm config get cache
 	assert_output "$(pwd -P)/node_modules"
 	_npm_cache false false lockhash
 	assert_success
@@ -249,11 +254,35 @@ OUT
 	refute_output --partial node_modules
 }
 
+# With install-dependencies: "false" the action restores the cache but skips
+# its own install, so a later caller step running `npm ci` must find the
+# restored directory through the job environment. Both spellings are written:
+# GITHUB_ENV cannot unset an inherited NPM_CONFIG_CACHE, and npm may honour
+# either one when they disagree.
+@test "setup-node: the npm cache exports its directory for later caller installs" {
+	_npm_cache false false lockhash
+	assert_success
+	local pinned="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
+	run cat "$GITHUB_ENV"
+	assert_output "npm_config_cache=$pinned"$'\n'"NPM_CONFIG_CACHE=$pinned"
+	command -v npm >/dev/null || skip "npm is not installed"
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/npm-project/." .
+	printf 'cache=node_modules\n' >.npmrc
+	local exports=()
+	mapfile -t exports <"$GITHUB_ENV"
+	run env NPM_CONFIG_CACHE="$BATS_TEST_TMPDIR/inherited" "${exports[@]}" npm config get cache
+	assert_success
+	# npm collapses the doubled slash a trailing-slash TMPDIR leaves.
+	assert_output "${pinned//\/\//\/}"
+}
+
 @test "setup-node: the npm cache needs RUNNER_TEMP" {
 	run env -u RUNNER_TEMP STEP=npm-cache RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
 		OMIT_DEV=false IGNORE_SCRIPTS=false CACHE_DEPENDENCY_HASH=lockhash bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "RUNNER_TEMP"
 	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+	run cat "$GITHUB_ENV"
 	assert_output ""
 }
