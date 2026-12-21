@@ -1,0 +1,494 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Purpose: Python package-manager dispatch for setup-python.sh and
+# run-pytest.sh (#1972)
+#
+# Usage:
+#   source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
+#   manager=$(py_pm_validate) || exit $?
+#   py_pm_install "$manager"
+#   py_pm_has "$manager" pytest_cov || die "add pytest-cov to the lockfile"
+#   py_pm_exec "$manager" pytest tests
+#
+# The manager comes from $PYTHON_PACKAGE_MANAGER, never from PACKAGE_MANAGER:
+# that name selects the Node manager (scripts/ci/lib/node/pm.sh), and a job
+# that sets it for Node must not change how Python installs. Unset or empty
+# means uv, the default, so a caller that passes an empty input keeps uv;
+# whitespace, `auto` and unknown values exit 2. The manager is never
+# inferred from lockfiles (#181): a project with both a Pipfile.lock and a
+# uv.lock would switch installers and caches silently.
+#
+#   uv      install in setup-python.sh (uv sync --frozen, #1021)
+#           exec    uv run --frozen <bin>
+#   pipenv  install pipenv verify, then pipenv sync --dev
+#           exec    <venv>/bin/<bin>, never `pipenv run`
+#
+# uv's install stays in setup-python.sh's deps step, where the #1021
+# contract test pins it; py_pm_install handles every other manager.
+#
+# Pipenv state lives in one private directory per job, made by mktemp -d
+# (mode 0700) under $RUNNER_TEMP and handed to later steps as
+# $LGTM_CI_PYTHON_PM_HOME. A value that is not such a directory fails
+# closed, and no predictable path is ever trusted. tools/, venvs/ and
+# projects/ must be real directories directly inside it (no symlink), and
+# every path used under them must resolve to the same place with no
+# symlink on the way, checked again before each use, so a state directory
+# with one of them redirected elsewhere fails closed too. Inside it:
+#   tools/pipenv-<sha256>  Pipenv from scripts/ci/python-tools/pipenv/
+#                          requirements.txt, installed with --require-hashes
+#                          --only-binary :all:. The name is the lock's
+#                          sha256, so a changed pin always installs afresh.
+#   venvs/                 WORKON_HOME: every project environment
+#   projects/<sha256>      the environment set up for one project directory
+#                          (sha256 of its path). py_pm_venv reads only this,
+#                          never $VIRTUAL_ENV.
+# The interpreter is the uv-managed one `uv python find --system
+# --managed-python` resolves for $PYTHON_VERSION (py_pm_python), so no
+# active or checked-in venv is picked; setup-python's python-version step
+# reports the same interpreter, and the environment's Python version is
+# checked against it.
+#
+# Every pipenv call runs with a fixed environment: PIPENV_DONT_LOAD_ENV=1
+# so a .env file in the checkout cannot set the job's variables,
+# PIPENV_IGNORE_VIRTUALENVS=1 and no VIRTUAL_ENV so an active venv is never
+# reused, PIPENV_VENV_IN_PROJECT=0 so a checked-in .venv directory is never
+# used, PIPENV_PIPFILE at the install root so no parent Pipfile is found,
+# and PIPENV_SYSTEM unset so nothing installs into the interpreter itself.
+# Pipenv still follows a .venv file (a path or name inside it), so a .venv
+# file or symlink fails the install before Pipenv runs, and the environment
+# Pipenv reports must be a directory directly under venvs/ before it is
+# used or exported.
+
+[[ -n "${_LGTM_CI_PYTHON_PM_LOADED:-}" ]] && return 0
+readonly _LGTM_CI_PYTHON_PM_LOADED=1
+
+_PY_PM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly PY_PM_PIPENV_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/pipenv/requirements.txt"
+
+# Validate MANAGER (default $PYTHON_PACKAGE_MANAGER, unset or empty meaning
+# uv) and print the normalised name.
+# Usage: manager=$(py_pm_validate) || exit $?
+py_pm_validate() {
+	local manager="${1-${PYTHON_PACKAGE_MANAGER-}}"
+	case "${manager:-uv}" in
+	uv | pipenv)
+		printf '%s\n' "${manager:-uv}"
+		;;
+	auto)
+		echo "::error title=Unsupported package manager::package-manager: auto is not supported; name the manager that owns the lockfile (uv, pipenv)" >&2
+		return 2
+		;;
+	*)
+		printf '::error title=Unsupported package manager::Unsupported Python package manager: %q (expected uv, pipenv)\n' "$manager" >&2
+		return 2
+		;;
+	esac
+}
+
+# Check that the install root holds the files the manager installs from.
+# For pipenv both Pipfile and Pipfile.lock; a missing one fails naming any
+# other manager's files found there, since that usually means the wrong
+# package-manager or working-directory. Returns 2 on a missing file.
+# Usage: py_pm_require MANAGER [ROOT]
+py_pm_require() {
+	local manager="${1:?py_pm_require: manager required}" root="${2:-$PWD}"
+	local f missing=() others=()
+	case "$manager" in
+	uv) return 0 ;;
+	pipenv)
+		for f in Pipfile Pipfile.lock; do
+			[[ -f "${root}/${f}" ]] || missing+=("$f")
+		done
+		((${#missing[@]} == 0)) && return 0
+		for f in pyproject.toml uv.lock poetry.lock requirements.txt; do
+			[[ -f "${root}/${f}" ]] && others+=("$f")
+		done
+		local msg="package-manager: pipenv needs Pipfile and Pipfile.lock in ${root}; missing ${missing[*]}."
+		if ((${#others[@]} > 0)); then
+			msg+=" Found ${others[*]} there instead: set package-manager to the manager that owns those files, or commit a Pipfile.lock (pipenv lock)."
+		else
+			msg+=" Commit both (pipenv lock), or point working-directory at the directory that holds them."
+		fi
+		echo "::error title=Pipenv lockfile missing::${msg}" >&2
+		return 2
+		;;
+	*)
+		py_pm_validate "$manager" >/dev/null || return $?
+		;;
+	esac
+}
+
+# Print the lockfile that keys a manager's dependency cache.
+# Usage: py_pm_lockfile MANAGER
+py_pm_lockfile() {
+	case "${1:?py_pm_lockfile: manager required}" in
+	uv) echo "uv.lock" ;;
+	pipenv) echo "Pipfile.lock" ;;
+	*) py_pm_validate "$1" >/dev/null ;;
+	esac
+}
+
+# Print the cache key prefix for a manager. uv keeps its uv-v3 identity;
+# a new manager starts at v1 and bumps it when its cache layout changes.
+# Usage: py_pm_cache_prefix MANAGER
+py_pm_cache_prefix() {
+	case "${1:?py_pm_cache_prefix: manager required}" in
+	uv) echo "uv-v3" ;;
+	pipenv) echo "pipenv-v1" ;;
+	*) py_pm_validate "$1" >/dev/null ;;
+	esac
+}
+
+# Print the version of the manager lgtm-ci installs: uv's as found on PATH,
+# pipenv's from its hash-locked requirements file.
+# Usage: py_pm_tool_version MANAGER
+py_pm_tool_version() {
+	case "${1:?py_pm_tool_version: manager required}" in
+	uv) uv --version | awk '{print $2}' ;;
+	pipenv) sed -n 's/^pipenv==\([^ ]*\).*/\1/p' "$PY_PM_PIPENV_REQUIREMENTS" ;;
+	*) py_pm_validate "$1" >/dev/null ;;
+	esac
+}
+
+# Print a venv's executable directory (Scripts on Windows).
+# Usage: py_pm_venv_bin VENV
+py_pm_venv_bin() {
+	if [[ ! -d "$1/bin" && -d "$1/Scripts" ]]; then
+		printf '%s/Scripts\n' "$1"
+	else
+		printf '%s/bin\n' "$1"
+	fi
+}
+
+# Internal: print the path of executable NAME in VENV, NAME.exe when the
+# venv has one (Windows). Call it only once the venv exists.
+# Usage: _py_pm_venv_exe VENV NAME
+_py_pm_venv_exe() {
+	local dir
+	dir="$(py_pm_venv_bin "$1")"
+	if [[ -f "${dir}/$2.exe" ]]; then
+		printf '%s/%s.exe\n' "$dir" "$2"
+	else
+		printf '%s/%s\n' "$dir" "$2"
+	fi
+}
+
+# Internal: the sha256 of stdin, as lowercase hex.
+_py_pm_sha256() {
+	local sum
+	if command -v sha256sum >/dev/null 2>&1; then
+		sum="$(sha256sum)" || return 1
+	else
+		sum="$(shasum -a 256)" || return 1
+	fi
+	printf '%s\n' "${sum%% *}"
+}
+
+# Internal: true when DIR is a private state directory of this library: a
+# real directory (no symlink) named lgtm-ci-python-pm.*, owned by the
+# current user and closed to everyone else. Windows runners have no Unix
+# owner or mode to check.
+_py_pm_home_ok() {
+	local dir="$1"
+	[[ -n "$dir" && -d "$dir" && ! -L "$dir" && "${dir##*/}" == lgtm-ci-python-pm.* ]] || return 1
+	case "${OSTYPE:-}" in
+	msys* | cygwin* | win32*) return 0 ;;
+	esac
+	[[ -O "$dir" ]] || return 1
+	local mode
+	mode="$(ls -ld "$dir")" || return 1
+	[[ "$mode" == drwx------* ]]
+}
+
+# Internal: set LGTM_CI_PYTHON_PM_HOME to the job's private state directory,
+# making one under $RUNNER_TEMP when the job has none yet. A value that is
+# not a private directory of this library fails rather than being used.
+# Run it in the current shell, not in $(...).
+_py_pm_home() {
+	local home="${LGTM_CI_PYTHON_PM_HOME:-}" base
+	if [[ -n "$home" ]]; then
+		if ! _py_pm_home_ok "$home"; then
+			printf '::error title=Untrusted Pipenv state::LGTM_CI_PYTHON_PM_HOME=%q is not a private lgtm-ci-python-pm.* directory (a real directory, owned by this user, mode 0700); refusing to use it\n' "$home" >&2
+			return 1
+		fi
+	else
+		base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+		home="$(umask 077 && mktemp -d "${base%/}/lgtm-ci-python-pm.XXXXXXXX")" || return 1
+		chmod 700 "$home" || return 1
+	fi
+	home="$(cd "$home" && pwd -P)" || return 1
+	local sub
+	for sub in tools venvs projects; do
+		[[ -e "${home}/${sub}" || -L "${home}/${sub}" ]] || mkdir "${home}/${sub}" || return 1
+	done
+	_py_pm_state_ok "$home" || return 1
+	export LGTM_CI_PYTHON_PM_HOME="$home"
+}
+
+# Internal: true when DIR is a real directory (no symlink) whose physical
+# path is DIR itself, so no component on the way is a symlink.
+_py_pm_real_dir() {
+	[[ -d "$1" && ! -L "$1" && "$(cd "$1" 2>/dev/null && pwd -P)" == "$1" ]]
+}
+
+# Internal: check that tools/, venvs/ and projects/ are real directories
+# directly inside the canonical state directory HOME, failing naming the
+# first one that is not (a symlink to elsewhere, say).
+# Usage: _py_pm_state_ok [HOME]
+_py_pm_state_ok() {
+	local home="${1:-${LGTM_CI_PYTHON_PM_HOME:?}}" sub
+	for sub in tools venvs projects; do
+		if ! _py_pm_real_dir "${home}/${sub}"; then
+			printf '::error title=Untrusted Pipenv state::%q is not a real directory inside %q (a symlink or a path elsewhere); refusing to use it\n' "${home}/${sub}" "$home" >&2
+			return 1
+		fi
+	done
+}
+
+# Internal: an interpreter's full version (3.12.9).
+_py_pm_python_version() {
+	"$1" -I -c 'import platform; print(platform.python_version())' </dev/null
+}
+
+# Internal: a uv-managed interpreter, never one from $VIRTUAL_ENV or a .venv
+# in the checkout (--system), and no uv config from the checkout.
+# Usage: _py_pm_python [VERSION]
+_py_pm_python() {
+	env -u VIRTUAL_ENV uv python find --system --managed-python --no-config "$@"
+}
+
+# Print the interpreter a manager other than uv installs with: the
+# uv-managed one for $PYTHON_VERSION (any, when unset). setup-python's
+# python-version and deps steps both use it, so the version it reports is
+# the one the environment runs.
+# Usage: py=$(py_pm_python MANAGER)
+py_pm_python() {
+	local manager="${1:?py_pm_python: manager required}"
+	manager="$(py_pm_validate "$manager")" || return $?
+	if [[ "$manager" == uv ]]; then
+		echo "py_pm_python: uv finds its interpreter with uv python find" >&2
+		return 2
+	fi
+	_py_pm_python ${PYTHON_VERSION:+"$PYTHON_VERSION"}
+}
+
+# Print an interpreter's full version (3.12.9).
+# Usage: py_pm_python_version PYTHON
+py_pm_python_version() {
+	_py_pm_python_version "${1:?py_pm_python_version: interpreter required}"
+}
+
+# Internal: install Pipenv from the hash-locked requirements into
+# tools/pipenv-<sha256 of the lock> and set PY_PM_PIPENV to its executable.
+# A tool directory is reused only when its install finished for this exact
+# lock. Pipenv needs Python 3.11 or newer; an older project interpreter
+# gets a uv-managed 3.12 for the tool.
+# Usage: _py_pm_pipenv_tool PROJECT_PYTHON
+_py_pm_pipenv_tool() {
+	local project_py="$1" sum tool py marker
+	sum="$(_py_pm_sha256 <"$PY_PM_PIPENV_REQUIREMENTS")" || return 1
+	_py_pm_state_ok || return 1
+	tool="${LGTM_CI_PYTHON_PM_HOME:?}/tools/pipenv-${sum}"
+	marker="${tool}/.lgtm-ci-installed"
+	# An existing tool directory and marker are reused only as real
+	# directory and file, never through a symlink.
+	if [[ -L "$tool" ]] || { [[ -e "$tool" ]] && ! _py_pm_real_dir "$tool"; } ||
+		[[ -L "$marker" || (-e "$marker" && ! -f "$marker") ]]; then
+		printf '::error title=Untrusted Pipenv state::%q is not a Pipenv install lgtm-ci made (a symlink or not a real directory); refusing to use it\n' "$tool" >&2
+		return 1
+	fi
+	if [[ "$(cat "$marker" 2>/dev/null)" != "$sum" ]]; then
+		py="$project_py"
+		if ! "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' </dev/null; then
+			uv python install 3.12 >&2 || return 1
+			py="$(_py_pm_python 3.12)" || return 1
+		fi
+		echo "Installing pipenv $(py_pm_tool_version pipenv) from its hash-locked requirements..."
+		rm -rf "$tool"
+		uv venv --quiet --no-config --clear --python "$py" "$tool" || return 1
+		# verified-by: --require-hashes checks every wheel against the sha256 committed in requirements.txt
+		uv pip install --quiet --no-config --python "$(_py_pm_venv_exe "$tool" python)" \
+			--require-hashes --only-binary :all: -r "$PY_PM_PIPENV_REQUIREMENTS" || return 1
+		printf '%s\n' "$sum" >"${tool}/.lgtm-ci-installed"
+	fi
+	# Only now that the venv exists: Windows venvs use Scripts/, not bin/.
+	PY_PM_PIPENV="$(_py_pm_venv_exe "$tool" pipenv)"
+	if ! _py_pm_real_dir "${PY_PM_PIPENV%/*}" || [[ -L "$PY_PM_PIPENV" || ! -f "$PY_PM_PIPENV" || ! -x "$PY_PM_PIPENV" ]]; then
+		echo "::error title=Pipenv missing::The hash-locked install left no pipenv executable in ${tool}" >&2
+		return 1
+	fi
+}
+
+# Internal: run pipenv for the project at $PWD with the fixed environment
+# described at the top of this file.
+_py_pm_pipenv() {
+	env -u VIRTUAL_ENV -u PIPENV_SYSTEM -u PIPENV_ACTIVE -u PIPENV_PYTHON \
+		-u PIPENV_CUSTOM_VENV_NAME \
+		PIPENV_DONT_LOAD_ENV=1 PIPENV_IGNORE_VIRTUALENVS=1 PIPENV_NOSPIN=1 \
+		PIPENV_YES=1 PIPENV_VENV_IN_PROJECT=0 PIPENV_PIPFILE="${PWD}/Pipfile" \
+		WORKON_HOME="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" \
+		"$PY_PM_PIPENV" "$@"
+}
+
+# Internal: fail when $PWD/.venv is a file or symlink. Pipenv reads a
+# path or a name from a .venv file even with PIPENV_VENV_IN_PROJECT=0 and
+# would build the environment wherever it points.
+_py_pm_reject_venv_pointer() {
+	if [[ -L .venv || (-e .venv && ! -d .venv) ]]; then
+		echo "::error title=Project .venv pointer::${PWD}/.venv is a file or symlink, which Pipenv follows to choose the environment. lgtm-ci keeps Pipenv environments in its own job directory; remove .venv from the checkout." >&2
+		return 2
+	fi
+}
+
+# Internal: print VENV's physical path when it is a real directory
+# directly under the job's venvs/ (no symlink on the way, venvs/ itself
+# included) whose bin/ (Scripts/) is a real directory inside it, else fail
+# naming it. Files in bin/, such as python linking to the interpreter, are
+# not checked.
+# Usage: _py_pm_owned_venv VENV
+_py_pm_owned_venv() {
+	local venv="$1" root="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" real bin
+	_py_pm_state_ok || return 1
+	if [[ -n "$venv" && -d "$venv" && ! -L "$venv" ]]; then
+		real="$(cd "$venv" && pwd -P)" || return 1
+		if [[ "$real" == "${root}/"* && "${real#"${root}/"}" != */* ]] && _py_pm_real_dir "$real"; then
+			bin="$(py_pm_venv_bin "$real")"
+			if _py_pm_real_dir "$bin"; then
+				printf '%s\n' "$real"
+				return 0
+			fi
+			printf '::error title=Pipenv environment outside the job directory::%q is not a real directory inside %q (a symlink or missing); refusing to use it\n' "$bin" "$real" >&2
+			return 1
+		fi
+	fi
+	printf '::error title=Pipenv environment outside the job directory::%q is not an environment lgtm-ci created under %s; refusing to use it\n' "$venv" "$root" >&2
+	return 1
+}
+
+# Internal: the projects/ record of project directory DIR.
+_py_pm_record() {
+	printf '%s/projects/%s\n' "${LGTM_CI_PYTHON_PM_HOME:?}" "$(printf '%s' "$1" | _py_pm_sha256)"
+}
+
+# Install the project's locked dependencies at $PWD and set PY_PM_VENV to
+# the environment they went into. Not for uv (see the top of this file).
+# Usage: py_pm_install MANAGER
+py_pm_install() {
+	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp
+	case "$manager" in
+	pipenv)
+		py_pm_require pipenv || return $?
+		_py_pm_reject_venv_pointer || return $?
+		_py_pm_home || return 1
+		py="$(py_pm_python "$manager")" || return 1
+		_py_pm_pipenv_tool "$py" || return 1
+		echo "Checking Pipfile.lock against Pipfile with pipenv verify..."
+		_py_pm_pipenv verify || return 1
+		echo "Installing dependencies with pipenv sync --dev..."
+		_py_pm_pipenv sync --dev --python "$py" || return 1
+		venv="$(_py_pm_pipenv --venv)" || return 1
+		PY_PM_VENV="$(_py_pm_owned_venv "$venv")" || return 1
+		want="$(_py_pm_python_version "$py")" || return 1
+		got="$(_py_pm_python_version "$(_py_pm_venv_exe "$PY_PM_VENV" python)")" || return 1
+		if [[ "$want" != "$got" ]]; then
+			echo "::error title=Pipenv interpreter mismatch::The Pipenv environment runs Python ${got}, not the requested ${want} (${py})" >&2
+			return 1
+		fi
+		_py_pm_state_ok || return 1
+		record="$(_py_pm_record "$(pwd -P)")" || return 1
+		if [[ -L "$record" || (-e "$record" && ! -f "$record") ]]; then
+			printf '::error title=Untrusted Pipenv state::%q is not a record lgtm-ci wrote; refusing to use it\n' "$record" >&2
+			return 1
+		fi
+		# A fresh temporary file, so nothing planted at a fixed name is
+		# followed.
+		tmp="$(umask 077 && mktemp "${record%/*}/.record.XXXXXXXX")" || return 1
+		printf '%s\n' "$PY_PM_VENV" >"$tmp" && mv -f "$tmp" "$record"
+		;;
+	uv)
+		echo "py_pm_install: uv installs through setup-python.sh's deps step" >&2
+		return 2
+		;;
+	*)
+		py_pm_validate "$manager" >/dev/null || return $?
+		;;
+	esac
+}
+
+# Print the environment setup-python made for the project at $PWD: the
+# nearest directory upwards with a Pipfile, as Pipenv finds it, looked up
+# in the job's projects/ records. $VIRTUAL_ENV is never consulted, so
+# another project's or an unrelated venv cannot stand in.
+# Usage: venv=$(py_pm_venv MANAGER)
+py_pm_venv() {
+	local manager="${1:?py_pm_venv: manager required}" dir record
+	manager="$(py_pm_validate "$manager")" || return $?
+	if [[ "$manager" == uv ]]; then
+		echo "py_pm_venv: uv runs through uv run --frozen and has no environment here" >&2
+		return 2
+	fi
+	local hint="run setup-python with package-manager: ${manager} and this working-directory first"
+	if [[ -z "${LGTM_CI_PYTHON_PM_HOME:-}" ]]; then
+		echo "::error title=No Python environment::No ${manager} environment found; ${hint}" >&2
+		return 1
+	fi
+	_py_pm_home || return 1
+	dir="$(pwd -P)"
+	while [[ ! -f "${dir}/Pipfile" ]]; do
+		if [[ -z "$dir" || "$dir" == / ]]; then
+			echo "::error title=No Python environment::No Pipfile in $(pwd -P) or above; ${hint}" >&2
+			return 1
+		fi
+		dir="${dir%/*}"
+		dir="${dir:-/}"
+	done
+	_py_pm_state_ok || return 1
+	record="$(_py_pm_record "$dir")" || return 1
+	if [[ ! -f "$record" || -L "$record" ]]; then
+		echo "::error title=No Python environment::No ${manager} environment for ${dir}; ${hint}" >&2
+		return 1
+	fi
+	_py_pm_owned_venv "$(cat "$record")"
+}
+
+# Run an executable installed in the project environment, keeping its exit
+# status. uv goes through `uv run --frozen`; other managers run the file in
+# the venv directly, so no manager re-reads .env or re-resolves anything.
+# Usage: py_pm_exec MANAGER BIN [ARGS...]
+py_pm_exec() {
+	local manager="${1:?py_pm_exec: manager required}" bin="${2:?py_pm_exec: binary required}"
+	shift 2
+	local venv exe
+	py_pm_validate "$manager" >/dev/null || return $?
+	if [[ "$manager" == uv ]]; then
+		uv run --frozen "$bin" "$@"
+		return
+	fi
+	venv="$(py_pm_venv "$manager")" || return 1
+	exe="$(_py_pm_venv_exe "$venv" "$bin")"
+	if [[ ! -x "$exe" ]]; then
+		echo "::error title=Missing executable::${bin} is not installed in the ${manager} environment (${venv}); add it to the lockfile" >&2
+		return 127
+	fi
+	VIRTUAL_ENV="$venv" PATH="${exe%/*}:${PATH}" "$exe" "$@"
+}
+
+# Check whether a module is importable in the project environment. Returns
+# 0 when present, 1 when absent, 2 on a contract violation.
+# Usage: py_pm_has MANAGER MODULE
+py_pm_has() {
+	local manager="${1:?py_pm_has: manager required}" module="${2:?py_pm_has: module required}" venv
+	if [[ ! "$module" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$ ]]; then
+		echo "py_pm_has: not a module name: $module" >&2
+		return 2
+	fi
+	py_pm_validate "$manager" >/dev/null || return $?
+	if [[ "$manager" == uv ]]; then
+		uv run --frozen python -c "import ${module}" 2>/dev/null
+		return
+	fi
+	venv="$(py_pm_venv "$manager")" || return 2
+	"$(_py_pm_venv_exe "$venv" python)" -I -c \
+		'import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)' \
+		"$module" </dev/null 2>/dev/null
+}

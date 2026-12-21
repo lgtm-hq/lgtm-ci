@@ -6,22 +6,40 @@ Every tool that a script under `scripts/ci` installs (osv-scanner, syft,
 cargo-nextest, cargo-llvm-cov, cross, cargo-xwin, cargo-binstall, bats-core and
 its helper libraries, kcov, the Claude Code / Codex / Cursor review CLIs,
 lintro) is
-pinned in exactly one place, `scripts/ci/versions.env`, and every direct
+pinned in exactly one place, `scripts/ci/versions.env` (Pipenv, below, in its
+own hash-locked requirements file), and every direct
 download or clone is verified against a value committed next to that pin
 (#1096). Block-mode egress constrains where bytes come from; the committed
 digest decides what they are.
 
 <!-- markdownlint-disable MD013 MD060 -- wide pin reference table -->
 
-| Tool                                                                                | Pin                            | Content check at install time                                                       |
-| ----------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
-| osv-scanner, syft, cargo-nextest, cargo-llvm-cov, cross, cargo-xwin, cargo-binstall | `DEFAULT_<TOOL>_VERSION`       | release asset sha256 equals `DEFAULT_<TOOL>_SHA256_<PLATFORM>`                      |
-| bats-core, bats-support, bats-assert, bats-file, kcov                               | `DEFAULT_<TOOL>_VERSION`       | clone `HEAD` equals `DEFAULT_<TOOL>_COMMIT`                                         |
-| Claude Code, Codex                                                                  | `DEFAULT_<TOOL>_VERSION`       | `npm ci` from `scripts/ci/ai-review-cli/<cli>/package-lock.json` (integrity-pinned) |
-| Cursor agent                                                                        | `DEFAULT_CURSOR_AGENT_VERSION` | tarball sha256 equals `DEFAULT_CURSOR_AGENT_SHA256_<ARCH>`                          |
-| lintro                                                                              | `DEFAULT_LINTRO_VERSION`       | PyPI version pin; registry-side hashes (allowlisted, see below)                     |
+| Tool                                                                                | Pin                                               | Content check at install time                                                       |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| osv-scanner, syft, cargo-nextest, cargo-llvm-cov, cross, cargo-xwin, cargo-binstall | `DEFAULT_<TOOL>_VERSION`                          | release asset sha256 equals `DEFAULT_<TOOL>_SHA256_<PLATFORM>`                      |
+| bats-core, bats-support, bats-assert, bats-file, kcov                               | `DEFAULT_<TOOL>_VERSION`                          | clone `HEAD` equals `DEFAULT_<TOOL>_COMMIT`                                         |
+| Claude Code, Codex                                                                  | `DEFAULT_<TOOL>_VERSION`                          | `npm ci` from `scripts/ci/ai-review-cli/<cli>/package-lock.json` (integrity-pinned) |
+| Cursor agent                                                                        | `DEFAULT_CURSOR_AGENT_VERSION`                    | tarball sha256 equals `DEFAULT_CURSOR_AGENT_SHA256_<ARCH>`                          |
+| lintro                                                                              | `DEFAULT_LINTRO_VERSION`                          | PyPI version pin; registry-side hashes (allowlisted, see below)                     |
+| Pipenv (`package-manager: pipenv`)                                                  | `scripts/ci/python-tools/pipenv/requirements.txt` | `--require-hashes --only-binary :all:` against the committed sha256 of every wheel  |
 
 <!-- markdownlint-enable MD013 MD060 -->
+
+Pipenv is the one tool pinned outside `versions.env`, because its
+dependencies need pins too (#1972). `requirements.in` names the Pipenv
+version and `--only-binary :all:`; `requirements.txt` beside it is compiled
+from it with `uv pip compile --generate-hashes` (the exact command is in its
+header, in the `--option=value` form Renovate can parse) and pins Pipenv and
+every dependency to one version with sha256 hashes.
+`scripts/ci/lib/python/pm.sh` installs it with
+`--require-hashes --only-binary :all:` into a directory named after the
+lock's sha256, inside a private per-job directory it makes with `mktemp -d`
+under `RUNNER_TEMP`. A changed or unlisted wheel fails the install, no source
+build runs, and no pre-existing file at a predictable path is ever run. There
+is no caller input for another Pipenv version. Renovate's `pip-compile`
+manager bumps the pin and recompiles the hashes in one pull request, and
+`tests/python/test_pipenv_requirements.py` fails on any unhashed or unpinned
+line and on a header Renovate cannot parse.
 
 Verification is implemented once, in `scripts/ci/lib/supply_chain.sh`, and
 fails closed:

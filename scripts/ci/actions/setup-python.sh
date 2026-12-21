@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Setup Python environment with uv
+# Purpose: Setup Python environment with uv, or Pipenv on a uv-installed
+# interpreter
 #
 # Required environment variables:
 #   STEP - Which step to run: uv-version, python-install, python-version, deps, or prune
-#   PYTHON_VERSION - Python version to install (required for python-install step)
+#   PYTHON_VERSION - Python version to install (required for python-install
+#                    step); under pipenv it also picks the interpreter the
+#                    python-version and deps steps use
 #
 # Optional environment variables:
-#   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full")
+#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv; checked
+#                            before any step runs (scripts/ci/lib/python/pm.sh,
+#                            #1972)
+#   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full");
+#            uv only, a non-empty value fails under any other manager
 #   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
 #   CACHE_OS, CACHE_ARCH - Runner OS and architecture for the cache (python-install)
 #
@@ -21,13 +28,26 @@
 # committed lockfile verbatim, so only the groups being installed are ever
 # fetched. Keeping the lockfile current is the consumer's job (`uv lock
 # --check` in its own CI).
+#
+# Under pipenv the deps step runs `pipenv verify` and `pipenv sync --dev`
+# into a venv in the job's private state directory under RUNNER_TEMP
+# (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
+# run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
+# the outputs package-manager, package-manager-version, run-prefix and
+# venv-path. The interpreter still comes from `uv python install`; the
+# python-version step reports the uv-managed interpreter for PYTHON_VERSION
+# that deps installs with (py_pm_python), not whatever `uv python find`
+# picks in the checkout. The other steps are the same for both.
 
 set -euo pipefail
 
 # shellcheck source=../lib/github/output.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
+# shellcheck source=../lib/python/pm.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
 
 : "${STEP:?STEP is required}"
+PY_PM="$(py_pm_validate)" || exit $?
 
 case "$STEP" in
 uv-version)
@@ -64,14 +84,39 @@ python-version)
 	# `uv run` locks and syncs the project first, which on a cold cache
 	# re-resolves a stale lock (the #1021 failure) before any install step.
 	# Ask uv for the interpreter instead and query it directly.
-	version=$("$(uv python find)" --version | awk '{print $2}')
+	if [[ "$PY_PM" == "uv" ]]; then
+		version=$("$(uv python find)" --version | awk '{print $2}')
+	else
+		# The uv-managed interpreter the deps step installs with, never a
+		# checked-in .venv or an active VIRTUAL_ENV (pm.sh).
+		python="$(py_pm_python "$PY_PM")"
+		version="$(py_pm_python_version "$python")"
+	fi
 	set_github_output version "$version"
 	echo "Python version: $version"
 	;;
 
 deps)
 	: "${EXTRAS:=}"
-	if [[ -f "pyproject.toml" ]] || [[ -f "uv.lock" ]]; then
+	if [[ "$PY_PM" != "uv" ]]; then
+		if [[ -n "${EXTRAS//[ ,]/}" ]]; then
+			echo "::error title=Extras not supported::install-extras is uv-only; with package-manager: ${PY_PM} put the packages in the lockfile instead" >&2
+			exit 2
+		fi
+		py_pm_install "$PY_PM"
+		# run-pytest finds this project's venv through the private state
+		# directory, never through VIRTUAL_ENV.
+		set_github_env LGTM_CI_PYTHON_PM_HOME "$LGTM_CI_PYTHON_PM_HOME"
+		# Later steps run the venv's executables as they are: run-prefix is
+		# empty because the venv is on PATH.
+		set_github_env VIRTUAL_ENV "$PY_PM_VENV"
+		add_github_path "$(py_pm_venv_bin "$PY_PM_VENV")"
+		set_github_output package-manager "$PY_PM"
+		set_github_output package-manager-version "$(py_pm_tool_version "$PY_PM")"
+		set_github_output run-prefix ""
+		set_github_output venv-path "$PY_PM_VENV"
+		echo "${PY_PM} environment: $PY_PM_VENV"
+	elif [[ -f "pyproject.toml" ]] || [[ -f "uv.lock" ]]; then
 		# In a uv workspace the lockfile lives at the workspace root, which
 		# may be an ancestor of working-directory; look upwards before
 		# deciding there is no lock.

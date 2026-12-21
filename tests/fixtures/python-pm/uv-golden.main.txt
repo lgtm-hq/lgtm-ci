@@ -1,0 +1,161 @@
+=== uv-version
+--- status 0
+--- log
+uv version: 0.14.0
+--- uv
+--version
+--- output
+version=0.14.0
+--- env
+--- path
+=== python-install
+--- status 0
+--- log
+Python 3.12 installed
+--- uv
+python install 3.12
+--- output
+platform=Linux-X64-ubuntu24
+--- env
+--- path
+=== python-version
+--- status 0
+--- log
+Python version: 3.12.9
+--- uv
+python find
+--- output
+version=3.12.9
+--- env
+--- path
+=== deps-lock
+--- status 0
+--- log
+Installing dependencies with uv sync --frozen...
+--- uv
+sync --frozen
+--- output
+--- env
+--- path
+=== deps-extras
+--- status 0
+--- log
+Installing dependencies with uv sync --frozen...
+--- uv
+sync --frozen --extra dev --extra full
+--- output
+--- env
+--- path
+=== deps-no-lock
+--- status 0
+--- log
+::warning title=uv.lock missing::No uv.lock found; resolving dependencies in CI. Commit uv.lock for frozen installs.
+Installing dependencies with uv sync --frozen...
+--- uv
+lock
+sync --frozen
+--- output
+--- env
+--- path
+=== deps-requirements
+--- status 0
+--- log
+Installing from requirements.txt...
+--- uv
+pip install -r requirements.txt
+--- output
+--- env
+--- path
+=== deps-pipfile-only
+--- status 0
+--- log
+No dependency file found, skipping install
+--- uv
+--- output
+--- env
+--- path
+=== deps-none
+--- status 0
+--- log
+No dependency file found, skipping install
+--- uv
+--- output
+--- env
+--- path
+=== prune
+--- status 0
+--- log
+
+--- uv
+cache prune --ci
+--- output
+--- env
+--- path
+=== unknown-step
+--- status 1
+--- log
+Unknown step: nope
+--- uv
+--- output
+--- env
+--- path
+=== pytest-setup
+--- status 0
+--- log
+[INFO] Checking pytest installation...
+[SUCCESS] pytest setup complete
+--- uv
+run --frozen python -c import pytest; import pytest_jsonreport
+run --frozen python -c import pytest_cov
+--- output
+--- env
+--- path
+=== pytest-setup-missing
+--- status 0
+--- log
+[INFO] Checking pytest installation...
+[INFO] Installing pytest and pytest-json-report...
+[INFO] Installing pytest-cov...
+[SUCCESS] pytest setup complete
+--- uv
+run --frozen python -c import pytest; import pytest_jsonreport
+pip install pytest pytest-json-report
+run --frozen python -c import pytest_cov
+pip install pytest-cov
+--- output
+--- env
+--- path
+=== pytest-run
+--- status 0
+--- log
+run-pytest: added --junitxml=<case>/temp/<junit>/junit.xml to show expected-failure reasons (set junit-reasons: false to turn this off)
+[INFO] Running pytest with args: --junitxml=<case>/temp/<junit>/junit.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results.json --cov --cov-report=term --cov-report=xml:coverage.xml -m not slow
+run-pytest: no report at <case>/temp/<junit>/junit.xml; the project's own JUnit setting took over or pytest stopped early, so expected failures keep the JSON report's reasons
+--- uv
+run --frozen pytest --junitxml=<case>/temp/<junit>/junit.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results.json --cov --cov-report=term --cov-report=xml:coverage.xml -m not slow
+--- output
+exit-code=0
+--- env
+--- path
+=== pytest-run-fails
+--- status 1
+--- log
+run-pytest: added --junitxml=<case>/temp/<junit>/junit.xml to show expected-failure reasons (set junit-reasons: false to turn this off)
+[INFO] Running pytest with args: --junitxml=<case>/temp/<junit>/junit.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results.json
+run-pytest: no report at <case>/temp/<junit>/junit.xml; the project's own JUnit setting took over or pytest stopped early, so expected failures keep the JSON report's reasons
+--- uv
+run --frozen pytest --junitxml=<case>/temp/<junit>/junit.xml -o junit_family=xunit1 tests --json-report --json-report-file=pytest-results.json
+--- output
+exit-code=1
+--- env
+--- path
+=== cache keys
+        key: uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ inputs.python-version }}-
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
+        key: uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ inputs.python-version }}-
+          uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
+          key: uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{
+            uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-
+            uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-

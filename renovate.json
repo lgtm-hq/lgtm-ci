@@ -14,6 +14,16 @@
     "**/tests/**",
     "**/__fixtures__/**"
   ],
+  "pip-compile": {
+    "description": "Hash-locked Pipenv for package-manager: pipenv (#1972): bump the pin in requirements.in and recompile every hash in requirements.txt in one pull request.",
+    "managerFilePatterns": [
+      "/^scripts/ci/python-tools/pipenv/requirements\\.txt$/"
+    ]
+  },
+  "pip_requirements": {
+    "description": "Off: the only requirements file outside tests is the pip-compile lock above, which must never be bumped one package at a time.",
+    "enabled": false
+  },
   "customManagers": [
     {
       "customType": "regex",
