@@ -207,7 +207,14 @@ match_annotation_signature() {
 # always the prepare job's agent label. The aggregate's annotations must be
 # exactly the two gate messages (prepare_gate_annotations), and the candidate
 # must change no watched path against its merge base (prepare_gate_unchanged:
-# workflows, actions, the aggregate's step scripts and the classifier). A
+# workflows, actions, the aggregate's step scripts and the classifier).
+# reusable-test-python.yml's gate steps sit in its `Collect Python Results`
+# job (#1982), excused by the same rule; its shell-only `Aggregate Python
+# Results` job (results_gate_shape) is excused only when exactly one job of
+# the same caller is that collect job, failed with the prepare-gate shape,
+# its own name is unique in the run, and its annotations are exactly the
+# collection message (results_gate_annotations). It carries no label either,
+# and its annotation read counts toward the same budget. A
 # job's id is its check-run id, and the annotations endpoint is served by
 # api.github.com, which the external-canary egress preset already allows.
 # Any other failed step, several failed steps in one job, an annotation API
@@ -217,7 +224,8 @@ infra_signature_reason() {
 	local workflow="${2:?}" plan kind id step label labels="" fetches=0 signatures=0 status=0 sigf annf cause
 	local unchanged=no
 	plan="$(jq -r -s --arg workflow "$workflow" --arg gate "${CANARY_PREPARE_GATE_STEP:?}" \
-		--arg matrix "${INFRA_HR_MATRIX_STEP:?}" "${INFRA_HR_SHAPE_JQ}${CANARY_PREPARE_GATE_JQ:?}"'
+		--arg matrix "${INFRA_HR_MATRIX_STEP:?}" --arg rgate "${CANARY_RESULTS_GATE_STEP:?}" \
+		"${INFRA_HR_SHAPE_JQ}${CANARY_PREPARE_GATE_JQ:?}${CANARY_RESULTS_GATE_JQ:?}"'
 		[.[] | .jobs[]] as $jobs
 		| [$jobs[] | select(.conclusion == "failure")] as $failed
 		| [$ARGS.positional[] | split("\t") | select(.[0] == $workflow)] as $downstream
@@ -228,6 +236,7 @@ infra_signature_reason() {
 			$failed[] | . as $job | [(.steps // [])[] | select(.conclusion == "failure")] as $steps
 			| (first(hr_agent_shape) // null) as $hr
 			| (first(prepare_gate_shape) // null) as $agg
+			| (first(results_gate_shape) // null) as $rg
 			| if $hr != null and $hr[0] == "agent-startup" and ($job.id | type) == "number" then
 				["agent-startup", ($job.id | tostring), ($hr[1:] | map(tostring) | join(","))] | join("\t")
 			# The aggregate is excused only when its name is unique in the run
@@ -239,6 +248,15 @@ infra_signature_reason() {
 					| length == 1 and (.[0].conclusion == "failure") and ((.[0].id | type) == "number")
 					and (((.[0] | first(hr_agent_shape)) // null) as $ps | $ps != null and $ps[0] == "agent-startup")) then
 				["prepare-gate", ($job.id | tostring), $agg[1]] | join("\t")
+			# The shell-only results gate is excused only next to exactly one
+			# collect job of its caller with the prepare-gate shape; that job
+			# plans as prepare-gate above, or the whole run is invalid.
+			elif $rg != null and ($job.id | type) == "number"
+				and ([$jobs[] | select(.name == $job.name)] | length) == 1
+				and ([$jobs[] | select(.name == ($rg + " / Collect Python Results"))]
+					| length == 1 and (.[0].conclusion == "failure")
+					and (((.[0] | first(prepare_gate_shape)) // null) != null)) then
+				["results-gate", ($job.id | tostring), "Python"] | join("\t")
 			elif ($steps | length) != 1 then "invalid"
 			elif any($downstream[]; .[1] == $job.name and .[2] == $steps[0].name)
 				and ($job.id | type) == "number" then
@@ -273,6 +291,17 @@ infra_signature_reason() {
 			# signature job.
 			if ! fixture_api -X GET "repos/${FIXTURE_REPO}/check-runs/${id}/annotations?per_page=50" --paginate >"$annf" ||
 				! prepare_gate_annotations <"$annf"; then
+				status=1
+			elif [[ "$unchanged" != yes ]]; then
+				if prepare_gate_unchanged; then unchanged=yes; else status=1; fi
+			fi
+			continue
+		fi
+		if [[ "$kind" == results-gate ]]; then
+			# Exactly the collection message and at most one exit line, then
+			# the same once-per-classification changed-files check.
+			if ! fixture_api -X GET "repos/${FIXTURE_REPO}/check-runs/${id}/annotations?per_page=50" --paginate >"$annf" ||
+				! results_gate_annotations <"$annf"; then
 				status=1
 			elif [[ "$unchanged" != yes ]]; then
 				if prepare_gate_unchanged; then unchanged=yes; else status=1; fi

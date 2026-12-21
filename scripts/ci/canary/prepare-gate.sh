@@ -25,7 +25,8 @@
 # request head, so the file rule narrows the excuse; it is not a trust
 # boundary.
 
-# Keep in step with the aggregate job of reusable-test-python.yml,
+# Keep in step with the collect job of reusable-test-python.yml (`Collect
+# Python Results`, job id aggregate, #1982) and the aggregate job of
 # reusable-rust-test.yml, reusable-rust-test-run.yml, reusable-test-node.yml,
 # reusable-test-node-run.yml and reusable-test-node-custom.yml; a test pins
 # the step order, both gate steps (condition and body) and the job's
@@ -35,12 +36,15 @@ CANARY_PREPARE_GATE_MESSAGE="Matrix preparation concluded 'failure'; failing the
 
 # The scripts behind the steps an excused aggregate job runs (harden-runner
 # and its verify step, the egress-preset step, both gate steps, the recheck
-# step) in the six reusable test workflows. Those steps run only inline code,
-# generated from these sources by sync_inline_blocks.py, and the pinned
-# harden-runner action; they use no local action and source nothing. A test
-# derives this list from the six workflows and fails when it is out of date.
+# step) in the six reusable test workflows, and behind the one step of
+# reusable-test-python.yml's shell-only results gate (#1982). Those steps run
+# only inline code, generated from these sources by sync_inline_blocks.py,
+# and the pinned harden-runner action; they use no local action and source
+# nothing. A test derives this list from the six workflows and fails when it
+# is out of date.
 CANARY_PREPARE_GATE_STEP_SCRIPTS=(
 	scripts/ci/bootstrap/fail-unknown-egress-preset.sh
+	scripts/ci/bootstrap/python-results-gate.sh
 	scripts/ci/bootstrap/recheck-harden-runner-agent.sh
 	scripts/ci/bootstrap/verify-harden-runner-agent.sh
 )
@@ -80,7 +84,9 @@ CANARY_PREPARE_GATE_MAX_COMMITS=250
 #     (`.`), or null. The one name that differs: `Aggregate Node.js Results`
 #     pairs with `Prepare Node Matrix`. The six reusables have no other pair.
 #   prepare_gate_shape: on one job object, [caller, family] when the job is
-#     `<caller> / Aggregate <family> Results` of a known family and its steps,
+#     `<caller> / Aggregate <family> Results` or `<caller> / Collect <family>
+#     Results` (reusable-test-python.yml's credentialed job, #1982) of a
+#     known family and its steps,
 #     in number order, are exactly
 #       Set up job, Pre Harden runner, Harden runner, Verify harden-runner
 #       agent (all success), Fail on unknown egress-preset (skipped), the
@@ -97,7 +103,7 @@ def prepare_gate_shape:
 	(.name // null) as $n
 	| [(.steps // [])[]] as $raw
 	| ((if ($n | type) == "string" then
-		first($n | capture("^(?<caller>[^\t\n]+) / Aggregate (?<family>[^/\t\n]+) Results$"))
+		first($n | capture("^(?<caller>[^\t\n]+) / (?:Aggregate|Collect) (?<family>[^/\t\n]+) Results$"))
 		else null end) // null) as $m
 	| if $m != null and ($m.family | prepare_gate_family) != null
 		and all($raw[]; (.number | type) == "number" and (.name | type) == "string")
@@ -113,6 +119,32 @@ def prepare_gate_shape:
 		then [$m.caller, $m.family] else empty end
 	else empty end;'
 
+# reusable-test-python.yml splits its aggregate job (#1982): the
+# credentialed `Collect Python Results` job holds the gate steps above, and
+# the shell-only `Aggregate Python Results` job (aggregate-gate, the
+# required check) fails because it did. Keep in step with that job and
+# scripts/ci/bootstrap/python-results-gate.sh; a test pins both.
+CANARY_RESULTS_GATE_STEP='Fail if validation or collection did not succeed'
+CANARY_RESULTS_GATE_MESSAGE="Python result collection concluded 'failure'; failing the check."
+
+# jq def, used with --arg rgate CANARY_RESULTS_GATE_STEP:
+#   results_gate_shape: on one job object, the caller when the job is
+#     `<caller> / Aggregate Python Results` and its steps, in number order,
+#     are exactly Set up job (success), the results gate ($rgate, failure)
+#     and Complete job (success); nothing for any other job.
+# shellcheck disable=SC2016 # $n, $m, $raw and $rgate are jq variables.
+CANARY_RESULTS_GATE_JQ='def results_gate_shape:
+	(.name // null) as $n
+	| [(.steps // [])[]] as $raw
+	| ((if ($n | type) == "string" then
+		first($n | capture("^(?<caller>[^\t\n]+) / Aggregate Python Results$"))
+		else null end) // null) as $m
+	| if $m != null
+		and all($raw[]; (.number | type) == "number" and (.name | type) == "string")
+		and ($raw | sort_by(.number) | map([.name, .conclusion]))
+			== [["Set up job", "success"], [$rgate, "failure"], ["Complete job", "success"]]
+	then $m.caller else empty end;'
+
 # Return 0 when the paginated check-run annotations JSON on stdin of a
 # prepare_gate_shape job holds exactly the prepare gate's message
 # (CANARY_PREPARE_GATE_MESSAGE) once, the matrix gate's message
@@ -127,6 +159,21 @@ prepare_gate_annotations() {
 		and ([$msgs[] | select(. == $matrix)] | length) == 1
 		and ([$msgs[] | select(test($exit))] | length) <= 2
 		and ([$msgs[] | select(. != $gate and . != $matrix and (test($exit) | not))] | length) == 0' \
+		>/dev/null 2>&1
+}
+
+# Return 0 when the paginated check-run annotations JSON on stdin of a
+# results_gate_shape job holds exactly the collection message
+# (CANARY_RESULTS_GATE_MESSAGE) once, at most one `Process completed with
+# exit code N.` line and no other failure annotation.
+results_gate_annotations() {
+	jq -e -s --arg gate "$CANARY_RESULTS_GATE_MESSAGE" '
+		"^Process completed with exit code [0-9]+\\.$" as $exit
+		| [.[][] | select(.annotation_level == "failure") | .message] as $msgs
+		| all($msgs[]; type == "string")
+		and ([$msgs[] | select(. == $gate)] | length) == 1
+		and ([$msgs[] | select(test($exit))] | length) <= 1
+		and ([$msgs[] | select(. != $gate and (test($exit) | not))] | length) == 0' \
 		>/dev/null 2>&1
 }
 

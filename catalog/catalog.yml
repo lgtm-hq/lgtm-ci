@@ -1324,6 +1324,7 @@ entries:
       - "Validate Python inputs"
       - "Prepare Python Matrix"
       - "Python Tests"
+      - "Collect Python Results"
       - "Aggregate Python Results"
       - "publish-test-summary / Publish test summary"
 

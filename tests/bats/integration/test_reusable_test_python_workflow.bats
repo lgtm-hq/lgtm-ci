@@ -239,12 +239,13 @@ for key in ("tests-passed", "tests-failed", "tests-total", "coverage-percent"):
     assert call["outputs"][key]["value"].startswith(
         "${{ jobs.prepare.outputs.pipeline-skip == 'true' && '0' || "
     )
-# A red aggregate job (e.g. a failed harden-runner recheck) never exports
-# passed=true (#1203).
+# A red required check (e.g. a failed harden-runner recheck in the collect
+# job, or rejected inputs) never exports passed=true (#1203, #1982); a
+# skipped one (draft) exports nothing.
 assert call["outputs"]["passed"]["value"] == (
-    "${{ jobs.aggregate.result != 'success'"
-    " && jobs.aggregate.outputs.passed == 'true' && 'false'"
-    " || jobs.aggregate.outputs.passed }}"
+    "${{ jobs.aggregate-gate.result != 'success'"
+    " && jobs.aggregate-gate.outputs.passed == 'true' && 'false'"
+    " || jobs.aggregate-gate.outputs.passed }}"
 )
 assert call["inputs"]["pipeline-skip"]["default"] is False
 PYTEST

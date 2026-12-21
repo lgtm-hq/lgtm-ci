@@ -26,6 +26,13 @@ required check as passing:
 
 - a failed or cancelled matrix leg, or missing / empty matrix summaries;
 - a failed or cancelled `prepare` job (the matrix never ran);
+- in `reusable-test-python.yml`, a failed `validate-inputs` job (#1982).
+  There the required `Aggregate Python Results` context is a shell-only
+  gate job with `permissions: {}` and no action, checkout or secret. It
+  runs with `always()`, so a rejected input fails it instead of skipping
+  it, while the credentialed `Collect Python Results` job, which holds the
+  steps above, runs only after validation succeeded. The gate fails
+  whenever validation or collection did not succeed;
 - single-version calls (`python-version` / `rust-toolchain` with an empty
   `python-versions` / `rust-toolchains`) are gated too, on the test job result
   alone. The summary download is matrix-only, because a second call in the

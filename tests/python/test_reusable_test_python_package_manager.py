@@ -146,11 +146,73 @@ def capture() -> dict[str, Any]:
 
 
 VALIDATE_JOB = "validate-inputs"
+GATE_JOB = "aggregate-gate"
+# Every job but the two shell-only ones reads a credential: App secret
+# flags, a secret passed on, or harden-runner's github.token agent download.
+CREDENTIALED_JOBS = ("prepare", "test", "aggregate", "publish-test-summary")
+VALIDATED = f"needs.{VALIDATE_JOB}.result == 'success'"
 # Draft skip only: no status function, nothing but inputs and the event.
 DRAFT_SKIP = (
     "(\n  !inputs.draft-pr-skip ||\n  github.event_name != 'pull_request' ||\n"
     "  github.event.pull_request.draft == false\n)"
 )
+NON_DRAFT_PR: dict[str, gha_expr.Value] = {
+    "github.event_name": "pull_request",
+    "github.event.pull_request.draft": False,
+    "github.event.pull_request.head.repo.fork": False,
+}
+PUSH_EVENT: dict[str, gha_expr.Value] = {"github.event_name": "push"}
+
+
+def needs_of(job: dict[str, Any]) -> list[str]:
+    """Return a job's direct needs as a list."""
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def job_status(results: list[str]) -> str:
+    """Return the job.status the runner gives a job with these needs results.
+
+    The implicit ``success()`` holds only when every need succeeded; a
+    failed or cancelled need makes ``failure()`` or ``cancelled()`` true, and
+    a skipped one leaves every status function but ``always()`` false.
+    """
+    for status in ("cancelled", "failure"):
+        if status in results:
+            return status
+    return "success" if all(r == "success" for r in results) else "skipped"
+
+
+def simulate_jobs(
+    workflow: dict[str, Any],
+    validate_result: str,
+    event: dict[str, gha_expr.Value],
+) -> tuple[dict[str, str], dict[str, gha_expr.Value]]:
+    """Evaluate every job's ``if:`` in order, validate-inputs given.
+
+    A job that runs succeeds, except the results gate, whose own result the
+    caller computes from its step. Returns each job's result and the context
+    the gate's step sees.
+    """
+    results: dict[str, str] = {}
+    gate_context: dict[str, gha_expr.Value] = {}
+    for name, job in workflow["jobs"].items():
+        context = action_eval.bind_workflow_inputs(workflow, {})
+        context.update(event)
+        context.update({"inputs.publish-test-summary": True})
+        needs = needs_of(job)
+        context.update({f"needs.{need}.result": results[need] for need in needs})
+        context["job.status"] = job_status([results[need] for need in needs])
+        runs = gha_expr.evaluate(job.get("if", "success()"), context)
+        if not runs:
+            results[name] = "skipped"
+        elif name == VALIDATE_JOB:
+            results[name] = validate_result
+        else:
+            results[name] = "success"
+        if name == GATE_JOB:
+            gate_context = context
+    return results, gate_context
 
 
 def test_validation_job_holds_no_credential() -> None:
@@ -179,11 +241,19 @@ def test_validation_job_holds_no_credential() -> None:
     assert_that(prepare["outputs"]["package-manager"]).is_equal_to(
         f"${{{{ needs.{VALIDATE_JOB}.outputs.package-manager }}}}"
     )
-    # Every other job that holds a token waits for prepare; none skips it.
-    for name, other in workflow["jobs"].items():
-        if name in (VALIDATE_JOB, "prepare"):
-            continue
-        assert_that(str(other["needs"])).described_as(name).contains("prepare")
+    # Every credentialed job waits for it. One whose condition calls a status
+    # function (always(), failure(), cancelled()) overrides the implicit
+    # success() of its needs, so it must name the job directly and require
+    # its success (#1982).
+    for name in CREDENTIALED_JOBS:
+        other = workflow["jobs"][name]
+        needs = needs_of(other)
+        assert_that(set(needs) & {VALIDATE_JOB, "prepare"}).described_as(
+            name
+        ).is_not_empty()
+        if any(f"{fn}(" in other["if"] for fn in ("always", "failure", "cancelled")):
+            assert_that(needs).described_as(name).contains(VALIDATE_JOB)
+            assert_that(other["if"]).described_as(name).contains(VALIDATED)
 
 
 def test_validation_runs_before_any_checkout_or_credential() -> None:
@@ -322,6 +392,152 @@ def test_validation_fails_closed(
             env,
         )
         assert_that(same.returncode).described_as(same.stderr).is_equal_to(status)
+
+
+def run_gate(
+    runner: StepRunner,
+    context: dict[str, gha_expr.Value],
+) -> subprocess.CompletedProcess[str]:
+    """Run the results gate's one step, as rendered, in CONTEXT."""
+    (step,) = load_workflow()["jobs"][GATE_JOB]["steps"]
+    return runner.script(step, context, runner.workspace)
+
+
+def test_results_gate_holds_no_credential() -> None:
+    """The required check is a shell-only job that waits for both jobs."""
+    workflow = load_workflow()
+    gate = workflow["jobs"][GATE_JOB]
+    assert_that(gate["name"]).is_equal_to("Aggregate Python Results")
+    assert_that(workflow["jobs"]["aggregate"]["name"]).is_equal_to(
+        "Collect Python Results"
+    )
+    assert_that(gate["permissions"]).is_equal_to({})
+    assert_that(gate).does_not_contain_key("uses", "secrets", "env")
+    assert_that(list(gate["outputs"])).is_equal_to(["passed"])
+    assert_that(gate["needs"]).is_equal_to([VALIDATE_JOB, "aggregate"])
+    assert_that(gate["if"].strip()).is_equal_to(f"always() && {DRAFT_SKIP}")
+    (step,) = gate["steps"]
+    assert_that(step).does_not_contain_key("if", "uses", "continue-on-error")
+    assert_that(step["env"]).is_equal_to(
+        {
+            "VALIDATE_RESULT": f"${{{{ needs.{VALIDATE_JOB}.result }}}}",
+            "COLLECT_RESULT": "${{ needs.aggregate.result }}",
+        }
+    )
+    assert_that(step["run"]).starts_with("# lgtm-ci-inline:begin python-results-gate")
+    assert_that(step["run"]).does_not_contain("${{", ".lgtm-ci-tooling")
+    assert_that(json.dumps(gate)).does_not_contain(
+        "secrets.", "github.token", "GITHUB_TOKEN"
+    )
+
+
+@pytest.mark.parametrize("event", [NON_DRAFT_PR, PUSH_EVENT], ids=["pr", "push"])
+@pytest.mark.parametrize("validate_result", ["failure", "cancelled"])
+def test_rejected_inputs_run_no_credentialed_job_and_fail_the_check(
+    tmp_path: Path,
+    event: dict[str, gha_expr.Value],
+    validate_result: str,
+) -> None:
+    """A failed validate-inputs skips every credentialed job, fails the gate.
+
+    Every job's ``if:`` is evaluated the way the runner does, status
+    functions included: none of the four credentialed jobs runs, and the
+    required check runs and fails instead of skipping, which a ruleset
+    would count as passing (#1982).
+    """
+    workflow = load_workflow()
+    results, context = simulate_jobs(workflow, validate_result, event)
+    assert_that(set(results)).is_equal_to({VALIDATE_JOB, GATE_JOB, *CREDENTIALED_JOBS})
+    for name in CREDENTIALED_JOBS:
+        assert_that(results[name]).described_as(name).is_equal_to("skipped")
+    assert_that(results[GATE_JOB]).is_equal_to("success")  # it runs
+    gate = run_gate(StepRunner(tmp_path, {}), context)
+    assert_that(gate.returncode).is_equal_to(1)
+    assert_that(gate.stdout).is_equal_to(
+        f"::error::Python input validation concluded '{validate_result}';"
+        " failing the check.\n"
+    )
+
+
+@pytest.mark.parametrize("event", [NON_DRAFT_PR, PUSH_EVENT], ids=["pr", "push"])
+def test_accepted_inputs_run_every_job_and_pass_the_check(
+    tmp_path: Path,
+    event: dict[str, gha_expr.Value],
+) -> None:
+    """With validation green every job runs; a failed collection fails the gate."""
+    workflow = load_workflow()
+    results, context = simulate_jobs(workflow, "success", event)
+    expected = "success" if event is NON_DRAFT_PR else "skipped"
+    assert_that(results.pop("publish-test-summary")).is_equal_to(expected)
+    assert_that(set(results.values())).is_equal_to({"success"})
+    runner = StepRunner(tmp_path, {})
+    gate = run_gate(runner, context)
+    assert_that(gate.returncode).described_as(gate.stdout).is_equal_to(0)
+    for collect in ("failure", "cancelled", "skipped"):
+        failed = run_gate(runner, context | {"needs.aggregate.result": collect})
+        assert_that(failed.returncode).is_equal_to(1)
+        assert_that(failed.stdout).contains(
+            f"Python result collection concluded '{collect}'"
+        )
+
+
+def test_draft_pull_requests_skip_the_gate_too() -> None:
+    """Draft skips apply to the shell-only jobs as to every other job."""
+    workflow = load_workflow()
+    draft = NON_DRAFT_PR | {"github.event.pull_request.draft": True}
+    results, _ = simulate_jobs(workflow, "success", draft)
+    assert_that(set(results.values())).is_equal_to({"skipped"})
+
+
+OUTPUT_CASES = {
+    # validate, collect, the collect job's passed, gate result: workflow passed
+    ("success", "success", "true", "success"): "true",
+    ("success", "success", "false", "failure"): "false",
+    ("success", "success", "", "failure"): "false",
+    ("success", "failure", "true", "failure"): "false",
+    ("success", "success", "true", "failure"): "false",
+    ("failure", "skipped", "", "failure"): "false",
+    ("cancelled", "skipped", "", "cancelled"): "false",
+    ("skipped", "skipped", "", "skipped"): "",
+}
+
+
+@pytest.mark.parametrize(("case", "expected"), OUTPUT_CASES.items(), ids=str)
+def test_workflow_outputs_follow_the_split_jobs(
+    case: tuple[str, str, str, str],
+    expected: str,
+) -> None:
+    """``passed`` is false whenever the required check did not pass.
+
+    The gate exports it from both results and the collect job's verdict;
+    a skipped gate (draft) exports nothing. The count outputs still read
+    the credentialed aggregate job, which still declares each of them.
+    """
+    validate, collect, passed, gate = case
+    workflow = load_workflow()
+    spec = workflow["on"]["workflow_call"]["outputs"]
+    exported = ""
+    if gate != "skipped":
+        needs: dict[str, gha_expr.Value] = {
+            f"needs.{VALIDATE_JOB}.result": validate,
+            "needs.aggregate.result": collect,
+            "needs.aggregate.outputs.passed": passed,
+        }
+        rendered = gha_expr.render(
+            workflow["jobs"][GATE_JOB]["outputs"]["passed"], needs
+        )
+        exported = str(rendered).lower()
+    context: dict[str, gha_expr.Value] = {
+        f"jobs.{GATE_JOB}.result": gate,
+        f"jobs.{GATE_JOB}.outputs.passed": exported,
+    }
+    assert_that(gha_expr.render(spec["passed"]["value"], context)).is_equal_to(expected)
+    declared = workflow["jobs"]["aggregate"]["outputs"]
+    for name, output in spec.items():
+        if name == "passed":
+            continue
+        assert_that(output["value"]).contains(f"jobs.aggregate.outputs.{name} ")
+        assert_that(declared).contains_key(name)
 
 
 PIPENV_LAYOUTS = {

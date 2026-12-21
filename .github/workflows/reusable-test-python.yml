@@ -331,9 +331,12 @@ on:
       passed:
         description: >-
           Whether all tests passed, or all lightweight PR test jobs succeeded.
+        # Read from the required check (aggregate-gate, #1982): 'false'
+        # whenever it did not succeed, rejected inputs included; empty when it
+        # was skipped (draft pull requests).
         value: >-
-          ${{ jobs.aggregate.result != 'success' && jobs.aggregate.outputs.passed == 'true' && 'false'
-          || jobs.aggregate.outputs.passed }}
+          ${{ jobs.aggregate-gate.result != 'success' && jobs.aggregate-gate.outputs.passed == 'true' && 'false'
+          || jobs.aggregate-gate.outputs.passed }}
 
 env:
   # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
@@ -358,7 +361,9 @@ jobs:
     # job starts that reads a credential. That includes prepare's
     # harden-runner, whose pre hook downloads its agent with github.token
     # before any step of its job runs; a step inside prepare cannot precede
-    # it. prepare waits for this job, and every other job waits for prepare.
+    # it. prepare, aggregate and publish-test-summary need this job and
+    # require its success, test waits for prepare, and the shell-only
+    # aggregate-gate fails the required check when it did not succeed.
     name: Validate Python inputs
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 2
@@ -1925,12 +1930,19 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
   aggregate:
-    name: Aggregate Python Results
+    # Credentialed (#1982): App secret flags, harden-runner (whose pre hook
+    # downloads its agent with github.token) and the tooling checkout. It
+    # runs only after validate-inputs succeeded; the required check name sits
+    # on the shell-only aggregate-gate job below, which fails instead of
+    # skipping when validation or this job did not succeed.
+    name: Collect Python Results
     needs:
+      - validate-inputs
       - prepare
       - test
     if: >-
       always()
+      && needs.validate-inputs.result == 'success'
       && (
         !inputs.draft-pr-skip ||
         github.event_name != 'pull_request' ||
@@ -2357,8 +2369,9 @@ jobs:
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
       - name: Fail if matrix preparation did not succeed
-        # A failed or cancelled prepare skips the matrix; failing here keeps
-        # the required check from reporting a skip, which rulesets treat as a pass.
+        # A failed or cancelled prepare skips the matrix; failing here fails
+        # the required check (aggregate-gate) instead of letting the skipped
+        # matrix pass it: rulesets treat a skip as a pass.
         if: needs.prepare.result != 'success'
         shell: bash
         env:
@@ -2485,8 +2498,9 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/aggregate-results.sh
       - name: Fail if any matrix leg failed
-        # Fail closed (#1058): rulesets require this context directly, so a
-        # failing matrix leg must fail the job, not just set `passed=false`.
+        # Fail closed (#1058): the required check (aggregate-gate) reads
+        # this job's result, so a failing matrix leg must fail the job, not
+        # just set `passed=false`.
         if: >-
           always()
           && (needs.test.result != 'success'
@@ -2592,13 +2606,63 @@ jobs:
           fi
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
+  aggregate-gate:
+    # Shell only (#1982): carries the required check name. No action, no
+    # checkout, no secret and no token (permissions: {}). always() so that a
+    # failed validate-inputs, which skips every credentialed job, fails this
+    # check instead of skipping it: rulesets count a skipped required check as
+    # passing. Draft pull requests skip it like every other job.
+    name: Aggregate Python Results
+    needs:
+      - validate-inputs
+      - aggregate
+    if: >-
+      always()
+      && (
+        !inputs.draft-pr-skip ||
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.draft == false
+      )
+    runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      # The workflow's passed output: true only when validation and
+      # collection succeeded and the collect job reported a pass.
+      passed: >-
+        ${{ needs.validate-inputs.result == 'success' && needs.aggregate.result == 'success'
+        && needs.aggregate.outputs.passed == 'true' }}
+    steps:
+      - name: Fail if validation or collection did not succeed
+        shell: bash
+        env:
+          VALIDATE_RESULT: ${{ needs.validate-inputs.result }}
+          COLLECT_RESULT: ${{ needs.aggregate.result }}
+        run: |
+          # lgtm-ci-inline:begin python-results-gate
+          # Generated from scripts/ci/bootstrap/python-results-gate.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout, action or credential.
+          if [[ "${VALIDATE_RESULT-}" != success ]]; then
+            echo "::error::Python input validation concluded '${VALIDATE_RESULT-}'; failing the check."
+            exit 1
+          fi
+          if [[ "${COLLECT_RESULT-}" != success ]]; then
+            echo "::error::Python result collection concluded '${COLLECT_RESULT-}'; failing the check."
+            exit 1
+          fi
+          echo "Python input validation and result collection succeeded."
+          # lgtm-ci-inline:end python-results-gate
+
   publish-test-summary:
     needs:
+      - validate-inputs
       - prepare
       - test
       - aggregate
     if: >-
       always()
+      && needs.validate-inputs.result == 'success'
       && (
         needs.aggregate.result == 'success'
         || needs.aggregate.result == 'failure'

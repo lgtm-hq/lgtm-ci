@@ -127,9 +127,11 @@ see [Calling a language test reusable twice in one run](../reusable-workflows.md
 packages in the lockfile; a missing one fails the leg naming it. A
 shell-only `validate-inputs` job (`permissions: {}`, no action, checkout or
 secret) rejects `auto`, an unknown or explicitly empty manager, any non-empty
-`extras` with `pipenv` and an unknown `cache-mode` (exit 2). `prepare` waits
-for it, so no job that reads a credential starts first, harden-runner's agent
-download included. A Pipenv leg never touches the
+`extras` with `pipenv` and an unknown `cache-mode` (exit 2). Every job that
+reads a credential waits for it and requires its success, harden-runner's
+agent download included; the shell-only `Aggregate Python Results` gate
+then fails the required check instead of skipping it. The credentialed
+aggregation runs as `Collect Python Results`. A Pipenv leg never touches the
 uv cache: it keeps pip's and Pipenv's download caches under `pipenv-v1-` keys,
 saved only on a push to the default branch (`cache-mode: restore-only` or
 `off` never saves). Rules: [package managers](../contract/package-managers.md);

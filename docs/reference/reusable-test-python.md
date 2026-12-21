@@ -11,6 +11,7 @@
 - [Artifact names](../guides/artifacts.md)
 - [Calling a reusable workflow](../guides/callers.md)
 - [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
+- [External canary retries](../contract/canary-retries.md)
 - [Matrix aggregation waits for the artifact listing (#803)](../guides/matrix-aggregation.md)
 - [Merge queue (`merge_group`)](../contract/merge-queue.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
