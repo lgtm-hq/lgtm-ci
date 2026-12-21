@@ -145,11 +145,39 @@ _installed() {
 	assert_output ""
 }
 
-@test "setup-python pipenv: interpreter steps stay on uv" {
-	_setup_step python-version
+@test "setup-python pipenv: python-version reports the uv-managed interpreter deps installs with, never a venv" {
+	PYTHON_VERSION=3.13 VIRTUAL_ENV=/elsewhere _setup_step python-version
 	assert_success
 	run python_pm_calls uv
-	assert_output "python find"
+	assert_output "python find --system --managed-python --no-config 3.13"
+	run cat "$GITHUB_OUTPUT"
+	assert_output "version=3.12.9"
+	# deps asks uv the same question.
+	: >"${PYTHON_PM_CALLS}_uv"
+	_lock
+	PYTHON_VERSION=3.13 VIRTUAL_ENV=/elsewhere _setup_step deps
+	assert_success
+	run python_pm_calls uv
+	assert_line --index 0 "python find --system --managed-python --no-config 3.13"
+}
+
+@test "setup-python pipenv: python-version ignores a project .venv and an active VIRTUAL_ENV on another Python (real uv)" {
+	restore_path
+	command -v uv >/dev/null 2>&1 || skip "uv is not installed"
+	local -a minors
+	mapfile -t minors < <(cd / && uv python list --only-installed --managed-python --no-config 2>/dev/null |
+		sed -n 's/^cpython-\(3\.[0-9]*\)\..*/\1/p' | sort -u)
+	((${#minors[@]} >= 2)) || skip "needs two uv-managed Python minor versions"
+	local venv_minor="${minors[0]}" want_minor="${minors[1]}" want got_venv
+	want="$(cd / && "$(uv python find --system --managed-python --no-config "$want_minor")" -I -c \
+		'import platform; print(platform.python_version())')"
+	(cd "$WORK_DIR" && uv venv --quiet --no-config --python "$venv_minor" .venv) || skip "uv venv failed"
+	got_venv="$("${WORK_DIR}/.venv/bin/python" -I -c 'import platform; print(platform.python_version())')"
+	[[ "$got_venv" != "$want" ]]
+	PYTHON_VERSION="$want_minor" VIRTUAL_ENV="${WORK_DIR}/.venv" _setup_step python-version
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "version=${want}"
 }
 
 @test "run-pytest pipenv setup: present plugins pass without any install" {

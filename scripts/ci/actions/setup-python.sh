@@ -5,7 +5,9 @@
 #
 # Required environment variables:
 #   STEP - Which step to run: uv-version, python-install, python-version, deps, or prune
-#   PYTHON_VERSION - Python version to install (required for python-install step)
+#   PYTHON_VERSION - Python version to install (required for python-install
+#                    step); under pipenv it also picks the interpreter the
+#                    python-version and deps steps use
 #
 # Optional environment variables:
 #   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv; checked
@@ -32,8 +34,10 @@
 # (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
 # run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
 # the outputs package-manager, package-manager-version, run-prefix and
-# venv-path. The interpreter still comes from `uv python install`, so the
-# other steps are the same for both.
+# venv-path. The interpreter still comes from `uv python install`; the
+# python-version step reports the uv-managed interpreter for PYTHON_VERSION
+# that deps installs with (py_pm_python), not whatever `uv python find`
+# picks in the checkout. The other steps are the same for both.
 
 set -euo pipefail
 
@@ -80,7 +84,14 @@ python-version)
 	# `uv run` locks and syncs the project first, which on a cold cache
 	# re-resolves a stale lock (the #1021 failure) before any install step.
 	# Ask uv for the interpreter instead and query it directly.
-	version=$("$(uv python find)" --version | awk '{print $2}')
+	if [[ "$PY_PM" == "uv" ]]; then
+		version=$("$(uv python find)" --version | awk '{print $2}')
+	else
+		# The uv-managed interpreter the deps step installs with, never a
+		# checked-in .venv or an active VIRTUAL_ENV (pm.sh).
+		python="$(py_pm_python "$PY_PM")"
+		version="$(py_pm_python_version "$python")"
+	fi
 	set_github_output version "$version"
 	echo "Python version: $version"
 	;;

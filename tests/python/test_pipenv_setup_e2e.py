@@ -41,8 +41,8 @@ def _pypi_reachable() -> bool:
         return False
 
 
-@pytest.fixture(scope="module")
-def python_version() -> str:
+@pytest.fixture(name="python_version", scope="module")
+def fixture_python_version() -> str:
     """The major.minor of a uv-managed Python, the one setup-python installs.
 
     Returns:
@@ -118,8 +118,8 @@ def _deps(
     )
 
 
-@pytest.fixture
-def job(tmp_path: Path) -> tuple[Path, Path]:
+@pytest.fixture(name="job")
+def fixture_job(tmp_path: Path) -> tuple[Path, Path]:
     """A project copied from the fixture and an empty RUNNER_TEMP.
 
     Args:

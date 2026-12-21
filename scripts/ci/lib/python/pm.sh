@@ -29,7 +29,11 @@
 # Pipenv state lives in one private directory per job, made by mktemp -d
 # (mode 0700) under $RUNNER_TEMP and handed to later steps as
 # $LGTM_CI_PYTHON_PM_HOME. A value that is not such a directory fails
-# closed, and no predictable path is ever trusted. Inside it:
+# closed, and no predictable path is ever trusted. tools/, venvs/ and
+# projects/ must be real directories directly inside it (no symlink), and
+# every path used under them must resolve to the same place with no
+# symlink on the way, checked again before each use, so a state directory
+# with one of them redirected elsewhere fails closed too. Inside it:
 #   tools/pipenv-<sha256>  Pipenv from scripts/ci/python-tools/pipenv/
 #                          requirements.txt, installed with --require-hashes
 #                          --only-binary :all:. The name is the lock's
@@ -39,8 +43,10 @@
 #                          (sha256 of its path). py_pm_venv reads only this,
 #                          never $VIRTUAL_ENV.
 # The interpreter is the uv-managed one `uv python find --system
-# --managed-python` resolves, so no active or checked-in venv is picked;
-# the environment's Python version is checked against it.
+# --managed-python` resolves for $PYTHON_VERSION (py_pm_python), so no
+# active or checked-in venv is picked; setup-python's python-version step
+# reports the same interpreter, and the environment's Python version is
+# checked against it.
 #
 # Every pipenv call runs with a fixed environment: PIPENV_DONT_LOAD_ENV=1
 # so a .env file in the checkout cannot set the job's variables,
@@ -211,8 +217,32 @@ _py_pm_home() {
 		chmod 700 "$home" || return 1
 	fi
 	home="$(cd "$home" && pwd -P)" || return 1
-	mkdir -p "${home}/tools" "${home}/venvs" "${home}/projects" || return 1
+	local sub
+	for sub in tools venvs projects; do
+		[[ -e "${home}/${sub}" || -L "${home}/${sub}" ]] || mkdir "${home}/${sub}" || return 1
+	done
+	_py_pm_state_ok "$home" || return 1
 	export LGTM_CI_PYTHON_PM_HOME="$home"
+}
+
+# Internal: true when DIR is a real directory (no symlink) whose physical
+# path is DIR itself, so no component on the way is a symlink.
+_py_pm_real_dir() {
+	[[ -d "$1" && ! -L "$1" && "$(cd "$1" 2>/dev/null && pwd -P)" == "$1" ]]
+}
+
+# Internal: check that tools/, venvs/ and projects/ are real directories
+# directly inside the canonical state directory HOME, failing naming the
+# first one that is not (a symlink to elsewhere, say).
+# Usage: _py_pm_state_ok [HOME]
+_py_pm_state_ok() {
+	local home="${1:-${LGTM_CI_PYTHON_PM_HOME:?}}" sub
+	for sub in tools venvs projects; do
+		if ! _py_pm_real_dir "${home}/${sub}"; then
+			printf '::error title=Untrusted Pipenv state::%q is not a real directory inside %q (a symlink or a path elsewhere); refusing to use it\n' "${home}/${sub}" "$home" >&2
+			return 1
+		fi
+	done
 }
 
 # Internal: an interpreter's full version (3.12.9).
@@ -227,6 +257,27 @@ _py_pm_python() {
 	env -u VIRTUAL_ENV uv python find --system --managed-python --no-config "$@"
 }
 
+# Print the interpreter a manager other than uv installs with: the
+# uv-managed one for $PYTHON_VERSION (any, when unset). setup-python's
+# python-version and deps steps both use it, so the version it reports is
+# the one the environment runs.
+# Usage: py=$(py_pm_python MANAGER)
+py_pm_python() {
+	local manager="${1:?py_pm_python: manager required}"
+	manager="$(py_pm_validate "$manager")" || return $?
+	if [[ "$manager" == uv ]]; then
+		echo "py_pm_python: uv finds its interpreter with uv python find" >&2
+		return 2
+	fi
+	_py_pm_python ${PYTHON_VERSION:+"$PYTHON_VERSION"}
+}
+
+# Print an interpreter's full version (3.12.9).
+# Usage: py_pm_python_version PYTHON
+py_pm_python_version() {
+	_py_pm_python_version "${1:?py_pm_python_version: interpreter required}"
+}
+
 # Internal: install Pipenv from the hash-locked requirements into
 # tools/pipenv-<sha256 of the lock> and set PY_PM_PIPENV to its executable.
 # A tool directory is reused only when its install finished for this exact
@@ -234,10 +285,19 @@ _py_pm_python() {
 # gets a uv-managed 3.12 for the tool.
 # Usage: _py_pm_pipenv_tool PROJECT_PYTHON
 _py_pm_pipenv_tool() {
-	local project_py="$1" sum tool py
+	local project_py="$1" sum tool py marker
 	sum="$(_py_pm_sha256 <"$PY_PM_PIPENV_REQUIREMENTS")" || return 1
+	_py_pm_state_ok || return 1
 	tool="${LGTM_CI_PYTHON_PM_HOME:?}/tools/pipenv-${sum}"
-	if [[ "$(cat "${tool}/.lgtm-ci-installed" 2>/dev/null)" != "$sum" ]]; then
+	marker="${tool}/.lgtm-ci-installed"
+	# An existing tool directory and marker are reused only as real
+	# directory and file, never through a symlink.
+	if [[ -L "$tool" ]] || { [[ -e "$tool" ]] && ! _py_pm_real_dir "$tool"; } ||
+		[[ -L "$marker" || (-e "$marker" && ! -f "$marker") ]]; then
+		printf '::error title=Untrusted Pipenv state::%q is not a Pipenv install lgtm-ci made (a symlink or not a real directory); refusing to use it\n' "$tool" >&2
+		return 1
+	fi
+	if [[ "$(cat "$marker" 2>/dev/null)" != "$sum" ]]; then
 		py="$project_py"
 		if ! "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' </dev/null; then
 			uv python install 3.12 >&2 || return 1
@@ -253,7 +313,7 @@ _py_pm_pipenv_tool() {
 	fi
 	# Only now that the venv exists: Windows venvs use Scripts/, not bin/.
 	PY_PM_PIPENV="$(_py_pm_venv_exe "$tool" pipenv)"
-	if [[ ! -x "$PY_PM_PIPENV" ]]; then
+	if ! _py_pm_real_dir "${PY_PM_PIPENV%/*}" || [[ -L "$PY_PM_PIPENV" || ! -f "$PY_PM_PIPENV" || ! -x "$PY_PM_PIPENV" ]]; then
 		echo "::error title=Pipenv missing::The hash-locked install left no pipenv executable in ${tool}" >&2
 		return 1
 	fi
@@ -280,15 +340,16 @@ _py_pm_reject_venv_pointer() {
 	fi
 }
 
-# Internal: print VENV's physical path when it is a directory directly
-# under the job's venvs/ (no symlink), else fail naming it.
+# Internal: print VENV's physical path when it is a real directory
+# directly under the job's venvs/ (no symlink on the way, venvs/ itself
+# included), else fail naming it.
 # Usage: _py_pm_owned_venv VENV
 _py_pm_owned_venv() {
-	local venv="$1" root real
-	root="$(cd "${LGTM_CI_PYTHON_PM_HOME:?}/venvs" && pwd -P)" || return 1
+	local venv="$1" root="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" real
+	_py_pm_state_ok || return 1
 	if [[ -n "$venv" && -d "$venv" && ! -L "$venv" ]]; then
 		real="$(cd "$venv" && pwd -P)" || return 1
-		if [[ "$real" == "${root}/"* && "${real#"${root}/"}" != */* ]]; then
+		if [[ "$real" == "${root}/"* && "${real#"${root}/"}" != */* ]] && _py_pm_real_dir "$real"; then
 			printf '%s\n' "$real"
 			return 0
 		fi
@@ -306,13 +367,13 @@ _py_pm_record() {
 # the environment they went into. Not for uv (see the top of this file).
 # Usage: py_pm_install MANAGER
 py_pm_install() {
-	local manager="${1:?py_pm_install: manager required}" py want got venv record
+	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp
 	case "$manager" in
 	pipenv)
 		py_pm_require pipenv || return $?
 		_py_pm_reject_venv_pointer || return $?
 		_py_pm_home || return 1
-		py="$(_py_pm_python ${PYTHON_VERSION:+"$PYTHON_VERSION"})" || return 1
+		py="$(py_pm_python "$manager")" || return 1
 		_py_pm_pipenv_tool "$py" || return 1
 		echo "Checking Pipfile.lock against Pipfile with pipenv verify..."
 		_py_pm_pipenv verify || return 1
@@ -326,8 +387,16 @@ py_pm_install() {
 			echo "::error title=Pipenv interpreter mismatch::The Pipenv environment runs Python ${got}, not the requested ${want} (${py})" >&2
 			return 1
 		fi
+		_py_pm_state_ok || return 1
 		record="$(_py_pm_record "$(pwd -P)")" || return 1
-		printf '%s\n' "$PY_PM_VENV" >"${record}.tmp" && mv -f "${record}.tmp" "$record"
+		if [[ -L "$record" || (-e "$record" && ! -f "$record") ]]; then
+			printf '::error title=Untrusted Pipenv state::%q is not a record lgtm-ci wrote; refusing to use it\n' "$record" >&2
+			return 1
+		fi
+		# A fresh temporary file, so nothing planted at a fixed name is
+		# followed.
+		tmp="$(umask 077 && mktemp "${record%/*}/.record.XXXXXXXX")" || return 1
+		printf '%s\n' "$PY_PM_VENV" >"$tmp" && mv -f "$tmp" "$record"
 		;;
 	uv)
 		echo "py_pm_install: uv installs through setup-python.sh's deps step" >&2
@@ -366,6 +435,7 @@ py_pm_venv() {
 		dir="${dir%/*}"
 		dir="${dir:-/}"
 	done
+	_py_pm_state_ok || return 1
 	record="$(_py_pm_record "$dir")" || return 1
 	if [[ ! -f "$record" || -L "$record" ]]; then
 		echo "::error title=No Python environment::No ${manager} environment for ${dir}; ${hint}" >&2

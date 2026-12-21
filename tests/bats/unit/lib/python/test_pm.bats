@@ -531,6 +531,96 @@ _sha256() {
 	assert_output --partial "is not an environment lgtm-ci created under"
 }
 
+@test "py_pm_venv: venvs/ or projects/ redirected outside the job directory fails closed" {
+	local sub outside
+	for sub in venvs projects; do
+		_installed
+		run _pm py_pm_venv pipenv
+		assert_success
+		# Move the state elsewhere and leave a symlink: the record and the
+		# environment it names are intact, only reached through the link.
+		outside="${BATS_TEST_TMPDIR}/outside-${sub}"
+		mv "${LGTM_CI_PYTHON_PM_HOME}/${sub}" "$outside"
+		ln -s "$outside" "${LGTM_CI_PYTHON_PM_HOME}/${sub}"
+		run _pm py_pm_venv pipenv
+		assert_failure 1
+		assert_output --partial "Untrusted Pipenv state"
+		FAKE_MODULES=pytest run _pm py_pm_has pipenv pytest
+		assert_failure 2
+		run _pm py_pm_exec pipenv pytest
+		assert_failure 1
+		[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+		rm -rf "${RUNNER_TEMP:?}"/lgtm-ci-python-pm.* "$outside"
+		unset LGTM_CI_PYTHON_PM_HOME
+	done
+}
+
+@test "py_pm_install: tools/, venvs/ or projects/ redirected outside the job directory fails closed" {
+	local sub outside
+	for sub in tools venvs projects; do
+		_installed
+		outside="${BATS_TEST_TMPDIR}/outside-${sub}"
+		mv "${LGTM_CI_PYTHON_PM_HOME}/${sub}" "$outside"
+		ln -s "$outside" "${LGTM_CI_PYTHON_PM_HOME}/${sub}"
+		: >"${PYTHON_PM_CALLS}_pipenv"
+		run _pm py_pm_install pipenv
+		assert_failure 1
+		assert_output --partial "Untrusted Pipenv state"
+		run python_pm_calls pipenv
+		assert_output ""
+		rm -rf "${RUNNER_TEMP:?}"/lgtm-ci-python-pm.* "$outside"
+		unset LGTM_CI_PYTHON_PM_HOME
+	done
+}
+
+@test "py_pm_install: a Pipenv tool directory or install marker behind a symlink is never reused" {
+	_installed
+	local tool outside="${BATS_TEST_TMPDIR}/outside-tool"
+	tool="$(ls -d "${LGTM_CI_PYTHON_PM_HOME}"/tools/pipenv-*)"
+	mv "$tool" "$outside"
+	ln -s "$outside" "$tool"
+	: >"${PYTHON_PM_CALLS}_pipenv"
+	run _pm py_pm_install pipenv
+	assert_failure 1
+	assert_output --partial "Untrusted Pipenv state"
+	run python_pm_calls pipenv
+	assert_output ""
+	# A real tool directory whose marker is a symlink to a matching file.
+	rm "$tool"
+	mv "$outside" "$tool"
+	mv "${tool}/.lgtm-ci-installed" "${BATS_TEST_TMPDIR}/marker"
+	ln -s "${BATS_TEST_TMPDIR}/marker" "${tool}/.lgtm-ci-installed"
+	run _pm py_pm_install pipenv
+	assert_failure 1
+	assert_output --partial "Untrusted Pipenv state"
+	run python_pm_calls pipenv
+	assert_output ""
+}
+
+@test "py_pm_install: a symlink planted at the record's temporary name is not followed" {
+	_installed
+	local record
+	record="$(ls "${LGTM_CI_PYTHON_PM_HOME}"/projects/*)"
+	: >"${BATS_TEST_TMPDIR}/victim"
+	ln -s "${BATS_TEST_TMPDIR}/victim" "${record}.tmp"
+	run _pm py_pm_install pipenv
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/victim"
+	assert_output ""
+	run cat "$record"
+	assert_output "${LGTM_CI_PYTHON_PM_HOME}/venvs/project-abc"
+}
+
+@test "py_pm_python: pipenv asks uv for the managed interpreter of PYTHON_VERSION; uv exits 2" {
+	PYTHON_VERSION=3.11 VIRTUAL_ENV=/elsewhere run _pm py_pm_python pipenv
+	assert_success
+	assert_output "$PYTHON_PM_FAKEPY"
+	run python_pm_calls uv
+	assert_output "$FIND 3.11"
+	run _pm py_pm_python uv
+	assert_failure 2
+}
+
 @test "py_pm_venv: uv has no environment here" {
 	run _pm py_pm_venv uv
 	assert_failure 2
