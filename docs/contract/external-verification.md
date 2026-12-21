@@ -292,9 +292,10 @@ is turned off; auto-merge a person enabled is left alone. Patch and minor
 releases qualify alike; any other release is merged by hand.
 
 To pause unattended release merges without editing the workflow, set the
-repository variable `LGTM_CI_AUTO_MERGE_RELEASES` to `false`; the job is then
-skipped entirely (no merge and no disarm). Delete the variable, or set any
-other value, to resume.
+repository variable `LGTM_CI_AUTO_MERGE_RELEASES` to `false` (any case:
+GitHub compares the strings case-insensitively); the job is then skipped
+entirely (no merge and no disarm). Delete the variable, or set any other
+value, to resume.
 
 One window remains: a push to the default branch between the tip read and the
 merge call. The squash merge body carries a `Release-Base: <checked tip>`

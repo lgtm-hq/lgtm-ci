@@ -157,6 +157,7 @@ def world(released: list[dict[str, Any]]) -> dict[str, Any]:
         f"repos/{REPO}/commits/{HEAD}": version,
         f"repos/{REPO}/releases/latest": {"tag_name": TAG},
         f"repos/{REPO}/compare/{TAG}...{TIP}": {
+            "behind_by": 0,
             "total_commits": len(released),
             "commits": [
                 {"sha": c["sha"], "commit": {"message": c["title"] + "\n\nbody"}}
@@ -362,6 +363,31 @@ def test_renovate_identity_is_proven_per_commit_and_pr(  # pylint: disable=too-m
             f"compare/{TAG}...{TIP}",
             lambda c: c.update(total_commits=99),
             "compare listing is truncated",
+        ),
+        (
+            f"compare/{TAG}...{TIP}",
+            lambda c: c.update(behind_by=1),
+            "is not an ancestor of main (behind_by=1)",
+        ),
+        (
+            f"compare/{TAG}...{TIP}",
+            lambda c: c.pop("behind_by"),
+            "is not an ancestor of main (behind_by=None)",
+        ),
+        (
+            f"compare/{TAG}...{TIP}",
+            lambda c: c.update(behind_by=None),
+            "is not an ancestor of main (behind_by=None)",
+        ),
+        (
+            f"compare/{TAG}...{TIP}",
+            lambda c: c.update(behind_by=False),
+            "is not an ancestor of main (behind_by=False)",
+        ),
+        (
+            f"compare/{TAG}...{TIP}",
+            lambda c: c.update(behind_by="0"),
+            "is not an ancestor of main (behind_by='0')",
         ),
         ("pulls/1950", lambda c: c.update(mergeable_state="blocked"), "not clean"),
     ],
@@ -1009,7 +1035,16 @@ def test_an_endless_annotation_listing_is_refused(
 
 
 def test_a_repository_variable_pauses_release_merges() -> None:
-    """LGTM_CI_AUTO_MERGE_RELEASES=false skips the job; unset keeps it running."""
+    """LGTM_CI_AUTO_MERGE_RELEASES=false skips the job; unset keeps it running.
+
+    The whole condition is pinned, so an appended ``|| true`` fails. GitHub
+    compares strings case-insensitively, so ``FALSE`` pauses the job too.
+    """
     job = load_workflow("release-auto-merge.yml")["jobs"]["release"]
 
-    assert_that(job["if"]).contains("vars.LGTM_CI_AUTO_MERGE_RELEASES != 'false'")
+    assert_that(job["if"]).is_equal_to(
+        "github.event.workflow_run.event == 'pull_request'"
+        " && startsWith(github.event.workflow_run.head_branch, 'release/')"
+        " && github.event.workflow_run.head_repository.full_name == github.repository"
+        " && vars.LGTM_CI_AUTO_MERGE_RELEASES != 'false'",
+    )

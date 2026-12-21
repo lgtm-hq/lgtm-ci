@@ -263,6 +263,13 @@ def check_released(api: Api, env: dict[str, str], tip: str) -> None:
     repo = env["GITHUB_REPOSITORY"]
     tag = api(f"repos/{repo}/releases/latest")["tag_name"]
     compare = api(f"repos/{repo}/compare/{tag}...{tip}")
+    # The tag must be an ancestor of the tip: on diverged history the
+    # listing omits the tag's own commits, so nothing below proves them.
+    behind = compare.get("behind_by")
+    require(
+        isinstance(behind, int) and not isinstance(behind, bool) and behind == 0,
+        f"{tag} is not an ancestor of {env['DEFAULT_BRANCH']} (behind_by={behind!r})",
+    )
     released = compare.get("commits", [])
     require(released, f"nothing on {env['DEFAULT_BRANCH']} since {tag}")
     require(

@@ -990,6 +990,45 @@ EOF
 	assert_failure
 }
 
+@test "vuln-suppressions: a legacy branch another open PR uses is not deleted (#1971)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1" \
+		"41:chore/remove-stale-vulns-20261123141240-1-1-1::release/1.x"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "Kept branch chore/remove-stale-vulns-20261123141240-1-1-1 of the closed PR #40"
+	run grep -F "pulls?state=open&per_page=100&head=test-org:chore/remove-stale-vulns-20261123141240-1-1-1" "$MOCK_GH_LOG"
+	assert_success
+	run grep -E "^pr close 41 " "$MOCK_GH_LOG"
+	assert_failure
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a legacy branch is kept when its open PRs cannot be listed (#1971)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_LEGACY_HEAD_LIST_FAIL=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "Kept branch chore/remove-stale-vulns-20261123141240-1-1-1 of the closed PR #40"
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	assert_failure
+}
+
 @test "vuln-suppressions: a second file's run never closes the default file's legacy PR (#1971)" {
 	setup_suppression_repo
 	write_stale_only_toml

@@ -432,6 +432,14 @@ def codex_bump(old: str, new: str) -> str:
         ("1.2.3", "1.2.4rc1", "changes more than version or digest"),
         ("1.2.3", "1.2.4+b7", "cannot order version"),
         ("1.2.3", "1.2.4-01", "cannot order version"),
+        ("1.2.3", "1.3", "cannot order version"),
+        ("1.2.3", "01.2.4", "cannot order version"),
+        ("1.2.3", "1.2.4-rc.", "cannot order version"),
+        ("1.2.3", "1.2.4-rc..1", "cannot order version"),
+        ("1.2.3", "1.2.4-rc.01", "cannot order version"),
+        ("1.2.3", "1.02.4", "cannot order version"),
+        ("1.2.3", "v1.2.4", "cannot order version"),
+        ("1.2", "1.2.4", "cannot order version"),
     ],
 )
 def test_npm_pins_are_ordered_by_semver(
@@ -501,3 +509,55 @@ def test_unequal_version_counts_are_refused(rules: ModuleType) -> None:
     """downgraded() pairs versions exactly; a count mismatch cannot pass (#1971)."""
     with pytest.raises(rules.UnorderedVersion):
         rules.downgraded("x 1.2.3 1.2.4", "x 1.2.4")
+
+
+def github_release_bump(old: str, new: str) -> str:
+    """Return a versions.env patch for a github-releases pin from old to new."""
+    return (
+        "@@ -1,2 +1,2 @@\n"
+        " # renovate: datasource=github-releases depName=x\n"
+        f"-X={old}\n+X={new}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"1.2.3"', '"1.3"'),
+        ('"1.2.3"', '"01.2.4"'),
+        ('"1.2.3"', '"1.2.4-rc."'),
+        ('"v1.2.3"', '"v1.3"'),
+    ],
+)
+def test_annotated_semver_pins_stay_exact(
+    rules: ModuleType, old: str, new: str
+) -> None:
+    """A SemVer pin never becomes a partial, zero-padded or malformed version."""
+    problems = rules.file_problems(
+        "scripts/ci/versions.env", github_release_bump(old, new), set()
+    )
+
+    assert_that(" ".join(problems)).contains("cannot order version")
+
+
+def test_annotated_v_prefixed_semver_upgrade_passes(rules: ModuleType) -> None:
+    """GitHub tags keep their v prefix (v0.3.0 -> v0.4.0)."""
+    patch = github_release_bump('"v0.3.0"', '"v0.4.0"')
+
+    assert_that(rules.file_problems("scripts/ci/versions.env", patch, set())).is_empty()
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        '"https://example.org/v1.0.0/bin"',
+        '"https://example.org/v3.0.0/bin"',
+    ],
+)
+def test_annotated_url_changes_are_refused(rules: ModuleType, new: str) -> None:
+    """URL versions cannot be ordered, so a changed URL is never a pin bump."""
+    patch = github_release_bump('"https://example.org/v2.0.0/bin"', new)
+
+    problems = rules.file_problems("scripts/ci/versions.env", patch, set())
+
+    assert_that(" ".join(problems)).contains("changes a URL")

@@ -98,6 +98,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     default: none open). After a pr create attempt, a head= lookup answers
 #     MOCK_PR_AFTER_FAIL (a PR that exists despite an error) instead, and
 #     fails when MOCK_PR_LIST_HEAD_FAIL=true
+#     A head= lookup of a legacy remove-stale-vulns-* branch fails when
+#     MOCK_LEGACY_HEAD_LIST_FAIL=true
 #   - api --paginate .../pulls/<n>/files: applies the real --jq filter to
 #     MOCK_PR_FILES_<n> (default: .osv-scanner.toml only); "fail" fails
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
@@ -158,6 +160,10 @@ case "$args" in
 	;;
 *"/pulls?"*)
 	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="*"remove-stale-vulns-"* && "${MOCK_LEGACY_HEAD_LIST_FAIL:-false}" == "true" ]]; then
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	if [[ "$args" == *"head="* && -f "${BATS_TEST_TMPDIR}/pr-create-attempted" &&
 		(-n "${MOCK_PR_AFTER_FAIL:-}" || "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true") ]]; then
 		if [[ "${MOCK_PR_LIST_HEAD_FAIL:-false}" == "true" ]]; then

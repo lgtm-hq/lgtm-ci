@@ -6,9 +6,11 @@ it touches is a modified (not added, removed or renamed) managed tool-pin
 location and every changed line is a version or digest swap of a pin there:
 compared pairwise per hunk, one changed line per annotated pin, with no
 downgrade (pre-releases count as lower). Versions are ordered by their
-ecosystem: PEP 440 for Python pins, SemVer for everything else (#1971).
+ecosystem: PEP 440 for Python pins, SemVer for everything else (#1971). A
+SemVer pin must stay an exact ``major.minor.patch[-pre]`` version, so a
+bump never turns it into a range; npm manifests also refuse a ``v`` prefix.
 Lock files may change only beside their manifest, only on their registry
-hosts and only for the same package.
+hosts and only for the same package; any other line may not change a URL.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ PIN_TOKEN = re.compile(
 )
 # A version token as written: v?, numbers, then any suffix characters. The
 # suffix is parsed strictly by version_key; anything it cannot order fails.
-VERSION_TOKEN = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)([0-9A-Za-z.+_-]*)")
+VERSION_TOKEN = re.compile(r"(?<![\w.])(v?)(\d+(?:\.\d+)+)([0-9A-Za-z.+_-]*)")
 # Anything URL-shaped, any scheme, backslashes included, so a strict check
 # sees exactly what a client would parse.
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]*", re.IGNORECASE)
@@ -59,14 +61,17 @@ LOCK_FIELD = re.compile(
     r'|(?<=upload-time = ")[^"]+',
 )
 ANNOTATION = "# renovate:"
-# SemVer 2.0.0 pre-release: dot-separated identifiers, numeric ones without
-# leading zeros. Build metadata ("+...") is refused separately.
-SEMVER_PRE = re.compile(
-    r"-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
-    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)",
+# An exact SemVer 2.0.0 version as written: optional v, three ASCII numeric
+# parts without leading zeros, an optional well-formed pre-release.
+SEMVER_EXACT = re.compile(
+    r"(v?)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?",
 )
 PEP440 = "pep440"
 SEMVER = "semver"
+# SemVer as npm manifests and lock files hold it: no v prefix.
+NPM = "npm"
 
 
 @dataclass(frozen=True)
@@ -98,12 +103,17 @@ MANAGED: tuple[Location, ...] = (
         hosts=PYPI_HOSTS,
         ecosystem=PEP440,
     ),
-    Location(f"{CLI_DIR}/claude/package.json", needle='"@anthropic-ai/claude-code"'),
-    Location(f"{CLI_DIR}/codex/package.json", needle='"@openai/codex"'),
+    Location(
+        f"{CLI_DIR}/claude/package.json",
+        needle='"@anthropic-ai/claude-code"',
+        ecosystem=NPM,
+    ),
+    Location(f"{CLI_DIR}/codex/package.json", needle='"@openai/codex"', ecosystem=NPM),
     Location(
         f"{CLI_DIR}/*/package-lock.json",
         manifest="package.json",
         hosts=("registry.npmjs.org",),
+        ecosystem=NPM,
     ),
     Location(".github/workflows/reusable-quality-lint.yml", needle=LINTRO_IMAGE),
     Location(".github/workflows/reusable-security-audit.yml", needle=LINTRO_IMAGE),
@@ -219,24 +229,28 @@ def ecosystem_of(loc: Location, context: str | None) -> str:
     return PEP440 if context and "datasource=pypi" in context.split() else SEMVER
 
 
-def semver_key(numbers: str, suffix: str) -> tuple[object, ...]:
-    """Order a version per SemVer 2.0.0: a pre-release sorts below its release.
+def semver_key(token: str, prefix_allowed: bool = True) -> tuple[object, ...]:
+    """Order an exact SemVer 2.0.0 version: a pre-release sorts below its release.
+
+    The token is validated as written, before any normalization, so a pin can
+    never become a partial version or range (1.3), gain leading zeros
+    (01.2.4) or carry an empty pre-release identifier (1.2.4-rc.).
 
     Raises:
-        UnorderedVersion: The suffix is not a SemVer pre-release (PEP 440
-            forms such as rc1 or .post1), it carries "+" build metadata,
-            or it has more than three release parts.
+        UnorderedVersion: The token is not ``major.minor.patch[-pre]`` with
+            ASCII numeric parts and no leading zeros, carries "+" build
+            metadata or a PEP 440 suffix (rc1, .post1), or has a ``v``
+            prefix where ``prefix_allowed`` is False (npm).
     """
-    parts = numbers.split(".")
-    pre = SEMVER_PRE.fullmatch(suffix) if suffix else None
-    if (suffix and pre is None) or len(parts) > 3:
-        raise UnorderedVersion(f"{numbers}{suffix}")
-    release = tuple(int(n) for n in parts) + (0,) * (3 - len(parts))
-    if pre is None:
+    exact = SEMVER_EXACT.fullmatch(token)
+    if exact is None or (exact.group(1) and not prefix_allowed):
+        raise UnorderedVersion(token)
+    release = tuple(int(exact.group(n)) for n in (2, 3, 4))
+    if exact.group(5) is None:
         return (release, 1, ())
     ids = tuple(
         (0, int(item), "") if item.isdigit() else (1, 0, item)
-        for item in pre.group(1).split(".")
+        for item in exact.group(5).split(".")
     )
     return (release, 0, ids)
 
@@ -260,12 +274,13 @@ def version_key(numbers: str, suffix: str) -> tuple[object, ...]:
     return key
 
 
-def _versions(line: str) -> list[tuple[str, str]]:
-    """Return the version tokens of a line, URLs removed (lock URLs keep theirs)."""
-    return [
-        (numbers, suffix.rstrip("."))
-        for numbers, suffix in VERSION_TOKEN.findall(URL.sub(" ", line))
-    ]
+def _versions(line: str) -> list[tuple[str, str, str]]:
+    """Return the (v, numbers, suffix) version tokens of a line, as written.
+
+    URLs are removed: lock URLs keep their own versions, and a changed URL on
+    any other line is refused before ordering.
+    """
+    return VERSION_TOKEN.findall(URL.sub(" ", line))
 
 
 def downgraded(old: str, new: str, ecosystem: str = PEP440) -> bool:
@@ -278,8 +293,16 @@ def downgraded(old: str, new: str, ecosystem: str = PEP440) -> bool:
     before, after = _versions(old), _versions(new)
     if len(before) != len(after):
         raise UnorderedVersion(f"{len(before)} versions against {len(after)}")
-    key = semver_key if ecosystem == SEMVER else version_key
-    return any(key(*b) > key(*a) for b, a in zip(before, after, strict=True) if b != a)
+
+    def key(token: tuple[str, str, str]) -> tuple[object, ...]:
+        """Return the sort key of one (v, numbers, suffix) token."""
+        prefix, numbers, suffix = token
+        if ecosystem == PEP440:
+            # A sentence may end right after a version ("... 1.2.3.").
+            return version_key(numbers, suffix.rstrip("."))
+        return semver_key(f"{prefix}{numbers}{suffix}", ecosystem != NPM)
+
+    return any(key(b) > key(a) for b, a in zip(before, after, strict=True) if b != a)
 
 
 def line_problems(loc: Location, path: str, patch: str) -> list[str]:
@@ -334,6 +357,10 @@ def _pair_problems(
                 return [f"{path}: {problem}"]
         same = lock_normalize(old) == lock_normalize(new)
     else:
+        # URL versions cannot be ordered (#1971): outside lock files a URL
+        # never changes, so https://x/v2.0.0/bin -> .../v1.0.0/bin fails.
+        if URL.findall(old) != URL.findall(new):
+            return [f"{path}: changes a URL; a person must merge this"]
         same = normalize(old) == normalize(new)
     if old == new or not same:
         return [f"{path}: changes more than version or digest tokens"]

@@ -526,10 +526,22 @@ legacy_pr_is_ours() {
 	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
 }
 
+# Status 0 when no open same-repository PR other than <closed> has head
+# <branch>, on any base. A lookup that fails gives status 1, so a branch
+# another PR still uses (say one targeting a maintenance branch) is kept
+# (#1971).
+branch_has_no_other_open_prs() {
+	local branch="$1" closed="$2" others
+	others=$(same_repo_prs "&head=${REPO%%/*}:${branch}" \
+		".head.ref == \"${branch}\" and .number != ${closed}") || return 1
+	[[ -z "$others" ]]
+}
+
 # Close every listed cleanup PR except <keep-url>, with <comment>, and delete
 # its branch. A PR whose branch holds a person's commits (compared with
 # <base>) is left open. The cleanup branch is never deleted while a PR on it
-# is kept. Failures only warn: the cleanup itself already succeeded.
+# is kept, and a legacy branch only once no other open PR uses it. Failures
+# only warn: the cleanup itself already succeeded.
 close_cleanup_prs() {
 	local comment="$1" base="$2" keep="${3:-}" number head url pr_base
 	[[ -n "$CLEANUP_PRS" ]] || return 0
@@ -554,6 +566,10 @@ close_cleanup_prs() {
 			continue
 		fi
 		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
+			continue
+		fi
+		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! branch_has_no_other_open_prs "$head" "$number"; then
+			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: another open PR uses it, or the open PRs could not be listed"
 			continue
 		fi
 		if ! run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${head}" >/dev/null; then
