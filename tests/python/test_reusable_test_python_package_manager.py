@@ -5,10 +5,9 @@ The golden file was captured from the reusable's test job before the
 package-manager input existed. Each scenario evaluates every step's ``if:``
 the way the runner does and records which steps run; the steps themselves
 are stored verbatim. Any change to the default uv path (a reworded uv-v3
-cache key, a dropped or reordered step, a new step that runs under uv) fails
-here. The only additions allowed on the uv path are listed in
-``UV_ADDITIONS``: the selector and interpreter variables the Pipenv path
-needs, which the uv scripts ignore.
+cache key, a dropped or reordered step, a new step that runs under uv, a
+new env key on a uv step) fails here. Only ``if:`` is left out of the
+comparison, since the Pipenv steps gate the shared ones on the selector.
 """
 
 from __future__ import annotations
@@ -47,12 +46,6 @@ SCENARIOS = [
         ("false", "true"), (PLATFORM, ""), ("false", "true"), (False, True)
     )
 ]
-# Step name -> env keys the package-manager work adds to it.
-UV_ADDITIONS: dict[str, frozenset[str]] = {
-    "Install dependencies": frozenset({"PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"}),
-    "Setup pytest": frozenset({"PYTHON_PACKAGE_MANAGER"}),
-    "Run pytest": frozenset({"PYTHON_PACKAGE_MANAGER"}),
-}
 
 
 def load_workflow() -> dict[str, Any]:
@@ -111,12 +104,8 @@ def running(
 
 
 def uv_view(step: dict[str, Any]) -> dict[str, Any]:
-    """Drop ``if:`` and the listed env additions from one step."""
-    view = {k: v for k, v in step.items() if k != "if"}
-    extra = UV_ADDITIONS.get(step["name"], frozenset())
-    if "env" in view:
-        view["env"] = {k: v for k, v in view["env"].items() if k not in extra}
-    return view
+    """Drop ``if:`` from one step; every other key, env included, stays."""
+    return {k: v for k, v in step.items() if k != "if"}
 
 
 def key_of(scenario: dict[str, Any]) -> str:
@@ -125,12 +114,12 @@ def key_of(scenario: dict[str, Any]) -> str:
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=key_of)
-@pytest.mark.parametrize("manager", ["", "uv", None], ids=["empty", "uv", "default"])
+@pytest.mark.parametrize("manager", ["uv", None], ids=["uv", "default"])
 def test_default_uv_path_matches_golden(
     scenario: dict[str, Any],
     manager: str | None,
 ) -> None:
-    """With uv, named, empty or by default, every step that runs is unchanged."""
+    """With uv, named or by default, every step that runs is unchanged."""
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     workflow = load_workflow()
     inputs = {} if manager is None else {"package-manager": manager}
@@ -156,25 +145,62 @@ def capture() -> dict[str, Any]:
     return {"steps": steps, "scenarios": scenarios}
 
 
-def test_prepare_validates_before_the_matrix_and_hands_the_selector_on() -> None:
-    """The prepare job checks every package-manager input before anything installs."""
+# Prepare steps that may run before the validation: harden-runner and its
+# checks, none of which reads a secret or the caller's code.
+PRE_VALIDATION = [
+    "Harden runner",
+    "Verify harden-runner agent",
+    "Fail on unknown egress-preset",
+]
+# The only prepare step after the validation that still runs once it failed.
+AFTER_FAILURE = "Recheck harden-runner agent"
+
+
+def prepare_steps(workflow: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the prepare job's steps."""
+    steps: list[dict[str, Any]] = workflow["jobs"]["prepare"]["steps"]
+    return steps
+
+
+def test_prepare_validates_before_any_checkout_or_credential() -> None:
+    """The validation runs before checkout, the App token and every secret."""
     workflow = load_workflow()
-    steps = workflow["jobs"]["prepare"]["steps"]
-    names = [step["name"] for step in steps]
-    (validate,) = [step for step in steps if step.get("id") == "package-manager"]
+    steps = prepare_steps(workflow)
+    at = [step.get("id") for step in steps].index("package-manager")
+    validate = steps[at]
     assert_that(validate).does_not_contain_key("if", "uses", "continue-on-error")
     assert_that(validate["env"]).is_equal_to(
         {
-            "STEP": "validate",
             "PYTHON_PACKAGE_MANAGER": "${{ inputs.package-manager }}",
             "EXTRAS": "${{ inputs.extras }}",
             "CACHE_MODE": "${{ inputs.cache-mode }}",
         }
     )
-    assert_that(validate["run"]).ends_with("/scripts/ci/actions/setup-python.sh")
-    assert_that(names.index(validate["name"])).is_less_than(
-        names.index("Generate Python matrix")
+    # A generated copy: nothing from a checkout, no expression in the shell.
+    assert_that(validate["run"]).starts_with(
+        "# lgtm-ci-inline:begin validate-python-pm-inputs"
     )
+    assert_that(validate["run"]).does_not_contain("${{", ".lgtm-ci-tooling")
+    assert_that([step["name"] for step in steps[:at]]).is_equal_to(PRE_VALIDATION)
+    assert_that(json.dumps(steps[: at + 1])).does_not_contain("secrets.")
+    later = steps[at + 1 :]
+    assert_that([step["name"] for step in later]).contains(
+        "Checkout repository",
+        "Check tooling App credential",
+        "Mint tooling App token",
+        "Checkout lgtm-ci tooling",
+        "Checkout and harden",
+        "Generate Python matrix",
+    )
+    # A failed validation skips everything after it: no later step but the
+    # final harden-runner recheck overrides the implicit success().
+    for step in later:
+        if step["name"] == AFTER_FAILURE:
+            assert_that(json.dumps(step)).does_not_contain("secrets.", '"uses"')
+            continue
+        assert_that(str(step.get("if", ""))).described_as(
+            step["name"]
+        ).does_not_contain("always()", "failure()", "cancelled()")
     assert_that(workflow["jobs"]["prepare"]["outputs"]["package-manager"]).is_equal_to(
         "${{ steps.package-manager.outputs.package-manager }}"
     )
@@ -190,34 +216,34 @@ def test_prepare_validates_before_the_matrix_and_hands_the_selector_on() -> None
         assert_that(str(workflow["jobs"][name]["needs"])).contains("prepare")
 
 
-def test_selector_reaches_every_python_step_and_never_package_manager() -> None:
-    """Test-job Python steps read the validated selector, never the raw input."""
+def test_selector_reaches_only_the_pipenv_steps() -> None:
+    """Pipenv steps read the validated selector; uv steps keep their env."""
     workflow = load_workflow()
     text = WORKFLOW.read_text(encoding="utf-8")
     assert_that(text.count("${{ inputs.package-manager }}")).is_equal_to(1)
     for job in workflow["jobs"].values():
         for step in job.get("steps", []):
             assert_that(step.get("env", {})).does_not_contain_key("PACKAGE_MANAGER")
-    by_step = {
-        step["env"]["STEP"]: step
-        for step in workflow["jobs"]["test"]["steps"]
-        if "STEP" in step.get("env", {})
-    }
-    for name in ("python-version", "pipenv-cache", "deps", "setup", "run"):
-        assert_that(by_step[name]["env"]).contains_entry(
+    by_name = {step["name"]: step for step in workflow["jobs"]["test"]["steps"]}
+    for name in (
+        "Get Python version",
+        "Resolve Pipenv cache key",
+        "Install Pipenv dependencies",
+    ):
+        assert_that(by_name[name]["env"]).contains_entry(
             {"PYTHON_PACKAGE_MANAGER": SELECTOR}
         )
-    for name in ("python-install", "python-version", "deps"):
-        assert_that(by_step[name]["env"]).contains_entry(
-            {"PYTHON_VERSION": "${{ matrix.python-version }}"}
-        )
-    for name in ("python-install", "python-version", "pipenv-cache", "deps"):
-        assert_that(by_step[name]["working-directory"]).is_equal_to(
+        assert_that(by_name[name]["if"]).contains("package-manager == 'pipenv'")
+        assert_that(by_name[name]["working-directory"]).is_equal_to(
             "${{ inputs.working-directory }}"
         )
-    for name in ("setup", "run"):
-        assert_that(by_step[name]["env"]).contains_entry(
-            {"WORKING_DIRECTORY": "${{ inputs.working-directory }}"}
+    for name in ("Get Python version", "Install Pipenv dependencies"):
+        assert_that(by_name[name]["env"]).contains_entry(
+            {"PYTHON_VERSION": "${{ matrix.python-version }}"}
+        )
+    for name in ("Install dependencies", "Setup pytest", "Run pytest"):
+        assert_that(by_name[name]["env"]).does_not_contain_key(
+            "PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"
         )
 
 
@@ -225,13 +251,15 @@ def test_selector_reaches_every_python_step_and_never_package_manager() -> None:
 def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
     """A skipped pipeline installs nothing under either manager."""
     workflow = load_workflow()
-    for manager in ("uv", "pipenv"):
+    installs = {"uv": "Install dependencies", "pipenv": "Install Pipenv dependencies"}
+    for manager, install in installs.items():
         context = context_for(workflow, {"pipeline-skip": skip}, manager)
         names = [step["name"] for step in running(workflow, context)]
         if skip == "true":
             assert_that(names).is_equal_to(["Pipeline skip"])
         else:
-            assert_that(names).contains("Install dependencies", "Run pytest")
+            assert_that(names).contains(install, "Run pytest")
+            assert_that(names).does_not_contain(*(set(installs.values()) - {install}))
 
 
 @pytest.mark.parametrize(
@@ -245,9 +273,12 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
         ({"package-manager": "pipenv", "cache-mode": "rw"}, 2, "cache-mode must be"),
         ({"package-manager": "uv", "cache-mode": "off"}, 2, "needs package-manager"),
         ({"cache-mode": ""}, 2, "cache-mode must be"),
+        ({"package-manager": ""}, 2, "package-manager is empty"),
+        ({"package-manager": "pipenv", "extras": " , "}, 2, "install-extras is uv"),
+        ({"package-manager": "pipenv", "extras": " "}, 2, "install-extras is uv"),
         ({}, 0, "package-manager=uv"),
-        ({"package-manager": ""}, 0, "package-manager=uv"),
         ({"extras": "test"}, 0, "package-manager=uv"),
+        ({"extras": " , "}, 0, "package-manager=uv"),
         ({"package-manager": "pipenv"}, 0, "package-manager=pipenv"),
         ({"package-manager": "pipenv", "cache-mode": "off"}, 0, "=pipenv"),
         ({"package-manager": "pipenv", "cache-mode": "restore-only"}, 0, "=pipenv"),
@@ -262,11 +293,7 @@ def test_prepare_validation_fails_closed(
 ) -> None:
     """The prepare step, run as rendered, exits 2 on every input it rejects."""
     workflow = load_workflow()
-    (step,) = [
-        s
-        for s in workflow["jobs"]["prepare"]["steps"]
-        if s.get("id") == "package-manager"
-    ]
+    (step,) = [s for s in prepare_steps(workflow) if s.get("id") == "package-manager"]
     context = action_eval.bind_workflow_inputs(workflow, inputs)
     runner = StepRunner(tmp_path, {})
     result = runner.script(step, context, runner.workspace)
@@ -276,6 +303,19 @@ def test_prepare_validation_fails_closed(
     if status:
         assert_that(written).is_empty()
     assert_that(runner.calls("uv")).is_empty()
+    # setup-python's validate step agrees, except that it reads an empty
+    # selector as uv: the composite actions have no omitted-input default.
+    env = {
+        name: as_text(gha_expr.render(value, context))
+        for name, value in step["env"].items()
+    }
+    if env["PYTHON_PACKAGE_MANAGER"]:
+        same = runner.shell(
+            f'STEP=validate bash "{ROOT}/scripts/ci/actions/setup-python.sh"',
+            runner.workspace,
+            env,
+        )
+        assert_that(same.returncode).described_as(same.stderr).is_equal_to(status)
 
 
 PIPENV_LAYOUTS = {
@@ -618,7 +658,7 @@ def test_pipenv_without_a_lockfile_skips_the_cache_and_fails_the_install(
     job.run("pipenv", github=PUSH)
     failed = failure(job)
     assert_that(job.runner.caches).is_empty()
-    assert_that(job.ran[-1]).is_equal_to("Install dependencies")
+    assert_that(job.ran[-1]).is_equal_to("Install Pipenv dependencies")
     assert_that(failed.stderr).contains("missing Pipfile.lock", "pyproject.toml")
 
 
@@ -655,3 +695,39 @@ def test_uv_consumer_still_syncs_caches_and_prunes(tmp_path: Path) -> None:
     assert_that(job.runner.calls("uv")).contains("sync --frozen", "cache prune --ci")
     assert_that(job.runner.calls("pipenv")).is_empty()
     assert_that(job.runner.caches).is_equal_to(["Cache uv dependencies: actions/cache"])
+
+
+UV_SPY = """#!/usr/bin/env bash
+echo "$1 ${PYTHON_VERSION-unset} ${PYTHON_PACKAGE_MANAGER-unset}" >>"$UV_SPY_LOG"
+exec "$UV_SPY_REAL" "$@"
+"""
+
+
+def test_uv_steps_keep_the_inherited_environment(tmp_path: Path) -> None:
+    """uv deps and pytest see the job's PYTHON_VERSION and no selector.
+
+    A uv caller whose requirements read ``${PYTHON_VERSION}`` keeps its
+    patch-level value, and consumer pytest code never sees the selector.
+    """
+    log = tmp_path / "uv-env"
+    job = Job(tmp_path, PIPENV_LAYOUTS["dual-lock"], env={"PYTHON_VERSION": "3.12.16"})
+    spy = tmp_path / "spy"
+    spy.mkdir()
+    (spy / "uv").write_text(UV_SPY, encoding="utf-8")
+    (spy / "uv").chmod(0o755)
+    stubs = Path(job.runner.env["PYTHON_PM_FAKEPY"]).parent
+    job.runner.env.update(
+        {
+            "PATH": f"{spy}:{job.runner.env['PATH']}",
+            "UV_SPY_LOG": str(log),
+            "UV_SPY_REAL": str(stubs / "uv"),
+        }
+    )
+    job.run("uv", {"coverage": False})
+    assert_that(job.failed).is_none()
+    seen = {
+        line
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.split()[0] in {"sync", "run"}
+    }
+    assert_that(seen).is_equal_to({"sync 3.12.16 unset", "run 3.12.16 unset"})

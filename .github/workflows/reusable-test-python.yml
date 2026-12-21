@@ -98,19 +98,20 @@ on:
         default: true
       extras:
         description: >-
-          Comma-separated uv sync extras (e.g. dev,full); uv only, a non-empty
-          value fails with pipenv
+          Comma-separated uv sync extras (e.g. dev,full); uv only, any
+          non-empty value (blanks and commas included) fails with pipenv
         required: false
         type: string
         default: ""
       package-manager:
         description: >-
-          Python package manager: uv (default; also when empty) or pipenv
+          Python package manager: uv (default when omitted) or pipenv
           (pipenv verify, then pipenv sync --dev from the Pipfile.lock in
           working-directory; pytest, pytest-json-report and, with coverage,
           pytest-cov must be in it and are never installed). Never inferred
-          from lockfiles; any other value fails in the prepare job, before
-          any install, cache or secret (#1982)
+          from lockfiles; any other value, an explicit empty one included,
+          fails in the prepare job before any checkout, the tooling App token
+          or any other secret (#1982)
         required: false
         type: string
         default: "uv"
@@ -367,7 +368,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
-      # The validated selector, an empty input as uv (#1982).
+      # The validated selector (#1982).
       package-manager: ${{ steps.package-manager.outputs.package-manager }}
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
@@ -761,6 +762,59 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      # Every job below depends on prepare. An unknown or explicitly empty
+      # package-manager, any extras with pipenv or an unknown cache-mode
+      # exits 2 here, before any checkout, the tooling App token or any
+      # other secret-bearing step (#1982).
+      - name: Validate package-manager inputs
+        id: package-manager
+        shell: bash
+        env:
+          PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+          EXTRAS: ${{ inputs.extras }}
+          CACHE_MODE: ${{ inputs.cache-mode }}
+        run: |
+          # lgtm-ci-inline:begin validate-python-pm-inputs
+          # Generated from scripts/ci/bootstrap/validate-python-pm-inputs.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before any checkout or credential.
+          # refuse TITLE MESSAGE...: the message words joined by spaces.
+          refuse() {
+            printf '::error title=%s::%s\n' "$1" "${*:2}" >&2
+            exit 2
+          }
+          manager="${PYTHON_PACKAGE_MANAGER-}"
+          mode="${CACHE_MODE-}"
+          unsupported="Unsupported package manager"
+          case "$manager" in
+            uv | pipenv) ;;
+            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
+            auto)
+              refuse "$unsupported" "package-manager: auto is not supported;" \
+                "name the manager that owns the lockfile (uv, pipenv)"
+              ;;
+            *)
+              refuse "$unsupported" \
+                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
+              ;;
+          esac
+          if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
+            refuse "Extras not supported" "install-extras is uv-only;" \
+              "with package-manager: ${manager} put the packages in the lockfile instead"
+          fi
+          case "$mode" in
+            read-write) ;;
+            restore-only | off)
+              [[ "$manager" != uv ]] ||
+                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; use cache: false for uv"
+              ;;
+            *)
+              refuse "Invalid cache-mode" \
+                "cache-mode must be read-write, restore-only or off, got $(printf '%q' "$mode")"
+              ;;
+          esac
+          printf 'package-manager=%s\n' "$manager" >> "$GITHUB_OUTPUT"
+          # lgtm-ci-inline:end validate-python-pm-inputs
       - name: Checkout repository
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -835,18 +889,6 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # Every job below depends on prepare, so an unknown package-manager,
-      # extras with pipenv or an unknown cache-mode exits 2 before any
-      # install, cache restore or secret-bearing step (#1982).
-      - name: Validate package-manager inputs
-        id: package-manager
-        shell: bash
-        env:
-          STEP: validate
-          PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
-          EXTRAS: ${{ inputs.extras }}
-          CACHE_MODE: ${{ inputs.cache-mode }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-python.sh
       - name: Validate compat/coverage contract
         shell: bash
         env:
@@ -1577,12 +1619,21 @@ jobs:
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
       - name: Install dependencies
-        if: needs.prepare.outputs.pipeline-skip != 'true'
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
           STEP: deps
           EXTRAS: ${{ inputs.extras }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
+      # Its own step so the uv steps keep their environment. It exports
+      # PYTHON_PACKAGE_MANAGER=pipenv for Setup pytest and Run pytest.
+      - name: Install Pipenv dependencies
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          STEP: deps
           PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
@@ -1609,7 +1660,8 @@ jobs:
         with:
           path: ${{ steps.pipenv-cache.outputs.path }}
           key: ${{ steps.pipenv-cache.outputs.key }}
-      # With pipenv: checks that the plugins are locked, never installs them.
+      # With pipenv (PYTHON_PACKAGE_MANAGER from the Pipenv install): checks
+      # that the plugins are locked, never installs them.
       - name: Setup pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
         shell: bash
@@ -1617,7 +1669,6 @@ jobs:
           STEP: setup
           COVERAGE: ${{ inputs.coverage }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
       - name: Run pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
@@ -1632,7 +1683,6 @@ jobs:
           EXTRA_ARGS: ${{ inputs.extra-args }}
           JUNIT_REASONS: ${{ inputs.junit-reasons }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
         continue-on-error: true
       # After a failed test this only trims local files. The failed job skips the post-job save.

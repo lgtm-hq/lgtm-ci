@@ -81,6 +81,13 @@ BLOCKS: dict[str, Block] = {
         copies=2,
         reason="it runs before any checkout",
     ),
+    # The "Validate package-manager inputs" step of the prepare job of
+    # reusable-test-python.yml, before any checkout or credential (#1982).
+    "validate-python-pm-inputs": Block(
+        script="scripts/ci/bootstrap/validate-python-pm-inputs.sh",
+        copies=1,
+        reason="it runs before any checkout or credential",
+    ),
     # The "Refuse files under the reserved tooling path" step right after the
     # caller checkout of the quality job of reusable-quality-lint.yml (the
     # one pull-request-time place) and of the prepare, version-update-hook

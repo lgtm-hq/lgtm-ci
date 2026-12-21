@@ -272,7 +272,7 @@ PYTEST
 # secret; only a uv leg touches the uv cache.
 # =============================================================================
 
-@test "reusable-test-python: prepare validates the package-manager inputs before the matrix" {
+@test "reusable-test-python: prepare validates the package-manager inputs before any checkout" {
 	run awk '
 		/^  prepare:/ { in_job = 1; next }
 		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
@@ -280,8 +280,10 @@ PYTEST
 		in_job && validate && /PYTHON_PACKAGE_MANAGER: \$\{\{ inputs\.package-manager \}\}$/ { sel = 1 }
 		in_job && validate && /CACHE_MODE: \$\{\{ inputs\.cache-mode \}\}$/ { mode = 1 }
 		in_job && validate && /EXTRAS: \$\{\{ inputs\.extras \}\}$/ { extras = 1 }
-		in_job && /^      - name: Generate Python matrix$/ { matrix = NR }
-		END { exit !(validate && sel && mode && extras && validate < matrix) }
+		in_job && /^      - name: Checkout repository$/ { checkout = NR }
+		in_job && /^    steps:$/ { steps = 1 }
+		in_job && steps && /secrets\./ && !secret { secret = NR }
+		END { exit !(validate && sel && mode && extras && validate < checkout && validate < secret) }
 	' "$WORKFLOW"
 	assert_success
 	run grep -F "package-manager: \${{ steps.package-manager.outputs.package-manager }}" "$WORKFLOW"
@@ -314,8 +316,9 @@ PYTEST
 	assert_success
 	refute_output --partial "inputs.package-manager"
 	refute_line --regexp "^ +PACKAGE_MANAGER:"
+	# Only the Pipenv steps; the uv steps keep their environment.
 	run grep -c "PYTHON_PACKAGE_MANAGER: \${{ needs.prepare.outputs.package-manager }}" "$WORKFLOW"
-	assert_output 5
+	assert_output 3
 }
 
 @test "reusable-test-python: only a uv leg restores, saves or prunes the uv cache" {

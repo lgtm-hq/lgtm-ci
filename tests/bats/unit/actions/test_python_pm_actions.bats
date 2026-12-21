@@ -105,15 +105,17 @@ _cache_step() {
 
 @test "setup-python validate: extras with pipenv exit 2 before any install; uv keeps them" {
 	local extras
-	for extras in dev "dev,test" " , dev"; do
+	for extras in dev "dev,test" " , dev" " , " " " ","; do
 		PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="$extras" _step validate
 		assert_failure 2
 		assert_output --partial "install-extras is uv-only"
 	done
-	PYTHON_PACKAGE_MANAGER=pipenv EXTRAS=" , " _step validate
+	PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" _step validate
 	assert_success
-	PYTHON_PACKAGE_MANAGER=uv EXTRAS="dev,test" _step validate
-	assert_success
+	for extras in "dev,test" " , "; do
+		PYTHON_PACKAGE_MANAGER=uv EXTRAS="$extras" _step validate
+		assert_success
+	done
 	run python_pm_calls uv
 	assert_output ""
 }
