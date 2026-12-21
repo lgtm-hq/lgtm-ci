@@ -555,6 +555,36 @@ _sha256() {
 	done
 }
 
+@test "py_pm_venv: a bin/ or Scripts/ symlinked outside the environment fails closed" {
+	local layout venv outside
+	for layout in bin Scripts; do
+		_installed
+		venv="${LGTM_CI_PYTHON_PM_HOME}/venvs/project-abc"
+		# A real Scripts/ (Windows layout) is accepted.
+		[[ "$layout" == bin ]] || mv "${venv}/bin" "${venv}/Scripts"
+		run _pm py_pm_venv pipenv
+		assert_success
+		# Move the executables elsewhere and leave a symlink in their place.
+		outside="${BATS_TEST_TMPDIR}/outside-${layout}"
+		mv "${venv}/${layout}" "$outside"
+		ln -s "$outside" "${venv}/${layout}"
+		run _pm py_pm_venv pipenv
+		assert_failure 1
+		assert_output --partial "${venv}/${layout} is not a real directory inside"
+		FAKE_MODULES=pytest run _pm py_pm_has pipenv pytest
+		assert_failure 2
+		run _pm py_pm_exec pipenv pytest
+		assert_failure 1
+		[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+		# Neither a real bin/ nor a real Scripts/ fails closed too.
+		rm "${venv}/${layout}"
+		run _pm py_pm_venv pipenv
+		assert_failure 1
+		rm -rf "${RUNNER_TEMP:?}"/lgtm-ci-python-pm.* "$outside"
+		unset LGTM_CI_PYTHON_PM_HOME
+	done
+}
+
 @test "py_pm_install: tools/, venvs/ or projects/ redirected outside the job directory fails closed" {
 	local sub outside
 	for sub in tools venvs projects; do

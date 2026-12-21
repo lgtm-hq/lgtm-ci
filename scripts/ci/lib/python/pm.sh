@@ -342,16 +342,23 @@ _py_pm_reject_venv_pointer() {
 
 # Internal: print VENV's physical path when it is a real directory
 # directly under the job's venvs/ (no symlink on the way, venvs/ itself
-# included), else fail naming it.
+# included) whose bin/ (Scripts/) is a real directory inside it, else fail
+# naming it. Files in bin/, such as python linking to the interpreter, are
+# not checked.
 # Usage: _py_pm_owned_venv VENV
 _py_pm_owned_venv() {
-	local venv="$1" root="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" real
+	local venv="$1" root="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" real bin
 	_py_pm_state_ok || return 1
 	if [[ -n "$venv" && -d "$venv" && ! -L "$venv" ]]; then
 		real="$(cd "$venv" && pwd -P)" || return 1
 		if [[ "$real" == "${root}/"* && "${real#"${root}/"}" != */* ]] && _py_pm_real_dir "$real"; then
-			printf '%s\n' "$real"
-			return 0
+			bin="$(py_pm_venv_bin "$real")"
+			if _py_pm_real_dir "$bin"; then
+				printf '%s\n' "$real"
+				return 0
+			fi
+			printf '::error title=Pipenv environment outside the job directory::%q is not a real directory inside %q (a symlink or missing); refusing to use it\n' "$bin" "$real" >&2
+			return 1
 		fi
 	fi
 	printf '::error title=Pipenv environment outside the job directory::%q is not an environment lgtm-ci created under %s; refusing to use it\n' "$venv" "$root" >&2
