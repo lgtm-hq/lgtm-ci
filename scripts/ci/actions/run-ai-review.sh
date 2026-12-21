@@ -142,23 +142,28 @@ resolve_review_shape() {
 #     coverage_degradations array. An explicit no-tree signal always wins.
 #   - head: a delta_reason lintro only reaches after its no-tree check
 #     (delta, delta_failed, same_head, not_ancestor, base_moved), or a CLI
-#     run whose degradation array has no no_tree_for_agent row (lintro adds
-#     that row to every CLI run without a tree).
+#     run whose degradation arrays have no no_tree_for_agent row (lintro adds
+#     that row to every CLI run without a tree). That inference needs every
+#     degradation list present to be an array of {reason: string} records.
 #   - unknown: anything else, including missing or malformed fields.
+# A missing or non-object metadata reads as {}, so a top-level
+# no_tree_for_agent row still counts.
 review_checkout_evidence() {
 	jq -r '
-		def rows: [.coverage_degradations, .metadata.coverage_degradations]
-			| map(select(type == "array")) | add // [];
-		def arrays: [.coverage_degradations, .metadata.coverage_degradations]
-			| any(type == "array");
-		(.metadata.delta_reason) as $reason
+		(if (.metadata | type) == "object" then .metadata else {} end) as $m
+		| ([.coverage_degradations, $m.coverage_degradations]
+			| map(select(. != null))) as $lists
+		| ($lists | map(select(type == "array")) | add // []) as $rows
+		| ($lists | length > 0 and all(type == "array"
+			and all(type == "object" and (.reason | type) == "string"))) as $clean
+		| $m.delta_reason as $reason
 		| if ($reason == "no_tree")
-			or (rows | any(type == "object" and .reason == "no_tree_for_agent"))
+			or ($rows | any(type == "object" and .reason == "no_tree_for_agent"))
 		then "no_tree"
 		elif ($reason | type) == "string"
 			and ($reason | IN("delta", "delta_failed", "same_head", "not_ancestor", "base_moved"))
 		then "head"
-		elif .metadata.transport == "cli" and arrays then "head"
+		elif $m.transport == "cli" and $clean then "head"
 		else "unknown" end
 	' "$1" 2>/dev/null
 }
@@ -173,17 +178,20 @@ summarize_review_shape() {
 	local out_file="$1" depth strictness evidence checkout="unknown (no review JSON)"
 	depth="${AI_REVIEW_DEPTH:-lintro default}"
 	strictness="${AI_REVIEW_STRICTNESS:-lintro default}"
-	if jq -e 'type == "object" and (.metadata | type) == "object"' "$out_file" >/dev/null 2>&1; then
+	# Review JSON: object metadata, or a top-level degradation list even
+	# when metadata is missing or malformed (an error-only JSON is neither).
+	if jq -e 'type == "object" and ((.metadata | type) == "object"
+		or has("coverage_degradations"))' "$out_file" >/dev/null 2>&1; then
 		evidence="$(review_checkout_evidence "$out_file")" || evidence=""
 		case "$evidence" in
 		no_tree) checkout="none (no tree, degraded)" ;;
 		head) checkout="head tree" ;;
 		*) checkout="unknown (no checkout evidence in review JSON)" ;;
 		esac
-		depth="$(jq -r '.metadata.depth
+		depth="$(jq -r '(if (.metadata | type) == "object" then .metadata.depth else null end)
 			| if type == "number" and . == floor and . >= 1 and . <= 3
 			then tostring else "unknown" end' "$out_file" 2>/dev/null)" || depth=unknown
-		strictness="$(jq -r '.metadata.strictness
+		strictness="$(jq -r '(if (.metadata | type) == "object" then .metadata.strictness else null end)
 			| if type == "string" then . else "unknown" end' "$out_file" 2>/dev/null)" || strictness=unknown
 	fi
 	[[ "$depth" =~ ^[1-3]$ || "$depth" == "lintro default" ]] || depth=unknown

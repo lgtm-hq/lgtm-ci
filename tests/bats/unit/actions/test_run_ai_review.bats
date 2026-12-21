@@ -926,6 +926,39 @@ write_argv_lintro() {
 	done
 }
 
+@test "run: a no_tree_for_agent row flags no-tree even without metadata" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	for json in \
+		'{"coverage_degradations":[{"reason":"no_tree_for_agent"}]}' \
+		'{"metadata":"bad","coverage_degradations":[{"reason":"no_tree_for_agent"}]}'; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "$json")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		assert_output --partial "::warning::lintro review ran without the PR head tree"
+		run cat "$summary"
+		assert_output --partial "AI review checkout: none (no tree, degraded)"
+		refute_output --partial "head tree"
+	done
+}
+
+@test "run: malformed degradation rows never prove a CLI head tree" {
+	local bin summary="${BATS_TEST_TMPDIR}/summary" json
+	for json in \
+		'{"metadata":{"transport":"cli","delta_reason":"first_round"},"coverage_degradations":[null]}' \
+		'{"metadata":{"transport":"cli","delta_reason":"first_round"},"coverage_degradations":[{"reason":7}]}' \
+		'{"metadata":{"transport":"cli","delta_reason":"first_round","coverage_degradations":[]},"coverage_degradations":["x"]}'; do
+		rm -f "$summary"
+		bin="$(write_argv_lintro "$json")"
+		run run_review LINTRO_BIN="$bin" GITHUB_STEP_SUMMARY="$summary"
+		assert_success
+		refute_output --partial "::warning::lintro review ran without the PR head tree"
+		run cat "$summary"
+		assert_output --partial "AI review checkout: unknown (no checkout evidence in review JSON)"
+		refute_output --partial "head tree"
+	done
+}
+
 @test "run: job summary accepts lintro's head-only delta reasons and a clean CLI run" {
 	local bin summary="${BATS_TEST_TMPDIR}/summary" json
 	for json in \
