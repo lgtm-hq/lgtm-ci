@@ -339,6 +339,25 @@ _yaml_pin() {
 	assert_output "$uv"
 }
 
+@test "tool pins: reusable-test-python's uv pin matches setup-python, never latest" {
+	local uv
+	uv="$(_yaml_pin .github/actions/setup-python/action.yml uv)"
+	[[ -n "$uv" ]]
+	run _yaml_pin .github/workflows/reusable-test-python.yml uv
+	assert_success
+	assert_output "$uv"
+	# Every setup-uv step in the repo pins a version: no `version: latest`
+	# (or unquoted floating value) under any astral-sh/setup-uv `with:` block.
+	run awk '
+		/uses: astral-sh\/setup-uv@/ { in_uv = 1; next }
+		in_uv && /^[[:space:]]*- / { in_uv = 0 }
+		in_uv && /^[[:space:]]*version:[[:space:]]*"?latest"?[[:space:]]*$/ { print FILENAME ":" FNR; bad = 1 }
+		END { exit bad }
+	' "${PROJECT_ROOT}"/.github/workflows/*.yml "${PROJECT_ROOT}"/.github/actions/*/action.yml
+	assert_success
+	assert_output ""
+}
+
 @test "tool pins: every workflow bun copy matches the grouped pin" {
 	local wf bun
 	bun="$(_yaml_pin .github/actions/setup-node/action.yml bun)"

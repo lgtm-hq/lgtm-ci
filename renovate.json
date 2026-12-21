@@ -75,6 +75,7 @@
         "/^\\.github/actions/run-vitest/action\\.yml$/",
         "/^\\.github/actions/run-playwright/action\\.yml$/",
         "/^\\.github/actions/run-lighthouse/action\\.yml$/",
+        "/^\\.github/workflows/reusable-test-python\\.yml$/",
         "/^\\.github/workflows/reusable-test-node\\.yml$/",
         "/^\\.github/workflows/reusable-test-node-custom\\.yml$/",
         "/^\\.github/workflows/reusable-test-e2e\\.yml$/",

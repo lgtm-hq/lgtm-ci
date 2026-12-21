@@ -26,6 +26,7 @@ DEFAULT_PIN_FILES = (
     "scripts/ci/versions.env",
     ".github/actions/setup-python/action.yml",
     ".github/actions/run-pytest/action.yml",
+    ".github/workflows/reusable-test-python.yml",
     ".github/actions/setup-node/action.yml",
     ".github/workflows/reusable-test-node.yml",
     ".github/workflows/reusable-test-node-custom.yml",
