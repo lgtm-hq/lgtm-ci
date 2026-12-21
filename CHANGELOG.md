@@ -11,9 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **quality**: enable `mypy-cache` by default in the lint workflow and `run-quality`.
-  Only successful default-branch pushes save cache entries (#1957).
-
 ### Deprecated
 
 ### Removed
@@ -21,6 +18,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 ### Security
+
+## [0.127.0] - 2026-12-21
+
+### Added
+
+- **release**: auto-merge version PRs that only release tool-pin bumps (#1952) (27f3dbc)
+
+### Changed
+
+- **deps**: lock file maintenance (#1970) (73d4dda)
+- **quality**: enable `mypy-cache` by default in the lint workflow and `run-quality`.
+  Only successful default-branch pushes save cache entries (#1957).
+
+### Fixed
+
+- **release,security**: harden tool-pin release gate and legacy vuln-cleanup PR
+  ownership (#1977) (a12208b)
+- **quality**: restrict mypy cache saves to successful default-branch pushes (#1975)
+  (f7b206b)
+- **ci**: share one PEP 440 ordering between osv_versions and tool_pin_rules (#1966)
+  (6d7a0ba)
+- **security**: keep one descriptive vuln-suppression cleanup PR per repo (#1947)
+  (ef7d92f)
+- **quality**: persist the mypy cache across lint runs (#1956) (6c52f04)
+- **test-shell**: fetch the duration snapshot commit instead of relying on checkout
+  parents (#1951) (9d9ef67)
+- **renovate**: land lintro bumps and release them without catch-ups (#1945) (9cd69a8)
 
 ## [0.126.0] - 2026-12-18
 
@@ -4149,7 +4173,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...HEAD
+[0.127.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.127.0
 [0.126.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.125.0
 [0.124.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.123.0...v0.124.0
