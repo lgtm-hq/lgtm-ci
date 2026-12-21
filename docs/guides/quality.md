@@ -164,16 +164,22 @@ type-checks the whole tree cold on every run. In lgtm-ci that took 97-182s on
 hosted runners and timed out at 180s on about one run in five (#1955). Warm,
 the same check takes seconds.
 
-Both the reusable workflow and the `run-quality` action therefore keep mypy's
-incremental cache in `${{ runner.temp }}/lintro-mypy-cache`. They restore it
-with `actions/cache` before lint, mount it into the container as
-`MYPY_CACHE_DIR`, and save it afterwards, even when lint fails. The key covers
-the runner OS and architecture, the working directory and the lintro image.
-It falls back to the newest cache for the same working directory, so a PR run
-starts from the default branch's cache. `MYPY_CACHE_DIR` overrides any
-`cache_dir` in the caller's mypy config. mypy checks the cache against its
-version, options and source hashes itself, so a stale cache costs time but
-never changes results.
+The workflow and `run-quality` (check mode) restore the cache before lint and
+mount it as `MYPY_CACHE_DIR`, overriding mypy's `cache_dir`. GitHub scopes
+caches by branch. The key includes the runner OS and architecture, working
+directory, lintro image and configuration files. An image or configuration
+change starts a new cache. A hit reuses the existing entry without uploading
+another copy.
+
+Only a push to the default branch with a passing lint result can save a
+cache after a miss. Both `pull_request` and `pull_request_target` runs can
+restore the default branch's cache. Neither saves changes made by code in
+the container. Avoid running untrusted code under `pull_request_target`,
+which can have access to privileged credentials.
+
+Cache failures do not fail lint. The workflow limits each cache operation
+to five minutes. For the composite action, set a timeout on the calling
+step or job.
 
 The cache is on by default. Set `mypy-cache: false` (`"false"` for the action)
 to always check cold. Keep a `mypy:timeout` in `lintro-tool-options` that

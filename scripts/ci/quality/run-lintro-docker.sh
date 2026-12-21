@@ -109,8 +109,8 @@ fi
 # (97-182s on hosted runners vs about 1s warm; #1955). The caller persists this
 # directory between runs (actions/cache); it is created here, before docker
 # run, so it belongs to the runner user rather than root and the --user-mapped
-# container can write to it. mypy validates the cache against its own version,
-# options and source hashes, so a stale cache is slower, never wrong.
+# container can write to it. Code running in the container can change the
+# cache, so only a trusted default-branch push should persist it.
 MYPY_CACHE_CONTAINER_DIR=/lintro-cache/mypy
 if [[ "$STEP" == "check" ]] && [[ -n "${MYPY_CACHE_HOST_DIR}" ]]; then
 	if [[ "${MYPY_CACHE_HOST_DIR}" != /* ]]; then
