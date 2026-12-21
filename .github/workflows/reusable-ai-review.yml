@@ -116,6 +116,23 @@ on:
         required: false
         type: number
         default: 0
+      review-depth:
+        description: >-
+          Optional lintro review depth passed as --depth: 1, 2 or 3. Empty
+          resolves via the LINTRO_REVIEW_DEPTH variable, then lintro's
+          default. Any other value fails the job before the review runs.
+        required: false
+        type: string
+        default: ""
+      review-strictness:
+        description: >-
+          Optional lintro review strictness passed as --strictness: focused,
+          balanced or thorough. Empty resolves via the
+          LINTRO_REVIEW_STRICTNESS variable, then lintro's default. Any other
+          value fails the job before the review runs.
+        required: false
+        type: string
+        default: ""
 
       # --- Standard reusable contract inputs -------------------------------
       tooling-ref:
@@ -807,6 +824,8 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}
+          AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}
         run: .lgtm-ci-tooling/scripts/ci/actions/run-ai-review.sh
       - name: Require lintro-review App credentials
         if: steps.preflight.outputs.should-run == 'true'
@@ -981,6 +1000,8 @@ jobs:
           LINTRO_CLI_BARE: ${{ steps.resolve.outputs.cli-bare }}
           LINTRO_AI_MODEL: ${{ steps.resolve.outputs.model }}
           LINTRO_AI_MAX_COST_USD: ${{ steps.resolve.outputs.max-cost-usd }}
+          AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}
+          AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}
           LINTRO_AI_ENABLED: "1"
           LINTRO_AI_REVIEW: "1"
           ANTHROPIC_API_KEY: >-
@@ -1024,6 +1045,8 @@ jobs:
           LINTRO_CLI_BARE: ${{ steps.resolve.outputs.cli-bare }}
           LINTRO_AI_MODEL: ${{ steps.resolve.outputs.model }}
           LINTRO_AI_MAX_COST_USD: ${{ steps.resolve.outputs.max-cost-usd }}
+          AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}
+          AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}
           LINTRO_AI_ENABLED: "1"
           LINTRO_AI_REVIEW: "1"
           CLAUDE_CODE_OAUTH_TOKEN: >-

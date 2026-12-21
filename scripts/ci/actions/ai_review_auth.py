@@ -70,6 +70,9 @@ CHILD_ENV = {
     "GITHUB_EVENT_NAME",
     "LINTRO_AI_MODEL",
     "LINTRO_AI_MAX_COST_USD",
+    # Caller-controlled review shape; run-ai-review.sh validates both (#1954).
+    "AI_REVIEW_DEPTH",
+    "AI_REVIEW_STRICTNESS",
 }
 
 
@@ -452,8 +455,10 @@ def stage_cli_boundary(home: Path, env: dict[str, str], row: list[str]) -> None:
     # pinned Lintro exec/probe contract and one exact read-only pair to translate.
     # Unknown flags/config keys fail closed (including aliases, duplicates and
     # feature/profile switches); model/reasoning overrides cannot select policy.
-    # The prepared empty cwd deliberately has no Git repository. Inject only
-    # this fixed trust-check bypass; it does not select permissions or tools.
+    # The prepared cwd holds only an empty repository Lintro fetches into;
+    # Lintro's head tree lives under the denied HOME, so Codex stays confined
+    # to that cwd. Inject only this fixed trust-check bypass; it does not
+    # select permissions or tools.
     shim.write_text(
         f"#!{sys.executable} -I\n"
         "import os, sys\n"
@@ -652,7 +657,7 @@ def run_review(home: Path, row: list[str], execution: Path | None) -> int:
                 + "multi_agent = false\nmulti_agent_v2 = false\ncode_mode = false\n"
                 + "apps = false\nplugins = false\n"
             )
-            prepare_git_context(home=home, env=env)
+            prepare_git_context(work=cwd, env=env)
             stage_cli_boundary(home, env, row)
             if raw:
                 with (home / "codex/auth.json").open("xb") as auth_file:

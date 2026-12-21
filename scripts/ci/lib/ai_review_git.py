@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Give Lintro a private Git context without loading the reviewed checkout.
 
-GitHub can refuse large PR diffs. Lintro reconstructs those from verified
-commits, using this fresh bare repository and a repository-scoped read helper.
-No worktree, repository configuration, hook, or persisted token is imported.
+Lintro fetches ``refs/pull/<n>/head`` into the repository at its working
+directory, checks the verified head out (masked) in its private cache, and
+reconstructs diffs GitHub refuses for size (#1954). The review cwd therefore
+becomes a fresh, empty repository with a repository-scoped read helper: no
+commit, checkout, repository configuration, hook or persisted token is
+imported, and the cwd keeps only ``.git`` and the ``{}`` Lintro config.
 """
 
 from __future__ import annotations
@@ -39,38 +42,44 @@ def repository_url(env: Mapping[str, str]) -> str:
     return f"{server}/{repo}.git"
 
 
-def prepare_git_context(home: Path, env: dict[str, str]) -> None:
-    """Initialize token-free metadata inside the invocation's private HOME.
+#: The only entry the prepared review cwd may hold before Git is initialized.
+REVIEW_CONFIG = ".lintro-config.yaml"
+
+
+def prepare_git_context(work: Path, env: dict[str, str]) -> None:
+    """Initialize an empty, token-free repository at the private review cwd.
 
     Args:
-        home: Newly created, owned invocation home, denied to the provider CLI.
-        env: Trusted Lintro environment, updated with its private Git context.
+        work: The prepared review cwd, outside the reviewed checkout. It may
+            hold nothing but the empty Lintro config.
+        env: Trusted Lintro environment, updated with fixed Git settings.
+
+    Raises:
+        FileExistsError: When ``work`` already has Git metadata.
+        ValueError: When ``work`` holds anything besides the Lintro config.
     """
     origin = repository_url(env)
-    directory = home / "context.git"
-    directory.mkdir(mode=0o700)
+    if os.path.lexists(work / ".git"):
+        raise FileExistsError("The review cwd already has Git metadata")
+    if any(entry.name != REVIEW_CONFIG for entry in work.iterdir()):
+        raise ValueError("The review cwd must be empty before Git is initialized")
     setup_env = {
         "PATH": env["PATH"],
-        "HOME": str(home),
+        "HOME": env.get("HOME", str(work)),
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
     }
     helper = "!" + shlex.join([sys.executable, "-I", str(Path(__file__).resolve())])
-    commands = [
-        ["git", "init", "--quiet", "--bare", "--template=", str(directory)],
-        ["git", "--git-dir", str(directory), "config", "core.hooksPath", os.devnull],
-        ["git", "--git-dir", str(directory), "config", "remote.origin.url", origin],
-        ["git", "--git-dir", str(directory), "config", "credential.helper", helper],
-        [
-            "git",
-            "--git-dir",
-            str(directory),
-            "config",
-            "credential.useHttpPath",
-            "true",
-        ],
+    settings = [
+        ("core.hooksPath", os.devnull),
+        ("core.fsmonitor", "false"),
+        ("remote.origin.url", origin),
+        ("credential.helper", helper),
+        ("credential.useHttpPath", "true"),
     ]
+    commands = [["git", "init", "--quiet", "--template=", str(work)]]
+    commands += [["git", "-C", str(work), "config", *pair] for pair in settings]
     for arguments in commands:
         subprocess.run(
             arguments,
@@ -80,8 +89,10 @@ def prepare_git_context(home: Path, env: dict[str, str]) -> None:
             check=True,
             timeout=30,
         )
+    # Lintro discovers the repository from its cwd; an inherited GIT_DIR would
+    # point it elsewhere and make ``rev-parse --show-toplevel`` fail.
+    env.pop("GIT_DIR", None)
     env.update(setup_env)
-    env["GIT_DIR"] = str(directory)
 
 
 def credential(request: str, env: Mapping[str, str]) -> str:
