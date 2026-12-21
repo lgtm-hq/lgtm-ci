@@ -15,6 +15,12 @@
 #                   report for the expected failures' marker reasons; "false"
 #                   adds none (a caller's own plain --junitxml is still read)
 #   WORKING_DIRECTORY - Directory to run tests in
+#   PYTHON_PACKAGE_MANAGER - uv (default) or pipenv (scripts/ci/lib/python/pm.sh).
+#                            Under pipenv the setup step only checks that
+#                            pytest, pytest-json-report and, with coverage,
+#                            pytest-cov are locked and installed, and fails
+#                            naming the missing one; it never installs them.
+#                            The run step runs pytest from the venv.
 #   EXIT_CODE - pytest exit code (parse step; feeds results.v1 status)
 #   MATRIX_KEY / MATRIX_VALUE - matrix coordinate recorded in results.v1
 #   RESULTS_OUTPUT - results.v1 path (default results/pytest/<matrix-value|default>/results.json)
@@ -39,6 +45,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
+# shellcheck source=../lib/python/pm.sh
+source "$SCRIPT_DIR/../lib/python/pm.sh"
+PY_PM="$(py_pm_validate)" || exit $?
 
 # Decide the JUnit report of the run (#1833) from PYTEST_ARGS, the arguments
 # of the real run without a --junitxml of ours. pytest_junit_plan.py reads
@@ -150,6 +159,25 @@ setup)
 	cd "$WORKING_DIRECTORY"
 
 	log_info "Checking pytest installation..."
+	: "${COVERAGE:=false}"
+
+	if [[ "$PY_PM" != "uv" ]]; then
+		# A locked environment is the consumer's: report what is missing,
+		# never install unpinned packages into it.
+		py_pm_venv "$PY_PM" >/dev/null || exit 1
+		missing=()
+		py_pm_has "$PY_PM" pytest || missing+=(pytest)
+		py_pm_has "$PY_PM" pytest_jsonreport || missing+=(pytest-json-report)
+		if [[ "$COVERAGE" == "true" ]]; then
+			py_pm_has "$PY_PM" pytest_cov || missing+=(pytest-cov)
+		fi
+		if ((${#missing[@]} > 0)); then
+			echo "::error title=pytest plugins missing::Missing from the ${PY_PM} environment: ${missing[*]}. Add them to the lockfile's dev packages; run-pytest never installs into a ${PY_PM} environment." >&2
+			exit 1
+		fi
+		log_success "pytest setup complete"
+		exit 0
+	fi
 
 	# Check for both pytest and pytest-json-report
 	if ! uv run --frozen python -c "import pytest; import pytest_jsonreport" 2>/dev/null; then
@@ -242,7 +270,11 @@ run)
 	log_info "Running pytest with args: ${PYTEST_ARGS[*]}"
 
 	exit_code=0
-	uv run --frozen pytest "${PYTEST_ARGS[@]}" || exit_code=$?
+	if [[ "$PY_PM" == "uv" ]]; then
+		uv run --frozen pytest "${PYTEST_ARGS[@]}" || exit_code=$?
+	else
+		py_pm_exec "$PY_PM" pytest "${PYTEST_ARGS[@]}" || exit_code=$?
+	fi
 
 	# Set outputs
 	set_github_output "exit-code" "$exit_code"

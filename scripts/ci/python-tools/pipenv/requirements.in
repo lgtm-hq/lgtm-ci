@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# Pipenv for the package-manager: pipenv path of setup-python.sh. Compile
+# requirements.txt from this file with the command in its header.
+pipenv==2026.12.6
