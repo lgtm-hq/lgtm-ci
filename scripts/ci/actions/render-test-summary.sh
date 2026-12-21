@@ -295,9 +295,9 @@ is_junit_sentinel_dir() {
 	[[ "$(find "$dir" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] || return 1
 	size="$(wc -c <"$marker" | tr -d ' ')" || return 1
 	((size == ${#name} + 1)) || return 1
-	# The size is the name and one byte, and the contents without their
-	# trailing newline are the name: so that byte is the newline.
-	[[ "$(<"$marker")" == "$name" ]]
+	# Compare bytes: command substitution would drop NUL bytes and the
+	# trailing newline, so a lookalike marker could pass.
+	printf '%s\n' "$name" | cmp -s - "$marker"
 }
 
 # The download matched the sentinel artifact as well as the caller's (#1959;

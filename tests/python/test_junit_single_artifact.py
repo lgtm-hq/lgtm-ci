@@ -297,7 +297,7 @@ def test_sibling_publisher_sentinel_alone_still_fails(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    ["something else\n", f"{SIBLING}\nextra\n", SIBLING],
+    ["something else\n", f"{SIBLING}\nextra\n", SIBLING, f"{SIBLING}\x00"],
 )
 def test_lookalike_sentinel_is_still_a_leg(tmp_path: Path, content: str) -> None:
     """An artifact named like a sentinel whose marker differs is never dropped."""
