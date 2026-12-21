@@ -62,7 +62,7 @@ are in [Python on the runner](python.md).
   | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
   | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
   | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
-  | Pipenv  | `PIP_CACHE_DIR`, `PIPENV_CACHE_DIR` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
+  | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `POETRY_CACHE_DIR`                  | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
 - **The surface owns the cache path.** It is never read from project
@@ -70,7 +70,15 @@ are in [Python on the runner](python.md).
   archive the installed tree. The install is pinned to the cached path
   with `--cache`, which outranks every `.npmrc` and an inherited
   `NPM_CONFIG_CACHE`. Both spellings of the variable go to `GITHUB_ENV`, so
-  a later caller install uses the restored path too.
+  a later caller install uses the restored path too. Pipenv gets
+  `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR` inside its cached path on every
+  call, overriding any job value; both go to `GITHUB_ENV` when the cache
+  is restored, as npm's do. A symlink at the cached path, `pip/` or
+  `pipenv/` fails the job before the restore, and again before an install.
+- **One manager per cache.** A job restores, saves and prunes only its own
+  manager's cache: a Pipenv job never runs the uv cache or its prune, so it
+  cannot claim a uv key (both lockfiles present) or save one in
+  `restore-only` or `off` mode.
 - **Options are part of the key**, so two jobs that differ only in an install
   option never share an entry.
 - **Split restore and save.** `cache-mode` takes `read-write` (default),
@@ -84,8 +92,9 @@ are in [Python on the runner](python.md).
 
 ## Python managers
 
-These rules bind the Pipenv and Poetry adapters planned under #1982. Until
-they ship, Python surfaces accept only `uv`.
+These rules bind the Pipenv adapter of `setup-python`, `run-pytest` and
+`run-tests` and the Poetry adapter planned under #1982. The other Python
+surfaces accept only `uv` until their adapters ship.
 
 - **Interpreter.** The pinned `uv python install` provisions the interpreter
   for every manager, so one tool and one cache identity serve all three and
@@ -110,7 +119,8 @@ they ship, Python surfaces accept only `uv`.
 | `setup-node`                                     | `bun` (default), `npm` (#1835)                   |
 | Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
 | `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
-| Python actions and reusables                     | `uv` only; Pipenv and Poetry planned under #1982 |
+| `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`                         |
+| Other Python actions and reusables               | `uv` only; Pipenv and Poetry planned under #1982 |
 
 Egress needs no new preset: the `pypi` preset already allows PyPI and the
 Node presets allow `registry.npmjs.org:443`. The `github-tooling` preset

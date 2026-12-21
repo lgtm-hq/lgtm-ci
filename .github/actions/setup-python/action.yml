@@ -2,7 +2,7 @@
 # For license details, see the repository root LICENSE file.
 ---
 name: "Setup Python"
-description: "Setup Python with uv package manager and caching"
+description: "Setup Python with uv or Pipenv and dependency caching"
 author: "lgtm-hq"
 
 inputs:
@@ -35,9 +35,25 @@ inputs:
     required: false
     default: "true"
   install-extras:
-    description: 'Comma-separated list of extras to install (e.g., "dev,test")'
+    description: >-
+      Comma-separated list of extras to install (e.g., "dev,test"); uv only,
+      a non-empty value fails with pipenv
     required: false
     default: ""
+  package-manager:
+    description: >-
+      Dependency installer: uv (default; also when empty) or pipenv (pipenv
+      verify, then pipenv sync --dev from Pipfile.lock in working-directory).
+      Never inferred from lockfiles; any other value fails before setup.
+    required: false
+    default: "uv"
+  cache-mode:
+    description: >-
+      pipenv only: read-write (save on default-branch pushes), restore-only or
+      off. The Pipenv cache holds pip's and Pipenv's download caches in a
+      runner-owned directory, never the virtual environment.
+    required: false
+    default: "read-write"
 
 outputs:
   python-version:
@@ -47,12 +63,41 @@ outputs:
     description: "Installed uv version"
     value: ${{ steps.uv-version.outputs.version }}
   cache-hit:
-    description: "Whether the cache was hit"
-    value: ${{ steps.cache.outputs.cache-hit }}
+    description: "Whether the cache was hit (with pipenv, the Pipenv cache)"
+    value: ${{ inputs.package-manager == 'pipenv' && (steps.pipenv-restore.outputs.cache-hit || 'false')
+      || steps.cache.outputs.cache-hit }}
+  package-manager:
+    description: "The package manager that installed: uv or pipenv"
+    value: ${{ steps.validate.outputs.package-manager }}
+  package-manager-version:
+    description: "Version of that package manager (pipenv: empty without install-dependencies)"
+    value: ${{ steps.validate.outputs.package-manager == 'uv' && steps.uv-version.outputs.version
+      || steps.deps.outputs.package-manager-version }}
+  run-prefix:
+    description: >-
+      Prefix for running a project executable: "uv run --frozen" with uv,
+      empty with pipenv (its virtual environment is on PATH)
+    value: ${{ steps.validate.outputs.package-manager == 'uv' && 'uv run --frozen'
+      || steps.deps.outputs.run-prefix }}
+  venv-path:
+    description: "The Pipenv virtual environment (empty with uv)"
+    value: ${{ steps.deps.outputs.venv-path }}
 
 runs:
   using: "composite"
   steps:
+    # Reject an unknown package-manager, extras with pipenv and an unknown
+    # cache-mode before any download, cache restore or install.
+    - name: Validate package-manager inputs
+      id: validate
+      shell: bash
+      env:
+        STEP: validate
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        EXTRAS: ${{ inputs.install-extras }}
+        CACHE_MODE: ${{ inputs.cache-mode }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
+
     - name: Install uv
       # Pinned to SHA for supply chain security
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -84,10 +129,12 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: python-version
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Cache uv dependencies
-      if: inputs.cache == 'true' && steps.py.outputs.platform != ''
+      if: inputs.cache == 'true' && steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       id: cache
       # Pinned to SHA for supply chain security
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -100,17 +147,73 @@ runs:
           uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ inputs.python-version }}-
           uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
 
+    # Pipenv: a download cache (pip and Pipenv caches, never the venv) in a
+    # runner-owned directory, keyed on Pipfile.lock. Only a default-branch
+    # push saves; pull requests restore only.
+    - name: Resolve Pipenv cache key
+      id: pipenv-cache
+      if: inputs.package-manager == 'pipenv'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        STEP: pipenv-cache
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        CACHE: ${{ inputs.cache }}
+        CACHE_MODE: ${{ inputs.cache-mode }}
+        INSTALL_DEPENDENCIES: ${{ inputs.install-dependencies }}
+        PLATFORM: ${{ steps.py.outputs.platform }}
+        RESOLVED_PYTHON_VERSION: ${{ steps.python-version.outputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
+
+    # Composite steps do not support timeout-minutes. The caller's step
+    # or job timeout bounds both cache operations.
+    - name: Restore Pipenv cache
+      id: pipenv-restore
+      if: steps.pipenv-cache.outputs.key != ''
+      continue-on-error: true
+      # Pinned to SHA for supply chain security
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pipenv-cache.outputs.path }}
+        key: ${{ steps.pipenv-cache.outputs.key }}
+        restore-keys: ${{ steps.pipenv-cache.outputs.restore-keys }}
+
+    - name: Check for a default-branch push
+      id: default-branch-push
+      if: steps.pipenv-cache.outputs.save == 'true'
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/default-branch-push.sh"
+
     - name: Install dependencies
+      id: deps
       if: inputs.install-dependencies == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: deps
         EXTRAS: ${{ inputs.install-extras }}
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
+    - name: Save Pipenv cache
+      if: >-
+        success() && steps.pipenv-cache.outputs.save == 'true'
+        && steps.default-branch-push.outputs.default-branch-push == 'true'
+        && steps.pipenv-restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      # Pinned to SHA for supply chain security
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pipenv-cache.outputs.path }}
+        key: ${{ steps.pipenv-cache.outputs.key }}
+
     - name: Prune uv cache
-      if: inputs.cache == 'true' && inputs.install-dependencies == 'true' && steps.py.outputs.platform != ''
+      if: >-
+        inputs.cache == 'true' && inputs.install-dependencies == 'true'
+        && steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       shell: bash
       env:
         STEP: prune

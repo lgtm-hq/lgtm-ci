@@ -48,6 +48,11 @@
 # reports the same interpreter, and the environment's Python version is
 # checked against it.
 #
+# Pipenv's download caches (PIP_CACHE_DIR, PIPENV_CACHE_DIR) live in
+# py_pm_cache_dir: a fixed directory under $RUNNER_TEMP that setup-python's
+# cache steps restore and save, so no project setting or job variable can
+# point them into the workspace or at a virtual environment.
+#
 # Every pipenv call runs with a fixed environment: PIPENV_DONT_LOAD_ENV=1
 # so a .env file in the checkout cannot set the job's variables,
 # PIPENV_IGNORE_VIRTUALENVS=1 and no VIRTUAL_ENV so an active venv is never
@@ -137,6 +142,35 @@ py_pm_cache_prefix() {
 	pipenv) echo "pipenv-v1" ;;
 	*) py_pm_validate "$1" >/dev/null ;;
 	esac
+}
+
+# Print the download-cache directory of a manager other than uv: a fixed
+# path under $RUNNER_TEMP, the one setup-python's cache steps restore and
+# save, or the job's private state directory outside Actions.
+# Usage: dir=$(py_pm_cache_dir MANAGER)
+py_pm_cache_dir() {
+	local manager="${1:?py_pm_cache_dir: manager required}"
+	manager="$(py_pm_validate "$manager")" || return $?
+	if [[ "$manager" == uv ]]; then
+		echo "py_pm_cache_dir: uv keeps its own cache" >&2
+		return 2
+	fi
+	if [[ -n "${RUNNER_TEMP:-}" ]]; then
+		printf '%s/lgtm-ci-%s-cache\n' "${RUNNER_TEMP%/}" "$manager"
+	else
+		printf '%s/cache\n' "${LGTM_CI_PYTHON_PM_HOME:?py_pm_cache_dir: no RUNNER_TEMP or state directory}"
+	fi
+}
+
+# Print the sha256 of the manager's lockfile in ROOT (default $PWD), or
+# nothing when there is none.
+# Usage: hash=$(py_pm_lock_hash MANAGER [ROOT])
+py_pm_lock_hash() {
+	local lock
+	lock="$(py_pm_lockfile "${1:?py_pm_lock_hash: manager required}")" || return $?
+	lock="${2:-$PWD}/${lock}"
+	[[ -f "$lock" && ! -L "$lock" ]] || return 0
+	_py_pm_sha256 <"$lock"
 }
 
 # Print the version of the manager lgtm-ci installs: uv's as found on PATH,
@@ -327,7 +361,25 @@ _py_pm_pipenv() {
 		PIPENV_DONT_LOAD_ENV=1 PIPENV_IGNORE_VIRTUALENVS=1 PIPENV_NOSPIN=1 \
 		PIPENV_YES=1 PIPENV_VENV_IN_PROJECT=0 PIPENV_PIPFILE="${PWD}/Pipfile" \
 		WORKON_HOME="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" \
+		PIP_CACHE_DIR="${PY_PM_CACHE:?}/pip" PIPENV_CACHE_DIR="${PY_PM_CACHE:?}/pipenv" \
 		"$PY_PM_PIPENV" "$@"
+}
+
+# Internal: set PY_PM_CACHE to the manager's cache directory, made with
+# pip/ and pipenv/ inside. A symlink at any of them fails closed, so a
+# planted link cannot send downloads, a cache restore or a later cache save
+# elsewhere. setup-python.sh's pipenv-cache step runs it before the restore.
+# Usage: _py_pm_cache MANAGER
+_py_pm_cache() {
+	local dir sub
+	dir="$(py_pm_cache_dir "$1")" || return 1
+	for sub in "" /pip /pipenv; do
+		if [[ -L "${dir}${sub}" ]] || ! mkdir -p "${dir}${sub}"; then
+			printf '::error title=Untrusted Pipenv cache::%q is a symlink or cannot be created; refusing to use it\n' "${dir}${sub}" >&2
+			return 1
+		fi
+	done
+	PY_PM_CACHE="$dir"
 }
 
 # Internal: fail when $PWD/.venv is a file or symlink. Pipenv reads a
@@ -380,6 +432,7 @@ py_pm_install() {
 		py_pm_require pipenv || return $?
 		_py_pm_reject_venv_pointer || return $?
 		_py_pm_home || return 1
+		_py_pm_cache "$manager" || return 1
 		py="$(py_pm_python "$manager")" || return 1
 		_py_pm_pipenv_tool "$py" || return 1
 		echo "Checking Pipfile.lock against Pipfile with pipenv verify..."

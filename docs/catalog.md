@@ -1432,7 +1432,7 @@ Validate Lintro Version
 | [`secure-checkout`](#secure-checkout) | `preview` | Checkout repository with security-hardened defaults |
 | [`setup-env`](#setup-env) | `preview` | Configure common CI environment variables and PATH |
 | [`setup-node`](#setup-node) | `preview` | Setup Node.js with bun or npm and dependency caching |
-| [`setup-python`](#setup-python) | `preview` | Setup Python with uv package manager and caching |
+| [`setup-python`](#setup-python) | `preview` | Setup Python with uv or Pipenv and dependency caching |
 | [`setup-ruby`](#setup-ruby) | `preview` | Setup Ruby with bundler and gem caching |
 | [`setup-rust`](#setup-rust) | `preview` | Setup Rust toolchain with cargo caching |
 | [`sign-artifact`](#sign-artifact) | `preview` | Sign release artifacts with Sigstore/Cosign keyless signing |
@@ -1501,12 +1501,13 @@ Run Python tests using pytest with coverage support
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
-- **Package managers:** `uv`
+- **Package managers:** `uv`, `pipenv`
 
 **Prerequisites:**
 
 - Check out the caller repository first; the action resolves lgtm-ci scripts from its own path (#1075)
 - Python project with a committed `uv.lock`; installs with `uv sync --frozen` (#1021)
+- With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` whose dev packages include pytest, pytest-json-report and, with coverage, pytest-cov
 
 **Limitations:**
 
@@ -2030,7 +2031,7 @@ Setup Node.js with bun or npm and dependency caching
 
 #### `setup-python`
 
-Setup Python with uv package manager and caching
+Setup Python with uv or Pipenv and dependency caching
 
 > [!WARNING]
 > **Preview.** No external-fixture run yet
@@ -2039,7 +2040,7 @@ Setup Python with uv package manager and caching
 - **Tier:** preview
 - **Permissions:** `contents: read`
 - **Runners:** —
-- **Package managers:** `uv`
+- **Package managers:** `uv`, `pipenv`
 
 #### `setup-ruby`
 

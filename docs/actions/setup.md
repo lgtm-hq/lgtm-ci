@@ -23,7 +23,8 @@ Configure common CI environment variables and PATH.
 
 ## setup-python
 
-Setup Python with [uv](https://github.com/astral-sh/uv).
+Setup Python with [uv](https://github.com/astral-sh/uv), or with Pipenv on a
+uv-installed interpreter.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/setup-python@<sha> # vX.Y.Z
@@ -31,11 +32,14 @@ Setup Python with [uv](https://github.com/astral-sh/uv).
     python-version: "3.12" # optional, default: 3.12
     cache: "true" # optional, default: true
     install-dependencies: "true" # optional, default: true
+    package-manager: "uv" # optional, uv (default) or pipenv
 ```
 
 Omit `uv-version` to use the Renovate-managed action default.
 
-**Outputs:** `python-version`, `uv-version`, `cache-hit`.
+**Outputs:** `python-version`, `uv-version`, `cache-hit`, `package-manager`,
+`package-manager-version`, `run-prefix` (`uv run --frozen` with uv, empty with
+Pipenv) and `venv-path` (the Pipenv environment, empty with uv).
 
 The action uses [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) and installs
 dependencies from `pyproject.toml`, `uv.lock`, or `requirements.txt`. It caches only
@@ -47,6 +51,39 @@ pre-built wheels, which the next run downloads again. The action skips pruning w
 `UV_LINK_MODE=symlink` because the environment links to files in the cache.
 With `install-dependencies: "false"`, the action leaves pruning to the caller, so later
 installs can save an unpruned cache until restore and save are split (#1442).
+
+### Pipenv
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/setup-python@<sha> # vX.Y.Z
+  with:
+    python-version: "3.12"
+    package-manager: "pipenv"
+    working-directory: "service" # holds Pipfile and Pipfile.lock
+    cache-mode: "read-write" # optional: read-write (default), restore-only or off
+```
+
+With `package-manager: pipenv` the interpreter still comes from the pinned
+`uv python install`, and Pipenv itself installs from hash-locked requirements
+into a directory under `RUNNER_TEMP`. The install runs `pipenv verify`, then
+`pipenv sync --dev`, so a stale `Pipfile.lock` fails and no lockfile is
+rewritten; a `.env` file in the checkout is not loaded. The environment is put
+on `PATH` as `VIRTUAL_ENV` for later steps. `install-extras` is uv-only: a
+non-empty value fails, as does any `package-manager` other than `uv` or
+`pipenv` (`auto` included), before anything is downloaded.
+
+The Pipenv cache holds pip's and Pipenv's download caches in a fixed directory
+under `RUNNER_TEMP`, never the virtual environment, keyed
+`pipenv-v1-<platform>-<pipenv>-<python>-<sha256 of Pipfile.lock>`. Only a
+successful push to the default branch saves it; pull requests restore only.
+`cache: "false"` or `cache-mode: off` skips it, and so does a missing
+`Pipfile.lock`. `restore-only` and `off` apply to Pipenv only. A symlink at
+the cache directory or at its `pip/` or `pipenv/` fails the job before the
+restore. When the cache is restored, `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR`
+inside it go to `GITHUB_ENV`, so a later install of your own (with
+`install-dependencies: "false"`, say) uses them. A Pipenv job never restores,
+saves or prunes the uv cache. See the
+[package-manager contract](../contract/package-managers.md).
 
 ## setup-node
 

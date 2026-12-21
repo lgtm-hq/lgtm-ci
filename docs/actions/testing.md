@@ -106,6 +106,7 @@ runners.
   with:
     runner: "auto" # 'pytest', 'vitest', 'playwright', or 'auto'
     package-manager: npm # 'bun', 'npm', 'pnpm'; required when vitest/playwright run
+    python-package-manager: uv # optional: 'uv' (default) or 'pipenv' for pytest
     coverage: "true" # optional
     coverage-format: "json" # 'xml', 'json', 'lcov'
 ```
@@ -117,8 +118,10 @@ failures and unexpected passes, which are not in `tests-passed` or
 `tests-skipped`; a runner whose format has none writes `0`. Node callers must set `package-manager`
 whenever the vitest or playwright runner is selected (or auto-detected) — the
 runner fails with `package-manager is required for execution actions`
-otherwise; pytest ignores it. This action installs no toolchain or
-dependencies itself.
+otherwise; pytest ignores it. `python-package-manager` picks how pytest runs:
+`uv run --frozen` with `uv`, or the Pipenv environment `setup-python` made for
+the same `working-directory` with `pipenv`. Any other value fails before the
+tests run. This action installs no toolchain or dependencies itself.
 
 ## run-pytest
 
@@ -133,7 +136,14 @@ Run Python tests with pytest and optional coverage.
     coverage-format: "json" # 'xml', 'json', 'lcov'
     markers: "not slow" # optional
     junit-reasons: "true" # optional, default "true"
+    package-manager: "uv" # optional, uv (default) or pipenv
 ```
+
+With `package-manager: pipenv` the setup steps install the project as
+[`setup-python`](setup.md#pipenv) does. pytest, pytest-json-report and, with
+coverage, pytest-cov must then be dev packages in `Pipfile.lock`: the action
+fails naming a missing one and never installs it, and `coverage` must be
+`true` or `false`.
 
 **Outputs:** `exit-code`, `tests-passed`, `tests-failed`, `tests-skipped`,
 `tests-total`, `tests-xfailed`, `tests-xpassed`, `coverage-file`,
@@ -153,8 +163,8 @@ own is read instead. The one case it cannot see is a plugin of yours that adds
 
 Turn a pytest JSON report that your own job wrote into a validated
 [results.v1](../../schemas/results.v1.json) document, for a project that
-cannot use `run-pytest` or `reusable-test-python.yml`: pipenv or poetry, or
-services that must start before pytest (#1834). It sets up no Python,
+cannot use `run-pytest` or `reusable-test-python.yml`: Poetry, or services
+that must start before pytest (#1834). It sets up no Python,
 installs nothing and runs no test; the document is written by the same parse
 step as `run-pytest`'s.
 

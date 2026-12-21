@@ -538,7 +538,12 @@ import sys
 from pathlib import Path
 p = Path(sys.argv[1])
 s = p.read_text()
-old = "STEP: deps\n        EXTRAS: \"\"\n      run: bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh\""
+old = (
+    "STEP: deps\n        EXTRAS: \"\"\n"
+    "        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}\n"
+    "        PYTHON_VERSION: ${{ inputs.python-version }}\n"
+    "      run: bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh\""
+)
 assert old in s
 p.write_text(s.replace(old, old.replace("setup-python.sh", "run-pytest.sh")))
 PY
@@ -550,12 +555,34 @@ PY
 @test "composite actions: inlined-setup check flags a hard-coded PYTHON_VERSION" {
 	require_python_yaml
 	_copy_setup_actions
-	sed -i.bak 's/PYTHON_VERSION: \${{ inputs.python-version }}/PYTHON_VERSION: "3.11"/' "$PYTEST"
+	sed -i.bak '/STEP: python-install/,/run:/ s/PYTHON_VERSION: \${{ inputs.python-version }}/PYTHON_VERSION: "3.11"/' "$PYTEST"
 	run grep -c 'PYTHON_VERSION: "3.11"' "$PYTEST"
 	assert_output "1"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
 	assert_output --partial "(Setup Python): env:"
+}
+
+@test "composite actions: inlined-setup check flags PYTHON_VERSION missing where Pipenv resolves Python" {
+	require_python_yaml
+	local step
+	for step in python-version deps; do
+		_copy_setup_actions
+		"$PY" - "$PYTEST" "$step" <<'PY'
+import sys
+from pathlib import Path
+p, step = Path(sys.argv[1]), sys.argv[2]
+lines = p.read_text().splitlines(keepends=True)
+start = next(i for i, l in enumerate(lines) if l.strip() == f"STEP: {step}")
+end = next(i for i in range(start, len(lines)) if "PYTHON_VERSION:" in lines[i])
+del lines[end]
+p.write_text("".join(lines))
+PY
+		run _inlined_setup_python_check "$SETUP" "$PYTEST"
+		assert_equal "$status" 1
+		assert_output --partial "env: expected"
+		assert_output --partial "'PYTHON_VERSION': '\${{ inputs.python-version }}'"
+	done
 }
 
 @test "composite actions: inlined-setup check flags a changed cache key" {
@@ -581,6 +608,7 @@ anchor = "    - name: Install dependencies\n"
 assert anchor in s
 step = (
     "    - name: Prune cache\n"
+    "      if: steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''\n"
     "      shell: bash\n"
     "      env:\n"
     "        STEP: prune\n"
@@ -639,7 +667,7 @@ PY
 	assert_output "0"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "(Install dependencies): setup-equivalent step after the 5-step block"
+	assert_output --partial "(Install dependencies): setup-equivalent step after the 9-step block"
 }
 
 @test "composite actions: inlined-setup check flags a setup-python step disabled by its default" {
@@ -649,8 +677,8 @@ PY
 		"if: inputs.install-dependencies == 'false'"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "(Install dependencies): env: expected {'STEP': 'setup'"
-	assert_output --partial "(Prune uv cache): setup-equivalent step after the 7-step block"
+	assert_output --partial "(Install dependencies): uses: expected 'actions/cache/save@"
+	assert_output --partial "(Prune uv cache): setup-equivalent step after the 12-step block"
 }
 
 @test "composite actions: inlined-setup check fails closed on a dynamic hashFiles argument" {
@@ -691,6 +719,88 @@ PY
 	refute_output
 }
 
+@test "composite actions: inlined-setup check flags a run-pytest step that drops the Python selector" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$PYTEST" "        JUNIT_REASONS: \${{ inputs.junit-reasons }}
+        PYTHON_PACKAGE_MANAGER: \${{ inputs.package-manager }}
+" "        JUNIT_REASONS: \${{ inputs.junit-reasons }}
+"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output "step 14 (Run pytest): PYTHON_PACKAGE_MANAGER: expected '\${{ inputs.package-manager }}', got None"
+}
+
+@test "composite actions: inlined-setup check flags the Node selector PACKAGE_MANAGER" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$PYTEST" "        STEP: setup
+        COVERAGE: \${{ inputs.coverage }}
+        PYTHON_PACKAGE_MANAGER:" "        STEP: setup
+        COVERAGE: \${{ inputs.coverage }}
+        PACKAGE_MANAGER:"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "run-pytest step 12 (Setup pytest): sets PACKAGE_MANAGER, the Node selector"
+	assert_output --partial "step 12 (Setup pytest): PYTHON_PACKAGE_MANAGER: expected"
+}
+
+@test "composite actions: inlined-setup check flags setup-python steps passing different selectors" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "        STEP: python-version
+        PYTHON_PACKAGE_MANAGER: \${{ inputs.package-manager }}" "        STEP: python-version
+        PYTHON_PACKAGE_MANAGER: uv"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "setup-python: PYTHON_PACKAGE_MANAGER differs between steps"
+}
+
+@test "composite actions: inlined-setup check flags a shared input whose default differs" {
+	require_python_yaml
+	_copy_setup_actions
+	"$PY" - "$PYTEST" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text()
+old = '      before setup.\n    required: false\n    default: "uv"\n'
+assert s.count(old) == 1
+p.write_text(s.replace(old, old.replace('"uv"', '"pipenv"')))
+PY
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output "input package-manager: setup-python defaults to 'uv', run-pytest to 'pipenv'"
+}
+
+@test "composite actions: inlined-setup check fails closed on a defaulted input inside an expression" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "        CACHE: \${{ inputs.cache }}" \
+		"        CACHE: \${{ inputs.cache == 'true' && 'true' || 'false' }}"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "unsupported:"
+	assert_output --partial "still reads ['cache'], which run-pytest lacks"
+}
+
+@test "composite actions: inlined-setup check compares Pipenv cache steps and their step-output guards" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_once "$PYTEST" "      if: steps.pipenv-cache.outputs.key != ''" \
+		"      if: steps.pipenv-cache.outputs.path != ''"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output "step 8 (Restore Pipenv cache): if: expected \"steps.pipenv-cache.outputs.key != ''\", got \"steps.pipenv-cache.outputs.path != ''\""
+	_copy_setup_actions
+	_rewrite_once "$PYTEST" "        CACHE_MODE: read-write
+        INSTALL_DEPENDENCIES:" "        CACHE_MODE: restore-only
+        INSTALL_DEPENDENCIES:"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "step 7 (Resolve Pipenv cache key): env:"
+}
+
 @test "composite actions: inlined-setup check fails closed on an if: beyond inputs" {
 	require_python_yaml
 	_copy_setup_actions
@@ -699,6 +809,44 @@ PY
 	assert_equal "$status" 1
 	assert_output --partial "unsupported: if:"
 	assert_output --partial "reads more than inputs"
+}
+
+@test "composite actions: inlined-setup check flags a run-pytest uv cache or prune step without the uv guard" {
+	require_python_yaml
+	local guard="steps.validate.outputs.package-manager == 'uv' && " name
+	for name in "Cache uv dependencies" "Prune uv cache"; do
+		_copy_setup_actions
+		_rewrite_once "$PYTEST" "    - name: ${name}
+      if: ${guard}" "    - name: ${name}
+      if: "
+		run _inlined_setup_python_check "$SETUP" "$PYTEST"
+		assert_equal "$status" 1
+		assert_output --partial "(${name}): if: expected \"${guard}steps.py.outputs.platform != ''\", got \"steps.py.outputs.platform != ''\""
+	done
+}
+
+@test "composite actions: inlined-setup check fails closed when setup-python drops the uv guard" {
+	require_python_yaml
+	local guard="steps.validate.outputs.package-manager == 'uv' && "
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "if: inputs.cache == 'true' && ${guard}steps.py" "if: inputs.cache == 'true' && steps.py"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "on 'Cache uv dependencies' must end with \"${guard}steps.py.outputs.platform != ''\""
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "        && ${guard}steps.py" "        && steps.py"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "on 'Prune uv cache' must end with"
+}
+
+@test "composite actions: inlined-setup check fails closed on an || before the uv guard" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_cache_condition "inputs.cache == 'true' || inputs.cache == 'false'"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "may bypass the uv and platform guards"
 }
 
 @test "composite actions: Node runners pin their toolchain actions directly and gate Bun/pnpm on package-manager" {

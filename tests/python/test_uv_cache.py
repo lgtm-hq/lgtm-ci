@@ -79,6 +79,10 @@ def test_uv_prune_follows_install_when_caching(path: Path) -> None:
     assert_that(prune["run"]).is_equal_to(install["run"])
     platform = "steps.py.outputs.platform != ''"
     guard = platform
+    if path in (SETUP, PYTEST):
+        # Only a uv job restores, saves or prunes the uv cache.
+        platform = "steps.validate.outputs.package-manager == 'uv' && " + platform
+        guard = platform
     if path == SETUP:
         guard = "inputs.cache == 'true' && " + guard
     if path == WORKFLOW:

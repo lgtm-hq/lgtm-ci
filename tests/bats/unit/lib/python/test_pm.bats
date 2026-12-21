@@ -279,8 +279,9 @@ _sha256() {
 	assert_success
 	run python_pm_calls uv
 	assert_output "$FIND"
+	# One private state directory, beside the fixed Pipenv cache directory.
 	run ls "$RUNNER_TEMP"
-	assert_output --regexp "^lgtm-ci-python-pm\.[A-Za-z0-9]+$"
+	assert_output --regexp $'^lgtm-ci-pipenv-cache\nlgtm-ci-python-pm\\.[A-Za-z0-9]+$'
 }
 
 @test "py_pm_install: a pre-made pipenv at a predictable path is never run" {

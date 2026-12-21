@@ -103,7 +103,7 @@ LIST_KEYS = (
     "check-names",
 )
 EVIDENCE_KEYS = frozenset({"fixture", "last-green", "run"})
-PACKAGE_MANAGERS = frozenset({"bun", "bundler", "cargo", "npm", "pnpm", "uv"})
+PACKAGE_MANAGERS = frozenset({"bun", "bundler", "cargo", "npm", "pipenv", "pnpm", "uv"})
 FIXTURE_FILE = re.compile(r"^[\w.-]+\.ya?ml$")
 REGENERATE = "regenerate with python3 scripts/ci/catalog/render.py --write"
 
@@ -206,8 +206,8 @@ def check_schema(
     where = str(entry.get("id", "<entry without id>"))
     before = len(report.errors)
     try:
-        kind = Kind(entry.get("kind"))
-        tier = Tier(entry.get("tier"))
+        kind = Kind(str(entry.get("kind")))
+        tier = Tier(str(entry.get("tier")))
     except ValueError:
         kinds = ", ".join(k.value for k in Kind)
         tiers = ", ".join(t.value for t in Tier)

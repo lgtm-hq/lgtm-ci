@@ -1957,11 +1957,13 @@ entries:
     permissions:
       contents: read
     runners: [ubuntu-24.04]
-    package-managers: [uv]
+    package-managers: [uv, pipenv]
     prerequisites:
       - "Check out the caller repository first; the action resolves lgtm-ci scripts from its own
           path (#1075)"
       - "Python project with a committed `uv.lock`; installs with `uv sync --frozen` (#1021)"
+      - "With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` whose dev
+          packages include pytest, pytest-json-report and, with coverage, pytest-cov"
     limitations:
       - "The direct path is proven with `uv` only (fixture `actions-direct.yml`)"
       - "Runs without its own harden-runner step; egress policy is the calling job's responsibility"
@@ -2063,7 +2065,7 @@ entries:
     permissions:
       contents: read
     runners: []
-    package-managers: [uv]
+    package-managers: [uv, pipenv]
     prerequisites: []
     limitations: []
 
