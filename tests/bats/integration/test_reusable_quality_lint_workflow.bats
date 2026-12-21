@@ -320,18 +320,9 @@ _step_block() {
 	awk -v name="$name" -v indent="$indent" '
 		index($0, indent "- name: " name) == 1 { in_step = 1; print; next }
 		in_step && index($0, indent "- name: ") == 1 { exit }
+		in_step && /^[[:space:]]*#/ { next }
 		in_step { print }
 	' "$file"
-}
-
-# Prints the key: entry of a cache step (including its continuation line).
-_cache_key() {
-	_step_block "$@" | awk '
-		/^ +key:/ { k = 1; print; next }
-		k && /^ +[a-z-]+:/ { exit }
-		k && /^ +#/ { exit }
-		k { print }
-	'
 }
 
 @test "reusable-quality-lint: mypy-cache defaults to true" {
@@ -353,33 +344,34 @@ _cache_key() {
 	assert_success
 }
 
-@test "reusable-quality-lint: mypy cache steps are gated, pinned and non-fatal" {
-	run _step_block "$WORKFLOW" "Restore mypy cache" "      "
-	assert_success
-	assert_output --partial "if: inputs.mypy-cache"
-	assert_output --partial "continue-on-error: true"
-	assert_output --regexp "uses: actions/cache/restore@[0-9a-f]{40} "
-	assert_output --partial 'path: ${{ runner.temp }}/lintro-mypy-cache'
+@test "reusable-quality-lint: both entry points restore one stable image-specific mypy key" {
+	local file indent
+	for file in "$WORKFLOW" "${PROJECT_ROOT}/.github/actions/run-quality/action.yml"; do
+		indent="      "
+		if [[ "$file" != "$WORKFLOW" ]]; then
+			indent="    "
+		fi
+		run _step_block "$file" "Restore mypy cache" "$indent"
+		assert_success
+		assert_output --partial "if: inputs.mypy-cache"
+		assert_output --partial "continue-on-error: true"
+		assert_output --regexp "uses: actions/cache/restore@[0-9a-f]{40} "
+		assert_output --partial 'path: ${{ runner.temp }}/lintro-mypy-cache'
+		assert_output --partial 'inputs.lintro-image'
+		assert_output --partial 'hashFiles('
+		refute_output --partial 'github.run_'
+		refute_output --partial 'restore-keys:'
 
-	# always(): a run where mypy timed out still saves the modules it finished.
-	run _step_block "$WORKFLOW" "Save mypy cache" "      "
-	assert_success
-	assert_output --partial "if: always() && inputs.mypy-cache && steps.quality.outcome != 'skipped'"
-	assert_output --partial "continue-on-error: true"
-	assert_output --regexp "uses: actions/cache/save@[0-9a-f]{40} "
-	assert_output --partial 'path: ${{ runner.temp }}/lintro-mypy-cache'
-}
-
-# The save key must be the restore key, or a run's save never matches the
-# next run's restore-keys prefix.
-@test "reusable-quality-lint: mypy cache save key matches the restore key" {
-	local restore save
-	restore="$(_cache_key "$WORKFLOW" "Restore mypy cache" "      ")"
-	save="$(_cache_key "$WORKFLOW" "Save mypy cache" "      ")"
-	[[ -n "$restore" ]]
-	assert_equal "$save" "$restore"
-	[[ "$restore" == *'run_id'* && "$restore" == *'run_attempt'* ]]
-	[[ "$restore" == *'inputs.working-directory'* && "$restore" == *'inputs.lintro-image'* ]]
+		run _step_block "$file" "Save mypy cache" "$indent"
+		assert_success
+		assert_output --partial "continue-on-error: true"
+		assert_output --regexp "uses: actions/cache/save@[0-9a-f]{40} "
+		assert_output --partial 'key: ${{ steps.mypy-cache.outputs.cache-primary-key }}'
+		assert_output --partial "steps.mypy-cache.outputs.cache-hit != 'true'"
+		assert_output --partial "steps.default-branch-push.outputs.default-branch-push == 'true'"
+		assert_output --partial "success() && !cancelled()"
+		refute_output --partial "always()"
+	done
 }
 
 @test "reusable-quality-lint: lint step hands the cache directory to the container" {
@@ -403,8 +395,6 @@ _cache_key() {
 	run _step_block "$action" "Run lintro quality checks" "    "
 	assert_output --partial "MYPY_CACHE_HOST_DIR:"
 	assert_output --partial "format('{0}/lintro-mypy-cache', runner.temp)"
-	run _step_block "$action" "Save mypy cache" "    "
-	assert_output --partial "always()"
-	assert_equal "$(_cache_key "$action" "Save mypy cache" "    ")" \
-		"$(_cache_key "$action" "Restore mypy cache" "    ")"
+	run _step_block "$action" "Restore mypy cache" "    "
+	assert_output --partial "if: inputs.mypy-cache == 'true' && inputs.mode == 'check'"
 }

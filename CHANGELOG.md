@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **quality**: enable `mypy-cache` by default in the lint workflow and `run-quality`.
+  Only successful default-branch pushes save cache entries (#1957).
+
 ### Deprecated
 
 ### Removed

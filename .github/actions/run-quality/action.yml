@@ -28,9 +28,9 @@ inputs:
     default: "."
   mypy-cache:
     description: >-
-      Persist mypy's incremental cache between runs with actions/cache (check
-      mode only), so a full-repo mypy check is not cold on every run (#1955).
-      Set "false" to always check cold.
+      Reuse mypy's incremental cache in check mode. Only successful pushes
+      to the default branch save it. Pull requests restore only. Set "false"
+      to disable caching.
     required: false
     default: "true"
 
@@ -68,20 +68,30 @@ runs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
 
-    # mypy cache (#1955): see reusable-quality-lint.yml. A fresh container
-    # otherwise type-checks the whole tree cold on every run.
+    # Composite steps do not support timeout-minutes. The caller's step
+    # or job timeout bounds both cache operations.
     - name: Restore mypy cache
+      id: mypy-cache
       if: inputs.mypy-cache == 'true' && inputs.mode == 'check'
+      continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lintro-mypy-cache
-        key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
-          inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
-        # yamllint disable rule:line-length
-        restore-keys: |
-          lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{ inputs.lintro-image }}-
-          lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-
-        # yamllint enable rule:line-length
+        key: lintro-mypy-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
+          inputs.lintro-image }}-${{ hashFiles(
+          format('{0}/mypy.ini', inputs.working-directory),
+          format('{0}/.mypy.ini', inputs.working-directory),
+          format('{0}/pyproject.toml', inputs.working-directory),
+          format('{0}/setup.cfg', inputs.working-directory),
+          format('{0}/.lintro-config.yaml', inputs.working-directory)) }}
+    # Compare refs case-sensitively before executing the caller's lint checks.
+    - name: Check for a default-branch push
+      id: default-branch-push
+      if: inputs.mypy-cache == 'true' && inputs.mode == 'check'
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/default-branch-push.sh"
 
     - name: Run lintro quality checks
       id: lint
@@ -100,24 +110,29 @@ runs:
           && format('{0}/lintro-mypy-cache', runner.temp) || '' }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/quality/run-lintro-docker.sh"
 
-    # always(): a run where mypy timed out still wrote the modules it finished.
+    # Cache entries are immutable. Check the lint verdict too, since
+    # fail-on-error can let a failed check exit successfully.
     - name: Save mypy cache
       if: >-
-        always() && inputs.mypy-cache == 'true' && inputs.mode == 'check'
-        && steps.lint.outcome != 'skipped'
+        success() && !cancelled() && inputs.mypy-cache == 'true' && inputs.mode == 'check'
+        && github.event_name == 'push'
+        && steps.default-branch-push.outputs.default-branch-push == 'true'
+        && steps.lint.outputs.status == 'passed'
+        && steps.mypy-cache.outcome == 'success'
+        && steps.mypy-cache.outputs.cache-hit != 'true'
+        && steps.mypy-cache.outputs.cache-primary-key != ''
+      continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lintro-mypy-cache
-        key: lintro-mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{
-          inputs.lintro-image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
 
     # Classify THIS run's own report. Runs on failure too (always()) because a
     # timeout is exactly the case where the lint step exited non-zero. The
     # verdict is strictly advisory, so a missing report or an unexpected
     # classifier fault leaves the outputs empty — which every consumer
     # comparison (== 'true') already treats as fail-closed — rather than
-    # changing the lint result. A composite action cannot use
-    # continue-on-error, so the invocation absorbs its own failure instead.
+    # changing the lint result. The invocation absorbs its own failure.
     - name: Classify lint timeout
       id: classify-timeout
       if: always()
