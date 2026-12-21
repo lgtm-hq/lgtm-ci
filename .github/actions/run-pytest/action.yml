@@ -139,7 +139,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Cache uv dependencies
-      if: steps.py.outputs.platform != ''
+      if: steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       id: cache
       # Pinned to SHA for supply chain security
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -224,7 +224,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"
 
     - name: Prune uv cache
-      if: steps.py.outputs.platform != ''
+      if: steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       shell: bash
       env:
         STEP: prune

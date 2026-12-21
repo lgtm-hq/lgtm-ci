@@ -14,9 +14,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+import action_eval  # pylint: disable=import-error
 import gha_expr  # pylint: disable=import-error
 import pytest
-import yaml
 from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,12 +41,8 @@ SCENARIOS = [
 
 def load_action() -> dict[str, Any]:
     """Read the action as strings only, as the runner sees its scalars."""
-    loader = yaml.BaseLoader(ACTION.read_text(encoding="utf-8"))
-    try:
-        action: dict[str, Any] = loader.get_single_data()
-        return action
-    finally:
-        loader.dispose()
+    action: dict[str, Any] = action_eval.load_action(ACTION)
+    return action
 
 
 def context_for(
@@ -54,10 +50,9 @@ def context_for(
     overrides: dict[str, str],
 ) -> dict[str, gha_expr.Value]:
     """Bind every input to its default unless overridden, plus step outputs."""
-    inputs = {name: spec.get("default", "") for name, spec in action["inputs"].items()}
-    inputs.update(overrides)
-    context: dict[str, gha_expr.Value] = {f"inputs.{k}": v for k, v in inputs.items()}
-    context.update({"runner.os": "Linux", **STEP_OUTPUTS})
+    context: dict[str, gha_expr.Value] = action_eval.bind_inputs(
+        action, overrides, STEP_OUTPUTS
+    )
     return context
 
 
@@ -124,15 +119,10 @@ def npm_steps(
         }
     )
     names = []
-    for step in action["runs"]["steps"]:
-        if not gha_expr.evaluate(step.get("if", "true"), context):
-            # A skipped step sets no outputs.
-            prefix = f"steps.{step.get('id')}.outputs."
-            context = {k: v for k, v in context.items() if not k.startswith(prefix)}
-            continue
+    for step, seen in action_eval.running_steps(action, context):
         names.append(step["name"])
         if step["name"] == RESTORE:
-            restore_keys = gha_expr.render(step["with"]["restore-keys"], context)
+            restore_keys = gha_expr.render(step["with"]["restore-keys"], seen)
             names.append(f"restore-keys={restore_keys}")
     return names
 

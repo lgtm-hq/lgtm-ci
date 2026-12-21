@@ -15,19 +15,25 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import action_eval  # pylint: disable=import-error
 import gha_expr  # pylint: disable=import-error
 import pytest
-import yaml
 from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
 SETUP = ROOT / ".github/actions/setup-python/action.yml"
 PYTEST = ROOT / ".github/actions/run-pytest/action.yml"
 GOLDEN = ROOT / "tests/fixtures/python-pm/uv-actions-golden.json"
+SCRIPT = ROOT / "scripts/ci/actions/setup-python.sh"
 SELECTOR = "${{ inputs.package-manager }}"
+# The uv cache and prune steps run only when validation chose uv.
+UV_GUARD = "steps.validate.outputs.package-manager == 'uv'"
+PLATFORM_GUARD = "steps.py.outputs.platform != ''"
 # Sentinel step outputs, so rendered action outputs show which step they read.
 STEP_OUTPUTS = {
     "steps.uv-version.outputs.version": "0.14.0",
@@ -67,25 +73,23 @@ PIPENV_STEP_IDS = ("pipenv-cache", "pipenv-restore", "default-branch-push")
 
 def load_action(path: Path) -> dict[str, Any]:
     """Read an action as strings only, as the runner sees its scalars."""
-    loader = yaml.BaseLoader(path.read_text(encoding="utf-8"))
-    try:
-        action: dict[str, Any] = loader.get_single_data()
-        return action
-    finally:
-        loader.dispose()
+    action: dict[str, Any] = action_eval.load_action(path)
+    return action
 
 
 def context_for(
     action: dict[str, Any],
     overrides: dict[str, str],
 ) -> dict[str, gha_expr.Value]:
-    """Bind every input to its default unless overridden, plus step outputs."""
+    """Bind inputs and step outputs, with the selector validation writes back."""
     given = dict(overrides)
     platform = given.pop("platform", PLATFORMS[0])
-    inputs = {name: spec.get("default", "") for name, spec in action["inputs"].items()}
-    inputs.update(given)
-    context: dict[str, gha_expr.Value] = {f"inputs.{k}": v for k, v in inputs.items()}
-    context.update({"runner.os": "Linux", **STEP_OUTPUTS})
+    context: dict[str, gha_expr.Value] = action_eval.bind_inputs(
+        action, given, STEP_OUTPUTS
+    )
+    # The validate step writes the selector back, an empty one as uv.
+    selector = context["inputs.package-manager"] or "uv"
+    context["steps.validate.outputs.package-manager"] = selector
     context["steps.py.outputs.platform"] = platform
     return context
 
@@ -227,42 +231,39 @@ def pipenv_names(
             **(outputs or {}),
         }
     )
-    names = []
-    for step in action["runs"]["steps"]:
-        if not gha_expr.evaluate(step.get("if", "true"), context):
-            prefix = f"steps.{step.get('id')}.outputs."
-            context = {k: v for k, v in context.items() if not k.startswith(prefix)}
-            continue
-        names.append(step.get("id") or step["name"])
-    return names
+    return [
+        step.get("id") or step["name"]
+        for step, _ in action_eval.running_steps(action, context)
+    ]
 
 
-BASE = ["validate", "Install uv", "uv-version", "py", "python-version", "cache"]
+# No uv cache or prune step under pipenv.
+BASE = ["validate", "Install uv", "uv-version", "py", "python-version"]
 PIPENV_KEYED = [*BASE, *PIPENV_STEP_IDS, "deps", "Save Pipenv cache"]
 
 
 @pytest.mark.parametrize(
     ("outputs", "expected"),
     [
-        ({}, [*PIPENV_KEYED, "Prune uv cache"]),
+        ({}, PIPENV_KEYED),
         (
             {"steps.default-branch-push.outputs.default-branch-push": "false"},
-            [*BASE, *PIPENV_STEP_IDS, "deps", "Prune uv cache"],
+            [*BASE, *PIPENV_STEP_IDS, "deps"],
         ),
         (
             {"steps.pipenv-restore.outputs.cache-hit": "true"},
-            [*BASE, *PIPENV_STEP_IDS, "deps", "Prune uv cache"],
+            [*BASE, *PIPENV_STEP_IDS, "deps"],
         ),
         (
             {"steps.pipenv-cache.outputs.save": "false"},
-            [*BASE, "pipenv-cache", "pipenv-restore", "deps", "Prune uv cache"],
+            [*BASE, "pipenv-cache", "pipenv-restore", "deps"],
         ),
         (
             {
                 "steps.pipenv-cache.outputs.key": "",
                 "steps.pipenv-cache.outputs.save": "",
             },
-            [*BASE, "pipenv-cache", "deps", "Prune uv cache"],
+            [*BASE, "pipenv-cache", "deps"],
         ),
     ],
     ids=["default-branch", "pull-request", "exact-hit", "restore-only", "no-key"],
@@ -362,6 +363,129 @@ def test_pipenv_cache_hit_is_false_when_the_cache_is_skipped() -> None:
     context = context_for(action, {"package-manager": "pipenv"})
     rendered = gha_expr.render(action["outputs"]["cache-hit"]["value"], context)
     assert_that(rendered).is_equal_to("false")
+
+
+def uv_cache_steps(action: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the steps that restore, save or prune the uv cache."""
+    return [
+        step
+        for step in action["runs"]["steps"]
+        if step.get("id") == "cache" or step.get("env", {}).get("STEP") == "prune"
+    ]
+
+
+@pytest.mark.parametrize("path", [SETUP, PYTEST], ids=lambda p: p.parent.name)
+def test_uv_cache_and_prune_are_gated_on_the_uv_selector(path: Path) -> None:
+    """Both uv cache steps run only when validation chose uv, on a known platform."""
+    steps = uv_cache_steps(load_action(path))
+    assert_that(steps).is_length(2)
+    guard = f"{UV_GUARD} && {PLATFORM_GUARD}"
+    for step in steps:
+        condition = step["if"]
+        if condition != guard:
+            assert_that(condition).ends_with(f" && {guard}")
+            assert_that(condition).does_not_contain("||")
+
+
+def pipenv_cache_outputs(
+    project: Path,
+    runner_temp: Path,
+    env: dict[str, str],
+) -> dict[str, str]:
+    """Run the real pipenv-cache step and return the outputs it writes."""
+    output = runner_temp / "output"
+    output.write_text("", encoding="utf-8")
+    run_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PIP_CACHE_DIR", "PIPENV_CACHE_DIR", "LGTM_CI_PYTHON_PM_HOME"}
+    }
+    run_env.update(
+        {
+            "STEP": "pipenv-cache",
+            "PYTHON_PACKAGE_MANAGER": "pipenv",
+            "PLATFORM": PLATFORMS[0],
+            "RESOLVED_PYTHON_VERSION": STEP_OUTPUTS[
+                "steps.python-version.outputs.version"
+            ],
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_ENV": str(runner_temp / "env"),
+            **env,
+        }
+    )
+    subprocess.run(
+        ["bash", str(SCRIPT)], cwd=project, env=run_env, check=True, capture_output=True
+    )
+    lines = output.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines)
+
+
+LAYOUTS = {
+    "pipfile-only": ("Pipfile", "Pipfile.lock"),
+    "dual-lock": ("Pipfile", "Pipfile.lock", "pyproject.toml", "uv.lock"),
+}
+
+
+# run-pytest has no cache-mode input; it always reads and writes.
+@pytest.mark.parametrize(
+    ("path", "cache_mode"),
+    [
+        *((SETUP, mode) for mode in ("read-write", "restore-only", "off")),
+        (PYTEST, "read-write"),
+    ],
+    ids=lambda v: v.parent.name if isinstance(v, Path) else v,
+)
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+def test_pipenv_never_runs_the_uv_cache_or_prune(
+    tmp_path: Path,
+    path: Path,
+    layout: str,
+    cache_mode: str,
+) -> None:
+    """Pipfile-only and dual-lock Pipenv jobs neither claim nor prune the uv cache."""
+    project, runner_temp = tmp_path / "project", tmp_path / "runner-temp"
+    project.mkdir()
+    runner_temp.mkdir()
+    for name in LAYOUTS[layout]:
+        (project / name).write_text(f"{name}\n", encoding="utf-8")
+    action = load_action(path)
+    overrides = {"package-manager": "pipenv"}
+    if path == SETUP:
+        overrides["cache-mode"] = cache_mode
+    context = context_for(action, overrides)
+    step_env = next(
+        step["env"]
+        for step in action["runs"]["steps"]
+        if step.get("id") == "pipenv-cache"
+    )
+    env = {
+        name: gha_expr.render(step_env[name], context) or ""
+        for name in ("CACHE", "CACHE_MODE", "INSTALL_DEPENDENCIES")
+    }
+    outputs = pipenv_cache_outputs(project, runner_temp, env)
+    if cache_mode == "off":
+        assert_that(outputs).is_empty()
+    else:
+        assert_that(outputs["key"]).starts_with("pipenv-v1-")
+    context.update({f"steps.pipenv-cache.outputs.{k}": v for k, v in outputs.items()})
+    ran = [step for step, _ in action_eval.running_steps(action, context)]
+    assert_that([s for s in ran if s in uv_cache_steps(action)]).is_empty()
+    uses = [s.get("uses", "").split("@", 1)[0] for s in ran]
+    assert_that(uses).does_not_contain("actions/cache")
+    assert_that(any(s.get("id") == "pipenv-restore" for s in ran)).is_equal_to(
+        cache_mode != "off"
+    )
+
+
+@pytest.mark.parametrize("path", [SETUP, PYTEST], ids=lambda p: p.parent.name)
+def test_uv_still_runs_its_cache_and_prune(path: Path) -> None:
+    """With uv, explicit or by default, both uv cache steps still run."""
+    action = load_action(path)
+    for manager in ("uv", ""):
+        context = context_for(action, {"package-manager": manager})
+        ran = [step for step, _ in action_eval.running_steps(action, context)]
+        assert_that([s for s in uv_cache_steps(action) if s in ran]).is_length(2)
 
 
 def capture() -> dict[str, Any]:

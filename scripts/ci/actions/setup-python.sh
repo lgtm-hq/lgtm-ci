@@ -28,9 +28,13 @@
 # py_pm_cache_dir: pipenv-v1-<PLATFORM>-<pipenv>-<RESOLVED_PYTHON_VERSION>-
 # <sha256 of Pipfile.lock>. It writes the outputs path, key, restore-keys
 # (the key prefix with cache-mode read-write, else empty) and save (true
-# when CACHE_MODE is read-write and INSTALL_DEPENDENCIES is true). With
-# CACHE other than true, cache-mode off, no PLATFORM, no resolved version
-# or no Pipfile.lock it writes nothing, and the cache is skipped.
+# when CACHE_MODE is read-write and INSTALL_DEPENDENCIES is true). Before
+# writing them it checks the directory (a symlink at it, pip/ or pipenv/
+# fails the step) and then exports PIP_CACHE_DIR and PIPENV_CACHE_DIR
+# inside it to GITHUB_ENV, so a later caller install uses the restored
+# caches. With CACHE other than true, cache-mode off, no PLATFORM, no
+# resolved version or no Pipfile.lock it writes nothing, and the cache is
+# skipped.
 #
 # The deps step always installs with `uv sync --frozen` (#1021). A plain
 # `uv sync` validates the lockfile against pyproject.toml first and, when it
@@ -116,10 +120,19 @@ pipenv-cache)
 	fi
 	restore_keys=""
 	[[ "$CACHE_MODE" != "read-write" ]] || restore_keys="$prefix"
-	set_github_output path "$(py_pm_cache_dir "$PY_PM")"
+	# Check the directory before the restore step extracts into it: a
+	# symlink at it or at pip/ or pipenv/ would send the archive elsewhere,
+	# and without install-dependencies the install check never runs.
+	# py_pm_install checks it again before Pipenv runs.
+	_py_pm_cache "$PY_PM" || exit 1
+	set_github_output path "$PY_PM_CACHE"
 	set_github_output key "${prefix}${hash}"
 	set_github_output restore-keys "$restore_keys"
 	set_github_output save "$save"
+	# A later caller install (install-dependencies false, say) uses the
+	# restored caches too.
+	set_github_env PIP_CACHE_DIR "${PY_PM_CACHE}/pip"
+	set_github_env PIPENV_CACHE_DIR "${PY_PM_CACHE}/pipenv"
 	;;
 
 uv-version)

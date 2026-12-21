@@ -367,7 +367,8 @@ _py_pm_pipenv() {
 
 # Internal: set PY_PM_CACHE to the manager's cache directory, made with
 # pip/ and pipenv/ inside. A symlink at any of them fails closed, so a
-# planted link cannot send downloads, or a later cache save, elsewhere.
+# planted link cannot send downloads, a cache restore or a later cache save
+# elsewhere. setup-python.sh's pipenv-cache step runs it before the restore.
 # Usage: _py_pm_cache MANAGER
 _py_pm_cache() {
 	local dir sub

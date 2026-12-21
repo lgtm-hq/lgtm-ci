@@ -134,7 +134,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Cache uv dependencies
-      if: inputs.cache == 'true' && steps.py.outputs.platform != ''
+      if: inputs.cache == 'true' && steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       id: cache
       # Pinned to SHA for supply chain security
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -211,7 +211,9 @@ runs:
         key: ${{ steps.pipenv-cache.outputs.key }}
 
     - name: Prune uv cache
-      if: inputs.cache == 'true' && inputs.install-dependencies == 'true' && steps.py.outputs.platform != ''
+      if: >-
+        inputs.cache == 'true' && inputs.install-dependencies == 'true'
+        && steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''
       shell: bash
       env:
         STEP: prune

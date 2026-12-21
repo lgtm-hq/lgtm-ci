@@ -209,6 +209,63 @@ _cache_step() {
 	assert_output ""
 }
 
+@test "setup-python pipenv-cache: a symlink at the cache root or either child fails before any restore output" {
+	_lock
+	local cache="${RUNNER_TEMP}/lgtm-ci-pipenv-cache" sub mode
+	for mode in read-write restore-only; do
+		for sub in "" /pip /pipenv; do
+			rm -rf "$cache" "${BATS_TEST_TMPDIR}/elsewhere"
+			mkdir -p "${BATS_TEST_TMPDIR}/elsewhere"
+			[[ -z "$sub" ]] || mkdir -p "$cache"
+			ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${cache}${sub}"
+			: >"$GITHUB_OUTPUT"
+			: >"$GITHUB_ENV"
+			INSTALL_DEPENDENCIES=false CACHE_MODE="$mode" _cache_step
+			assert_failure 1
+			assert_output --partial "::error title=Untrusted Pipenv cache::${cache}${sub} is a symlink"
+			run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+			assert_output ""
+			run ls -A "${BATS_TEST_TMPDIR}/elsewhere"
+			assert_output ""
+		done
+	done
+}
+
+@test "setup-python pipenv-cache: a restored cache exports its pip and Pipenv paths for a later install" {
+	_lock
+	local cache="${RUNNER_TEMP}/lgtm-ci-pipenv-cache" mode
+	for mode in read-write restore-only; do
+		rm -rf "$cache"
+		: >"$GITHUB_OUTPUT"
+		: >"$GITHUB_ENV"
+		INSTALL_DEPENDENCIES=false CACHE_MODE="$mode" _cache_step
+		assert_success
+		run grep '^path=' "$GITHUB_OUTPUT"
+		assert_output "path=${cache}"
+		run cat "$GITHUB_ENV"
+		assert_output "$(printf '%s\n' "PIP_CACHE_DIR=${cache}/pip" "PIPENV_CACHE_DIR=${cache}/pipenv")"
+		[[ -d "${cache}/pip" && ! -L "${cache}/pip" && -d "${cache}/pipenv" && ! -L "${cache}/pipenv" ]]
+	done
+}
+
+@test "setup-python pipenv-cache: a skipped cache exports nothing" {
+	local case
+	touch "${WORK_DIR}/Pipfile"
+	: >"$GITHUB_ENV"
+	INSTALL_DEPENDENCIES=false _cache_step
+	assert_success
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+	assert_output ""
+	_lock
+	for case in CACHE=false CACHE_MODE=off PLATFORM=; do
+		: >"$GITHUB_OUTPUT"
+		(export "${case?}" INSTALL_DEPENDENCIES=false && _cache_step && [[ "$status" -eq 0 ]])
+		run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+		assert_output ""
+	done
+	[[ ! -e "${RUNNER_TEMP}/lgtm-ci-pipenv-cache" ]]
+}
+
 @test "setup-python pipenv-cache: the uv selector is refused" {
 	_lock
 	export CACHE=true CACHE_MODE=read-write PLATFORM=p RESOLVED_PYTHON_VERSION=3.12.9

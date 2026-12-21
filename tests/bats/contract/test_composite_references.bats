@@ -608,6 +608,7 @@ anchor = "    - name: Install dependencies\n"
 assert anchor in s
 step = (
     "    - name: Prune cache\n"
+    "      if: steps.validate.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''\n"
     "      shell: bash\n"
     "      env:\n"
     "        STEP: prune\n"
@@ -808,6 +809,44 @@ PY
 	assert_equal "$status" 1
 	assert_output --partial "unsupported: if:"
 	assert_output --partial "reads more than inputs"
+}
+
+@test "composite actions: inlined-setup check flags a run-pytest uv cache or prune step without the uv guard" {
+	require_python_yaml
+	local guard="steps.validate.outputs.package-manager == 'uv' && " name
+	for name in "Cache uv dependencies" "Prune uv cache"; do
+		_copy_setup_actions
+		_rewrite_once "$PYTEST" "    - name: ${name}
+      if: ${guard}" "    - name: ${name}
+      if: "
+		run _inlined_setup_python_check "$SETUP" "$PYTEST"
+		assert_equal "$status" 1
+		assert_output --partial "(${name}): if: expected \"${guard}steps.py.outputs.platform != ''\", got \"steps.py.outputs.platform != ''\""
+	done
+}
+
+@test "composite actions: inlined-setup check fails closed when setup-python drops the uv guard" {
+	require_python_yaml
+	local guard="steps.validate.outputs.package-manager == 'uv' && "
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "if: inputs.cache == 'true' && ${guard}steps.py" "if: inputs.cache == 'true' && steps.py"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "on 'Cache uv dependencies' must end with \"${guard}steps.py.outputs.platform != ''\""
+	_copy_setup_actions
+	_rewrite_once "$SETUP" "        && ${guard}steps.py" "        && steps.py"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "on 'Prune uv cache' must end with"
+}
+
+@test "composite actions: inlined-setup check fails closed on an || before the uv guard" {
+	require_python_yaml
+	_copy_setup_actions
+	_rewrite_cache_condition "inputs.cache == 'true' || inputs.cache == 'false'"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "may bypass the uv and platform guards"
 }
 
 @test "composite actions: Node runners pin their toolchain actions directly and gate Bun/pnpm on package-manager" {

@@ -77,7 +77,12 @@ under `RUNNER_TEMP`, never the virtual environment, keyed
 `pipenv-v1-<platform>-<pipenv>-<python>-<sha256 of Pipfile.lock>`. Only a
 successful push to the default branch saves it; pull requests restore only.
 `cache: "false"` or `cache-mode: off` skips it, and so does a missing
-`Pipfile.lock`. `restore-only` and `off` apply to Pipenv only. See the
+`Pipfile.lock`. `restore-only` and `off` apply to Pipenv only. A symlink at
+the cache directory or at its `pip/` or `pipenv/` fails the job before the
+restore. When the cache is restored, `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR`
+inside it go to `GITHUB_ENV`, so a later install of your own (with
+`install-dependencies: "false"`, say) uses them. A Pipenv job never restores,
+saves or prunes the uv cache. See the
 [package-manager contract](../contract/package-managers.md).
 
 ## setup-node

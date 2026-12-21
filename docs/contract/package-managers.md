@@ -72,7 +72,13 @@ are in [Python on the runner](python.md).
   `NPM_CONFIG_CACHE`. Both spellings of the variable go to `GITHUB_ENV`, so
   a later caller install uses the restored path too. Pipenv gets
   `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR` inside its cached path on every
-  call, overriding any job value, and a symlink there fails the install.
+  call, overriding any job value; both go to `GITHUB_ENV` when the cache
+  is restored, as npm's do. A symlink at the cached path, `pip/` or
+  `pipenv/` fails the job before the restore, and again before an install.
+- **One manager per cache.** A job restores, saves and prunes only its own
+  manager's cache: a Pipenv job never runs the uv cache or its prune, so it
+  cannot claim a uv key (both lockfiles present) or save one in
+  `restore-only` or `off` mode.
 - **Options are part of the key**, so two jobs that differ only in an install
   option never share an entry.
 - **Split restore and save.** `cache-mode` takes `read-write` (default),

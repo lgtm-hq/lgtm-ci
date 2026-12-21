@@ -15,8 +15,12 @@ step on every key except `name`: `id`, `uses`, `with`, `run`, `shell`,
   defaults (with gha_expr): true means run-pytest's step carries no `if:`,
   false means the step is not inlined. An `if:` that reads only inputs
   run-pytest declares, or no input at all (step outputs only), is compared
-  as written. The cache and prune guards retain the exact platform check
-  after evaluating their defaulted inputs. Anything else fails closed.
+  as written. The uv cache and prune steps must end their `if:` with the
+  uv selector guard and the platform check (`steps.validate.outputs.
+  package-manager == 'uv' && steps.py.outputs.platform != ''`), so no other
+  package manager can restore, save or prune the uv cache; those two guards
+  are kept as written after evaluating the defaulted inputs before them.
+  Anything else fails closed.
 - After substitution no value may still read an input run-pytest lacks
   (inside a larger expression, say): it would read an undeclared input in
   run-pytest, so it fails closed.
@@ -57,6 +61,9 @@ from expr_scan import unquoted
 from gha_expr import ExpressionError, Value, evaluate, tokenize
 
 PLATFORM_GUARD = "steps.py.outputs.platform != ''"
+UV_GUARD = "steps.validate.outputs.package-manager == 'uv'"
+# Every uv cache and prune step ends its if: with this, inputs before it.
+UV_CACHE_GUARD = f"{UV_GUARD} && {PLATFORM_GUARD}"
 PYTEST_SETUP: dict[str, object] = {
     "shell": "bash",
     "working-directory": "${{ inputs.working-directory }}",
@@ -332,28 +339,76 @@ def expected_steps(
     steps: list[dict[str, object]] = []
     for step in setup["runs"]["steps"]:
         body = {k: v for k, v in step.items() if k not in IGNORED_KEYS}
-        if "if" in body:
-            condition = as_text(body["if"])
-            inputs = condition
-            if step.get("id") == "cache" or step.get("env", {}).get("STEP") == "prune":
-                inputs = condition.removesuffix(f" && {PLATFORM_GUARD}")
-            guarded = inputs != condition
-            if guarded and "||" in inputs:
-                raise UnsupportedError(
-                    f"if: {condition!r} may bypass the platform guard"
-                )
-            verdict = resolve_condition(condition=inputs, defaults=defaults)
+        guarded = uv_cache_step(step)
+        if "if" in body or guarded:
+            condition = as_text(body.get("if"))
+            inputs = guard_inputs(step, condition) if guarded else condition
+            verdict = (
+                resolve_condition(condition=inputs, defaults=defaults)
+                if inputs
+                else None
+            )
             if verdict is False:
                 continue
             if verdict is True:
                 if guarded:
-                    body["if"] = PLATFORM_GUARD
+                    body["if"] = UV_CACHE_GUARD
                 else:
                     del body["if"]
         if step.get("env", {}).get("STEP") == "prune":
             steps.append(PYTEST_SETUP)
         steps.append({k: substitute(v, defaults) for k, v in body.items()})
     return steps
+
+
+def uv_cache_step(
+    step: dict[str, Any],
+) -> bool:
+    """Return whether a setup-python step restores, saves or prunes the uv cache.
+
+    Args:
+        step: setup-python step.
+
+    Returns:
+        True for the uv cache step (id cache) and the prune step.
+    """
+    env = step.get("env") or {}
+    return step.get("id") == "cache" or (
+        isinstance(env, dict) and env.get("STEP") == "prune"
+    )
+
+
+def guard_inputs(
+    step: dict[str, Any],
+    condition: str,
+) -> str:
+    """Return what a uv cache or prune step's `if:` checks before its guards.
+
+    Args:
+        step: setup-python uv cache or prune step.
+        condition: Its `if:` ("" when it has none).
+
+    Returns:
+        The input checks before ` && UV_CACHE_GUARD`, or "" when the
+        condition is the guards alone.
+
+    Raises:
+        UnsupportedError: When the condition does not end with the guards, or
+            an `||` before them could bypass them.
+    """
+    if condition == UV_CACHE_GUARD:
+        return ""
+    inputs = condition.removesuffix(f" && {UV_CACHE_GUARD}")
+    if inputs == condition:
+        raise UnsupportedError(
+            f"if: {condition!r} on {step.get('name', '?')!r} must end"
+            f" with {UV_CACHE_GUARD!r}"
+        )
+    if "||" in inputs:
+        raise UnsupportedError(
+            f"if: {condition!r} may bypass the uv and platform guards"
+        )
+    return inputs
 
 
 def setup_equivalent(
