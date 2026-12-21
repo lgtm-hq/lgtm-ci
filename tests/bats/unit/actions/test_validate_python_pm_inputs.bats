@@ -3,9 +3,9 @@
 # Purpose: Unit tests for scripts/ci/bootstrap/validate-python-pm-inputs.sh (#1982)
 #
 # The script is the source of the generated "Validate package-manager
-# inputs" step in reusable-test-python.yml's prepare job, which runs before
-# any checkout or credential. tests/python/test_reusable_test_python_package_manager.py
-# runs the rendered step and pins its place in the job.
+# inputs" step, the only step of reusable-test-python.yml's shell-only
+# validate-inputs job. tests/python/test_reusable_test_python_package_manager.py
+# runs the rendered step and pins that job's permissions and place.
 
 load "../../../helpers/common"
 
@@ -54,7 +54,8 @@ _validate() {
 	assert_failure 2
 	_validate uv "" off
 	assert_failure 2
-	assert_output --partial "needs package-manager pipenv"
+	assert_output --partial "needs package-manager pipenv; omit cache-mode for uv"
+	refute_output --partial "cache: false"
 	_validate pipenv "" restore-only
 	assert_success
 	run cat "$GITHUB_OUTPUT"

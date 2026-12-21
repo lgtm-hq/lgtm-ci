@@ -110,8 +110,8 @@ on:
           working-directory; pytest, pytest-json-report and, with coverage,
           pytest-cov must be in it and are never installed). Never inferred
           from lockfiles; any other value, an explicit empty one included,
-          fails in the prepare job before any checkout, the tooling App token
-          or any other secret (#1982)
+          fails in a shell-only validate-inputs job with no token, before any
+          job that checks out code or reads a credential (#1982)
         required: false
         type: string
         default: "uv"
@@ -120,7 +120,7 @@ on:
           pipenv only: read-write (default; saves on default-branch pushes),
           restore-only or off. The Pipenv cache holds pip's and Pipenv's
           download caches, never the virtual environment. Any other value, or
-          restore-only or off with uv, fails in the prepare job
+          restore-only or off with uv, fails in the validate-inputs job
         required: false
         type: string
         default: "read-write"
@@ -351,8 +351,80 @@ env:
   # lgtm-ci-egress-presets:end
 
 jobs:
+  validate-inputs:
+    # Shell only (#1982): no action, no checkout, no secret and no token
+    # (permissions: {}), so an unknown or explicitly empty package-manager,
+    # any extras with pipenv or an unknown cache-mode exits 2 here before any
+    # job starts that reads a credential. That includes prepare's
+    # harden-runner, whose pre hook downloads its agent with github.token
+    # before any step of its job runs; a step inside prepare cannot precede
+    # it. prepare waits for this job, and every other job waits for prepare.
+    name: Validate Python inputs
+    runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    if: >-
+      (
+        !inputs.draft-pr-skip ||
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.draft == false
+      )
+    permissions: {}
+    outputs:
+      package-manager: ${{ steps.package-manager.outputs.package-manager }}
+    steps:
+      - name: Validate package-manager inputs
+        id: package-manager
+        shell: bash
+        env:
+          PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+          EXTRAS: ${{ inputs.extras }}
+          CACHE_MODE: ${{ inputs.cache-mode }}
+        run: |
+          # lgtm-ci-inline:begin validate-python-pm-inputs
+          # Generated from scripts/ci/bootstrap/validate-python-pm-inputs.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout, action or credential.
+          # refuse TITLE MESSAGE...: the message words joined by spaces.
+          refuse() {
+            printf '::error title=%s::%s\n' "$1" "${*:2}" >&2
+            exit 2
+          }
+          manager="${PYTHON_PACKAGE_MANAGER-}"
+          mode="${CACHE_MODE-}"
+          unsupported="Unsupported package manager"
+          case "$manager" in
+            uv | pipenv) ;;
+            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
+            auto)
+              refuse "$unsupported" "package-manager: auto is not supported;" \
+                "name the manager that owns the lockfile (uv, pipenv)"
+              ;;
+            *)
+              refuse "$unsupported" \
+                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
+              ;;
+          esac
+          if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
+            refuse "Extras not supported" "install-extras is uv-only;" \
+              "with package-manager: ${manager} put the packages in the lockfile instead"
+          fi
+          case "$mode" in
+            read-write) ;;
+            restore-only | off)
+              [[ "$manager" != uv ]] ||
+                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; omit cache-mode for uv"
+              ;;
+            *)
+              refuse "Invalid cache-mode" \
+                "cache-mode must be read-write, restore-only or off, got $(printf '%q' "$mode")"
+              ;;
+          esac
+          printf 'package-manager=%s\n' "$manager" >> "$GITHUB_OUTPUT"
+          # lgtm-ci-inline:end validate-python-pm-inputs
+
   prepare:
     name: Prepare Python Matrix
+    needs: validate-inputs
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     # Independent short cap: the caller's timeout-minutes bounds the main
     # test job; this coordinator leg keeps its own fixed cap.
@@ -368,8 +440,8 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
-      # The validated selector (#1982).
-      package-manager: ${{ steps.package-manager.outputs.package-manager }}
+      # The validated selector, passed on from validate-inputs (#1982).
+      package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
 
@@ -762,59 +834,6 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
-      # Every job below depends on prepare. An unknown or explicitly empty
-      # package-manager, any extras with pipenv or an unknown cache-mode
-      # exits 2 here, before any checkout, the tooling App token or any
-      # other secret-bearing step (#1982).
-      - name: Validate package-manager inputs
-        id: package-manager
-        shell: bash
-        env:
-          PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
-          EXTRAS: ${{ inputs.extras }}
-          CACHE_MODE: ${{ inputs.cache-mode }}
-        run: |
-          # lgtm-ci-inline:begin validate-python-pm-inputs
-          # Generated from scripts/ci/bootstrap/validate-python-pm-inputs.sh by
-          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
-          # runs before any checkout or credential.
-          # refuse TITLE MESSAGE...: the message words joined by spaces.
-          refuse() {
-            printf '::error title=%s::%s\n' "$1" "${*:2}" >&2
-            exit 2
-          }
-          manager="${PYTHON_PACKAGE_MANAGER-}"
-          mode="${CACHE_MODE-}"
-          unsupported="Unsupported package manager"
-          case "$manager" in
-            uv | pipenv) ;;
-            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
-            auto)
-              refuse "$unsupported" "package-manager: auto is not supported;" \
-                "name the manager that owns the lockfile (uv, pipenv)"
-              ;;
-            *)
-              refuse "$unsupported" \
-                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
-              ;;
-          esac
-          if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
-            refuse "Extras not supported" "install-extras is uv-only;" \
-              "with package-manager: ${manager} put the packages in the lockfile instead"
-          fi
-          case "$mode" in
-            read-write) ;;
-            restore-only | off)
-              [[ "$manager" != uv ]] ||
-                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; use cache: false for uv"
-              ;;
-            *)
-              refuse "Invalid cache-mode" \
-                "cache-mode must be read-write, restore-only or off, got $(printf '%q' "$mode")"
-              ;;
-          esac
-          printf 'package-manager=%s\n' "$manager" >> "$GITHUB_OUTPUT"
-          # lgtm-ci-inline:end validate-python-pm-inputs
       - name: Checkout repository
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

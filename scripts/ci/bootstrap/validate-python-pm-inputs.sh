@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Validate the package-manager inputs of reusable-test-python.yml (#1982)
 #
-# Source of truth for the inline "Validate package-manager inputs" step of
-# the reusable's prepare job. It runs right after the harden-runner checks,
-# before any checkout, the tooling App token or any other secret-bearing
-# step, so a rejected input stops the job before credentials are used. It
-# carries a generated copy because nothing is on disk yet:
+# Source of truth for the inline "Validate package-manager inputs" step, the
+# only step of the reusable's validate-inputs job. That job has
+# permissions: {} and no action, checkout or secret, and prepare waits for
+# it, so a rejected input stops the run before any job reads a credential,
+# harden-runner's github.token agent download included. It carries a
+# generated copy because nothing is on disk there:
 # scripts/ci/bootstrap/sync_inline_blocks.py copies the lines between the
 # markers below into the workflow and fails CI on drift. Keep the body
 # self-contained (bash builtins only).
@@ -60,7 +61,7 @@ case "$mode" in
   read-write) ;;
   restore-only | off)
     [[ "$manager" != uv ]] ||
-      refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; use cache: false for uv"
+      refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; omit cache-mode for uv"
     ;;
   *)
     refuse "Invalid cache-mode" \

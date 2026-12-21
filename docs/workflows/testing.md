@@ -124,11 +124,12 @@ see [Calling a language test reusable twice in one run](../reusable-workflows.md
 `pipenv verify` and `pipenv sync --dev` from the `Pipfile.lock` in
 `working-directory`, and pytest runs from that environment, never through uv.
 `pytest`, `pytest-json-report` and, with coverage, `pytest-cov` must be dev
-packages in the lockfile; a missing one fails the leg naming it. The prepare
-job rejects `auto`, an unknown or explicitly empty manager, any non-empty
-`extras` with `pipenv` and an unknown `cache-mode` (exit 2) right after the
-harden-runner checks, before any checkout, the tooling App token or other
-secret. A Pipenv leg never touches the
+packages in the lockfile; a missing one fails the leg naming it. A
+shell-only `validate-inputs` job (`permissions: {}`, no action, checkout or
+secret) rejects `auto`, an unknown or explicitly empty manager, any non-empty
+`extras` with `pipenv` and an unknown `cache-mode` (exit 2). `prepare` waits
+for it, so no job that reads a credential starts first, harden-runner's agent
+download included. A Pipenv leg never touches the
 uv cache: it keeps pip's and Pipenv's download caches under `pipenv-v1-` keys,
 saved only on a push to the default branch (`cache-mode: restore-only` or
 `off` never saves). Rules: [package managers](../contract/package-managers.md);

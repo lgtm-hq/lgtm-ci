@@ -267,26 +267,34 @@ PYTEST
 }
 
 # =============================================================================
-# Package managers (#1982): the prepare job validates package-manager,
-# extras and cache-mode before any test leg installs, caches or receives a
-# secret; only a uv leg touches the uv cache.
+# Package managers (#1982): a shell-only validate-inputs job checks
+# package-manager, extras and cache-mode before prepare, whose harden-runner
+# pre hook downloads its agent with github.token; only a uv leg touches the
+# uv cache.
 # =============================================================================
 
-@test "reusable-test-python: prepare validates the package-manager inputs before any checkout" {
+@test "reusable-test-python: a shell-only job validates the package-manager inputs before prepare" {
+	run awk '
+		/^  validate-inputs:/ { in_job = 1; next }
+		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
+		in_job && /^    permissions: \{\}$/ { none = 1 }
+		in_job && /^      - name: Validate package-manager inputs$/ { validate = 1 }
+		in_job && /PYTHON_PACKAGE_MANAGER: \$\{\{ inputs\.package-manager \}\}$/ { sel = 1 }
+		in_job && /CACHE_MODE: \$\{\{ inputs\.cache-mode \}\}$/ { mode = 1 }
+		in_job && /EXTRAS: \$\{\{ inputs\.extras \}\}$/ { extras = 1 }
+		# Comment lines may name what the job avoids; code lines may not.
+		in_job && !/^ *#/ && /^ +(- )?uses:|secrets\.|github\.token|checkout/ { bad = NR }
+		END { exit !(none && validate && sel && mode && extras && !bad) }
+	' "$WORKFLOW"
+	assert_success
 	run awk '
 		/^  prepare:/ { in_job = 1; next }
 		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
-		in_job && /^      - name: Validate package-manager inputs$/ { validate = NR }
-		in_job && validate && /PYTHON_PACKAGE_MANAGER: \$\{\{ inputs\.package-manager \}\}$/ { sel = 1 }
-		in_job && validate && /CACHE_MODE: \$\{\{ inputs\.cache-mode \}\}$/ { mode = 1 }
-		in_job && validate && /EXTRAS: \$\{\{ inputs\.extras \}\}$/ { extras = 1 }
-		in_job && /^      - name: Checkout repository$/ { checkout = NR }
-		in_job && /^    steps:$/ { steps = 1 }
-		in_job && steps && /secrets\./ && !secret { secret = NR }
-		END { exit !(validate && sel && mode && extras && validate < checkout && validate < secret) }
+		in_job && /^    needs: validate-inputs$/ { found = 1 }
+		END { exit !found }
 	' "$WORKFLOW"
 	assert_success
-	run grep -F "package-manager: \${{ steps.package-manager.outputs.package-manager }}" "$WORKFLOW"
+	run grep -F "package-manager: \${{ needs.validate-inputs.outputs.package-manager }}" "$WORKFLOW"
 	assert_success
 }
 

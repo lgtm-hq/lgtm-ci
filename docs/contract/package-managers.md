@@ -32,10 +32,12 @@ are in [Python on the runner](python.md).
 - **Fail fast.** An unknown value exits 2 before any download, cache restore,
   secret-bearing step or network access. Reusable workflow inputs cannot be
   enums, so the first step validates them. `reusable-test-python` does it in
-  its prepare job right after the harden-runner checks, before any checkout,
-  the tooling App token or any other secret; every other job waits for
-  prepare. An explicit empty `package-manager` fails there too, since the
-  input already defaults to `uv` when omitted.
+  a shell-only `validate-inputs` job with `permissions: {}` and no action,
+  checkout or secret. A step inside a job that uses harden-runner cannot come
+  first: its pre hook downloads the agent with `github.token` before any
+  step runs. `prepare` waits for `validate-inputs` and every other job waits
+  for `prepare`. An explicit empty `package-manager` fails there too, since
+  the input already defaults to `uv` when omitted.
 
 ## Install options
 

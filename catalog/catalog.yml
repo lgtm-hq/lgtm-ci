@@ -1321,6 +1321,7 @@ entries:
       - "Proven on GitHub-hosted ubuntu-24.04 only; macOS, Windows and GHES runners are untested
           (#1074)"
     check-names:
+      - "Validate Python inputs"
       - "Prepare Python Matrix"
       - "Python Tests"
       - "Aggregate Python Results"

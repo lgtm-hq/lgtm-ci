@@ -478,7 +478,7 @@ Python Test Workflow
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`, `pipenv`
-- **Check names:** `Prepare Python Matrix`, `Python Tests`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
+- **Check names:** `Validate Python inputs`, `Prepare Python Matrix`, `Python Tests`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
 - **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<python-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 

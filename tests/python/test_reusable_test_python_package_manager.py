@@ -85,8 +85,8 @@ def context_for(
             "needs.prepare.outputs.pipeline-skip": scenario.get(
                 "pipeline-skip", "false"
             ),
-            # The prepare job's validation writes the selector back, an
-            # empty one as uv.
+            # validate-inputs writes the selector back through prepare, an
+            # omitted one as uv.
             "needs.prepare.outputs.package-manager": manager,
             "steps.py.outputs.platform": scenario.get("platform", PLATFORM),
         }
@@ -145,29 +145,51 @@ def capture() -> dict[str, Any]:
     return {"steps": steps, "scenarios": scenarios}
 
 
-# Prepare steps that may run before the validation: harden-runner and its
-# checks, none of which reads a secret or the caller's code.
-PRE_VALIDATION = [
-    "Harden runner",
-    "Verify harden-runner agent",
-    "Fail on unknown egress-preset",
-]
-# The only prepare step after the validation that still runs once it failed.
-AFTER_FAILURE = "Recheck harden-runner agent"
+VALIDATE_JOB = "validate-inputs"
+# Draft skip only: no status function, nothing but inputs and the event.
+DRAFT_SKIP = (
+    "(\n  !inputs.draft-pr-skip ||\n  github.event_name != 'pull_request' ||\n"
+    "  github.event.pull_request.draft == false\n)"
+)
 
 
-def prepare_steps(workflow: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the prepare job's steps."""
-    steps: list[dict[str, Any]] = workflow["jobs"]["prepare"]["steps"]
-    return steps
+def test_validation_job_holds_no_credential() -> None:
+    """A shell-only job with no token validates before any credentialed job.
 
-
-def test_prepare_validates_before_any_checkout_or_credential() -> None:
-    """The validation runs before checkout, the App token and every secret."""
+    harden-runner's pre hook downloads its agent with ``github.token`` before
+    any step of its job runs, so the check cannot be a step of ``prepare``.
+    """
     workflow = load_workflow()
-    steps = prepare_steps(workflow)
-    at = [step.get("id") for step in steps].index("package-manager")
-    validate = steps[at]
+    job = workflow["jobs"][VALIDATE_JOB]
+    assert_that(job["permissions"]).is_equal_to({})
+    assert_that(job).does_not_contain_key("needs", "uses", "secrets", "env")
+    assert_that(job["if"]).is_equal_to(workflow["jobs"]["prepare"]["if"])
+    assert_that(job["if"].strip()).is_equal_to(DRAFT_SKIP)
+    steps = job["steps"]
+    assert_that([step["id"] for step in steps]).is_equal_to(["package-manager"])
+    assert_that([key for step in steps for key in step if key == "uses"]).is_empty()
+    text = json.dumps(job)
+    assert_that(text).does_not_contain("secrets.", "github.token", "GITHUB_TOKEN")
+    assert_that(job["outputs"]).is_equal_to(
+        {"package-manager": "${{ steps.package-manager.outputs.package-manager }}"}
+    )
+    # prepare waits for it and passes the selector on to every later job.
+    prepare = workflow["jobs"]["prepare"]
+    assert_that(prepare["needs"]).is_equal_to(VALIDATE_JOB)
+    assert_that(prepare["outputs"]["package-manager"]).is_equal_to(
+        f"${{{{ needs.{VALIDATE_JOB}.outputs.package-manager }}}}"
+    )
+    # Every other job that holds a token waits for prepare; none skips it.
+    for name, other in workflow["jobs"].items():
+        if name in (VALIDATE_JOB, "prepare"):
+            continue
+        assert_that(str(other["needs"])).described_as(name).contains("prepare")
+
+
+def test_validation_runs_before_any_checkout_or_credential() -> None:
+    """The one step reads three inputs through env and nothing else."""
+    workflow = load_workflow()
+    validate = workflow["jobs"][VALIDATE_JOB]["steps"][0]
     assert_that(validate).does_not_contain_key("if", "uses", "continue-on-error")
     assert_that(validate["env"]).is_equal_to(
         {
@@ -181,28 +203,13 @@ def test_prepare_validates_before_any_checkout_or_credential() -> None:
         "# lgtm-ci-inline:begin validate-python-pm-inputs"
     )
     assert_that(validate["run"]).does_not_contain("${{", ".lgtm-ci-tooling")
-    assert_that([step["name"] for step in steps[:at]]).is_equal_to(PRE_VALIDATION)
-    assert_that(json.dumps(steps[: at + 1])).does_not_contain("secrets.")
-    later = steps[at + 1 :]
-    assert_that([step["name"] for step in later]).contains(
-        "Checkout repository",
-        "Check tooling App credential",
-        "Mint tooling App token",
-        "Checkout lgtm-ci tooling",
-        "Checkout and harden",
-        "Generate Python matrix",
-    )
-    # A failed validation skips everything after it: no later step but the
-    # final harden-runner recheck overrides the implicit success().
-    for step in later:
-        if step["name"] == AFTER_FAILURE:
-            assert_that(json.dumps(step)).does_not_contain("secrets.", '"uses"')
-            continue
-        assert_that(str(step.get("if", ""))).described_as(
-            step["name"]
-        ).does_not_contain("always()", "failure()", "cancelled()")
-    assert_that(workflow["jobs"]["prepare"]["outputs"]["package-manager"]).is_equal_to(
-        "${{ steps.package-manager.outputs.package-manager }}"
+    # prepare keeps no copy: its harden-runner pre hook would precede it.
+    prepare_ids = [step.get("id") for step in workflow["jobs"]["prepare"]["steps"]]
+    assert_that(prepare_ids).does_not_contain("package-manager")
+    # A rejected input skips prepare, which never overrides its implicit
+    # success(), and so never reaches a checkout or the App token.
+    assert_that(str(workflow["jobs"]["prepare"]["if"])).does_not_contain(
+        "always()", "failure()", "cancelled()"
     )
     spec = workflow["on"]["workflow_call"]["inputs"]
     assert_that(spec["package-manager"]).contains_entry(
@@ -211,9 +218,6 @@ def test_prepare_validates_before_any_checkout_or_credential() -> None:
     assert_that(spec["cache-mode"]).contains_entry(
         {"type": "string"}, {"default": "read-write"}
     )
-    # Every job that installs, caches or publishes waits for prepare.
-    for name in ("test", "aggregate", "publish-test-summary"):
-        assert_that(str(workflow["jobs"][name]["needs"])).contains("prepare")
 
 
 def test_selector_reaches_only_the_pipenv_steps() -> None:
@@ -271,7 +275,7 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
         ({"package-manager": "PIPENV"}, 2, "Unsupported Python package manager"),
         ({"package-manager": "pipenv", "extras": "test"}, 2, "install-extras is uv"),
         ({"package-manager": "pipenv", "cache-mode": "rw"}, 2, "cache-mode must be"),
-        ({"package-manager": "uv", "cache-mode": "off"}, 2, "needs package-manager"),
+        ({"package-manager": "uv", "cache-mode": "off"}, 2, "omit cache-mode for uv"),
         ({"cache-mode": ""}, 2, "cache-mode must be"),
         ({"package-manager": ""}, 2, "package-manager is empty"),
         ({"package-manager": "pipenv", "extras": " , "}, 2, "install-extras is uv"),
@@ -285,21 +289,23 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
     ],
     ids=lambda v: json.dumps(v) if isinstance(v, dict) else str(v),
 )
-def test_prepare_validation_fails_closed(
+def test_validation_fails_closed(
     tmp_path: Path,
     inputs: dict[str, str],
     status: int,
     message: str,
 ) -> None:
-    """The prepare step, run as rendered, exits 2 on every input it rejects."""
+    """The validation step, run as rendered, exits 2 on every input it rejects."""
     workflow = load_workflow()
-    (step,) = [s for s in prepare_steps(workflow) if s.get("id") == "package-manager"]
+    (step,) = workflow["jobs"][VALIDATE_JOB]["steps"]
     context = action_eval.bind_workflow_inputs(workflow, inputs)
     runner = StepRunner(tmp_path, {})
     result = runner.script(step, context, runner.workspace)
     written = runner.read(runner.output)
     assert_that(result.returncode).described_as(result.stderr).is_equal_to(status)
     assert_that(result.stderr + written).contains(message)
+    # The reusable has no cache input, so never advise one (#1982).
+    assert_that(result.stderr).does_not_contain("cache: false")
     if status:
         assert_that(written).is_empty()
     assert_that(runner.calls("uv")).is_empty()
