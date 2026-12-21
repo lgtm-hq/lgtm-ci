@@ -33,6 +33,8 @@ Where applicable, workflows accept:
 | `comment-fields`                   | Labelled `Label: value` lines shown under the comment heading (#1677)                      |
 | `draft-pr-skip`                    | Skip PR jobs on draft pull requests (default `true` on test reusables)                     |
 | `pipeline-skip`                    | Skip test jobs on pipeline-irrelevant diffs (default `false`)                              |
+| `package-manager`                  | Installer for the surface's ecosystem; see [package managers](package-managers.md)         |
+| `python-package-manager`           | Python installer on surfaces that also install Node packages                               |
 
 <!-- markdownlint-enable MD013 -->
 

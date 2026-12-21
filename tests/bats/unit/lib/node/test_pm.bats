@@ -138,6 +138,7 @@ _calls() {
 		npm) expected="npx --no-install playwright install-deps chromium" ;;
 		pnpm) expected="pnpm exec playwright install-deps chromium" ;;
 		esac
+		# shellcheck disable=SC2016 # expanded by eval in the child shell
 		run _pm "$manager" eval 'pm_exec_argv playwright install-deps chromium && printf "%s\n" "${PM_EXEC_ARGV[*]}"'
 		assert_success
 		assert_output "$expected"
@@ -311,4 +312,95 @@ _calls() {
 	run grep -nE 'bun\.lock|package-lock|pnpm-lock' "$PM_LIB"
 	assert_failure
 	refute_output
+}
+
+# =============================================================================
+# pm_install_flags: named boolean install options (#1835)
+# =============================================================================
+
+# These run under the full `set -euo pipefail`, so they go through a script
+# file rather than `bash -c`: kcov's BASH_ENV trace prompt expands
+# ${BASH_SOURCE}, which a `bash -c` child leaves unset (see _pm above).
+_flags_script() {
+	local script="${BATS_TEST_TMPDIR}/flags.sh"
+	cat >"$script" <<'SH'
+set -euo pipefail
+source "$1"
+pm_install_flags
+case "$2" in
+count) echo "${#PM_INSTALL_FLAGS[@]}" ;;
+*) for f in ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}; do printf "<%s>" "$f"; done ;;
+esac
+SH
+	printf '%s\n' "$script"
+}
+
+_flags() {
+	run env OMIT_DEV="$2" IGNORE_SCRIPTS="$3" PACKAGE_MANAGER="$1" \
+		bash "$(_flags_script)" "$PM_LIB" list
+}
+
+@test "pm_install_flags: npm maps each true option to one quoted argument" {
+	_flags npm true true
+	assert_success
+	assert_output "<--omit=dev><--ignore-scripts>"
+	_flags npm false true
+	assert_output "<--ignore-scripts>"
+	_flags npm true false
+	assert_output "<--omit=dev>"
+}
+
+@test "pm_install_flags: unset or false options add nothing for every manager" {
+	local manager
+	for manager in bun npm pnpm; do
+		_flags "$manager" false false
+		assert_success
+		assert_output ""
+		run env -u OMIT_DEV -u IGNORE_SCRIPTS PACKAGE_MANAGER="$manager" \
+			bash "$(_flags_script)" "$PM_LIB" count
+		assert_success
+		assert_output "0"
+	done
+}
+
+@test "pm_install_flags: a non-boolean value is rejected with exit 2" {
+	local value
+	for value in yes TRUE 1 "--registry=https://example.invalid" "true --omit=optional"; do
+		_flags npm "$value" false
+		assert_failure 2
+		assert_output "omit-dev must be true or false, got: $value"
+		_flags npm false "$value"
+		assert_failure 2
+		assert_output "ignore-scripts must be true or false, got: $value"
+	done
+}
+
+@test "pm_install_flags: an explicitly empty option is rejected with exit 2, not read as false" {
+	local manager
+	for manager in bun npm pnpm; do
+		_flags "$manager" "" false
+		assert_failure 2
+		assert_output "omit-dev must be true or false, got: "
+		_flags "$manager" false ""
+		assert_failure 2
+		assert_output "ignore-scripts must be true or false, got: "
+	done
+}
+
+@test "pm_install_flags: bun and pnpm reject a true option instead of ignoring it" {
+	local manager
+	for manager in bun pnpm; do
+		_flags "$manager" true false
+		assert_failure 2
+		assert_output "omit-dev is supported with package-manager npm only, not $manager"
+		_flags "$manager" false true
+		assert_failure 2
+		assert_output "ignore-scripts is supported with package-manager npm only, not $manager"
+	done
+}
+
+@test "pm_install_flags: an unknown manager fails like pm_require" {
+	_flags yarn false false
+	assert_failure 2
+	assert_output --partial "Unsupported package manager: yarn"
 }

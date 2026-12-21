@@ -22,7 +22,9 @@ def test_bun_cache_uses_caller_hash_for_warning_and_key() -> None:
     (probe,) = [step for step in steps if step.get("id") == "bun-cache"]
     (cache,) = [step for step in steps if step.get("id") == "cache"]
     assert_that(steps.index(probe)).is_less_than(steps.index(cache))
-    assert_that(probe["if"]).is_equal_to("inputs.cache == 'true'")
+    assert_that(probe["if"]).is_equal_to(
+        "inputs.package-manager == 'bun' && inputs.cache == 'true'"
+    )
     assert_that(cache["if"]).is_equal_to(probe["if"])
     assert_that(probe["env"]).is_equal_to(
         {
@@ -48,7 +50,9 @@ def test_bun_install_is_independent_of_caching() -> None:
     """Install in the chosen directory and honor both install opt-outs."""
     steps = yaml.safe_load(SETUP.read_text(encoding="utf-8"))["runs"]["steps"]
     (install,) = [step for step in steps if step.get("env", {}).get("STEP") == "deps"]
-    assert_that(install["if"]).is_equal_to("inputs.install-dependencies == 'true'")
+    assert_that(install["if"]).is_equal_to(
+        "inputs.package-manager == 'bun' && inputs.install-dependencies == 'true'"
+    )
     assert_that(install["working-directory"]).is_equal_to(
         "${{ inputs.working-directory }}"
     )

@@ -1,0 +1,15 @@
+{
+  "name": "setup-node-npm-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline npm project for the setup-node install options (#1835)",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').writeFileSync('postinstall-ran', '')\""
+  },
+  "dependencies": {
+    "runtime-dep": "file:vendor/runtime-dep"
+  },
+  "devDependencies": {
+    "dev-dep": "file:vendor/dev-dep"
+  }
+}

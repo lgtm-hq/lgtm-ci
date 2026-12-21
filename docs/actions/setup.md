@@ -50,12 +50,13 @@ installs can save an unpruned cache until restore and save are split (#1442).
 
 ## setup-node
 
-Setup Node.js with [bun](https://bun.sh).
+Setup Node.js with [bun](https://bun.sh) (default) or npm.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
   with:
     node-version: "22" # optional, default: 22
+    package-manager: "bun" # optional, bun (default) or npm
     cache: "true" # optional, default: true
     install-dependencies: "true" # optional, default: true
     frozen-lockfile: "true" # optional, default: true
@@ -63,7 +64,7 @@ Setup Node.js with [bun](https://bun.sh).
 
 Omit `bun-version` to use the Renovate-managed action default.
 
-**Outputs:** `node-version`, `bun-version`, `cache-hit`.
+**Outputs:** `node-version`, `bun-version` (empty with npm), `cache-hit`.
 
 By default, the action runs `bun install --frozen-lockfile` when `working-directory`
 contains `bun.lock` or `bun.lockb`. With only `package.json` or with
@@ -75,6 +76,43 @@ The action caches Bun's cache directory and `node_modules`. By default,
 To replace those defaults, supply one pattern per line. If caching is enabled
 and no file matches, the action warns once that the cache key will not track
 dependencies. Set `cache: "false"` to skip caching and the warning.
+
+### npm
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
+  with:
+    package-manager: "npm"
+    omit-dev: "true" # optional, default: false -> npm ci --omit=dev
+    ignore-scripts: "true" # optional, default: false -> --ignore-scripts
+    cache-mode: "read-write" # optional: read-write, restore-only or off
+```
+
+With `package-manager: npm` the action never installs Bun. It runs `npm ci`
+in `working-directory` and fails when neither `package-lock.json` nor
+`npm-shrinkwrap.json` exists; with `frozen-lockfile: "false"` it runs
+`npm install`. `omit-dev` and `ignore-scripts` take only `true` or `false`;
+there is no free-form argument input. Any other `package-manager` value,
+including `auto`, an empty or non-boolean option, or an npm-only option or
+`cache-mode` with Bun fails in the first step with exit code 2, before
+Node.js is downloaded.
+
+The npm cache holds npm's download cache in `$RUNNER_TEMP/lgtm-ci-npm-cache`,
+never `node_modules`, and replaces the implicit cache of `actions/setup-node`.
+The install is pinned to that directory with `--cache`, so neither a `cache=`
+line in the project's `.npmrc` nor an inherited `NPM_CONFIG_CACHE` can change
+what is saved. The action also sets `npm_config_cache` and `NPM_CONFIG_CACHE`
+to that directory for later steps in the job, so a caller that sets
+`install-dependencies: "false"` and runs `npm ci` itself uses the restored
+cache. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+followed by the hash of `package-lock.json` and `npm-shrinkwrap.json` in
+`working-directory`, so jobs that differ in an option never share an entry.
+Without either lockfile the cache is skipped with a warning. `read-write`
+restores the exact key or the newest entry with the same options and saves a
+new entry only after a successful install on a push to the default branch;
+`restore-only` restores the exact key and never saves; `"off"` and
+`cache: "false"` skip it. See the
+[package-manager contract](../contract/package-managers.md).
 
 ## setup-rust
 

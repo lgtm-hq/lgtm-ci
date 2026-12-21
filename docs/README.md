@@ -7,12 +7,13 @@ straight to a component index below.
 
 ## Component index
 
-| Area               | Index                                      | Covers                                                                                             |
-| ------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Composite actions  | [actions/README.md](actions/README.md)     | Setup, security, testing, coverage, publishing, release, PR comments                               |
-| Reusable workflows | [workflows/README.md](workflows/README.md) | Full catalog + category deep-dives (testing, publishing, deployment)                               |
-| Shell libraries    | [libraries/README.md](libraries/README.md) | `scripts/ci/lib/` layout + [function reference](libraries/reference.md)                            |
-| Python tooling     | [Python on the runner](contract/python.md) | Interpreter selection, [script standard](source-standard.md), [shared helpers](../scripts/ci/lib/) |
+| Area               | Index                                            | Covers                                                                                             |
+| ------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Composite actions  | [actions/README.md](actions/README.md)           | Setup, security, testing, coverage, publishing, release, PR comments                               |
+| Reusable workflows | [workflows/README.md](workflows/README.md)       | Full catalog + category deep-dives (testing, publishing, deployment)                               |
+| Shell libraries    | [libraries/README.md](libraries/README.md)       | `scripts/ci/lib/` layout + [function reference](libraries/reference.md)                            |
+| Python tooling     | [Python on the runner](contract/python.md)       | Interpreter selection, [script standard](source-standard.md), [shared helpers](../scripts/ci/lib/) |
+| Package managers   | [Package managers](contract/package-managers.md) | `uv`/`bun` defaults, selecting npm, pnpm, Pipenv or Poetry, install options, caches                |
 
 ## Guides
 

@@ -2,7 +2,7 @@
 # For license details, see the repository root LICENSE file.
 ---
 name: "Setup Node.js"
-description: "Setup Node.js with bun package manager and caching"
+description: "Setup Node.js with bun or npm and dependency caching"
 author: "lgtm-hq"
 
 inputs:
@@ -37,6 +37,27 @@ inputs:
     description: "Use --frozen-lockfile for installs (recommended for CI)"
     required: false
     default: "true"
+  package-manager:
+    description: >-
+      Dependency installer: bun (default) or npm. Never inferred from
+      lockfiles; any other value fails before setup.
+    required: false
+    default: "bun"
+  omit-dev:
+    description: "npm only: install with --omit=dev (true or false)"
+    required: false
+    default: "false"
+  ignore-scripts:
+    description: "npm only: install with --ignore-scripts (true or false)"
+    required: false
+    default: "false"
+  cache-mode:
+    description: >-
+      npm only: read-write (save on default-branch pushes), restore-only or
+      off. The npm cache holds npm's download cache in a runner-owned
+      directory, never node_modules.
+    required: false
+    default: "read-write"
 
 outputs:
   node-version:
@@ -47,16 +68,38 @@ outputs:
     value: ${{ steps.bun-version.outputs.version }}
   cache-hit:
     description: "Whether the cache was hit"
-    value: ${{ steps.cache.outputs.cache-hit }}
+    value: ${{ steps.cache.outputs.cache-hit || steps.npm-restore.outputs.cache-hit }}
 
 runs:
   using: "composite"
   steps:
+    # Reject unknown values before any download, cache restore or install.
+    - name: Validate package-manager inputs
+      id: validate
+      shell: bash
+      env:
+        STEP: validate
+        PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        OMIT_DEV: ${{ inputs.omit-dev }}
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        CACHE_MODE: ${{ inputs.cache-mode }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
+
     - name: Setup Node.js
+      if: inputs.package-manager == 'bun'
       # Pinned to SHA for supply chain security - line exceeds 80 but under 120 limit
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
+
+    # npm: the split cache below is the only cache, so turn off the implicit one.
+    - name: Setup Node.js for npm
+      if: inputs.package-manager == 'npm'
+      # Pinned to SHA for supply chain security - line exceeds 80 but under 120 limit
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
 
     - name: Get Node.js version
       id: node-version
@@ -66,12 +109,14 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
 
     - name: Setup Bun
+      if: inputs.package-manager == 'bun'
       # Pinned to SHA for supply chain security - line exceeds 80 but under 120 limit
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: ${{ inputs.bun-version }}
 
     - name: Get Bun version
+      if: inputs.package-manager == 'bun'
       id: bun-version
       shell: bash
       env:
@@ -80,7 +125,7 @@ runs:
 
     - name: Get bun cache directory
       id: bun-cache
-      if: inputs.cache == 'true'
+      if: inputs.package-manager == 'bun' && inputs.cache == 'true'
       shell: bash
       env:
         STEP: bun-cache
@@ -88,7 +133,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
 
     - name: Cache bun dependencies
-      if: inputs.cache == 'true'
+      if: inputs.package-manager == 'bun' && inputs.cache == 'true'
       id: cache
       # Pinned to SHA for supply chain security - line exceeds 80 but under 120 limit
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -107,14 +152,72 @@ runs:
           bun-${{ runner.os }}-${{ inputs.node-version }}-
           bun-${{ runner.os }}-
 
+    - name: Resolve npm cache key
+      id: npm-cache
+      if: inputs.package-manager == 'npm' && inputs.cache == 'true' && inputs.cache-mode != 'off'
+      shell: bash
+      env:
+        STEP: npm-cache
+        NODE_VERSION: ${{ inputs.node-version }}
+        OMIT_DEV: ${{ inputs.omit-dev }}
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        CACHE_DEPENDENCY_HASH: ${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory),
+          format('{0}/npm-shrinkwrap.json', inputs.working-directory)) }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
+
+    # Composite steps do not support timeout-minutes. The caller's step
+    # or job timeout bounds both cache operations.
+    - name: Restore npm cache
+      id: npm-restore
+      if: steps.npm-cache.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.npm-cache.outputs.path }}
+        key: ${{ steps.npm-cache.outputs.key }}
+        restore-keys: ${{ inputs.cache-mode == 'read-write' && steps.npm-cache.outputs.prefix || '' }}
+
+    - name: Check for a default-branch push
+      id: default-branch-push
+      if: steps.npm-cache.outputs.key != '' && inputs.cache-mode == 'read-write'
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/default-branch-push.sh"
+
     - name: Install dependencies
-      if: inputs.install-dependencies == 'true'
+      if: inputs.package-manager == 'bun' && inputs.install-dependencies == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: deps
         FROZEN_LOCKFILE: ${{ inputs['frozen-lockfile'] }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
+
+    - name: Install dependencies with npm
+      if: inputs.package-manager == 'npm' && inputs.install-dependencies == 'true'
+      shell: bash
+      env:
+        PACKAGE_MANAGER: npm
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FROZEN_LOCKFILE: ${{ inputs['frozen-lockfile'] }}
+        OMIT_DEV: ${{ inputs.omit-dev }}
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        # The directory the cache steps restore and save; empty when skipped.
+        NPM_CACHE_DIR: ${{ steps.npm-cache.outputs.path }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-package-manager.sh"
+
+    # Only a successful default-branch push saves; pull requests restore only.
+    - name: Save npm cache
+      if: >-
+        success() && inputs.cache-mode == 'read-write' && inputs.install-dependencies == 'true'
+        && steps.default-branch-push.outputs.default-branch-push == 'true'
+        && steps.npm-restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.npm-cache.outputs.path }}
+        key: ${{ steps.npm-cache.outputs.key }}
 
 branding:
   icon: "package"

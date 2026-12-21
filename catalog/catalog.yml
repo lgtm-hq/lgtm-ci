@@ -2052,7 +2052,7 @@ entries:
     permissions:
       contents: read
     runners: []
-    package-managers: [bun, npm, pnpm]
+    package-managers: [bun, npm]
     prerequisites: []
     limitations: []
 
