@@ -272,6 +272,8 @@ CASEFOLD_PREFIXES = ("npm_config_", "pnpm_config_", "npm_package_config_")
 PROXY_SUFFIXES = ("_proxy",)
 # Names a prefix covers that no program reads, each in use in the tree:
 # PYTHON_VERSION is the version setup-python.sh and run-ai-review.sh install;
+# PYTHON_PACKAGE_MANAGER the manager scripts/ci/lib/python/pm.sh dispatches
+# on (CPython reads no such name);
 # DOCKER_IMAGE the image detect-channels.sh asks crane about (docker reads no
 # such name); COSIGN_SIGNED a flag docker/summary.sh prints (cosign reads no
 # such name); HOMEBREW_RESULT a job result record-recovery.sh prints (brew
@@ -283,6 +285,7 @@ ENV_EXCEPTIONS = frozenset(
     {
         "PLAYWRIGHT_BROWSER",
         "PYTHON_VERSION",
+        "PYTHON_PACKAGE_MANAGER",
         "DOCKER_IMAGE",
         "COSIGN_SIGNED",
         "HOMEBREW_RESULT",

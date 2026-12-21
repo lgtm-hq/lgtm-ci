@@ -163,7 +163,9 @@ Whatever its class, a `run:` step must also:
   `PLAYWRIGHT_*`. `ENV_EXCEPTIONS`
   are names a prefix covers that no program reads, each in use in the tree
   with its reason in `inline_shell_denylist.py`: `PYTHON_VERSION` (the
-  version `setup-python.sh` and `run-ai-review.sh` install), `DOCKER_IMAGE`
+  version `setup-python.sh` and `run-ai-review.sh` install),
+  `PYTHON_PACKAGE_MANAGER` (the manager `scripts/ci/lib/python/pm.sh`
+  dispatches on; CPython reads no such name), `DOCKER_IMAGE`
   (the image `detect-channels.sh` asks crane about), `COSIGN_SIGNED` (a flag
   `docker/summary.sh` prints), `HOMEBREW_RESULT` (a job result
   `record-recovery.sh` prints), `TRIVY_DISABLE_TELEMETRY` and
@@ -600,7 +602,8 @@ and, for the `env:` names, `scripts/ci/quality/inline_shell_denylist.py`.
 - `CASEFOLD_PREFIXES`: `npm_config_`, `pnpm_config_`, `npm_package_config_`
   (a name that starts with one, in any case)
 - `PROXY_SUFFIXES`: `_proxy` (a name that ends with one, in any case)
-- `ENV_EXCEPTIONS`: `PYTHON_VERSION`, `DOCKER_IMAGE`, `COSIGN_SIGNED`,
+- `ENV_EXCEPTIONS`: `PYTHON_VERSION`, `PYTHON_PACKAGE_MANAGER`,
+  `DOCKER_IMAGE`, `COSIGN_SIGNED`,
   `HOMEBREW_RESULT`, `TRIVY_DISABLE_TELEMETRY`, `TRIVY_SKIP_VERSION_CHECK`,
   `PLAYWRIGHT_BROWSER` (a prefix covers each; no program reads it)
 - `VALUE_EXCEPTIONS`: `GH_REPO` (allowed only when its whole value matches

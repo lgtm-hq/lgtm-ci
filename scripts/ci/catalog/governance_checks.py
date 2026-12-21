@@ -75,7 +75,7 @@ def load_surfaces(
     surfaces: dict[str, dict[DeprecationKind, dict[str, str]]] = {}
     for entry in entries:
         try:
-            kind = Kind(entry.get("kind"))
+            kind = Kind(str(entry.get("kind")))
             path = repo_root / catalog_lib.entry_path(kind=kind, entry_id=entry["id"])
             document = catalog_lib.yaml.safe_load(path.read_text(encoding="utf-8"))
         except (KeyError, OSError, ValueError, catalog_lib.yaml.YAMLError):
@@ -106,7 +106,7 @@ def check_deprecation_shape(
     if not SLUG.fullmatch(str(record.get("id", ""))):
         report.error(where, "`id` must be a lower-case kebab-case slug")
     try:
-        kind = DeprecationKind(record.get("kind"))
+        kind = DeprecationKind(str(record.get("kind")))
     except ValueError:
         kinds = ", ".join(k.value for k in DeprecationKind)
         report.error(where, f"`kind` must be one of {kinds}")

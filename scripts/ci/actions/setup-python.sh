@@ -4,7 +4,8 @@
 # interpreter
 #
 # Required environment variables:
-#   STEP - Which step to run: uv-version, python-install, python-version, deps, or prune
+#   STEP - Which step to run: validate, uv-version, python-install,
+#          python-version, pipenv-cache, deps, or prune
 #   PYTHON_VERSION - Python version to install (required for python-install
 #                    step); under pipenv it also picks the interpreter the
 #                    python-version and deps steps use
@@ -17,6 +18,19 @@
 #            uv only, a non-empty value fails under any other manager
 #   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
 #   CACHE_OS, CACHE_ARCH - Runner OS and architecture for the cache (python-install)
+#
+# The validate step runs first, before any download: the selector, then
+# EXTRAS (uv only) and CACHE_MODE (read-write, restore-only or off; the
+# last two need pipenv, since uv's cache has no modes). It exits 2 on any
+# other value and writes the output package-manager.
+#
+# The pipenv-cache step (pipenv only) keys the download cache at
+# py_pm_cache_dir: pipenv-v1-<PLATFORM>-<pipenv>-<RESOLVED_PYTHON_VERSION>-
+# <sha256 of Pipfile.lock>. It writes the outputs path, key, restore-keys
+# (the key prefix with cache-mode read-write, else empty) and save (true
+# when CACHE_MODE is read-write and INSTALL_DEPENDENCIES is true). With
+# CACHE other than true, cache-mode off, no PLATFORM, no resolved version
+# or no Pipfile.lock it writes nothing, and the cache is skipped.
 #
 # The deps step always installs with `uv sync --frozen` (#1021). A plain
 # `uv sync` validates the lockfile against pyproject.toml first and, when it
@@ -49,7 +63,65 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
 : "${STEP:?STEP is required}"
 PY_PM="$(py_pm_validate)" || exit $?
 
+# Exit 2 when EXTRAS names any extra under a manager other than uv.
+reject_extras() {
+	if [[ "$PY_PM" != "uv" && -n "${EXTRAS//[ ,]/}" ]]; then
+		echo "::error title=Extras not supported::install-extras is uv-only; with package-manager: ${PY_PM} put the packages in the lockfile instead" >&2
+		exit 2
+	fi
+}
+
 case "$STEP" in
+validate)
+	: "${EXTRAS:=}"
+	reject_extras
+	case "${CACHE_MODE-read-write}" in
+	read-write) ;;
+	restore-only | off)
+		if [[ "$PY_PM" == "uv" ]]; then
+			echo "::error title=Invalid cache-mode::cache-mode ${CACHE_MODE} needs package-manager pipenv; use cache: false for uv" >&2
+			exit 2
+		fi
+		;;
+	*)
+		printf '::error title=Invalid cache-mode::cache-mode must be read-write, restore-only or off, got %q\n' "$CACHE_MODE" >&2
+		exit 2
+		;;
+	esac
+	set_github_output package-manager "$PY_PM"
+	;;
+
+pipenv-cache)
+	if [[ "$PY_PM" == "uv" ]]; then
+		echo "pipenv-cache: uv uses its own cache step" >&2
+		exit 2
+	fi
+	if [[ "${CACHE:-}" != "true" || "${CACHE_MODE:-}" == "off" ]]; then
+		echo "${PY_PM} cache off"
+		exit 0
+	fi
+	hash="$(py_pm_lock_hash "$PY_PM")"
+	if [[ -z "${PLATFORM:-}" || ! "${RESOLVED_PYTHON_VERSION:-}" =~ ^[0-9][A-Za-z0-9.+-]*$ ]]; then
+		echo "Skipping ${PY_PM} cache because the runner platform or Python version is unknown"
+		exit 0
+	fi
+	if [[ -z "$hash" ]]; then
+		echo "::warning title=${PY_PM} cache skipped::No $(py_pm_lockfile "$PY_PM") in working-directory; the ${PY_PM} cache is skipped"
+		exit 0
+	fi
+	prefix="$(py_pm_cache_prefix "$PY_PM")-${PLATFORM}-$(py_pm_tool_version "$PY_PM")-${RESOLVED_PYTHON_VERSION}-"
+	save=false
+	if [[ "$CACHE_MODE" == "read-write" && "${INSTALL_DEPENDENCIES:-}" == "true" ]]; then
+		save=true
+	fi
+	restore_keys=""
+	[[ "$CACHE_MODE" != "read-write" ]] || restore_keys="$prefix"
+	set_github_output path "$(py_pm_cache_dir "$PY_PM")"
+	set_github_output key "${prefix}${hash}"
+	set_github_output restore-keys "$restore_keys"
+	set_github_output save "$save"
+	;;
+
 uv-version)
 	version=$(uv --version | awk '{print $2}')
 	set_github_output version "$version"
@@ -99,10 +171,7 @@ python-version)
 deps)
 	: "${EXTRAS:=}"
 	if [[ "$PY_PM" != "uv" ]]; then
-		if [[ -n "${EXTRAS//[ ,]/}" ]]; then
-			echo "::error title=Extras not supported::install-extras is uv-only; with package-manager: ${PY_PM} put the packages in the lockfile instead" >&2
-			exit 2
-		fi
+		reject_extras
 		py_pm_install "$PY_PM"
 		# run-pytest finds this project's venv through the private state
 		# directory, never through VIRTUAL_ENV.

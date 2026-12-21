@@ -14,14 +14,25 @@ step on every key except `name`: `id`, `uses`, `with`, `run`, `shell`,
 - An `if:` that reads only inputs run-pytest lacks is evaluated against the
   defaults (with gha_expr): true means run-pytest's step carries no `if:`,
   false means the step is not inlined. An `if:` that reads only inputs
-  run-pytest declares is compared as written. The cache and prune guards
-  retain the exact platform check after evaluating their defaulted inputs.
-  Anything else fails closed.
+  run-pytest declares, or no input at all (step outputs only), is compared
+  as written. The cache and prune guards retain the exact platform check
+  after evaluating their defaulted inputs. Anything else fails closed.
+- After substitution no value may still read an input run-pytest lacks
+  (inside a larger expression, say): it would read an undeclared input in
+  run-pytest, so it fails closed.
+- An input both actions declare must have the same default in both.
+- The package-manager selector reaches the scripts as PYTHON_PACKAGE_MANAGER,
+  never PACKAGE_MANAGER (the Node selector): no step of either action that
+  runs setup-python.sh or run-pytest.sh may set PACKAGE_MANAGER, and when
+  setup-python's steps pass PYTHON_PACKAGE_MANAGER they all pass one value,
+  which every run-pytest step running run-pytest.sh's setup or run step must
+  pass too.
 - `hashFiles(...)` arguments compare as a list of literal patterns, so a
   multi-line default and separate quoted arguments are equal when they list
   the same globs. A non-literal argument fails closed.
-- The one extra step before pruning installs pytest plugins. Compare its
-  full shape too, so no other step can slip into the setup block.
+- The one extra step before pruning checks or installs pytest plugins.
+  Compare its full shape too, so no other step can slip into the setup
+  block.
 - The block is bounded: run-pytest's first N steps must be the N expected
   steps, and no later run-pytest step may be setup-equivalent (run
   setup-python.sh or use an action setup-python uses). A step removed from or
@@ -49,12 +60,19 @@ PLATFORM_GUARD = "steps.py.outputs.platform != ''"
 PYTEST_SETUP: dict[str, object] = {
     "shell": "bash",
     "working-directory": "${{ inputs.working-directory }}",
-    "env": {"STEP": "setup", "COVERAGE": "${{ inputs.coverage }}"},
+    "env": {
+        "STEP": "setup",
+        "COVERAGE": "${{ inputs.coverage }}",
+        "PYTHON_PACKAGE_MANAGER": "${{ inputs.package-manager }}",
+    },
     "run": 'bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"',
 }
 IGNORED_KEYS = frozenset({"name"})
 # Any reference to the setup script by file name, whatever path spells it.
 SETUP_SCRIPT_NAME = "setup-python.sh"
+PYTEST_SCRIPT_NAME = "run-pytest.sh"
+SELECTOR_ENV = "PYTHON_PACKAGE_MANAGER"
+NODE_SELECTOR_ENV = "PACKAGE_MANAGER"
 RELATIONAL_OPS = frozenset({"<", ">", "<=", ">="})
 INPUT_EXPR = re.compile(r"\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}")
 INPUT_PATH = re.compile(r"inputs\.([A-Za-z0-9_-]+)")
@@ -222,7 +240,11 @@ def substitute(
     if isinstance(value, list):
         return [substitute(v, defaults) for v in value]
     text = canonical_hash_files(as_text(value), defaults)
-    return INPUT_EXPR.sub(lambda m: defaults.get(m.group(1), m.group(0)), text)
+    text = INPUT_EXPR.sub(lambda m: defaults.get(m.group(1), m.group(0)), text)
+    left = sorted({m.group(1) for m in INPUT_PATH.finditer(text)} & defaults.keys())
+    if left:
+        raise UnsupportedError(f"{text!r} still reads {left}, which run-pytest lacks")
+    return text
 
 
 def normalize(
@@ -255,8 +277,8 @@ def resolve_condition(
 
     Returns:
         True/False when it reads only defaulted inputs (inline without `if:`
-        or drop the step); None when it reads only inputs run-pytest declares
-        (compare as written).
+        or drop the step); None when it reads only inputs run-pytest declares,
+        or no input at all (compare as written).
 
     Raises:
         UnsupportedError: For any other reference or a parse error.
@@ -278,6 +300,8 @@ def resolve_condition(
     idents = {t.text for t in tokens if t.kind == "ident"}
     paths = idents - EXPR_LITERALS
     names = {m.group(1) for p in paths if (m := INPUT_PATH.fullmatch(p))}
+    if not names:
+        return None
     if len(names) != len(paths):
         raise UnsupportedError(f"if: {condition!r} reads more than inputs")
     defaulted = names & defaults.keys()
@@ -349,11 +373,101 @@ def setup_equivalent(
     # The file name anywhere in run: or env: (a path held in a variable and
     # run as "$VAR" counts too); the check guards against drift, so a
     # name-based match is enough.
+    return runs_script(step, SETUP_SCRIPT_NAME) or uses in setup_actions
+
+
+def runs_script(
+    step: dict[str, Any],
+    script: str,
+) -> bool:
+    """Return whether a step's run: or env: names SCRIPT.
+
+    Args:
+        step: Action step.
+        script: Script file name.
+
+    Returns:
+        True when the file name appears in run: or an env: value.
+    """
     env = step.get("env") or {}
     values = [as_text(step.get("run"))]
     values += [as_text(v) for v in env.values()] if isinstance(env, dict) else []
-    mentions = any(SETUP_SCRIPT_NAME in value for value in values)
-    return mentions or uses in setup_actions
+    return any(script in value for value in values)
+
+
+def selector_mismatches(
+    setup: dict[str, Any],
+    pytest: dict[str, Any],
+    defaults: dict[str, str],
+) -> list[str]:
+    """Check how the Python package-manager selector reaches the scripts.
+
+    Args:
+        setup: Parsed setup-python action.
+        pytest: Parsed run-pytest action.
+        defaults: setup-python defaults for inputs run-pytest lacks.
+
+    Returns:
+        One message per violation.
+    """
+    problems: list[str] = []
+    scripts = (SETUP_SCRIPT_NAME, PYTEST_SCRIPT_NAME)
+    for label, action in (("setup-python", setup), ("run-pytest", pytest)):
+        for index, step in enumerate(action["runs"]["steps"]):
+            env = step.get("env") or {}
+            if NODE_SELECTOR_ENV in env and any(runs_script(step, s) for s in scripts):
+                problems.append(
+                    f"{label} step {index + 1} ({step.get('name', '?')}): sets"
+                    f" {NODE_SELECTOR_ENV}, the Node selector; use {SELECTOR_ENV}"
+                )
+    values = {
+        as_text(substitute(step["env"][SELECTOR_ENV], defaults))
+        for step in setup["runs"]["steps"]
+        if SELECTOR_ENV in (step.get("env") or {})
+    }
+    if len(values) > 1:
+        problems.append(
+            f"setup-python: {SELECTOR_ENV} differs between steps: {sorted(values)}"
+        )
+    if len(values) != 1:
+        return problems
+    (want,) = values
+    for index, step in enumerate(pytest["runs"]["steps"]):
+        env = step.get("env") or {}
+        if not runs_script(step, PYTEST_SCRIPT_NAME) or env.get("STEP") not in (
+            "setup",
+            "run",
+        ):
+            continue
+        got = as_text(env.get(SELECTOR_ENV)) if SELECTOR_ENV in env else None
+        if got != want:
+            problems.append(
+                f"step {index + 1} ({step.get('name', '?')}): {SELECTOR_ENV}:"
+                f" expected {want!r}, got {got!r}"
+            )
+    return problems
+
+
+def default_mismatches(
+    setup: dict[str, Any],
+    pytest: dict[str, Any],
+) -> list[str]:
+    """Check that inputs both actions declare share one default.
+
+    Args:
+        setup: Parsed setup-python action.
+        pytest: Parsed run-pytest action.
+
+    Returns:
+        One message per input whose defaults differ.
+    """
+    ours, theirs = input_defaults(setup), input_defaults(pytest)
+    return [
+        f"input {name}: setup-python defaults to {ours[name]!r},"
+        f" run-pytest to {theirs[name]!r}"
+        for name in sorted(ours.keys() & theirs.keys())
+        if ours[name] != theirs[name]
+    ]
 
 
 def step_mismatches(
@@ -398,7 +512,8 @@ def compare(
     actual = pytest["runs"]["steps"]
     setup_uses = [step["uses"] for step in setup["runs"]["steps"] if "uses" in step]
     setup_actions = frozenset(as_text(uses).split("@", 1)[0] for uses in setup_uses)
-    problems: list[str] = []
+    problems = default_mismatches(setup, pytest)
+    problems += selector_mismatches(setup, pytest, defaults)
     for index, want in enumerate(expected):
         if index >= len(actual):
             problems.append(f"step {index + 1}: missing, expected {want}")

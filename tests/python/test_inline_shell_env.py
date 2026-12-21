@@ -219,6 +219,7 @@ def test_env_cannot_set_a_hook_or_weaken_tls(
     "name",
     [
         "PYTHON_VERSION",
+        "PYTHON_PACKAGE_MANAGER",
         "ld_preload",
         "git_ssh_command",
         "PROXY",

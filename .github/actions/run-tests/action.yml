@@ -17,6 +17,13 @@ inputs:
       runners fail when it is empty (#1077). Ignored by pytest.
     required: false
     default: ""
+  python-package-manager:
+    description: >-
+      Python package manager when the runner is pytest: uv (default; also
+      when empty) or pipenv, matching the setup-python step that installed
+      the project. Never inferred; any other value fails before the tests.
+    required: false
+    default: "uv"
   coverage:
     description: "Whether to collect coverage (true/false)"
     required: false
@@ -66,6 +73,14 @@ outputs:
 runs:
   using: "composite"
   steps:
+    # Reject an unknown python-package-manager before anything runs.
+    - name: Validate python-package-manager
+      shell: bash
+      env:
+        STEP: validate
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.python-package-manager }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-tests.sh"
+
     - name: Resolve scripts directory
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/export-action-scripts-dir.sh"
@@ -85,6 +100,7 @@ runs:
         STEP: run
         RUNNER: ${{ inputs.runner }}
         PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        PYTHON_PACKAGE_MANAGER: ${{ inputs.python-package-manager }}
         COVERAGE: ${{ inputs.coverage }}
         COVERAGE_FORMAT: ${{ inputs.coverage-format }}
         EXTRA_ARGS: ${{ inputs.extra-args }}

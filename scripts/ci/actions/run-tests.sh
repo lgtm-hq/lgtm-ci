@@ -3,16 +3,21 @@
 # Purpose: Generic test runner that delegates to language-specific runners
 #
 # Required environment variables:
-#   STEP - Which step to run: detect, run, parse, summary
+#   STEP - Which step to run: validate, detect, run, parse, summary
 #
 # Optional environment variables:
 #   RUNNER - Test runner to use: pytest, vitest, playwright, auto (default: auto)
-#
-# Optional environment variables:
 #   CONFIG_FILE - Path to test config file
 #   COVERAGE - Whether to collect coverage (true/false)
 #   EXTRA_ARGS - Additional arguments to pass to the runner
-#   WORKING_DIRECTORY - Directory to run tests in
+#   WORKING_DIRECTORY - Directory to run tests in. The run and parse steps
+#                       enter it once and hand the runner "." so it is not
+#                       entered twice.
+#   PACKAGE_MANAGER - Node package manager, for vitest and playwright
+#   PYTHON_PACKAGE_MANAGER - Python package manager for pytest: uv (default;
+#                            also when empty) or pipenv. The validate step
+#                            exits 2 on any other value
+#                            (scripts/ci/lib/python/pm.sh).
 
 set -euo pipefail
 
@@ -24,8 +29,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
+# shellcheck source=../lib/python/pm.sh
+source "$SCRIPT_DIR/../lib/python/pm.sh"
 
 case "$STEP" in
+validate)
+	py_pm_validate >/dev/null || exit $?
+	;;
+
 detect)
 	: "${WORKING_DIRECTORY:=.}"
 
@@ -59,6 +70,8 @@ run)
 	: "${EXTRA_ARGS:=}"
 
 	cd "$WORKING_DIRECTORY"
+	# The runners enter WORKING_DIRECTORY themselves; they start in it now.
+	export WORKING_DIRECTORY=.
 
 	# Auto-detect runner if needed
 	if [[ "$RUNNER" == "auto" ]]; then
@@ -110,6 +123,8 @@ parse)
 	: "${WORKING_DIRECTORY:=.}"
 
 	cd "$WORKING_DIRECTORY"
+	# The runners enter WORKING_DIRECTORY themselves; they start in it now.
+	export WORKING_DIRECTORY=.
 
 	# Auto-detect runner if needed
 	if [[ "$RUNNER" == "auto" ]]; then
