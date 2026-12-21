@@ -341,3 +341,47 @@ _sleep_call_count() {
 	assert_output --partial "not a transient OIDC token fetch, not retrying"
 	assert_equal "1" "$(_cosign_call_count)"
 }
+
+# =============================================================================
+# Exact generated files (#1960)
+# =============================================================================
+
+@test "sign-sbom-release-assets: SBOM_FILES signs only the listed files" {
+	_mock_cosign_bundle
+	printf '{"planted":true}\n' >"${SBOM_DIR}/sbom.syft.json"
+	run env SIGN=true SBOM_FILES="${SBOM_DIR}/sbom.spdx.json" bash "$SCRIPT"
+	assert_success
+	assert_output --partial "Successfully signed 1 SBOM file(s)"
+	[[ -f "${SBOM_DIR}/sbom.spdx.json.bundle" ]]
+	[[ ! -e "${SBOM_DIR}/sbom.syft.json.bundle" ]]
+	[[ ! -e "${SBOM_DIR}/sbom.cyclonedx.json.bundle" ]]
+}
+
+@test "sign-sbom-release-assets: SBOM_FILES refuses a symbolic link instead of skipping it" {
+	_mock_cosign_bundle
+	mv "${SBOM_DIR}/sbom.spdx.json" "${BATS_TEST_TMPDIR}/real.json"
+	ln -s "${BATS_TEST_TMPDIR}/real.json" "${SBOM_DIR}/sbom.spdx.json"
+	run env SIGN=true SBOM_FILES="${SBOM_DIR}/sbom.spdx.json" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Not a regular generated SBOM"
+	[[ ! -e "${SBOM_DIR}/sbom.spdx.json.bundle" ]]
+}
+
+@test "sign-sbom-release-assets: SBOM_FILES never writes through an existing bundle" {
+	_mock_cosign_bundle
+	printf 'keep\n' >"${BATS_TEST_TMPDIR}/victim"
+	ln -s "${BATS_TEST_TMPDIR}/victim" "${SBOM_DIR}/sbom.spdx.json.bundle"
+	run env SIGN=true SBOM_FILES="${SBOM_DIR}/sbom.spdx.json" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Refusing to overwrite an existing bundle"
+	run cat "${BATS_TEST_TMPDIR}/victim"
+	assert_output "keep"
+}
+
+@test "sign-sbom-release-assets: SBOM_FILES refuses a file outside SBOM_DIR" {
+	_mock_cosign_bundle
+	printf '{}\n' >"${BATS_TEST_TMPDIR}/sbom.spdx.json"
+	run env SIGN=true SBOM_FILES="${BATS_TEST_TMPDIR}/sbom.spdx.json" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Not a regular generated SBOM"
+}

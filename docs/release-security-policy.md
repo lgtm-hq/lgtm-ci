@@ -278,15 +278,25 @@ curl -fsSL https://pypi.org/integrity/<project>/<version>/<file>/provenance | jq
 
 # Release SBOM
 gh attestation verify ./<sbom>.cdx.json --repo <owner>/<repo>
+
+# Release SBOM, verification github-attestation: gh reads --bundle only from a
+# .json or .jsonl path, so copy the <sbom>.bundle release asset first
+cp ./<sbom>.bundle ./<sbom>.bundle.json
+gh attestation verify ./<sbom> --bundle ./<sbom>.bundle.json \
+  --repo <owner>/<repo> --no-public-good \
+  --signer-workflow github.com/<tooling-owner>/<tooling-repo>/.github/workflows/reusable-sbom.yml
 ```
 
 Release SBOMs attached by `reusable-sbom-release-upload.yml` carry the
 evidence their verification mode gives (#1960): `keyless` and
 `keyless-public` attach a Cosign bundle whose signer identity is in the public
 Rekor log; `github-attestation` attaches a GitHub attestation bundle from
-GitHub's private Sigstore instance (verify it with the `--bundle
-<sbom>.bundle` and `--no-public-good` flags); `digest` attaches the SBOMs
-only, checked against same-run digests, with no signer identity. A private or
+GitHub's private Sigstore instance, as `<sbom>.bundle`; `digest` attaches the
+SBOMs only, checked against same-run digests, with no signer identity. The
+GitHub CLI refuses a `--bundle` path that does not end in `.json` or `.jsonl`,
+so verify a `.json` copy of `<sbom>.bundle`, with `--no-public-good`, as
+above. One statement covers every SBOM of the release, so also compare its
+subject names and digests with the files you downloaded. A private or
 internal repository gets `github-attestation` by default and must opt in to
 public Rekor with `keyless-public`. See
 [sbom-upload.md](guides/sbom-upload.md#verification-modes-1960).

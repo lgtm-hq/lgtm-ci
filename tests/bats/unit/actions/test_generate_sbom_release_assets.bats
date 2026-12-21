@@ -111,3 +111,53 @@ EOF
 	assert_output --partial "sbom.spdx.json"
 	assert_output --partial "sbom.cyclonedx.json"
 }
+
+@test "generate-sbom-release-assets: OUTPUT_ROOT generates into a fresh directory, never the checkout's sbom/ (#1960)" {
+	local target_dir="${BATS_TEST_TMPDIR}/src" root="${BATS_TEST_TMPDIR}/runner-temp"
+	mkdir -p "$target_dir/sbom" "$root"
+	# A tracked file outside the requested formats, as a checkout could hold.
+	printf '{"planted":true}\n' >"${target_dir}/sbom/sbom.syft.json"
+	local mock_bin="${BATS_TEST_TMPDIR}/bin"
+	mkdir -p "$mock_bin"
+	cat >"${mock_bin}/syft" <<'MOCK'
+#!/usr/bin/env bash
+outfile=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	-o) outfile="${2#*=}"; shift 2 ;;
+	*) shift ;;
+	esac
+done
+printf '{}\n' >"$outfile"
+MOCK
+	chmod +x "${mock_bin}/syft"
+	export PATH="${mock_bin}:$PATH"
+	cd "$target_dir"
+	run env STEP=generate TARGET=. TARGET_TYPE=dir FORMATS=spdx-json \
+		OUTPUT_DIR=sbom OUTPUT_ROOT="$root" bash "$SCRIPT"
+	assert_success
+	local dir
+	dir="$(sed -n 's/^sbom-dir=//p' "${GITHUB_OUTPUT}")"
+	[[ "$dir" == "$root"/lgtm-ci-sbom.* ]]
+	run ls -A "$dir"
+	assert_output "sbom.spdx.json"
+	# The checkout's sbom/ is untouched and not part of the listed set.
+	[[ ! -e "${target_dir}/sbom/sbom.spdx.json" ]]
+	run grep -c 'sbom.syft.json' "${GITHUB_OUTPUT}"
+	assert_output "0"
+}
+
+@test "generate-sbom-release-assets: refuses to reuse an existing output file" {
+	local target_dir="${BATS_TEST_TMPDIR}/src"
+	mkdir -p "$target_dir" "${BATS_TEST_TMPDIR}/sbom"
+	ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${BATS_TEST_TMPDIR}/sbom/sbom.spdx.json"
+	local mock_bin="${BATS_TEST_TMPDIR}/bin"
+	mkdir -p "$mock_bin"
+	printf '#!/usr/bin/env bash\nexit 0\n' >"${mock_bin}/syft"
+	chmod +x "${mock_bin}/syft"
+	export PATH="${mock_bin}:$PATH"
+	run env STEP=generate TARGET="$target_dir" TARGET_TYPE=dir FORMATS=spdx-json \
+		OUTPUT_DIR="${BATS_TEST_TMPDIR}/sbom" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Refusing to reuse an existing file"
+}

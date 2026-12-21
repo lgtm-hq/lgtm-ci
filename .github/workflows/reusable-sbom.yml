@@ -48,6 +48,7 @@ on:
           picks keyless only for a public repository, github-attestation
           (GitHub's private Sigstore) for a private or internal one, and fails
           when visibility is unknown. Pass verification-mode to the uploader.
+          Report mode accepts only auto.
         required: false
         type: string
         default: "auto"
@@ -141,9 +142,11 @@ on:
           Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
           Accepted presets: sbom, sbom-private. Any other name fails (#1623)
           (default sbom). Selected at job start inside every harden-runner
-          step, so it is enforced (#913). release-assets mode without keyless
-          signing always uses sbom-private, which has no public Sigstore host
-          (#1960).
+          step, so it is enforced (#913). Without public Sigstore egress
+          (release-assets mode without keyless signing, or report mode without
+          an attestation from a public repository) the jobs use sbom-private,
+          which has no public Sigstore host, and allowed-endpoints must list
+          exact DNS host:port entries only (#1960).
         required: false
         type: string
         default: "sbom"
@@ -246,14 +249,20 @@ env:
     toolbox-data.anchore.io:443 grype.anchore.io:443 pipelines.actions.githubusercontent.com:443
     fulcio.githubapp.com:443 timestamp.githubapp.com:443 token.actions.githubusercontent.com:443"}
   # lgtm-ci-egress-presets:end
-  # Public Sigstore egress only where keyless signing can run: report mode,
-  # or release-assets mode resolving to keyless or keyless-public (#1960).
-  # Mirrors scripts/ci/actions/sbom_release_mode.py; the validate job refuses
-  # every combination this lets through that the script does not accept.
+  # Public Sigstore egress only where it is used (#1960): release-assets mode
+  # with the keyless-public opt-in, keyless or auto signing from a repository
+  # whose event payload says public in both fields, or a report-mode
+  # attestation from such a repository. Mirrors resolve_env() in
+  # scripts/ci/actions/sbom_release_mode.py, which the validate job runs first.
   LGTM_CI_SBOM_SIGSTORE_EGRESS: >-
-    ${{ inputs.mode != 'release-assets' || inputs.sign
-    && (inputs.verification == 'keyless' || inputs.verification == 'keyless-public'
-    || inputs.verification == 'auto' && github.event.repository.visibility == 'public') }}
+    ${{ inputs.mode == 'release-assets' && inputs.sign
+    && inputs.verification == 'keyless-public'
+    || github.event.repository.visibility == 'public'
+    && format('{0}', github.event.repository.private) == 'false'
+    && (inputs.mode == 'release-assets' && inputs.sign
+    && (inputs.verification == 'keyless' || inputs.verification == 'auto')
+    || inputs.mode != 'release-assets' && inputs.create-attestation
+    && inputs.verification == 'auto') }}
 
 jobs:
   validate:
@@ -281,15 +290,9 @@ jobs:
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Composed from inputs and the literal map in env only: harden-runner's
-          # pre hook runs before any step, so nothing computed later can reach it.
-          allowed-endpoints: >-
-            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
-            && inputs.allowed-endpoints
-            || format('{0} {1}',
-            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
-            && (inputs.egress-preset || 'sbom') || 'sbom-private'],
-            inputs.allowed-endpoints) }}
+          # The private baseline alone (#1960): the caller's allowed-endpoints
+          # reach a harden-runner only after this job has checked them.
+          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['sbom-private'] }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
@@ -640,10 +643,11 @@ jobs:
         # harden-runner's pre hook already ran with whatever the selector
         # resolved; an unknown name yields an empty baseline, which would
         # surface later as an opaque network error. Fail here by name (#913).
+        # Checks the caller's egress-preset itself, not the private baseline
+        # a non-keyless mode selects in its place, so a typo still fails (#1960).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
-          && (inputs.egress-preset || 'sbom') || 'sbom-private'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -778,12 +782,15 @@ jobs:
       - name: Resolve verification mode
         # Before any signing job starts (#1960): visibility decides auto, and
         # unknown or contradictory visibility fails instead of using public Rekor.
+        # Both modes: report mode accepts only verification: auto, and both
+        # check allowed-endpoints before a later job's harden-runner applies it.
         id: verification
-        if: inputs.mode == 'release-assets'
         shell: bash
         env:
+          MODE: ${{ inputs.mode }}
           VERIFICATION: ${{ inputs.verification }}
           SIGN: ${{ inputs.sign }}
+          CREATE_ATTESTATION: ${{ inputs.create-attestation }}
           REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           ALLOWED_ENDPOINTS: ${{ inputs.allowed-endpoints }}
@@ -1298,10 +1305,11 @@ jobs:
         # harden-runner's pre hook already ran with whatever the selector
         # resolved; an unknown name yields an empty baseline, which would
         # surface later as an opaque network error. Fail here by name (#913).
+        # Checks the caller's egress-preset itself, not the private baseline
+        # a non-keyless mode selects in its place, so a typo still fails (#1960).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
-          && (inputs.egress-preset || 'sbom') || 'sbom-private'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -2014,10 +2022,11 @@ jobs:
         # harden-runner's pre hook already ran with whatever the selector
         # resolved; an unknown name yields an empty baseline, which would
         # surface later as an opaque network error. Fail here by name (#913).
+        # Checks the caller's egress-preset itself, not the private baseline
+        # a non-keyless mode selects in its place, so a typo still fails (#1960).
         if: >-
           (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
-          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[fromJSON(env.LGTM_CI_SBOM_SIGSTORE_EGRESS)
-          && (inputs.egress-preset || 'sbom') || 'sbom-private'] == null
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'sbom'] == null
         shell: bash
         env:
           EGRESS_PRESET: ${{ inputs.egress-preset }}
@@ -2030,10 +2039,14 @@ jobs:
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
       - name: Checkout repository at release tag
+        # The exact tag ref (#1960): for a short name actions/checkout tries a
+        # branch first, so a branch named like the tag would be scanned instead.
         # Pinned to SHA for supply chain security
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release-tag }}
+          ref: >-
+            ${{ startsWith(inputs.release-tag, 'refs/tags/') && inputs.release-tag
+            || format('refs/tags/{0}', inputs.release-tag) }}
           persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
@@ -2108,7 +2121,18 @@ jobs:
         env:
           STEP: install
         run: bash .lgtm-ci-tooling/scripts/ci/actions/generate-sbom-release-assets.sh
+      - name: Check release tag commit
+        # The scanned HEAD must be the commit refs/tags/<release-tag> names on
+        # GitHub before anything is generated, signed or attested (#1960).
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_mode.py check-tag
       - name: Generate multi-format SBOMs
+        # A fresh directory under RUNNER_TEMP (#1960): no file already in the
+        # checkout can join the signed, attested or uploaded set.
         id: generate
         shell: bash
         env:
@@ -2116,7 +2140,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           TARGET_TYPE: ${{ inputs.target-type }}
           FORMATS: ${{ inputs.formats }}
-          OUTPUT_DIR: sbom
+          OUTPUT_ROOT: ${{ runner.temp }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/generate-sbom-release-assets.sh
       - name: Install Cosign
         if: startsWith(needs.validate.outputs.verification-mode, 'keyless')
@@ -2227,7 +2251,8 @@ jobs:
         shell: bash
         env:
           SIGN: ${{ inputs.sign }}
-          SBOM_DIR: sbom
+          SBOM_DIR: ${{ steps.generate.outputs.sbom-dir }}
+          SBOM_FILES: ${{ steps.generate.outputs.sbom-files }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/sign-sbom-release-assets.sh
       - name: Recheck harden-runner agent before Attest SBOM files
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
@@ -2337,7 +2362,9 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: sbom/*
+          # The exact generated files, one per line: each subject's name is
+          # the file's basename, which the uploader matches (#1960).
+          subject-path: ${{ steps.generate.outputs.sbom-files }}
       - name: Explain a failed GitHub attestation
         if: failure() && steps.attest.outcome == 'failure'
         shell: bash
@@ -2346,7 +2373,8 @@ jobs:
         if: needs.validate.outputs.verification-mode == 'github-attestation'
         shell: bash
         env:
-          SBOM_DIR: sbom
+          SBOM_DIR: ${{ steps.generate.outputs.sbom-dir }}
+          SBOM_FILES: ${{ steps.generate.outputs.sbom-files }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_mode.py attach-bundle
       - name: Record SBOM digests
@@ -2354,7 +2382,9 @@ jobs:
         id: digests
         shell: bash
         env:
-          SBOM_DIR: sbom
+          SBOM_DIR: ${{ steps.generate.outputs.sbom-dir }}
+          SBOM_FILES: ${{ steps.generate.outputs.sbom-files }}
+          VERIFICATION_MODE: ${{ needs.validate.outputs.verification-mode }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/sbom_release_mode.py digests
       # The handoff that replaces the in-job `gh release upload` (#770).
       # reusable-sbom-release-upload.yml downloads this artifact by name or by
@@ -2365,7 +2395,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-name }}
-          path: sbom
+          # Exactly the files the digest step listed: it refuses anything else.
+          path: ${{ steps.generate.outputs.sbom-dir }}
           retention-days: 30
           # The release upload workflow downloads this without a tolerance
           # guard, so the upload is part of this leg's verdict — no

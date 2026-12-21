@@ -65,9 +65,33 @@ anything is signed, and outputs the result as `verification-mode`.
 - There is no `none`; `digest` is the minimum.
 - Every archive, name, symlink, format, tag and no-clobber check below runs in
   every mode.
-- Egress: `github-attestation` and `digest` select the `sbom-private` and
-  `sbom-upload-private` presets, which hold no `*.sigstore.dev` host, and
-  refuse an `allowed-endpoints` entry on `sigstore.dev`.
+- `github-attestation`: one SLSA statement covers every SBOM. The uploader
+  verifies each file with `gh attestation verify --no-public-good` on a
+  private temporary `.json` copy of its `<sbom>.bundle` (the GitHub CLI reads
+  `--bundle` only from `.json` or `.jsonl`; the release asset keeps the
+  `.bundle` name). Every file must carry the same bundle, and the statement's
+  subject names and SHA-256 digests must equal the staged SBOM set exactly, so
+  swapped, missing or extra files fail.
+- The producer generates into a new directory under `RUNNER_TEMP` and signs,
+  attests, hashes and uploads only the files it generated there. A file
+  already in the checkout's `sbom/` never joins the set, and a symbolic link
+  or an existing destination fails.
+- The producer checks out `refs/tags/<release-tag>`, never a branch of the
+  same name, and fails unless the checked-out commit is the one that tag
+  names on GitHub.
+- Report mode accepts only `verification: auto`. Its optional
+  `create-attestation` reaches public Sigstore only from a repository whose
+  event payload says public in both fields; otherwise report mode uses the
+  `sbom-private` preset as well.
+- Egress: without public Sigstore (`github-attestation`, `digest`, or a
+  report without a public attestation) the jobs use the `sbom-private` and
+  `sbom-upload-private` presets, which hold no `*.sigstore.dev` host. Each
+  workflow's validate job runs under that private baseline alone and checks
+  `allowed-endpoints` before any other job applies it: every entry must be an
+  exact DNS `host:port`, and wildcards, URLs, IP literals, other ambiguous
+  forms and any host at or under `sigstore.dev` (in any case, with or without
+  a trailing dot) fail. Automatic public Sigstore egress (`auto`, `keyless`)
+  needs `visibility: public` and `private: false` in the event payload.
 
 ## What the uploader accepts (#1750)
 
@@ -91,9 +115,13 @@ or newer) on the runner; GitHub-hosted images have it.
     `A-Z a-z 0-9 . _ -`;
   - a name GitHub would rewrite on upload, such as a trailing `.` or `..`
     inside it (the error says what GitHub would store instead);
-  - an SBOM without its bundle or a bundle without its SBOM,
+  - an SBOM without its bundle or a bundle without its SBOM (in `digest`
+    mode: any bundle),
   - an empty artifact.
-- **Every pair must verify.** Cosign verifies each staged blob against its
+- **Every file must verify, as its mode says.** `github-attestation` and
+  `digest` are covered in [Verification modes](#verification-modes-1960); the
+  rest of this item and the next apply to `keyless` and `keyless-public`.
+  Cosign verifies each staged blob against its
   Sigstore v0.3 bundle, including the transparency log proof, before any upload.
   The issuer must be `https://token.actions.githubusercontent.com`. The exact
   certificate identity is
@@ -102,7 +130,8 @@ or newer) on the runner; GitHub-hosted images have it.
   is `job.workflow_sha`. If the producer used a different pin, set `producer-sha`
   to that full lowercase SHA from the trusted caller workflow. Never read the
   expected pin from the artifact itself.
-- **Signed source.** The certificate must identify the caller repository, the
+- **Signed source (`keyless`, `keyless-public`).** The certificate must
+  identify the caller repository, the
   commit behind the release tag (including annotated tags) and the signing run.
   The verifier checks the Fulcio build signer URI and digest, source repository
   URI and digest, and run invocation URI (OIDs ending in 9, 10, 12, 13 and 21).
@@ -111,11 +140,14 @@ or newer) on the runner; GitHub-hosted images have it.
   The signed commit is the triggering run's SHA. Checking out another tag
   inside the producer cannot change that claim. Signatures establish origin and
   integrity, without proving which target was scanned or SBOM completeness.
-- **Network access.** The default `sbom-upload` preset adds only
-  `tuf-repo-cdn.sigstore.dev:443` to `github-tooling` for Sigstore trust
-  metadata. The installer uses GitHub release downloads. Verification uses
-  bundled evidence and needs no live signing, OIDC or Rekor API access.
-  A custom replacement allowlist must also permit trust metadata.
+- **Network access.** For `keyless` and `keyless-public`, the default
+  `sbom-upload` preset adds only `tuf-repo-cdn.sigstore.dev:443` to
+  `github-tooling` for Sigstore trust metadata. The installer uses GitHub
+  release downloads. Verification uses bundled evidence and needs no live
+  signing, OIDC or Rekor API access. `github-attestation` and `digest` use
+  `sbom-upload-private` instead, which swaps that host for GitHub's own trust
+  root, `tuf-repo.github.com:443`. A custom replacement allowlist must also
+  permit the trust metadata of its mode.
 - **The release must exist.** `release-tag` (or `github.ref_name`) must be a
   tag name git accepts (`git check-ref-format refs/tags/<tag>`) that does not
   start with `-`, and the release must be readable. An API error fails the job,

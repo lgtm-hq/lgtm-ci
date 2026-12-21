@@ -77,13 +77,35 @@ case "$1 $2" in
 "api -H") cat "${GH_STUB_DIR}/asset-${4##*/}" ;;
 "attestation verify")
 	# Accepts only a GitHub attestation bundle that names the file's digest,
-	# and only without the public-good instance (#1960).
+	# and only without the public-good instance (#1960). Like gh 2.108, it
+	# reads --bundle only from a .json or .jsonl path.
 	[[ " $* " == *" --no-public-good "* && "$4" == --bundle ]] || exit 98
-	sha="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$3")"
-	grep -qF "attested:${sha}" "$5" || { echo "digest not attested" >&2; exit 1; }
-	pin="$(printf 'a%.0s' {1..40})" commit="$(printf 'b%.0s' {1..40})"
-	printf '[{"verificationResult":{"signature":{"certificate":{"buildSignerURI":"%s","buildSignerDigest":"%s","sourceRepositoryURI":"https://github.com/owner/repo","sourceRepositoryDigest":"%s","runInvocationURI":"https://github.com/owner/repo/actions/runs/123/attempts/1"}}}}]\n' \
-		"https://github.com/owner/tooling/.github/workflows/reusable-sbom.yml@${pin}" "$pin" "$commit"
+	case "$5" in
+	*.json | *.jsonl) ;;
+	*)
+		echo "Error: bundle file extension not supported, must be json or jsonl" >&2
+		exit 1
+		;;
+	esac
+	# The stub bundle is the statement itself; print it as gh's verified
+	# statement once the file's digest is one of its subjects (by any name).
+	python3 -c '
+import hashlib, json, sys
+statement = json.load(open(sys.argv[2], encoding="utf-8"))
+sha = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
+if sha not in {s["digest"]["sha256"] for s in statement["subject"]}:
+    sys.exit("digest not attested")
+pin, commit = "a" * 40, "b" * 40
+cert = {
+    "buildSignerURI": "https://github.com/owner/tooling/.github/workflows/reusable-sbom.yml@" + pin,
+    "buildSignerDigest": pin,
+    "sourceRepositoryURI": "https://github.com/owner/repo",
+    "sourceRepositoryDigest": commit,
+    "runInvocationURI": "https://github.com/owner/repo/actions/runs/123/attempts/1",
+}
+result = {"signature": {"certificate": cert}, "statement": statement}
+print(json.dumps([{"verificationResult": result}]))
+' "$3" "$5"
 	;;
 "release upload")
 	printf '%s\n' "${PWD}" >"${GH_STUB_DIR}/upload-cwd"
@@ -1027,15 +1049,24 @@ _unsigned_artifact() {
 	printf '{"bomFormat":"CycloneDX"}\n' >"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
 }
 
+# A stub attestation statement naming each given file by basename and digest.
+_statement() {
+	python3 -c '
+import hashlib, json, os, sys
+subjects = [
+    {"name": os.path.basename(f), "digest": {"sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}}
+    for f in sys.argv[1:]
+]
+print(json.dumps({"_type": "https://in-toto.io/Statement/v1", "subject": subjects}))
+' "$@"
+}
+
 # A github-attestation artifact: one attestation bundle naming every SBOM's
-# digest, copied beside each SBOM, as the stub gh accepts it.
+# name and digest, copied beside each SBOM, as the stub gh accepts it.
 _attested_artifact() {
 	local f bundle="${BATS_TEST_TMPDIR}/attestation.jsonl"
 	_unsigned_artifact
-	: >"$bundle"
-	for f in "${SBOM_ARTIFACT_DIR}"/*.json; do
-		printf 'attested:%s\n' "$(_sha "$f")" >>"$bundle"
-	done
+	_statement "${SBOM_ARTIFACT_DIR}"/*.json >"$bundle"
 	for f in "${SBOM_ARTIFACT_DIR}"/*.json; do
 		cp "$bundle" "$f.bundle"
 	done
@@ -1093,6 +1124,46 @@ _attested_artifact() {
 	assert_failure
 }
 
+@test "verification github-attestation: gh reads each bundle from a private .json copy" {
+	_attested_artifact
+	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_success
+	# gh 2.108 refuses any other --bundle suffix; the release keeps .bundle.
+	run grep -cE '^attestation verify [^ ]+ --bundle [^ ]+\.bundle\.json --repo ' "${GH_CALLS}"
+	assert_output "2"
+	run grep -cE -- '--bundle [^ ]+\.bundle --repo ' "${GH_CALLS}"
+	assert_output "0"
+	run grep -cE '  sbom\.(spdx|cyclonedx)\.json\.bundle$' "${GH_STUB_DIR}/uploaded"
+	assert_output "2"
+}
+
+@test "verification github-attestation: swapped SPDX and CycloneDX bytes are refused" {
+	_attested_artifact
+	local spdx="${SBOM_ARTIFACT_DIR}/sbom.spdx.json" cdx="${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json"
+	cp "$spdx" "${BATS_TEST_TMPDIR}/swap"
+	cp "$cdx" "$spdx"
+	cp "${BATS_TEST_TMPDIR}/swap" "$cdx"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "GitHub attestation verification failed"
+	assert_no_upload
+}
+
+@test "verification github-attestation: bundles from two statements are refused" {
+	_attested_artifact
+	# Same run, but the CycloneDX file carries a statement of its own.
+	_statement "${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json" "${SBOM_ARTIFACT_DIR}/sbom.spdx.json" |
+		python3 -c 'import json,sys; d=json.load(sys.stdin); d["predicateType"]="other"; print(json.dumps(d))' \
+			>"${SBOM_ARTIFACT_DIR}/sbom.cyclonedx.json.bundle"
+	export VERIFICATION=github-attestation REPOSITORY_VISIBILITY=internal REPOSITORY_PRIVATE=true
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "do not share one GitHub attestation bundle"
+	assert_no_upload
+}
+
 @test "verification github-attestation: a tampered file is refused before any write" {
 	_attested_artifact
 	printf 'tampered\n' >"${SBOM_ARTIFACT_DIR}/sbom.spdx.json"
@@ -1108,7 +1179,8 @@ _attested_artifact() {
 	export VERIFICATION=auto REPOSITORY_VISIBILITY=private REPOSITORY_PRIVATE=true
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "GitHub attestation verification failed"
+	# Per-file Cosign bundles differ, so the one-statement check refuses first.
+	assert_output --partial "do not share one GitHub attestation bundle"
 	assert_no_upload
 }
 

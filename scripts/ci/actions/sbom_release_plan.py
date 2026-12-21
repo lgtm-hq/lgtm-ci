@@ -26,6 +26,7 @@ if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
 
 # pylint: disable=wrong-import-position
 from sbom_release_archive import unpack  # noqa: E402
+from sbom_release_attest import verify_attestation  # noqa: E402
 from sbom_release_inputs import (  # noqa: E402
     DEFAULT_EXPECTED,
     CheckError,
@@ -40,7 +41,7 @@ from sbom_release_inputs import (  # noqa: E402
     shown,
 )
 from sbom_release_mode import KEYLESS, resolve_env, write_output  # noqa: E402
-from sbom_release_verify import tag_commit, verify, verify_attestation  # noqa: E402
+from sbom_release_verify import tag_commit, verify  # noqa: E402
 
 API_DIGEST_RE = re.compile(r"sha256:([0-9a-f]{64})")
 # Asset states the REST API reports; anything but "uploaded" is an upload that

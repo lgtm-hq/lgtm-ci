@@ -11,6 +11,9 @@
 #   FORMATS      - Comma/space/newline-separated Syft formats
 #                  (default: spdx-json,cyclonedx-json)
 #   OUTPUT_DIR   - Directory for generated SBOM files (default: sbom)
+#   OUTPUT_ROOT  - When set, ignore OUTPUT_DIR and generate into a new private
+#                  directory under it (mktemp -d), so no file already in the
+#                  checkout can join the release set (#1960)
 #   SYFT_VERSION - Syft version for install step (default: latest)
 #   STEP         - install | generate | parse-formats (default: generate)
 #
@@ -99,7 +102,11 @@ generate)
 	: "${FORMATS:=spdx-json,cyclonedx-json}"
 	: "${OUTPUT_DIR:=sbom}"
 
-	mkdir -p "${OUTPUT_DIR}"
+	if [[ -n "${OUTPUT_ROOT:-}" ]]; then
+		OUTPUT_DIR="$(mktemp -d "${OUTPUT_ROOT}/lgtm-ci-sbom.XXXXXXXX")"
+	else
+		mkdir -p "${OUTPUT_DIR}"
+	fi
 
 	# Process substitution does not propagate non-zero exit under mapfile;
 	# capture first so invalid FORMATS fail the step.
@@ -124,9 +131,13 @@ generate)
 	for format in "${format_list[@]}"; do
 		outfile="$(sbom_release_filename "${format}" "${OUTPUT_DIR}")"
 		log_info "Generating ${format} -> ${outfile}"
+		if [[ -e "${outfile}" || -L "${outfile}" ]]; then
+			log_error "Refusing to reuse an existing file: ${outfile}"
+			exit 1
+		fi
 		syft "${SYFT_TARGET}" -o "${format}=${outfile}"
-		if [[ ! -f "${outfile}" ]]; then
-			log_error "Failed to generate SBOM: ${outfile}"
+		if [[ ! -f "${outfile}" || -L "${outfile}" ]]; then
+			log_error "Failed to generate SBOM as a regular file: ${outfile}"
 			exit 1
 		fi
 		generated+=("${outfile}")

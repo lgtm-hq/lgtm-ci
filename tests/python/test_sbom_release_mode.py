@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
-"""Exercise SBOM verification mode resolution and GitHub attestation checks (#1960)."""
+"""Exercise SBOM verification mode resolution, endpoints and the tag check (#1960)."""
 
-import hashlib
 import importlib
 import json
 import subprocess
@@ -11,33 +10,26 @@ from unittest.mock import Mock
 
 import pytest
 from assertpy import assert_that
-from sbom_bundle import COMMIT, IDENTITY, PIN
+from sbom_bundle import COMMIT
 
 ROOT = Path(__file__).resolve().parents[2] / "scripts/ci/actions"
-NAME = "sbom.spdx.json"
-RUN = "https://github.com/owner/repo/actions/runs/123/attempts/1"
 
 
 @pytest.fixture(name="mode")
 def fixture_mode(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     """Load the mode module as the isolated entry points do, with no visibility."""
     monkeypatch.syspath_prepend(str(ROOT))
-    for name in ("REPOSITORY_VISIBILITY", "REPOSITORY_PRIVATE", "ALLOWED_ENDPOINTS"):
+    for name in (
+        "REPOSITORY_VISIBILITY",
+        "REPOSITORY_PRIVATE",
+        "ALLOWED_ENDPOINTS",
+        "MODE",
+        "SIGN",
+        "CREATE_ATTESTATION",
+        "VERIFICATION",
+    ):
         monkeypatch.delenv(name, raising=False)
     return importlib.import_module("sbom_release_mode")
-
-
-@pytest.fixture(name="verifier")
-def fixture_verifier(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """Load the verifier with a pinned producer identity and run."""
-    monkeypatch.syspath_prepend(str(ROOT))
-    monkeypatch.setenv("GH_REPO", "owner/repo")
-    monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    monkeypatch.setenv("WORKFLOW_SHA", PIN)
-    monkeypatch.setenv("WORKFLOW_REPOSITORY", "owner/tooling")
-    monkeypatch.delenv("PRODUCER_SHA", raising=False)
-    monkeypatch.delenv("SOURCE_RUN_ID", raising=False)
-    return importlib.import_module("sbom_release_verify")
 
 
 def visible(monkeypatch: pytest.MonkeyPatch, visibility: str, private: str) -> None:
@@ -142,24 +134,6 @@ def test_resolve_writes_the_mode_output(
     assert_that(lines[1:]).is_equal_to(["github-attestation", lines[0].split("<<")[1]])
 
 
-def test_digests_and_bundles_cover_every_file(mode: ModuleType, tmp_path: Path) -> None:
-    """Every SBOM gets the attestation bundle, and every file a digest line."""
-    sbom = tmp_path / "sbom"
-    sbom.mkdir()
-    (sbom / NAME).write_bytes(b"spdx")
-    (sbom / "sbom.cyclonedx.json").write_bytes(b"cdx")
-    bundle = tmp_path / "attestation.jsonl"
-    bundle.write_bytes(b"{}")
-    mode.attach_bundle(sbom, bundle)
-    lines = mode.digests(sbom).splitlines()
-    assert_that(lines).is_length(4)
-    want = f"{hashlib.sha256(b'spdx').hexdigest()}  {NAME}"
-    assert_that(lines).contains(want)
-    assert_that((sbom / f"{NAME}.bundle").read_bytes()).is_equal_to(b"{}")
-    with pytest.raises(mode.CheckError):
-        mode.attach_bundle(sbom, tmp_path / "missing")
-
-
 def test_attest_failure_names_both_remedies(
     mode: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -170,86 +144,161 @@ def test_attest_failure_names_both_remedies(
     assert_that(err).contains("verification: digest", "verification: keyless-public")
 
 
-def certificate(**changes: str) -> dict[str, str]:
-    """Return the certificate summary gh prints for the pinned producer."""
-    return {
-        "buildSignerURI": IDENTITY,
-        "buildSignerDigest": PIN,
-        "sourceRepositoryURI": "https://github.com/owner/repo",
-        "sourceRepositoryDigest": COMMIT,
-        "runInvocationURI": RUN,
-        **changes,
-    }
-
-
-def answer(cert: dict[str, str]) -> Mock:
-    """Return a subprocess.run result with gh's JSON verification output."""
-    body = [{"verificationResult": {"signature": {"certificate": cert}}}]
-    return Mock(stdout=json.dumps(body).encode())
-
-
-def test_attestation_is_verified_without_public_good(
-    verifier: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "rekor.sigstore.dev.:443",
+        "REKOR.SIGSTORE.DEV:443",
+        "sigstore.dev:443",
+        "*.dev:443",
+        "*.sigstore.dev:443",
+        "https://github.com:443",
+        "github.com/path:443",
+        "1.2.3.4:443",
+        "[::1]:443",
+        "github.com",
+        "github.com:",
+        "github.com:0443",
+        "github.com:70000",
+        "github.com:443\t",
+        "git\x01hub.com:443",
+        "-github.com:443",
+        "github..com:443",
+        "github.com..:443",
+        "gith\u212aub.com:443",
+    ],
+)
+def test_private_modes_refuse_ambiguous_or_public_endpoints(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, entry: str
 ) -> None:
-    """gh is pinned to the repository, producer workflow, its SHA and the tag commit."""
-    run = Mock(return_value=answer(certificate()))
-    monkeypatch.setattr(subprocess, "run", run)
-    verifier.verify_attestation(
-        tmp_path, digests={NAME: "0" * 64, f"{NAME}.bundle": "1" * 64}, commit=COMMIT
+    """Only exact DNS host:port entries pass; nothing can re-add public Sigstore."""
+    visible(monkeypatch, "private", "true")
+    monkeypatch.setenv("VERIFICATION", "github-attestation")
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", f"github.com:443 {entry}")
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+
+
+def test_private_modes_accept_exact_hosts(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exact names, any case, a trailing dot and newlines all pass."""
+    visible(monkeypatch, "private", "true")
+    monkeypatch.setenv("VERIFICATION", "digest")
+    monkeypatch.setenv(
+        "ALLOWED_ENDPOINTS", "github.com:443\nAPI.github.com.:443  mirror.example:8443"
     )
-    run.assert_called_once()
-    assert_that(run.call_args.args[0]).is_equal_to(
-        [
-            "gh",
-            "attestation",
-            "verify",
-            str(tmp_path / NAME),
-            "--bundle",
-            str(tmp_path / f"{NAME}.bundle"),
-            "--repo",
-            "owner/repo",
-            "--signer-workflow",
-            "github.com/owner/tooling/.github/workflows/reusable-sbom.yml",
-            "--signer-digest",
-            PIN,
-            "--source-digest",
-            COMMIT,
-            "--no-public-good",
-            "--format",
-            "json",
-        ]
-    )
+    assert_that(mode.resolve_env()).is_equal_to("digest")
+
+
+def test_keyless_modes_leave_endpoints_to_the_caller(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A keyless mode already reaches public Sigstore; its list is not narrowed."""
+    visible(monkeypatch, "public", "false")
+    monkeypatch.setenv("VERIFICATION", "keyless")
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "rekor.sigstore.dev:443")
+    assert_that(mode.resolve_env()).is_equal_to("keyless")
 
 
 @pytest.mark.parametrize(
-    "change",
+    "verification",
+    ["none", "digest", "github-attestation", "keyless", "keyless-public", "bogus"],
+)
+def test_report_mode_refuses_any_verification_but_auto(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, verification: str
+) -> None:
+    """Report mode never signs release assets, so it cannot promise a mode."""
+    visible(monkeypatch, "public", "false")
+    monkeypatch.setenv("MODE", "report")
+    monkeypatch.setenv("VERIFICATION", verification)
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+
+
+@pytest.mark.parametrize(
+    ("event", "attest", "public"),
     [
-        {"buildSignerURI": IDENTITY.replace("owner/tooling", "evil/tooling")},
-        {"buildSignerDigest": "c" * 40},
-        {"sourceRepositoryURI": "https://github.com/owner/other"},
-        {"sourceRepositoryDigest": "c" * 40},
-        {"runInvocationURI": RUN.replace("/123/", "/999/")},
+        (("public", "false"), "true", True),
+        (("public", "false"), "false", False),
+        (("private", "true"), "true", False),
+        (("public", ""), "true", False),
     ],
 )
-def test_attestation_from_another_producer_is_refused(
-    verifier: ModuleType,
+def test_report_mode_reaches_public_sigstore_only_for_a_public_attestation(
+    mode: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    change: dict[str, str],
+    event: tuple[str, str],
+    attest: str,
+    public: bool,
 ) -> None:
-    """A valid attestation of another workflow, commit or run is not accepted."""
-    monkeypatch.setattr(
-        subprocess, "run", Mock(return_value=answer(certificate(**change)))
-    )
-    with pytest.raises(verifier.CheckError):
-        verifier.verify_attestation(tmp_path, digests={NAME: "0" * 64}, commit=COMMIT)
+    """A private or unconfirmed report keeps public Sigstore out of its allowlist."""
+    visible(monkeypatch, *event)
+    monkeypatch.setenv("MODE", "report")
+    monkeypatch.setenv("CREATE_ATTESTATION", attest)
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "rekor.sigstore.dev:443")
+    if public:
+        assert_that(mode.resolve_env()).is_equal_to("")
+    else:
+        with pytest.raises(mode.CheckError):
+            mode.resolve_env()
+    monkeypatch.setenv("ALLOWED_ENDPOINTS", "")
+    assert_that(mode.resolve_env()).is_equal_to("")
 
 
-def test_tampered_file_fails_attestation(
-    verifier: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_report_mode_refuses_a_malformed_create_attestation(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """gh refusing the digest (a tampered SBOM) fails before any upload."""
-    error = subprocess.CalledProcessError(1, ["gh"], stderr=b"digest mismatch")
-    monkeypatch.setattr(subprocess, "run", Mock(side_effect=error))
-    with pytest.raises(verifier.CheckError):
-        verifier.verify_attestation(tmp_path, digests={NAME: "0" * 64}, commit=COMMIT)
+    """A flag that is neither true nor false fails closed."""
+    monkeypatch.setenv("MODE", "report")
+    monkeypatch.setenv("CREATE_ATTESTATION", "yes")
+    with pytest.raises(mode.CheckError):
+        mode.resolve_env()
+
+
+def tag_runs(head: str, *, tag: str = "v1.2.3") -> Mock:
+    """Return a subprocess.run stub: gh resolves the tag, git reports HEAD."""
+
+    def run(command: list[str], **_: object) -> Mock:
+        if command[0] == "gh":
+            assert_that(command[2]).ends_with(f"/git/ref/tags/{tag}")
+            target = {"type": "commit", "sha": COMMIT}
+            body = json.dumps({"ref": f"refs/tags/{tag}", "object": target})
+            return Mock(returncode=0, stdout=body.encode(), stderr=b"")
+        assert_that(command[:2]).is_equal_to(["git", "rev-parse"])
+        return Mock(returncode=0, stdout=f"{head}\n".encode(), stderr=b"")
+
+    return Mock(side_effect=run)
+
+
+@pytest.mark.parametrize("tag", ["v1.2.3", "refs/tags/v1.2.3"])
+def test_check_tag_accepts_the_exact_tag_commit(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, tag: str
+) -> None:
+    """HEAD equal to the commit refs/tags/<tag> names on GitHub passes."""
+    monkeypatch.setenv("RELEASE_TAG", tag)
+    monkeypatch.setattr(subprocess, "run", tag_runs(COMMIT))
+    assert_that(mode.main(["x", "check-tag"])).is_equal_to(0)
+
+
+def test_check_tag_refuses_a_branch_shadowing_the_tag(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A checkout of another commit (a same-named branch) never gets signed."""
+    monkeypatch.setenv("RELEASE_TAG", "v1.2.3")
+    monkeypatch.setattr(subprocess, "run", tag_runs("c" * 40))
+    assert_that(mode.main(["x", "check-tag"])).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains("refusing to scan and sign")
+
+
+def test_check_tag_refuses_an_invalid_tag(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tag git would refuse fails before any gh call."""
+    monkeypatch.setenv("RELEASE_TAG", "-v1")
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
+    assert_that(mode.main(["x", "check-tag"])).is_equal_to(1)
+    run.assert_not_called()

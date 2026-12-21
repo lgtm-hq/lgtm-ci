@@ -51,7 +51,7 @@ tests/python/test_ai_review_credential_boundary.py bare-assert 64
 tests/python/test_ai_review_invocation_lifecycle.py bare-assert 28
 tests/python/test_all_checks_gate_supersession.py bare-assert 30
 tests/python/test_apt_helper.py bare-assert 5
-tests/python/test_egress_preset_equivalence.py bare-assert 24
+tests/python/test_egress_preset_equivalence.py bare-assert 18
 tests/python/test_inline_shell_tools.py bare-assert 1
 tests/python/test_job_result_verdicts.py bare-assert 25
 tests/python/test_match_renovate_pins.py bare-assert 1

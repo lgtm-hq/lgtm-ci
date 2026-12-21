@@ -185,12 +185,45 @@ UPLOAD_WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.
 		in_job && /- name: Upload SBOM assets as artifact/ { step = 1; next }
 		in_job && step && /^      - name: / { step = 0 }
 		in_job && step && /name: \$\{\{ inputs\.artifact-name \}\}/ { named = 1 }
-		in_job && step && /path: sbom$/ { path = 1 }
+		in_job && step && /path: \$\{\{ steps\.generate\.outputs\.sbom-dir \}\}$/ { path = 1 }
 		in_job && step && /if-no-files-found: error/ { fatal = 1 }
 		END { exit !(named && path && fatal) }
 	' "$WORKFLOW"
 	assert_success
 	run grep -q 'sign-sbom-release-assets.sh' "$WORKFLOW"
+	assert_success
+}
+
+@test "reusable-sbom: release-assets uses only files generated in a fresh runner-temp directory (#1960)" {
+	# No step reads the checkout's sbom/ directory any more.
+	run grep -nE 'SBOM_DIR: sbom$|OUTPUT_DIR: sbom$|subject-path: sbom|path: sbom$' "$WORKFLOW"
+	assert_failure
+	run grep -F 'OUTPUT_ROOT: ${{ runner.temp }}' "$WORKFLOW"
+	assert_success
+	# Sign, attach and digest steps get the exact list; attest names those files.
+	run grep -cF 'SBOM_FILES: ${{ steps.generate.outputs.sbom-files }}' "$WORKFLOW"
+	assert_output "3"
+	run grep -F 'subject-path: ${{ steps.generate.outputs.sbom-files }}' "$WORKFLOW"
+	assert_success
+}
+
+@test "reusable-sbom: release-assets scans the exact tag ref and checks HEAD first (#1960)" {
+	run awk '
+		/- name: Checkout repository at release tag/ { on = 1 }
+		on && /^      - name: / && !/release tag/ { exit }
+		on { print }
+	' "$WORKFLOW"
+	assert_output --partial "format('refs/tags/{0}', inputs.release-tag)"
+	refute_output --partial 'ref: ${{ inputs.release-tag }}'
+	# check-tag runs after the tooling checkout and before anything is generated.
+	run awk '
+		/- name: Checkout and harden$/ { tooling = NR }
+		/- name: Check release tag commit$/ { check = NR }
+		/- name: Generate multi-format SBOMs$/ { generate = NR }
+		END { exit !(tooling && tooling < check && check < generate) }
+	' "$WORKFLOW"
+	assert_success
+	run grep -F 'sbom_release_mode.py check-tag' "$WORKFLOW"
 	assert_success
 }
 
@@ -330,7 +363,12 @@ _upload_step() {
 @test "SBOM upload: default block preset includes TUF with no caller override" {
 	run grep -F 'default: "sbom-upload"' "$UPLOAD_WORKFLOW"
 	assert_success
-	run _upload_step "Harden runner"
+	run awk '
+		/^  upload-release-assets:/ { on = 1 }
+		on && /allowed-endpoints: >-/ { show = 1 }
+		show { print }
+		show && /inputs\.allowed-endpoints\) \}\}/ { exit }
+	' "$UPLOAD_WORKFLOW"
 	assert_output --partial "&& (inputs.egress-preset || 'sbom-upload') || 'sbom-upload-private']"
 	run grep -F 'tuf-repo-cdn.sigstore.dev:443' "$UPLOAD_WORKFLOW"
 	assert_success
@@ -366,21 +404,56 @@ _preset_hosts() {
 	assert_output --partial "rekor.sigstore.dev:443"
 }
 
-@test "SBOM egress: every harden-runner step and guard picks the private preset unless keyless" {
-	local workflow private steps
+@test "SBOM egress: downstream harden-runner steps pick the private preset unless keyless" {
+	local workflow private default steps
+	for workflow in "$WORKFLOW" "$UPLOAD_WORKFLOW"; do
+		private=sbom-private default=sbom
+		[[ "$workflow" == "$UPLOAD_WORKFLOW" ]] && private=sbom-upload-private default=sbom-upload
+		steps="$(grep -c 'uses: step-security/harden-runner@' "$workflow")"
+		# Every harden-runner but the validate job's forces the private preset.
+		run grep -c "|| '${private}'\]" "$workflow"
+		assert_output "$((steps - 1))"
+		# Every guard checks the caller's own preset name (#1960).
+		run grep -c "\[inputs.egress-preset || '${default}'\] == null" "$workflow"
+		assert_output "$steps"
+		run grep -F -A4 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$workflow"
+		assert_output --partial "inputs.verification == 'keyless-public'"
+		assert_output --partial "github.event.repository.visibility == 'public'"
+		assert_output --partial "format('{0}', github.event.repository.private) == 'false'"
+	done
+	# Report mode reaches public Sigstore only for a public attestation.
+	run grep -F -A9 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$WORKFLOW"
+	assert_output --partial "inputs.mode != 'release-assets' && inputs.create-attestation"
+	refute_output --partial "inputs.mode != 'release-assets' ||"
+}
+
+@test "SBOM egress: validate jobs harden with the private baseline, never caller overrides (#1960)" {
+	local workflow private block
 	for workflow in "$WORKFLOW" "$UPLOAD_WORKFLOW"; do
 		private=sbom-private
 		[[ "$workflow" == "$UPLOAD_WORKFLOW" ]] && private=sbom-upload-private
-		steps="$(grep -c 'uses: step-security/harden-runner@' "$workflow")"
-		run grep -c "|| '${private}'\]" "$workflow"
-		assert_output "$((steps * 2))"
-		run grep -F -A3 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$workflow"
-		assert_output --partial "inputs.verification == 'keyless' || inputs.verification == 'keyless-public'"
-		assert_output --partial "inputs.verification == 'auto' && github.event.repository.visibility == 'public'"
+		block="$(awk '
+			/^  validate:/ { on = 1; next }
+			on && /^  [a-z-]+:$/ { exit }
+			on && /uses: step-security\/harden-runner@/ { harden = 1 }
+			on && harden && /allowed-endpoints:/ { print; exit }
+		' "$workflow")"
+		[[ "$block" == *"fromJSON(env.LGTM_CI_EGRESS_PRESETS)['${private}']"* ]]
+		[[ "$block" != *"inputs."* ]]
 	done
-	# Report mode keeps the sbom preset; release-assets also needs sign.
-	run grep -F -A1 'LGTM_CI_SBOM_SIGSTORE_EGRESS: >-' "$WORKFLOW"
-	assert_output --partial "inputs.mode != 'release-assets' || inputs.sign"
+	# The uploader's job starts only after its validate job checked the list.
+	run grep -F -A2 '  upload-release-assets:' "$UPLOAD_WORKFLOW"
+	assert_output --partial 'needs: [validate]'
+	# The producer resolves in both modes, with the inputs report mode reads.
+	run awk '
+		/- name: Resolve verification mode/ { on = 1; next }
+		on && /^      - name: / { exit }
+		on { print }
+	' "$WORKFLOW"
+	refute_output --partial "if: inputs.mode == 'release-assets'"
+	assert_output --partial 'MODE: ${{ inputs.mode }}'
+	assert_output --partial 'CREATE_ATTESTATION: ${{ inputs.create-attestation }}'
+	assert_output --partial 'ALLOWED_ENDPOINTS: ${{ inputs.allowed-endpoints }}'
 }
 
 @test "SBOM verification input defaults to auto, documents public Rekor, has no none" {
