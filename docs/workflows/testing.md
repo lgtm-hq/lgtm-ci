@@ -120,22 +120,26 @@ see [Calling a language test reusable twice in one run](../reusable-workflows.md
 'read-write'), `git-deps-host` (default 'github.com'), `git-deps-username`
 (default 'x-access-token').
 
-**Pipenv (#1982).** With `package-manager: pipenv` every leg runs
+**Pipenv and Poetry (#1982).** With `package-manager: pipenv` every leg runs
 `pipenv verify` and `pipenv sync --dev` from the `Pipfile.lock` in
-`working-directory`, and pytest runs from that environment, never through uv.
-`pytest`, `pytest-json-report` and, with coverage, `pytest-cov` must be dev
-packages in the lockfile; a missing one fails the leg naming it. A
+`working-directory`; with `package-manager: poetry` it runs
+`poetry check --lock` and `poetry sync` from the `poetry.lock` there. pytest
+runs from that environment, never through uv. `pytest`, `pytest-json-report`
+and, with coverage, `pytest-cov` must be in the lockfile (dev packages, or a
+non-optional Poetry group); a missing one fails the leg naming it. A
 shell-only `validate-inputs` job (`permissions: {}`, no action, checkout or
 secret) rejects `auto`, an unknown or explicitly empty manager, any non-empty
-`extras` with `pipenv` and an unknown `cache-mode` (exit 2). Every job that
+`extras` with `pipenv` or `poetry` and an unknown `cache-mode` (exit 2). Every job that
 reads a credential waits for it and requires its success, harden-runner's
 agent download included; the shell-only `Aggregate Python Results` gate
 then fails the required check instead of skipping it. The credentialed
-aggregation runs as `Collect Python Results`. A Pipenv leg never touches the
-uv cache: it keeps pip's and Pipenv's download caches under `pipenv-v1-` keys,
-saved only on a push to the default branch (`cache-mode: restore-only` or
-`off` never saves). Rules: [package managers](../contract/package-managers.md);
-hosted self-test: `.github/workflows/python-pipenv-self-test.yml`.
+aggregation runs as `Collect Python Results`. A Pipenv or Poetry leg never
+touches the uv cache: it keeps the manager's download caches under
+`pipenv-v1-` or `poetry-v1-` keys, saved only on a push to the default branch
+(`cache-mode: restore-only` or `off` never saves). Rules:
+[package managers](../contract/package-managers.md); hosted self-tests:
+`.github/workflows/python-pipenv-self-test.yml` and
+`.github/workflows/python-poetry-self-test.yml`.
 
 ```yaml
 with:

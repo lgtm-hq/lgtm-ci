@@ -477,7 +477,7 @@ Python Test Workflow
 - **Evidence:** [`python.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
-- **Package managers:** `uv`, `pipenv`
+- **Package managers:** `uv`, `pipenv`, `poetry`
 - **Check names:** `Validate Python inputs`, `Prepare Python Matrix`, `Python Tests`, `Collect Python Results`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
 - **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<python-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
@@ -488,13 +488,14 @@ Python Test Workflow
 - `actions: read` is required by the aggregate job's artifact-availability wait (#803)
 - Commit a current `uv.lock`: dependencies install with `uv sync --frozen`, so a stale lock is installed verbatim and never re-resolved; a `pyproject.toml` without `uv.lock` gets one warned `uv lock` (#1021)
 - With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` in `working-directory` whose dev packages include pytest, pytest-json-report and, with coverage, pytest-cov
+- With `package-manager: poetry`, a committed `pyproject.toml` and `poetry.lock` in `working-directory` whose main or non-optional groups include pytest, pytest-json-report and, with coverage, pytest-cov
 - Egress is enforced in block mode; hosts outside the selected `egress-preset` go in `allowed-endpoints` with `allowed-endpoints-mode: append` (#913, fixture `egress.yml`)
 - Sibling calls in one run need distinct `artifact-prefix` values (#1091, fixture `siblings.yml`)
 
 **Limitations:**
 
 - private git dependencies in installed groups require the explicit GIT_DEPS_TOKEN secret; uv.lock must be committed and current (frozen installs); see #1021
-- The external fixture evidence is `uv` only; `pipenv` is exercised by this repository's own `python-pipenv-self-test.yml` (#1982)
+- The external fixture evidence is `uv` only; `pipenv` and `poetry` are exercised by this repository's own `python-pipenv-self-test.yml` and `python-poetry-self-test.yml` (#1982)
 - `gh run rerun --job` on a reusable-call job re-runs every job of the caller run; convergence onto the same artifact names is proven (fixture `retry.yml`, `scripts/rerun-sibling.sh`), an isolated sibling re-run is not
 - The PR test-summary comment path was last exercised from the fixture on `pull_request` before the current pin; push runs skip it
 - Proven on GitHub-hosted ubuntu-24.04 only; macOS, Windows and GHES runners are untested (#1074)
@@ -1434,7 +1435,7 @@ Validate Lintro Version
 | [`secure-checkout`](#secure-checkout) | `preview` | Checkout repository with security-hardened defaults |
 | [`setup-env`](#setup-env) | `preview` | Configure common CI environment variables and PATH |
 | [`setup-node`](#setup-node) | `preview` | Setup Node.js with bun or npm and dependency caching |
-| [`setup-python`](#setup-python) | `preview` | Setup Python with uv or Pipenv and dependency caching |
+| [`setup-python`](#setup-python) | `preview` | Setup Python with uv, Pipenv or Poetry and dependency caching |
 | [`setup-ruby`](#setup-ruby) | `preview` | Setup Ruby with bundler and gem caching |
 | [`setup-rust`](#setup-rust) | `preview` | Setup Rust toolchain with cargo caching |
 | [`sign-artifact`](#sign-artifact) | `preview` | Sign release artifacts with Sigstore/Cosign keyless signing |
@@ -1503,13 +1504,14 @@ Run Python tests using pytest with coverage support
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
-- **Package managers:** `uv`, `pipenv`
+- **Package managers:** `uv`, `pipenv`, `poetry`
 
 **Prerequisites:**
 
 - Check out the caller repository first; the action resolves lgtm-ci scripts from its own path (#1075)
 - Python project with a committed `uv.lock`; installs with `uv sync --frozen` (#1021)
 - With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` whose dev packages include pytest, pytest-json-report and, with coverage, pytest-cov
+- With `package-manager: poetry`, a committed `pyproject.toml` and `poetry.lock` whose main or non-optional groups include pytest, pytest-json-report and, with coverage, pytest-cov
 
 **Limitations:**
 
@@ -2033,7 +2035,7 @@ Setup Node.js with bun or npm and dependency caching
 
 #### `setup-python`
 
-Setup Python with uv or Pipenv and dependency caching
+Setup Python with uv, Pipenv or Poetry and dependency caching
 
 > [!WARNING]
 > **Preview.** No external-fixture run yet
@@ -2042,7 +2044,7 @@ Setup Python with uv or Pipenv and dependency caching
 - **Tier:** preview
 - **Permissions:** `contents: read`
 - **Runners:** —
-- **Package managers:** `uv`, `pipenv`
+- **Package managers:** `uv`, `pipenv`, `poetry`
 
 #### `setup-ruby`
 

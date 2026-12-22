@@ -69,7 +69,7 @@ are in [Python on the runner](python.md).
   | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
   | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
   | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
-  | Poetry  | `POETRY_CACHE_DIR`                  | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
+  | Poetry  | `$RUNNER_TEMP/lgtm-ci-poetry-cache` | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
 - **The surface owns the cache path.** It is never read from project
   config: a `.npmrc` with `cache=node_modules` would otherwise make a save
@@ -79,11 +79,13 @@ are in [Python on the runner](python.md).
   a later caller install uses the restored path too. Pipenv gets
   `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR` inside its cached path on every
   call, overriding any job value; both go to `GITHUB_ENV` when the cache
-  is restored, as npm's do. A symlink at the cached path, `pip/` or
-  `pipenv/` fails the job before the restore, and again before an install.
+  is restored, as npm's do. Poetry gets `POETRY_CACHE_DIR` the same way.
+  A symlink at the cached path or at one of its subdirectories (`pip/` and
+  `pipenv/`, or `artifacts/` and `cache/`) fails the job before the restore,
+  and again before an install.
 - **One manager per cache.** A job restores, saves and prunes only its own
-  manager's cache: a Pipenv job never runs the uv cache or its prune, so it
-  cannot claim a uv key (both lockfiles present) or save one in
+  manager's cache: a Pipenv or Poetry job never runs the uv cache or its
+  prune, so it cannot claim a uv key (both lockfiles present) or save one in
   `restore-only` or `off` mode.
 - **Options are part of the key**, so two jobs that differ only in an install
   option never share an entry.
@@ -98,22 +100,31 @@ are in [Python on the runner](python.md).
 
 ## Python managers
 
-These rules bind the Pipenv adapter of `setup-python`, `run-pytest`,
-`run-tests` and `reusable-test-python`, and the Poetry adapter planned
-under #1982. The other Python surfaces accept only `uv` until their
-adapters ship.
+These rules bind the Pipenv and Poetry adapters of `setup-python`,
+`run-pytest`, `run-tests` and `reusable-test-python`. The other Python
+surfaces accept only `uv` until their adapters ship (#1982).
 
 - **Interpreter.** The pinned `uv python install` provisions the interpreter
   for every manager, so one tool and one cache identity serve all three and
   a Pipenv or Poetry project needs no uv setup of its own. Pipenv and Poetry
-  are bound to that interpreter and the environment's version is checked.
+  are bound to that interpreter (`poetry env use`) and the environment's
+  version is checked.
 - **Provisioning.** Pipenv and Poetry install from hash-locked requirements
   (`--require-hashes --only-binary :all:`), recorded in
   [supplier pins](supplier-pins.md), into an isolated environment under
   `$RUNNER_TEMP`. There is no caller-chosen, unhashed version input.
 - **Frozen installs.** Pipenv runs `pipenv verify` then `pipenv sync --dev`
   with `PIPENV_DONT_LOAD_ENV=1`, so a pull request's `.env` file cannot change
-  the job's environment. Lockfiles are never rewritten.
+  the job's environment. Poetry runs `poetry check --lock` then `poetry sync`
+  (the main group and every non-optional group) with `--no-plugins`, and with
+  `POETRY_*` variables that outrank a project's `poetry.toml`: the
+  environment is always created, never in the project and never with system
+  site-packages. A `poetry.toml` whose `[virtualenvs.options]` sets anything
+  but `always-copy`, `no-pip` or `system-site-packages`, or one of those to
+  anything but `true` or `false`, fails before Poetry runs, since Poetry
+  hands those keys to virtualenv (`app-data` would put its cache in the
+  checkout); virtualenv's app data stays in the job directory.
+  Lockfiles are never rewritten.
 - **Test plugins fail closed.** `pytest`, `pytest-json-report` and, with
   coverage, `pytest-cov` must be in the consumer's lockfile. A missing one
   fails naming the package; lgtm-ci never installs an unpinned package into
@@ -126,8 +137,8 @@ adapters ship.
 | `setup-node`                                     | `bun` (default), `npm` (#1835)                   |
 | Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
 | `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
-| `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`                         |
-| `reusable-test-python`                           | `uv` (default), `pipenv`                         |
+| `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`, `poetry`               |
+| `reusable-test-python`                           | `uv` (default), `pipenv`, `poetry`               |
 | Other Python actions and reusables               | `uv` only; Pipenv and Poetry planned under #1982 |
 
 Egress needs no new preset: the `pypi` preset already allows PyPI and the

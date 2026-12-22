@@ -290,8 +290,8 @@ def test_validation_runs_before_any_checkout_or_credential() -> None:
     )
 
 
-def test_selector_reaches_only_the_pipenv_steps() -> None:
-    """Pipenv steps read the validated selector; uv steps keep their env."""
+def test_selector_reaches_only_the_pipenv_and_poetry_steps() -> None:
+    """Pipenv and Poetry steps read the validated selector; uv steps keep their env."""
     workflow = load_workflow()
     text = WORKFLOW.read_text(encoding="utf-8")
     assert_that(text.count("${{ inputs.package-manager }}")).is_equal_to(1)
@@ -301,17 +301,17 @@ def test_selector_reaches_only_the_pipenv_steps() -> None:
     by_name = {step["name"]: step for step in workflow["jobs"]["test"]["steps"]}
     for name in (
         "Get Python version",
-        "Resolve Pipenv cache key",
-        "Install Pipenv dependencies",
+        "Resolve Pipenv or Poetry cache key",
+        "Install Pipenv or Poetry dependencies",
     ):
         assert_that(by_name[name]["env"]).contains_entry(
             {"PYTHON_PACKAGE_MANAGER": SELECTOR}
         )
-        assert_that(by_name[name]["if"]).contains("package-manager == 'pipenv'")
+        assert_that(by_name[name]["if"]).contains("package-manager != 'uv'")
         assert_that(by_name[name]["working-directory"]).is_equal_to(
             "${{ inputs.working-directory }}"
         )
-    for name in ("Get Python version", "Install Pipenv dependencies"):
+    for name in ("Get Python version", "Install Pipenv or Poetry dependencies"):
         assert_that(by_name[name]["env"]).contains_entry(
             {"PYTHON_VERSION": "${{ matrix.python-version }}"}
         )
@@ -323,9 +323,14 @@ def test_selector_reaches_only_the_pipenv_steps() -> None:
 
 @pytest.mark.parametrize("skip", ["true", "false"])
 def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
-    """A skipped pipeline installs nothing under either manager."""
+    """A skipped pipeline installs nothing under any manager."""
     workflow = load_workflow()
-    installs = {"uv": "Install dependencies", "pipenv": "Install Pipenv dependencies"}
+    pm_install = "Install Pipenv or Poetry dependencies"
+    installs = {
+        "uv": "Install dependencies",
+        "pipenv": pm_install,
+        "poetry": pm_install,
+    }
     for manager, install in installs.items():
         context = context_for(workflow, {"pipeline-skip": skip}, manager)
         names = [step["name"] for step in running(workflow, context)]
@@ -341,7 +346,7 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
     [
         ({"package-manager": "auto"}, 2, "auto is not supported"),
         ({"package-manager": " "}, 2, "Unsupported Python package manager"),
-        ({"package-manager": "poetry"}, 2, "Unsupported Python package manager"),
+        ({"package-manager": "POETRY"}, 2, "Unsupported Python package manager"),
         ({"package-manager": "PIPENV"}, 2, "Unsupported Python package manager"),
         ({"package-manager": "pipenv", "extras": "test"}, 2, "install-extras is uv"),
         ({"package-manager": "pipenv", "cache-mode": "rw"}, 2, "cache-mode must be"),
@@ -774,7 +779,7 @@ def test_pipenv_consumer_in_a_subdirectory_runs_pytest_from_its_venv(
     pytest_args = job.runner.read(Path(f"{job.runner.calls_prefix}_venv_pytest"))
     assert_that(pytest_args).contains("tests", "--json-report", "--cov")
     assert_that(job.runner.caches).is_equal_to(
-        ["Restore Pipenv cache: actions/cache/restore"]
+        ["Restore Pipenv or Poetry cache: actions/cache/restore"]
     )
 
 
@@ -826,8 +831,8 @@ def test_pipenv_test_failure_reaches_the_exit_code_output(tmp_path: Path) -> Non
     assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("1")
 
 
-SAVE = "Save Pipenv cache: actions/cache/save"
-RESTORE = "Restore Pipenv cache: actions/cache/restore"
+SAVE = "Save Pipenv or Poetry cache: actions/cache/save"
+RESTORE = "Restore Pipenv or Poetry cache: actions/cache/restore"
 PUSH = {"event": "push", "ref": "refs/heads/main"}
 
 
@@ -863,13 +868,13 @@ def test_pipenv_cache_saves_only_new_default_branch_entries(
     assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
     assert_that(uv_verbs(job)).does_not_contain("cache")
     if cache_mode == "off":
-        assert_that(context).does_not_contain_key("steps.pipenv-cache.outputs.key")
+        assert_that(context).does_not_contain_key("steps.pm-cache.outputs.key")
         return
-    key = str(context["steps.pipenv-cache.outputs.key"])
+    key = str(context["steps.pm-cache.outputs.key"])
     assert_that(key).starts_with(f"pipenv-v1-{PLATFORM}-")
     assert_that(key).contains("-3.12.9-")
     cache = Path(job.runner.env["RUNNER_TEMP"]) / "lgtm-ci-pipenv-cache"
-    assert_that(context["steps.pipenv-cache.outputs.path"]).is_equal_to(str(cache))
+    assert_that(context["steps.pm-cache.outputs.path"]).is_equal_to(str(cache))
 
 
 def test_pipenv_without_a_lockfile_skips_the_cache_and_fails_the_install(
@@ -880,7 +885,7 @@ def test_pipenv_without_a_lockfile_skips_the_cache_and_fails_the_install(
     job.run("pipenv", github=PUSH)
     failed = failure(job)
     assert_that(job.runner.caches).is_empty()
-    assert_that(job.ran[-1]).is_equal_to("Install Pipenv dependencies")
+    assert_that(job.ran[-1]).is_equal_to("Install Pipenv or Poetry dependencies")
     assert_that(failed.stderr).contains("missing Pipfile.lock", "pyproject.toml")
 
 
@@ -899,7 +904,7 @@ def test_pipenv_cache_symlink_fails_before_the_restore(
     link.symlink_to(elsewhere)
     job.run("pipenv", github=PUSH)
     failed = failure(job)
-    assert_that(job.ran[-1]).is_equal_to("Resolve Pipenv cache key")
+    assert_that(job.ran[-1]).is_equal_to("Resolve Pipenv or Poetry cache key")
     assert_that(failed.stderr).contains("Untrusted Pipenv cache")
     assert_that(job.runner.caches).is_empty()
     assert_that(job.runner.calls("pipenv")).is_empty()
@@ -913,7 +918,7 @@ def test_uv_consumer_still_syncs_caches_and_prunes(tmp_path: Path) -> None:
     assert_that(job.failed).is_none()
     assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
     assert_that(job.ran).contains(*UV_CACHE_STEPS)
-    assert_that(job.ran).does_not_contain("Resolve Pipenv cache key")
+    assert_that(job.ran).does_not_contain("Resolve Pipenv or Poetry cache key")
     assert_that(job.runner.calls("uv")).contains("sync --frozen", "cache prune --ci")
     assert_that(job.runner.calls("pipenv")).is_empty()
     assert_that(job.runner.caches).is_equal_to(["Cache uv dependencies: actions/cache"])

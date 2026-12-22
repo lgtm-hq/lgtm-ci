@@ -303,7 +303,7 @@ PYTEST
 	local setup="${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh"
 	local manager
 	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
-	for manager in auto " " poetry PIPENV; do
+	for manager in auto " " POETRY PIPENV; do
 		run env STEP=validate PYTHON_PACKAGE_MANAGER="$manager" EXTRAS="" CACHE_MODE=read-write bash "$setup"
 		assert_failure 2
 	done

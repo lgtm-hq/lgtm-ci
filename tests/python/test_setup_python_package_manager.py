@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""setup-python and run-pytest package managers: uv golden parity, Pipenv (#1982).
+"""setup-python and run-pytest package managers: uv parity, Pipenv, Poetry (#1982).
 
 The golden file was captured from both actions before the package-manager
 inputs existed. Each scenario evaluates every step's ``if:`` the way the
@@ -68,7 +68,7 @@ UV_ADDITIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "setup": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
     "run": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
 }
-PIPENV_STEP_IDS = ("pipenv-cache", "pipenv-restore", "default-branch-push")
+PIPENV_STEP_IDS = ("pm-cache", "pm-restore", "default-branch-push")
 
 
 def load_action(path: Path) -> dict[str, Any]:
@@ -189,7 +189,7 @@ def test_selector_reaches_every_python_step_and_never_package_manager(
     """Python steps read PYTHON_PACKAGE_MANAGER, never PACKAGE_MANAGER."""
     action = load_action(path)
     assert_that(action["inputs"]["package-manager"]["default"]).is_equal_to("uv")
-    needs = {"validate", "python-version", "pipenv-cache", "deps", "setup", "run"}
+    needs = {"validate", "python-version", "pm-cache", "deps", "setup", "run"}
     seen = set()
     for step in action["runs"]["steps"]:
         env = step.get("env", {})
@@ -218,16 +218,17 @@ def test_python_version_reaches_the_steps_pipenv_resolves_with(path: Path) -> No
 def pipenv_names(
     overrides: dict[str, str],
     outputs: dict[str, str] | None = None,
+    manager: str = "pipenv",
 ) -> list[str]:
-    """Name the setup-python steps that run under pipenv, given step outputs."""
+    """Name the setup-python steps that run under MANAGER, given step outputs."""
     action = load_action(SETUP)
-    context = context_for(action, {"package-manager": "pipenv", **overrides})
+    context = context_for(action, {"package-manager": manager, **overrides})
     context.update(
         {
-            "steps.pipenv-cache.outputs.key": "pipenv-v1-key",
-            "steps.pipenv-cache.outputs.save": "true",
+            "steps.pm-cache.outputs.key": "pipenv-v1-key",
+            "steps.pm-cache.outputs.save": "true",
             "steps.default-branch-push.outputs.default-branch-push": "true",
-            "steps.pipenv-restore.outputs.cache-hit": "false",
+            "steps.pm-restore.outputs.cache-hit": "false",
             **(outputs or {}),
         }
     )
@@ -239,7 +240,7 @@ def pipenv_names(
 
 # No uv cache or prune step under pipenv.
 BASE = ["validate", "Install uv", "uv-version", "py", "python-version"]
-PIPENV_KEYED = [*BASE, *PIPENV_STEP_IDS, "deps", "Save Pipenv cache"]
+PIPENV_KEYED = [*BASE, *PIPENV_STEP_IDS, "deps", "Save Pipenv or Poetry cache"]
 
 
 @pytest.mark.parametrize(
@@ -251,29 +252,31 @@ PIPENV_KEYED = [*BASE, *PIPENV_STEP_IDS, "deps", "Save Pipenv cache"]
             [*BASE, *PIPENV_STEP_IDS, "deps"],
         ),
         (
-            {"steps.pipenv-restore.outputs.cache-hit": "true"},
+            {"steps.pm-restore.outputs.cache-hit": "true"},
             [*BASE, *PIPENV_STEP_IDS, "deps"],
         ),
         (
-            {"steps.pipenv-cache.outputs.save": "false"},
-            [*BASE, "pipenv-cache", "pipenv-restore", "deps"],
+            {"steps.pm-cache.outputs.save": "false"},
+            [*BASE, "pm-cache", "pm-restore", "deps"],
         ),
         (
             {
-                "steps.pipenv-cache.outputs.key": "",
-                "steps.pipenv-cache.outputs.save": "",
+                "steps.pm-cache.outputs.key": "",
+                "steps.pm-cache.outputs.save": "",
             },
-            [*BASE, "pipenv-cache", "deps"],
+            [*BASE, "pm-cache", "deps"],
         ),
     ],
     ids=["default-branch", "pull-request", "exact-hit", "restore-only", "no-key"],
 )
+@pytest.mark.parametrize("manager", ["pipenv", "poetry"])
 def test_pipenv_cache_saves_only_new_default_branch_entries(
     outputs: dict[str, str],
     expected: list[str],
+    manager: str,
 ) -> None:
     """Pull requests, exact hits, restore-only and an empty key never save."""
-    assert_that(pipenv_names({}, outputs)).is_equal_to(expected)
+    assert_that(pipenv_names({}, outputs, manager)).is_equal_to(expected)
 
 
 def test_pipenv_cache_steps_read_only_the_resolved_key() -> None:
@@ -282,9 +285,9 @@ def test_pipenv_cache_steps_read_only_the_resolved_key() -> None:
         step.get("id") or step["name"]: step
         for step in load_action(SETUP)["runs"]["steps"]
     }
-    resolve = steps["pipenv-cache"]
+    resolve = steps["pm-cache"]
     assert_that(resolve["env"]).contains_entry(
-        {"STEP": "pipenv-cache"},
+        {"STEP": "pm-cache"},
         {"CACHE": "${{ inputs.cache }}"},
         {"CACHE_MODE": "${{ inputs.cache-mode }}"},
         {"INSTALL_DEPENDENCIES": "${{ inputs.install-dependencies }}"},
@@ -293,16 +296,16 @@ def test_pipenv_cache_steps_read_only_the_resolved_key() -> None:
     assert_that(resolve["working-directory"]).is_equal_to(
         "${{ inputs.working-directory }}"
     )
-    for name in ("pipenv-restore", "Save Pipenv cache"):
+    for name in ("pm-restore", "Save Pipenv or Poetry cache"):
         assert_that(steps[name]["with"]["path"]).is_equal_to(
-            "${{ steps.pipenv-cache.outputs.path }}"
+            "${{ steps.pm-cache.outputs.path }}"
         )
         assert_that(steps[name]["with"]["key"]).is_equal_to(
-            "${{ steps.pipenv-cache.outputs.key }}"
+            "${{ steps.pm-cache.outputs.key }}"
         )
         assert_that(steps[name]["continue-on-error"]).is_equal_to("true")
-    assert_that(steps["pipenv-restore"]["with"]["restore-keys"]).is_equal_to(
-        "${{ steps.pipenv-cache.outputs.restore-keys }}",
+    assert_that(steps["pm-restore"]["with"]["restore-keys"]).is_equal_to(
+        "${{ steps.pm-cache.outputs.restore-keys }}",
     )
     assert_that(steps["deps"]["id"]).is_equal_to("deps")
 
@@ -330,8 +333,18 @@ def test_pipenv_cache_steps_read_only_the_resolved_key() -> None:
                 "cache-hit": "true",
             },
         ),
+        (
+            {"package-manager": "poetry"},
+            {
+                "package-manager": "poetry",
+                "package-manager-version": "2025.0.4",
+                "run-prefix": "",
+                "venv-path": "/venvs/project",
+                "cache-hit": "false",
+            },
+        ),
     ],
-    ids=["pipenv", "uv"],
+    ids=["pipenv", "uv", "poetry"],
 )
 def test_package_manager_outputs(
     overrides: dict[str, str], expected: dict[str, str]
@@ -341,7 +354,7 @@ def test_package_manager_outputs(
     context = context_for(action, overrides)
     manager = overrides["package-manager"]
     context["steps.validate.outputs.package-manager"] = manager
-    if manager == "pipenv":
+    if manager != "uv":
         context.update(
             {
                 "steps.deps.outputs.package-manager-version": "2025.0.4",
@@ -357,10 +370,11 @@ def test_package_manager_outputs(
     assert_that(rendered).is_equal_to(expected)
 
 
-def test_pipenv_cache_hit_is_false_when_the_cache_is_skipped() -> None:
-    """Under pipenv cache-hit never reports the uv cache."""
+@pytest.mark.parametrize("manager", ["pipenv", "poetry"])
+def test_pipenv_cache_hit_is_false_when_the_cache_is_skipped(manager: str) -> None:
+    """Under pipenv or poetry cache-hit never reports the uv cache."""
     action = load_action(SETUP)
-    context = context_for(action, {"package-manager": "pipenv"})
+    context = context_for(action, {"package-manager": manager})
     rendered = gha_expr.render(action["outputs"]["cache-hit"]["value"], context)
     assert_that(rendered).is_equal_to("false")
 
@@ -392,7 +406,7 @@ def pipenv_cache_outputs(
     runner_temp: Path,
     env: dict[str, str],
 ) -> dict[str, str]:
-    """Run the real pipenv-cache step and return the outputs it writes."""
+    """Run the real pm-cache step and return the outputs it writes."""
     output = runner_temp / "output"
     output.write_text("", encoding="utf-8")
     run_env = {
@@ -402,7 +416,7 @@ def pipenv_cache_outputs(
     }
     run_env.update(
         {
-            "STEP": "pipenv-cache",
+            "STEP": "pm-cache",
             "PYTHON_PACKAGE_MANAGER": "pipenv",
             "PLATFORM": PLATFORMS[0],
             "RESOLVED_PYTHON_VERSION": STEP_OUTPUTS[
@@ -455,9 +469,7 @@ def test_pipenv_never_runs_the_uv_cache_or_prune(
         overrides["cache-mode"] = cache_mode
     context = context_for(action, overrides)
     step_env = next(
-        step["env"]
-        for step in action["runs"]["steps"]
-        if step.get("id") == "pipenv-cache"
+        step["env"] for step in action["runs"]["steps"] if step.get("id") == "pm-cache"
     )
     env = {
         name: gha_expr.render(step_env[name], context) or ""
@@ -468,12 +480,12 @@ def test_pipenv_never_runs_the_uv_cache_or_prune(
         assert_that(outputs).is_empty()
     else:
         assert_that(outputs["key"]).starts_with("pipenv-v1-")
-    context.update({f"steps.pipenv-cache.outputs.{k}": v for k, v in outputs.items()})
+    context.update({f"steps.pm-cache.outputs.{k}": v for k, v in outputs.items()})
     ran = [step for step, _ in action_eval.running_steps(action, context)]
     assert_that([s for s in ran if s in uv_cache_steps(action)]).is_empty()
     uses = [s.get("uses", "").split("@", 1)[0] for s in ran]
     assert_that(uses).does_not_contain("actions/cache")
-    assert_that(any(s.get("id") == "pipenv-restore" for s in ran)).is_equal_to(
+    assert_that(any(s.get("id") == "pm-restore" for s in ran)).is_equal_to(
         cache_mode != "off"
     )
 

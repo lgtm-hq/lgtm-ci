@@ -22,35 +22,54 @@
 #           exec    uv run --frozen <bin>
 #   pipenv  install pipenv verify, then pipenv sync --dev
 #           exec    <venv>/bin/<bin>, never `pipenv run`
+#   poetry  install poetry env use, poetry check --lock, then poetry sync
+#           (main and every non-optional group, the project itself
+#           included; poetry.lock is never rewritten)
+#           exec    <venv>/bin/<bin>, never `poetry run`
 #
 # uv's install stays in setup-python.sh's deps step, where the #1021
 # contract test pins it; py_pm_install handles every other manager.
 #
-# Pipenv state lives in one private directory per job, made by mktemp -d
-# (mode 0700) under $RUNNER_TEMP and handed to later steps as
+# Pipenv and Poetry state lives in one private directory per job, made by
+# mktemp -d (mode 0700) under $RUNNER_TEMP and handed to later steps as
 # $LGTM_CI_PYTHON_PM_HOME. A value that is not such a directory fails
 # closed, and no predictable path is ever trusted. tools/, venvs/ and
 # projects/ must be real directories directly inside it (no symlink), and
 # every path used under them must resolve to the same place with no
 # symlink on the way, checked again before each use, so a state directory
 # with one of them redirected elsewhere fails closed too. Inside it:
-#   tools/pipenv-<sha256>  Pipenv from scripts/ci/python-tools/pipenv/
-#                          requirements.txt, installed with --require-hashes
-#                          --only-binary :all:. The name is the lock's
-#                          sha256, so a changed pin always installs afresh.
-#   venvs/                 WORKON_HOME: every project environment
-#   projects/<sha256>      the environment set up for one project directory
-#                          (sha256 of its path). py_pm_venv reads only this,
-#                          never $VIRTUAL_ENV.
+#   tools/<manager>-<sha256>  Pipenv or Poetry from scripts/ci/python-tools/
+#                          <manager>/requirements.txt, installed with
+#                          --require-hashes --only-binary :all:. The name is
+#                          the lock's sha256, so a changed pin always
+#                          installs afresh.
+#   venvs/                 WORKON_HOME or POETRY_VIRTUALENVS_PATH: every
+#                          project environment
+#   poetry/config, poetry/data
+#                          POETRY_CONFIG_DIR and POETRY_DATA_DIR, so no
+#                          user-level Poetry config or plugin is read
+#   poetry/virtualenv      VIRTUALENV_APP_DATA, virtualenv's own cache, and
+#                          beside it VIRTUALENV_CONFIG_FILE (never written),
+#                          so no user-level virtualenv.ini is read.
+#                          poetry/ and each of these must be a real
+#                          directory too, checked before every Poetry call.
+#   projects/<manager>-<sha256>
+#                          the environment one manager set up for one
+#                          project directory (sha256 of its path).
+#                          py_pm_venv reads only the record of the manager
+#                          it is asked for, never $VIRTUAL_ENV, so a Pipenv
+#                          run cannot pick up Poetry's environment of the
+#                          same directory, or the reverse.
 # The interpreter is the uv-managed one `uv python find --system
 # --managed-python` resolves for $PYTHON_VERSION (py_pm_python), so no
 # active or checked-in venv is picked; setup-python's python-version step
 # reports the same interpreter, and the environment's Python version is
 # checked against it.
 #
-# Pipenv's download caches (PIP_CACHE_DIR, PIPENV_CACHE_DIR) live in
-# py_pm_cache_dir: a fixed directory under $RUNNER_TEMP that setup-python's
-# cache steps restore and save, so no project setting or job variable can
+# Pipenv's download caches (PIP_CACHE_DIR, PIPENV_CACHE_DIR) and Poetry's
+# (POETRY_CACHE_DIR) live in py_pm_cache_dir: a fixed directory under
+# $RUNNER_TEMP that setup-python's cache steps restore and save, so no
+# project setting or job variable can
 # point them into the workspace or at a virtual environment.
 #
 # Every pipenv call runs with a fixed environment: PIPENV_DONT_LOAD_ENV=1
@@ -63,12 +82,39 @@
 # file or symlink fails the install before Pipenv runs, and the environment
 # Pipenv reports must be a directory directly under venvs/ before it is
 # used or exported.
+#
+# Every poetry call runs with --no-plugins and --project at the install
+# root, and with a fixed environment that outranks the project's
+# poetry.toml: POETRY_VIRTUALENVS_CREATE=true so nothing installs into the
+# interpreter itself, POETRY_VIRTUALENVS_IN_PROJECT=false so a checked-in
+# .venv (directory, file or symlink) is never used,
+# POETRY_VIRTUALENVS_PATH at venvs/, system site-packages off,
+# POETRY_NO_INTERACTION=1, the keyring off and no VIRTUAL_ENV. Poetry
+# reads no .env file. The environment Poetry reports must be a directory
+# directly under venvs/, as with Pipenv.
+#
+# Poetry passes every key of the project's [virtualenvs.options] table to
+# virtualenv as a flag, and no environment variable can remove one. A key
+# such as app-data, extra-search-dir, try-first-with or creator would let
+# the project choose where virtualenv writes its cache (the checkout, say),
+# the wheels it seeds from or the interpreter it tries first. So a
+# poetry.toml setting any key but always-copy, no-pip and
+# system-site-packages, or one of those to anything but true or false,
+# fails the install (exit 2) before Poetry runs
+# (poetry_options.py beside this file reads it). virtualenv itself runs
+# with no inherited VIRTUALENV_* variable, its app data in poetry/virtualenv
+# and its config file in the job directory.
 
 [[ -n "${_LGTM_CI_PYTHON_PM_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_PYTHON_PM_LOADED=1
 
 _PY_PM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PY_PM_PIPENV_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/pipenv/requirements.txt"
+readonly PY_PM_POETRY_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/poetry/requirements.txt"
+readonly PY_PM_POETRY_OPTIONS="${_PY_PM_DIR}/poetry_options.py"
+# The name error titles use for the manager at work (py_pm_install and
+# py_pm_venv set it).
+_PY_PM_NAME=Pipenv
 
 # Validate MANAGER (default $PYTHON_PACKAGE_MANAGER, unset or empty meaning
 # uv) and print the normalised name.
@@ -76,51 +122,53 @@ readonly PY_PM_PIPENV_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/pipenv/requ
 py_pm_validate() {
 	local manager="${1-${PYTHON_PACKAGE_MANAGER-}}"
 	case "${manager:-uv}" in
-	uv | pipenv)
+	uv | pipenv | poetry)
 		printf '%s\n' "${manager:-uv}"
 		;;
 	auto)
-		echo "::error title=Unsupported package manager::package-manager: auto is not supported; name the manager that owns the lockfile (uv, pipenv)" >&2
+		echo "::error title=Unsupported package manager::package-manager: auto is not supported; name the manager that owns the lockfile (uv, pipenv, poetry)" >&2
 		return 2
 		;;
 	*)
-		printf '::error title=Unsupported package manager::Unsupported Python package manager: %q (expected uv, pipenv)\n' "$manager" >&2
+		printf '::error title=Unsupported package manager::Unsupported Python package manager: %q (expected uv, pipenv, poetry)\n' "$manager" >&2
 		return 2
 		;;
 	esac
 }
 
-# Check that the install root holds the files the manager installs from.
-# For pipenv both Pipfile and Pipfile.lock; a missing one fails naming any
-# other manager's files found there, since that usually means the wrong
-# package-manager or working-directory. Returns 2 on a missing file.
+# Check that the install root holds the files the manager installs from:
+# Pipfile and Pipfile.lock for pipenv, pyproject.toml and poetry.lock for
+# poetry. A missing one fails naming any other manager's files found there,
+# since that usually means the wrong package-manager or working-directory.
+# Returns 2 on a missing file.
 # Usage: py_pm_require MANAGER [ROOT]
 py_pm_require() {
 	local manager="${1:?py_pm_require: manager required}" root="${2:-$PWD}"
-	local f missing=() others=()
+	local f name lock_cmd need=() missing=() others=()
 	case "$manager" in
 	uv) return 0 ;;
-	pipenv)
-		for f in Pipfile Pipfile.lock; do
-			[[ -f "${root}/${f}" ]] || missing+=("$f")
-		done
-		((${#missing[@]} == 0)) && return 0
-		for f in pyproject.toml uv.lock poetry.lock requirements.txt; do
-			[[ -f "${root}/${f}" ]] && others+=("$f")
-		done
-		local msg="package-manager: pipenv needs Pipfile and Pipfile.lock in ${root}; missing ${missing[*]}."
-		if ((${#others[@]} > 0)); then
-			msg+=" Found ${others[*]} there instead: set package-manager to the manager that owns those files, or commit a Pipfile.lock (pipenv lock)."
-		else
-			msg+=" Commit both (pipenv lock), or point working-directory at the directory that holds them."
-		fi
-		echo "::error title=Pipenv lockfile missing::${msg}" >&2
-		return 2
-		;;
+	pipenv) need=(Pipfile Pipfile.lock) name=Pipenv lock_cmd="pipenv lock" ;;
+	poetry) need=(pyproject.toml poetry.lock) name=Poetry lock_cmd="poetry lock" ;;
 	*)
 		py_pm_validate "$manager" >/dev/null || return $?
+		return 0
 		;;
 	esac
+	for f in "${need[@]}"; do
+		[[ -f "${root}/${f}" ]] || missing+=("$f")
+	done
+	((${#missing[@]} == 0)) && return 0
+	for f in pyproject.toml uv.lock Pipfile Pipfile.lock poetry.lock requirements.txt; do
+		[[ " ${need[*]} " != *" ${f} "* && -f "${root}/${f}" ]] && others+=("$f")
+	done
+	local msg="package-manager: ${manager} needs ${need[0]} and ${need[1]} in ${root}; missing ${missing[*]}."
+	if ((${#others[@]} > 0)); then
+		msg+=" Found ${others[*]} there instead: set package-manager to the manager that owns those files, or commit a ${need[1]} (${lock_cmd})."
+	else
+		msg+=" Commit both (${lock_cmd}), or point working-directory at the directory that holds them."
+	fi
+	echo "::error title=${name} lockfile missing::${msg}" >&2
+	return 2
 }
 
 # Print the lockfile that keys a manager's dependency cache.
@@ -129,6 +177,7 @@ py_pm_lockfile() {
 	case "${1:?py_pm_lockfile: manager required}" in
 	uv) echo "uv.lock" ;;
 	pipenv) echo "Pipfile.lock" ;;
+	poetry) echo "poetry.lock" ;;
 	*) py_pm_validate "$1" >/dev/null ;;
 	esac
 }
@@ -140,6 +189,7 @@ py_pm_cache_prefix() {
 	case "${1:?py_pm_cache_prefix: manager required}" in
 	uv) echo "uv-v3" ;;
 	pipenv) echo "pipenv-v1" ;;
+	poetry) echo "poetry-v1" ;;
 	*) py_pm_validate "$1" >/dev/null ;;
 	esac
 }
@@ -174,13 +224,29 @@ py_pm_lock_hash() {
 }
 
 # Print the version of the manager lgtm-ci installs: uv's as found on PATH,
-# pipenv's from its hash-locked requirements file.
+# pipenv's and poetry's from their hash-locked requirements files.
 # Usage: py_pm_tool_version MANAGER
 py_pm_tool_version() {
 	case "${1:?py_pm_tool_version: manager required}" in
 	uv) uv --version | awk '{print $2}' ;;
-	pipenv) sed -n 's/^pipenv==\([^ ]*\).*/\1/p' "$PY_PM_PIPENV_REQUIREMENTS" ;;
+	pipenv | poetry) sed -n "s/^${1}==\([^ ]*\).*/\1/p" "$(_py_pm_requirements "$1")" ;;
 	*) py_pm_validate "$1" >/dev/null ;;
+	esac
+}
+
+# Internal: the name of pipenv or poetry in messages.
+_py_pm_display() {
+	case "$1" in
+	pipenv) echo Pipenv ;;
+	poetry) echo Poetry ;;
+	esac
+}
+
+# Internal: the hash-locked requirements file of pipenv or poetry.
+_py_pm_requirements() {
+	case "$1" in
+	pipenv) printf '%s\n' "$PY_PM_PIPENV_REQUIREMENTS" ;;
+	poetry) printf '%s\n' "$PY_PM_POETRY_REQUIREMENTS" ;;
 	esac
 }
 
@@ -242,7 +308,7 @@ _py_pm_home() {
 	local home="${LGTM_CI_PYTHON_PM_HOME:-}" base
 	if [[ -n "$home" ]]; then
 		if ! _py_pm_home_ok "$home"; then
-			printf '::error title=Untrusted Pipenv state::LGTM_CI_PYTHON_PM_HOME=%q is not a private lgtm-ci-python-pm.* directory (a real directory, owned by this user, mode 0700); refusing to use it\n' "$home" >&2
+			printf '::error title=Untrusted %s state::LGTM_CI_PYTHON_PM_HOME=%q is not a private lgtm-ci-python-pm.* directory (a real directory, owned by this user, mode 0700); refusing to use it\n' "$_PY_PM_NAME" "$home" >&2
 			return 1
 		fi
 	else
@@ -273,7 +339,7 @@ _py_pm_state_ok() {
 	local home="${1:-${LGTM_CI_PYTHON_PM_HOME:?}}" sub
 	for sub in tools venvs projects; do
 		if ! _py_pm_real_dir "${home}/${sub}"; then
-			printf '::error title=Untrusted Pipenv state::%q is not a real directory inside %q (a symlink or a path elsewhere); refusing to use it\n' "${home}/${sub}" "$home" >&2
+			printf '::error title=Untrusted %s state::%q is not a real directory inside %q (a symlink or a path elsewhere); refusing to use it\n' "$_PY_PM_NAME" "${home}/${sub}" "$home" >&2
 			return 1
 		fi
 	done
@@ -312,23 +378,24 @@ py_pm_python_version() {
 	_py_pm_python_version "${1:?py_pm_python_version: interpreter required}"
 }
 
-# Internal: install Pipenv from the hash-locked requirements into
-# tools/pipenv-<sha256 of the lock> and set PY_PM_PIPENV to its executable.
-# A tool directory is reused only when its install finished for this exact
-# lock. Pipenv needs Python 3.11 or newer; an older project interpreter
-# gets a uv-managed 3.12 for the tool.
-# Usage: _py_pm_pipenv_tool PROJECT_PYTHON
-_py_pm_pipenv_tool() {
-	local project_py="$1" sum tool py marker
-	sum="$(_py_pm_sha256 <"$PY_PM_PIPENV_REQUIREMENTS")" || return 1
+# Internal: install MANAGER (pipenv or poetry) from its hash-locked
+# requirements into tools/<manager>-<sha256 of the lock> and set PY_PM_TOOL
+# to its executable. A tool directory is reused only when its install
+# finished for this exact lock. Both tools run on Python 3.11 or newer; an
+# older project interpreter gets a uv-managed 3.12 for the tool.
+# Usage: _py_pm_tool MANAGER PROJECT_PYTHON
+_py_pm_tool() {
+	local manager="$1" project_py="$2" req sum tool py marker
+	req="$(_py_pm_requirements "$manager")"
+	sum="$(_py_pm_sha256 <"$req")" || return 1
 	_py_pm_state_ok || return 1
-	tool="${LGTM_CI_PYTHON_PM_HOME:?}/tools/pipenv-${sum}"
+	tool="${LGTM_CI_PYTHON_PM_HOME:?}/tools/${manager}-${sum}"
 	marker="${tool}/.lgtm-ci-installed"
 	# An existing tool directory and marker are reused only as real
 	# directory and file, never through a symlink.
 	if [[ -L "$tool" ]] || { [[ -e "$tool" ]] && ! _py_pm_real_dir "$tool"; } ||
 		[[ -L "$marker" || (-e "$marker" && ! -f "$marker") ]]; then
-		printf '::error title=Untrusted Pipenv state::%q is not a Pipenv install lgtm-ci made (a symlink or not a real directory); refusing to use it\n' "$tool" >&2
+		printf '::error title=Untrusted %s state::%q is not a %s install lgtm-ci made (a symlink or not a real directory); refusing to use it\n' "$_PY_PM_NAME" "$tool" "$_PY_PM_NAME" >&2
 		return 1
 	fi
 	if [[ "$(cat "$marker" 2>/dev/null)" != "$sum" ]]; then
@@ -337,18 +404,18 @@ _py_pm_pipenv_tool() {
 			uv python install 3.12 >&2 || return 1
 			py="$(_py_pm_python 3.12)" || return 1
 		fi
-		echo "Installing pipenv $(py_pm_tool_version pipenv) from its hash-locked requirements..."
+		echo "Installing ${manager} $(py_pm_tool_version "$manager") from its hash-locked requirements..."
 		rm -rf "$tool"
 		uv venv --quiet --no-config --clear --python "$py" "$tool" || return 1
 		# verified-by: --require-hashes checks every wheel against the sha256 committed in requirements.txt
 		uv pip install --quiet --no-config --python "$(_py_pm_venv_exe "$tool" python)" \
-			--require-hashes --only-binary :all: -r "$PY_PM_PIPENV_REQUIREMENTS" || return 1
+			--require-hashes --only-binary :all: -r "$req" || return 1
 		printf '%s\n' "$sum" >"${tool}/.lgtm-ci-installed"
 	fi
 	# Only now that the venv exists: Windows venvs use Scripts/, not bin/.
-	PY_PM_PIPENV="$(_py_pm_venv_exe "$tool" pipenv)"
-	if ! _py_pm_real_dir "${PY_PM_PIPENV%/*}" || [[ -L "$PY_PM_PIPENV" || ! -f "$PY_PM_PIPENV" || ! -x "$PY_PM_PIPENV" ]]; then
-		echo "::error title=Pipenv missing::The hash-locked install left no pipenv executable in ${tool}" >&2
+	PY_PM_TOOL="$(_py_pm_venv_exe "$tool" "$manager")"
+	if ! _py_pm_real_dir "${PY_PM_TOOL%/*}" || [[ -L "$PY_PM_TOOL" || ! -f "$PY_PM_TOOL" || ! -x "$PY_PM_TOOL" ]]; then
+		echo "::error title=${_PY_PM_NAME} missing::The hash-locked install left no ${manager} executable in ${tool}" >&2
 		return 1
 	fi
 }
@@ -362,20 +429,78 @@ _py_pm_pipenv() {
 		PIPENV_YES=1 PIPENV_VENV_IN_PROJECT=0 PIPENV_PIPFILE="${PWD}/Pipfile" \
 		WORKON_HOME="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" \
 		PIP_CACHE_DIR="${PY_PM_CACHE:?}/pip" PIPENV_CACHE_DIR="${PY_PM_CACHE:?}/pipenv" \
-		"$PY_PM_PIPENV" "$@"
+		"$PY_PM_TOOL" "$@"
+}
+
+# Internal: run poetry for the project at $PWD with the fixed environment
+# described at the top of this file. Its config and data directories live
+# in the job's state directory under poetry/.
+_py_pm_poetry() {
+	local dir="${LGTM_CI_PYTHON_PM_HOME:?}/poetry" sub name unset=()
+	# poetry/ first, then each child inside it: every one a real directory
+	# (made when missing), never a symlink or a file, so no Poetry config,
+	# data or virtualenv cache is read from or written to elsewhere.
+	for sub in "" /config /data /virtualenv; do
+		[[ -e "${dir}${sub}" || -L "${dir}${sub}" ]] || mkdir "${dir}${sub}" || true
+		if ! _py_pm_real_dir "${dir}${sub}"; then
+			printf '::error title=Untrusted Poetry state::%q is a symlink or not a directory lgtm-ci made; refusing to use it\n' "${dir}${sub}" >&2
+			return 1
+		fi
+	done
+	for name in $(compgen -e); do
+		if [[ "$name" == VIRTUALENV_* ]]; then
+			unset+=(-u "$name")
+		fi
+	done
+	env -u VIRTUAL_ENV -u POETRY_ACTIVE ${unset[@]+"${unset[@]}"} \
+		POETRY_NO_INTERACTION=1 POETRY_VIRTUALENVS_CREATE=true \
+		POETRY_VIRTUALENVS_IN_PROJECT=false \
+		POETRY_VIRTUALENVS_OPTIONS_SYSTEM_SITE_PACKAGES=false \
+		POETRY_VIRTUALENVS_PATH="${LGTM_CI_PYTHON_PM_HOME}/venvs" \
+		POETRY_CONFIG_DIR="${dir}/config" POETRY_DATA_DIR="${dir}/data" \
+		POETRY_CACHE_DIR="${PY_PM_CACHE:?}" POETRY_KEYRING_ENABLED=false \
+		VIRTUALENV_APP_DATA="${dir}/virtualenv" VIRTUALENV_CONFIG_FILE="${dir}/virtualenv.ini" \
+		"$PY_PM_TOOL" --no-plugins --no-ansi --project "$PWD" "$@"
+}
+
+# Internal: fail (exit 2) when the project's poetry.toml sets a virtualenv
+# option other than always-copy, no-pip and system-site-packages, sets one
+# of those to anything but true or false, or cannot be read. It runs on the
+# interpreter of the Poetry install (3.11 or newer), before any Poetry
+# call. poetry_options.py exits 0 for an acceptable file and 3 (keys on
+# stdout, each a Python repr) for a refused one; the exit status decides,
+# never the output, which command substitution trims. See the top of this
+# file.
+_py_pm_poetry_options() {
+	[[ -e poetry.toml || -L poetry.toml ]] || return 0
+	local py refused rc=0
+	py="$(_py_pm_venv_exe "${PY_PM_TOOL%/*/*}" python)"
+	refused="$("$py" -I "$PY_PM_POETRY_OPTIONS" "${PWD}/poetry.toml" </dev/null)" || rc=$?
+	((rc != 0)) || return 0
+	if ((rc != 3)); then
+		printf '::error title=Unsupported Poetry virtualenv options::%q cannot be read as TOML; refusing to run Poetry with it\n' "${PWD}/poetry.toml" >&2
+		return 2
+	fi
+	refused="${refused//%/%25}"
+	refused="${refused//$'\n'/, }"
+	printf '::error title=Unsupported Poetry virtualenv options::%s/poetry.toml sets virtualenvs.options %s; Poetry passes these to virtualenv, where they can put its app data, seed wheels or interpreter in the checkout. lgtm-ci accepts only always-copy, no-pip and system-site-packages there, each true or false: remove the others\n' "$PWD" "$refused" >&2
+	return 2
 }
 
 # Internal: set PY_PM_CACHE to the manager's cache directory, made with
-# pip/ and pipenv/ inside. A symlink at any of them fails closed, so a
-# planted link cannot send downloads, a cache restore or a later cache save
-# elsewhere. setup-python.sh's pipenv-cache step runs it before the restore.
+# pip/ and pipenv/ (pipenv) or artifacts/ and cache/ (poetry) inside. A
+# symlink at any of them fails closed, so a planted link cannot send
+# downloads, a cache restore or a later cache save elsewhere.
+# setup-python.sh's pm-cache step runs it before the restore.
 # Usage: _py_pm_cache MANAGER
 _py_pm_cache() {
-	local dir sub
+	local dir sub subs=(/pip /pipenv)
+	_PY_PM_NAME="$(_py_pm_display "$1")"
 	dir="$(py_pm_cache_dir "$1")" || return 1
-	for sub in "" /pip /pipenv; do
+	[[ "$1" != poetry ]] || subs=(/artifacts /cache)
+	for sub in "" "${subs[@]}"; do
 		if [[ -L "${dir}${sub}" ]] || ! mkdir -p "${dir}${sub}"; then
-			printf '::error title=Untrusted Pipenv cache::%q is a symlink or cannot be created; refusing to use it\n' "${dir}${sub}" >&2
+			printf '::error title=Untrusted %s cache::%q is a symlink or cannot be created; refusing to use it\n' "$_PY_PM_NAME" "${dir}${sub}" >&2
 			return 1
 		fi
 	done
@@ -409,17 +534,20 @@ _py_pm_owned_venv() {
 				printf '%s\n' "$real"
 				return 0
 			fi
-			printf '::error title=Pipenv environment outside the job directory::%q is not a real directory inside %q (a symlink or missing); refusing to use it\n' "$bin" "$real" >&2
+			printf '::error title=%s environment outside the job directory::%q is not a real directory inside %q (a symlink or missing); refusing to use it\n' "$_PY_PM_NAME" "$bin" "$real" >&2
 			return 1
 		fi
 	fi
-	printf '::error title=Pipenv environment outside the job directory::%q is not an environment lgtm-ci created under %s; refusing to use it\n' "$venv" "$root" >&2
+	printf '::error title=%s environment outside the job directory::%q is not an environment lgtm-ci created under %s; refusing to use it\n' "$_PY_PM_NAME" "$venv" "$root" >&2
 	return 1
 }
 
-# Internal: the projects/ record of project directory DIR.
+# Internal: the projects/ record of MANAGER's environment for project
+# directory DIR. The manager is part of the name, so a lookup for one
+# manager never finds another's environment.
+# Usage: _py_pm_record MANAGER DIR
 _py_pm_record() {
-	printf '%s/projects/%s\n' "${LGTM_CI_PYTHON_PM_HOME:?}" "$(printf '%s' "$1" | _py_pm_sha256)"
+	printf '%s/projects/%s-%s\n' "${LGTM_CI_PYTHON_PM_HOME:?}" "$1" "$(printf '%s' "$2" | _py_pm_sha256)"
 }
 
 # Install the project's locked dependencies at $PWD and set PY_PM_VENV to
@@ -428,29 +556,42 @@ _py_pm_record() {
 py_pm_install() {
 	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp
 	case "$manager" in
-	pipenv)
-		py_pm_require pipenv || return $?
-		_py_pm_reject_venv_pointer || return $?
+	pipenv | poetry)
+		_PY_PM_NAME="$(_py_pm_display "$manager")"
+		py_pm_require "$manager" || return $?
+		[[ "$manager" != pipenv ]] || _py_pm_reject_venv_pointer || return $?
 		_py_pm_home || return 1
 		_py_pm_cache "$manager" || return 1
 		py="$(py_pm_python "$manager")" || return 1
-		_py_pm_pipenv_tool "$py" || return 1
-		echo "Checking Pipfile.lock against Pipfile with pipenv verify..."
-		_py_pm_pipenv verify || return 1
-		echo "Installing dependencies with pipenv sync --dev..."
-		_py_pm_pipenv sync --dev --python "$py" || return 1
-		venv="$(_py_pm_pipenv --venv)" || return 1
+		_py_pm_tool "$manager" "$py" || return 1
+		if [[ "$manager" == pipenv ]]; then
+			echo "Checking Pipfile.lock against Pipfile with pipenv verify..."
+			_py_pm_pipenv verify || return 1
+			echo "Installing dependencies with pipenv sync --dev..."
+			_py_pm_pipenv sync --dev --python "$py" || return 1
+			venv="$(_py_pm_pipenv --venv)" || return 1
+		else
+			_py_pm_poetry_options || return $?
+			# env use first, so neither check nor sync makes an environment
+			# with whatever interpreter Poetry would find on its own.
+			_py_pm_poetry env use "$py" || return 1
+			echo "Checking poetry.lock against pyproject.toml with poetry check --lock..."
+			_py_pm_poetry check --lock || return 1
+			echo "Installing dependencies with poetry sync..."
+			_py_pm_poetry sync || return 1
+			venv="$(_py_pm_poetry env info --path)" || return 1
+		fi
 		PY_PM_VENV="$(_py_pm_owned_venv "$venv")" || return 1
 		want="$(_py_pm_python_version "$py")" || return 1
 		got="$(_py_pm_python_version "$(_py_pm_venv_exe "$PY_PM_VENV" python)")" || return 1
 		if [[ "$want" != "$got" ]]; then
-			echo "::error title=Pipenv interpreter mismatch::The Pipenv environment runs Python ${got}, not the requested ${want} (${py})" >&2
+			echo "::error title=${_PY_PM_NAME} interpreter mismatch::The ${_PY_PM_NAME} environment runs Python ${got}, not the requested ${want} (${py})" >&2
 			return 1
 		fi
 		_py_pm_state_ok || return 1
-		record="$(_py_pm_record "$(pwd -P)")" || return 1
+		record="$(_py_pm_record "$manager" "$(pwd -P)")" || return 1
 		if [[ -L "$record" || (-e "$record" && ! -f "$record") ]]; then
-			printf '::error title=Untrusted Pipenv state::%q is not a record lgtm-ci wrote; refusing to use it\n' "$record" >&2
+			printf '::error title=Untrusted %s state::%q is not a record lgtm-ci wrote; refusing to use it\n' "$_PY_PM_NAME" "$record" >&2
 			return 1
 		fi
 		# A fresh temporary file, so nothing planted at a fixed name is
@@ -469,12 +610,13 @@ py_pm_install() {
 }
 
 # Print the environment setup-python made for the project at $PWD: the
-# nearest directory upwards with a Pipfile, as Pipenv finds it, looked up
+# nearest directory upwards with a Pipfile (pipenv) or pyproject.toml
+# (poetry), as the manager finds it, looked up
 # in the job's projects/ records. $VIRTUAL_ENV is never consulted, so
 # another project's or an unrelated venv cannot stand in.
 # Usage: venv=$(py_pm_venv MANAGER)
 py_pm_venv() {
-	local manager="${1:?py_pm_venv: manager required}" dir record
+	local manager="${1:?py_pm_venv: manager required}" dir record marker=Pipfile
 	manager="$(py_pm_validate "$manager")" || return $?
 	if [[ "$manager" == uv ]]; then
 		echo "py_pm_venv: uv runs through uv run --frozen and has no environment here" >&2
@@ -485,18 +627,20 @@ py_pm_venv() {
 		echo "::error title=No Python environment::No ${manager} environment found; ${hint}" >&2
 		return 1
 	fi
+	_PY_PM_NAME="$(_py_pm_display "$manager")"
+	[[ "$manager" != poetry ]] || marker=pyproject.toml
 	_py_pm_home || return 1
 	dir="$(pwd -P)"
-	while [[ ! -f "${dir}/Pipfile" ]]; do
+	while [[ ! -f "${dir}/${marker}" ]]; do
 		if [[ -z "$dir" || "$dir" == / ]]; then
-			echo "::error title=No Python environment::No Pipfile in $(pwd -P) or above; ${hint}" >&2
+			echo "::error title=No Python environment::No ${marker} in $(pwd -P) or above; ${hint}" >&2
 			return 1
 		fi
 		dir="${dir%/*}"
 		dir="${dir:-/}"
 	done
 	_py_pm_state_ok || return 1
-	record="$(_py_pm_record "$dir")" || return 1
+	record="$(_py_pm_record "$manager" "$dir")" || return 1
 	if [[ ! -f "$record" || -L "$record" ]]; then
 		echo "::error title=No Python environment::No ${manager} environment for ${dir}; ${hint}" >&2
 		return 1

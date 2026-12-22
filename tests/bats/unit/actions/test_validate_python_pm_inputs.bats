@@ -31,19 +31,21 @@ _validate() {
 
 @test "validate-python-pm-inputs.sh: unknown managers exit 2" {
 	local manager
-	for manager in auto " " poetry PIPENV "uv "; do
+	for manager in auto " " POETRY PIPENV "uv "; do
 		_validate "$manager" "" read-write
 		assert_failure 2
 		assert_output --partial "Unsupported package manager"
 	done
 }
 
-@test "validate-python-pm-inputs.sh: any raw extras with pipenv exit 2" {
-	local extras
-	for extras in dev " , " " " ","; do
-		_validate pipenv "$extras" read-write
-		assert_failure 2
-		assert_output --partial "install-extras is uv-only"
+@test "validate-python-pm-inputs.sh: any raw extras with pipenv or poetry exit 2" {
+	local extras manager
+	for manager in pipenv poetry; do
+		for extras in dev " , " " " ","; do
+			_validate "$manager" "$extras" read-write
+			assert_failure 2
+			assert_output --partial "install-extras is uv-only"
+		done
 	done
 	_validate uv " , " read-write
 	assert_success
@@ -54,7 +56,7 @@ _validate() {
 	assert_failure 2
 	_validate uv "" off
 	assert_failure 2
-	assert_output --partial "needs package-manager pipenv; omit cache-mode for uv"
+	assert_output --partial "needs package-manager pipenv or poetry; omit cache-mode for uv"
 	refute_output --partial "cache: false"
 	_validate pipenv "" restore-only
 	assert_success
@@ -68,4 +70,15 @@ _validate() {
 		bash -c 'cd "$1" && bash "$0"' "$SCRIPT" "$BATS_TEST_TMPDIR"
 	assert_failure 2
 	[[ ! -e "${BATS_TEST_TMPDIR}/pwned" ]]
+}
+
+@test "validate-python-pm-inputs.sh: poetry passes with every cache-mode" {
+	local mode
+	for mode in read-write restore-only off; do
+		: >"$GITHUB_OUTPUT"
+		_validate poetry "" "$mode"
+		assert_success
+		run cat "$GITHUB_OUTPUT"
+		assert_output "package-manager=poetry"
+	done
 }

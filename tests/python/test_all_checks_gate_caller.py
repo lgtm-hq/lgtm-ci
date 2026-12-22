@@ -81,6 +81,7 @@ PR_CANCELLING_CALLERS = (
     "npm-set-self-test.yml",
     "playwright-python-self-test.yml",
     "python-pipenv-self-test.yml",
+    "python-poetry-self-test.yml",
     "ai-review.yml",
     "dependency-review.yml",
 )

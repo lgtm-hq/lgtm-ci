@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+---
+name: Self-test - Python with Poetry
+
+# Calls reusable-test-python.yml from this checkout with package-manager:
+# poetry (#1982) on tests/fixtures/python-pm/poetry-consumer: a poetry.lock
+# in a subdirectory, next to a competing Pipfile it must never install
+# from. One call collects coverage behind a threshold and publishes the PR
+# summary; the other runs two Python versions with cache-mode restore-only.
+# A push to main saves the Poetry download cache, so later pull requests
+# restore it warm. A red suite, a plugin missing from the lockfile and
+# rejected inputs are covered by
+# tests/python/test_reusable_test_python_package_manager.py.
+
+'on':
+  pull_request:
+    # The reusable skips drafts; ready_for_review runs it once a draft is
+    # marked ready (#1471).
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/python-poetry-self-test.yml'
+      - '.github/workflows/reusable-test-python.yml'
+      - 'scripts/ci/actions/setup-python.sh'
+      - 'scripts/ci/actions/run-pytest.*'
+      - 'scripts/ci/actions/default-branch-push.sh'
+      - 'scripts/ci/lib/python/**'
+      - 'scripts/ci/python-tools/poetry/**'
+      - 'tests/fixtures/python-pm/poetry-consumer/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/python-poetry-self-test.yml'
+      - '.github/workflows/reusable-test-python.yml'
+      - 'scripts/ci/actions/setup-python.sh'
+      - 'scripts/ci/actions/run-pytest.*'
+      - 'scripts/ci/actions/default-branch-push.sh'
+      - 'scripts/ci/lib/python/**'
+      - 'scripts/ci/python-tools/poetry/**'
+      - 'tests/fixtures/python-pm/poetry-consumer/**'
+  workflow_dispatch:
+
+permissions: {}
+
+# Replace only superseded PR work. Each non-PR run/attempt needs its own group
+# (same shape as playwright-python-self-test.yml).
+concurrency:
+  group: >-
+    python-poetry-self-test-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
+    github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  coverage:
+    uses: ./.github/workflows/reusable-test-python.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      job-name: "Poetry Self-Test"
+      package-manager: poetry
+      working-directory: tests/fixtures/python-pm/poetry-consumer
+      test-path: tests
+      coverage: true
+      coverage-threshold: 90
+      upload-coverage: true
+      comment-marker: python-poetry-self-test
+      artifact-prefix: poetry_coverage
+      timeout-minutes: 15
+
+  matrix:
+    uses: ./.github/workflows/reusable-test-python.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      job-name: "Poetry Self-Test Matrix"
+      package-manager: poetry
+      python-versions: "3.12,3.13"
+      cache-mode: restore-only
+      working-directory: tests/fixtures/python-pm/poetry-consumer
+      test-path: tests
+      publish-test-summary: false
+      artifact-prefix: poetry_matrix
+      timeout-minutes: 15

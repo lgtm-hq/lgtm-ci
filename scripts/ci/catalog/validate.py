@@ -103,7 +103,9 @@ LIST_KEYS = (
     "check-names",
 )
 EVIDENCE_KEYS = frozenset({"fixture", "last-green", "run"})
-PACKAGE_MANAGERS = frozenset({"bun", "bundler", "cargo", "npm", "pipenv", "pnpm", "uv"})
+PACKAGE_MANAGERS = frozenset(
+    {"bun", "bundler", "cargo", "npm", "pipenv", "pnpm", "poetry", "uv"},
+)
 FIXTURE_FILE = re.compile(r"^[\w.-]+\.ya?ml$")
 REGENERATE = "regenerate with python3 scripts/ci/catalog/render.py --write"
 
