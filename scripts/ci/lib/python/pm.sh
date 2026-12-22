@@ -45,11 +45,21 @@
 #                          installs afresh.
 #   venvs/                 WORKON_HOME or POETRY_VIRTUALENVS_PATH: every
 #                          project environment
-#   poetry/                POETRY_CONFIG_DIR and POETRY_DATA_DIR, so no
+#   poetry/config, poetry/data
+#                          POETRY_CONFIG_DIR and POETRY_DATA_DIR, so no
 #                          user-level Poetry config or plugin is read
-#   projects/<sha256>      the environment set up for one project directory
-#                          (sha256 of its path). py_pm_venv reads only this,
-#                          never $VIRTUAL_ENV.
+#   poetry/virtualenv      VIRTUALENV_APP_DATA, virtualenv's own cache, and
+#                          beside it VIRTUALENV_CONFIG_FILE (never written),
+#                          so no user-level virtualenv.ini is read.
+#                          poetry/ and each of these must be a real
+#                          directory too, checked before every Poetry call.
+#   projects/<manager>-<sha256>
+#                          the environment one manager set up for one
+#                          project directory (sha256 of its path).
+#                          py_pm_venv reads only the record of the manager
+#                          it is asked for, never $VIRTUAL_ENV, so a Pipenv
+#                          run cannot pick up Poetry's environment of the
+#                          same directory, or the reverse.
 # The interpreter is the uv-managed one `uv python find --system
 # --managed-python` resolves for $PYTHON_VERSION (py_pm_python), so no
 # active or checked-in venv is picked; setup-python's python-version step
@@ -82,6 +92,17 @@
 # POETRY_NO_INTERACTION=1, the keyring off and no VIRTUAL_ENV. Poetry
 # reads no .env file. The environment Poetry reports must be a directory
 # directly under venvs/, as with Pipenv.
+#
+# Poetry passes every key of the project's [virtualenvs.options] table to
+# virtualenv as a flag, and no environment variable can remove one. A key
+# such as app-data, extra-search-dir, try-first-with or creator would let
+# the project choose where virtualenv writes its cache (the checkout, say),
+# the wheels it seeds from or the interpreter it tries first. So a
+# poetry.toml setting any key but always-copy, no-pip and
+# system-site-packages fails the install (exit 2) before Poetry runs
+# (poetry_options.py beside this file reads it). virtualenv itself runs
+# with no inherited VIRTUALENV_* variable, its app data in poetry/virtualenv
+# and its config file in the job directory.
 
 [[ -n "${_LGTM_CI_PYTHON_PM_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_PYTHON_PM_LOADED=1
@@ -89,6 +110,7 @@ readonly _LGTM_CI_PYTHON_PM_LOADED=1
 _PY_PM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PY_PM_PIPENV_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/pipenv/requirements.txt"
 readonly PY_PM_POETRY_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/poetry/requirements.txt"
+readonly PY_PM_POETRY_OPTIONS="${_PY_PM_DIR}/poetry_options.py"
 # The name error titles use for the manager at work (py_pm_install and
 # py_pm_venv set it).
 _PY_PM_NAME=Pipenv
@@ -413,19 +435,49 @@ _py_pm_pipenv() {
 # described at the top of this file. Its config and data directories live
 # in the job's state directory under poetry/.
 _py_pm_poetry() {
-	local dir="${LGTM_CI_PYTHON_PM_HOME:?}/poetry"
-	if [[ -L "$dir" ]] || ! mkdir -p "${dir}/config" "${dir}/data" || ! _py_pm_real_dir "$dir"; then
-		printf '::error title=Untrusted Poetry state::%q is a symlink or cannot be created; refusing to use it\n' "$dir" >&2
-		return 1
-	fi
-	env -u VIRTUAL_ENV -u POETRY_ACTIVE \
+	local dir="${LGTM_CI_PYTHON_PM_HOME:?}/poetry" sub name unset=()
+	# poetry/ first, then each child inside it: every one a real directory
+	# (made when missing), never a symlink or a file, so no Poetry config,
+	# data or virtualenv cache is read from or written to elsewhere.
+	for sub in "" /config /data /virtualenv; do
+		[[ -e "${dir}${sub}" || -L "${dir}${sub}" ]] || mkdir "${dir}${sub}" || true
+		if ! _py_pm_real_dir "${dir}${sub}"; then
+			printf '::error title=Untrusted Poetry state::%q is a symlink or not a directory lgtm-ci made; refusing to use it\n' "${dir}${sub}" >&2
+			return 1
+		fi
+	done
+	for name in $(compgen -e); do
+		if [[ "$name" == VIRTUALENV_* ]]; then
+			unset+=(-u "$name")
+		fi
+	done
+	env -u VIRTUAL_ENV -u POETRY_ACTIVE ${unset[@]+"${unset[@]}"} \
 		POETRY_NO_INTERACTION=1 POETRY_VIRTUALENVS_CREATE=true \
 		POETRY_VIRTUALENVS_IN_PROJECT=false \
 		POETRY_VIRTUALENVS_OPTIONS_SYSTEM_SITE_PACKAGES=false \
 		POETRY_VIRTUALENVS_PATH="${LGTM_CI_PYTHON_PM_HOME}/venvs" \
 		POETRY_CONFIG_DIR="${dir}/config" POETRY_DATA_DIR="${dir}/data" \
 		POETRY_CACHE_DIR="${PY_PM_CACHE:?}" POETRY_KEYRING_ENABLED=false \
+		VIRTUALENV_APP_DATA="${dir}/virtualenv" VIRTUALENV_CONFIG_FILE="${dir}/virtualenv.ini" \
 		"$PY_PM_TOOL" --no-plugins --no-ansi --project "$PWD" "$@"
+}
+
+# Internal: fail (exit 2) when the project's poetry.toml sets a virtualenv
+# option other than always-copy, no-pip and system-site-packages, or cannot
+# be read. It runs on the interpreter of the Poetry install (3.11 or newer),
+# before any Poetry call. See the top of this file.
+_py_pm_poetry_options() {
+	[[ -e poetry.toml || -L poetry.toml ]] || return 0
+	local py refused
+	py="$(_py_pm_venv_exe "${PY_PM_TOOL%/*/*}" python)"
+	if ! refused="$("$py" -I "$PY_PM_POETRY_OPTIONS" "${PWD}/poetry.toml" </dev/null)"; then
+		printf '::error title=Unsupported Poetry virtualenv options::%q cannot be read as TOML; refusing to run Poetry with it\n' "${PWD}/poetry.toml" >&2
+		return 2
+	fi
+	[[ -n "$refused" ]] || return 0
+	refused="${refused//$'\n'/, }"
+	printf '::error title=Unsupported Poetry virtualenv options::%s/poetry.toml sets virtualenvs.options %s; Poetry passes these to virtualenv, where they can put its app data, seed wheels or interpreter in the checkout. lgtm-ci accepts only always-copy, no-pip and system-site-packages there: remove the others\n' "$PWD" "$refused" >&2
+	return 2
 }
 
 # Internal: set PY_PM_CACHE to the manager's cache directory, made with
@@ -483,9 +535,12 @@ _py_pm_owned_venv() {
 	return 1
 }
 
-# Internal: the projects/ record of project directory DIR.
+# Internal: the projects/ record of MANAGER's environment for project
+# directory DIR. The manager is part of the name, so a lookup for one
+# manager never finds another's environment.
+# Usage: _py_pm_record MANAGER DIR
 _py_pm_record() {
-	printf '%s/projects/%s\n' "${LGTM_CI_PYTHON_PM_HOME:?}" "$(printf '%s' "$1" | _py_pm_sha256)"
+	printf '%s/projects/%s-%s\n' "${LGTM_CI_PYTHON_PM_HOME:?}" "$1" "$(printf '%s' "$2" | _py_pm_sha256)"
 }
 
 # Install the project's locked dependencies at $PWD and set PY_PM_VENV to
@@ -509,6 +564,7 @@ py_pm_install() {
 			_py_pm_pipenv sync --dev --python "$py" || return 1
 			venv="$(_py_pm_pipenv --venv)" || return 1
 		else
+			_py_pm_poetry_options || return $?
 			# env use first, so neither check nor sync makes an environment
 			# with whatever interpreter Poetry would find on its own.
 			_py_pm_poetry env use "$py" || return 1
@@ -526,7 +582,7 @@ py_pm_install() {
 			return 1
 		fi
 		_py_pm_state_ok || return 1
-		record="$(_py_pm_record "$(pwd -P)")" || return 1
+		record="$(_py_pm_record "$manager" "$(pwd -P)")" || return 1
 		if [[ -L "$record" || (-e "$record" && ! -f "$record") ]]; then
 			printf '::error title=Untrusted %s state::%q is not a record lgtm-ci wrote; refusing to use it\n' "$_PY_PM_NAME" "$record" >&2
 			return 1
@@ -577,7 +633,7 @@ py_pm_venv() {
 		dir="${dir:-/}"
 	done
 	_py_pm_state_ok || return 1
-	record="$(_py_pm_record "$dir")" || return 1
+	record="$(_py_pm_record "$manager" "$dir")" || return 1
 	if [[ ! -f "$record" || -L "$record" ]]; then
 		echo "::error title=No Python environment::No ${manager} environment for ${dir}; ${hint}" >&2
 		return 1

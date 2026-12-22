@@ -7,7 +7,9 @@ scripts/ci/python-tools/poetry/requirements.txt, Poetry syncs
 tests/fixtures/python-pm/poetry-consumer, and run-pytest runs its suite from
 the Poetry environment. A project's poetry.toml asking for an in-project or
 no virtual environment must not move the environment into the checkout or
-the interpreter, and poetry.lock is never rewritten.
+the interpreter, one choosing virtualenv's app data or other options fails
+before any environment is made, and poetry.lock is never rewritten. The
+fixture's own package is installed and imports from the environment alone.
 
 They need uv, a uv-managed Python and PyPI, and skip without them.
 """
@@ -185,6 +187,24 @@ def test_deps_syncs_outside_the_checkout_and_runs_the_suite(
     assert_that(venv.parent).is_equal_to(homes[0] / "venvs")
     assert_that(_sha256(project / "poetry.lock")).is_equal_to(lock)
     assert_that(sorted(path.name for path in project.iterdir())).is_equal_to(before)
+    # virtualenv's app data is the job's own, not the user's or the checkout's.
+    assert_that(str(homes[0] / "poetry" / "virtualenv" / "py_info")).is_directory()
+    # The project itself is installed: its package imports in isolated mode
+    # from outside the checkout, with no pythonpath pointing there.
+    imported = subprocess.run(
+        [
+            str(venv / "bin" / "python"),
+            "-I",
+            "-c",
+            "from poetry_consumer.calc import add; print(add(2, 3))",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=runner_temp,
+    )
+    assert_that(imported.returncode).described_as(imported.stderr).is_equal_to(0)
+    assert_that(imported.stdout.strip()).is_equal_to("5")
 
     exported = dict(
         line.split("=", 1)
@@ -235,5 +255,34 @@ def test_a_stale_lock_fails_without_rewriting_it(
     assert_that(result.returncode).is_equal_to(1)
     assert_that(result.stdout + result.stderr).contains("poetry lock")
     assert_that(_sha256(project / "poetry.lock")).is_equal_to(lock)
+    for name in ("output", "env", "path"):
+        assert_that((runner_temp.parent / name).read_text(encoding="utf-8")).is_empty()
+
+
+def test_virtualenv_options_from_poetry_toml_fail_before_any_environment(
+    job: tuple[Path, Path], python_version: str
+) -> None:
+    """A poetry.toml choosing virtualenv's app data fails, the checkout unchanged."""
+    project, runner_temp = job
+    (project / "poetry.toml").write_text(
+        '[virtualenvs.options]\napp-data = "local-app-data"\n', encoding="utf-8"
+    )
+    before = sorted(str(path.relative_to(project)) for path in project.rglob("*"))
+    result = _run(
+        "setup-python.sh",
+        "deps",
+        project,
+        runner_temp,
+        {"PYTHON_VERSION": python_version},
+    )
+    assert_that(result.returncode).described_as(
+        result.stdout + result.stderr
+    ).is_equal_to(2)
+    assert_that(result.stdout + result.stderr).contains(
+        "sets virtualenvs.options app-data;"
+    )
+    after = sorted(str(path.relative_to(project)) for path in project.rglob("*"))
+    assert_that(after).is_equal_to(before)
+    assert_that(list(runner_temp.glob("lgtm-ci-python-pm.*/venvs/*"))).is_empty()
     for name in ("output", "env", "path"):
         assert_that((runner_temp.parent / name).read_text(encoding="utf-8")).is_empty()

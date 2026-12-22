@@ -119,7 +119,11 @@ surfaces accept only `uv` until their adapters ship (#1982).
   (the main group and every non-optional group) with `--no-plugins`, and with
   `POETRY_*` variables that outrank a project's `poetry.toml`: the
   environment is always created, never in the project and never with system
-  site-packages. Lockfiles are never rewritten.
+  site-packages. A `poetry.toml` whose `[virtualenvs.options]` sets anything
+  but `always-copy`, `no-pip` or `system-site-packages` fails before Poetry
+  runs, since Poetry hands those keys to virtualenv (`app-data` would put its
+  cache in the checkout); virtualenv's app data stays in the job directory.
+  Lockfiles are never rewritten.
 - **Test plugins fail closed.** `pytest`, `pytest-json-report` and, with
   coverage, `pytest-cov` must be in the consumer's lockfile. A missing one
   fails naming the package; lgtm-ci never installs an unpinned package into

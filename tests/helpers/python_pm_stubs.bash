@@ -14,7 +14,9 @@
 #   python  (fakepython) answers pm.sh's probes: its version is
 #           FAKE_PY_VERSION (FAKE_VENV_VERSION inside a project venv), it is
 #           older than 3.11 when FAKE_PY_OLD=1, and it finds the modules
-#           listed in FAKE_MODULES.
+#           listed in FAKE_MODULES. scripts/ci/lib/python/poetry_options.py
+#           runs on the real python3 found before the stubs went on PATH
+#           (PYTHON_PM_REAL_PYTHON), so the poetry.toml check is the real one.
 #   pipenv  records "$*" and the environment pm.sh fixes to
 #           mock_calls_pipenv, and its own path to mock_calls_pipenv_exe;
 #           `verify` exits MOCK_VERIFY_EXIT; `sync` and `--venv` make the
@@ -22,8 +24,9 @@
 #           a pytest that records its arguments to mock_calls_venv_pytest
 #           and exits MOCK_PYTEST_EXIT; `--venv` prints it, or
 #           MOCK_PIPENV_VENV when set.
-#   poetry  records "$*" and the POETRY_* environment pm.sh fixes to
-#           mock_calls_poetry; `check` exits MOCK_CHECK_EXIT; `sync` and
+#   poetry  records "$*", the POETRY_* environment pm.sh fixes and every
+#           VIRTUALENV_* variable it sees to mock_calls_poetry; `check`
+#           exits MOCK_CHECK_EXIT; `sync` and
 #           `env info` make the project venv
 #           POETRY_VIRTUALENVS_PATH/<project dir name>-abc-py3.12 (the same
 #           python and pytest as Pipenv's); `env info --path` prints it, or
@@ -35,6 +38,10 @@
 python_pm_stubs() {
 	local bin="${BATS_TEST_TMPDIR}/bin"
 	mkdir -p "$bin"
+	if [[ -z "${PYTHON_PM_REAL_PYTHON:-}" ]]; then
+		PYTHON_PM_REAL_PYTHON="$(command -v python3)"
+		export PYTHON_PM_REAL_PYTHON
+	fi
 	export PYTHON_PM_FAKEPY="${bin}/fakepython"
 	export PYTHON_PM_CALLS="${BATS_TEST_TMPDIR}/mock_calls"
 	: >"${PYTHON_PM_CALLS}_uv"
@@ -46,6 +53,7 @@ python_pm_stubs() {
 
 	cat >"$PYTHON_PM_FAKEPY" <<'PY'
 #!/usr/bin/env bash
+[[ "${2:-}" != */poetry_options.py ]] || exec "${PYTHON_PM_REAL_PYTHON:?}" "$@"
 version="${FAKE_PY_VERSION:-3.12.9}"
 [[ "$0" != */venvs/* ]] || version="${FAKE_VENV_VERSION:-$version}"
 case "${3:-}" in
@@ -89,6 +97,9 @@ PIPENV
 	echo "  env NO_INTERACTION=${POETRY_NO_INTERACTION:-} CREATE=${POETRY_VIRTUALENVS_CREATE:-} IN_PROJECT=${POETRY_VIRTUALENVS_IN_PROJECT:-} SYSTEM_SITE=${POETRY_VIRTUALENVS_OPTIONS_SYSTEM_SITE_PACKAGES:-} KEYRING=${POETRY_KEYRING_ENABLED:-} VIRTUAL_ENV=${VIRTUAL_ENV:-}"
 	echo "  env VIRTUALENVS_PATH=${POETRY_VIRTUALENVS_PATH:-} CACHE_DIR=${POETRY_CACHE_DIR:-}"
 	echo "  env CONFIG_DIR=${POETRY_CONFIG_DIR:-} DATA_DIR=${POETRY_DATA_DIR:-}"
+	printf '  env'
+	env | grep '^VIRTUALENV_' | LC_ALL=C sort | sed 's/^/ /' | tr -d '\n'
+	printf '\n'
 } >>"${PYTHON_PM_CALLS}_poetry"
 project=""
 args=()

@@ -257,3 +257,35 @@ _installed() {
 	assert_failure 2
 	assert_output --partial "coverage must be true or false with package-manager: poetry"
 }
+
+@test "run-pytest: a package-manager other than the one setup-python used fails before pytest starts" {
+	# The project holds both managers' files, as the self-test fixture does.
+	touch "${WORK_DIR}/Pipfile" "${WORK_DIR}/Pipfile.lock"
+	_installed
+	local step
+	for step in setup run; do
+		PYTHON_PACKAGE_MANAGER=pipenv FAKE_MODULES="pytest pytest_jsonreport" \
+			run bash -c "STEP=$step TEST_PATH=tests bash '$PYTEST'"
+		assert_failure
+		assert_output --partial "::error title=No Python environment::No pipenv environment for ${WORK_DIR}"
+	done
+	[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+
+	# And the reverse: Pipenv's environment is not one for Poetry.
+	rm -rf "${RUNNER_TEMP:?}"/*
+	unset LGTM_CI_PYTHON_PM_HOME VIRTUAL_ENV
+	: >"$GITHUB_ENV"
+	PYTHON_PACKAGE_MANAGER=pipenv _setup_step deps
+	assert_success
+	local line
+	while IFS= read -r line; do
+		export "${line?}"
+	done <"$GITHUB_ENV"
+	for step in setup run; do
+		PYTHON_PACKAGE_MANAGER=poetry FAKE_MODULES="pytest pytest_jsonreport" \
+			run bash -c "STEP=$step TEST_PATH=tests bash '$PYTEST'"
+		assert_failure
+		assert_output --partial "::error title=No Python environment::No poetry environment for ${WORK_DIR}"
+	done
+	[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+}

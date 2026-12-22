@@ -1,6 +1,8 @@
 # Poetry project of .github/workflows/python-poetry-self-test.yml (#1982).
 # The Pipfile beside it is a competing Pipenv project file the Poetry callers
-# must never install from.
+# must never install from. poetry sync installs the project's own package
+# from src/, and the suite imports it from the environment: no pythonpath
+# points at the checkout, so the tests fail if the project is not installed.
 [project]
 name = "poetry-consumer"
 version = "0.0.0"
@@ -8,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [tool.poetry]
-package-mode = false
+packages = [{ include = "poetry_consumer", from = "src" }]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "*"
@@ -17,4 +19,3 @@ pytest-json-report = "*"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]

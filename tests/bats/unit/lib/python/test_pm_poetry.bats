@@ -121,6 +121,8 @@ _installed() {
 	printf '[virtualenvs]\ncreate = false\nin-project = true\n' >"${PROJECT_DIR}/poetry.toml"
 	POETRY_VIRTUALENVS_IN_PROJECT=true POETRY_VIRTUALENVS_CREATE=false \
 		POETRY_CACHE_DIR="${PROJECT_DIR}/.cache" POETRY_VIRTUALENVS_PATH="${PROJECT_DIR}/venvs" \
+		VIRTUALENV_APP_DATA="${PROJECT_DIR}/app-data" VIRTUALENV_TRY_FIRST_WITH=/elsewhere/python \
+		VIRTUALENV_CONFIG_FILE="${PROJECT_DIR}/virtualenv.ini" \
 		VIRTUAL_ENV=/elsewhere run _pm_in "$PROJECT_DIR" py_pm_install poetry
 	assert_success
 	local home
@@ -129,7 +131,53 @@ _installed() {
 	assert_line --index 0 "  env NO_INTERACTION=1 CREATE=true IN_PROJECT=false SYSTEM_SITE=false KEYRING=false VIRTUAL_ENV="
 	assert_line --index 1 "  env VIRTUALENVS_PATH=${home}/venvs CACHE_DIR=${RUNNER_TEMP}/lgtm-ci-poetry-cache"
 	assert_line --index 2 "  env CONFIG_DIR=${home}/poetry/config DATA_DIR=${home}/poetry/data"
+	# virtualenv's app data and config file are the job's own; no other
+	# VIRTUALENV_* setting of the job reaches it.
+	assert_line --index 3 "  env VIRTUALENV_APP_DATA=${home}/poetry/virtualenv VIRTUALENV_CONFIG_FILE=${home}/poetry/virtualenv.ini"
+	[[ -d "${home}/poetry/virtualenv" && ! -e "${home}/poetry/virtualenv.ini" ]]
 	[[ ! -e "${PROJECT_DIR}/.cache" && ! -e "${PROJECT_DIR}/venvs" && ! -e "${PROJECT_DIR}/.venv" ]]
+	[[ ! -e "${PROJECT_DIR}/app-data" ]]
+}
+
+@test "py_pm_install poetry: a poetry.toml virtualenv option other than always-copy, no-pip or system-site-packages fails before Poetry runs" {
+	_lock
+	local toml
+	local tomls=(
+		$'[virtualenvs.options]\napp-data = "local-app-data"\n'
+		$'[virtualenvs]\noptions = { extra-search-dir = "wheels", no-pip = true }\n'
+		$'virtualenvs.options.try-first-with = "./python"\n'
+		$'[virtualenvs.options.creator]\nname = "venv"\n'
+		$'[virtualenvs]\noptions = "app-data"\n'
+	)
+	for toml in "${tomls[@]}"; do
+		: >"${PYTHON_PM_CALLS}_poetry"
+		printf '%s' "$toml" >"${PROJECT_DIR}/poetry.toml"
+		run _pm_in "$PROJECT_DIR" py_pm_install poetry
+		assert_failure 2
+		assert_output --partial "::error title=Unsupported Poetry virtualenv options::${PROJECT_DIR}/poetry.toml sets virtualenvs.options "
+		run python_pm_calls poetry
+		assert_output ""
+	done
+	printf '%s' $'[virtualenvs.options]\napp-data = "a"\nextra-search-dir = "b"\n' >"${PROJECT_DIR}/poetry.toml"
+	run _pm_in "$PROJECT_DIR" py_pm_install poetry
+	assert_output --partial "sets virtualenvs.options app-data, extra-search-dir;"
+	run ls -A "$PROJECT_DIR"
+	assert_output "$(printf '%s\n' poetry.lock poetry.toml pyproject.toml)"
+}
+
+@test "py_pm_install poetry: the documented virtualenv options pass, an unreadable poetry.toml fails" {
+	_lock
+	printf '%s' $'[virtualenvs.options]\nalways-copy = true\nno-pip = true\nsystem-site-packages = true\n' \
+		>"${PROJECT_DIR}/poetry.toml"
+	run _pm_in "$PROJECT_DIR" py_pm_install poetry
+	assert_success
+	: >"${PYTHON_PM_CALLS}_poetry"
+	printf '%s' $'[virtualenvs.options\n' >"${PROJECT_DIR}/poetry.toml"
+	run _pm_in "$PROJECT_DIR" py_pm_install poetry
+	assert_failure 2
+	assert_output --partial "::error title=Unsupported Poetry virtualenv options::${PROJECT_DIR}/poetry.toml cannot be read"
+	run python_pm_calls poetry
+	assert_output ""
 }
 
 @test "py_pm_install poetry: a stale lock stops before sync" {
@@ -188,6 +236,68 @@ _installed() {
 	assert_output --partial "::error title=Untrusted Poetry state::"
 	run ls -A "${BATS_TEST_TMPDIR}/elsewhere"
 	assert_output ""
+}
+
+@test "py_pm_install poetry: a symlink at poetry/config, poetry/data or poetry/virtualenv fails closed" {
+	_lock
+	local sub home
+	run _pm_in "$PROJECT_DIR" py_pm_install poetry
+	assert_success
+	home="$(_home)"
+	export LGTM_CI_PYTHON_PM_HOME="$home"
+	for sub in config data virtualenv; do
+		rm -rf "${home}/poetry" "${BATS_TEST_TMPDIR}/elsewhere"
+		mkdir -p "${home}/poetry" "${BATS_TEST_TMPDIR}/elsewhere"
+		ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${home}/poetry/${sub}"
+		: >"${PYTHON_PM_CALLS}_poetry"
+		run _pm_in "$PROJECT_DIR" py_pm_install poetry
+		assert_failure 1
+		assert_output --partial "::error title=Untrusted Poetry state::${home}/poetry/${sub} is a symlink"
+		run python_pm_calls poetry
+		assert_output ""
+		run ls -A "${BATS_TEST_TMPDIR}/elsewhere"
+		assert_output ""
+	done
+}
+
+@test "py_pm_install poetry: a file at poetry/config fails closed" {
+	_installed
+	rm -rf "${LGTM_CI_PYTHON_PM_HOME}/poetry/config"
+	touch "${LGTM_CI_PYTHON_PM_HOME}/poetry/config"
+	: >"${PYTHON_PM_CALLS}_poetry"
+	run _pm_in "$PROJECT_DIR" py_pm_install poetry
+	assert_failure 1
+	assert_output --partial "::error title=Untrusted Poetry state::${LGTM_CI_PYTHON_PM_HOME}/poetry/config is a symlink"
+	run python_pm_calls poetry
+	assert_output ""
+}
+
+@test "py_pm_venv: an environment Poetry set up is not one for Pipenv, and the reverse" {
+	touch "${PROJECT_DIR}/Pipfile" "${PROJECT_DIR}/Pipfile.lock"
+	_installed
+	run _pm_in "$PROJECT_DIR" py_pm_venv pipenv
+	assert_failure 1
+	assert_output --partial "::error title=No Python environment::No pipenv environment for ${PROJECT_DIR}"
+	run _pm_in "$PROJECT_DIR" py_pm_exec pipenv pytest tests
+	assert_failure 1
+	[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+	run _pm_in "$PROJECT_DIR" py_pm_venv poetry
+	assert_success
+
+	rm -rf "${RUNNER_TEMP:?}"/*
+	unset LGTM_CI_PYTHON_PM_HOME
+	run _pm_in "$PROJECT_DIR" py_pm_install pipenv
+	assert_success
+	LGTM_CI_PYTHON_PM_HOME="$(_home)"
+	export LGTM_CI_PYTHON_PM_HOME
+	run _pm_in "$PROJECT_DIR" py_pm_venv poetry
+	assert_failure 1
+	assert_output --partial "::error title=No Python environment::No poetry environment for ${PROJECT_DIR}"
+	run _pm_in "$PROJECT_DIR" py_pm_exec poetry pytest tests
+	assert_failure 1
+	[[ ! -e "${PYTHON_PM_CALLS}_venv_pytest" ]]
+	run _pm_in "$PROJECT_DIR" py_pm_venv pipenv
+	assert_success
 }
 
 @test "py_pm_install poetry: a symlink in the cache directory fails closed" {
