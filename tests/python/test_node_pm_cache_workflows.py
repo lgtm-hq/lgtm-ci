@@ -178,6 +178,7 @@ def test_key_hashes_only_the_selected_lockfiles(
         {"STEP": "${{ inputs.package-manager }}-cache"},
         {"OMIT_DEV": "false"},
         {"IGNORE_SCRIPTS": "false"},
+        {"PNPM_VERSION": "${{ steps.pnpm-version.outputs.version }}"},
     )
     (install,) = [step for step in steps if step["name"] == "Install dependencies"]
     path = "${{ steps.pm-cache.outputs.path }}"
@@ -225,7 +226,16 @@ def test_pnpm_version_and_cache_directory_are_checked(name: str, job: str) -> No
         {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
     )
     assert_that(check["if"]).is_equal_to(save["if"])
-    for step in (verify, check):
+    assert_that(verify["id"]).is_equal_to("pnpm-version")
+    restore = names.index("Restore dependency cache")
+    recheck = steps[restore + 1]
+    assert_that(recheck["name"]).is_equal_to("Check restored dependency cache")
+    assert_that(recheck["env"]).is_equal_to(check["env"])
+    assert_that(recheck["if"]).is_equal_to("steps.pm-cache.outputs.key != ''")
+    assert_that(names.index(VERIFY)).is_less_than(
+        names.index("Resolve dependency cache key")
+    )
+    for step in (verify, check, recheck):
         assert_that(step["run"]).is_equal_to(
             "bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh"
         )

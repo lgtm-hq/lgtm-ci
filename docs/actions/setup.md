@@ -196,10 +196,13 @@ new entry only after a successful install on a push to the default branch;
 With `package-manager: pnpm` the action never installs Bun. pnpm comes from
 the SHA-pinned `pnpm/action-setup`, at the version that `packageManager`
 names in `working-directory`'s `package.json` (for example
-`"packageManager": "pnpm@10.12.1"`). The value must be `pnpm@` and an exact
-version, optionally followed by a `+sha256.<hex>` or `+sha512.<hex>`
-integrity suffix; a missing value, a range, a tag or a flag fails the first
-step with exit code 2. A `devEngines.packageManager` that names another
+`"packageManager": "pnpm@10.12.1"`). The whole value must be `pnpm@` and an
+exact SemVer version (no leading `v`, no leading zeros, an optional
+pre-release such as `-rc.1`), optionally followed by `+sha256.` and 64 or
+`+sha512.` and 128 lowercase hex digits, the integrity suffix Corepack
+checks; nothing else may follow, not even whitespace or a newline. A missing
+value, a range, a tag, a flag or a truncated hash fails the first step with
+exit code 2. A `devEngines.packageManager` that names another
 manager or another version fails the same way, because `pnpm/action-setup`
 would install that one instead. After setup, the action runs `pnpm --version`
 in `working-directory` and fails with exit code 2 unless it prints the
@@ -211,15 +214,23 @@ The cache holds the pnpm store in `$RUNNER_TEMP/lgtm-ci-pnpm-store`, never
 `node_modules`. The install is pinned to it with `--store-dir`, which
 outranks a `store-dir` in the project's configuration, and later steps get
 `npm_config_store_dir` and `pnpm_config_store_dir`. Its key is
-`pnpm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
-followed by the hash of `pnpm-lock.yaml`; `pnpm store prune` runs before a
-save. `cache-mode` works as for npm.
+`pnpm-v1-<pnpm-version>-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+followed by the hash of `pnpm-lock.yaml`. The pnpm version is the one the
+action verified, and it is in the restore prefix too, so a store written by
+one pnpm version is never restored for another. `pnpm store prune` runs
+before a save. `cache-mode` works as for npm.
 
 For both managers, the cache directory must be a real directory directly
-inside `RUNNER_TEMP`. If it is a symlink, a file, or holds a symlink at its
-first two levels, the job fails with exit code 2 before the restore. The
-install, `pnpm store prune` and the cache save check it again, so a link
-planted later never sends writes into the checkout or archives it.
+inside `RUNNER_TEMP`. If it is a symlink or a file, or holds a symlink at
+any depth that resolves outside it or to nothing (absolute, relative
+`../..` or dangling), the job fails with exit code 2 before the restore.
+The check runs again right after the restore and before the install,
+`pnpm store prune` and the cache save, so a link restored from an archive
+or planted later never sends writes into the checkout or archives it.
+Links that stay inside the directory pass, as do pnpm's own project links
+under `v<N>/projects/`. A `RUNNER_TEMP` that is itself a symlink (`/var` on
+macOS) works. Windows runners are out of scope for the npm and pnpm caches:
+the check does not detect NTFS junctions.
 
 ## setup-rust
 

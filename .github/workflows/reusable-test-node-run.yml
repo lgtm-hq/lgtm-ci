@@ -1479,6 +1479,7 @@ jobs:
       # pnpm/action-setup can still settle on another version (devEngines,
       # say); fail before anything runs a pnpm the project did not pin.
       - name: Verify pnpm version
+        id: pnpm-version
         if: inputs.package-manager == 'pnpm'
         shell: bash
         env:
@@ -1493,6 +1494,8 @@ jobs:
         shell: bash
         env:
           STEP: ${{ inputs.package-manager }}-cache
+          # The version the step above verified; empty for npm.
+          PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
           NODE_VERSION: ${{ matrix.node-version }}
           OMIT_DEV: "false"
           IGNORE_SCRIPTS: "false"
@@ -1511,6 +1514,16 @@ jobs:
           path: ${{ steps.pm-cache.outputs.path }}
           key: ${{ steps.pm-cache.outputs.key }}
           restore-keys: ${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
+      # Right after the restore: an archive holding a symlink that leaves the
+      # directory must fail here, before any install (the action's or a
+      # later caller's) writes through it.
+      - name: Check restored dependency cache
+        if: steps.pm-cache.outputs.key != ''
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Check for a default-branch push
         id: default-branch-push
         if: steps.pm-cache.outputs.key != '' && inputs.cache-mode == 'read-write'

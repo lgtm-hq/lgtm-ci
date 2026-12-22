@@ -84,10 +84,29 @@ pm_install_flags() {
 	done
 }
 
-# packageManager value pnpm/action-setup may read: pnpm@ and an exact
-# version (no range, tag, flag or whitespace), with an optional integrity
-# suffix. BASH_REMATCH[1] is the version.
-readonly _PM_PNPM_SPEC='^pnpm@([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)(\+sha(256|512)\.[0-9A-Fa-f]+)?$'
+# An exact SemVer 2.0 version without build metadata: MAJOR.MINOR.PATCH with
+# no leading zeros, then an optional pre-release of dot-separated non-empty
+# identifiers, where a numeric one has no leading zero either. The brackets
+# list every character instead of using ranges, which some locales widen
+# beyond ASCII (a local LC_ALL=C is no fix: bash 5.3 on macOS then sometimes
+# returns non-zero from the function).
+_PM_ALNUM='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+_PM_NUM='(0|[123456789][0123456789]*)'
+_PM_SEMVER_ID="(${_PM_NUM}|[${_PM_ALNUM}-]*[${_PM_ALNUM:10}-][${_PM_ALNUM}-]*)"
+readonly _PM_SEMVER="${_PM_NUM}\.${_PM_NUM}\.${_PM_NUM}(-${_PM_SEMVER_ID}(\.${_PM_SEMVER_ID})*)?"
+readonly _PM_NAME_CHARS="[${_PM_ALNUM}_-]"
+unset _PM_ALNUM _PM_NUM _PM_SEMVER_ID
+
+# The whole packageManager value setup accepts, matched against jq's JSON
+# encoding of it, quotes included: pnpm@<exact version>, then optionally
+# +sha256.<64 hex> or +sha512.<128 hex>, in lower case. Corepack hashes the
+# download with the named algorithm and compares Node's hex digest, which is
+# lower case and exactly that long, so any other suffix could never verify.
+# In the JSON encoding a newline, tab or other control character is a
+# backslash escape, which nothing here allows; command substitution cannot
+# strip it first, and bash's =~ anchors $ only at the end of the string.
+# BASH_REMATCH[1] is the version.
+readonly _PM_PNPM_SPEC="^\"pnpm@(${_PM_SEMVER})(\+sha256\.[0123456789abcdef]{64}|\+sha512\.[0123456789abcdef]{128})?\"\$"
 
 # Print the exact pnpm version DIR/package.json declares in packageManager.
 # Returns 2 when packageManager is not pnpm@<exact version>, or when
@@ -97,9 +116,9 @@ readonly _PM_PNPM_SPEC='^pnpm@([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*
 # Usage: version=$(pm_pnpm_declared_version DIR) || exit $?
 pm_pnpm_declared_version() {
 	local manifest="${1:-.}/package.json" declared version
-	declared=$(jq -r '.packageManager | strings' "$manifest" 2>/dev/null || true)
+	declared=$(jq -c '.packageManager' "$manifest" 2>/dev/null || true)
 	if [[ ! "$declared" =~ $_PM_PNPM_SPEC ]]; then
-		echo "package-manager pnpm needs \"packageManager\": \"pnpm@<exact version>\" in ${manifest} (an optional +sha256. or +sha512. integrity suffix is allowed, a range, tag or flag is not); pnpm/action-setup reads the version there" >&2
+		echo "package-manager pnpm needs \"packageManager\": \"pnpm@<exact version>\" in ${manifest} (an optional +sha256.<64 hex> or +sha512.<128 hex> integrity suffix is allowed, a range, tag or flag is not); pnpm/action-setup reads the version there" >&2
 		return 2
 	fi
 	version="${BASH_REMATCH[1]}"
@@ -133,15 +152,20 @@ pm_pnpm_verify_version() {
 }
 
 # Check DIR, the runner-owned npm cache or pnpm store, before a cache restore,
-# install, prune or save uses it. DIR is made when missing; it must then be a
-# real directory (not a symlink) whose physical path is directly inside
-# RUNNER_TEMP's, with no symlink at its first two levels. A planted link would
-# otherwise send the restore, the install's writes and the saved archive into
-# the checkout or anywhere else. pnpm's own project links lie deeper (under
-# v<N>/projects/), so they pass.
+# install, prune or save uses it, and again right after the restore. DIR is
+# made when missing; it must then be a real directory (not a symlink) whose
+# physical path is directly inside RUNNER_TEMP's. Every symlink in the tree,
+# at any depth, must resolve to an existing path inside DIR's physical path:
+# one that leaves it (absolute or ../..) or points nowhere would send the
+# install's writes, and a later restore or save, into the checkout or
+# anywhere else. A link that stays inside (a pnpm global virtual store, say)
+# passes. The one exception is pnpm's project registry,
+# v<N>/projects/<name>, whose entries link to the project directories by
+# design and which pnpm only reads; nothing below them is walked.
+# Hardlinks, Windows junctions and a swap after the check are not covered.
 # Usage: pm_check_cache_dir DIR || exit $?
 pm_check_cache_dir() {
-	local dir="${1:?pm_check_cache_dir: directory required}" temp real link
+	local dir="${1:?pm_check_cache_dir: directory required}" temp real link rel target status=""
 	if ! temp=$(cd "${RUNNER_TEMP:?pm_check_cache_dir: RUNNER_TEMP is required}" 2>/dev/null && pwd -P); then
 		echo "RUNNER_TEMP is not a directory: ${RUNNER_TEMP}" >&2
 		return 2
@@ -157,10 +181,27 @@ pm_check_cache_dir() {
 		echo "cache directory ${dir} is a symlink, not a directory, or not directly inside RUNNER_TEMP; refusing to use it" >&2
 		return 2
 	fi
-	# A find that cannot read the tree fails closed too.
-	link=$(find "$dir" -mindepth 1 -maxdepth 2 -type l -print -quit 2>/dev/null) || link="unreadable entries"
-	if [[ -n "$link" ]]; then
-		echo "cache directory ${dir} contains a symlink (${link//[$'\r\n']/ }); refusing to use it" >&2
+	# find never prints an empty path, so an empty record marks the end of
+	# its list and the record after it is find's exit status: a tree it
+	# cannot read completely fails closed too.
+	while IFS= read -r -d '' link; do
+		if [[ -z "$link" ]]; then
+			IFS= read -r -d '' status || status=""
+			break
+		fi
+		rel="${link#"$dir"/}"
+		[[ "$rel" =~ ^v[0123456789]+/projects/${_PM_NAME_CHARS}+$ ]] && continue
+		if [[ ! -e "$link" ]] || ! target=$(realpath "$link" 2>/dev/null) ||
+			[[ "$target" != "$real" && "$target" != "$real"/* ]]; then
+			echo "cache directory ${dir} contains a symlink that leaves it or points nowhere (${link//[$'\r\n']/ }); refusing to use it" >&2
+			return 2
+		fi
+	done < <(
+		find "$dir" -mindepth 1 -type l -print0 2>/dev/null
+		printf '\0%s\0' "$?"
+	)
+	if [[ "$status" != 0 ]]; then
+		echo "cache directory ${dir} could not be read completely; refusing to use it" >&2
 		return 2
 	fi
 }

@@ -11,18 +11,23 @@
 # For validate: PACKAGE_MANAGER (bun, npm or pnpm), OMIT_DEV, IGNORE_SCRIPTS,
 #   CACHE_MODE. Any other value exits 2. With pnpm, WORKING_DIRECTORY's
 #   package.json must name an exact version in `packageManager`
-#   (pnpm@<version>, optionally +sha256./+sha512.<hex>), which
+#   (pnpm@<SemVer>, optionally +sha256.<64 hex>/+sha512.<128 hex>), which
 #   pnpm/action-setup reads, and any devEngines.packageManager must agree.
 # For pnpm-version (after pnpm/action-setup): WORKING_DIRECTORY. Exits 2
-#   unless `pnpm --version` there is the declared version.
+#   unless `pnpm --version` there is the declared version; sets the output
+#   version to it.
 # For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
-#   pnpm-lock.yaml. The store is fixed under RUNNER_TEMP and the install pins
-#   pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV for later
-#   caller installs. For pnpm-prune: PNPM_STORE_DIR.
-# For cache-check (just before the cache save): CACHE_DIR, RUNNER_TEMP.
+#   pnpm-lock.yaml and PNPM_VERSION the version pnpm-version verified, which
+#   goes into the key and restore prefix so a store written by one pnpm is
+#   never restored for another. The store is fixed under RUNNER_TEMP and the
+#   install pins pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV
+#   for later caller installs. For pnpm-prune: PNPM_STORE_DIR.
+# For cache-check (right after the restore, and just before the save):
+#   CACHE_DIR, RUNNER_TEMP.
 #   npm-cache, pnpm-cache, pnpm-prune and cache-check exit 2 when the cache
 #   directory is a symlink, not a real directory directly inside RUNNER_TEMP,
-#   or holds a symlink at its first two levels (pm_check_cache_dir).
+#   or holds a symlink at any depth that leaves it or dangles
+#   (pm_check_cache_dir).
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
@@ -83,7 +88,10 @@ pnpm-version)
 		echo "::error title=setup-node::${message}" >&2
 		exit 2
 	fi
-	echo "pnpm version: $(pm_pnpm_declared_version "${WORKING_DIRECTORY:-.}"), as packageManager declares"
+	# The pnpm on PATH reported exactly this version; the cache key uses it.
+	version=$(pm_pnpm_declared_version "${WORKING_DIRECTORY:-.}")
+	set_github_output version "$version"
+	echo "pnpm version: ${version}, as packageManager declares"
 	;;
 
 cache-check)
@@ -143,8 +151,17 @@ npm-cache | pnpm-cache)
 		exit 2
 	fi
 	# The install options are part of the key: jobs that differ only in an
-	# option never share an entry.
-	prefix="${manager}-v1-${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
+	# option never share an entry. So is the exact pnpm version, in the
+	# restore prefix too: a store one pnpm wrote is never restored for another.
+	prefix="${manager}-v1-"
+	if [[ "$manager" == pnpm ]]; then
+		if [[ ! "${PNPM_VERSION:-}" =~ ^${_PM_SEMVER}$ ]]; then
+			echo "::error title=setup-node::the pnpm cache key needs the verified pnpm version (PNPM_VERSION, an exact SemVer version), got '${PNPM_VERSION//[$'\r\n']/ }'" >&2
+			exit 2
+		fi
+		prefix+="${PNPM_VERSION}-"
+	fi
+	prefix+="${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
 	prefix+="-omit-dev-${OMIT_DEV:?}-ignore-scripts-${IGNORE_SCRIPTS:?}-"
 	set_github_output path "$cache_dir"
 	set_github_output prefix "$prefix"

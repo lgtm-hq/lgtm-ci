@@ -165,6 +165,7 @@ runs:
     # The action can still settle on another version (devEngines, say), so
     # check the pnpm on PATH in working-directory before anything runs it.
     - name: Verify pnpm version
+      id: pnpm-version
       if: inputs.package-manager == 'pnpm'
       shell: bash
       env:
@@ -178,6 +179,8 @@ runs:
       shell: bash
       env:
         STEP: ${{ inputs.package-manager }}-cache
+        # The version the step above verified; empty for npm.
+        PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
         NODE_VERSION: ${{ inputs.node-version }}
         OMIT_DEV: ${{ inputs.omit-dev }}
         IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
@@ -201,6 +204,16 @@ runs:
         key: ${{ steps.pm-cache.outputs.key }}
         restore-keys: ${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
 
+    # Right after the restore: an archive holding a symlink that leaves the
+    # directory must fail here, before any install (the action's or a
+    # later caller's) writes through it.
+    - name: Check restored dependency cache
+      if: steps.pm-cache.outputs.key != ''
+      shell: bash
+      env:
+        STEP: cache-check
+        CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
     - name: Check for a default-branch push
       id: default-branch-push
       if: steps.pm-cache.outputs.key != '' && inputs.cache-mode == 'read-write'

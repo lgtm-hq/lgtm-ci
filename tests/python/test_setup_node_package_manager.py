@@ -109,6 +109,7 @@ RESTORE = "Restore dependency cache"
 SAVE = "Save dependency cache"
 PRUNE = "Prune pnpm store"
 CHECK = "Check dependency cache directory"
+RECHECK = "Check restored dependency cache"
 VERIFY = "Verify pnpm version"
 BRANCH = "Check for a default-branch push"
 RESOLVE_KEY = "Resolve dependency cache key"
@@ -231,9 +232,12 @@ VALIDATE_NAME = "Validate package-manager inputs"
 @pytest.mark.parametrize(
     ("overrides", "tail"),
     [
-        ({}, ["restore-keys={prefix}", BRANCH, INSTALL, "{prune}", CHECK, SAVE]),
-        ({"cache-mode": "restore-only"}, ["restore-keys=", INSTALL]),
-        ({"install-dependencies": "false"}, ["restore-keys={prefix}", BRANCH]),
+        (
+            {},
+            ["restore-keys={prefix}", RECHECK, BRANCH, INSTALL, "{prune}", CHECK, SAVE],
+        ),
+        ({"cache-mode": "restore-only"}, ["restore-keys=", RECHECK, INSTALL]),
+        ({"install-dependencies": "false"}, ["restore-keys={prefix}", RECHECK, BRANCH]),
     ],
     ids=json.dumps,
 )
@@ -277,7 +281,13 @@ def test_pm_cache_saves_only_new_default_branch_entries(
 ) -> None:
     """Pull requests, exact hits and an empty lockfile hash never prune or save."""
     if keyed:
-        expected = [*_keyed(manager), f"restore-keys={manager}-v1-", BRANCH, INSTALL]
+        expected = [
+            *_keyed(manager),
+            f"restore-keys={manager}-v1-",
+            RECHECK,
+            BRANCH,
+            INSTALL,
+        ]
     else:
         expected = [VALIDATE_NAME, *SETUP[manager], RESOLVE_KEY, INSTALL]
     assert_that(pm_steps(manager, {}, outputs)).is_equal_to(expected)
@@ -314,6 +324,7 @@ def test_pm_cache_key_hashes_only_the_selected_lockfiles(
         {"STEP": "${{ inputs.package-manager }}-cache"},
         {"OMIT_DEV": "${{ inputs.omit-dev }}"},
         {"IGNORE_SCRIPTS": "${{ inputs.ignore-scripts }}"},
+        {"PNPM_VERSION": "${{ steps.pnpm-version.outputs.version }}"},
     )
 
 
@@ -350,6 +361,17 @@ def test_pnpm_version_is_verified_and_the_save_rechecks_the_cache() -> None:
         }
     )
     assert_that(verify["if"]).is_equal_to("inputs.package-manager == 'pnpm'")
+    # The key step reads the verified version from this step's output.
+    assert_that(verify["id"]).is_equal_to("pnpm-version")
+    assert_that(names.index(VERIFY)).is_less_than(names.index(RESOLVE_KEY))
+    # Right after the restore, before any install, the restored tree is checked.
+    assert_that(names.index(RECHECK)).is_equal_to(names.index(RESTORE) + 1)
+    (recheck,) = [step for step in steps if step["name"] == RECHECK]
+    assert_that(recheck["env"]).is_equal_to(
+        {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
+    )
+    assert_that(recheck["if"]).is_equal_to("steps.pm-cache.outputs.key != ''")
+    assert_that(recheck).does_not_contain_key("continue-on-error")
     assert_that(names.index(CHECK)).is_equal_to(names.index(SAVE) - 1)
     (check,) = [step for step in steps if step["name"] == CHECK]
     (save,) = [step for step in steps if step["name"] == SAVE]

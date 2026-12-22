@@ -18,8 +18,9 @@
 #                    and saves is the one npm writes to
 #
 # Either directory must be the runner-owned one setup-node.sh made under
-# RUNNER_TEMP: a symlink at it, or at its first two levels, exits 2 before
-# the manager runs, so the install never writes through a planted link.
+# RUNNER_TEMP: a symlink at it, or one at any depth inside it that leaves it
+# or dangles, exits 2 before the manager runs, so the install never writes
+# through a planted or restored link (pm_check_cache_dir).
 
 set -euo pipefail
 
