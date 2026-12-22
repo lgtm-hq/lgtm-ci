@@ -1,0 +1,31 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      runtime-dep:
+        specifier: file:vendor/runtime-dep
+        version: file:vendor/runtime-dep
+    devDependencies:
+      dev-dep:
+        specifier: file:vendor/dev-dep
+        version: file:vendor/dev-dep
+
+packages:
+
+  dev-dep@file:vendor/dev-dep:
+    resolution: {directory: vendor/dev-dep, type: directory}
+
+  runtime-dep@file:vendor/runtime-dep:
+    resolution: {directory: vendor/runtime-dep, type: directory}
+
+snapshots:
+
+  dev-dep@file:vendor/dev-dep: {}
+
+  runtime-dep@file:vendor/runtime-dep: {}

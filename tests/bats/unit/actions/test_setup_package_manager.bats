@@ -1,15 +1,16 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Check setup-package-manager.sh's named npm install options (#1835),
-# first against a recording npm mock, then with the real npm on an offline
-# fixture project, which proves --omit=dev and --ignore-scripts take effect
-# and that Bun is never called.
+# Purpose: Check setup-package-manager.sh's named npm and pnpm install options
+# (#1835, #1982), first against recording mocks, then with the real npm and
+# pnpm on offline fixture projects, which proves the options take effect,
+# that a stale pnpm lockfile is rejected and that Bun is never called.
 
 load "../../../helpers/common"
 load "../../../helpers/mocks"
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/setup-package-manager.sh"
 FIXTURE="${PROJECT_ROOT}/tests/fixtures/setup-node/npm-project"
+PNPM_FIXTURE="${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project"
 
 setup() {
 	setup_temp_dir
@@ -102,15 +103,41 @@ _calls() {
 	assert_output ""
 }
 
-@test "setup-package-manager: bun and pnpm reject npm-only options before installing" {
+@test "setup-package-manager: bun rejects the install options before installing" {
 	mock_command_record bun
-	mock_command_record pnpm
-	touch package.json bun.lock pnpm-lock.yaml
+	touch package.json bun.lock
 	_install bun true false
 	assert_failure 2
-	_install pnpm false true
+	_install bun false true
 	assert_failure 2
-	run bash -c 'cat "$1" "$2"' _ "$BATS_TEST_TMPDIR/mock_calls_bun" "$BATS_TEST_TMPDIR/mock_calls_pnpm"
+	run _calls bun
+	assert_output ""
+}
+
+@test "setup-package-manager: pnpm install receives each named option and the store as one argument" {
+	mock_command_record pnpm
+	mock_command_record bun
+	touch package.json pnpm-lock.yaml
+	_install pnpm true true
+	assert_success
+	_install pnpm false false
+	assert_success
+	run env PACKAGE_MANAGER=pnpm OMIT_DEV=true FROZEN_LOCKFILE=false \
+		PNPM_STORE_DIR="$BATS_TEST_TMPDIR/pinned store" NPM_CACHE_DIR=/ignored bash "$SCRIPT"
+	assert_success
+	run _calls pnpm
+	assert_output "install --frozen-lockfile --prod --ignore-scripts"$'\n'"install --frozen-lockfile"$'\n'"install --prod --store-dir=$BATS_TEST_TMPDIR/pinned store"
+	run _calls bun
+	assert_output ""
+}
+
+@test "setup-package-manager: a frozen pnpm install without pnpm-lock.yaml fails before pnpm runs" {
+	mock_command_record pnpm
+	touch package.json package-lock.json bun.lock
+	_install pnpm false false
+	assert_failure 1
+	assert_output "FROZEN_LOCKFILE=true requires pnpm-lock.yaml for pnpm install"
+	run _calls pnpm
 	assert_output ""
 }
 
@@ -194,4 +221,53 @@ _real_npm() {
 	assert_file_exists node_modules/runtime-dep/index.js
 	assert_dir_exists "$BATS_TEST_TMPDIR/pinned-cache/_logs"
 	assert_file_not_exists "$inherited"
+}
+
+# The real pnpm, offline: the fixture's file: dependencies resolve from the
+# fixture itself and the root postinstall leaves a marker when scripts run.
+# The fixture has no packageManager field, which a current pnpm would try to
+# download; setup-node checks that field before the install instead.
+_real_pnpm() {
+	command -v pnpm >/dev/null || skip "pnpm is not installed"
+	[[ -f package.json ]] || cp -R "$PNPM_FIXTURE/." .
+	mock_command_record bun
+	run env PACKAGE_MANAGER=pnpm OMIT_DEV="$1" IGNORE_SCRIPTS="$2" FROZEN_LOCKFILE=true \
+		PNPM_STORE_DIR="$BATS_TEST_TMPDIR/pnpm-store" npm_config_offline=true \
+		pnpm_config_offline=true npm_config_update_notifier=false bash "$SCRIPT"
+}
+
+@test "setup-package-manager: real pnpm honours --prod and --ignore-scripts" {
+	_real_pnpm true true
+	assert_success
+	assert_file_exists node_modules/runtime-dep/index.js
+	refute [ -e node_modules/dev-dep -o -L node_modules/dev-dep ]
+	assert_file_not_exists postinstall-ran
+	assert_dir_exists "$BATS_TEST_TMPDIR/pnpm-store"
+	run cmp pnpm-lock.yaml "$PNPM_FIXTURE/pnpm-lock.yaml"
+	assert_success
+	run _calls bun
+	assert_output ""
+}
+
+@test "setup-package-manager: real pnpm without options installs dev deps and runs scripts" {
+	_real_pnpm false false
+	assert_success
+	assert_file_exists node_modules/runtime-dep/index.js
+	assert_file_exists node_modules/dev-dep/index.js
+	assert_file_exists postinstall-ran
+	run cmp pnpm-lock.yaml "$PNPM_FIXTURE/pnpm-lock.yaml"
+	assert_success
+}
+
+@test "setup-package-manager: real pnpm rejects a lockfile that no longer matches package.json" {
+	command -v pnpm >/dev/null || skip "pnpm is not installed"
+	cp -R "$PNPM_FIXTURE/." .
+	jq 'del(.devDependencies)' package.json >package.json.new
+	mv package.json.new package.json
+	_real_pnpm false false
+	assert_failure
+	assert_output --partial "ERR_PNPM_OUTDATED_LOCKFILE"
+	refute [ -e node_modules/runtime-dep ]
+	run cmp pnpm-lock.yaml "$PNPM_FIXTURE/pnpm-lock.yaml"
+	assert_success
 }

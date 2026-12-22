@@ -117,3 +117,36 @@ def running_steps(
         if "id" in step:
             context.setdefault(outcome, "success")
         yield step, context
+
+
+def stub_hash_files(
+    expression: str,
+    present: set[str],
+) -> str:
+    """Replace each ``hashFiles(...)`` call with the hash the runner would give.
+
+    The stub hashes by file name: a call naming at least one of ``present``
+    becomes ``'hash:<names>'`` and any other call ``''``, as the runner
+    returns an empty string when no file matches.
+
+    Args:
+        expression: Expression text, without the ``${{ }}`` wrapper.
+        present: Lockfile names that exist in the working directory.
+
+    Returns:
+        The expression with every call replaced by a string literal.
+    """
+    out, start = [], 0
+    while (begin := expression.find("hashFiles(", start)) >= 0:
+        depth, end = 0, begin + len("hashFiles")
+        while True:
+            depth += {"(": 1, ")": -1}.get(expression[end], 0)
+            if depth == 0:
+                break
+            end += 1
+        call = expression[begin : end + 1]
+        names = sorted(name for name in present if f"/{name}'" in call)
+        out.append(expression[start:begin])
+        out.append(f"'hash:{','.join(names)}'" if names else "''")
+        start = end + 1
+    return "".join(out) + expression[start:]

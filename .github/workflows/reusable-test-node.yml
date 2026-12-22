@@ -1523,10 +1523,11 @@ jobs:
           node-version: ${{ matrix.node-version }}
           # Auto-detection reads the root package.json for every manager.
           # Its post step saves on a miss, so only the default can use it.
-          package-manager-cache: ${{ inputs.cache-mode == 'read-write' }}
+          # npm and pnpm use the split cache below instead.
+          package-manager-cache: ${{ inputs.cache-mode == 'read-write' && inputs.package-manager == 'bun' }}
       - name: Resolve setup-node npm cache
         id: npm-cache
-        if: inputs.cache-mode == 'restore-only'
+        if: inputs.cache-mode == 'restore-only' && inputs.package-manager == 'bun'
         shell: bash
         run: bash .lgtm-ci-tooling/scripts/ci/actions/resolve-npm-cache.sh
       - name: Restore npm cache
@@ -1552,6 +1553,39 @@ jobs:
           # the action reads the repo-root package.json unless told otherwise.
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.working-directory) }}
+      # npm download cache or pnpm store, in a runner-owned directory keyed
+      # on the selected manager's lockfile (docs/contract/package-managers.md).
+      - name: Resolve dependency cache key
+        id: pm-cache
+        if: (inputs.package-manager == 'npm' || inputs.package-manager == 'pnpm') && inputs.cache-mode != 'off'
+        shell: bash
+        env:
+          STEP: ${{ inputs.package-manager }}-cache
+          NODE_VERSION: ${{ matrix.node-version }}
+          OMIT_DEV: "false"
+          IGNORE_SCRIPTS: "false"
+          CACHE_DEPENDENCY_HASH: ${{ inputs.package-manager == 'pnpm'
+            && hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory))
+            || inputs.package-manager == 'npm' && hashFiles(format('{0}/package-lock.json', inputs.working-directory),
+            format('{0}/npm-shrinkwrap.json', inputs.working-directory)) || '' }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Restore dependency cache
+        id: pm-restore
+        if: steps.pm-cache.outputs.key != ''
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
+          restore-keys: ${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
+      - name: Check for a default-branch push
+        id: default-branch-push
+        if: steps.pm-cache.outputs.key != '' && inputs.cache-mode == 'read-write'
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/default-branch-push.sh
       - name: Get bun cache directory
         if: inputs.package-manager == 'bun' && inputs.cache-mode != 'off'
         id: bun-cache
@@ -1587,7 +1621,30 @@ jobs:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           FROZEN_LOCKFILE: "true"
+          NPM_CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-package-manager.sh
+      # Only a successful default-branch push saves; pull requests restore only.
+      - name: Prune pnpm store
+        if: >-
+          inputs.package-manager == 'pnpm'
+          && steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          STEP: pnpm-prune
+          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Save dependency cache
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
       - name: Run pre-test command
         if: inputs.pre-test-command != ''
         shell: bash

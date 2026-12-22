@@ -23,7 +23,7 @@
 ## Inputs
 
 - `job-name` (string, required) — GitHub check name for the Playwright E2E job
-- `test-command` (string, optional, default `"npx playwright test"`) — Base Playwright CLI command (filters project/grep are appended). Default: npx playwright test
+- `test-command` (string, optional, default `""`) — Base Playwright CLI command (filters project/grep are appended). Empty (default) runs the installed CLI through package-manager: npx --no-install, bun x --no-install or pnpm exec playwright test.
 - `project` (string, optional, default `""`) — Playwright --project filter (e.g. chromium, smoke)
 - `grep` (string, optional, default `""`) — Playwright --grep filter (e.g. @smoke, @a11y)
 - `node-version` (string, optional, default `"22"`) — Node.js version to use

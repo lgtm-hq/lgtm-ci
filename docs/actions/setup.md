@@ -118,13 +118,13 @@ is restored.
 
 ## setup-node
 
-Setup Node.js with [bun](https://bun.sh) (default) or npm.
+Setup Node.js with [bun](https://bun.sh) (default), npm or pnpm.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
   with:
     node-version: "22" # optional, default: 22
-    package-manager: "bun" # optional, bun (default) or npm
+    package-manager: "bun" # optional, bun (default), npm or pnpm
     cache: "true" # optional, default: true
     install-dependencies: "true" # optional, default: true
     frozen-lockfile: "true" # optional, default: true
@@ -132,7 +132,7 @@ Setup Node.js with [bun](https://bun.sh) (default) or npm.
 
 Omit `bun-version` to use the Renovate-managed action default.
 
-**Outputs:** `node-version`, `bun-version` (empty with npm), `cache-hit`.
+**Outputs:** `node-version`, `bun-version` (empty with npm and pnpm), `cache-hit`.
 
 By default, the action runs `bun install --frozen-lockfile` when `working-directory`
 contains `bun.lock` or `bun.lockb`. With only `package.json` or with
@@ -181,6 +181,33 @@ new entry only after a successful install on a push to the default branch;
 `restore-only` restores the exact key and never saves; `"off"` and
 `cache: "false"` skip it. See the
 [package-manager contract](../contract/package-managers.md).
+
+### pnpm
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
+  with:
+    package-manager: "pnpm"
+    omit-dev: "true" # optional, default: false -> pnpm install --prod
+    ignore-scripts: "true" # optional, default: false -> --ignore-scripts
+    cache-mode: "read-write" # optional: read-write, restore-only or off
+```
+
+With `package-manager: pnpm` the action never installs Bun. pnpm comes from
+the SHA-pinned `pnpm/action-setup`, at the version that `packageManager`
+names in `working-directory`'s `package.json` (for example
+`"packageManager": "pnpm@10.12.1"`); without it the first step fails with
+exit code 2. The install runs `pnpm install --frozen-lockfile` and fails
+without `pnpm-lock.yaml` or when the lockfile no longer matches
+`package.json`; with `frozen-lockfile: "false"` it runs `pnpm install`.
+
+The cache holds the pnpm store in `$RUNNER_TEMP/lgtm-ci-pnpm-store`, never
+`node_modules`. The install is pinned to it with `--store-dir`, which
+outranks a `store-dir` in the project's configuration, and later steps get
+`npm_config_store_dir` and `pnpm_config_store_dir`. Its key is
+`pnpm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+followed by the hash of `pnpm-lock.yaml`; `pnpm store prune` runs before a
+save. `cache-mode` works as for npm.
 
 ## setup-rust
 

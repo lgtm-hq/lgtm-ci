@@ -387,16 +387,23 @@ _flags() {
 	done
 }
 
-@test "pm_install_flags: bun and pnpm reject a true option instead of ignoring it" {
-	local manager
-	for manager in bun pnpm; do
-		_flags "$manager" true false
-		assert_failure 2
-		assert_output "omit-dev is supported with package-manager npm only, not $manager"
-		_flags "$manager" false true
-		assert_failure 2
-		assert_output "ignore-scripts is supported with package-manager npm only, not $manager"
-	done
+@test "pm_install_flags: pnpm maps omit-dev to --prod and ignore-scripts to itself (#1982)" {
+	_flags pnpm true true
+	assert_success
+	assert_output "<--prod><--ignore-scripts>"
+	_flags pnpm false true
+	assert_output "<--ignore-scripts>"
+	_flags pnpm true false
+	assert_output "<--prod>"
+}
+
+@test "pm_install_flags: bun rejects a true option instead of ignoring it" {
+	_flags bun true false
+	assert_failure 2
+	assert_output "omit-dev is supported with package-manager npm or pnpm, not bun"
+	_flags bun false true
+	assert_failure 2
+	assert_output "ignore-scripts is supported with package-manager npm or pnpm, not bun"
 }
 
 @test "pm_install_flags: an unknown manager fails like pm_require" {

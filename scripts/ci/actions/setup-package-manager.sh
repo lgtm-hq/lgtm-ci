@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Install JavaScript dependencies for reusable workflows.
 #
-# Optional named options (npm only, "true" or "false", default false):
-#   OMIT_DEV       - add --omit=dev
+# Optional named options (npm and pnpm, "true" or "false", default false):
+#   OMIT_DEV       - add --omit=dev (npm) or --prod (pnpm)
 #   IGNORE_SCRIPTS - add --ignore-scripts
+#
+# Optional (pnpm only):
+#   PNPM_STORE_DIR - pin pnpm's store to this directory with --store-dir,
+#                    which outranks a project .npmrc `store-dir`, so the
+#                    directory setup-node restores and saves is the store
 #
 # Optional (npm only):
 #   NPM_CACHE_DIR  - pin npm's download cache to this directory, overriding
@@ -71,13 +76,16 @@ npm)
 	fi
 	;;
 pnpm)
+	if [[ -n "${PNPM_STORE_DIR:-}" ]]; then
+		PM_INSTALL_FLAGS+=("--store-dir=$PNPM_STORE_DIR")
+	fi
 	if [[ "$FROZEN_LOCKFILE" == "true" && -f "pnpm-lock.yaml" ]]; then
-		pnpm install --frozen-lockfile
+		pnpm install --frozen-lockfile ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
 	elif [[ "$FROZEN_LOCKFILE" == "true" ]]; then
 		echo "FROZEN_LOCKFILE=true requires pnpm-lock.yaml for pnpm install" >&2
 		exit 1
 	elif [[ -f "package.json" ]]; then
-		pnpm install
+		pnpm install ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
 	else
 		echo "No package.json found, skipping pnpm install"
 	fi

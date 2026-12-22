@@ -119,14 +119,21 @@ _tooling_sparse_cone_ok() {
 	assert_success
 }
 
-@test "reusable-test-e2e-playwright: default test-command is npx playwright test" {
+# Empty means the package-manager launcher (#1982); every step that runs the
+# Playwright CLI gets the manager.
+@test "reusable-test-e2e-playwright: default test-command is empty and the CLI steps get package-manager" {
 	run awk '
 		/^      test-command:/ { in_input = 1 }
 		in_input && /^      [a-zA-Z0-9_-]+:/ && !/^      test-command:/ { in_input = 0 }
-		in_input && /default: "npx playwright test"/ { found = 1 }
+		in_input && /default: ""/ { found = 1 }
 		END { exit !found }
 	' "$WORKFLOW"
 	assert_success
+	local step
+	for step in cache-key install-browsers run; do
+		run grep -A1 "STEP: ${step}$" "$WORKFLOW"
+		assert_output --partial 'PACKAGE_MANAGER: ${{ inputs.package-manager }}'
+	done
 }
 
 # -----------------------------------------------------------------------------

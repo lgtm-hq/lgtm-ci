@@ -2068,7 +2068,7 @@ entries:
     permissions:
       contents: read
     runners: []
-    package-managers: [bun, npm]
+    package-managers: [bun, npm, pnpm]
     prerequisites: []
     limitations: []
 

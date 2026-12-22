@@ -132,7 +132,8 @@ _check_deps() {
 
 _validate() {
 	run env STEP=validate PACKAGE_MANAGER="$1" OMIT_DEV="${2-false}" \
-		IGNORE_SCRIPTS="${3-false}" CACHE_MODE="${4:-read-write}" bash "$SCRIPT"
+		IGNORE_SCRIPTS="${3-false}" CACHE_MODE="${4:-read-write}" \
+		WORKING_DIRECTORY="${5:-.}" bash "$SCRIPT"
 }
 
 @test "setup-node: validate accepts the defaults and every npm option" {
@@ -147,12 +148,12 @@ _validate() {
 	done
 }
 
-@test "setup-node: validate rejects auto, pnpm, an empty and an unknown manager with exit 2" {
+@test "setup-node: validate rejects auto, an empty and an unknown manager with exit 2" {
 	local manager
-	for manager in auto pnpm "" yarn "npm --registry=x"; do
+	for manager in auto "" yarn "npm --registry=x" "pnpm --prod"; do
 		_validate "$manager"
 		assert_failure 2
-		assert_output "::error title=setup-node::package-manager must be bun or npm, got '$manager'; it is never inferred"
+		assert_output "::error title=setup-node::package-manager must be bun, npm or pnpm, got '$manager'; it is never inferred"
 	done
 	run cat "$BATS_TEST_TMPDIR/mock_calls_bun"
 	assert_output ""
@@ -176,16 +177,44 @@ _validate() {
 	assert_output "::error title=setup-node::ignore-scripts must be true or false, got: "
 }
 
-@test "setup-node: validate rejects npm-only options and cache modes for bun" {
+@test "setup-node: validate rejects install options and cache modes for bun" {
 	_validate bun true
 	assert_failure 2
-	assert_output "::error title=setup-node::omit-dev is supported with package-manager npm only, not bun"
+	assert_output "::error title=setup-node::omit-dev is supported with package-manager npm or pnpm, not bun"
 	_validate bun false true
 	assert_failure 2
-	assert_output --partial "ignore-scripts is supported with package-manager npm only"
+	assert_output --partial "ignore-scripts is supported with package-manager npm or pnpm"
 	_validate bun false false off
 	assert_failure 2
-	assert_output "::error title=setup-node::cache-mode off needs package-manager npm; use cache: false for bun"
+	assert_output "::error title=setup-node::cache-mode off needs package-manager npm or pnpm; use cache: false for bun"
+}
+
+# pnpm (#1982): pnpm/action-setup reads the version from packageManager in
+# the working directory's package.json, so validation checks it is there.
+@test "setup-node: validate accepts pnpm with every option when packageManager names pnpm" {
+	mkdir -p site
+	printf '{"packageManager": "pnpm@10.12.1"}\n' >site/package.json
+	local mode
+	for mode in read-write restore-only off; do
+		_validate pnpm true true "$mode" site
+		assert_success
+		assert_output ""
+	done
+}
+
+@test "setup-node: validate rejects pnpm without a pnpm packageManager with exit 2" {
+	mkdir -p site
+	local manifest
+	for manifest in '{}' '{"packageManager": "npm@10.0.0"}' '{"packageManager": "pnpm@"}' \
+		'{"packageManager": ["pnpm@10"]}' 'not json'; do
+		printf '%s\n' "$manifest" >site/package.json
+		_validate pnpm false false read-write site
+		assert_failure 2
+		assert_output "::error title=setup-node::package-manager pnpm needs \"packageManager\": \"pnpm@<version>\" in site/package.json; pnpm/action-setup reads the version there"
+	done
+	rm site/package.json
+	_validate pnpm false false read-write site
+	assert_failure 2
 }
 
 @test "setup-node: validate rejects an unknown cache-mode with exit 2" {
@@ -195,7 +224,7 @@ _validate() {
 }
 
 _npm_cache() {
-	run env STEP=npm-cache RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
+	run env STEP="${4:-npm}-cache" RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
 		RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" \
 		OMIT_DEV="$1" IGNORE_SCRIPTS="$2" CACHE_DEPENDENCY_HASH="$3" bash "$SCRIPT"
 }
@@ -285,4 +314,73 @@ OUT
 	assert_output ""
 	run cat "$GITHUB_ENV"
 	assert_output ""
+}
+
+# pnpm store cache (#1982)
+# =============================================================================
+
+@test "setup-node: the pnpm cache key isolates each option and never matches an npm key" {
+	mock_command_record pnpm
+	_npm_cache false false lockhash pnpm
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "$(
+		cat <<OUT
+path=$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store
+prefix=pnpm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-
+key=pnpm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash
+OUT
+	)"
+	local keys=() options manager
+	for manager in npm pnpm; do
+		for options in "false false" "true false" "false true" "true true"; do
+			: >"$GITHUB_OUTPUT"
+			# shellcheck disable=SC2086 # two words on purpose
+			_npm_cache $options lockhash "$manager"
+			keys+=("$(grep '^key=' "$GITHUB_OUTPUT")")
+		done
+	done
+	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${keys[@]}"
+	assert_output --regexp '^ *8$'
+	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
+	assert_output ""
+}
+
+@test "setup-node: no pnpm lockfile hash warns and emits no cache key" {
+	_npm_cache false false "" pnpm
+	assert_success
+	assert_output "::warning title=setup-node::no pnpm-lock.yaml in working-directory; pnpm cache skipped"
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+	run cat "$GITHUB_ENV"
+	assert_output ""
+}
+
+# A later caller install (install-dependencies: "false") must use the
+# restored store. pnpm up to 10 reads npm_config_*, later ones pnpm_config_*.
+@test "setup-node: the pnpm cache exports the store for later caller installs" {
+	_npm_cache false false lockhash pnpm
+	assert_success
+	local pinned="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	run cat "$GITHUB_ENV"
+	assert_output "npm_config_store_dir=$pinned"$'\n'"pnpm_config_store_dir=$pinned"
+	command -v pnpm >/dev/null || skip "pnpm is not installed"
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project/." .
+	local exports=()
+	mapfile -t exports <"$GITHUB_ENV"
+	run env "${exports[@]}" pnpm store path
+	assert_success
+	assert_output --partial "$pinned/"
+}
+
+@test "setup-node: pnpm-prune prunes the pinned store and only warns on failure" {
+	mock_command_record pnpm
+	run env STEP=pnpm-prune PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store dir" bash "$SCRIPT"
+	assert_success
+	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
+	assert_output "store prune --store-dir $BATS_TEST_TMPDIR/store dir"
+	mock_command_record pnpm "" 1
+	run env STEP=pnpm-prune PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store" bash "$SCRIPT"
+	assert_success
+	assert_output --partial "::warning title=setup-node::pnpm store prune failed"
 }

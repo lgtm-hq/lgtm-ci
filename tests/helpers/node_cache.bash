@@ -44,8 +44,12 @@ for step in steps:
 for manager in ("npm", "pnpm", "bun", "yarn"):
     for mode in ("read-write", "restore-only", "off"):
         for npm_key in ("", "exact"):
+            # The npm and pnpm split cache (#1982) keys on the same toggle; a
+            # default-branch push is the only event that may save.
             context = {"inputs.package-manager": manager, "inputs.cache-mode": mode,
                        "steps.npm-cache.outputs.key": npm_key, "inputs.coverage": True,
+                       "steps.pm-cache.outputs.key": npm_key,
+                       "steps.default-branch-push.outputs.default-branch-push": "true",
                        "inputs.upload-pages-coverage-html": True}
             active = []
             for step in steps:
@@ -53,10 +57,14 @@ for manager in ("npm", "pnpm", "bun", "yarn"):
                 name = step["name"]
                 if not (action.startswith("actions/cache") or action in
                         ("actions/setup-node", "oven-sh/setup-bun", "pnpm/action-setup")
-                        or name == "Install dependencies" or step.get("id") in
-                        ("npm-cache", "bun-cache")):
+                        or name in ("Install dependencies", "Prune pnpm store")
+                        or step.get("id") in
+                        ("npm-cache", "bun-cache", "pm-cache", "default-branch-push")):
                     continue
                 if not evaluate(step.get("if", "true"), context):
+                    # A skipped step sets no outputs for the steps after it.
+                    prefix = f"steps.{step.get('id')}.outputs."
+                    context = {k: v for k, v in context.items() if not k.startswith(prefix)}
                     continue
                 args = step.get("with", {})
                 if action == "actions/setup-node":
@@ -69,6 +77,8 @@ for manager in ("npm", "pnpm", "bun", "yarn"):
                     active.append("pnpm-cache=" + args["cache"])
                 elif action.startswith("actions/cache"):
                     active.append(action + "/" + name.split()[1])
+                elif name == "Prune pnpm store":
+                    active.append("prune")
                 elif name == "Install dependencies":
                     env = step["env"]
                     active.append("install=" + render(env["PACKAGE_MANAGER"], context)
@@ -87,6 +97,10 @@ PY
 Restore npm cache key path
 ${{ steps.npm-cache.outputs.path }}
 ${{ steps.npm-cache.outputs.key }}
+Restore dependency cache key path restore-keys
+${{ steps.pm-cache.outputs.path }}
+${{ steps.pm-cache.outputs.key }}
+${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
 Cache bun dependencies key path restore-keys
 ${{ steps.bun-cache.outputs.dir }}
 ${{ inputs.working-directory }}/node_modules
@@ -97,15 +111,18 @@ Restore bun dependencies key path
 ${{ steps.bun-cache.outputs.dir }}
 ${{ inputs.working-directory }}/node_modules
 bun-${{ runner.os }}-${{ matrix.node-version }}-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
+Save dependency cache key path
+${{ steps.pm-cache.outputs.path }}
+${{ steps.pm-cache.outputs.key }}
 KEYS
 	)"
 	refute_output --partial 'unexpected setup'
-	local manager key install setup write restore npm
+	local manager key install setup write restore npm pm rw ro save prune
 	for manager in npm pnpm bun yarn; do
 		install="install=$manager/true"
-		setup="" write="" restore=""
+		setup="" write="" restore="" prune=""
 		case "$manager" in
-		pnpm) setup=" pnpm-cache=false" ;;
+		pnpm) setup=" pnpm-cache=false" prune=" prune" ;;
 		bun)
 			setup=" bun-no-cache=True"
 			write=" bun-no-cache=False bun-cache actions/cache/bun"
@@ -113,10 +130,28 @@ KEYS
 			;;
 		esac
 		for key in none exact; do
-			npm=""
-			if [[ "$key" == exact ]]; then npm=" actions/cache/restore/npm"; fi
-			assert_line "$manager read-write $key node=True${write:-$setup} $install"
-			assert_line "$manager restore-only $key node=False npm-cache$npm$setup$restore $install"
+			# Bun keeps setup-node's own npm cache and its restore-only
+			# resolver; npm and pnpm use the split dependency cache instead.
+			npm="" pm="" rw="" ro="" save=""
+			if [[ "$manager" == bun ]]; then
+				rw=" node=True" ro=" node=False npm-cache"
+				if [[ "$key" == exact ]]; then ro+=" actions/cache/restore/npm"; fi
+			else
+				rw=" node=False" ro=" node=False"
+			fi
+			if [[ "$manager" == npm || "$manager" == pnpm ]]; then
+				pm=" pm-cache"
+				if [[ "$key" == exact ]]; then
+					pm+=" actions/cache/restore/dependency"
+					save="$prune actions/cache/save/dependency"
+				fi
+			fi
+			if [[ "$key" == exact && -n "$save" ]]; then
+				assert_line "$manager read-write $key${rw}${setup}${pm} default-branch-push${write} $install${save}"
+			else
+				assert_line "$manager read-write $key${rw}${write:-$setup}${pm} $install"
+			fi
+			assert_line "$manager restore-only $key${ro}$setup${pm}$restore $install"
 			assert_line "$manager off $key node=False$setup $install"
 		done
 	done

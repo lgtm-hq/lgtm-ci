@@ -17,7 +17,11 @@
 #   BROWSER_CACHE_HIT - true when the browser cache restored its exact key
 #                          (install-browsers skips the download, #1433)
 #   BROWSER_CACHE_PATH - the cache-key step's cache-path (install-browsers, #1659)
-#   TEST_COMMAND - Base CLI command (default: npx playwright test)
+#   PACKAGE_MANAGER - bun | npm (default) | pnpm: launches the installed
+#                     Playwright CLI through pm_exec_argv (cache-key,
+#                     install-browsers, and run without TEST_COMMAND)
+#   TEST_COMMAND - Base CLI command (default: the manager's `playwright test`,
+#                  e.g. npx --no-install playwright test)
 #   PROJECT - Playwright --project filter
 #   GREP - Playwright --grep filter
 #   REPORTERS - Comma-separated reporter set passed as ONE --reporter flag
@@ -48,6 +52,11 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/testing.sh"
 # shellcheck source=../lib/testing/playwright_install_step.sh
 source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
+# shellcheck source=../lib/node/pm.sh
+source "$SCRIPT_DIR/../lib/node/pm.sh"
+
+# The workflow always names the manager; npm keeps direct callers working.
+: "${PACKAGE_MANAGER:=npm}"
 
 trim() {
 	local value="$1"
@@ -60,8 +69,9 @@ trim() {
 # and the exit status; the Ubuntu minimum check keeps its first-line lookup.
 playwright_version_output() {
 	local working_directory="$1"
-	command -v npx >/dev/null 2>&1 || return 0
-	(cd "$working_directory" && npx --no-install playwright --version 2>/dev/null)
+	pm_exec_argv playwright --version || return $?
+	command -v "${PM_EXEC_ARGV[0]}" >/dev/null 2>&1 || return 0
+	(cd "$working_directory" && "${PM_EXEC_ARGV[@]}" 2>/dev/null)
 }
 
 # Resolve the @playwright/test version: the installed one, else the
@@ -248,7 +258,8 @@ install-browsers)
 	log_info "Installing Playwright browsers (${browsers})..."
 
 	# System packages go through the shared apt helper (#1432).
-	playwright_install_browsers "$browsers" npx playwright
+	pm_exec_argv playwright || exit $?
+	playwright_install_browsers "$browsers" "${PM_EXEC_ARGV[@]}"
 	# true only when the browser cache may be saved (#1659).
 	set_github_output "browsers-ready" "$PLAYWRIGHT_BROWSERS_READY"
 
@@ -257,7 +268,12 @@ install-browsers)
 
 run)
 	: "${WORKING_DIRECTORY:=.}"
-	: "${TEST_COMMAND:=npx playwright test}"
+	# Empty or blank means the manager's own launcher.
+	if [[ -z "$(trim "${TEST_COMMAND:-}")" ]]; then
+		# Shell-quoted: the command is re-parsed by bash -c below.
+		pm_exec_argv playwright test || exit $?
+		TEST_COMMAND="$(printf '%q ' "${PM_EXEC_ARGV[@]}")"
+	fi
 	: "${PROJECT:=}"
 	: "${GREP:=}"
 	: "${REPORTERS:=list,json,junit,html}"
@@ -275,11 +291,6 @@ run)
 	# Pre-run validation failures still publish exit-code=1: the workflow's
 	# run step is continue-on-error and the final verdict step re-raises only
 	# a non-empty, non-zero exit-code, so exiting without it left the job green.
-	if [[ -z "$test_command" ]]; then
-		echo "::error::TEST_COMMAND must not be empty" >&2
-		set_github_output "exit-code" "1"
-		exit 1
-	fi
 	if [[ ! -d "$working_directory" ]]; then
 		github_annotation "::error::Working directory does not exist: ${working_directory}" >&2
 		set_github_output "exit-code" "1"

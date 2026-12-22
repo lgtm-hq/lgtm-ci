@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Setup Node.js environment with bun, or validate and key npm (#1835)
+# Purpose: Setup Node.js environment with bun, or validate and key npm and pnpm (#1835, #1982)
 #
 # Required environment variables:
 #   STEP - Which step to run: validate, node-version, bun-version, bun-cache,
-#          npm-cache, or deps (deps is the Bun install; npm installs through
-#          setup-package-manager.sh)
+#          npm-cache, pnpm-cache, pnpm-prune, or deps (deps is the Bun
+#          install; npm and pnpm install through setup-package-manager.sh)
 #   FROZEN_LOCKFILE - Whether to use --frozen-lockfile (for deps step)
 #
-# For validate: PACKAGE_MANAGER (bun or npm), OMIT_DEV, IGNORE_SCRIPTS,
-#   CACHE_MODE. Any other value exits 2.
+# For validate: PACKAGE_MANAGER (bun, npm or pnpm), OMIT_DEV, IGNORE_SCRIPTS,
+#   CACHE_MODE. Any other value exits 2. With pnpm, WORKING_DIRECTORY's
+#   package.json must name the version in `packageManager` (pnpm@<version>),
+#   which pnpm/action-setup reads.
+# For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
+#   pnpm-lock.yaml. The store is fixed under RUNNER_TEMP and the install pins
+#   pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV for later
+#   caller installs. For pnpm-prune: PNPM_STORE_DIR.
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
@@ -33,17 +39,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/node/pm.sh"
 case "$STEP" in
 validate)
 	case "${PACKAGE_MANAGER:-}" in
-	bun | npm) ;;
+	bun | npm | pnpm) ;;
 	*)
-		echo "::error title=setup-node::package-manager must be bun or npm, got '${PACKAGE_MANAGER:-}'; it is never inferred" >&2
+		echo "::error title=setup-node::package-manager must be bun, npm or pnpm, got '${PACKAGE_MANAGER:-}'; it is never inferred" >&2
 		exit 2
 		;;
 	esac
 	case "${CACHE_MODE:-}" in
 	read-write) ;;
 	restore-only | off)
-		if [[ "$PACKAGE_MANAGER" != npm ]]; then
-			echo "::error title=setup-node::cache-mode ${CACHE_MODE} needs package-manager npm; use cache: false for bun" >&2
+		if [[ "$PACKAGE_MANAGER" == bun ]]; then
+			echo "::error title=setup-node::cache-mode ${CACHE_MODE} needs package-manager npm or pnpm; use cache: false for bun" >&2
 			exit 2
 		fi
 		;;
@@ -55,6 +61,14 @@ validate)
 	if ! message=$(pm_install_flags 2>&1); then
 		echo "::error title=setup-node::${message}" >&2
 		exit 2
+	fi
+	if [[ "$PACKAGE_MANAGER" == pnpm ]]; then
+		manifest="${WORKING_DIRECTORY:-.}/package.json"
+		declared=$(jq -r '.packageManager | strings' "$manifest" 2>/dev/null || true)
+		if [[ "$declared" != pnpm@?* ]]; then
+			echo "::error title=setup-node::package-manager pnpm needs \"packageManager\": \"pnpm@<version>\" in ${manifest}; pnpm/action-setup reads the version there" >&2
+			exit 2
+		fi
 	fi
 	;;
 
@@ -86,26 +100,44 @@ bun-cache)
 	fi
 	;;
 
-npm-cache)
+npm-cache | pnpm-cache)
+	manager="${STEP%-cache}"
 	if [[ -z "${CACHE_DEPENDENCY_HASH:-}" ]]; then
-		echo "::warning title=setup-node::no package-lock.json or npm-shrinkwrap.json in working-directory; npm cache skipped"
+		lockfiles="package-lock.json or npm-shrinkwrap.json"
+		[[ "$manager" == pnpm ]] && lockfiles="pnpm-lock.yaml"
+		echo "::warning title=setup-node::no ${lockfiles} in working-directory; ${manager} cache skipped"
 		exit 0
 	fi
-	# A runner-owned directory, not `npm config get cache`: a project
-	# .npmrc with `cache=node_modules` would otherwise make a default-branch
-	# save archive node_modules. setup-package-manager.sh pins npm to it.
+	# A runner-owned directory, not `npm config get cache` or `pnpm store
+	# path`: a project .npmrc with `cache=node_modules` or `store-dir=...`
+	# would otherwise make a default-branch save archive the installed tree.
+	# setup-package-manager.sh pins the manager to it.
 	cache_dir="${RUNNER_TEMP:?}/lgtm-ci-npm-cache"
+	[[ "$manager" == pnpm ]] && cache_dir="${RUNNER_TEMP}/lgtm-ci-pnpm-store"
 	# The install options are part of the key: jobs that differ only in an
 	# option never share an entry.
-	prefix="npm-v1-${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
+	prefix="${manager}-v1-${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
 	prefix+="-omit-dev-${OMIT_DEV:?}-ignore-scripts-${IGNORE_SCRIPTS:?}-"
 	set_github_output path "$cache_dir"
 	set_github_output prefix "$prefix"
 	set_github_output key "${prefix}${CACHE_DEPENDENCY_HASH}"
 	# Later job steps get the directory too. GITHUB_ENV cannot unset an
-	# inherited NPM_CONFIG_CACHE, so both spellings carry the same value.
-	set_github_env npm_config_cache "$cache_dir"
-	set_github_env NPM_CONFIG_CACHE "$cache_dir"
+	# inherited variable, so every spelling carries the same value.
+	if [[ "$manager" == npm ]]; then
+		set_github_env npm_config_cache "$cache_dir"
+		set_github_env NPM_CONFIG_CACHE "$cache_dir"
+	else
+		set_github_env npm_config_store_dir "$cache_dir"
+		set_github_env pnpm_config_store_dir "$cache_dir"
+	fi
+	;;
+
+pnpm-prune)
+	# Drop packages no project references any more, so a saved store does
+	# not grow with every lockfile change. A failed prune only skips that.
+	if ! pnpm store prune --store-dir "${PNPM_STORE_DIR:?}"; then
+		echo "::warning title=setup-node::pnpm store prune failed; saving the store unpruned"
+	fi
 	;;
 
 deps)

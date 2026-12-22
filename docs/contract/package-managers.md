@@ -42,8 +42,8 @@ are in [Python on the runner](python.md).
 ## Install options
 
 - **Named booleans only.** Options are `true`/`false` inputs with a default of
-  `false`, such as `omit-dev` (`npm ci --omit=dev`) and `ignore-scripts`
-  (`--ignore-scripts`). There is no free-form argument input: raw arguments
+  `false`, such as `omit-dev` (`npm ci --omit=dev`, `pnpm install --prod`)
+  and `ignore-scripts` (`--ignore-scripts`). There is no free-form argument input: raw arguments
   would let a caller pass a registry, a config file or a script. Any other
   value exits 2.
 - **Arrays, not strings.** Scripts build install arguments in a Bash array
@@ -67,7 +67,7 @@ are in [Python on the runner](python.md).
   | Manager | Cached path                         | Key                                                                    |
   | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
   | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
-  | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
+  | pnpm    | `$RUNNER_TEMP/lgtm-ci-pnpm-store`   | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
   | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `$RUNNER_TEMP/lgtm-ci-poetry-cache` | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
@@ -76,7 +76,10 @@ are in [Python on the runner](python.md).
   archive the installed tree. The install is pinned to the cached path
   with `--cache`, which outranks every `.npmrc` and an inherited
   `NPM_CONFIG_CACHE`. Both spellings of the variable go to `GITHUB_ENV`, so
-  a later caller install uses the restored path too. Pipenv gets
+  a later caller install uses the restored path too. pnpm gets
+  `--store-dir` the same way, which outranks a project `store-dir`, and
+  `npm_config_store_dir` (pnpm 10 and older) and `pnpm_config_store_dir`
+  (newer) go to `GITHUB_ENV`; `pnpm store prune` runs before a save. Pipenv gets
   `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR` inside its cached path on every
   call, overriding any job value; both go to `GITHUB_ENV` when the cache
   is restored, as npm's do. Poetry gets `POETRY_CACHE_DIR` the same way.
@@ -134,12 +137,23 @@ surfaces accept only `uv` until their adapters ship (#1982).
 
 | Surface                                          | Today                                            |
 | ------------------------------------------------ | ------------------------------------------------ |
-| `setup-node`                                     | `bun` (default), `npm` (#1835)                   |
+| `setup-node`                                     | `bun` (default), `npm` (#1835), `pnpm`           |
 | Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
 | `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
 | `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`, `poetry`               |
 | `reusable-test-python`                           | `uv` (default), `pipenv`, `poetry`               |
 | Other Python actions and reusables               | `uv` only; Pipenv and Poetry planned under #1982 |
+
+The Node test reusables (`reusable-test-node`, `-custom`, `-run`) and both
+install jobs of `reusable-site-quality` use the same npm and pnpm split cache
+as `setup-node`, with the options at `false`. The test reusables honour their
+`cache-mode`; `reusable-site-quality` has no `cache-mode` and always runs
+`read-write`. Bun keeps its existing cache steps and keys there, and only Bun
+keeps the implicit cache of `actions/setup-node`.
+
+The Playwright e2e reusable launches the installed CLI through the selected
+manager (`npx --no-install`, `bun x --no-install`, `pnpm exec`) for the
+version probe, the browser install and the default `test-command`.
 
 Egress needs no new preset: the `pypi` preset already allows PyPI and the
 Node presets allow `registry.npmjs.org:443`. The `github-tooling` preset
@@ -153,6 +167,7 @@ lists the registry hosts in `allowed-endpoints`.
 ## Workflow reference
 
 - [`reusable-site-quality`](../reference/reusable-site-quality.md)
+- [`reusable-test-node`](../reference/reusable-test-node.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)
