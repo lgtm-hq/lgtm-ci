@@ -112,7 +112,7 @@ def stock_mirror_host(uri: str) -> str | None:
         scheme or path, a host with upper-case or other characters, or a
         URI with a user, password, port, query or fragment.
     """
-    parsed = apt_mirrors.split_uri(uri)
+    parsed = apt_failover.split_uri(uri)
     if parsed is None:
         return None
     parts, port = parsed
