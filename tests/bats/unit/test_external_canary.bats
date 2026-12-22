@@ -4125,6 +4125,64 @@ results_gate_run() {
 	assert_failure
 }
 
+# results_gate_run where the prepare job passed and the collect job's own
+# harden-runner agent failed instead: its verify step failed, its
+# preparation guard and recheck were skipped and its matrix guard failed.
+# Its annotations are $1 (the agent's message) plus the matrix gate message
+# and both exit lines, then any further arguments.
+results_gate_agent_run() {
+	local agent="${1:?}"
+	shift
+	results_gate_run
+	edit_jobs '.jobs |= map(if .id == 801 then .conclusion = "success"
+			| .steps |= map(.conclusion = "success")
+		elif .id == 802 then .steps |= map(
+			if .name == "Verify harden-runner agent" then .conclusion = "failure"
+			elif .name | IN("Fail if matrix preparation did not succeed", "Recheck harden-runner agent")
+				then .conclusion = "skipped"
+			else . end)
+		else . end)'
+	rm -f "$MOCK_ANNOTATIONS/801.json"
+	jq -s . <<<"$ANN_EXIT_1 $ANN_MATRIX_GATE $ANN_EXIT_1 $agent $*" >"$MOCK_ANNOTATIONS/802.json"
+}
+
+@test "external-canary: a results gate after its collect job's own agent did not start is excused" {
+	results_gate_agent_run "$ANN_AGENT_STARTUP"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-startup
+	# The collect and gate jobs' annotations, one compare call, no job log.
+	run grep -c '/check-runs/80[25]/annotations' "$MOCK_CALLS"
+	assert_output 2
+	run grep -cxF "api -X GET repos/lgtm-hq/lgtm-ci/compare/main...${CANDIDATE}" "$MOCK_CALLS"
+	assert_output 1
+	run grep -c '/logs' "$MOCK_CALLS"
+	assert_output 0
+}
+
+@test "external-canary: a results gate after its collect job refused the eBPF fallback agent is excused" {
+	results_gate_agent_run "$ANN_AGENT_EBPF"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-ebpf
+}
+
+@test "external-canary: a collect job agent failure with an extra product error gets no excuse" {
+	results_gate_agent_run "$ANN_AGENT_STARTUP" "$ANN_TEST"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# The same product error on the gate job.
+	results_gate_agent_run "$ANN_AGENT_EBPF"
+	jq -s . <<<"$ANN_RESULTS_GATE $ANN_EXIT_1 $ANN_TEST" >"$MOCK_ANNOTATIONS/805.json"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# And with a changed watched path.
+	results_gate_agent_run "$ANN_AGENT_STARTUP"
+	prepare_gate_compare scripts/ci/bootstrap/python-results-gate.sh
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+}
+
 @test "external-canary: a results gate with a changed watched path gets no excuse" {
 	results_gate_run
 	prepare_gate_compare docs/README.md scripts/ci/bootstrap/python-results-gate.sh

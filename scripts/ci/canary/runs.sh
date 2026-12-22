@@ -211,9 +211,11 @@ match_annotation_signature() {
 # reusable-test-python.yml's gate steps sit in its `Collect Python Results`
 # job (#1982), excused by the same rule; its shell-only `Aggregate Python
 # Results` job (results_gate_shape) is excused only when exactly one job of
-# the same caller is that collect job, failed with the prepare-gate shape,
-# its own name is unique in the run, and its annotations are exactly the
-# collection message (results_gate_annotations). It carries no label either,
+# the same caller is that collect job, failed with the prepare-gate shape or
+# with its own harden-runner agent shape (then it is the agent-startup
+# signature job and its annotations must prove an agent label), its own name
+# is unique in the run, and its annotations are exactly the collection
+# message (results_gate_annotations). It carries no label either,
 # and its annotation read counts toward the same budget. A
 # job's id is its check-run id, and the annotations endpoint is served by
 # api.github.com, which the external-canary egress preset already allows.
@@ -249,13 +251,16 @@ infra_signature_reason() {
 					and (((.[0] | first(hr_agent_shape)) // null) as $ps | $ps != null and $ps[0] == "agent-startup")) then
 				["prepare-gate", ($job.id | tostring), $agg[1]] | join("\t")
 			# The shell-only results gate is excused only next to exactly one
-			# collect job of its caller with the prepare-gate shape; that job
-			# plans as prepare-gate above, or the whole run is invalid.
+			# collect job of its caller with the prepare-gate shape or its own
+			# harden-runner agent shape; that job plans as prepare-gate or
+			# agent-startup above, or the whole run is invalid.
 			elif $rg != null and ($job.id | type) == "number"
 				and ([$jobs[] | select(.name == $job.name)] | length) == 1
 				and ([$jobs[] | select(.name == ($rg + " / Collect Python Results"))]
 					| length == 1 and (.[0].conclusion == "failure")
-					and (((.[0] | first(prepare_gate_shape)) // null) != null)) then
+					and ((((.[0] | first(prepare_gate_shape)) // null) != null)
+						or (((.[0] | first(hr_agent_shape)) // null) as $cs
+							| $cs != null and $cs[0] == "agent-startup"))) then
 				["results-gate", ($job.id | tostring), "Python"] | join("\t")
 			elif ($steps | length) != 1 then "invalid"
 			elif any($downstream[]; .[1] == $job.name and .[2] == $steps[0].name)
