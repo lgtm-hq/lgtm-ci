@@ -128,6 +128,8 @@ _eval() {
 
 # Per-reusable wiring: aggregate job, upstream matrix job, multi-version input
 # (empty when the reusable has no single-version path), pipeline-skip support.
+# reusable-test-python.yml's aggregate job is the credentialed collect job; its
+# required check is the shell-only aggregate-gate job that needs it (#1982).
 _wiring() {
 	case "$1" in
 	reusable-test-python.yml) echo "aggregate test - yes" ;;
@@ -149,6 +151,7 @@ _base_ctx() {
 		"inputs.draft-pr-skip:=true" \
 		"inputs.pipeline-skip:=false" \
 		"inputs.publish-test-summary:=true" \
+		"needs.validate-inputs.result=success" \
 		"needs.prepare.result=success" \
 		"needs.${upstream}.result=success" \
 		"steps.aggregate.outputs.passed=true" \
@@ -387,6 +390,41 @@ _with_mutated() {
 	assert_failure
 	run _job_if reusable-rust-test.yml aggregate
 	refute_output --partial 'pipeline-skip'
+}
+
+@test "reusable-test-python: rejected inputs skip the collect job and fail the required gate (#1982)" {
+	local -a ctx failed
+	local line result
+	ctx=()
+	while IFS= read -r line; do ctx+=("$line"); done < <(_base_ctx reusable-test-python.yml)
+	# validate-inputs failed or was cancelled: prepare and the matrix skipped.
+	for result in failure cancelled; do
+		failed=("${ctx[@]}" "needs.validate-inputs.result=${result}" "needs.prepare.result=skipped"
+			"needs.test.result=skipped" "needs.aggregate.result=skipped" "job.status=${result}")
+		run _eval "$(_job_if reusable-test-python.yml aggregate)" "${failed[@]}"
+		assert_output false
+		run _eval "$(_job_if reusable-test-python.yml publish-test-summary)" "${failed[@]}"
+		assert_output false
+		# The required check runs, so its script fails instead of skipping.
+		run _eval "$(_job_if reusable-test-python.yml aggregate-gate)" "${failed[@]}"
+		assert_output true
+		run env VALIDATE_RESULT="$result" COLLECT_RESULT=skipped \
+			bash "${PROJECT_ROOT}/scripts/ci/bootstrap/python-results-gate.sh"
+		assert_failure
+	done
+	# The gate also runs, and fails, when collection failed after validation.
+	run _eval "$(_job_if reusable-test-python.yml aggregate-gate)" "${ctx[@]}" \
+		"needs.aggregate.result=failure" "job.status=failure"
+	assert_output true
+	# Draft pull requests skip it with every other job.
+	run _eval "$(_job_if reusable-test-python.yml aggregate-gate)" "${ctx[@]}" \
+		"github.event.pull_request.draft:=true"
+	assert_output false
+	run _job_block reusable-test-python.yml aggregate-gate
+	assert_line '    name: Aggregate Python Results'
+	assert_line '    permissions: {}'
+	refute_output --partial 'uses:'
+	refute_output --partial 'secrets.'
 }
 
 @test "reusable-test-python: aggregate runs for lightweight pipeline skips" {

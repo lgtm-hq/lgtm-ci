@@ -81,6 +81,20 @@ BLOCKS: dict[str, Block] = {
         copies=2,
         reason="it runs before any checkout",
     ),
+    # The "Validate package-manager inputs" step, the whole shell-only
+    # validate-inputs job of reusable-test-python.yml (#1982).
+    "validate-python-pm-inputs": Block(
+        script="scripts/ci/bootstrap/validate-python-pm-inputs.sh",
+        copies=1,
+        reason="its job has no checkout, action or credential",
+    ),
+    # The "Fail if validation or collection did not succeed" step, the whole
+    # shell-only aggregate-gate job of reusable-test-python.yml (#1982).
+    "python-results-gate": Block(
+        script="scripts/ci/bootstrap/python-results-gate.sh",
+        copies=1,
+        reason="its job has no checkout, action or credential",
+    ),
     # The "Refuse files under the reserved tooling path" step right after the
     # caller checkout of the quality job of reusable-quality-lint.yml (the
     # one pull-request-time place) and of the prepare, version-update-hook

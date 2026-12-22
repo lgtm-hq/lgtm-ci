@@ -11,10 +11,12 @@
 - [Artifact names](../guides/artifacts.md)
 - [Calling a reusable workflow](../guides/callers.md)
 - [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
+- [External canary retries](../contract/canary-retries.md)
 - [Matrix aggregation waits for the artifact listing (#803)](../guides/matrix-aggregation.md)
 - [Merge queue (`merge_group`)](../contract/merge-queue.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Org ruleset check names](../contract/rulesets.md)
+- [Package managers across Python and Node (#1982)](../contract/package-managers.md)
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Python on the runner](../contract/python.md)
@@ -39,7 +41,9 @@
 - `markers` (string, optional, default `""`) — pytest markers to filter tests
 - `extra-args` (string, optional, default `""`) — Additional arguments to pass to pytest
 - `junit-reasons` (boolean, optional, default `true`) — Add a JUnit report of the run (--junitxml under RUNNER\_TEMP, xunit1 family) so expected failures show their marker reasons (#1833). Added only when nothing in the arguments or pytest configuration mentions JUnit settings. Set false for a project whose own plugin adds --junitxml while pytest starts.
-- `extras` (string, optional, default `""`) — Comma-separated uv sync extras (e.g. dev,full)
+- `extras` (string, optional, default `""`) — Comma-separated uv sync extras (e.g. dev,full); uv only, any non-empty value (blanks and commas included) fails with pipenv
+- `package-manager` (string, optional, default `"uv"`) — Python package manager: uv (default when omitted) or pipenv (pipenv verify, then pipenv sync --dev from the Pipfile.lock in working-directory; pytest, pytest-json-report and, with coverage, pytest-cov must be in it and are never installed). Never inferred from lockfiles; any other value, an explicit empty one included, fails in a shell-only validate-inputs job with no token, before any job that checks out code or reads a credential (#1982)
+- `cache-mode` (string, optional, default `"read-write"`) — pipenv only: read-write (default; saves on default-branch pushes), restore-only or off. The Pipenv cache holds pip's and Pipenv's download caches, never the virtual environment. Any other value, or restore-only or off with uv, fails in the validate-inputs job
 - `git-deps-host` (string, optional, default `"github.com"`) — Host the optional GIT\_DEPS\_TOKEN secret authenticates against for private git dependencies (#1021). Only this host's https:// URLs are rewritten; the host must also be reachable under the job's egress allowlist (github.com is in the pypi preset).
 - `git-deps-username` (string, optional, default `"x-access-token"`) — Username paired with GIT\_DEPS\_TOKEN in the rewritten URL. GitHub App installation tokens and fine-grained PATs use x-access-token.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
@@ -66,7 +70,7 @@
 - `LGTM_CI_TOOLING_TOKEN` (optional) — Optional read-only token (contents: read) for the lgtm-ci tooling repository, used only by the tooling checkout. Needed when this workflow is called from a private mirror; unset uses github.token (#1451).
 - `LGTM_CI_TOOLING_APP_CLIENT_ID` (optional) — Optional client ID of a GitHub App installed on the lgtm-ci tooling repository only, with contents: read. Together with the App's private key, each job mints a short-lived token used only by the tooling checkouts, in place of the stored tooling token. Pass both App secrets or neither (#1622).
 - `LGTM_CI_TOOLING_APP_PRIVATE_KEY` (optional) — Optional private key of the tooling GitHub App. Pass it together with the App's client ID (#1622).
-- `GIT_DEPS_TOKEN` (optional) — Optional token for private git dependencies (#1021). When set, a host-scoped git `url.<...>.insteadOf` rewrite embedding the token for `git-deps-host` is configured immediately before `uv sync --frozen` and removed right after. Pass it explicitly; this workflow never uses `secrets: inherit`.
+- `GIT_DEPS_TOKEN` (optional) — Optional token for private git dependencies (#1021). When set, a host-scoped git `url.<...>.insteadOf` rewrite embedding the token for `git-deps-host` is configured immediately before the dependency install (`uv sync --frozen` or `pipenv sync`) and removed right after. Pass it explicitly; this workflow never uses `secrets: inherit`.
 
 ## Outputs
 

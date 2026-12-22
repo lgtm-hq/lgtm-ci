@@ -239,12 +239,13 @@ for key in ("tests-passed", "tests-failed", "tests-total", "coverage-percent"):
     assert call["outputs"][key]["value"].startswith(
         "${{ jobs.prepare.outputs.pipeline-skip == 'true' && '0' || "
     )
-# A red aggregate job (e.g. a failed harden-runner recheck) never exports
-# passed=true (#1203).
+# A red required check (e.g. a failed harden-runner recheck in the collect
+# job, or rejected inputs) never exports passed=true (#1203, #1982); a
+# skipped one (draft) exports nothing.
 assert call["outputs"]["passed"]["value"] == (
-    "${{ jobs.aggregate.result != 'success'"
-    " && jobs.aggregate.outputs.passed == 'true' && 'false'"
-    " || jobs.aggregate.outputs.passed }}"
+    "${{ jobs.aggregate-gate.result != 'success'"
+    " && jobs.aggregate-gate.outputs.passed == 'true' && 'false'"
+    " || jobs.aggregate-gate.outputs.passed }}"
 )
 assert call["inputs"]["pipeline-skip"]["default"] is False
 PYTEST
@@ -264,4 +265,81 @@ PYTEST
 	# What the floor measures ([tool.coverage] in pyproject.toml: source,
 	# branch, include_namespace_packages, omit) is checked table by table in
 	# tests/python/test_coverage_config.py.
+}
+
+# =============================================================================
+# Package managers (#1982): a shell-only validate-inputs job checks
+# package-manager, extras and cache-mode before prepare, whose harden-runner
+# pre hook downloads its agent with github.token; only a uv leg touches the
+# uv cache.
+# =============================================================================
+
+@test "reusable-test-python: a shell-only job validates the package-manager inputs before prepare" {
+	run awk '
+		/^  validate-inputs:/ { in_job = 1; next }
+		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
+		in_job && /^    permissions: \{\}$/ { none = 1 }
+		in_job && /^      - name: Validate package-manager inputs$/ { validate = 1 }
+		in_job && /PYTHON_PACKAGE_MANAGER: \$\{\{ inputs\.package-manager \}\}$/ { sel = 1 }
+		in_job && /CACHE_MODE: \$\{\{ inputs\.cache-mode \}\}$/ { mode = 1 }
+		in_job && /EXTRAS: \$\{\{ inputs\.extras \}\}$/ { extras = 1 }
+		# Comment lines may name what the job avoids; code lines may not.
+		in_job && !/^ *#/ && /^ +(- )?uses:|secrets\.|github\.token|checkout/ { bad = NR }
+		END { exit !(none && validate && sel && mode && extras && !bad) }
+	' "$WORKFLOW"
+	assert_success
+	run awk '
+		/^  prepare:/ { in_job = 1; next }
+		/^  [a-zA-Z0-9_-]+:/ { in_job = 0 }
+		in_job && /^    needs: validate-inputs$/ { found = 1 }
+		END { exit !found }
+	' "$WORKFLOW"
+	assert_success
+	run grep -F "package-manager: \${{ needs.validate-inputs.outputs.package-manager }}" "$WORKFLOW"
+	assert_success
+}
+
+@test "reusable-test-python: the validation step exits 2 on every rejected input" {
+	local setup="${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh"
+	local manager
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	for manager in auto " " poetry PIPENV; do
+		run env STEP=validate PYTHON_PACKAGE_MANAGER="$manager" EXTRAS="" CACHE_MODE=read-write bash "$setup"
+		assert_failure 2
+	done
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS=test CACHE_MODE=read-write bash "$setup"
+	assert_failure 2
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" CACHE_MODE=save bash "$setup"
+	assert_failure 2
+	run env STEP=validate PYTHON_PACKAGE_MANAGER="" EXTRAS="" CACHE_MODE=off bash "$setup"
+	assert_failure 2
+	: >"$GITHUB_OUTPUT"
+	run env STEP=validate PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" CACHE_MODE=restore-only bash "$setup"
+	assert_success
+	run cat "$GITHUB_OUTPUT"
+	assert_output "package-manager=pipenv"
+}
+
+@test "reusable-test-python: the test job reads only the validated selector" {
+	run _job_block test
+	assert_success
+	refute_output --partial "inputs.package-manager"
+	refute_line --regexp "^ +PACKAGE_MANAGER:"
+	# Only the Pipenv steps; the uv steps keep their environment.
+	run grep -c "PYTHON_PACKAGE_MANAGER: \${{ needs.prepare.outputs.package-manager }}" "$WORKFLOW"
+	assert_output 3
+}
+
+@test "reusable-test-python: only a uv leg restores, saves or prunes the uv cache" {
+	local uv_guard="needs.prepare.outputs.package-manager == 'uv' && steps.py.outputs.platform != ''"
+	run _job_if_expressions test
+	assert_success
+	local count
+	count="$(grep -cF "$uv_guard" <<<"$output")"
+	assert_equal "$count" 2
+	# The test job never runs uv or pytest inline: every install and run goes
+	# through setup-python.sh or run-pytest.sh, which dispatch on the selector.
+	run _job_run_commands test
+	refute_line --regexp "(^|[[:space:]])uv (run|pip|sync|cache)"
+	refute_line --regexp "(^|[[:space:]])pipenv "
 }

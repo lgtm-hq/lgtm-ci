@@ -1293,7 +1293,7 @@ entries:
       contents: read
       pull-requests: write
     runners: [ubuntu-26.04]
-    package-managers: [uv]
+    package-managers: [uv, pipenv]
     prerequisites:
       - "Grant the caller job every scope listed under Permissions; GitHub validates the union
           statically and a smaller block is a `startup_failure` (#735, fixture `perms-negative.yml`)"
@@ -1301,6 +1301,9 @@ entries:
       - "Commit a current `uv.lock`: dependencies install with `uv sync --frozen`, so a stale lock
           is installed verbatim and never re-resolved; a `pyproject.toml` without `uv.lock` gets one
           warned `uv lock` (#1021)"
+      - "With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` in
+          `working-directory` whose dev packages include pytest, pytest-json-report and, with
+          coverage, pytest-cov"
       - "Egress is enforced in block mode; hosts outside the selected `egress-preset` go in
           `allowed-endpoints` with `allowed-endpoints-mode: append` (#913, fixture `egress.yml`)"
       - "Sibling calls in one run need distinct `artifact-prefix` values (#1091, fixture
@@ -1308,6 +1311,8 @@ entries:
     limitations:
       - "private git dependencies in installed groups require the explicit GIT_DEPS_TOKEN secret;
           uv.lock must be committed and current (frozen installs); see #1021"
+      - "The external fixture evidence is `uv` only; `pipenv` is exercised by this repository's
+          own `python-pipenv-self-test.yml` (#1982)"
       - "`gh run rerun --job` on a reusable-call job re-runs every job of the caller run;
           convergence onto the same artifact names is proven (fixture `retry.yml`,
           `scripts/rerun-sibling.sh`), an isolated sibling re-run is not"
@@ -1316,8 +1321,10 @@ entries:
       - "Proven on GitHub-hosted ubuntu-24.04 only; macOS, Windows and GHES runners are untested
           (#1074)"
     check-names:
+      - "Validate Python inputs"
       - "Prepare Python Matrix"
       - "Python Tests"
+      - "Collect Python Results"
       - "Aggregate Python Results"
       - "publish-test-summary / Publish test summary"
 

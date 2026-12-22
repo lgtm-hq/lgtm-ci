@@ -72,17 +72,23 @@ def test_uv_prune_follows_install_when_caching(path: Path) -> None:
     """Prune after installation under the cache guard before the post-job save."""
     steps = _steps(path)
     (cache,) = [step for step in steps if step.get("id") == "cache"]
-    (install,) = [step for step in steps if step.get("env", {}).get("STEP") == "deps"]
+    # The uv install; the reusable's Pipenv install is its own step.
+    (install,) = [
+        step
+        for step in steps
+        if step.get("env", {}).get("STEP") == "deps"
+        and "== 'pipenv'" not in step.get("if", "")
+    ]
     (prune,) = [step for step in steps if step.get("env", {}).get("STEP") == "prune"]
     assert_that(steps.index(cache)).is_less_than(steps.index(install))
     assert_that(steps.index(install)).is_less_than(steps.index(prune))
     assert_that(prune["run"]).is_equal_to(install["run"])
     platform = "steps.py.outputs.platform != ''"
+    # Only a uv job restores, saves or prunes the uv cache; the reusable
+    # validates the selector in its prepare job.
+    selector = "needs.prepare" if path == WORKFLOW else "steps.validate"
+    platform = f"{selector}.outputs.package-manager == 'uv' && " + platform
     guard = platform
-    if path in (SETUP, PYTEST):
-        # Only a uv job restores, saves or prunes the uv cache.
-        platform = "steps.validate.outputs.package-manager == 'uv' && " + platform
-        guard = platform
     if path == SETUP:
         guard = "inputs.cache == 'true' && " + guard
     if path == WORKFLOW:

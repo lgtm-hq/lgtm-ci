@@ -197,6 +197,8 @@ def verify_lightweight(jobs: Jobs, steps: Steps, context: Context, work: Path) -
 def verify_real_failure(steps: Steps, context: Context, work: Path) -> None:
     """Run an actual failing pytest through the unchanged workflow shell steps."""
     context["needs.prepare.outputs.pipeline-skip"] = "false"
+    # The prepare job's validation always writes the selector (#1982).
+    context["needs.prepare.outputs.package-manager"] = "uv"
     context["inputs.working-directory"] = str(work)
     context["inputs.test-path"] = "test_failure.py"
     (work / "test_failure.py").write_text(
@@ -269,7 +271,18 @@ def verify_passed_outputs(jobs: Jobs, workflow_passed: Value, context: Context) 
             scenario["jobs.aggregate.outputs.passed"] = str(passed).lower()
             # The export also requires the job result (#1203): the end-of-job
             # agent recheck can fail the job after its passed output is set.
+            # The required check, the shell-only gate (#1982), concludes as
+            # the collect job did once validation passed, and exports passed.
             scenario["jobs.aggregate.result"] = status
+            gate = scenario | {
+                "needs.validate-inputs.result": "success",
+                "needs.aggregate.result": status,
+                "needs.aggregate.outputs.passed": str(passed).lower(),
+            }
+            scenario["jobs.aggregate-gate.result"] = status
+            scenario["jobs.aggregate-gate.outputs.passed"] = str(
+                value(jobs["aggregate-gate"]["outputs"]["passed"], gate),
+            ).lower()
             exposed = value(workflow_passed, scenario)
             if exposed != str(expected).lower():
                 failures.append(f"workflow passed={exposed} for {observations[-1]}")
@@ -299,8 +312,21 @@ def verify_upstream_outputs(
         passed = value(jobs["aggregate"]["outputs"]["passed"], scenario)
         assert passed is (status == "success"), (skip, upstream, status, passed)
         scenario["jobs.aggregate.outputs.passed"] = str(passed).lower()
-        # The aggregate job itself succeeded here; the export also reads it.
+        # The aggregate job itself succeeded here; the export also reads it,
+        # through the gate that requires it (#1982).
         scenario["jobs.aggregate.result"] = "success"
+        scenario["jobs.aggregate-gate.result"] = "success"
+        scenario["jobs.aggregate-gate.outputs.passed"] = str(
+            value(
+                jobs["aggregate-gate"]["outputs"]["passed"],
+                scenario
+                | {
+                    "needs.validate-inputs.result": "success",
+                    "needs.aggregate.result": "success",
+                    "needs.aggregate.outputs.passed": str(passed).lower(),
+                },
+            ),
+        ).lower()
         assert value(workflow_passed, scenario) == str(status == "success").lower()
 
 
@@ -390,6 +416,8 @@ def main() -> None:
             "github.event_name": "pull_request",
             "github.ref": "refs/pull/1/merge",
             "github.event.pull_request.draft": False,
+            # The collect job runs only after input validation (#1982).
+            "needs.validate-inputs.result": "success",
             "needs.prepare.result": "success",
             "needs.test.result": "success",
             "job.status": "success",

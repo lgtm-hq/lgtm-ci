@@ -15,7 +15,8 @@
 #                            before any step runs (scripts/ci/lib/python/pm.sh,
 #                            #1972)
 #   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full");
-#            uv only, a non-empty value fails under any other manager
+#            uv only, any non-empty value (even " , ") fails under any other
+#            manager
 #   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
 #   CACHE_OS, CACHE_ARCH - Runner OS and architecture for the cache (python-install)
 #
@@ -52,10 +53,10 @@
 # (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
 # run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
 # the outputs package-manager, package-manager-version, run-prefix and
-# venv-path. The interpreter still comes from `uv python install`; the
-# python-version step reports the uv-managed interpreter for PYTHON_VERSION
-# that deps installs with (py_pm_python), not whatever `uv python find`
-# picks in the checkout. The other steps are the same for both.
+# venv-path; it also exports PYTHON_PACKAGE_MANAGER. The interpreter
+# still comes from `uv python install`; the python-version step reports
+# the uv-managed interpreter for PYTHON_VERSION that deps installs with
+# (py_pm_python), not whatever `uv python find` picks in the checkout. The other steps are the same for both.
 
 set -euo pipefail
 
@@ -67,9 +68,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
 : "${STEP:?STEP is required}"
 PY_PM="$(py_pm_validate)" || exit $?
 
-# Exit 2 when EXTRAS names any extra under a manager other than uv.
+# Exit 2 when EXTRAS is non-empty under a manager other than uv; blanks and
+# commas count, so a mistyped value never passes as no extras.
 reject_extras() {
-	if [[ "$PY_PM" != "uv" && -n "${EXTRAS//[ ,]/}" ]]; then
+	if [[ "$PY_PM" != "uv" && -n "${EXTRAS}" ]]; then
 		echo "::error title=Extras not supported::install-extras is uv-only; with package-manager: ${PY_PM} put the packages in the lockfile instead" >&2
 		exit 2
 	fi
@@ -192,6 +194,9 @@ deps)
 		# Later steps run the venv's executables as they are: run-prefix is
 		# empty because the venv is on PATH.
 		set_github_env VIRTUAL_ENV "$PY_PM_VENV"
+		# Later pm.sh steps without their own selector (run-pytest in
+		# reusable-test-python) use the same manager; uv exports nothing.
+		set_github_env PYTHON_PACKAGE_MANAGER "$PY_PM"
 		add_github_path "$(py_pm_venv_bin "$PY_PM_VENV")"
 		set_github_output package-manager "$PY_PM"
 		set_github_output package-manager-version "$(py_pm_tool_version "$PY_PM")"

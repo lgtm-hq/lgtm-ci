@@ -110,6 +110,9 @@ def facade_context(name: str, overrides: Mapping[str, Any]) -> dict[str, Any]:
     ``overrides`` may also carry ``needs.*``, ``matrix.*`` and ``github.*``.
     """
     context: dict[str, Any] = dict(PULL_REQUEST)
+    # reusable-test-python.yml's credentialed jobs, the publisher included,
+    # run only after its shell-only input validation succeeded (#1982).
+    context["needs.validate-inputs.result"] = "success"
     for input_name, spec in call_inputs(name).items():
         if "default" in spec:
             context[f"inputs.{input_name}"] = _typed(spec, spec["default"])

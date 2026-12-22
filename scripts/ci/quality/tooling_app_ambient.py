@@ -198,6 +198,11 @@ PRE_MINT_BLOCKS = {
             "HOOK_NODE_VERSION",
         },
     ),
+    # reusable-test-python.yml (#1982): checks the package-manager inputs
+    # and fails, before the App token; reads no token.
+    "validate-python-pm-inputs": frozenset(
+        {"PYTHON_PACKAGE_MANAGER", "EXTRAS", "CACHE_MODE"},
+    ),
     # reusable-deploy-site-with-reports.yml (#1739): judges the triggering
     # event and repository and fails, before the caller checkout; reads no
     # token. Every value is from the github context or the commit-sha input.

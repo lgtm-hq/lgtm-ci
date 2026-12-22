@@ -97,10 +97,33 @@ on:
         type: boolean
         default: true
       extras:
-        description: "Comma-separated uv sync extras (e.g. dev,full)"
+        description: >-
+          Comma-separated uv sync extras (e.g. dev,full); uv only, any
+          non-empty value (blanks and commas included) fails with pipenv
         required: false
         type: string
         default: ""
+      package-manager:
+        description: >-
+          Python package manager: uv (default when omitted) or pipenv
+          (pipenv verify, then pipenv sync --dev from the Pipfile.lock in
+          working-directory; pytest, pytest-json-report and, with coverage,
+          pytest-cov must be in it and are never installed). Never inferred
+          from lockfiles; any other value, an explicit empty one included,
+          fails in a shell-only validate-inputs job with no token, before any
+          job that checks out code or reads a credential (#1982)
+        required: false
+        type: string
+        default: "uv"
+      cache-mode:
+        description: >-
+          pipenv only: read-write (default; saves on default-branch pushes),
+          restore-only or off. The Pipenv cache holds pip's and Pipenv's
+          download caches, never the virtual environment. Any other value, or
+          restore-only or off with uv, fails in the validate-inputs job
+        required: false
+        type: string
+        default: "read-write"
       git-deps-host:
         description: >-
           Host the optional GIT_DEPS_TOKEN secret authenticates against for
@@ -274,8 +297,8 @@ on:
         description: >-
           Optional token for private git dependencies (#1021). When set, a
           host-scoped git `url.<...>.insteadOf` rewrite embedding the token
-          for `git-deps-host` is configured immediately before
-          `uv sync --frozen` and removed right after. Pass it explicitly; this
+          for `git-deps-host` is configured immediately before the dependency
+          install (`uv sync --frozen` or `pipenv sync`) and removed right after. Pass it explicitly; this
           workflow never uses `secrets: inherit`.
         required: false
 
@@ -308,9 +331,12 @@ on:
       passed:
         description: >-
           Whether all tests passed, or all lightweight PR test jobs succeeded.
+        # Read from the required check (aggregate-gate, #1982): 'false'
+        # whenever it did not succeed, rejected inputs included; empty when it
+        # was skipped (draft pull requests).
         value: >-
-          ${{ jobs.aggregate.result != 'success' && jobs.aggregate.outputs.passed == 'true' && 'false'
-          || jobs.aggregate.outputs.passed }}
+          ${{ jobs.aggregate-gate.result != 'success' && jobs.aggregate-gate.outputs.passed == 'true' && 'false'
+          || jobs.aggregate-gate.outputs.passed }}
 
 env:
   # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
@@ -328,8 +354,82 @@ env:
   # lgtm-ci-egress-presets:end
 
 jobs:
+  validate-inputs:
+    # Shell only (#1982): no action, no checkout, no secret and no token
+    # (permissions: {}), so an unknown or explicitly empty package-manager,
+    # any extras with pipenv or an unknown cache-mode exits 2 here before any
+    # job starts that reads a credential. That includes prepare's
+    # harden-runner, whose pre hook downloads its agent with github.token
+    # before any step of its job runs; a step inside prepare cannot precede
+    # it. prepare, aggregate and publish-test-summary need this job and
+    # require its success, test waits for prepare, and the shell-only
+    # aggregate-gate fails the required check when it did not succeed.
+    name: Validate Python inputs
+    runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    if: >-
+      (
+        !inputs.draft-pr-skip ||
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.draft == false
+      )
+    permissions: {}
+    outputs:
+      package-manager: ${{ steps.package-manager.outputs.package-manager }}
+    steps:
+      - name: Validate package-manager inputs
+        id: package-manager
+        shell: bash
+        env:
+          PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+          EXTRAS: ${{ inputs.extras }}
+          CACHE_MODE: ${{ inputs.cache-mode }}
+        run: |
+          # lgtm-ci-inline:begin validate-python-pm-inputs
+          # Generated from scripts/ci/bootstrap/validate-python-pm-inputs.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout, action or credential.
+          # refuse TITLE MESSAGE...: the message words joined by spaces.
+          refuse() {
+            printf '::error title=%s::%s\n' "$1" "${*:2}" >&2
+            exit 2
+          }
+          manager="${PYTHON_PACKAGE_MANAGER-}"
+          mode="${CACHE_MODE-}"
+          unsupported="Unsupported package manager"
+          case "$manager" in
+            uv | pipenv) ;;
+            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
+            auto)
+              refuse "$unsupported" "package-manager: auto is not supported;" \
+                "name the manager that owns the lockfile (uv, pipenv)"
+              ;;
+            *)
+              refuse "$unsupported" \
+                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
+              ;;
+          esac
+          if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
+            refuse "Extras not supported" "install-extras is uv-only;" \
+              "with package-manager: ${manager} put the packages in the lockfile instead"
+          fi
+          case "$mode" in
+            read-write) ;;
+            restore-only | off)
+              [[ "$manager" != uv ]] ||
+                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; omit cache-mode for uv"
+              ;;
+            *)
+              refuse "Invalid cache-mode" \
+                "cache-mode must be read-write, restore-only or off, got $(printf '%q' "$mode")"
+              ;;
+          esac
+          printf 'package-manager=%s\n' "$manager" >> "$GITHUB_OUTPUT"
+          # lgtm-ci-inline:end validate-python-pm-inputs
+
   prepare:
     name: Prepare Python Matrix
+    needs: validate-inputs
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     # Independent short cap: the caller's timeout-minutes bounds the main
     # test job; this coordinator leg keeps its own fixed cap.
@@ -345,6 +445,8 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
+      # The validated selector, passed on from validate-inputs (#1982).
+      package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
 
@@ -1467,8 +1569,22 @@ jobs:
           CACHE_ARCH: ${{ runner.arch }}
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
+      # The uv-managed interpreter Pipenv installs with; it keys the cache.
+      - name: Get Python version
+        id: python-version
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          STEP: python-version
+          PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
+      # Only a uv job restores, saves or prunes the uv cache (#1982).
       - name: Cache uv dependencies
-        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.py.outputs.platform != ''
+        if: >-
+          needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
+          && steps.py.outputs.platform != ''
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1478,6 +1594,41 @@ jobs:
           restore-keys: |
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
+      # Pipenv: a download cache (pip and Pipenv caches, never the venv) in a
+      # runner-owned directory, keyed on Pipfile.lock. Only a default-branch
+      # push saves; pull requests restore only.
+      - name: Resolve Pipenv cache key
+        id: pipenv-cache
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          STEP: pipenv-cache
+          PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
+          CACHE: "true"
+          CACHE_MODE: ${{ inputs.cache-mode }}
+          INSTALL_DEPENDENCIES: "true"
+          PLATFORM: ${{ steps.py.outputs.platform }}
+          RESOLVED_PYTHON_VERSION: ${{ steps.python-version.outputs.version }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
+      - name: Restore Pipenv cache
+        id: pipenv-restore
+        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pipenv-cache.outputs.key != ''
+        timeout-minutes: 10
+        continue-on-error: true
+        # Pinned to SHA for supply chain security
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pipenv-cache.outputs.path }}
+          key: ${{ steps.pipenv-cache.outputs.key }}
+          restore-keys: ${{ steps.pipenv-cache.outputs.restore-keys }}
+      - name: Check for a default-branch push
+        id: default-branch-push
+        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pipenv-cache.outputs.save == 'true'
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/default-branch-push.sh"
       - name: Configure git auth for private dependencies
         # Opt-in (#1021): runs only when the caller passed GIT_DEPS_TOKEN.
         # Host-scoped insteadOf rewrite so uv's git fetches of locked private
@@ -1492,12 +1643,23 @@ jobs:
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
       - name: Install dependencies
-        if: needs.prepare.outputs.pipeline-skip != 'true'
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
           STEP: deps
           EXTRAS: ${{ inputs.extras }}
+        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
+      # Its own step so the uv steps keep their environment. It exports
+      # PYTHON_PACKAGE_MANAGER=pipenv for Setup pytest and Run pytest.
+      - name: Install Pipenv dependencies
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          STEP: deps
+          PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
       - name: Remove git auth for private dependencies
         # Runs whenever the configure step ran (success or failure), never
@@ -1509,6 +1671,21 @@ jobs:
           GIT_DEPS_HOST: ${{ inputs.git-deps-host }}
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
+      - name: Save Pipenv cache
+        if: >-
+          success() && needs.prepare.outputs.pipeline-skip != 'true'
+          && steps.pipenv-cache.outputs.save == 'true'
+          && steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pipenv-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        continue-on-error: true
+        # Pinned to SHA for supply chain security
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pipenv-cache.outputs.path }}
+          key: ${{ steps.pipenv-cache.outputs.key }}
+      # With pipenv (PYTHON_PACKAGE_MANAGER from the Pipenv install): checks
+      # that the plugins are locked, never installs them.
       - name: Setup pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
         shell: bash
@@ -1534,7 +1711,9 @@ jobs:
         continue-on-error: true
       # After a failed test this only trims local files. The failed job skips the post-job save.
       - name: Prune uv cache
-        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.py.outputs.platform != ''
+        if: >-
+          needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
+          && steps.py.outputs.platform != ''
         shell: bash
         env:
           STEP: prune
@@ -1751,12 +1930,19 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
   aggregate:
-    name: Aggregate Python Results
+    # Credentialed (#1982): App secret flags, harden-runner (whose pre hook
+    # downloads its agent with github.token) and the tooling checkout. It
+    # runs only after validate-inputs succeeded; the required check name sits
+    # on the shell-only aggregate-gate job below, which fails instead of
+    # skipping when validation or this job did not succeed.
+    name: Collect Python Results
     needs:
+      - validate-inputs
       - prepare
       - test
     if: >-
       always()
+      && needs.validate-inputs.result == 'success'
       && (
         !inputs.draft-pr-skip ||
         github.event_name != 'pull_request' ||
@@ -2183,8 +2369,9 @@ jobs:
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
       - name: Fail if matrix preparation did not succeed
-        # A failed or cancelled prepare skips the matrix; failing here keeps
-        # the required check from reporting a skip, which rulesets treat as a pass.
+        # A failed or cancelled prepare skips the matrix; failing here fails
+        # the required check (aggregate-gate) instead of letting the skipped
+        # matrix pass it: rulesets treat a skip as a pass.
         if: needs.prepare.result != 'success'
         shell: bash
         env:
@@ -2311,8 +2498,9 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/aggregate-results.sh
       - name: Fail if any matrix leg failed
-        # Fail closed (#1058): rulesets require this context directly, so a
-        # failing matrix leg must fail the job, not just set `passed=false`.
+        # Fail closed (#1058): the required check (aggregate-gate) reads
+        # this job's result, so a failing matrix leg must fail the job, not
+        # just set `passed=false`.
         if: >-
           always()
           && (needs.test.result != 'success'
@@ -2418,13 +2606,63 @@ jobs:
           fi
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
+  aggregate-gate:
+    # Shell only (#1982): carries the required check name. No action, no
+    # checkout, no secret and no token (permissions: {}). always() so that a
+    # failed validate-inputs, which skips every credentialed job, fails this
+    # check instead of skipping it: rulesets count a skipped required check as
+    # passing. Draft pull requests skip it like every other job.
+    name: Aggregate Python Results
+    needs:
+      - validate-inputs
+      - aggregate
+    if: >-
+      always()
+      && (
+        !inputs.draft-pr-skip ||
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.draft == false
+      )
+    runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      # The workflow's passed output: true only when validation and
+      # collection succeeded and the collect job reported a pass.
+      passed: >-
+        ${{ needs.validate-inputs.result == 'success' && needs.aggregate.result == 'success'
+        && needs.aggregate.outputs.passed == 'true' }}
+    steps:
+      - name: Fail if validation or collection did not succeed
+        shell: bash
+        env:
+          VALIDATE_RESULT: ${{ needs.validate-inputs.result }}
+          COLLECT_RESULT: ${{ needs.aggregate.result }}
+        run: |
+          # lgtm-ci-inline:begin python-results-gate
+          # Generated from scripts/ci/bootstrap/python-results-gate.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout, action or credential.
+          if [[ "${VALIDATE_RESULT-}" != success ]]; then
+            echo "::error::Python input validation concluded '${VALIDATE_RESULT-}'; failing the check."
+            exit 1
+          fi
+          if [[ "${COLLECT_RESULT-}" != success ]]; then
+            echo "::error::Python result collection concluded '${COLLECT_RESULT-}'; failing the check."
+            exit 1
+          fi
+          echo "Python input validation and result collection succeeded."
+          # lgtm-ci-inline:end python-results-gate
+
   publish-test-summary:
     needs:
+      - validate-inputs
       - prepare
       - test
       - aggregate
     if: >-
       always()
+      && needs.validate-inputs.result == 'success'
       && (
         needs.aggregate.result == 'success'
         || needs.aggregate.result == 'failure'

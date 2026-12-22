@@ -87,9 +87,12 @@ _installed() {
 	assert_output ""
 }
 
-@test "setup-python pipenv: blank extras are not extras" {
+@test "setup-python pipenv: blank extras still fail; only an empty value passes" {
 	_lock
 	EXTRAS=" , " _setup_step deps
+	assert_failure 2
+	assert_output --partial "install-extras is uv-only"
+	EXTRAS="" _setup_step deps
 	assert_success
 }
 
@@ -112,7 +115,8 @@ _installed() {
 			"${PROJECT_ROOT}/scripts/ci/python-tools/pipenv/requirements.txt")" \
 		run-prefix= "venv-path=${venv}")"
 	run cat "$GITHUB_ENV"
-	assert_output "$(printf '%s\n' "LGTM_CI_PYTHON_PM_HOME=${home}" "VIRTUAL_ENV=${venv}")"
+	assert_output "$(printf '%s\n' "LGTM_CI_PYTHON_PM_HOME=${home}" "VIRTUAL_ENV=${venv}" \
+		PYTHON_PACKAGE_MANAGER=pipenv)"
 	run cat "$GITHUB_PATH"
 	assert_output "${venv}/bin"
 }

@@ -1,0 +1,391 @@
+{
+  "scenarios": {
+    "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Install dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Parse results",
+      "Generate summary",
+      "Upload matrix test summary",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Cache uv dependencies",
+      "Install dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Prune uv cache",
+      "Parse results",
+      "Generate summary",
+      "Upload matrix test summary",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Configure git auth for private dependencies",
+      "Install dependencies",
+      "Remove git auth for private dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Parse results",
+      "Generate summary",
+      "Upload matrix test summary",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Cache uv dependencies",
+      "Configure git auth for private dependencies",
+      "Install dependencies",
+      "Remove git auth for private dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Prune uv cache",
+      "Parse results",
+      "Generate summary",
+      "Upload matrix test summary",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Install dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Parse results",
+      "Generate summary",
+      "Check coverage threshold",
+      "Upload matrix test summary",
+      "Upload coverage report",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Cache uv dependencies",
+      "Install dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Prune uv cache",
+      "Parse results",
+      "Generate summary",
+      "Check coverage threshold",
+      "Upload matrix test summary",
+      "Upload coverage report",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Configure git auth for private dependencies",
+      "Install dependencies",
+      "Remove git auth for private dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Parse results",
+      "Generate summary",
+      "Check coverage threshold",
+      "Upload matrix test summary",
+      "Upload coverage report",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Checkout repository",
+      "Checkout lgtm-ci tooling",
+      "Checkout and harden",
+      "Install uv",
+      "Get uv version",
+      "Setup Python",
+      "Cache uv dependencies",
+      "Configure git auth for private dependencies",
+      "Install dependencies",
+      "Remove git auth for private dependencies",
+      "Setup pytest",
+      "Run pytest",
+      "Prune uv cache",
+      "Parse results",
+      "Generate summary",
+      "Check coverage threshold",
+      "Upload matrix test summary",
+      "Upload coverage report",
+      "Fail on pytest errors"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
+      "Pipeline skip"
+    ],
+    "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"Linux-X64-ubuntu26\"}": [
+      "Pipeline skip"
+    ]
+  },
+  "steps": {
+    "Cache uv dependencies": {
+      "id": "cache",
+      "name": "Cache uv dependencies",
+      "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "with": {
+        "key": "uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-${{ hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}",
+        "path": "~/.cache/uv",
+        "restore-keys": "uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-\nuv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-\n"
+      }
+    },
+    "Check coverage threshold": {
+      "id": "coverage-gate",
+      "name": "Check coverage threshold",
+      "uses": "./.lgtm-ci-tooling/.github/actions/check-coverage-threshold",
+      "with": {
+        "coverage-file": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+        "coverage-format": "${{ inputs.coverage-format == 'lcov' && 'lcov' || (inputs.coverage-format == 'xml' && 'cobertura' || 'coverage-py') }}",
+        "coverage-percent": "${{ steps.parse.outputs.coverage-percent }}",
+        "threshold": "${{ inputs.coverage-threshold }}",
+        "threshold-branches": "${{ inputs.coverage-threshold-branches }}",
+        "threshold-functions": "${{ inputs.coverage-threshold-functions }}",
+        "threshold-lines": "${{ inputs.coverage-threshold-lines }}",
+        "threshold-statements": "${{ inputs.coverage-threshold-statements }}"
+      }
+    },
+    "Checkout and harden": {
+      "id": "egress",
+      "name": "Checkout and harden",
+      "uses": "./.lgtm-ci-tooling/.github/actions/checkout-and-harden",
+      "with": {
+        "sparse-checkout-extra": ".github/actions/\nschemas/\nscripts/ci/\n",
+        "tooling-ref": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
+        "tooling-ref-allow-divergence": "${{ inputs.tooling-ref-allow-divergence }}",
+        "tooling-ref-override": "${{ inputs.tooling-ref }}",
+        "tooling-repository": "${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}",
+        "tooling-token": "${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '') && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token') || secrets.LGTM_CI_TOOLING_TOKEN }}",
+        "workflow-sha": "${{ job.workflow_sha }}"
+      }
+    },
+    "Checkout lgtm-ci tooling": {
+      "name": "Checkout lgtm-ci tooling",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "with": {
+        "path": ".lgtm-ci-tooling",
+        "persist-credentials": "false",
+        "ref": "${{ job.workflow_sha || inputs.tooling-ref || 'tooling-ref-required' }}",
+        "repository": "${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}",
+        "sparse-checkout": ".github/actions/checkout-and-harden\n",
+        "sparse-checkout-cone-mode": "true",
+        "token": "${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '') && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token') || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}"
+      }
+    },
+    "Checkout repository": {
+      "name": "Checkout repository",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "with": {
+        "persist-credentials": "false"
+      }
+    },
+    "Configure git auth for private dependencies": {
+      "env": {
+        "GIT_DEPS_HOST": "${{ inputs.git-deps-host }}",
+        "GIT_DEPS_TOKEN": "${{ secrets.GIT_DEPS_TOKEN }}",
+        "GIT_DEPS_USERNAME": "${{ inputs.git-deps-username }}",
+        "STEP": "configure"
+      },
+      "id": "git-deps-auth",
+      "name": "Configure git auth for private dependencies",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh\"",
+      "shell": "bash"
+    },
+    "Fail on pytest errors": {
+      "env": {
+        "EXIT_CODE": "${{ steps.run.outputs.exit-code }}"
+      },
+      "name": "Fail on pytest errors",
+      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh",
+      "shell": "bash"
+    },
+    "Generate summary": {
+      "env": {
+        "RESULTS_FILE": "${{ steps.parse.outputs.results-json }}",
+        "STEP": "summary"
+      },
+      "name": "Generate summary",
+      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
+      "shell": "bash"
+    },
+    "Get uv version": {
+      "env": {
+        "STEP": "uv-version"
+      },
+      "id": "uv-version",
+      "name": "Get uv version",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
+      "shell": "bash"
+    },
+    "Install dependencies": {
+      "env": {
+        "EXTRAS": "${{ inputs.extras }}",
+        "STEP": "deps"
+      },
+      "name": "Install dependencies",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
+      "shell": "bash",
+      "working-directory": "${{ inputs.working-directory }}"
+    },
+    "Install uv": {
+      "name": "Install uv",
+      "uses": "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",
+      "with": {
+        "enable-cache": "false",
+        "version": "0.14.0"
+      }
+    },
+    "Parse results": {
+      "env": {
+        "COVERAGE_FILE": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+        "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
+        "JUNIT_FILE": "${{ steps.run.outputs.junit-file }}",
+        "MATRIX_KEY": "python-version",
+        "MATRIX_VALUE": "${{ matrix.python-version }}",
+        "RESULTS_FILE": "${{ inputs.working-directory }}/pytest-results.json",
+        "RESULTS_SOURCE_VERSION": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
+        "STEP": "parse"
+      },
+      "id": "parse",
+      "name": "Parse results",
+      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
+      "shell": "bash"
+    },
+    "Pipeline skip": {
+      "name": "Pipeline skip",
+      "run": "echo \"Pipeline-irrelevant pull request; dependency installation and tests skipped.\"",
+      "shell": "bash"
+    },
+    "Prune uv cache": {
+      "env": {
+        "CACHE_HIT": "${{ steps.cache.outputs.cache-hit }}",
+        "STEP": "prune"
+      },
+      "name": "Prune uv cache",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
+      "shell": "bash"
+    },
+    "Remove git auth for private dependencies": {
+      "env": {
+        "GIT_DEPS_HOST": "${{ inputs.git-deps-host }}",
+        "GIT_DEPS_USERNAME": "${{ inputs.git-deps-username }}",
+        "STEP": "cleanup"
+      },
+      "name": "Remove git auth for private dependencies",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh\"",
+      "shell": "bash"
+    },
+    "Run pytest": {
+      "continue-on-error": "true",
+      "env": {
+        "COVERAGE": "${{ inputs.coverage }}",
+        "COVERAGE_FORMAT": "${{ inputs.coverage-format }}",
+        "EXTRA_ARGS": "${{ inputs.extra-args }}",
+        "JUNIT_REASONS": "${{ inputs.junit-reasons }}",
+        "MARKERS": "${{ inputs.markers }}",
+        "STEP": "run",
+        "TEST_PATH": "${{ inputs.test-path }}",
+        "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
+      },
+      "id": "run",
+      "name": "Run pytest",
+      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
+      "shell": "bash"
+    },
+    "Setup Python": {
+      "env": {
+        "CACHE_ARCH": "${{ runner.arch }}",
+        "CACHE_OS": "${{ runner.os }}",
+        "PYTHON_VERSION": "${{ matrix.python-version }}",
+        "STEP": "python-install"
+      },
+      "id": "py",
+      "name": "Setup Python",
+      "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
+      "shell": "bash",
+      "working-directory": "${{ inputs.working-directory }}"
+    },
+    "Setup pytest": {
+      "env": {
+        "COVERAGE": "${{ inputs.coverage }}",
+        "STEP": "setup",
+        "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
+      },
+      "name": "Setup pytest",
+      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
+      "shell": "bash"
+    },
+    "Upload coverage report": {
+      "name": "Upload coverage report",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "with": {
+        "if-no-files-found": "ignore",
+        "name": "${{ inputs.artifact-prefix }}-coverage",
+        "overwrite": "true",
+        "path": "${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}\n${{ inputs.working-directory }}/pytest-results.json\n",
+        "retention-days": "7"
+      }
+    },
+    "Upload matrix test summary": {
+      "name": "Upload matrix test summary",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "with": {
+        "if-no-files-found": "error",
+        "name": "${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}",
+        "overwrite": "true",
+        "path": "results/pytest/${{ matrix.python-version }}/results.json",
+        "retention-days": "7"
+      }
+    }
+  }
+}

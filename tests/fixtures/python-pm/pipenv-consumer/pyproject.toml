@@ -1,0 +1,11 @@
+# A competing uv-style project file next to the Pipfile: the Pipenv callers
+# of .github/workflows/python-pipenv-self-test.yml must never install from it.
+[project]
+name = "pipenv-consumer"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

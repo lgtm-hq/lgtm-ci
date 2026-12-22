@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""Evaluate a composite action's steps the way the runner does, for tests.
+"""Evaluate a composite action's or a workflow job's steps the way the runner does.
 
-The package-manager tests of setup-node and setup-python both read an action
-as the runner sees it (every scalar a string), bind its inputs to their
-defaults, and walk the steps whose ``if:`` holds. This module holds that
-shared part so the two suites do not carry copies of it.
+The package-manager tests of setup-node, setup-python and the Python reusable
+read an action or workflow as the runner sees it (every scalar a string),
+bind its inputs to their defaults, and walk the steps whose ``if:`` holds.
+This module holds that shared part so the suites do not carry copies of it.
 """
 
 from __future__ import annotations
@@ -59,6 +59,34 @@ def bind_inputs(
     return context
 
 
+def bind_workflow_inputs(
+    workflow: dict[str, Any],
+    overrides: Mapping[str, gha_expr.Value],
+) -> dict[str, gha_expr.Value]:
+    """Bind a reusable workflow's inputs to their typed defaults unless overridden.
+
+    A ``workflow_call`` boolean or number input reaches expressions as that
+    type, not as the string the YAML text holds.
+
+    Args:
+        workflow: Parsed workflow (see load_action).
+        overrides: Input values that replace the defaults.
+
+    Returns:
+        The ``inputs.*`` part of an expression context.
+    """
+    context: dict[str, gha_expr.Value] = {}
+    for name, spec in workflow["on"]["workflow_call"]["inputs"].items():
+        value: gha_expr.Value = spec.get("default", "")
+        if spec.get("type") == "boolean":
+            value = value == "true"
+        elif spec.get("type") == "number":
+            value = float(value or 0)
+        context[f"inputs.{name}"] = value
+    context.update({f"inputs.{k}": v for k, v in overrides.items()})
+    return context
+
+
 def running_steps(
     action: dict[str, Any],
     context: dict[str, gha_expr.Value],
@@ -66,18 +94,26 @@ def running_steps(
     """Yield each step whose ``if:`` holds, with the context it sees.
 
     A skipped step sets no outputs, so its outputs leave the context for
-    every later step.
+    every later step, and its outcome reads ``skipped``; a step that runs
+    reads ``success`` unless the context already says otherwise.
 
     Args:
-        action: Parsed action (see load_action).
+        action: Parsed action (see load_action), or ``{"runs": {"steps":
+            job_steps}}`` for a workflow job.
         context: Expression context (see bind_inputs).
 
     Yields:
         Each step that runs and the context its expressions read.
     """
+    context = dict(context)
     for step in action["runs"]["steps"]:
+        outcome = f"steps.{step.get('id')}.outcome"
         if not gha_expr.evaluate(step.get("if", "true"), context):
             prefix = f"steps.{step.get('id')}.outputs."
             context = {k: v for k, v in context.items() if not k.startswith(prefix)}
+            if "id" in step:
+                context[outcome] = "skipped"
             continue
+        if "id" in step:
+            context.setdefault(outcome, "success")
         yield step, context

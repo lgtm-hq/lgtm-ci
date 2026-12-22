@@ -31,7 +31,13 @@ are in [Python on the runner](python.md).
   still runs an unlocked `bun install`.
 - **Fail fast.** An unknown value exits 2 before any download, cache restore,
   secret-bearing step or network access. Reusable workflow inputs cannot be
-  enums, so the first step validates them.
+  enums, so the first step validates them. `reusable-test-python` does it in
+  a shell-only `validate-inputs` job with `permissions: {}` and no action,
+  checkout or secret. A step inside a job that uses harden-runner cannot come
+  first: its pre hook downloads the agent with `github.token` before any
+  step runs. `prepare` waits for `validate-inputs` and every other job waits
+  for `prepare`. An explicit empty `package-manager` fails there too, since
+  the input already defaults to `uv` when omitted.
 
 ## Install options
 
@@ -92,9 +98,10 @@ are in [Python on the runner](python.md).
 
 ## Python managers
 
-These rules bind the Pipenv adapter of `setup-python`, `run-pytest` and
-`run-tests` and the Poetry adapter planned under #1982. The other Python
-surfaces accept only `uv` until their adapters ship.
+These rules bind the Pipenv adapter of `setup-python`, `run-pytest`,
+`run-tests` and `reusable-test-python`, and the Poetry adapter planned
+under #1982. The other Python surfaces accept only `uv` until their
+adapters ship.
 
 - **Interpreter.** The pinned `uv python install` provisions the interpreter
   for every manager, so one tool and one cache identity serve all three and
@@ -120,6 +127,7 @@ surfaces accept only `uv` until their adapters ship.
 | Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
 | `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
 | `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`                         |
+| `reusable-test-python`                           | `uv` (default), `pipenv`                         |
 | Other Python actions and reusables               | `uv` only; Pipenv and Poetry planned under #1982 |
 
 Egress needs no new preset: the `pypi` preset already allows PyPI and the
@@ -134,5 +142,6 @@ lists the registry hosts in `allowed-endpoints`.
 ## Workflow reference
 
 - [`reusable-site-quality`](../reference/reusable-site-quality.md)
+- [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)

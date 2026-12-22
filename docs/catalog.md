@@ -477,8 +477,8 @@ Python Test Workflow
 - **Evidence:** [`python.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
-- **Package managers:** `uv`
-- **Check names:** `Prepare Python Matrix`, `Python Tests`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
+- **Package managers:** `uv`, `pipenv`
+- **Check names:** `Validate Python inputs`, `Prepare Python Matrix`, `Python Tests`, `Collect Python Results`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
 - **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<python-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
@@ -487,12 +487,14 @@ Python Test Workflow
 - Grant the caller job every scope listed under Permissions; GitHub validates the union statically and a smaller block is a `startup_failure` (#735, fixture `perms-negative.yml`)
 - `actions: read` is required by the aggregate job's artifact-availability wait (#803)
 - Commit a current `uv.lock`: dependencies install with `uv sync --frozen`, so a stale lock is installed verbatim and never re-resolved; a `pyproject.toml` without `uv.lock` gets one warned `uv lock` (#1021)
+- With `package-manager: pipenv`, a committed `Pipfile` and `Pipfile.lock` in `working-directory` whose dev packages include pytest, pytest-json-report and, with coverage, pytest-cov
 - Egress is enforced in block mode; hosts outside the selected `egress-preset` go in `allowed-endpoints` with `allowed-endpoints-mode: append` (#913, fixture `egress.yml`)
 - Sibling calls in one run need distinct `artifact-prefix` values (#1091, fixture `siblings.yml`)
 
 **Limitations:**
 
 - private git dependencies in installed groups require the explicit GIT_DEPS_TOKEN secret; uv.lock must be committed and current (frozen installs); see #1021
+- The external fixture evidence is `uv` only; `pipenv` is exercised by this repository's own `python-pipenv-self-test.yml` (#1982)
 - `gh run rerun --job` on a reusable-call job re-runs every job of the caller run; convergence onto the same artifact names is proven (fixture `retry.yml`, `scripts/rerun-sibling.sh`), an isolated sibling re-run is not
 - The PR test-summary comment path was last exercised from the fixture on `pull_request` before the current pin; push runs skip it
 - Proven on GitHub-hosted ubuntu-24.04 only; macOS, Windows and GHES runners are untested (#1074)

@@ -80,6 +80,7 @@ PR_CANCELLING_CALLERS = (
     "validate-lintro-version.yml",
     "npm-set-self-test.yml",
     "playwright-python-self-test.yml",
+    "python-pipenv-self-test.yml",
     "ai-review.yml",
     "dependency-review.yml",
 )

@@ -4006,6 +4006,190 @@ edit_jobs() {
 	assert_failure
 }
 
+# --- reusable-test-python.yml's split aggregate (#1982) ----------------------
+
+ANN_RESULTS_GATE='{"path":".github","start_line":17,"end_line":17,"annotation_level":"failure","title":"","message":"Python result collection concluded '"'"'failure'"'"'; failing the check.","raw_details":""}'
+ANN_VALIDATION_GATE='{"path":".github","start_line":17,"end_line":17,"annotation_level":"failure","title":"","message":"Python input validation concluded '"'"'failure'"'"'; failing the check.","raw_details":""}'
+
+# prepare_gate_run with reusable-test-python.yml's current job names: the
+# credentialed collect job (802) holds the gate steps and the shell-only
+# results gate (805), the required check, fails because it did.
+results_gate_run() {
+	prepare_gate_run "${1:-b}"
+	jq --arg p "${1:-b}" '.jobs[2].name = "\($p) / Collect Python Results"
+		| .jobs = [{id: 799, name: "\($p) / Validate Python inputs", conclusion: "success", steps: []}] + .jobs
+			+ [{id: 805, name: "\($p) / Aggregate Python Results", conclusion: "failure", steps: [
+				{number: 1, name: "Set up job", conclusion: "success"},
+				{number: 2, name: "Fail if validation or collection did not succeed", conclusion: "failure"},
+				{number: 3, name: "Complete job", conclusion: "success"}]}]' \
+		"$MOCK_JOBS_JSON" >"$MOCK_JOBS_JSON.tmp"
+	mv "$MOCK_JOBS_JSON.tmp" "$MOCK_JOBS_JSON"
+	jq -s . <<<"$ANN_RESULTS_GATE $ANN_EXIT_1" >"$MOCK_ANNOTATIONS/805.json"
+}
+
+@test "external-canary: the results gate's step and message match reusable-test-python.yml" {
+	local wf="${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" text
+	text="$(results_job_text "$wf" Aggregate)"
+	run bash "$CANARY_EVAL" 'printf "%s\n" "$CANARY_RESULTS_GATE_STEP"'
+	run grep -cxF "      - name: ${output}" <<<"$text"
+	assert_output 1
+	# The job has that one step, needs the collect job and holds no token.
+	run grep -c '^      - name: ' <<<"$text"
+	assert_output 1
+	run grep -cxF '    permissions: {}' <<<"$text"
+	assert_output 1
+	run grep -cxF '      - aggregate' <<<"$text"
+	assert_output 1
+	run grep -cxF '    name: Collect Python Results' "$wf"
+	assert_output 1
+	# The message, for result failure, is the script's collection line.
+	run bash "$CANARY_EVAL" 'printf "%s\n" "$CANARY_RESULTS_GATE_MESSAGE"'
+	assert_output "Python result collection concluded 'failure'; failing the check."
+	run env VALIDATE_RESULT=success COLLECT_RESULT=failure bash "${PROJECT_ROOT}/scripts/ci/bootstrap/python-results-gate.sh"
+	assert_failure
+	assert_output "::error::Python result collection concluded 'failure'; failing the check."
+}
+
+@test "external-canary: a collect job and its results gate after a failed prepare job are excused" {
+	results_gate_run
+	run call_fn retry_eligible siblings.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-startup
+	# The prepare, collect and gate jobs' annotations, and never a job log.
+	run grep -c '/check-runs/80[125]/annotations' "$MOCK_CALLS"
+	assert_output 3
+	run grep -c '/logs' "$MOCK_CALLS"
+	assert_output 0
+	run grep -cxF "api -X GET repos/lgtm-hq/lgtm-ci/compare/main...${CANDIDATE}" "$MOCK_CALLS"
+	assert_output 1
+	# The same shape under caller a.
+	results_gate_run a
+	edit_jobs '.jobs[1].name = "b / Prepare Python Matrix"'
+	run call_fn retry_eligible siblings.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-startup
+}
+
+@test "external-canary: a results gate is excused only next to its own excused collect job" {
+	# Alone: the collect job succeeded, so the gate failed for another reason.
+	results_gate_run
+	edit_jobs '.jobs |= map(select(.id != 802))'
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# Another caller's collect job does not excuse it.
+	results_gate_run
+	edit_jobs '.jobs |= map(if .id == 805 then .name = "c / Aggregate Python Results" else . end)'
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# A collect job that ran its own work is a product failure, and so is the gate.
+	results_gate_run
+	edit_jobs '.jobs |= map(if .id == 802 then .steps |= map(if .number >= 7 and .number <= 11 then .conclusion = "success" else . end) else . end)'
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# Two gate jobs with one name.
+	results_gate_run
+	edit_jobs '.jobs += [.jobs[-1] | .id = 806]'
+	cp "$MOCK_ANNOTATIONS/805.json" "$MOCK_ANNOTATIONS/806.json"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# The gate's other branch: input validation failed.
+	results_gate_run
+	jq -s . <<<"$ANN_VALIDATION_GATE $ANN_EXIT_1" >"$MOCK_ANNOTATIONS/805.json"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# Any extra failure annotation.
+	results_gate_run
+	jq -s . <<<"$ANN_RESULTS_GATE $ANN_EXIT_1 $ANN_EXIT_1" >"$MOCK_ANNOTATIONS/805.json"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+}
+
+@test "external-canary: a results gate is excused only with its exact step sequence" {
+	local filter
+	for filter in \
+		'map(select(.name != "Set up job"))' \
+		'map(select(.name != "Complete job"))' \
+		'map(if .number == 2 then .name = "Run tests" else . end)' \
+		'map(if .number == 2 then .conclusion = "cancelled" else . end)' \
+		'. + [{number: 4, name: "Upload results", conclusion: "success"}]' \
+		'map(if .number == 2 then del(.number) else . end)'; do
+		results_gate_run
+		edit_jobs ".jobs |= map(if .id == 805 then .steps |= (${filter}) else . end)"
+		run call_fn retry_eligible python.yml failure https://example/runs/11
+		assert_failure
+	done
+	# A Node or Rust name never takes the Python gate shape.
+	results_gate_run
+	edit_jobs '.jobs |= map(if .id == 805 then .name = "b / Aggregate Rust Results" else . end)'
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+}
+
+# results_gate_run where the prepare job passed and the collect job's own
+# harden-runner agent failed instead: its verify step failed, its
+# preparation guard and recheck were skipped and its matrix guard failed.
+# Its annotations are $1 (the agent's message) plus the matrix gate message
+# and both exit lines, then any further arguments.
+results_gate_agent_run() {
+	local agent="${1:?}"
+	shift
+	results_gate_run
+	edit_jobs '.jobs |= map(if .id == 801 then .conclusion = "success"
+			| .steps |= map(.conclusion = "success")
+		elif .id == 802 then .steps |= map(
+			if .name == "Verify harden-runner agent" then .conclusion = "failure"
+			elif .name | IN("Fail if matrix preparation did not succeed", "Recheck harden-runner agent")
+				then .conclusion = "skipped"
+			else . end)
+		else . end)'
+	rm -f "$MOCK_ANNOTATIONS/801.json"
+	jq -s . <<<"$ANN_EXIT_1 $ANN_MATRIX_GATE $ANN_EXIT_1 $agent $*" >"$MOCK_ANNOTATIONS/802.json"
+}
+
+@test "external-canary: a results gate after its collect job's own agent did not start is excused" {
+	results_gate_agent_run "$ANN_AGENT_STARTUP"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-startup
+	# The collect and gate jobs' annotations, one compare call, no job log.
+	run grep -c '/check-runs/80[25]/annotations' "$MOCK_CALLS"
+	assert_output 2
+	run grep -cxF "api -X GET repos/lgtm-hq/lgtm-ci/compare/main...${CANDIDATE}" "$MOCK_CALLS"
+	assert_output 1
+	run grep -c '/logs' "$MOCK_CALLS"
+	assert_output 0
+}
+
+@test "external-canary: a results gate after its collect job refused the eBPF fallback agent is excused" {
+	results_gate_agent_run "$ANN_AGENT_EBPF"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_success
+	assert_output infra:harden-runner-agent-ebpf
+}
+
+@test "external-canary: a collect job agent failure with an extra product error gets no excuse" {
+	results_gate_agent_run "$ANN_AGENT_STARTUP" "$ANN_TEST"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# The same product error on the gate job.
+	results_gate_agent_run "$ANN_AGENT_EBPF"
+	jq -s . <<<"$ANN_RESULTS_GATE $ANN_EXIT_1 $ANN_TEST" >"$MOCK_ANNOTATIONS/805.json"
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+	# And with a changed watched path.
+	results_gate_agent_run "$ANN_AGENT_STARTUP"
+	prepare_gate_compare scripts/ci/bootstrap/python-results-gate.sh
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+}
+
+@test "external-canary: a results gate with a changed watched path gets no excuse" {
+	results_gate_run
+	prepare_gate_compare docs/README.md scripts/ci/bootstrap/python-results-gate.sh
+	run call_fn retry_eligible python.yml failure https://example/runs/11
+	assert_failure
+}
+
 @test "external-canary: readonly-node: a failed check after an aggregate agent failure stays a product failure" {
 	# Fixture run 43983818529: the aggregate job's own agent did not start,
 	# and the fixture's check job failed with only GitHub's exit-code line.
@@ -4178,6 +4362,7 @@ edit_jobs() {
 		scripts/ci/bootstrap/verify-harden-runner-agent.sh \
 		scripts/ci/bootstrap/recheck-harden-runner-agent.sh \
 		scripts/ci/bootstrap/fail-unknown-egress-preset.sh \
+		scripts/ci/bootstrap/python-results-gate.sh \
 		scripts/ci/canary/runs.sh \
 		scripts/ci/canary/prepare-gate.sh \
 		scripts/ci/actions/external-canary.sh \
@@ -4469,12 +4654,12 @@ edit_jobs() {
 	assert_output 1
 }
 
-# Print the aggregate job (`    name: Aggregate <family> Results`) of
-# workflow file $1, from its job key line to the line before the next job or
-# top-level key; fail unless exactly one exists. Line-based, for the
+# Print the job of workflow file $1 named `    name: <$2> <family> Results`
+# ($2 is an awk regex), from its job key line to the line before the next
+# job or top-level key; fail unless exactly one exists. Line-based, for the
 # two-space indentation yamllint enforces.
-aggregate_job_text() {
-	awk '
+results_job_text() {
+	awk -v verb="$2" '
 		function flush() {
 			if (isagg) { found++; out = buf }
 			buf = ""
@@ -4485,7 +4670,7 @@ aggregate_job_text() {
 		injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { flush(); key = 1; buf = $0 "\n"; next }
 		injobs && key {
 			buf = buf $0 "\n"
-			if ($0 ~ /^    name: Aggregate [^\/]+ Results$/) isagg = 1
+			if ($0 ~ "^    name: " verb " [^/]+ Results$") isagg = 1
 		}
 		END {
 			flush()
@@ -4493,6 +4678,17 @@ aggregate_job_text() {
 			printf "%s", out
 		}
 	' "$1"
+}
+
+# Print the job of workflow file $1 that holds the gate steps: its
+# `Collect <family> Results` job when it has one (reusable-test-python.yml,
+# #1982), otherwise its `Aggregate <family> Results` job.
+aggregate_job_text() {
+	if grep -qE '^    name: Collect [^/]+ Results$' "$1"; then
+		results_job_text "$1" Collect
+	else
+		results_job_text "$1" Aggregate
+	fi
 }
 
 # Print the pinned parts of the aggregate job of reusable $1: its lines up
@@ -4521,7 +4717,7 @@ prepare_gate_pin_text() {
 	# time any change to a workflow withholds the excuse until it is on main
 	# (prepare_gate_unchanged).
 	declare -A expected=(
-		[reusable-test-python]=e383fd4a6ab496d3f2445d6eb0c981bcd9fa075e
+		[reusable-test-python]=176b1129d6cc26d4e07d3f06be258e3d7b4283a8
 		[reusable-rust-test]=3db7334a2b677b1c49c8906489865884418e293c
 		[reusable-rust-test-run]=3db7334a2b677b1c49c8906489865884418e293c
 		[reusable-test-node]=866e4bce981ecaccb56cd2e6a878e686486d08d5
@@ -4632,7 +4828,12 @@ prepare_gate_step_inventory() {
 	local wf text derived listed
 	text="$(for wf in $PREPARE_GATE_REUSABLES; do
 		aggregate_job_text "${PROJECT_ROOT}/.github/workflows/${wf}.yml" | excused_step_lines
-	done)"
+	done
+	# The one step of reusable-test-python.yml's results gate (#1982).
+	results_job_text "${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" Aggregate |
+		awk '/^      - name: Fail if validation or collection did not succeed$/ { keep = 1 }
+			/^    [^ ]/ { keep = 0 }
+			keep { print }')"
 	[[ "$(wc -l <<<"$text")" -gt 100 ]]
 	run prepare_gate_step_inventory <<<"$text"
 	assert_success
@@ -4644,7 +4845,7 @@ prepare_gate_step_inventory() {
 		[[ -f "${PROJECT_ROOT}/${wf}" ]]
 	done
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
-	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
+	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/python-results-gate.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
 }
 
 @test "external-canary: the step inventory fails on any dependency it cannot classify" {
