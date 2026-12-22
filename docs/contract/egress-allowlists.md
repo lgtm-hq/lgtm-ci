@@ -181,8 +181,9 @@ Consequences of the contract:
   `checkout-and-harden`, on GitHub-hosted Linux runners whose sparse set
   includes `scripts/ci/`, rewrites that one file to the allowed archive
   hosts (`scripts/ci/actions/pin-apt-mirrors.sh`, `scripts/ci/lib/apt_pin.py`).
-  It does so only when harden-runner's agent configuration proves `block`,
-  and only to hosts the job's allowlist already names, so the allowlist is
+  It does so only when harden-runner's agent configuration proves `block`
+  and every entry of the list is a stock Ubuntu archive mirror, and only to
+  hosts the job's allowlist already names, so the allowlist is
   never widened; details in [apt.md](apt.md#runner-mirror-list-pin). An
   allowlist for apt therefore needs one of `azure.archive.ubuntu.com:80`,
   `archive.ubuntu.com:80` or `archive.ubuntu.com:443`, not every regional

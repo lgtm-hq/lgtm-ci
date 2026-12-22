@@ -25,6 +25,14 @@ prove ``egress_policy: block``, and only the allowed
 already serves ``-security`` from this one list, and those hosts carry
 byte-identical signed ``-security`` pockets (docs/contract/apt.md).
 
+Only a stock list is replaced: every entry must be an ``http(s)`` URI on
+``archive.ubuntu.com``, ``security.ubuntu.com`` or a ``*.archive.ubuntu.com``
+host (``azure.archive``, ``<region>.ec2.archive``), on the ``/ubuntu`` path,
+with no user, password, port, query or fragment (``stock_mirror_host``). A
+list with any other entry (a Debian, private or credentialed mirror) is the
+runner owner's and stays as it is. Log lines name only the validated hosts
+of the old list, never its raw lines, which could carry credentials.
+
 ``scripts/ci/actions/pin-apt-mirrors.sh`` installs the result as root. This
 module only reads the current list and writes the new one to ``--output``.
 
@@ -33,7 +41,7 @@ Usage:
 
 Exit codes:
     0 - the list at ``--output`` should replace ``--mirror-file``; one log
-        line on stdout names the old and new hosts
+        line on stdout names the old (validated) and new hosts
     3 - nothing to pin; one log line on stdout says why
     2 - usage error
 
@@ -46,10 +54,12 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import re
 import stat
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     import apt_mirrors
@@ -63,6 +73,10 @@ EXIT_USAGE = 2
 EXIT_UNCHANGED = 3
 # Upper bound of the image's mirror list read; the real one is under 200 bytes.
 MAX_MIRROR_FILE_BYTES = 1 << 16
+# Paths of the image's stock Ubuntu archive mirror entries.
+STOCK_PATHS = frozenset({"/ubuntu", "/ubuntu/"})
+# One lower-case DNS label; a stock mirror host is made of these only.
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def mirror_uris(text: str) -> list[str]:
@@ -83,6 +97,59 @@ def mirror_uris(text: str) -> list[str]:
     return uris
 
 
+def stock_mirror_host(uri: str) -> str | None:
+    """Return the host of a stock hosted-runner Ubuntu archive mirror URI.
+
+    GitHub's Ubuntu images list ``http://azure.archive.ubuntu.com/ubuntu/``
+    (then ``https://archive.ubuntu.com/ubuntu/`` and
+    ``https://security.ubuntu.com/ubuntu/``) on Azure and
+    ``http://<region>.ec2.archive.ubuntu.com/ubuntu/`` first on AWS.
+
+    Args:
+        uri: One entry of the mirror list, without tags.
+
+    Returns:
+        The host, or None when ``uri`` is anything else: another host,
+        scheme or path, a host with upper-case or other characters, or a
+        URI with a user, password, port, query or fragment.
+    """
+    try:
+        parts = urlsplit(uri)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in apt_mirrors.PORTS or parts.path not in STOCK_PATHS:
+        return None
+    if any(value is not None for value in (port, parts.username, parts.password)):
+        return None
+    if parts.query or parts.fragment or "?" in uri or "#" in uri:
+        return None
+    host = parts.netloc
+    if not all(_HOST_LABEL.fullmatch(label) for label in host.split(".")):
+        return None
+    return host if apt_mirrors.is_archive_host(host) else None
+
+
+def stock_hosts(uris: Sequence[str]) -> list[str] | None:
+    """Return the distinct hosts of a stock list, or None for any other list.
+
+    Args:
+        uris: ``mirror_uris`` of the list.
+
+    Returns:
+        The hosts in first-seen order, or None when the list is empty or any
+        entry fails ``stock_mirror_host``.
+    """
+    hosts: list[str] = []
+    for uri in uris:
+        host = stock_mirror_host(uri)
+        if host is None:
+            return None
+        if host not in hosts:
+            hosts.append(host)
+    return hosts or None
+
+
 def plan(
     current: str,
     config: Path,
@@ -96,7 +163,9 @@ def plan(
         machine: ``platform.machine()``.
 
     Returns:
-        The new list, or None when nothing is pinned, and the log line.
+        The new list, or None when nothing is pinned, and the log line. The
+        line names the old list's hosts only once every entry is validated,
+        and otherwise only counts entries, so no raw entry is ever logged.
     """
     policy, note = apt_mirrors.load_policy(config, machine=machine)
     if policy is None:
@@ -105,13 +174,23 @@ def plan(
     if not targets:
         return None, "apt mirror list left as it is: no allowed archive host"
     old = mirror_uris(current)
+    if not old:
+        return None, "apt mirror list left as it is: it names no mirror"
+    hosts = stock_hosts(old)
+    if hosts is None:
+        unknown = sum(stock_mirror_host(uri) is None for uri in old)
+        verb = "is" if unknown == 1 else "are"
+        return None, (
+            f"apt mirror list left as it is: {unknown} of its {len(old)}"
+            f" entries {verb} not a stock Ubuntu archive mirror"
+            " (a custom list is the runner owner's)"
+        )
     data = apt_failover.list_bytes(targets)
     if old == targets and current.encode("utf-8") == data:
         return None, f"apt mirror list already names {', '.join(targets)}"
-    was = ", ".join(old) or "no mirror"
     line = (
         f"pinned the apt mirror list to {', '.join(targets)}"
-        f" (allowed archive hosts from {config}); it named {was}"
+        f" (allowed archive hosts from {config}); it named {', '.join(hosts)}"
     )
     return data, line
 
@@ -119,19 +198,37 @@ def plan(
 def _read_mirror_file(path: Path) -> str:
     """Return the image's mirror list, refusing anything but a small file.
 
+    Opened like ``apt_mirrors.read_config``: without following a symlink and
+    with ``O_NONBLOCK``, so a FIFO or device at the path is refused by the
+    ``fstat`` check instead of blocking the step, in any egress mode.
+
     Raises:
         OSError: When the path is not a regular file, is too large or cannot
             be read.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | os.O_NONBLOCK
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     fd = os.open(path, flags)
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"{path} is not a regular file")
-        data = handle.read(MAX_MIRROR_FILE_BYTES + 1)
-    if len(data) > MAX_MIRROR_FILE_BYTES:
+        while size <= MAX_MIRROR_FILE_BYTES:
+            chunk = os.read(fd, MAX_MIRROR_FILE_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > MAX_MIRROR_FILE_BYTES:
         raise OSError(f"{path} is larger than {MAX_MIRROR_FILE_BYTES} bytes")
-    return data.decode("utf-8", errors="replace")
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

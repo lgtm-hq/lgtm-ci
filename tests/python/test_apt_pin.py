@@ -34,6 +34,9 @@ SITE_ENDPOINTS = (
     " azure.archive.ubuntu.com:80 azure.archive.ubuntu.com:443"
     " packages.microsoft.com:443"
 )
+# A made-up user and password, joined at run time so no scanner sees a
+# credential URL in this file.
+FAKE_USERINFO = "user" + ":" + "s3cret"
 PLAYWRIGHT_ENDPOINTS = (
     "archive.ubuntu.com:80 archive.ubuntu.com:443 azure.archive.ubuntu.com:80"
     " security.ubuntu.com:80 security.ubuntu.com:443"
@@ -115,7 +118,7 @@ def test_an_azure_list_still_gains_the_allowed_fallback(
 
 
 @pytest.mark.parametrize(
-    ("policy", "endpoints", "machine", "reason"),
+    "case",
     [
         ("audit", SITE_ENDPOINTS, "x86_64", "egress enforcement not proven"),
         ("block", "github.com:443", "x86_64", "allows no target archive host"),
@@ -125,12 +128,10 @@ def test_an_azure_list_still_gains_the_allowed_fallback(
 def test_nothing_is_pinned_without_proof(
     pin: ModuleType,
     tmp_path: Path,
-    policy: str,
-    endpoints: str,
-    machine: str,
-    reason: str,
+    case: tuple[str, str, str, str],
 ) -> None:
     """Audit mode, no archive host, or an arm64 runner leaves the list alone."""
+    policy, endpoints, machine, reason = case
     data, line = pin.plan(AWS_LIST, _agent(tmp_path, policy, endpoints), machine)
     assert_that(data).is_none()
     assert_that(line).contains(reason)
@@ -221,6 +222,125 @@ def test_main_refuses_an_oversized_mirror_file(
     mirror.write_bytes(b"#" * (pin.MAX_MIRROR_FILE_BYTES + 1))
     code, _ = _run(pin, tmp_path, monkeypatch, mirror)
     assert_that(code).is_equal_to(pin.EXIT_UNCHANGED)
+
+
+@pytest.mark.parametrize(
+    ("uri", "host"),
+    [
+        ("http://azure.archive.ubuntu.com/ubuntu/", "azure.archive.ubuntu.com"),
+        (
+            "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/",
+            "us-west-2.ec2.archive.ubuntu.com",
+        ),
+        ("https://archive.ubuntu.com/ubuntu/", "archive.ubuntu.com"),
+        ("https://security.ubuntu.com/ubuntu", "security.ubuntu.com"),
+        ("http://deb.debian.org/debian/", None),
+        ("http://ports.ubuntu.com/ubuntu-ports/", None),
+        ("http://mirror.example.com/ubuntu/", None),
+        ("https://" + FAKE_USERINFO + "@archive.ubuntu.com/ubuntu/", None),
+        ("https://archive.ubuntu.com:8443/ubuntu/", None),
+        ("https://archive.ubuntu.com/ubuntu/?token=abc", None),
+        ("https://archive.ubuntu.com/ubuntu/#frag", None),
+        ("https://archive.ubuntu.com/other/", None),
+        ("ftp://archive.ubuntu.com/ubuntu/", None),
+        ("http://ARCHIVE.ubuntu.com/ubuntu/", None),
+        ("http://evil.com\\@archive.ubuntu.com/ubuntu/", None),
+        ("http://archive.ubuntu.com.evil.com/ubuntu/", None),
+        ("http://[::1]/ubuntu/", None),
+    ],
+)
+def test_stock_mirror_host_accepts_only_stock_ubuntu_mirrors(
+    pin: ModuleType,
+    uri: str,
+    host: str | None,
+) -> None:
+    """Only the hosted images' own Ubuntu archive URIs are recognized."""
+    assert_that(pin.stock_mirror_host(uri)).is_equal_to(host)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://deb.debian.org/debian/\tpriority:1\n",
+        AZURE_LIST + "http://mirror.example.com/ubuntu/\tpriority:2\n",
+        AZURE_LIST
+        + "https://"
+        + FAKE_USERINFO
+        + "@archive.ubuntu.com/ubuntu/\tpriority:2\n",
+        "https://archive.ubuntu.com/ubuntu/?token=s3cret\tpriority:1\n",
+    ],
+)
+def test_a_custom_or_mixed_list_is_left_alone(
+    pin: ModuleType,
+    tmp_path: Path,
+    text: str,
+) -> None:
+    """Any entry that is not a stock mirror keeps the whole list."""
+    data, line = pin.plan(text, _agent(tmp_path, endpoints=SITE_ENDPOINTS), "x86_64")
+    assert_that(data).is_none()
+    assert_that(line).contains("not a stock Ubuntu archive mirror")
+    for secret in ("s3cret", "token", "mirror.example.com", "debian"):
+        assert_that(line).does_not_contain(secret)
+
+
+def test_an_empty_list_is_left_alone(pin: ModuleType, tmp_path: Path) -> None:
+    """A list with no entry is not the image's stock list."""
+    data, line = pin.plan(
+        "# nothing\n", _agent(tmp_path, endpoints=SITE_ENDPOINTS), "x86_64"
+    )
+    assert_that(data).is_none()
+    assert_that(line).contains("names no mirror")
+
+
+def test_the_log_names_validated_hosts_not_raw_entries(
+    pin: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The pin line lists each old host once, without scheme, path or tags."""
+    _, line = pin.plan(AWS_LIST, _agent(tmp_path, endpoints=SITE_ENDPOINTS), "x86_64")
+    was = line.split("; it named ", 1)[1]
+    assert_that(was).is_equal_to(
+        "us-west-2.ec2.archive.ubuntu.com, archive.ubuntu.com, security.ubuntu.com",
+    )
+
+
+def test_an_azure_list_is_pinned_to_the_complete_priority_list(
+    pin: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The self-test's allow list turns Azure's list into both :80 hosts, in order."""
+    config = _agent(
+        tmp_path,
+        endpoints=(
+            "archive.ubuntu.com:80 security.ubuntu.com:80"
+            " azure.archive.ubuntu.com:80"
+        ),
+    )
+    data, _ = pin.plan(AZURE_LIST, config, "x86_64")
+    assert_that(data.decode()).is_equal_to(
+        "# Egress-allowed Ubuntu archive hosts, in priority order (#1664).\n"
+        "http://azure.archive.ubuntu.com/ubuntu\tpriority:1\n"
+        "http://archive.ubuntu.com/ubuntu\tpriority:2\n",
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
+def test_main_refuses_a_fifo_without_blocking(
+    pin: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A FIFO with no writer is opened non-blocking and refused by ``fstat``."""
+    fifo = tmp_path / "apt-mirrors.txt"
+    os.mkfifo(fifo)
+    monkeypatch.setenv(
+        "LGTM_CI_APT_EGRESS_CONFIG",
+        str(_agent(tmp_path, policy="audit", endpoints=SITE_ENDPOINTS)),
+    )
+    code = pin.main(["--mirror-file", str(fifo), "--output", str(tmp_path / "o")])
+    assert_that(code).is_equal_to(pin.EXIT_UNCHANGED)
+    assert_that(capsys.readouterr().out).contains("not a regular file")
 
 
 def test_main_reports_usage_errors(pin: ModuleType) -> None:

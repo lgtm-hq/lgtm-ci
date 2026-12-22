@@ -4,7 +4,7 @@
   "description": "Caller-style site whose tests run playwright install --with-deps under block-mode egress (#1993).",
   "scripts": {
     "ci:build": "mkdir -p dist && echo ok > dist/index.html",
-    "ci:test": "bash check-mirrors.sh && playwright install --with-deps chromium"
+    "ci:test": "bash check-mirrors.sh && bash probe-fallback.sh && playwright install --with-deps chromium"
   },
   "devDependencies": {
     "playwright": "1.66.1"

@@ -259,17 +259,46 @@ GitHub-hosted Linux runners, once the tooling checkout holds
   `http://archive.ubuntu.com`, in that order, each with its own `priority`.
   The image already serves `-security` from this one list, and those hosts
   carry the same signed `-security` pockets (see above).
-- **Write.** The script installs the new list with `sudo install -m 0644`,
-  which replaces a symlink at the path instead of following it. The real
-  list is the only file written; a list that already matches is left alone.
+- **Stock lists only.** Every entry of the current list must be a stock
+  hosted-runner Ubuntu archive mirror: an `http` or `https` URI on
+  `archive.ubuntu.com`, `security.ubuntu.com` or a `*.archive.ubuntu.com`
+  host (`azure.archive`, `<region>.ec2.archive`), on the `/ubuntu` path,
+  with no user, password, port, query or fragment. A list with any other
+  entry, such as a Debian, private or credentialed mirror, is the runner
+  owner's and is left as it is. The log line counts such entries and names
+  only validated hosts, never a raw entry, which could carry credentials.
+- **Read.** The list is opened without following a symlink and with
+  `O_NONBLOCK`, and anything but a regular file of at most 64 KiB is
+  refused, so a FIFO or device at the path cannot hang the step in any
+  egress mode.
+- **Write.** The script always writes `/etc/apt/apt-mirrors.txt`; the
+  `APT_MIRROR_FILE` override applies only in the unprivileged
+  `APT_PIN_TEST_MODE` used by tests, which never runs `sudo`. As root, it
+  stages the new list with `mktemp` in `/etc/apt`, sets mode `0644`, then
+  renames it over the old list (`mv -T`, a `rename(2)` that replaces a
+  symlink at the path instead of following it). A failed write leaves the
+  old list in place and removes the staged file. The real list is the only
+  file written; a list that already matches is left alone.
+- **Hard failure.** A failure to stage, write or rename the list (for
+  example `sudo -n` refused) fails the `checkout-and-harden` step with an
+  `apt mirror pin failed` error, on purpose: the proof said block mode is
+  on and the list names hosts it refuses, so carrying on would only move
+  the failure to a later, less clear apt call. The skips above (no proof,
+  custom list, opt-out) are not failures.
 - **Opt out.** `LGTM_CI_APT_KEEP_MIRRORS=true` skips it, as for the helper.
   Self-hosted runners are never touched: their apt configuration is their
   owner's.
 
 `apt-mirror-pin-self-test.yml` runs a caller-style
 `playwright install --with-deps` through `reusable-site-quality` with only
-the `:80` Ubuntu hosts allowed, and first fails if the list still names any
-other host.
+the `:80` Ubuntu hosts allowed. It first fails unless the list is exactly
+the pinned list (`http://azure.archive.ubuntu.com/ubuntu` at priority 1,
+`http://archive.ubuntu.com/ubuntu` at priority 2, under lgtm-ci's header),
+so the image's unpinned Azure list fails too. It then proves apt's mirror
+fallback under the same egress: a private `apt-get update` of the
+`-security` pocket through a list whose first entry is the refused
+`https://archive.ubuntu.com` must succeed from the second,
+`http://azure.archive.ubuntu.com`.
 
 ## Output handling
 

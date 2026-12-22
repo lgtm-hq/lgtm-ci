@@ -7,8 +7,10 @@
 # (`archive.ubuntu.com:80 security.ubuntu.com:80 azure.archive.ubuntu.com:80`),
 # so the image's apt mirror list must be pinned to those hosts before the
 # caller's command runs. tests/fixtures/apt-mirror-pin/check-mirrors.sh fails
-# first if the list still names any other host, whichever cloud the runner
-# lands in; then Playwright's own apt call must succeed.
+# first unless the list is exactly the pinned list, whichever cloud the
+# runner lands in (the image's own Azure list fails too); probe-fallback.sh
+# then proves apt falls back past a refused first mirror (https://archive on
+# :443) to an allowed one; then Playwright's own apt call must succeed.
 ---
 name: Self-test - apt mirror pin
 
