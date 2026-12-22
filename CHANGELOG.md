@@ -19,6 +19,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.128.0] - 2026-12-22
+
+### Added
+
+- **python**: add Poetry 2 as a package manager for setup-python, run-pytest and
+  reusable-test-python (#1990) (c30c3b7)
+- **python**: add package-manager to reusable-test-python (#1988) (e231c2e)
+- **python**: wire package-manager into setup-python, run-pytest and run-tests (#1987)
+  (0600bc8)
+- **python**: add shared package-manager library and Pipenv support in setup-python and
+  run-pytest (#1986) (e10d16f)
+- **setup-node**: add npm package-manager support and package-managers contract (#1985)
+  (fac95ea)
+- **ai-review**: give lintro a repository to fetch the PR head into, and pass review
+  depth and strictness (#1978) (3f3c300)
+
+### Changed
+
+- **sbom** (**BREAKING** for private/internal `release-assets` callers): verification
+  modes that never write to public transparency logs (#1981) (1fc6562). Private and
+  internal repos now default to `github-attestation` instead of public Rekor; see
+  [docs/migration/v0.128.md](docs/migration/v0.128.md) for required permissions/plan
+  or opting into `digest` / `keyless-public`.
+- **deps**: update dependency @playwright/test to 1.66.1 (patch) (#1991) (7645547)
+
+### Fixed
+
+- **deps**: update dependency lintro to 0.192.0 (minor) (#1989) (8c1217f)
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to 5cbee33 (#1976)
+  (3df9450)
+- **test-python**: pin uv version instead of latest (#1983) (51e6c05)
+- **test-summary**: name junit-artifact legs after artifacts for one match (#1979)
+  (d914d87)
+
 ## [0.127.0] - 2026-12-21
 
 ### Added
@@ -4173,7 +4207,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...HEAD
+[0.128.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...v0.128.0
 [0.127.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.127.0
 [0.126.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.124.0...v0.125.0
