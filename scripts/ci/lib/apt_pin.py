@@ -165,10 +165,10 @@ def plan(
         line names the old list's hosts only once every entry is validated,
         and otherwise only counts entries, so no raw entry is ever logged.
     """
-    policy, note = apt_mirrors.load_policy(config, machine=machine)
+    policy, note = apt_mirrors.load_policy(config=config, machine=machine)
     if policy is None:
         return None, f"apt mirror list left as it is: {note}"
-    _, targets = policy.candidates("", apt_mirrors.ARCHIVE_PATH)
+    _, targets = policy.candidates(suite="", path=apt_mirrors.ARCHIVE_PATH)
     if not targets:
         return None, "apt mirror list left as it is: no allowed archive host"
     old = mirror_uris(current)
@@ -256,7 +256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         print(f"[apt] apt mirror list left as it is: cannot read it ({error})")
         return EXIT_UNCHANGED
-    data, line = plan(current, config, machine)
+    data, line = plan(current=current, config=config, machine=machine)
     print(f"[apt] {line}")
     if data is None:
         return EXIT_UNCHANGED
