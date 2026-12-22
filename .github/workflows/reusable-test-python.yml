@@ -416,10 +416,42 @@ jobs:
                 "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv, poetry)"
               ;;
           esac
-          if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
-            refuse "Extras not supported" "install-extras is uv-only;" \
-              "with package-manager: ${manager} put the packages in the lockfile instead"
+          # extra_ok NAME: true for a PEP 508 extra name, in ASCII whatever the locale.
+          extra_ok() {
+            local LC_ALL=C
+            [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]]
+          }
+          extras="${EXTRAS-}"
+          names=()
+          if [[ -n "$extras" && "$manager" == pipenv ]]; then
+            refuse "Extras not supported" "package-manager: pipenv takes no extras:" \
+              "pipenv sync has no extras flag. Declare the extra on the dependency's entry in the Pipfile" \
+              '(requests = {version = "*", extras = ["socks"]}), run pipenv lock, and leave extras empty'
+          elif [[ -n "$extras" && "$manager" == uv ]]; then
+            IFS=',' read -ra items <<< "$extras"
+            for item in ${items[@]+"${items[@]}"}; do
+              item="${item// /}"
+              [[ -z "$item" ]] || names+=("$item")
+            done
+          elif [[ -n "$extras" ]]; then
+            rest="${extras},"
+            while [[ -n "$rest" ]]; do
+              item="${rest%%,*}"
+              rest="${rest#*,}"
+              item="${item#"${item%%[! ]*}"}"
+              names+=("${item%"${item##*[! ]}"}")
+            done
           fi
+          for item in ${names[@]+"${names[@]}"}; do
+            [[ -n "$item" ]] ||
+              refuse "Invalid extras" "extras has an empty element (a leading, trailing or doubled comma," \
+                "or only blanks); with package-manager: ${manager} name each extra once, separated by commas"
+            if ! extra_ok "$item"; then
+              shown="$(printf '%q' "$item")"
+              refuse "Invalid extras" "${shown//%/%25} is not an extra name: use letters, digits," \
+                '".", "_" and "-", starting and ending with a letter or digit'
+            fi
+          done
           case "$mode" in
             read-write) ;;
             restore-only | off)
