@@ -98,9 +98,12 @@ on:
         default: true
       extras:
         description: >-
-          Comma-separated uv sync extras (e.g. dev,full); uv only, any
-          non-empty value (blanks and commas included) fails with pipenv or
-          poetry
+          Comma-separated extras of the project to install (e.g. dev,full):
+          uv sync --extra or poetry sync --extras, one per name. A name
+          that is not an extra name fails before any job that reads a
+          credential, as does an empty element with poetry and any
+          non-empty value with pipenv, which has no extras flag (declare
+          them on the dependency in the Pipfile)
         required: false
         type: string
         default: ""
@@ -360,7 +363,8 @@ jobs:
   validate-inputs:
     # Shell only (#1982): no action, no checkout, no secret and no token
     # (permissions: {}), so an unknown or explicitly empty package-manager,
-    # any extras with pipenv or poetry or an unknown cache-mode exits 2 here
+    # an invalid extra name, any extras with pipenv or an unknown cache-mode
+    # exits 2 here
     # before any job starts that reads a credential. That includes prepare's
     # harden-runner, whose pre hook downloads its agent with github.token
     # before any step of its job runs; a step inside prepare cannot precede
@@ -1600,8 +1604,9 @@ jobs:
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
       # Pipenv or Poetry: the manager's download cache (never the venv) in a
-      # runner-owned directory, keyed on its lockfile. Only a default-branch
-      # push saves; pull requests restore only.
+      # runner-owned directory, keyed on its lockfile and, with Poetry, on
+      # the extras. Only a default-branch push saves; pull requests restore
+      # only.
       - name: Resolve Pipenv or Poetry cache key
         id: pm-cache
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
@@ -1609,6 +1614,7 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         env:
           STEP: pm-cache
+          EXTRAS: ${{ inputs.extras }}
           PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
           CACHE: "true"
           CACHE_MODE: ${{ inputs.cache-mode }}
@@ -1657,13 +1663,14 @@ jobs:
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
       # Its own step so the uv steps keep their environment. It exports
       # PYTHON_PACKAGE_MANAGER (pipenv or poetry) for Setup pytest and Run
-      # pytest.
+      # pytest. Poetry installs the extras (poetry sync --extras, #2004).
       - name: Install Pipenv or Poetry dependencies
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
           STEP: deps
+          EXTRAS: ${{ inputs.extras }}
           PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"

@@ -53,9 +53,22 @@ are in [Python on the runner](python.md).
   surfaces, not on test workflows, where `--omit=dev` would remove the test
   runner. A manager that does not support an option rejects it instead of
   ignoring it.
-- **Extras.** Python `extras` apply to `uv` only; a non-empty value with
-  `pipenv` or `poetry` fails, because PEP 508 extras, Pipenv categories and
-  Poetry groups are different things.
+- **Extras.** Python `extras` (`install-extras` on `setup-python` and
+  `run-pytest`) name the project's own optional dependency sets (PEP 508
+  extras) and apply to `uv` and `poetry`: `uv sync --extra <name>` and
+  `poetry sync --extras <name>`, one flag per name, built as a quoted array.
+  They are not Poetry dependency groups, which `poetry sync` selects
+  separately (#2003). `pipenv` rejects any non-empty value (exit 2):
+  `pipenv sync` has no extras flag, because Pipenv records a dependency's
+  extras in that dependency's entry in the `Pipfile` and locks them into
+  `Pipfile.lock`, so put them there.
+- **Extra names are checked before any download.** A name holds ASCII
+  letters, digits, `.`, `_` and `-`, and starts and ends with a letter or
+  digit, so it can never read as a flag; anything else exits 2. With
+  `poetry` an empty element (`a,,b`, a trailing comma, only blanks) exits 2
+  too, so a mistyped value never passes as no extras, and spaces around a
+  name are dropped. `uv` keeps the split it always had (spaces removed,
+  blank elements skipped), so no existing caller changes.
 
 ## Caching
 
@@ -70,6 +83,15 @@ are in [Python on the runner](python.md).
   | pnpm    | `$RUNNER_TEMP/lgtm-ci-pnpm-store`   | `pnpm-v1-<pnpm>_<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`   |
   | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `$RUNNER_TEMP/lgtm-ci-poetry-cache` | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
+
+  With extras the Poetry key is
+  `poetry-v1-<platform>-<poetry>-<python>_extras-<hash(extras)>-<hash(poetry.lock)>`,
+  and its restore prefix ends after `<hash(extras)>-`. The hash is the
+  sha256 of the names in normalised form (lower case, runs of `.`, `_` and
+  `-` as one `-`), sorted, without duplicates, so one set of extras has one
+  key whatever its order or spelling. Without extras the key and the prefix
+  keep the bytes above, and since that prefix ends in `-` after the Python
+  version it never matches an entry saved with extras.
 
 - **The surface owns the cache path.** It is never read from project
   config: a `.npmrc` with `cache=node_modules` would otherwise make a save
@@ -151,7 +173,8 @@ surfaces accept only `uv` until their adapters ship (#1982).
 - **Frozen installs.** Pipenv runs `pipenv verify` then `pipenv sync --dev`
   with `PIPENV_DONT_LOAD_ENV=1`, so a pull request's `.env` file cannot change
   the job's environment. Poetry runs `poetry check --lock` then `poetry sync`
-  (the main group and every non-optional group) with `--no-plugins`, and with
+  (the main group and every non-optional group, plus the requested extras)
+  with `--no-plugins`, and with
   `POETRY_*` variables that outrank a project's `poetry.toml`: the
   environment is always created, never in the project and never with system
   site-packages. A `poetry.toml` whose `[virtualenvs.options]` sets anything

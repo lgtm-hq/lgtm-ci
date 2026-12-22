@@ -68,6 +68,12 @@ UV_ADDITIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "setup": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
     "run": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
 }
+# run-pytest's deps step read a hard-coded empty EXTRAS when the golden file
+# was captured and reads its install-extras input now (#2004). The value is
+# rendered with the scenario's inputs before the comparison, so the golden
+# file still pins what the step receives by default: the empty string.
+PYTEST_RENDERED: dict[str, frozenset[str]] = {"deps": frozenset({"EXTRAS"})}
+EXTRAS_INPUT = "${{ inputs.install-extras }}"
 PIPENV_STEP_IDS = ("pm-cache", "pm-restore", "default-branch-push")
 
 
@@ -126,16 +132,18 @@ def uv_view(path: Path, overrides: dict[str, str]) -> dict[str, Any]:
     current = snapshot(path, overrides)
     steps = current["steps"]
     assert_that(steps[0].get("id")).is_equal_to("validate")
+    context = context_for(load_action(path), overrides)
     view = []
     for step in steps[1:]:
-        env_keys, step_keys = UV_ADDITIONS.get(
-            step.get("env", {}).get("STEP", ""),
-            (frozenset(), frozenset()),
-        )
+        name = step.get("env", {}).get("STEP", "")
+        env_keys, step_keys = UV_ADDITIONS.get(name, (frozenset(), frozenset()))
+        rendered = PYTEST_RENDERED.get(name, frozenset()) if path == PYTEST else ()
         trimmed = {k: v for k, v in step.items() if k not in step_keys}
         if "env" in trimmed:
             trimmed["env"] = {
-                k: v for k, v in trimmed["env"].items() if k not in env_keys
+                k: (gha_expr.render(v, context) or "") if k in rendered else v
+                for k, v in trimmed["env"].items()
+                if k not in env_keys
             }
         view.append(trimmed)
     golden_outputs = json.loads(GOLDEN.read_text(encoding="utf-8"))[path.parent.name][
@@ -488,6 +496,57 @@ def test_pipenv_never_runs_the_uv_cache_or_prune(
     assert_that(any(s.get("id") == "pm-restore" for s in ran)).is_equal_to(
         cache_mode != "off"
     )
+
+
+@pytest.mark.parametrize("path", [SETUP, PYTEST], ids=lambda p: p.parent.name)
+def test_extras_reach_every_step_that_reads_them(path: Path) -> None:
+    """validate, pm-cache and deps read install-extras, never a fixed value (#2004)."""
+    action = load_action(path)
+    assert_that(action["inputs"]["install-extras"]["default"]).is_equal_to("")
+    seen = {
+        step["env"]["STEP"]: step["env"]["EXTRAS"]
+        for step in action["runs"]["steps"]
+        if "EXTRAS" in step.get("env", {})
+    }
+    assert_that(seen).is_equal_to(
+        dict.fromkeys(("validate", "pm-cache", "deps"), EXTRAS_INPUT)
+    )
+
+
+@pytest.mark.parametrize("path", [SETUP, PYTEST], ids=lambda p: p.parent.name)
+def test_poetry_cache_key_follows_the_extras_input(tmp_path: Path, path: Path) -> None:
+    """The key the action resolves changes with install-extras, not without it."""
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in ("pyproject.toml", "poetry.lock"):
+        (project / name).write_text(f"{name}\n", encoding="utf-8")
+    action = load_action(path)
+    step_env = next(
+        step["env"] for step in action["runs"]["steps"] if step.get("id") == "pm-cache"
+    )
+    names = (
+        "EXTRAS",
+        "PYTHON_PACKAGE_MANAGER",
+        "CACHE",
+        "CACHE_MODE",
+        "INSTALL_DEPENDENCIES",
+    )
+    keys: dict[str, str] = {}
+    for extras in ("", "ordering", "ordering,other"):
+        context = context_for(
+            action, {"package-manager": "poetry", "install-extras": extras}
+        )
+        runner_temp = tmp_path / f"runner-temp-{len(keys)}"
+        runner_temp.mkdir()
+        env = {name: gha_expr.render(step_env[name], context) or "" for name in names}
+        assert_that(env["EXTRAS"]).is_equal_to(extras)
+        keys[extras] = pipenv_cache_outputs(project, runner_temp, env)["key"]
+    sha = "[0-9a-f]{64}"
+    assert_that(keys[""]).matches(rf"^poetry-v1-.+-3\.12\.9-{sha}$")
+    assert_that(keys["ordering"]).matches(
+        rf"^poetry-v1-.+-3\.12\.9_extras-{sha}-{sha}$"
+    )
+    assert_that(set(keys.values())).is_length(3)
 
 
 @pytest.mark.parametrize("path", [SETUP, PYTEST], ids=lambda p: p.parent.name)

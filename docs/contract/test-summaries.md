@@ -210,7 +210,7 @@ Consequences for callers:
   token explicitly, scoped to the repositories the dependency lives in.
 
 The workflow selects optional dependencies through `extras`, which maps to
-`uv sync --extra`, so a private git dependency the job must install has to
+`uv sync --extra` under uv, so a private git dependency the job must install has to
 live in a `[project.optional-dependencies]` extra (not a
 `[dependency-groups]` group, which `extras` cannot select):
 

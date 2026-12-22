@@ -3,11 +3,17 @@
 # must never install from. poetry sync installs the project's own package
 # from src/, and the suite imports it from the environment: no pythonpath
 # points at the checkout, so the tests fail if the project is not installed.
+# The extra "ordering" (#2004) is installed only when the caller's extras
+# input names it: tests/test_poetry_consumer_ordering.py needs it, and
+# tests/test_poetry_consumer.py does not.
 [project]
 name = "poetry-consumer"
 version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = []
+
+[project.optional-dependencies]
+ordering = ["sortedcontainers"]
 
 [tool.poetry]
 packages = [{ include = "poetry_consumer", from = "src" }]

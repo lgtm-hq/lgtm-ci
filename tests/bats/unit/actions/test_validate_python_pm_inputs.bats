@@ -38,17 +38,87 @@ _validate() {
 	done
 }
 
-@test "validate-python-pm-inputs.sh: any raw extras with pipenv or poetry exit 2" {
+@test "validate-python-pm-inputs.sh: any raw extras with pipenv exit 2, naming the Pipfile" {
+	local extras
+	for extras in dev " , " " " "," "-E"; do
+		_validate pipenv "$extras" read-write
+		assert_failure 2
+		assert_output --partial "::error title=Extras not supported::package-manager: pipenv takes no extras"
+		assert_output --partial "Declare the extra on the dependency's entry in the Pipfile"
+		run cat "$GITHUB_OUTPUT"
+		assert_output ""
+	done
+}
+
+@test "validate-python-pm-inputs.sh: poetry takes extra names and rejects an empty element" {
+	local extras
+	for extras in dev "dev,test" " dev , test " "postgres-binary,my_extra,v1.2"; do
+		: >"$GITHUB_OUTPUT"
+		_validate poetry "$extras" read-write
+		assert_success
+		run cat "$GITHUB_OUTPUT"
+		assert_output "package-manager=poetry"
+	done
+	for extras in " , " " " "," "dev," ",dev" "dev,,test"; do
+		: >"$GITHUB_OUTPUT"
+		_validate poetry "$extras" read-write
+		assert_failure 2
+		assert_output --partial "::error title=Invalid extras::extras has an empty element"
+		run cat "$GITHUB_OUTPUT"
+		assert_output ""
+	done
+}
+
+@test "validate-python-pm-inputs.sh: a flag or an invalid name exits 2 with uv and poetry alike" {
 	local extras manager
-	for manager in pipenv poetry; do
-		for extras in dev " , " " " ","; do
+	# shellcheck disable=SC2016 # the command substitution is data, never expanded
+	for manager in uv poetry; do
+		for extras in "-E" "--all-extras" "--index-url=https://example.invalid" "dev,-x" \
+			"dev;id" 'dev$(id)' "dev/../x" ".dev" "dev." "_dev" "dev-" $'d\303\251v'; do
+			: >"$GITHUB_OUTPUT"
 			_validate "$manager" "$extras" read-write
 			assert_failure 2
-			assert_output --partial "install-extras is uv-only"
+			assert_output --partial "::error title=Invalid extras::"
+			assert_output --partial "is not an extra name"
+			run cat "$GITHUB_OUTPUT"
+			assert_output ""
 		done
 	done
-	_validate uv " , " read-write
-	assert_success
+}
+
+@test "validate-python-pm-inputs.sh: uv keeps its split of the value" {
+	local extras
+	# Blank elements were always skipped and spaces removed under uv.
+	for extras in "dev,test" " , " " " "dev, full,," "de v"; do
+		_validate uv "$extras" read-write
+		assert_success
+	done
+}
+
+# One table for both validators: the generated step and setup-python.sh's
+# validate step must give every value the same exit status.
+@test "validate-python-pm-inputs.sh: agrees with setup-python.sh's validate step on every extras value" {
+	local setup="${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh"
+	local extras manager inline
+	# shellcheck disable=SC2016 # the command substitution is data, never expanded
+	for manager in uv pipenv poetry; do
+		for extras in "" dev "dev,test" " dev , test " "dev, full,," " , " " " "," "dev," \
+			"-E" "--all-extras" "dev,-x" "dev test" "dev;id" 'dev$(id)' ".dev" "dev." \
+			"A1" "a.b_c-d" $'dev\ntest' $'dev\n-x' $'d\303\251v' "dev%0Ax"; do
+			_validate "$manager" "$extras" read-write
+			inline="$status"
+			run env STEP=validate PYTHON_PACKAGE_MANAGER="$manager" EXTRAS="$extras" \
+				CACHE_MODE=read-write bash "$setup"
+			assert_equal "${manager}:${extras}:${status}" "${manager}:${extras}:${inline}"
+		done
+	done
+}
+
+@test "validate-python-pm-inputs.sh: a percent sign in a rejected name cannot start a second command" {
+	_validate poetry "dev%0A::warning::x" read-write
+	assert_failure 2
+	assert_output --partial "dev%250A::warning::x is not an extra name"
+	refute_line --regexp '^::warning'
 }
 
 @test "validate-python-pm-inputs.sh: cache-mode rules" {

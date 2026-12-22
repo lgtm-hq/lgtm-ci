@@ -138,7 +138,13 @@ Run Python tests with pytest and optional coverage.
     markers: "not slow" # optional
     junit-reasons: "true" # optional, default "true"
     package-manager: "uv" # optional, uv (default), pipenv or poetry
+    install-extras: "postgres" # optional, extras of the project (uv, poetry)
 ```
+
+`install-extras` reaches the install as it does in
+[`setup-python`](setup.md#poetry): `uv sync --extra` or
+`poetry sync --extras`, one per name, each name checked before any download;
+with `pipenv` a non-empty value fails (#2004).
 
 With `package-manager: pipenv` or `poetry` the setup steps install the
 project as [`setup-python`](setup.md#pipenv) does. pytest, pytest-json-report

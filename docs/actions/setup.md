@@ -69,9 +69,11 @@ With `package-manager: pipenv` the interpreter still comes from the pinned
 into a directory under `RUNNER_TEMP`. The install runs `pipenv verify`, then
 `pipenv sync --dev`, so a stale `Pipfile.lock` fails and no lockfile is
 rewritten; a `.env` file in the checkout is not loaded. The environment is put
-on `PATH` as `VIRTUAL_ENV` for later steps. `install-extras` is uv-only: a
-non-empty value fails, as does any `package-manager` other than `uv` or
-`pipenv` (`auto` included), before anything is downloaded.
+on `PATH` as `VIRTUAL_ENV` for later steps. `install-extras` must be empty
+with Pipenv: `pipenv sync` has no extras flag, so declare a dependency's
+extras on its entry in the `Pipfile` and lock them. A non-empty value fails,
+as does any `package-manager` other than `uv`, `pipenv` or `poetry` (`auto`
+included), before anything is downloaded.
 
 The Pipenv cache holds pip's and Pipenv's download caches in a fixed directory
 under `RUNNER_TEMP`, never the virtual environment, keyed
@@ -94,6 +96,7 @@ saves or prunes the uv cache. See the
     python-version: "3.12"
     package-manager: "poetry"
     working-directory: "service" # holds pyproject.toml and poetry.lock
+    install-extras: "postgres,redis" # optional: extras of the project
     cache-mode: "read-write" # optional: read-write (default), restore-only or off
 ```
 
@@ -110,11 +113,18 @@ A `poetry.toml` whose `[virtualenvs.options]` sets anything but `always-copy`,
 `true` or `false`, fails the step before Poetry runs: Poetry
 passes those keys to virtualenv, and `app-data`, for one, would put
 virtualenv's cache in the checkout.
-`install-extras` must be empty. The cache holds `POETRY_CACHE_DIR` under
-`RUNNER_TEMP`, keyed
-`poetry-v1-<platform>-<poetry>-<python>-<sha256 of poetry.lock>`, with the
-same save rules as Pipenv's; `POETRY_CACHE_DIR` goes to `GITHUB_ENV` when it
-is restored.
+`install-extras` names extras of the project
+(`[project.optional-dependencies]` or `[tool.poetry.extras]`), installed with
+one `poetry sync --extras <name>` flag each; dependency groups are not extras.
+Each name is checked before anything is downloaded: letters, digits, `.`, `_`
+and `-`, starting and ending with a letter or digit. A flag, any other
+character or an empty element (`a,,b`, a trailing comma) fails with exit 2,
+and an extra the project does not define fails in Poetry. The cache holds
+`POETRY_CACHE_DIR` under `RUNNER_TEMP`, keyed
+`poetry-v1-<platform>-<poetry>-<python>-<sha256 of poetry.lock>`, with
+`_extras-<sha256 of the names>` after the Python version when extras are set,
+and the same save rules as Pipenv's; `POETRY_CACHE_DIR` goes to `GITHUB_ENV`
+when it is restored.
 
 ## setup-node
 

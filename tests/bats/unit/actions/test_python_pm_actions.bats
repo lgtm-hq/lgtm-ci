@@ -105,16 +105,38 @@ _cache_step() {
 
 @test "setup-python validate: extras with pipenv exit 2 before any install; uv keeps them" {
 	local extras
-	for extras in dev "dev,test" " , dev" " , " " " ","; do
+	for extras in dev "dev,test" " , dev" " , " " " "," "-E"; do
 		PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="$extras" _step validate
 		assert_failure 2
-		assert_output --partial "install-extras is uv-only"
+		assert_output --partial "::error title=Extras not supported::package-manager: pipenv takes no extras"
+		assert_output --partial "Declare the extra on the dependency's entry in the Pipfile"
 	done
 	PYTHON_PACKAGE_MANAGER=pipenv EXTRAS="" _step validate
 	assert_success
-	for extras in "dev,test" " , "; do
+	# uv reads the value as it always did: blank elements are skipped.
+	for extras in "dev,test" " , " "dev, full,," " "; do
 		PYTHON_PACKAGE_MANAGER=uv EXTRAS="$extras" _step validate
 		assert_success
+	done
+	run python_pm_calls uv
+	assert_output ""
+}
+
+@test "setup-python validate: uv extras that are not extra names exit 2 before any download" {
+	local extras
+	# shellcheck disable=SC2016 # the command substitution is data, never expanded
+	for extras in "-E" "--index-url=https://example.invalid" "dev,--no-build" "dev;id" \
+		'dev$(id)' ".dev" "dev." "dev/x"; do
+		: >"$GITHUB_OUTPUT"
+		PYTHON_PACKAGE_MANAGER=uv EXTRAS="$extras" _step validate
+		assert_failure 2
+		assert_output --partial "::error title=Invalid extras::"
+		assert_output --partial "is not an extra name"
+		run cat "$GITHUB_OUTPUT"
+		assert_output ""
+		touch "${WORK_DIR}/pyproject.toml" "${WORK_DIR}/uv.lock"
+		PYTHON_PACKAGE_MANAGER=uv EXTRAS="$extras" _step deps
+		assert_failure 2
 	done
 	run python_pm_calls uv
 	assert_output ""

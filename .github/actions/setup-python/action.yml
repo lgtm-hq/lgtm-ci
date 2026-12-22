@@ -36,8 +36,11 @@ inputs:
     default: "true"
   install-extras:
     description: >-
-      Comma-separated list of extras to install (e.g., "dev,test"); uv only,
-      a non-empty value fails with pipenv or poetry
+      Comma-separated extras of the project to install (e.g., "dev,test"):
+      uv sync --extra or poetry sync --extras, one per name. A name that is
+      not an extra name fails before any download, and so does any
+      non-empty value with pipenv, which has no extras flag (declare them
+      on the dependency in the Pipfile)
     required: false
     default: ""
   package-manager:
@@ -88,8 +91,9 @@ outputs:
 runs:
   using: "composite"
   steps:
-    # Reject an unknown package-manager, extras with pipenv or poetry and an
-    # unknown cache-mode before any download, cache restore or install.
+    # Reject an unknown package-manager, an invalid extra name, extras with
+    # pipenv and an unknown cache-mode before any download, cache restore or
+    # install.
     - name: Validate package-manager inputs
       id: validate
       shell: bash
@@ -150,8 +154,9 @@ runs:
           uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
 
     # Pipenv or Poetry: the manager's download cache (never the venv) in a
-    # runner-owned directory, keyed on its lockfile. Only a default-branch
-    # push saves; pull requests restore only.
+    # runner-owned directory, keyed on its lockfile and, with Poetry, on
+    # the extras. Only a default-branch push saves; pull requests restore
+    # only.
     - name: Resolve Pipenv or Poetry cache key
       id: pm-cache
       if: steps.validate.outputs.package-manager != 'uv'
@@ -159,6 +164,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: pm-cache
+        EXTRAS: ${{ inputs.install-extras }}
         PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
         CACHE: ${{ inputs.cache }}
         CACHE_MODE: ${{ inputs.cache-mode }}
