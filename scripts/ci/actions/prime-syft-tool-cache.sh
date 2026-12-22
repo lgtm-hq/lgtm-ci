@@ -35,6 +35,9 @@
 #     no retry. A truncation that curl cannot detect is indistinguishable from
 #     tampering, so it is treated as tampering and fails closed.
 #
+# Pass --direct for the release and Docker generators. They run the verified
+# executable by absolute path, without consulting PATH or a shared cache.
+#
 # Environment variables:
 #   RUNNER_TOOL_CACHE - required; set by the GitHub Actions runner
 #   SYFT_VERSION      - optional; overrides the pinned default (requires the
@@ -58,6 +61,13 @@ source "$SCRIPT_DIR/../lib/network.sh"
 source "$SCRIPT_DIR/../lib/platform.sh"
 # shellcheck source=../lib/supply_chain.sh
 source "$SCRIPT_DIR/../lib/supply_chain.sh"
+
+if [[ ${1:-} == --direct ]]; then
+	# Only the repository pin may select bytes for a release. Clear inherited
+	# defaults too, so a deleted pin cannot be supplied by the runner.
+	unset SYFT_VERSION SYFT_DOWNLOAD_BASE_URL LGTM_CI_ALLOW_UNVERIFIED "${!SYFT_SHA256_@}" "${!DEFAULT_SYFT_@}"
+	RUNNER_TOOL_CACHE="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/lgtm-syft.XXXXXXXX")"
+fi
 # shellcheck source=../versions.env
 source "$SCRIPT_DIR/../versions.env"
 
@@ -65,7 +75,7 @@ SYFT_DOWNLOAD_BASE_URL="${SYFT_DOWNLOAD_BASE_URL:-https://github.com/anchore/syf
 SYFT_DOWNLOAD_ATTEMPTS="${SYFT_DOWNLOAD_ATTEMPTS:-5}"
 
 # Normalise to a bare semver (no leading v); tool-cache stores semver.clean()
-version="${SYFT_VERSION:-$DEFAULT_SYFT_VERSION}"
+version="${SYFT_VERSION:-${DEFAULT_SYFT_VERSION:?Missing Syft pin in versions.env}}"
 version="${version#v}"
 
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
@@ -78,6 +88,16 @@ fi
 set_github_output "syft-version" "v${version}"
 
 os="$(detect_os)"
+arch="$(detect_arch)"
+if [[ ${1:-} == --direct ]]; then
+	case "$os-$arch" in
+	linux-x86_64 | linux-arm64 | darwin-x86_64 | darwin-arm64) ;;
+	*)
+		log_error "No pinned Syft archive for $os-$arch"
+		exit 1
+		;;
+	esac
+fi
 if [[ "$os" == "windows" ]]; then
 	# sbom-action uses a separate zip workaround on Windows that does not read
 	# the same tool-cache entry. Leave it alone rather than guess.
@@ -85,7 +105,7 @@ if [[ "$os" == "windows" ]]; then
 	exit 0
 fi
 
-case "$(detect_arch)" in
+case "$arch" in
 x86_64)
 	goarch="amd64"
 	# Node's os.arch(), which @actions/tool-cache uses for the cache path
@@ -96,7 +116,7 @@ arm64)
 	node_arch="arm64"
 	;;
 *)
-	log_warn "Unsupported architecture $(detect_arch); leaving Syft install to sbom-action"
+	log_warn "Unsupported architecture $arch; leaving Syft install to sbom-action"
 	exit 0
 	;;
 esac
@@ -151,5 +171,10 @@ mkdir -p "$tool_dir"
 mv "${workdir}/syft" "${tool_dir}/syft"
 chmod +x "${tool_dir}/syft"
 touch "$marker"
+
+if [[ ${1:-} == --direct ]]; then
+	set_github_output "syft-path" "${tool_dir}/syft"
+	add_github_summary "SBOM generator: Syft v${version}"
+fi
 
 log_success "Primed Syft v${version} tool cache at ${tool_dir}"

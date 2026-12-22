@@ -487,3 +487,18 @@ _preset_hosts() {
 	run grep -F -A1 "name: Install Cosign" "$UPLOAD_WORKFLOW"
 	assert_output --partial "if: startsWith(steps.check.outputs.verification-mode, 'keyless')"
 }
+
+@test "reusable-sbom: release generation requires the pinned install step's executable" {
+	run awk '
+		/^  release-assets:$/ { release = 1 }
+		release && /^      - name:/ { install = generate = 0 }
+		release && /- name: Install Syft$/ { install = 1 }
+		install && /id: syft$/ { id = 1 }
+		install && /STEP: install$/ { step = 1 }
+		install && /run: bash .*generate-sbom-release-assets\.sh$/ && id && step { ready = 1 }
+		ready && /- name: Generate multi-format SBOMs$/ { generate = 1 }
+		generate && /SBOM_SYFT_BIN: \$\{\{ steps\.syft\.outputs\.syft-path \}\}$/ { found = 1 }
+		END { exit !found }
+	' "$WORKFLOW"
+	assert_success
+}

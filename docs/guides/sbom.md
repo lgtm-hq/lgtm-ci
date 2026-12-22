@@ -14,6 +14,12 @@ internal one. Pass the `verification-mode` and `expected-digests` outputs to
 [upload example](sbom-upload.md) and
 [Python release layout](../python-release-publish.md).
 
+Both `report` and `release-assets` use `DEFAULT_SYFT_VERSION` from
+`scripts/ci/versions.env`. Release jobs download a fresh copy, verify the
+archive against the [committed SHA-256](../contract/supplier-pins.md) for the
+runner platform, and record the version in the job summary. A missing pin or
+checksum mismatch stops the job before generation or signing.
+
 **Breaking (#480):** `fail-on-severity` previously defaulted to `""` (advisory
 only). Callers that must keep advisory-only behavior should pass
 `fail-on-severity: ""` or `none`.
