@@ -2,8 +2,8 @@
 """Tests for scripts/ci/lib/python/poetry_options.py (#1972).
 
 Poetry passes every key of a project's ``[virtualenvs.options]`` to
-virtualenv as a flag, so pm.sh accepts only the three Poetry documents and
-refuses the rest, whatever TOML spelling sets them.
+virtualenv as a flag, so pm.sh accepts only the three Poetry documents, each
+true or false, and refuses the rest, whatever TOML spelling sets them.
 """
 
 import subprocess
@@ -60,25 +60,40 @@ def test_documented_options_and_other_settings_pass(
 @pytest.mark.parametrize(
     ("text", "refused"),
     [
-        ('[virtualenvs.options]\napp-data = "local-app-data"\n', "app-data\n"),
+        ('[virtualenvs.options]\napp-data = "local-app-data"\n', "'app-data'\n"),
         (
             '[virtualenvs]\noptions = { extra-search-dir = "w", no-pip = true }\n',
-            "extra-search-dir\n",
+            "'extra-search-dir'\n",
         ),
-        ('virtualenvs.options.try-first-with = "./python"\n', "try-first-with\n"),
-        ('[virtualenvs.options.creator]\nname = "venv"\n', "creator\n"),
+        ('virtualenvs.options.try-first-with = "./python"\n', "'try-first-with'\n"),
+        ('[virtualenvs.options.creator]\nname = "venv"\n', "'creator'\n"),
         (
             '[virtualenvs.options]\nseeder = "pip"\napp_data = "x"\n',
-            "app_data\nseeder\n",
+            "'app_data'\n'seeder'\n",
         ),
-        ('[virtualenvs]\noptions = "app-data"\n', "virtualenvs.options\n"),
-        ('virtualenvs = "x"\n', "virtualenvs\n"),
+        ('[virtualenvs]\noptions = "app-data"\n', "'virtualenvs.options'\n"),
+        ('virtualenvs = "x"\n', "'virtualenvs'\n"),
+        ('[virtualenvs.options]\n"" = false\n', "''\n"),
+        ('[virtualenvs.options]\n"" = true\n', "''\n"),
+        ('[virtualenvs.options]\n"a\\nb" = true\n', "'a\\nb'\n"),
+        (
+            '[virtualenvs.options.always-copy]\napp-data = "local"\n',
+            "'always-copy' (not true or false)\n",
+        ),
+        (
+            '[virtualenvs.options]\nno-pip = "true"\nalways-copy = 1\n',
+            "'always-copy' (not true or false)\n'no-pip' (not true or false)\n",
+        ),
     ],
 )
 def test_other_options_are_listed(tmp_path: Path, text: str, refused: str) -> None:
-    """Every other key, nested table or non-table value is printed, sorted."""
+    """Every other key, nested table, non-table or non-boolean value is printed.
+
+    Each key is printed as its repr, sorted, and the script exits 3, so an
+    empty key is never lost to a caller that trims trailing newlines.
+    """
     result = _run(tmp_path=tmp_path, text=text)
-    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(3)
     assert_that(result.stdout).is_equal_to(refused)
 
 
@@ -110,4 +125,7 @@ def test_refused_options_reads_the_parsed_document(module: ModuleType) -> None:
     ).is_empty()
     assert_that(
         module.refused_options({"virtualenvs": {"options": {"clear": True}}}),
-    ).is_equal_to(["clear"])
+    ).is_equal_to(["'clear'"])
+    assert_that(
+        module.refused_options({"virtualenvs": {"options": {"no-pip": {}}}}),
+    ).is_equal_to(["'no-pip' (not true or false)"])

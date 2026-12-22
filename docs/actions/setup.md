@@ -106,7 +106,8 @@ which installs the main group and every non-optional group; a stale
 `--no-plugins`, and its `POETRY_*` settings outrank the project's
 `poetry.toml`, so the environment is never placed in the checkout or skipped.
 A `poetry.toml` whose `[virtualenvs.options]` sets anything but `always-copy`,
-`no-pip` or `system-site-packages` fails the step before Poetry runs: Poetry
+`no-pip` or `system-site-packages`, or sets one of those to anything but
+`true` or `false`, fails the step before Poetry runs: Poetry
 passes those keys to virtualenv, and `app-data`, for one, would put
 virtualenv's cache in the checkout.
 `install-extras` must be empty. The cache holds `POETRY_CACHE_DIR` under

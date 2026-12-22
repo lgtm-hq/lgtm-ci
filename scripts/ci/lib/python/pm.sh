@@ -99,7 +99,8 @@
 # the project choose where virtualenv writes its cache (the checkout, say),
 # the wheels it seeds from or the interpreter it tries first. So a
 # poetry.toml setting any key but always-copy, no-pip and
-# system-site-packages fails the install (exit 2) before Poetry runs
+# system-site-packages, or one of those to anything but true or false,
+# fails the install (exit 2) before Poetry runs
 # (poetry_options.py beside this file reads it). virtualenv itself runs
 # with no inherited VIRTUALENV_* variable, its app data in poetry/virtualenv
 # and its config file in the job directory.
@@ -463,20 +464,26 @@ _py_pm_poetry() {
 }
 
 # Internal: fail (exit 2) when the project's poetry.toml sets a virtualenv
-# option other than always-copy, no-pip and system-site-packages, or cannot
-# be read. It runs on the interpreter of the Poetry install (3.11 or newer),
-# before any Poetry call. See the top of this file.
+# option other than always-copy, no-pip and system-site-packages, sets one
+# of those to anything but true or false, or cannot be read. It runs on the
+# interpreter of the Poetry install (3.11 or newer), before any Poetry
+# call. poetry_options.py exits 0 for an acceptable file and 3 (keys on
+# stdout, each a Python repr) for a refused one; the exit status decides,
+# never the output, which command substitution trims. See the top of this
+# file.
 _py_pm_poetry_options() {
 	[[ -e poetry.toml || -L poetry.toml ]] || return 0
-	local py refused
+	local py refused rc=0
 	py="$(_py_pm_venv_exe "${PY_PM_TOOL%/*/*}" python)"
-	if ! refused="$("$py" -I "$PY_PM_POETRY_OPTIONS" "${PWD}/poetry.toml" </dev/null)"; then
+	refused="$("$py" -I "$PY_PM_POETRY_OPTIONS" "${PWD}/poetry.toml" </dev/null)" || rc=$?
+	((rc != 0)) || return 0
+	if ((rc != 3)); then
 		printf '::error title=Unsupported Poetry virtualenv options::%q cannot be read as TOML; refusing to run Poetry with it\n' "${PWD}/poetry.toml" >&2
 		return 2
 	fi
-	[[ -n "$refused" ]] || return 0
+	refused="${refused//%/%25}"
 	refused="${refused//$'\n'/, }"
-	printf '::error title=Unsupported Poetry virtualenv options::%s/poetry.toml sets virtualenvs.options %s; Poetry passes these to virtualenv, where they can put its app data, seed wheels or interpreter in the checkout. lgtm-ci accepts only always-copy, no-pip and system-site-packages there: remove the others\n' "$PWD" "$refused" >&2
+	printf '::error title=Unsupported Poetry virtualenv options::%s/poetry.toml sets virtualenvs.options %s; Poetry passes these to virtualenv, where they can put its app data, seed wheels or interpreter in the checkout. lgtm-ci accepts only always-copy, no-pip and system-site-packages there, each true or false: remove the others\n' "$PWD" "$refused" >&2
 	return 2
 }
 

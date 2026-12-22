@@ -160,9 +160,33 @@ _installed() {
 	done
 	printf '%s' $'[virtualenvs.options]\napp-data = "a"\nextra-search-dir = "b"\n' >"${PROJECT_DIR}/poetry.toml"
 	run _pm_in "$PROJECT_DIR" py_pm_install poetry
-	assert_output --partial "sets virtualenvs.options app-data, extra-search-dir;"
+	assert_output --partial "sets virtualenvs.options 'app-data', 'extra-search-dir';"
 	run ls -A "$PROJECT_DIR"
 	assert_output "$(printf '%s\n' poetry.lock poetry.toml pyproject.toml)"
+}
+
+@test "py_pm_install poetry: an empty option key or a non-boolean allowed option fails before Poetry runs" {
+	_lock
+	local i
+	local tomls=(
+		$'[virtualenvs.options]\n"" = false\n'
+		$'[virtualenvs.options]\n"" = true\n'
+		$'[virtualenvs.options.always-copy]\napp-data = "local"\n'
+	)
+	local named=(
+		"sets virtualenvs.options '';"
+		"sets virtualenvs.options '';"
+		"sets virtualenvs.options 'always-copy' (not true or false);"
+	)
+	for i in "${!tomls[@]}"; do
+		: >"${PYTHON_PM_CALLS}_poetry"
+		printf '%s' "${tomls[$i]}" >"${PROJECT_DIR}/poetry.toml"
+		run _pm_in "$PROJECT_DIR" py_pm_install poetry
+		assert_failure 2
+		assert_output --partial "::error title=Unsupported Poetry virtualenv options::${PROJECT_DIR}/poetry.toml ${named[$i]}"
+		run python_pm_calls poetry
+		assert_output ""
+	done
 }
 
 @test "py_pm_install poetry: the documented virtualenv options pass, an unreadable poetry.toml fails" {
