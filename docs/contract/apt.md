@@ -233,6 +233,46 @@ URIs (and, when a stanza is split by host, the suites) change; `Signed-By`
 and every other field stay. `LGTM_CI_APT_EGRESS_CONFIG` and `LGTM_CI_APT_MACHINE` are test
 hooks only; never set them in a workflow.
 
+## Runner mirror list pin
+
+The helper's rewrite covers only apt calls that go through it. A caller's
+own apt call does not: `playwright install --with-deps` in a
+`reusable-site-quality` `test-command` runs `apt-get` itself and reads the
+image's `mirror+file:/etc/apt/apt-mirrors.txt`. That list depends on the
+runner's cloud. In ai-skills run 51021784443, attempt 1 ran in AWS
+`us-west-2` and its list named `http://us-west-2.ec2.archive.ubuntu.com`,
+`https://archive.ubuntu.com` and `https://security.ubuntu.com`; the job
+allowed the Ubuntu hosts on `:80` only, so harden-runner refused all three
+(`connect (111: Connection refused)`). Attempt 2 ran in Azure `eastus`,
+whose list named `http://azure.archive.ubuntu.com`, and passed (#1993).
+
+So `checkout-and-harden` runs `scripts/ci/actions/pin-apt-mirrors.sh` on
+GitHub-hosted Linux runners, once the tooling checkout holds
+`scripts/ci/lib/apt_pin.py`:
+
+- **Proof.** `apt_pin.py` uses `apt_mirrors.load_policy`, the helper's own
+  check: block mode with exact `host:port` endpoints in
+  `/home/agent/agent.json`, an amd64 or i386 runner, and at least one target
+  archive host allowed. Anything else leaves the file as it is and logs why.
+- **Hosts.** The new list holds the helper's archive list: the allowed ones
+  of `https://archive.ubuntu.com`, `http://azure.archive.ubuntu.com` and
+  `http://archive.ubuntu.com`, in that order, each with its own `priority`.
+  The image already serves `-security` from this one list, and those hosts
+  carry the same signed `-security` pockets (see above).
+- **Write.** The script installs the new list with `sudo install -m 0644`,
+  which replaces a symlink at the path instead of following it. The real
+  list is the only file written; a list that already matches is left alone.
+- **Opt out.** `LGTM_CI_APT_KEEP_MIRRORS=true` skips it, as for the helper.
+  Self-hosted runners are never touched: their apt configuration is their
+  owner's.
+
+`apt-mirror-pin-self-test.yml` runs a caller-style
+`playwright install --with-deps` through `reusable-site-quality` with only
+the `:80` Ubuntu hosts allowed, and first fails if the list still names any
+other host.
+
+## Output handling
+
 The helper reads apt's output on its main thread (`scripts/ci/lib/apt_stream.py`):
 no reader thread can outlive a call, write to stdout at exit or after a
 signal, or hide a call's output from the classification. Output is echoed as
@@ -262,6 +302,7 @@ deadline has its process group stopped.
 ## Workflow reference
 
 - [`reusable-build-rust-binaries`](../reference/reusable-build-rust-binaries.md)
+- [`reusable-site-quality`](../reference/reusable-site-quality.md)
 - [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)
