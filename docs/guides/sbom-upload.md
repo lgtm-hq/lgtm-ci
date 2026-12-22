@@ -58,8 +58,11 @@ anything is signed, and outputs the result as `verification-mode`.
   pass `keyless-public` to do that on purpose.
 - `github-attestation` needs `attestations: write` and `id-token: write`, and
   for a private or internal repository a plan with artifact attestations
-  (GitHub Enterprise Cloud). Without them the producer fails with one line
-  that names the two alternatives: `digest` or `keyless-public`.
+  (GitHub Enterprise Cloud). Without that plan, `actions/attest` signs and
+  then fails to store the attestation ("Failed to persist attestation:
+  Feature not available for the organization"). The producer then fails with
+  one more line that names the two alternatives: `digest` or
+  `keyless-public`. Nothing is uploaded.
 - `digest` requires `expected-digests` from the producer's output, never from
   the artifact; the uploader refuses an artifact that holds bundles.
 - There is no `none`; `digest` is the minimum.
@@ -95,6 +98,28 @@ anything is signed, and outputs the result as `verification-mode`.
   forms and any host at or under `sigstore.dev` (in any case, with or without
   a trailing dot) fail. Automatic public Sigstore egress (`auto`, `keyless`)
   needs `visibility: public` and `private: false` in the event payload.
+
+### Private-repository canary (#1994)
+
+On 2026-12-22 a private org repository ran the v0.128.0 producer and uploader
+on Blacksmith (`blacksmith-2vcpu-ubuntu-2604`) with `LGTM_CI_EGRESS_POLICY`
+unset, on a plan without private-repository artifact attestations:
+
+- `auto` resolved to `github-attestation`, then failed as that mode does.
+- `github-attestation`: `actions/attest` failed to store the attestation
+  ("Feature not available for the organization"), and the producer named the
+  two alternatives.
+- `digest`: the producer and uploader passed. The SBOMs were attached with no
+  `.bundle`, and no Sigstore step ran.
+- `keyless` was refused in the producer's validate job, before any signing
+  job started.
+
+The private host lists (`sbom-private`, `sbom-upload-private`, including
+`tuf-repo.github.com:443`) still come from reading the source, not from a
+run. No private repository in the org can observe them: on Blacksmith
+harden-runner skips its agent (`TLS_NOT_ENABLED`) and the jobs only warn that
+egress enforcement is not verified, and on GitHub-hosted runners the agent
+needs a StepSecurity subscription to block on a private repository (#1233).
 
 ## What the uploader accepts (#1750)
 
@@ -152,7 +177,8 @@ or newer) on the runner; GitHub-hosted images have it.
   signing, OIDC or Rekor API access. `github-attestation` and `digest` use
   `sbom-upload-private` instead, which swaps that host for GitHub's own trust
   root, `tuf-repo.github.com:443`. A custom replacement allowlist must also
-  permit the trust metadata of its mode.
+  permit the trust metadata of its mode. The private hosts are not yet
+  proven by a run; see [Private-repository canary](#private-repository-canary-1994).
 - **The release must exist.** `release-tag` (or `github.ref_name`) must be a
   tag name git accepts (`git check-ref-format refs/tags/<tag>`) that does not
   start with `-`, and the release must be readable. An API error fails the job,

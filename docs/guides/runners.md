@@ -26,6 +26,51 @@ Scorecard and the gem publish workflow do not expose `runner-image`;
 provenance needs a hosted runner; see
 [workflow-contract.md](../contract/runners.md#runner-pinning).
 
+## Switch a private repository to Blacksmith
+
+A repository variable overrides the org variable, so one repository can move
+to Blacksmith on its own:
+
+1. Check that the Blacksmith GitHub App is installed for the repository and
+   that the repository is private or internal. Blacksmith runners report
+   `RUNNER_ENVIRONMENT=self-hosted`, and `Verify harden-runner agent` fails
+   a public repository on a self-hosted runner (#1552).
+2. Set the variable:
+
+   ```bash
+   gh variable set LGTM_CI_RUNNER --repo <owner>/<repo> \
+     --body blacksmith-2vcpu-ubuntu-2604
+   ```
+
+3. Leave `runner-image` empty in the caller. An explicit `runner-image` still
+   wins, and a workflow without the input keeps its own runner.
+4. Run any caller and open a job. `Set up runner` prints a
+   `View this job: https://app.blacksmith.sh/...` line and the runner name
+   starts with `blacksmith-`. The label `blacksmith-2vcpu-ubuntu-2604` gave
+   Ubuntu 26.04 with 2 vCPUs, systemd and `python3` in the 2026-12-22
+   private canary (#1994).
+
+What changes on Blacksmith:
+
+- **Egress is not enforced.** harden-runner logs `TLS_NOT_ENABLED` and
+  `Bravo agent installation skipped`; `Verify harden-runner agent` warns
+  `harden-runner egress enforcement not verified` and the job goes on. There
+  is no blocked-endpoint report. The owner accepted this gap for private
+  repositories (#1233); StepSecurity's free tier does not block on a private
+  repository on GitHub-hosted runners either.
+- **The runner gets every job's credentials**, including release, signing,
+  attestation and OIDC jobs. See
+  [Runner selection](../contract/runners.md#runner-selection).
+- **Minutes.** Blacksmith bills these jobs; they do not use the repository's
+  GitHub-hosted minutes.
+
+To switch back, delete the variable. The repository then follows the org
+variable, if it can see one, and otherwise `ubuntu-26.04`:
+
+```bash
+gh variable delete LGTM_CI_RUNNER --repo <owner>/<repo>
+```
+
 ## macOS runner images
 
 `runner-image` moves every job that follows it, coordinator jobs included,
