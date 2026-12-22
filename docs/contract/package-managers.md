@@ -85,7 +85,10 @@ are in [Python on the runner](python.md).
   is restored, as npm's do. Poetry gets `POETRY_CACHE_DIR` the same way.
   A symlink at the cached path or at one of its subdirectories (`pip/` and
   `pipenv/`, or `artifacts/` and `cache/`) fails the job before the restore,
-  and again before an install.
+  and again before an install. The npm cache and the pnpm store must be real
+  directories directly inside `$RUNNER_TEMP`, with no symlink at their first
+  two levels; the key step, the install, `pnpm store prune` and the step just
+  before the save each check this and fail with exit 2 otherwise.
 - **One manager per cache.** A job restores, saves and prunes only its own
   manager's cache: a Pipenv or Poetry job never runs the uv cache or its
   prune, so it cannot claim a uv key (both lockfiles present) or save one in

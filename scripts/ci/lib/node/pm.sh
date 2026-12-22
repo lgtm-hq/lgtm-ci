@@ -84,6 +84,87 @@ pm_install_flags() {
 	done
 }
 
+# packageManager value pnpm/action-setup may read: pnpm@ and an exact
+# version (no range, tag, flag or whitespace), with an optional integrity
+# suffix. BASH_REMATCH[1] is the version.
+readonly _PM_PNPM_SPEC='^pnpm@([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)(\+sha(256|512)\.[0-9A-Fa-f]+)?$'
+
+# Print the exact pnpm version DIR/package.json declares in packageManager.
+# Returns 2 when packageManager is not pnpm@<exact version>, or when
+# devEngines.packageManager names another manager or another version:
+# pnpm/action-setup prefers devEngines, so a conflict would install a pnpm
+# the project never declared.
+# Usage: version=$(pm_pnpm_declared_version DIR) || exit $?
+pm_pnpm_declared_version() {
+	local manifest="${1:-.}/package.json" declared version
+	declared=$(jq -r '.packageManager | strings' "$manifest" 2>/dev/null || true)
+	if [[ ! "$declared" =~ $_PM_PNPM_SPEC ]]; then
+		echo "package-manager pnpm needs \"packageManager\": \"pnpm@<exact version>\" in ${manifest} (an optional +sha256. or +sha512. integrity suffix is allowed, a range, tag or flag is not); pnpm/action-setup reads the version there" >&2
+		return 2
+	fi
+	version="${BASH_REMATCH[1]}"
+	if ! jq -e --arg version "$version" '
+		.devEngines.packageManager // []
+		| (if type == "array" then . else [.] end)
+		| all(type == "object" and .name == "pnpm"
+			and ((has("version") | not) or .version == $version))' \
+		"$manifest" >/dev/null 2>&1; then
+		echo "devEngines.packageManager in ${manifest} conflicts with \"packageManager\": \"pnpm@${version}\"; pnpm/action-setup would install the devEngines version. Name pnpm at ${version} there too, or remove it" >&2
+		return 2
+	fi
+	printf '%s\n' "$version"
+}
+
+# Check that the pnpm on PATH, run in DIR, is the version DIR/package.json
+# declares, so setup never goes on with a pnpm the project did not pin.
+# Prints the version; returns 2 on any disagreement.
+# Usage: pm_pnpm_verify_version DIR || exit $?
+pm_pnpm_verify_version() {
+	local dir="${1:-.}" version actual
+	version=$(pm_pnpm_declared_version "$dir") || return $?
+	actual=$(cd "$dir" && pnpm --version) || actual=""
+	if [[ "$actual" != "$version" ]]; then
+		# One line, so a stray newline cannot start a workflow command.
+		actual="${actual//[$'\r\n']/ }"
+		echo "pnpm in ${dir} reports version '${actual}', but packageManager declares ${version}; refusing to install with it" >&2
+		return 2
+	fi
+	printf '%s\n' "$version"
+}
+
+# Check DIR, the runner-owned npm cache or pnpm store, before a cache restore,
+# install, prune or save uses it. DIR is made when missing; it must then be a
+# real directory (not a symlink) whose physical path is directly inside
+# RUNNER_TEMP's, with no symlink at its first two levels. A planted link would
+# otherwise send the restore, the install's writes and the saved archive into
+# the checkout or anywhere else. pnpm's own project links lie deeper (under
+# v<N>/projects/), so they pass.
+# Usage: pm_check_cache_dir DIR || exit $?
+pm_check_cache_dir() {
+	local dir="${1:?pm_check_cache_dir: directory required}" temp real link
+	if ! temp=$(cd "${RUNNER_TEMP:?pm_check_cache_dir: RUNNER_TEMP is required}" 2>/dev/null && pwd -P); then
+		echo "RUNNER_TEMP is not a directory: ${RUNNER_TEMP}" >&2
+		return 2
+	fi
+	if [[ ! -L "$dir" && ! -e "$dir" ]]; then
+		mkdir "$dir" 2>/dev/null || true
+	fi
+	real=""
+	if [[ ! -L "$dir" && -d "$dir" ]]; then
+		real=$(cd "$dir" 2>/dev/null && pwd -P) || real=""
+	fi
+	if [[ -z "$real" || "$real" != "${temp}/${dir##*/}" ]]; then
+		echo "cache directory ${dir} is a symlink, not a directory, or not directly inside RUNNER_TEMP; refusing to use it" >&2
+		return 2
+	fi
+	# A find that cannot read the tree fails closed too.
+	link=$(find "$dir" -mindepth 1 -maxdepth 2 -type l -print -quit 2>/dev/null) || link="unreadable entries"
+	if [[ -n "$link" ]]; then
+		echo "cache directory ${dir} contains a symlink (${link//[$'\r\n']/ }); refusing to use it" >&2
+		return 2
+	fi
+}
+
 # Run a package.json script through the selected manager.
 # Usage: pm_run <script> [args...]
 pm_run() {

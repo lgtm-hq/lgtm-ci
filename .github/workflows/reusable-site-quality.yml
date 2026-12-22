@@ -822,6 +822,15 @@ jobs:
         with:
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.site-working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       # npm download cache or pnpm store, in a runner-owned directory keyed
       # on the selected manager's lockfile (docs/contract/package-managers.md).
       - name: Resolve dependency cache key
@@ -896,6 +905,17 @@ jobs:
         env:
           STEP: pnpm-prune
           PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      # Right before the save: a symlink planted since the install must
+      # not make the archive read from the checkout.
+      - name: Check dependency cache directory
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Save dependency cache
         if: >-
@@ -1621,6 +1641,15 @@ jobs:
         with:
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.site-working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       # npm download cache or pnpm store, in a runner-owned directory keyed
       # on the selected manager's lockfile (docs/contract/package-managers.md).
       - name: Resolve dependency cache key
@@ -1695,6 +1724,17 @@ jobs:
         env:
           STEP: pnpm-prune
           PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      # Right before the save: a symlink planted since the install must
+      # not make the archive read from the checkout.
+      - name: Check dependency cache directory
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Save dependency cache
         if: >-

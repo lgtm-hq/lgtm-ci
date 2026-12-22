@@ -16,6 +16,10 @@
 #                    any `cache=` in the project's .npmrc and an inherited
 #                    NPM_CONFIG_CACHE, so the directory setup-node restores
 #                    and saves is the one npm writes to
+#
+# Either directory must be the runner-owned one setup-node.sh made under
+# RUNNER_TEMP: a symlink at it, or at its first two levels, exits 2 before
+# the manager runs, so the install never writes through a planted link.
 
 set -euo pipefail
 
@@ -29,6 +33,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/node/pm.sh"
 if [[ ! -d "$WORKING_DIRECTORY" ]]; then
 	echo "Working directory does not exist: $WORKING_DIRECTORY" >&2
 	exit 1
+fi
+
+# Each manager reads only its own directory variable.
+case "$PACKAGE_MANAGER" in
+npm) cache_dir="${NPM_CACHE_DIR:-}" ;;
+pnpm) cache_dir="${PNPM_STORE_DIR:-}" ;;
+*) cache_dir="" ;;
+esac
+if [[ -n "$cache_dir" ]]; then
+	pm_check_cache_dir "$cache_dir" || exit $?
 fi
 
 cd "$WORKING_DIRECTORY"

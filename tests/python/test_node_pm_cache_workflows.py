@@ -27,12 +27,16 @@ JOBS = [
     ("reusable-site-quality.yml", "site-build-link"),
     ("reusable-site-quality.yml", "site-test"),
 ]
+VERIFY = "Verify pnpm version"
+CHECK = "Check dependency cache directory"
 CACHE_STEPS = {
+    VERIFY,
     "pm-cache",
     "pm-restore",
     "default-branch-push",
     "Install dependencies",
     "Prune pnpm store",
+    CHECK,
     "Save dependency cache",
 }
 SITE_BUN_CACHE = {
@@ -95,9 +99,11 @@ def test_default_branch_push_saves_and_pnpm_prunes_first(
     job: str,
     manager: str,
 ) -> None:
-    """A default-branch push without an exact hit prunes (pnpm) then saves."""
-    prune = ["Prune pnpm store"] if manager == "pnpm" else []
-    expected = [*WRITE, *prune, "Save dependency cache"]
+    """A default-branch push without an exact hit prunes (pnpm), checks, saves."""
+    pnpm = manager == "pnpm"
+    verify = [VERIFY] if pnpm else []
+    prune = ["Prune pnpm store"] if pnpm else []
+    expected = [*verify, *WRITE, *prune, CHECK, "Save dependency cache"]
     ran = cache_run(name, job, {"package-manager": manager}, KEYED)
     assert_that(ran).is_equal_to(expected)
 
@@ -118,7 +124,7 @@ def test_pull_requests_and_exact_hits_never_save(
 ) -> None:
     """Pull requests restore only; an exact hit has nothing new to save."""
     ran = cache_run(name, job, {"package-manager": "pnpm"}, outputs)
-    assert_that(ran).is_equal_to(WRITE)
+    assert_that(ran).is_equal_to([VERIFY, *WRITE])
 
 
 @pytest.mark.parametrize(("name", "job"), JOBS)
@@ -198,3 +204,45 @@ def test_site_quality_keeps_the_bun_cache_and_disables_setup_node_for_others(
         )
         rendered = gha_expr.render(node["with"]["package-manager-cache"], context)
         assert_that(rendered).is_equal_to(enabled)
+
+
+@pytest.mark.parametrize(("name", "job"), JOBS)
+def test_pnpm_version_and_cache_directory_are_checked(name: str, job: str) -> None:
+    """pnpm's effective version is verified after setup; the save rechecks the store."""
+    _, steps = job_steps(name, job)
+    names = [step["name"] for step in steps]
+    assert_that(names.index(VERIFY)).is_equal_to(names.index("Setup pnpm") + 1)
+    assert_that(names.index(CHECK)).is_equal_to(
+        names.index("Save dependency cache") - 1
+    )
+    (verify,) = [step for step in steps if step["name"] == VERIFY]
+    directory = "site-working-directory" if name == SITE.name else "working-directory"
+    assert_that(verify["env"]).is_equal_to(
+        {"STEP": "pnpm-version", "WORKING_DIRECTORY": f"${{{{ inputs.{directory} }}}}"}
+    )
+    check, save = steps[-2:]
+    assert_that(check["env"]).is_equal_to(
+        {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
+    )
+    assert_that(check["if"]).is_equal_to(save["if"])
+    for step in (verify, check):
+        assert_that(step["run"]).is_equal_to(
+            "bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh"
+        )
+        assert_that(step).does_not_contain_key("continue-on-error")
+
+
+def test_playwright_verifies_the_pnpm_version_before_the_install() -> None:
+    """The Playwright job checks the effective pnpm right after pnpm/action-setup."""
+    workflow = action_eval.load_action(WORKFLOWS / "reusable-test-e2e-playwright.yml")
+    steps = workflow["jobs"]["test"]["steps"]
+    names = [step.get("name") for step in steps]
+    setup = names.index("Setup pnpm")
+    assert_that(names.index(VERIFY)).is_equal_to(setup + 1)
+    assert_that(names.index("Install dependencies")).is_greater_than(setup + 1)
+    verify = steps[setup + 1]
+    assert_that(verify["if"]).is_equal_to("inputs.package-manager == 'pnpm'")
+    assert_that(verify["env"]).is_equal_to(
+        {"STEP": "pnpm-version", "WORKING_DIRECTORY": "${{ inputs.working-directory }}"}
+    )
+    assert_that(verify).does_not_contain_key("continue-on-error")

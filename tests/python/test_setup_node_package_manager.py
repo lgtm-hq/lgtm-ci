@@ -108,11 +108,18 @@ INSTALL = "Install dependencies with npm or pnpm"
 RESTORE = "Restore dependency cache"
 SAVE = "Save dependency cache"
 PRUNE = "Prune pnpm store"
+CHECK = "Check dependency cache directory"
+VERIFY = "Verify pnpm version"
 BRANCH = "Check for a default-branch push"
 RESOLVE_KEY = "Resolve dependency cache key"
 SETUP = {
     "npm": ["Setup Node.js for npm or pnpm", "Get Node.js version"],
-    "pnpm": ["Setup Node.js for npm or pnpm", "Get Node.js version", "Setup pnpm"],
+    "pnpm": [
+        "Setup Node.js for npm or pnpm",
+        "Get Node.js version",
+        "Setup pnpm",
+        VERIFY,
+    ],
 }
 
 
@@ -224,7 +231,7 @@ VALIDATE_NAME = "Validate package-manager inputs"
 @pytest.mark.parametrize(
     ("overrides", "tail"),
     [
-        ({}, ["restore-keys={prefix}", BRANCH, INSTALL, "{prune}", SAVE]),
+        ({}, ["restore-keys={prefix}", BRANCH, INSTALL, "{prune}", CHECK, SAVE]),
         ({"cache-mode": "restore-only"}, ["restore-keys=", INSTALL]),
         ({"install-dependencies": "false"}, ["restore-keys={prefix}", BRANCH]),
     ],
@@ -328,3 +335,27 @@ def test_pm_install_prune_and_save_use_the_cached_directory() -> None:
     for name in (RESTORE, SAVE):
         (step,) = [step for step in steps if step["name"] == name]
         assert_that(step["with"]["path"]).is_equal_to(path)
+
+
+def test_pnpm_version_is_verified_and_the_save_rechecks_the_cache() -> None:
+    """pnpm setup is verified; the directory is rechecked just before the save."""
+    steps = load_action()["runs"]["steps"]
+    names = [step["name"] for step in steps]
+    assert_that(names.index(VERIFY)).is_equal_to(names.index("Setup pnpm") + 1)
+    (verify,) = [step for step in steps if step["name"] == VERIFY]
+    assert_that(verify["env"]).is_equal_to(
+        {
+            "STEP": "pnpm-version",
+            "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
+        }
+    )
+    assert_that(verify["if"]).is_equal_to("inputs.package-manager == 'pnpm'")
+    assert_that(names.index(CHECK)).is_equal_to(names.index(SAVE) - 1)
+    (check,) = [step for step in steps if step["name"] == CHECK]
+    (save,) = [step for step in steps if step["name"] == SAVE]
+    assert_that(check["env"]).is_equal_to(
+        {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
+    )
+    assert_that(check["if"]).is_equal_to(save["if"])
+    for step in (verify, check):
+        assert_that(step).does_not_contain_key("continue-on-error")

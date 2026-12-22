@@ -790,6 +790,15 @@ jobs:
           # the action reads the repo-root package.json unless told otherwise.
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Install dependencies
         shell: bash
         env:

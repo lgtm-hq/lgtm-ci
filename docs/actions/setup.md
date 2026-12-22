@@ -196,8 +196,14 @@ new entry only after a successful install on a push to the default branch;
 With `package-manager: pnpm` the action never installs Bun. pnpm comes from
 the SHA-pinned `pnpm/action-setup`, at the version that `packageManager`
 names in `working-directory`'s `package.json` (for example
-`"packageManager": "pnpm@10.12.1"`); without it the first step fails with
-exit code 2. The install runs `pnpm install --frozen-lockfile` and fails
+`"packageManager": "pnpm@10.12.1"`). The value must be `pnpm@` and an exact
+version, optionally followed by a `+sha256.<hex>` or `+sha512.<hex>`
+integrity suffix; a missing value, a range, a tag or a flag fails the first
+step with exit code 2. A `devEngines.packageManager` that names another
+manager or another version fails the same way, because `pnpm/action-setup`
+would install that one instead. After setup, the action runs `pnpm --version`
+in `working-directory` and fails with exit code 2 unless it prints the
+declared version. The install runs `pnpm install --frozen-lockfile` and fails
 without `pnpm-lock.yaml` or when the lockfile no longer matches
 `package.json`; with `frozen-lockfile: "false"` it runs `pnpm install`.
 
@@ -208,6 +214,12 @@ outranks a `store-dir` in the project's configuration, and later steps get
 `pnpm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `pnpm-lock.yaml`; `pnpm store prune` runs before a
 save. `cache-mode` works as for npm.
+
+For both managers, the cache directory must be a real directory directly
+inside `RUNNER_TEMP`. If it is a symlink, a file, or holds a symlink at its
+first two levels, the job fails with exit code 2 before the restore. The
+install, `pnpm store prune` and the cache save check it again, so a link
+planted later never sends writes into the checkout or archives it.
 
 ## setup-rust
 

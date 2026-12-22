@@ -10,12 +10,19 @@
 #
 # For validate: PACKAGE_MANAGER (bun, npm or pnpm), OMIT_DEV, IGNORE_SCRIPTS,
 #   CACHE_MODE. Any other value exits 2. With pnpm, WORKING_DIRECTORY's
-#   package.json must name the version in `packageManager` (pnpm@<version>),
-#   which pnpm/action-setup reads.
+#   package.json must name an exact version in `packageManager`
+#   (pnpm@<version>, optionally +sha256./+sha512.<hex>), which
+#   pnpm/action-setup reads, and any devEngines.packageManager must agree.
+# For pnpm-version (after pnpm/action-setup): WORKING_DIRECTORY. Exits 2
+#   unless `pnpm --version` there is the declared version.
 # For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
 #   pnpm-lock.yaml. The store is fixed under RUNNER_TEMP and the install pins
 #   pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV for later
 #   caller installs. For pnpm-prune: PNPM_STORE_DIR.
+# For cache-check (just before the cache save): CACHE_DIR, RUNNER_TEMP.
+#   npm-cache, pnpm-cache, pnpm-prune and cache-check exit 2 when the cache
+#   directory is a symlink, not a real directory directly inside RUNNER_TEMP,
+#   or holds a symlink at its first two levels (pm_check_cache_dir).
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
@@ -62,13 +69,27 @@ validate)
 		echo "::error title=setup-node::${message}" >&2
 		exit 2
 	fi
-	if [[ "$PACKAGE_MANAGER" == pnpm ]]; then
-		manifest="${WORKING_DIRECTORY:-.}/package.json"
-		declared=$(jq -r '.packageManager | strings' "$manifest" 2>/dev/null || true)
-		if [[ "$declared" != pnpm@?* ]]; then
-			echo "::error title=setup-node::package-manager pnpm needs \"packageManager\": \"pnpm@<version>\" in ${manifest}; pnpm/action-setup reads the version there" >&2
-			exit 2
-		fi
+	if [[ "$PACKAGE_MANAGER" == pnpm ]] &&
+		! message=$(pm_pnpm_declared_version "${WORKING_DIRECTORY:-.}" 2>&1 >/dev/null); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
+	fi
+	;;
+
+pnpm-version)
+	# pnpm/action-setup can still pick another version (a devEngines entry
+	# added since validation, say), so check the pnpm the install will run.
+	if ! message=$(pm_pnpm_verify_version "${WORKING_DIRECTORY:-.}" 2>&1 >/dev/null); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
+	fi
+	echo "pnpm version: $(pm_pnpm_declared_version "${WORKING_DIRECTORY:-.}"), as packageManager declares"
+	;;
+
+cache-check)
+	if ! message=$(pm_check_cache_dir "${CACHE_DIR:?CACHE_DIR is required}" 2>&1); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
 	fi
 	;;
 
@@ -114,6 +135,13 @@ npm-cache | pnpm-cache)
 	# setup-package-manager.sh pins the manager to it.
 	cache_dir="${RUNNER_TEMP:?}/lgtm-ci-npm-cache"
 	[[ "$manager" == pnpm ]] && cache_dir="${RUNNER_TEMP}/lgtm-ci-pnpm-store"
+	# Before the restore extracts into it: a planted symlink would send the
+	# restore, the install and a later save elsewhere. The install, prune and
+	# save steps check it again.
+	if ! message=$(pm_check_cache_dir "$cache_dir" 2>&1); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
+	fi
 	# The install options are part of the key: jobs that differ only in an
 	# option never share an entry.
 	prefix="${manager}-v1-${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
@@ -134,8 +162,13 @@ npm-cache | pnpm-cache)
 
 pnpm-prune)
 	# Drop packages no project references any more, so a saved store does
-	# not grow with every lockfile change. A failed prune only skips that.
-	if ! pnpm store prune --store-dir "${PNPM_STORE_DIR:?}"; then
+	# not grow with every lockfile change. A failed prune only skips that;
+	# a store that is no longer the runner-owned directory fails the step.
+	if ! message=$(pm_check_cache_dir "${PNPM_STORE_DIR:?}" 2>&1); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
+	fi
+	if ! pnpm store prune --store-dir "$PNPM_STORE_DIR"; then
 		echo "::warning title=setup-node::pnpm store prune failed; saving the store unpruned"
 	fi
 	;;

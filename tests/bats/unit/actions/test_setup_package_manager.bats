@@ -17,6 +17,8 @@ setup() {
 	scrub_ci_step_env
 	save_path
 	unset PACKAGE_MANAGER FROZEN_LOCKFILE OMIT_DEV IGNORE_SCRIPTS
+	# NPM_CACHE_DIR and PNPM_STORE_DIR must sit directly inside RUNNER_TEMP.
+	export RUNNER_TEMP="$BATS_TEST_TMPDIR"
 	mkdir -p "$BATS_TEST_TMPDIR/project"
 	cd "$BATS_TEST_TMPDIR/project"
 }

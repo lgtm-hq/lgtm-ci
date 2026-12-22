@@ -202,6 +202,8 @@ _validate() {
 	done
 }
 
+PNPM_SPEC_ERROR='::error title=setup-node::package-manager pnpm needs "packageManager": "pnpm@<exact version>" in site/package.json (an optional +sha256. or +sha512. integrity suffix is allowed, a range, tag or flag is not); pnpm/action-setup reads the version there'
+
 @test "setup-node: validate rejects pnpm without a pnpm packageManager with exit 2" {
 	mkdir -p site
 	local manifest
@@ -210,11 +212,120 @@ _validate() {
 		printf '%s\n' "$manifest" >site/package.json
 		_validate pnpm false false read-write site
 		assert_failure 2
-		assert_output "::error title=setup-node::package-manager pnpm needs \"packageManager\": \"pnpm@<version>\" in site/package.json; pnpm/action-setup reads the version there"
+		assert_output "$PNPM_SPEC_ERROR"
 	done
 	rm site/package.json
 	_validate pnpm false false read-write site
 	assert_failure 2
+}
+
+# pnpm/action-setup runs `self-update <suffix>`, so a flag such as --version
+# prints the bootstrap version and exits 0 with the wrong pnpm installed.
+@test "setup-node: validate rejects a packageManager that is not an exact pnpm version with exit 2" {
+	mkdir -p site
+	local spec
+	for spec in 'pnpm@--version' 'pnpm@-v' 'pnpm@^10.0.0' 'pnpm@~10.32.1' 'pnpm@10' \
+		'pnpm@10.32' 'pnpm@latest' 'pnpm@10.x' 'pnpm@>=10.0.0' 'pnpm@10.32.1 ' \
+		' pnpm@10.32.1' 'pnpm@10.32.1 --help' 'pnpm@10.32.1;id' 'pnpm@10.32.1$(id)' \
+		$'pnpm@10.32.1\n11.0.0' 'pnpm@10.32.1+sha1.abcd' 'pnpm@10.32.1+sha512.' \
+		'pnpm@10.32.1+sha512.xyz' 'pnpm@v10.32.1' 'PNPM@10.32.1'; do
+		jq -n --arg spec "$spec" '{packageManager: $spec}' >site/package.json
+		_validate pnpm false false read-write site
+		assert_failure 2
+		assert_output "$PNPM_SPEC_ERROR"
+	done
+}
+
+@test "setup-node: validate accepts an exact pnpm version with an integrity suffix" {
+	mkdir -p site
+	local spec
+	for spec in 'pnpm@10.32.1' 'pnpm@10.32.1+sha512.abcdef0123456789ABCDEF' \
+		'pnpm@10.32.1+sha256.0f1e2d' 'pnpm@11.0.0-rc.1'; do
+		jq -n --arg spec "$spec" '{packageManager: $spec}' >site/package.json
+		_validate pnpm false false read-write site
+		assert_success
+		assert_output ""
+	done
+	# devEngines naming the same pnpm version (or none) agrees.
+	local dev
+	for dev in '{"name": "pnpm", "version": "10.32.1"}' '{"name": "pnpm"}' \
+		'[{"name": "pnpm", "version": "10.32.1"}]'; do
+		jq -n --argjson dev "$dev" \
+			'{packageManager: "pnpm@10.32.1+sha512.abcd", devEngines: {packageManager: $dev}}' \
+			>site/package.json
+		_validate pnpm false false read-write site
+		assert_success
+		assert_output ""
+	done
+}
+
+# pnpm/action-setup prefers devEngines.packageManager, and pnpm ignores the
+# packageManager version when they disagree.
+@test "setup-node: validate rejects a conflicting devEngines.packageManager with exit 2" {
+	mkdir -p site
+	local dev
+	for dev in '{"name": "pnpm", "version": "11.28.10"}' '{"name": "pnpm", "version": "^10.32.1"}' \
+		'{"name": "npm", "version": "10.32.1"}' '{"name": "pnpm", "version": 10}' \
+		'[{"name": "pnpm", "version": "10.32.1"}, {"name": "pnpm", "version": "11.28.10"}]' \
+		'"pnpm@11.28.10"'; do
+		jq -n --argjson dev "$dev" \
+			'{packageManager: "pnpm@10.32.1", devEngines: {packageManager: $dev}}' \
+			>site/package.json
+		_validate pnpm false false read-write site
+		assert_failure 2
+		assert_output '::error title=setup-node::devEngines.packageManager in site/package.json conflicts with "packageManager": "pnpm@10.32.1"; pnpm/action-setup would install the devEngines version. Name pnpm at 10.32.1 there too, or remove it'
+	done
+}
+
+# A pnpm stub that records where it ran and prints the given version.
+_mock_pnpm_version() {
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	printf '%s\n' "$1" >"$BATS_TEST_TMPDIR/bin/.pnpm_version"
+	cat >"$BATS_TEST_TMPDIR/bin/pnpm" <<STUB
+#!/usr/bin/env bash
+printf '%s %s\n' "\$(pwd -P)" "\$*" >>'$BATS_TEST_TMPDIR/mock_calls_pnpm'
+cat '$BATS_TEST_TMPDIR/bin/.pnpm_version'
+STUB
+	chmod +x "$BATS_TEST_TMPDIR/bin/pnpm"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+@test "setup-node: pnpm-version accepts the declared pnpm run in working-directory" {
+	mkdir -p site
+	printf '{"packageManager": "pnpm@10.32.1+sha512.abcd"}\n' >site/package.json
+	_mock_pnpm_version 10.32.1
+	run env STEP=pnpm-version WORKING_DIRECTORY=site bash "$SCRIPT"
+	assert_success
+	assert_output "pnpm version: 10.32.1, as packageManager declares"
+	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
+	assert_output "$(cd site && pwd -P) --version"
+}
+
+@test "setup-node: pnpm-version fails with exit 2 when the effective pnpm disagrees" {
+	mkdir -p site
+	printf '{"packageManager": "pnpm@10.32.1"}\n' >site/package.json
+	local actual
+	for actual in 11.28.10 10.32.10 '' $'10.32.1\n::warning::injected'; do
+		_mock_pnpm_version "$actual"
+		run env STEP=pnpm-version WORKING_DIRECTORY=site bash "$SCRIPT"
+		assert_failure 2
+		assert_line --index 0 --partial "::error title=setup-node::pnpm in site reports version '"
+		assert_output --partial "but packageManager declares 10.32.1; refusing to install with it"
+		refute_line --regexp '^::warning'
+	done
+	# A pnpm that fails, and a manifest edited after validation, fail too.
+	mock_command_record pnpm "" 1
+	run env STEP=pnpm-version WORKING_DIRECTORY=site bash "$SCRIPT"
+	assert_failure 2
+	printf '{"packageManager": "pnpm@--version"}\n' >site/package.json
+	_mock_pnpm_version 11.28.10
+	run env STEP=pnpm-version WORKING_DIRECTORY=site bash "$SCRIPT"
+	assert_failure 2
+	assert_output "$PNPM_SPEC_ERROR"
+	printf '%s\n' '{"packageManager": "pnpm@10.32.1", "devEngines": {"packageManager": {"name": "pnpm", "version": "11.28.10"}}}' >site/package.json
+	run env STEP=pnpm-version WORKING_DIRECTORY=site bash "$SCRIPT"
+	assert_failure 2
+	assert_output --partial "devEngines.packageManager in site/package.json conflicts"
 }
 
 @test "setup-node: validate rejects an unknown cache-mode with exit 2" {
@@ -224,6 +335,8 @@ _validate() {
 }
 
 _npm_cache() {
+	# A runner always has RUNNER_TEMP; the cache directory goes inside it.
+	[[ -e "$BATS_TEST_TMPDIR/runner-temp" ]] || mkdir "$BATS_TEST_TMPDIR/runner-temp"
 	run env STEP="${4:-npm}-cache" RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION=22 \
 		RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" \
 		OMIT_DEV="$1" IGNORE_SCRIPTS="$2" CACHE_DEPENDENCY_HASH="$3" bash "$SCRIPT"
@@ -375,12 +488,154 @@ OUT
 
 @test "setup-node: pnpm-prune prunes the pinned store and only warns on failure" {
 	mock_command_record pnpm
-	run env STEP=pnpm-prune PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store dir" bash "$SCRIPT"
+	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR" PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store dir" bash "$SCRIPT"
 	assert_success
 	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
 	assert_output "store prune --store-dir $BATS_TEST_TMPDIR/store dir"
 	mock_command_record pnpm "" 1
-	run env STEP=pnpm-prune PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store" bash "$SCRIPT"
+	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR" PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store" bash "$SCRIPT"
 	assert_success
 	assert_output --partial "::warning title=setup-node::pnpm store prune failed"
+}
+
+# =============================================================================
+# Runner-owned cache directories are never symlinks (#1992 review)
+# =============================================================================
+
+SETUP_PM="${PROJECT_ROOT}/scripts/ci/actions/setup-package-manager.sh"
+
+_link_error() {
+	printf '::error title=setup-node::cache directory %s is a symlink, not a directory, or not directly inside RUNNER_TEMP; refusing to use it' "$1"
+}
+
+# Every step that touches the store: the key step before the restore, the
+# install, the prune and the check before the save.
+_store_steps_fail_closed() {
+	local store="$1" captured="$2"
+	: >"$GITHUB_OUTPUT"
+	: >"$GITHUB_ENV"
+	_npm_cache false false lockhash pnpm
+	assert_failure 2
+	assert_output --partial "::error title=setup-node::cache directory $store"
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+	run cat "$GITHUB_ENV"
+	assert_output ""
+	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=pnpm \
+		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true PNPM_STORE_DIR="$store" \
+		npm_config_offline=true bash "$SETUP_PM"
+	assert_failure 2
+	assert_output --partial "cache directory $store"
+	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
+	assert_failure 2
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
+	assert_failure 2
+	# Nothing reached the checkout: the link target is as it was and no
+	# install ran.
+	run find "$captured" -mindepth 1
+	assert_output ""
+	assert [ ! -e checkout/node_modules ]
+}
+
+# The reviewer's reproduction: with the link in place pnpm 10 wrote the
+# fixture's tarball contents and index into the checkout. Real pnpm runs
+# here when installed, so a missing check would show up as files.
+@test "setup-node: a pnpm store linked into the checkout fails closed with exit 2" {
+	mkdir checkout runner-temp
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project/." checkout
+	mkdir checkout/captured
+	ln -s "$BATS_TEST_TMPDIR/checkout/captured" runner-temp/lgtm-ci-pnpm-store
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	_npm_cache false false lockhash pnpm
+	assert_failure 2
+	assert_output "$(_link_error "$store")"
+	_store_steps_fail_closed "$store" checkout/captured
+	assert [ -L "$store" ]
+}
+
+# A link planted after the key step (between the restore and the install),
+# or one level down where pnpm writes v<N>/, fails the later steps too.
+@test "setup-node: a store link planted after the restore or inside the store fails closed" {
+	mkdir checkout runner-temp
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project/." checkout
+	mkdir checkout/captured
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	_npm_cache false false lockhash pnpm
+	assert_success
+	assert [ -d "$store" ]
+	ln -s "$BATS_TEST_TMPDIR/checkout/captured" "$store/v10"
+	_store_steps_fail_closed "$store" checkout/captured
+	rm "$store/v10"
+	mkdir "$store/v10"
+	ln -s "$BATS_TEST_TMPDIR/checkout/captured" "$store/v10/files"
+	_store_steps_fail_closed "$store" checkout/captured
+	rm -r "$store"
+	ln -s "$BATS_TEST_TMPDIR/checkout/captured" "$store"
+	_store_steps_fail_closed "$store" checkout/captured
+	# A file where the store belongs fails the same way.
+	rm "$store"
+	: >"$store"
+	_store_steps_fail_closed "$store" checkout/captured
+}
+
+@test "setup-node: an npm cache linked into the checkout fails closed with exit 2" {
+	mkdir checkout runner-temp checkout/captured
+	ln -s "$BATS_TEST_TMPDIR/checkout/captured" runner-temp/lgtm-ci-npm-cache
+	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
+	_npm_cache false false lockhash npm
+	assert_failure 2
+	assert_output "$(_link_error "$cache")"
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
+	printf '{"name": "x", "version": "1.0.0"}\n' >checkout/package.json
+	mock_command_record npm
+	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
+		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=false NPM_CACHE_DIR="$cache" bash "$SETUP_PM"
+	assert_failure 2
+	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
+	assert_output ""
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
+	assert_failure 2
+	run find checkout/captured -mindepth 1
+	assert_output ""
+}
+
+# RUNNER_TEMP itself may sit behind a link (/var on macOS); only the cache
+# directory and its first two levels must be real.
+@test "setup-node: the cache check accepts a linked RUNNER_TEMP and rejects a directory elsewhere" {
+	mkdir real-temp
+	ln -s "$BATS_TEST_TMPDIR/real-temp" runner-temp
+	_npm_cache false false lockhash pnpm
+	assert_success
+	assert [ -d real-temp/lgtm-ci-pnpm-store ]
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" \
+		CACHE_DIR="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store" bash "$SCRIPT"
+	assert_success
+	mkdir -p elsewhere/lgtm-ci-pnpm-store
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" \
+		CACHE_DIR="$BATS_TEST_TMPDIR/elsewhere/lgtm-ci-pnpm-store" bash "$SCRIPT"
+	assert_failure 2
+	run env -u RUNNER_TEMP STEP=cache-check CACHE_DIR="$BATS_TEST_TMPDIR/real-temp/lgtm-ci-pnpm-store" bash "$SCRIPT"
+	assert_failure 2
+}
+
+# pnpm keeps its own project links under v<N>/projects/, deeper than the
+# check looks, so a real install, prune and save check pass.
+@test "setup-node: a real pnpm install, prune and save check pass on the runner-owned store" {
+	command -v pnpm >/dev/null || skip "pnpm is not installed"
+	mkdir checkout runner-temp
+	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project/." checkout
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	_npm_cache false false lockhash pnpm
+	assert_success
+	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=pnpm \
+		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true PNPM_STORE_DIR="$store" \
+		npm_config_offline=true bash "$SETUP_PM"
+	assert_success
+	assert [ -e checkout/node_modules/runtime-dep ]
+	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
+	assert_success
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
+	assert_success
+	assert_output ""
 }
