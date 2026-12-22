@@ -114,10 +114,10 @@ are in [Python on the runner](python.md).
   `false`, `undefined` or empty (pnpm 10 echoes `yes`, `on` or `1` as
   written; any other output counts too) warns and sets no key: no restore,
   no save, and the install uses pnpm's own store. The setting is never
-  inferred from links found in the store. This probe and the `pnpm
-  --version` check run with `npm_config_ignore_pnpmfile=true`, so a project
-  `.pnpmfile.cjs` does not run before the install; the install loads it as
-  usual.
+  inferred from links found in the store. This probe and the
+  `pnpm --version` check run with `npm_config_ignore_pnpmfile=true`, so a
+  project `.pnpmfile.cjs` does not run before the install; the install loads
+  it as usual.
 - **One manager per cache.** A job restores, saves and prunes only its own
   manager's cache: a Pipenv or Poetry job never runs the uv cache or its
   prune, so it cannot claim a uv key (both lockfiles present) or save one in

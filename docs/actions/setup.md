@@ -208,8 +208,9 @@ would install that one instead. After setup, the action runs `pnpm --version`
 in `working-directory` and fails with exit code 2 unless it prints the
 declared version. That check and the global-virtual-store probe below run
 with `npm_config_ignore_pnpmfile=true`, so a project `.pnpmfile.cjs` does
-not run before the install; the install loads it as usual. The install runs `pnpm install --frozen-lockfile` and fails
-without `pnpm-lock.yaml` or when the lockfile no longer matches
+not run before the install; the install loads it as usual. The install runs
+`pnpm install --frozen-lockfile` and fails without `pnpm-lock.yaml` or when
+the lockfile no longer matches
 `package.json`; with `frozen-lockfile: "false"` it runs `pnpm install`.
 
 The cache holds the pnpm store in `$RUNNER_TEMP/lgtm-ci-pnpm-store`, never
@@ -254,8 +255,9 @@ links inside the store by design. The key step asks pnpm for the setting in
 `working-directory` (`pnpm config get enable-global-virtual-store`); unless
 the answer is `false`, `undefined` or empty, the step prints a warning naming
 the setting and skips the pnpm cache for that call (pnpm 10 echoes `yes`,
-`on` or `1` as written, and unexpected output counts as on): no restore, no save, and the install uses pnpm's own
-store. The setting is never guessed from links in the store. Not covered:
+`on` or `1` as written, and unexpected output counts as on): no restore, no
+save, and the install uses pnpm's own store. The setting is never guessed
+from links in the store. Not covered:
 hardlinks, a swap after a check, and Windows runners, where the check does
 not detect NTFS junctions.
 
