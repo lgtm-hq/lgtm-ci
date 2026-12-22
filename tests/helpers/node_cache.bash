@@ -97,10 +97,9 @@ PY
 Restore npm cache key path
 ${{ steps.npm-cache.outputs.path }}
 ${{ steps.npm-cache.outputs.key }}
-Restore dependency cache key path restore-keys
+Restore dependency cache key path
 ${{ steps.pm-cache.outputs.path }}
 ${{ steps.pm-cache.outputs.key }}
-${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
 Cache bun dependencies key path restore-keys
 ${{ steps.bun-cache.outputs.dir }}
 ${{ inputs.working-directory }}/node_modules
@@ -122,7 +121,8 @@ KEYS
 		install="install=$manager/true"
 		setup="" write="" restore="" prune=""
 		case "$manager" in
-		pnpm) setup=" pnpm-cache=false" prune=" prune" ;;
+		# No prune step (#1992 round 5): only the check before the save.
+		pnpm) setup=" pnpm-cache=false" ;;
 		bun)
 			setup=" bun-no-cache=True"
 			write=" bun-no-cache=False bun-cache actions/cache/bun"

@@ -175,10 +175,10 @@ to that directory for later steps in the job, so a caller that sets
 cache. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `package-lock.json` and `npm-shrinkwrap.json` in
 `working-directory`, so jobs that differ in an option never share an entry.
-Without either lockfile the cache is skipped with a warning. `read-write`
-restores the exact key or the newest entry with the same options and saves a
-new entry only after a successful install on a push to the default branch;
-`restore-only` restores the exact key and never saves; `"off"` and
+Without either lockfile the cache is skipped with a warning. Both modes
+restore the exact key only, with no prefix fallback. `read-write` saves a
+new entry only after a successful install on a push to the default branch,
+when the restore missed; `restore-only` never saves; `"off"` and
 `cache: "false"` skip it. See the
 [package-manager contract](../contract/package-managers.md).
 
@@ -216,26 +216,45 @@ outranks a `store-dir` in the project's configuration, and later steps get
 `npm_config_store_dir` and `pnpm_config_store_dir`. Its key is
 `pnpm-v1-<pnpm-version>_<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `pnpm-lock.yaml`. The pnpm version is the one the
-action verified, and it is in the restore prefix too, ended by `_`, which
-no version contains: a store written by one pnpm version is never restored
-for another, and `9.1.0` never matches `9.1.0-rc.1` or `9.1.00`.
-`pnpm store prune` runs before a save. `cache-mode` works as for npm.
+action verified, ended by `_`, which no version contains, so a store written
+by one pnpm version is never restored for another. `cache-mode` works as for
+npm.
+
+**Exact key, no prune.** For both managers the restore asks for the exact
+key only, as `actions/setup-node` does for pnpm. A lockfile change (or a new
+pnpm, Node version or option) therefore misses, installs cold and saves a
+fresh entry on the next default-branch push; an entry never accumulates
+packages from older lockfiles, so nothing runs `pnpm store prune`. The cost
+is one cold install per lockfile change on each branch until the default
+branch saves the new key; old entries age out under GitHub's cache
+eviction.
 
 For both managers, the rule is: **a restored npm cache or pnpm store holds
-no symlinks at all.** npm's cache has none. pnpm's store has one kind, its
-project registry (`v<N>/projects/`), which records the projects that used
-the store for `pnpm store prune`; in a CI job those projects are gone with
-the runner. Before a save the action runs `pnpm store prune` while the
-registry is still there, then removes it, and fails with exit code 2 if any
-other symlink is left. After the restore, and again before the install, the
-job fails with exit code 2 if the directory holds any symlink, whatever it
-points to. The cache directory must also be a real directory directly inside
-`RUNNER_TEMP`, with no control character (a newline, say) in its path or in
-`RUNNER_TEMP`; a `RUNNER_TEMP` that is itself a symlink (`/var` on macOS)
-works. pnpm's opt-in global virtual store (`enable-global-virtual-store`)
-links packages to each other inside the store, so it fails the save check;
-leave it off with the cache. Not covered: hardlinks, a swap after a check,
-and Windows runners, where the check does not detect NTFS junctions.
+no symlinks and no FIFOs, sockets or devices.** npm's cache has none. pnpm's
+store has one kind of symlink, its project registry (`v<digits>/projects/`),
+which records the projects that used the store for `pnpm store prune`. The
+action removes it after every install it runs, on every event and on an
+exact hit too, so a second `setup-node` call in the same job, for the same
+project or another, finds a store with no link. The key step also removes
+one before its check, in case a caller ran its own install in between. Only
+direct links inside a real `v<digits>/projects` directory under a real
+`v<digits>` directory are removed, and none is followed; any other symlink
+(`vendor/projects/x`, a linked `v11` or `projects`) stays and fails. Before
+the restore, right after it, before the install and before the save, the job
+fails with exit code 2 if the directory holds any symlink, whatever it
+points to, or any special file. The cache directory must also be a real
+directory directly inside `RUNNER_TEMP`, with no control character (a
+newline, say) in its path or in `RUNNER_TEMP`; a `RUNNER_TEMP` that is
+itself a symlink (`/var` on macOS) works.
+
+pnpm's opt-in global virtual store (`enable-global-virtual-store`) keeps
+links inside the store by design. The key step asks pnpm for the setting in
+`working-directory` (`pnpm config get enable-global-virtual-store`); when it
+is `true`, the step prints a warning naming the setting and skips the pnpm
+cache for that call: no restore, no save, and the install uses pnpm's own
+store. The setting is never guessed from links in the store. Not covered:
+hardlinks, a swap after a check, and Windows runners, where the check does
+not detect NTFS junctions.
 
 ## setup-rust
 

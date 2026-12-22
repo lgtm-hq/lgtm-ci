@@ -107,7 +107,6 @@ MANAGERS = ("npm", "pnpm")
 INSTALL = "Install dependencies with npm or pnpm"
 RESTORE = "Restore dependency cache"
 SAVE = "Save dependency cache"
-PRUNE = "Prune pnpm store"
 CHECK = "Check dependency cache directory"
 RECHECK = "Check restored dependency cache"
 VERIFY = "Verify pnpm version"
@@ -129,24 +128,32 @@ def pm_steps(
     overrides: dict[str, str],
     outputs: dict[str, str] | None = None,
 ) -> list[str]:
-    """Name the steps that run for an npm or pnpm call, with rendered restore keys."""
+    """Name the steps that run for an npm or pnpm call."""
     action = load_action()
     context = context_for(action, {"package-manager": manager, **overrides})
     context.update(
         {
             "steps.pm-cache.outputs.key": f"{manager}-v1-key",
-            "steps.pm-cache.outputs.prefix": f"{manager}-v1-",
             "steps.default-branch-push.outputs.default-branch-push": "true",
             **(outputs or {}),
         }
     )
-    names = []
-    for step, seen in action_eval.running_steps(action, context):
-        names.append(step["name"])
-        if step["name"] == RESTORE:
-            restore_keys = gha_expr.render(step["with"]["restore-keys"], seen)
-            names.append(f"restore-keys={restore_keys}")
-    return names
+    return [step["name"] for step, _seen in action_eval.running_steps(action, context)]
+
+
+def test_pm_restore_reads_the_exact_key_only() -> None:
+    """No restore-keys prefix: a lockfile change installs cold, nothing prunes."""
+    steps = load_action()["runs"]["steps"]
+    (restore,) = [step for step in steps if step["name"] == RESTORE]
+    assert_that(restore["with"]).is_equal_to(
+        {
+            "path": "${{ steps.pm-cache.outputs.path }}",
+            "key": "${{ steps.pm-cache.outputs.key }}",
+        }
+    )
+    for step in steps:
+        assert_that(step.get("env", {}).get("STEP")).is_not_equal_to("pnpm-prune")
+        assert_that(step.get("run", "")).does_not_contain("prune")
 
 
 def test_validation_runs_before_any_download() -> None:
@@ -232,25 +239,17 @@ VALIDATE_NAME = "Validate package-manager inputs"
 @pytest.mark.parametrize(
     ("overrides", "tail"),
     [
-        (
-            {},
-            ["restore-keys={prefix}", RECHECK, BRANCH, INSTALL, "{prune}", CHECK, SAVE],
-        ),
-        ({"cache-mode": "restore-only"}, ["restore-keys=", RECHECK, INSTALL]),
-        ({"install-dependencies": "false"}, ["restore-keys={prefix}", RECHECK, BRANCH]),
+        ({}, [RECHECK, BRANCH, INSTALL, CHECK, SAVE]),
+        ({"cache-mode": "restore-only"}, [RECHECK, INSTALL]),
+        ({"install-dependencies": "false"}, [RECHECK, BRANCH]),
     ],
     ids=json.dumps,
 )
 def test_pm_cache_mode(
     manager: str, overrides: dict[str, str], tail: list[str]
 ) -> None:
-    """read-write saves (pnpm prunes first), restore-only reads one exact key."""
-    expected = _keyed(manager) + [
-        item.format(prefix=f"{manager}-v1-", prune=PRUNE)
-        for item in tail
-        if item != "{prune}" or manager == "pnpm"
-    ]
-    assert_that(pm_steps(manager, overrides)).is_equal_to(expected)
+    """read-write saves after the check, restore-only never saves; no prune."""
+    assert_that(pm_steps(manager, overrides)).is_equal_to(_keyed(manager) + tail)
 
 
 @pytest.mark.parametrize("manager", MANAGERS)
@@ -279,15 +278,9 @@ def test_pm_cache_saves_only_new_default_branch_entries(
     outputs: dict[str, str],
     keyed: bool,
 ) -> None:
-    """Pull requests, exact hits and an empty lockfile hash never prune or save."""
+    """Pull requests, exact hits and an empty lockfile hash never save."""
     if keyed:
-        expected = [
-            *_keyed(manager),
-            f"restore-keys={manager}-v1-",
-            RECHECK,
-            BRANCH,
-            INSTALL,
-        ]
+        expected = [*_keyed(manager), RECHECK, BRANCH, INSTALL]
     else:
         expected = [VALIDATE_NAME, *SETUP[manager], RESOLVE_KEY, INSTALL]
     assert_that(pm_steps(manager, {}, outputs)).is_equal_to(expected)
@@ -325,10 +318,11 @@ def test_pm_cache_key_hashes_only_the_selected_lockfiles(
         {"OMIT_DEV": "${{ inputs.omit-dev }}"},
         {"IGNORE_SCRIPTS": "${{ inputs.ignore-scripts }}"},
         {"PNPM_VERSION": "${{ steps.pnpm-version.outputs.version }}"},
+        {"WORKING_DIRECTORY": "${{ inputs.working-directory }}"},
     )
 
 
-def test_pm_install_prune_and_save_use_the_cached_directory() -> None:
+def test_pm_install_and_save_use_the_cached_directory() -> None:
     """The install pins the manager to the restored path; no .npmrc picks it."""
     steps = load_action()["runs"]["steps"]
     (resolve,) = [step for step in steps if step.get("id") == "pm-cache"]
@@ -338,10 +332,6 @@ def test_pm_install_prune_and_save_use_the_cached_directory() -> None:
     assert_that(install["env"]).contains_entry(
         {"NPM_CACHE_DIR": path},
         {"PNPM_STORE_DIR": path},
-    )
-    (prune,) = [step for step in steps if step["name"] == PRUNE]
-    assert_that(prune["env"]).is_equal_to(
-        {"STEP": "pnpm-prune", "PNPM_STORE_DIR": path}
     )
     for name in (RESTORE, SAVE):
         (step,) = [step for step in steps if step["name"] == name]

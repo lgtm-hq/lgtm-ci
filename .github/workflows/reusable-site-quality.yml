@@ -842,6 +842,8 @@ jobs:
           STEP: ${{ inputs.package-manager }}-cache
           # The version the step above verified; empty for npm.
           PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
+          # pnpm reads enable-global-virtual-store here.
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
           NODE_VERSION: ${{ inputs.node-version }}
           OMIT_DEV: "false"
           IGNORE_SCRIPTS: "false"
@@ -859,8 +861,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pm-cache.outputs.path }}
+          # The exact key only: a lockfile change installs cold and saves a
+          # fresh entry, so nothing has to prune an old one.
           key: ${{ steps.pm-cache.outputs.key }}
-          restore-keys: ${{ steps.pm-cache.outputs.prefix }}
       # Right after the restore: an archive holding any symlink fails here,
       # before any install (the action's or a later caller's) writes through it.
       - name: Check restored dependency cache
@@ -908,20 +911,9 @@ jobs:
           PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-package-manager.sh
       # Only a successful default-branch push saves; pull requests restore only.
-      # The prune also removes pnpm's project registry, so the saved store
-      # holds no symlink at all.
-      - name: Prune pnpm store
-        if: >-
-          inputs.package-manager == 'pnpm'
-          && steps.default-branch-push.outputs.default-branch-push == 'true'
-          && steps.pm-restore.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          STEP: pnpm-prune
-          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
-      # Right before the save: the directory must hold no symlink at all, so
-      # the archive never reads from the checkout.
+      # Right before the save: the directory must hold no symlink at all (the
+      # install step already removed pnpm's project registry), so the archive
+      # never reads from the checkout.
       - name: Check dependency cache directory
         if: >-
           steps.default-branch-push.outputs.default-branch-push == 'true'
@@ -1675,6 +1667,8 @@ jobs:
           STEP: ${{ inputs.package-manager }}-cache
           # The version the step above verified; empty for npm.
           PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
+          # pnpm reads enable-global-virtual-store here.
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
           NODE_VERSION: ${{ inputs.node-version }}
           OMIT_DEV: "false"
           IGNORE_SCRIPTS: "false"
@@ -1692,8 +1686,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pm-cache.outputs.path }}
+          # The exact key only: a lockfile change installs cold and saves a
+          # fresh entry, so nothing has to prune an old one.
           key: ${{ steps.pm-cache.outputs.key }}
-          restore-keys: ${{ steps.pm-cache.outputs.prefix }}
       # Right after the restore: an archive holding any symlink fails here,
       # before any install (the action's or a later caller's) writes through it.
       - name: Check restored dependency cache
@@ -1741,20 +1736,9 @@ jobs:
           PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-package-manager.sh
       # Only a successful default-branch push saves; pull requests restore only.
-      # The prune also removes pnpm's project registry, so the saved store
-      # holds no symlink at all.
-      - name: Prune pnpm store
-        if: >-
-          inputs.package-manager == 'pnpm'
-          && steps.default-branch-push.outputs.default-branch-push == 'true'
-          && steps.pm-restore.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          STEP: pnpm-prune
-          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
-      # Right before the save: the directory must hold no symlink at all, so
-      # the archive never reads from the checkout.
+      # Right before the save: the directory must hold no symlink at all (the
+      # install step already removed pnpm's project registry), so the archive
+      # never reads from the checkout.
       - name: Check dependency cache directory
         if: >-
           steps.default-branch-push.outputs.default-branch-push == 'true'

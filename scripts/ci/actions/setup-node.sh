@@ -4,7 +4,7 @@
 #
 # Required environment variables:
 #   STEP - Which step to run: validate, node-version, bun-version, bun-cache,
-#          npm-cache, pnpm-cache, pnpm-prune, or deps (deps is the Bun
+#          npm-cache, pnpm-cache, cache-check, or deps (deps is the Bun
 #          install; npm and pnpm install through setup-package-manager.sh)
 #   FROZEN_LOCKFILE - Whether to use --frozen-lockfile (for deps step)
 #
@@ -17,19 +17,25 @@
 #   unless `pnpm --version` there is the declared version; sets the output
 #   version to it.
 # For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
-#   pnpm-lock.yaml and PNPM_VERSION the version pnpm-version verified, which
-#   goes into the key and restore prefix, ended by "_", so a store written
-#   by one pnpm is never restored for another. The store is fixed under RUNNER_TEMP and the
-#   install pins pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV
-#   for later caller installs. For pnpm-prune: PNPM_STORE_DIR.
+#   pnpm-lock.yaml, PNPM_VERSION the version pnpm-version verified (in the
+#   key, ended by "_") and WORKING_DIRECTORY. When pnpm there reports
+#   enable-global-virtual-store=true, the store holds links by design, so the
+#   step warns and sets no output: no restore, no save, and the install uses
+#   pnpm's own store. Otherwise the store is fixed under RUNNER_TEMP, a
+#   project registry left by an install in the job is removed
+#   (pm_drop_pnpm_registry), the install pins pnpm to the store
+#   (PNPM_STORE_DIR) and store-dir goes to GITHUB_ENV for later caller
+#   installs.
 # For cache-check (right after the restore, and just before the save):
 #   CACHE_DIR, RUNNER_TEMP.
-#   npm-cache, pnpm-cache, pnpm-prune and cache-check exit 2 when the cache
-#   directory is a symlink, not a real directory directly inside RUNNER_TEMP,
-#   has a control character in its path, or holds any symlink at all
-#   (pm_check_cache_dir). pnpm-prune first removes pnpm's project registry,
-#   the store's only links, so the saved store holds none
-#   (pm_drop_pnpm_registry).
+#   npm-cache, pnpm-cache and cache-check exit 2 when the cache directory is
+#   a symlink, not a real directory directly inside RUNNER_TEMP, has a
+#   control character in its path, or holds any symlink, FIFO, socket or
+#   device (pm_check_cache_dir).
+#   The key is exact: manager (and pnpm version), OS, architecture, Node
+#   version, install options and lockfile hash. The workflows restore that
+#   key only, with no prefix fallback, so a lockfile change installs cold and
+#   saves a fresh entry instead of growing an old one; nothing prunes.
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
@@ -139,6 +145,28 @@ npm-cache | pnpm-cache)
 		echo "::warning title=setup-node::no ${lockfiles} in working-directory; ${manager} cache skipped"
 		exit 0
 	fi
+	# The exact pnpm version is part of the key, ended by "_", which no
+	# SemVer version contains: a store one pnpm wrote is never restored for
+	# another.
+	if [[ "$manager" == pnpm && ! "${PNPM_VERSION:-}" =~ ^${_PM_SEMVER}$ ]]; then
+		echo "::error title=setup-node::the pnpm cache key needs the verified pnpm version (PNPM_VERSION, an exact SemVer version), got '${PNPM_VERSION//[$'\r\n']/ }'" >&2
+		exit 2
+	fi
+	# A global virtual store keeps links in the store by design, which the
+	# cache never accepts. The setting comes from pnpm itself, never from
+	# links found in the store. One line per message, so a newline in the
+	# directory cannot start a workflow command.
+	if [[ "$manager" == pnpm ]]; then
+		where="${WORKING_DIRECTORY:-.}"
+		if ! gvs=$(cd -- "$where" && pnpm config get enable-global-virtual-store); then
+			echo "::error title=setup-node::could not read pnpm's enable-global-virtual-store setting in ${where//[$'\r\n']/ }" >&2
+			exit 2
+		fi
+		if [[ "$gvs" == true ]]; then
+			echo "::warning title=setup-node::pnpm enable-global-virtual-store is true in ${where//[$'\r\n']/ }; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
+			exit 0
+		fi
+	fi
 	# A runner-owned directory, not `npm config get cache` or `pnpm store
 	# path`: a project .npmrc with `cache=node_modules` or `store-dir=...`
 	# would otherwise make a default-branch save archive the installed tree.
@@ -146,30 +174,24 @@ npm-cache | pnpm-cache)
 	cache_dir="${RUNNER_TEMP:?}/lgtm-ci-npm-cache"
 	[[ "$manager" == pnpm ]] && cache_dir="${RUNNER_TEMP}/lgtm-ci-pnpm-store"
 	# Before the restore extracts into it: a planted symlink would send the
-	# restore, the install and a later save elsewhere. The install, prune and
-	# save steps check it again.
-	if ! message=$(pm_check_cache_dir "$cache_dir" 2>&1); then
+	# restore, the install and a later save elsewhere. The restore, install
+	# and save steps check it again. A setup earlier in this job leaves no
+	# pnpm registry (setup-package-manager.sh drops it after each install);
+	# a caller's own install may, so it is dropped here too.
+	check=pm_check_cache_dir
+	[[ "$manager" == pnpm ]] && check=pm_drop_pnpm_registry
+	if ! message=$("$check" "$cache_dir" 2>&1); then
 		echo "::error title=setup-node::${message}" >&2
 		exit 2
 	fi
 	# The install options are part of the key: jobs that differ only in an
-	# option never share an entry. So is the exact pnpm version, in the
-	# restore prefix too, ended by "_", which no SemVer version contains: a
-	# store one pnpm wrote is never restored for another, and 9.1.0 is never
-	# a prefix of 9.1.0-rc.1 or 9.1.00.
-	prefix="${manager}-v1-"
-	if [[ "$manager" == pnpm ]]; then
-		if [[ ! "${PNPM_VERSION:-}" =~ ^${_PM_SEMVER}$ ]]; then
-			echo "::error title=setup-node::the pnpm cache key needs the verified pnpm version (PNPM_VERSION, an exact SemVer version), got '${PNPM_VERSION//[$'\r\n']/ }'" >&2
-			exit 2
-		fi
-		prefix+="${PNPM_VERSION}_"
-	fi
-	prefix+="${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
-	prefix+="-omit-dev-${OMIT_DEV:?}-ignore-scripts-${IGNORE_SCRIPTS:?}-"
+	# option never share an entry. The workflows restore this key only.
+	key="${manager}-v1-"
+	[[ "$manager" == pnpm ]] && key+="${PNPM_VERSION}_"
+	key+="${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
+	key+="-omit-dev-${OMIT_DEV:?}-ignore-scripts-${IGNORE_SCRIPTS:?}-${CACHE_DEPENDENCY_HASH}"
 	set_github_output path "$cache_dir"
-	set_github_output prefix "$prefix"
-	set_github_output key "${prefix}${CACHE_DEPENDENCY_HASH}"
+	set_github_output key "$key"
 	# Later job steps get the directory too. GITHUB_ENV cannot unset an
 	# inherited variable, so every spelling carries the same value.
 	if [[ "$manager" == npm ]]; then
@@ -178,26 +200,6 @@ npm-cache | pnpm-cache)
 	else
 		set_github_env npm_config_store_dir "$cache_dir"
 		set_github_env pnpm_config_store_dir "$cache_dir"
-	fi
-	;;
-
-pnpm-prune)
-	# Drop packages no project references any more, so a saved store does
-	# not grow with every lockfile change. The install has just written the
-	# project registry, the store's only symlinks, which the prune reads;
-	# then the registry goes, so the saved store holds no symlink at all. A
-	# failed prune only skips pruning; a store that is no longer the
-	# runner-owned directory, or holds any other symlink, fails the step.
-	if ! message=$(_pm_check_cache_root "${PNPM_STORE_DIR:?}" 2>&1); then
-		echo "::error title=setup-node::${message}" >&2
-		exit 2
-	fi
-	if ! pnpm store prune --store-dir "$PNPM_STORE_DIR"; then
-		echo "::warning title=setup-node::pnpm store prune failed; saving the store unpruned"
-	fi
-	if ! message=$(pm_drop_pnpm_registry "$PNPM_STORE_DIR" 2>&1); then
-		echo "::error title=setup-node::${message}" >&2
-		exit 2
 	fi
 	;;
 

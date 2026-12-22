@@ -55,8 +55,10 @@ The prepare job rejects any other value before tool setup. Every mode still
 runs the frozen install, including on a cache hit.
 
 - `read-write` (default) keeps the existing Bun restores and post-job saves,
-  and for npm and pnpm restores the split dependency cache and saves it only
-  on a default-branch push ([package-manager contract](package-managers.md)).
+  and for npm and pnpm restores the split dependency cache by its exact key
+  (no prefix fallback, no `pnpm store prune`) and saves it only on a
+  default-branch push that missed; a lockfile change means one cold install
+  ([package-manager contract](package-managers.md)).
   Bun caches its executable separately from its install cache and
   `<working-directory>/node_modules`. The dependency key includes runner OS,
   matrix Node version and the hash of all `bun.lock` and `bun.lockb` files.

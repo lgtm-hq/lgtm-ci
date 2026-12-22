@@ -35,7 +35,6 @@ CACHE_STEPS = {
     "pm-restore",
     "default-branch-push",
     "Install dependencies",
-    "Prune pnpm store",
     CHECK,
     "Save dependency cache",
 }
@@ -94,18 +93,39 @@ WRITE = ["pm-cache", "pm-restore", "default-branch-push", "Install dependencies"
 
 @pytest.mark.parametrize(("name", "job"), JOBS)
 @pytest.mark.parametrize("manager", ["npm", "pnpm"])
-def test_default_branch_push_saves_and_pnpm_prunes_first(
+def test_default_branch_push_checks_and_saves(
     name: str,
     job: str,
     manager: str,
 ) -> None:
-    """A default-branch push without an exact hit prunes (pnpm), checks, saves."""
-    pnpm = manager == "pnpm"
-    verify = [VERIFY] if pnpm else []
-    prune = ["Prune pnpm store"] if pnpm else []
-    expected = [*verify, *WRITE, *prune, CHECK, "Save dependency cache"]
+    """A default-branch push without an exact hit checks, then saves; no prune."""
+    verify = [VERIFY] if manager == "pnpm" else []
+    expected = [*verify, *WRITE, CHECK, "Save dependency cache"]
     ran = cache_run(name, job, {"package-manager": manager}, KEYED)
     assert_that(ran).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(("name", "job"), JOBS)
+def test_restore_reads_the_exact_key_only_and_nothing_prunes(
+    name: str,
+    job: str,
+) -> None:
+    """No restore-keys prefix: a lockfile change installs cold and saves fresh."""
+    _, steps = job_steps(name, job)
+    (restore,) = [step for step in steps if step.get("id") == "pm-restore"]
+    assert_that(restore["with"]).is_equal_to(
+        {
+            "path": "${{ steps.pm-cache.outputs.path }}",
+            "key": "${{ steps.pm-cache.outputs.key }}",
+        }
+    )
+    for step in steps:
+        assert_that(step.get("env", {}).get("STEP")).is_not_equal_to("pnpm-prune")
+    (resolve,) = [step for step in steps if step.get("id") == "pm-cache"]
+    directory = "site-working-directory" if name == SITE.name else "working-directory"
+    assert_that(resolve["env"]).contains_entry(
+        {"WORKING_DIRECTORY": f"${{{{ inputs.{directory} }}}}"}
+    )
 
 
 @pytest.mark.parametrize(("name", "job"), JOBS)

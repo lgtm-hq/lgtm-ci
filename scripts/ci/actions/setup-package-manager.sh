@@ -18,9 +18,13 @@
 #                    and saves is the one npm writes to
 #
 # Either directory must be the runner-owned one setup-node.sh made under
-# RUNNER_TEMP: a symlink at it, or any symlink at any depth inside it, exits
-# 2 before the manager runs, so the install never writes through a planted
-# or restored link (pm_check_cache_dir).
+# RUNNER_TEMP: a symlink at it, or any symlink or special file at any depth
+# inside it, exits 2 before the manager runs, so the install never writes
+# through a planted or restored link (pm_check_cache_dir). After every pnpm
+# install, whatever the event or cache hit, the project registry it wrote
+# (v<digits>/projects/<name>, the store's only links) is removed and the
+# store checked again, so the next setup in the job and a later save find
+# no link (pm_drop_pnpm_registry).
 
 set -euo pipefail
 
@@ -103,6 +107,9 @@ pnpm)
 		pnpm install ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
 	else
 		echo "No package.json found, skipping pnpm install"
+	fi
+	if [[ -n "${PNPM_STORE_DIR:-}" ]]; then
+		pm_drop_pnpm_registry "$PNPM_STORE_DIR" || exit $?
 	fi
 	;;
 "")

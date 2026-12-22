@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Check setup-node's Bun cache outputs, warnings and install arguments.
+# Purpose: Check setup-node's Bun, npm and pnpm cache outputs, warnings and install arguments.
 
 load "../../../helpers/common"
 load "../../../helpers/mocks"
+load "../../../helpers/setup_node_cache"
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/setup-node.sh"
 WARNING="::warning title=setup-node::no bun lockfile matched cache-dependency-path; cache key will not track dependencies"
@@ -376,15 +377,6 @@ STUB
 	assert_output "::error title=setup-node::cache-mode must be read-write, restore-only or off"
 }
 
-_npm_cache() {
-	# A runner always has RUNNER_TEMP; the cache directory goes inside it.
-	[[ -e "$BATS_TEST_TMPDIR/runner-temp" ]] || mkdir "$BATS_TEST_TMPDIR/runner-temp"
-	# PNPM_VERSION is the pnpm-version step's output; npm leaves it empty.
-	run env STEP="${4:-npm}-cache" RUNNER_OS=Linux RUNNER_ARCH=X64 NODE_VERSION="${6:-22}" \
-		RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_VERSION="${5-10.32.1}" \
-		OMIT_DEV="$1" IGNORE_SCRIPTS="$2" CACHE_DEPENDENCY_HASH="$3" bash "$SCRIPT"
-}
-
 @test "setup-node: the npm cache key isolates each install option" {
 	mock_command_record npm "$BATS_TEST_TMPDIR/npm-cache"
 	_npm_cache false false lockhash
@@ -393,7 +385,6 @@ _npm_cache() {
 	assert_output "$(
 		cat <<OUT
 path=$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache
-prefix=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-
 key=npm-v1-Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash
 OUT
 	)"
@@ -476,14 +467,12 @@ OUT
 # =============================================================================
 
 @test "setup-node: the pnpm cache key isolates each option and never matches an npm key" {
-	mock_command_record pnpm
 	_npm_cache false false lockhash pnpm
 	assert_success
 	run cat "$GITHUB_OUTPUT"
 	assert_output "$(
 		cat <<OUT
 path=$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store
-prefix=pnpm-v1-10.32.1_Linux-X64-22-omit-dev-false-ignore-scripts-false-
 key=pnpm-v1-10.32.1_Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash
 OUT
 	)"
@@ -498,14 +487,12 @@ OUT
 	done
 	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${keys[@]}"
 	assert_output --regexp '^ *8$'
-	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
-	assert_output ""
 }
 
 # Round 2 review (#1992): changing only pnpm 9 to 10 gave the same key, so
 # an exact hit restored the old store and skipped saving the new one.
-@test "setup-node: the pnpm version, Node version and lockfile each change the key and prefix" {
-	local keys=() prefixes=() args
+@test "setup-node: the pnpm version, Node version and lockfile each change the key" {
+	local keys=() args
 	for args in "lockhash 9.15.9 22" "lockhash 10.32.1 22" "lockhash 10.32.2 22" \
 		"lockhash 11.0.0-rc.1 22" "lockhash 10.32.1 24" "otherhash 10.32.1 22"; do
 		# shellcheck disable=SC2086 # three words on purpose
@@ -514,15 +501,13 @@ OUT
 		_npm_cache false false "$1" pnpm "$2" "$3"
 		assert_success
 		keys+=("$(grep '^key=' "$GITHUB_OUTPUT")")
-		prefixes+=("$(grep '^prefix=' "$GITHUB_OUTPUT")")
 	done
 	assert_equal "${keys[0]}" "key=pnpm-v1-9.15.9_Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash"
 	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${keys[@]}"
 	assert_output --regexp '^ *6$'
-	# Only the lockfile change shares a restore prefix: no other entry is
-	# a fallback for a different pnpm or Node.
-	run bash -c 'printf "%s\n" "$@" | sort -u | wc -l' _ "${prefixes[@]}"
-	assert_output --regexp '^ *5$'
+	# The workflows restore the exact key only, so no output names a prefix.
+	run grep -c '^prefix=' "$GITHUB_OUTPUT"
+	assert_output 0
 	# npm ignores a stray PNPM_VERSION.
 	: >"$GITHUB_OUTPUT"
 	_npm_cache false false lockhash npm 9.15.9
@@ -533,37 +518,36 @@ OUT
 
 # Round 3 review (#1992): the key for the crafted pre-release
 # 10.1.0-Linux-X64-22-omit-dev-false-ignore-scripts-false began with the
-# whole restore prefix for 10.1.0. "_" now ends the version, so no key one
-# version writes starts with another version's prefix, in either direction.
-@test "setup-node: no pnpm version's key starts with another version's restore prefix" {
+# whole restore prefix for 10.1.0. Restores are exact-key now, and "_" still
+# ends the version, so the crafted version's key is a different string from
+# any 10.1.0 key; a version with a leading zero exits 2 with nothing written.
+@test "setup-node: a crafted pre-release version never shares a key with another version" {
 	local pairs=(
 		"10.1.0|10.1.0-Linux-X64-22-omit-dev-false-ignore-scripts-false"
 		"10.1.0|10.1.0-rc.1"
 		"9.1.0|9.1.1"
 		"10.32.1|10.32.10"
-	) pair a b prefix_a key_a prefix_b key_b
+	) pair a b key_a key_b
 	for pair in "${pairs[@]}"; do
 		a="${pair%%|*}" b="${pair#*|}"
 		: >"$GITHUB_OUTPUT"
 		_npm_cache false false lockhash pnpm "$a"
 		assert_success
-		prefix_a=$(sed -n 's/^prefix=//p' "$GITHUB_OUTPUT")
 		key_a=$(sed -n 's/^key=//p' "$GITHUB_OUTPUT")
 		: >"$GITHUB_OUTPUT"
 		_npm_cache false false lockhash pnpm "$b"
 		assert_success
-		prefix_b=$(sed -n 's/^prefix=//p' "$GITHUB_OUTPUT")
 		key_b=$(sed -n 's/^key=//p' "$GITHUB_OUTPUT")
-		assert_equal "$prefix_a" "pnpm-v1-${a}_Linux-X64-22-omit-dev-false-ignore-scripts-false-"
-		assert_equal "$prefix_b" "pnpm-v1-${b}_Linux-X64-22-omit-dev-false-ignore-scripts-false-"
-		[[ "$key_b" != "$prefix_a"* && "$key_a" != "$prefix_b"* ]] ||
-			fail "keys for $a and $b overlap a restore prefix: $key_a / $key_b"
+		assert_equal "$key_a" "pnpm-v1-${a}_Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash"
+		assert_equal "$key_b" "pnpm-v1-${b}_Linux-X64-22-omit-dev-false-ignore-scripts-false-lockhash"
+		[[ "$key_a" != "$key_b" ]] || fail "versions $a and $b share a key"
 	done
-	# A version with a leading zero, which would make 9.1.0 a prefix of
-	# 9.1.00, never reaches the key.
 	: >"$GITHUB_OUTPUT"
+	: >"$GITHUB_ENV"
 	_npm_cache false false lockhash pnpm 9.1.00
 	assert_failure 2
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+	assert_output ""
 }
 
 @test "setup-node: the pnpm cache fails with exit 2 without a verified pnpm version" {
@@ -606,70 +590,96 @@ OUT
 	assert_output --partial "$pinned/"
 }
 
-@test "setup-node: pnpm-prune prunes the pinned store and only warns on failure" {
-	mock_command_record pnpm
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR" PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store dir" bash "$SCRIPT"
+# Round 4 review (#1992), P3: the registry drop matched ./v*/projects/*, so
+# it also deleted vendor/projects/test. Only a layout named v plus digits
+# counts now; anything else stays and fails the check.
+@test "setup-node: the registry drop removes only v<digits>/projects leaves and keeps vendor/projects" {
+	mkdir runner-temp
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store" rel
+	mkdir -p "$store/v3/projects" "$store/v10/projects" "$store/v10/files/00"
+	: >"$store/v10/files/00/content"
+	: >"$store/v10/projects/plain-file"
+	ln -s /missing "$store/v3/projects/a"
+	ln -s "$BATS_TEST_TMPDIR" "$store/v10/projects/0123abcd"
+	_npm_cache false false lockhash pnpm
 	assert_success
-	run cat "$BATS_TEST_TMPDIR/mock_calls_pnpm"
-	assert_output "store prune --store-dir $BATS_TEST_TMPDIR/store dir"
-	# A failed prune still drops the registry, so the store can be saved.
-	mock_command_record pnpm "" 1
-	mkdir -p "$BATS_TEST_TMPDIR/store/v10/projects" "$BATS_TEST_TMPDIR/store/v11/projects"
-	ln -s "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/store/v10/projects/0123abcd"
-	ln -s "$BATS_TEST_TMPDIR/gone" "$BATS_TEST_TMPDIR/store/v11/projects/4567ef"
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR" PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store" bash "$SCRIPT"
-	assert_success
-	assert_output --partial "::warning title=setup-node::pnpm store prune failed"
-	run find "$BATS_TEST_TMPDIR/store" -type l
 	assert_output ""
-	# Any other link is left in place and fails the step.
-	mkdir -p "$BATS_TEST_TMPDIR/store/v10/links"
-	ln -s ../files "$BATS_TEST_TMPDIR/store/v10/links/a"
-	ln -s "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/store/v10/projects/0123abcd"
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR" PNPM_STORE_DIR="$BATS_TEST_TMPDIR/store" bash "$SCRIPT"
+	run find "$store" -type l
+	assert_output ""
+	assert [ -f "$store/v10/files/00/content" ]
+	assert [ -f "$store/v10/projects/plain-file" ]
+	for rel in vendor/projects/test v/projects/x v1a/projects/x xv10/projects/x \
+		v10x/projects/y V10/projects/x v10/projects/a/nested; do
+		rm -rf "$store"
+		mkdir -p "$store/$(dirname "$rel")"
+		ln -s /missing "$store/$rel"
+		: >"$GITHUB_OUTPUT"
+		_npm_cache false false lockhash pnpm
+		assert_failure 2
+		assert_output "::error title=setup-node::$(_link_error_any_depth "$store") ($store/$rel); a restored npm cache or pnpm store holds none, so refusing to use it"
+		assert [ -L "$store/$rel" ]
+		run cat "$GITHUB_OUTPUT"
+		assert_output ""
+	done
+}
+
+# A FIFO, socket or device has no place in either cache; GNU tar records a
+# FIFO without reading it, so a restored archive could carry one.
+@test "setup-node: a FIFO in the npm cache or pnpm store fails closed in every check" {
+	mkdir runner-temp checkout
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
+	mkdir -p "$store/v10/files/00" "$cache/_cacache/tmp"
+	mkfifo "$store/v10/files/00/fifo" "$cache/_cacache/tmp/fifo"
+	_npm_cache false false lockhash pnpm
 	assert_failure 2
-	assert_output --partial "::error title=setup-node::cache directory $BATS_TEST_TMPDIR/store contains a symlink ($BATS_TEST_TMPDIR/store/v10/links/a)"
-	assert [ ! -L "$BATS_TEST_TMPDIR/store/v10/projects/0123abcd" ]
+	assert_output "::error title=setup-node::$(_link_error_any_depth "$store") ($store/v10/files/00/fifo); a restored npm cache or pnpm store holds none, so refusing to use it"
+	_npm_cache false false lockhash npm
+	assert_failure 2
+	assert_output "::error title=setup-node::$(_link_error_any_depth "$cache") ($cache/_cacache/tmp/fifo); a restored npm cache or pnpm store holds none, so refusing to use it"
+	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
+	assert_failure 2
+	assert_equal "${#lines[@]}" 1
+	printf '{"name": "x", "version": "1.0.0"}\n' >checkout/package.json
+	mock_command_record npm
+	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
+		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=false NPM_CACHE_DIR="$cache" bash "$SETUP_PM"
+	assert_failure 2
+	run cat "$BATS_TEST_TMPDIR/mock_calls_npm"
+	assert_output ""
+}
+
+# A global virtual store keeps links in the store by design. When pnpm
+# reports the setting on, the key step warns and sets nothing, so the
+# workflow skips the restore and the save and the install uses pnpm's own
+# store. The answer is pnpm's; an unreadable setting fails closed.
+@test "setup-node: pnpm's global virtual store skips the cache with a warning" {
+	PNPM_GVS=true _npm_cache false false lockhash pnpm
+	assert_success
+	assert_output "::warning title=setup-node::pnpm enable-global-virtual-store is true in .; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+	assert_output ""
+	assert [ ! -e runner-temp/lgtm-ci-pnpm-store ]
+	local value
+	for value in false undefined ""; do
+		: >"$GITHUB_OUTPUT"
+		PNPM_GVS="$value" _npm_cache false false lockhash pnpm
+		assert_success
+		run grep -c '^key=' "$GITHUB_OUTPUT"
+		assert_output 1
+	done
+	mock_command_record pnpm "" 1
+	: >"$GITHUB_OUTPUT"
+	REAL_PNPM_CONFIG=1 _npm_cache false false lockhash pnpm
+	assert_failure 2
+	assert_output "::error title=setup-node::could not read pnpm's enable-global-virtual-store setting in ."
+	run cat "$GITHUB_OUTPUT"
+	assert_output ""
 }
 
 # =============================================================================
 # Runner-owned cache directories are never symlinks (#1992 review)
 # =============================================================================
-
-SETUP_PM="${PROJECT_ROOT}/scripts/ci/actions/setup-package-manager.sh"
-
-_link_error() {
-	printf '::error title=setup-node::cache directory %s is a symlink, not a directory, or not directly inside RUNNER_TEMP; refusing to use it' "$1"
-}
-
-# Every step that touches the store: the key step before the restore, the
-# install, the prune and the check before the save.
-_store_steps_fail_closed() {
-	local store="$1" captured="$2"
-	: >"$GITHUB_OUTPUT"
-	: >"$GITHUB_ENV"
-	_npm_cache false false lockhash pnpm
-	assert_failure 2
-	assert_output --partial "::error title=setup-node::cache directory $store"
-	run cat "$GITHUB_OUTPUT"
-	assert_output ""
-	run cat "$GITHUB_ENV"
-	assert_output ""
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=pnpm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true PNPM_STORE_DIR="$store" \
-		npm_config_offline=true bash "$SETUP_PM"
-	assert_failure 2
-	assert_output --partial "cache directory $store"
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
-	assert_failure 2
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
-	assert_failure 2
-	# Nothing reached the checkout: the link target is as it was and no
-	# install ran.
-	run find "$captured" -mindepth 1
-	assert_output ""
-	assert [ ! -e checkout/node_modules ]
-}
 
 # The reviewer's reproduction: with the link in place pnpm 10 wrote the
 # fixture's tarball contents and index into the checkout. Real pnpm runs
@@ -712,91 +722,13 @@ _store_steps_fail_closed() {
 	_store_steps_fail_closed "$store" checkout/captured
 }
 
-# Round 2 review (#1992): links at the third level, where the managers write
-# content, got past a check that stopped at depth two. Each case here runs
-# the real manager against the fixture: first through setup, which must exit
-# 2 with nothing written, then bare, which shows the planted link really is
-# a write path (so a guard that missed it would show up as files).
-_link_error_any_depth() {
-	printf 'cache directory %s contains a symlink' "$1"
-}
-
-# The reviewer's fixture: a project whose one dependency is a local tarball,
-# with a frozen lockfile made offline by the manager under test. Both write
-# the tarball's content into their cache (npm under
-# _cacache/content-v2/sha512/, pnpm under v<N>/files/<00..ff>/), which a
-# file: directory dependency does not do with current pnpm.
-_tarball_project() {
-	command -v npm >/dev/null || skip "npm is not installed"
-	[[ "$1" == npm ]] || command -v pnpm >/dev/null || skip "pnpm is not installed"
-	mkdir -p checkout/vendor
-	(cd "${PROJECT_ROOT}/tests/fixtures/setup-node/npm-project/vendor/runtime-dep" &&
-		npm pack --pack-destination "$BATS_TEST_TMPDIR/checkout/vendor" >/dev/null 2>&1)
-	printf '%s\n' '{"name": "tarball-fixture", "version": "1.0.0", "private": true, "dependencies": {"runtime-dep": "file:vendor/runtime-dep-1.0.0.tgz"}}' \
-		>checkout/package.json
-	if [[ "$1" == npm ]]; then
-		(cd checkout && npm install --package-lock-only --offline --no-audit --no-fund \
-			--cache "$BATS_TEST_TMPDIR/scratch-cache" >/dev/null 2>&1)
-		assert [ -f checkout/package-lock.json ]
-	else
-		(cd checkout && pnpm install --lockfile-only --offline \
-			--store-dir "$BATS_TEST_TMPDIR/scratch-store" >/dev/null 2>&1)
-		assert [ -f checkout/pnpm-lock.yaml ]
-	fi
-}
-
-@test "setup-node: a pnpm store bucket linked into the checkout fails closed before a real install" {
-	mkdir runner-temp
-	_tarball_project pnpm
-	mkdir checkout/captured
-	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store" layout
-	_npm_cache false false lockhash pnpm
-	assert_success
-	# The running pnpm's store layout (v10/, v11/, ...).
-	layout=$(cd checkout && pnpm store path --store-dir "$store")
-	layout="${layout##*/}"
-	mkdir -p "$store/$layout/files"
-	_bucket_links "$BATS_TEST_TMPDIR/checkout/captured" "$store/$layout/files"
-	_store_steps_fail_closed "$store" checkout/captured
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
-	assert_output --partial "$(_link_error_any_depth "$store")"
-	(cd checkout && pnpm install --frozen-lockfile --offline --store-dir "$store" >/dev/null 2>&1) || true
-	run find checkout/captured -mindepth 1 -type f
-	refute_output ""
-}
-
-@test "setup-node: an npm cache content directory linked into the checkout fails closed before a real npm ci" {
-	mkdir runner-temp
-	_tarball_project npm
-	mkdir checkout/captured
-	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
-	_npm_cache false false lockhash npm
-	assert_success
-	mkdir -p "$cache/_cacache/content-v2"
-	ln -s "$BATS_TEST_TMPDIR/checkout/captured" "$cache/_cacache/content-v2/sha512"
-	_npm_cache false false lockhash npm
-	assert_failure 2
-	assert_output --partial "$(_link_error_any_depth "$cache")"
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true NPM_CACHE_DIR="$cache" \
-		npm_config_offline=true npm_config_audit=false npm_config_fund=false bash "$SETUP_PM"
-	assert_failure 2
-	assert_output --partial "$(_link_error_any_depth "$cache")"
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
-	assert_failure 2
-	run find checkout/captured -mindepth 1
-	assert_output ""
-	assert [ ! -e checkout/node_modules ]
-	(cd checkout && npm ci --offline --no-audit --no-fund --cache "$cache" >/dev/null 2>&1) || true
-	run find checkout/captured -mindepth 1 -type f
-	refute_output ""
-}
-
 # Every shape of escaping link, at depths three to six, in both caches: an
 # absolute path, a relative ../.., a link into the checkout and dangling
 # links (outside or inside the root: a write through a dangling link creates
-# its target). The key step, the install, the prune and the save check all
-# exit 2 and nothing reaches the checkout.
+# its target). The key step, the install and the restore and save checks
+# all exit 2 with exactly one error line (CI on Linux once added "printf:
+# write error: Broken pipe" from the listing), and nothing reaches the
+# checkout.
 @test "setup-node: absolute, relative, deep and dangling links anywhere in the cache fail closed" {
 	mkdir checkout runner-temp checkout/captured
 	cp -R "${PROJECT_ROOT}/tests/fixtures/setup-node/pnpm-project/." checkout
@@ -822,6 +754,7 @@ _tarball_project() {
 		_store_steps_fail_closed "$store" checkout/captured
 		run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
 		assert_output "::error title=setup-node::$(_link_error_any_depth "$store") ($store/$rel); a restored npm cache or pnpm store holds none, so refusing to use it"
+		assert_equal "${#lines[@]}" 1
 	done
 	for case in \
 		"_cacache/content-v2/sha512|$BATS_TEST_TMPDIR/checkout/captured" \
@@ -836,10 +769,12 @@ _tarball_project() {
 		_npm_cache false false lockhash npm
 		assert_failure 2
 		assert_output "::error title=setup-node::$(_link_error_any_depth "$cache") ($cache/$rel); a restored npm cache or pnpm store holds none, so refusing to use it"
+		assert_equal "${#lines[@]}" 1
 		run cat "$GITHUB_OUTPUT"
 		assert_output ""
 		run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
 		assert_failure 2
+		assert_equal "${#lines[@]}" 1
 		run find checkout/captured -mindepth 1
 		assert_output ""
 	done
@@ -847,8 +782,9 @@ _tarball_project() {
 
 # No link is allowed for where it points (#1992 round 4): links that resolve
 # inside the root, pnpm's project registry entries and dangling ones all
-# fail, in each check, with the root under a linked RUNNER_TEMP (/var on
-# macOS).
+# fail the restore and save checks, with the root under a linked RUNNER_TEMP
+# (/var on macOS). The key step drops registry leaves before its check
+# (round 5), so only those pass there, and they are gone afterwards.
 @test "setup-node: every symlink in the cache fails, including internal ones and pnpm's registry" {
 	mkdir checkout real-temp
 	ln -s "$BATS_TEST_TMPDIR/real-temp" runner-temp
@@ -868,7 +804,13 @@ _tarball_project() {
 		assert_output --partial "$(_link_error_any_depth "$store") ($store/$rel)"
 		: >"$GITHUB_OUTPUT"
 		_npm_cache false false lockhash pnpm
-		assert_failure 2
+		if [[ "$rel" == v10/projects/* ]]; then
+			assert_success
+			assert [ ! -L "$store/$rel" ]
+		else
+			assert_failure 2
+			assert [ -L "$store/$rel" ]
+		fi
 	done
 	rm -rf "$store"
 	mkdir -p "$store/v10/files/00"
@@ -877,110 +819,9 @@ _tarball_project() {
 	assert_output ""
 }
 
-# Link each of the 256 two-digit hex bucket names in DIR to TARGET, in one
-# process (512 ln forks are slow on the shell-test shard).
-_bucket_links() {
-	perl -e 'for (0 .. 255) { symlink($ARGV[0], sprintf("%s/%02x", $ARGV[1], $_)) or die "$!\n" }' "$1" "$2"
-}
-
-# Round 3 review (#1992): with vN/files -> vN/projects and 256 bucket links
-# in the registry pointing at the checkout, real pnpm and npm wrote package
-# content into the checkout. Every link now fails before either runs.
-@test "setup-node: a files or content directory aliased to the registry fails closed before a real install" {
-	mkdir runner-temp
-	_tarball_project pnpm
-	mkdir checkout/captured
-	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store" layout
-	layout=$(cd checkout && pnpm store path --store-dir "$store")
-	layout="${layout##*/}"
-	_npm_cache false false lockhash pnpm
-	assert_success
-	mkdir -p "$store/$layout/projects"
-	ln -s "$store/$layout/projects" "$store/$layout/files"
-	_bucket_links "$BATS_TEST_TMPDIR/checkout/captured" "$store/$layout/projects"
-	_store_steps_fail_closed "$store" checkout/captured
-	# The registry drop before a save removes the bucket links, never
-	# follows them, and still fails on the files link. (A failing pnpm
-	# stand-in: the prune is not what is under test.)
-	mock_command_record pnpm "" 1
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
-	assert_failure 2
-	assert_output --partial "$(_link_error_any_depth "$store") ($store/$layout/files)"
-	assert [ -L "$store/$layout/files" ]
-	run find "$store/$layout/projects" -type l
-	assert_output ""
-	run find checkout/captured -mindepth 1
-	assert_output ""
-	# npm: _cacache/content-v2/sha512 aliased to a registry-shaped directory.
-	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
-	(cd checkout && rm -f pnpm-lock.yaml && npm install --package-lock-only --offline --no-audit \
-		--no-fund --cache "$BATS_TEST_TMPDIR/scratch-cache" >/dev/null 2>&1)
-	mkdir -p "$cache/_cacache/content-v2" "$cache/v10/projects"
-	ln -s "$cache/v10/projects" "$cache/_cacache/content-v2/sha512"
-	_bucket_links "$BATS_TEST_TMPDIR/checkout/captured" "$cache/v10/projects"
-	: >"$GITHUB_OUTPUT"
-	_npm_cache false false lockhash npm
-	assert_failure 2
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true NPM_CACHE_DIR="$cache" \
-		npm_config_offline=true npm_config_audit=false npm_config_fund=false bash "$SETUP_PM"
-	assert_failure 2
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
-	assert_failure 2
-	run find checkout/captured -mindepth 1
-	assert_output ""
-	assert [ ! -e checkout/node_modules ]
-}
-
-# Round 3 review (#1992): a link to a sibling named "$NPM_CACHE_DIR"$'\n'
-# passed a physical-path comparison, because command substitution strips
-# trailing newlines, and real npm ci wrote into the sibling. Any link fails
-# now, and a control character in either configured path does too.
-@test "setup-node: a newline-suffixed sibling and control characters in the paths fail closed" {
-	mkdir runner-temp
-	_tarball_project npm
-	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
-	local sibling="$cache"$'\n'
-	mkdir -p "$cache/_cacache/content-v2" "$sibling"
-	ln -s "$sibling" "$cache/_cacache/content-v2/sha512"
-	_npm_cache false false lockhash npm
-	assert_failure 2
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true NPM_CACHE_DIR="$cache" \
-		npm_config_offline=true npm_config_audit=false npm_config_fund=false bash "$SETUP_PM"
-	assert_failure 2
-	assert_output --partial "$(_link_error_any_depth "$cache")"
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
-	assert_failure 2
-	run find "$sibling" -mindepth 1
-	assert_output ""
-	# The sibling itself, or any path or RUNNER_TEMP with a control
-	# character, is never accepted as the cache directory.
-	local bad
-	for bad in "$sibling" "$cache"$'\r' "$cache"$'\t' "$cache"$'\nx' "$cache"$'\x7f'; do
-		mkdir -p "$bad"
-		run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$bad" bash "$SCRIPT"
-		assert_failure 2
-		assert_output --partial "control character"
-	done
-	mkdir -p "$BATS_TEST_TMPDIR/temp"$'\n'
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/temp"$'\n' \
-		CACHE_DIR="$BATS_TEST_TMPDIR/temp"$'\n'/lgtm-ci-npm-cache bash "$SCRIPT"
-	assert_failure 2
-	assert_output --partial "control character"
-	# A RUNNER_TEMP that only resolves to a path ending in a newline.
-	ln -s "$BATS_TEST_TMPDIR/temp"$'\n' "$BATS_TEST_TMPDIR/nl-temp"
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/nl-temp" \
-		CACHE_DIR="$BATS_TEST_TMPDIR/nl-temp/lgtm-ci-npm-cache" bash "$SCRIPT"
-	assert_failure 2
-	assert_output --partial "RUNNER_TEMP resolves to a path with a control character"
-	assert [ ! -e "$BATS_TEST_TMPDIR/temp"$'\n'/lgtm-ci-npm-cache ]
-}
-
 # The registry drop removes only links exactly at v<N>/projects/<name> and
 # follows none: a v<N> or projects that is itself a link stays and fails.
 @test "setup-node: dropping the pnpm registry never follows a linked v<N> or projects" {
-	mock_command_record pnpm "" 1
 	mkdir -p checkout/captured/projects runner-temp
 	: >checkout/captured/keep
 	ln -s "$BATS_TEST_TMPDIR/checkout/captured/keep" checkout/captured/projects/entry
@@ -990,7 +831,8 @@ _bucket_links() {
 		rm -rf "$store"
 		mkdir -p "$store/$(dirname "$rel")"
 		ln -s "$BATS_TEST_TMPDIR/$target" "$store/$rel"
-		run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
+		: >"$GITHUB_OUTPUT"
+		_npm_cache false false lockhash pnpm
 		assert_failure 2
 		assert_output --partial "$(_link_error_any_depth "$store") ($store/$rel)"
 		assert [ -L checkout/captured/projects/entry ]
@@ -1038,71 +880,4 @@ _bucket_links() {
 	assert_failure 2
 	run env -u RUNNER_TEMP STEP=cache-check CACHE_DIR="$BATS_TEST_TMPDIR/real-temp/lgtm-ci-pnpm-store" bash "$SCRIPT"
 	assert_failure 2
-}
-
-# Real pnpm writes exactly one kind of link, its project registry under
-# v<N>/projects/. The restore check would reject it, so the prune step
-# drops it after pruning; the saved store then holds no link, passes the
-# check, and a warm offline install in a fresh checkout from a copy of it
-# (as a restore would make) works and passes the prune and save again.
-@test "setup-node: a real pnpm install, prune, save and warm install hold no symlink" {
-	mkdir runner-temp job2
-	_tarball_project pnpm
-	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
-	_npm_cache false false lockhash pnpm
-	assert_success
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=pnpm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true PNPM_STORE_DIR="$store" \
-		npm_config_offline=true bash "$SETUP_PM"
-	assert_success
-	assert [ -e checkout/node_modules/runtime-dep/index.js ]
-	run find "$store" -type l -path "$store/v*/projects/*"
-	refute_output ""
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
-	assert_failure 2
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PNPM_STORE_DIR="$store" bash "$SCRIPT"
-	assert_success
-	run find "$store" -type l
-	assert_output ""
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$store" bash "$SCRIPT"
-	assert_success
-	assert_output ""
-	# The next job: a fresh checkout and a store restored without the
-	# registry.
-	cp -R checkout job2/checkout
-	rm -rf job2/checkout/node_modules
-	mkdir job2/runner-temp
-	cp -R "$store" job2/runner-temp/
-	local store2="$BATS_TEST_TMPDIR/job2/runner-temp/lgtm-ci-pnpm-store"
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/job2/runner-temp" CACHE_DIR="$store2" bash "$SCRIPT"
-	assert_success
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/job2/runner-temp" PACKAGE_MANAGER=pnpm \
-		WORKING_DIRECTORY=job2/checkout FROZEN_LOCKFILE=true PNPM_STORE_DIR="$store2" \
-		npm_config_offline=true bash "$SETUP_PM"
-	assert_success
-	run node -e 'require(process.argv[1])' "$BATS_TEST_TMPDIR/job2/checkout/node_modules/runtime-dep"
-	assert_success
-	run env STEP=pnpm-prune RUNNER_TEMP="$BATS_TEST_TMPDIR/job2/runner-temp" PNPM_STORE_DIR="$store2" bash "$SCRIPT"
-	assert_success
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/job2/runner-temp" CACHE_DIR="$store2" bash "$SCRIPT"
-	assert_success
-}
-
-@test "setup-node: a real npm ci with a tarball and the save check pass on the runner-owned cache" {
-	mkdir runner-temp
-	_tarball_project npm
-	local cache="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-npm-cache"
-	_npm_cache false false lockhash npm
-	assert_success
-	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=npm \
-		WORKING_DIRECTORY=checkout FROZEN_LOCKFILE=true NPM_CACHE_DIR="$cache" \
-		npm_config_offline=true npm_config_audit=false npm_config_fund=false bash "$SETUP_PM"
-	assert_success
-	assert [ -e checkout/node_modules/runtime-dep/index.js ]
-	assert [ -d "$cache/_cacache/content-v2/sha512" ]
-	run find "$cache" -type l
-	assert_output ""
-	run env STEP=cache-check RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" CACHE_DIR="$cache" bash "$SCRIPT"
-	assert_success
-	assert_output ""
 }

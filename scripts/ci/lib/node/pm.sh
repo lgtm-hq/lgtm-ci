@@ -196,35 +196,40 @@ _pm_check_cache_root() {
 	fi
 }
 
-# Check DIR, the runner-owned npm cache or pnpm store, before a cache restore,
-# install, prune or save uses it, and again right after the restore. DIR
-# must be a real directory directly inside RUNNER_TEMP (_pm_check_cache_root),
-# and the tree inside it must hold no symlink at all, wherever it points:
-# npm's cache never has one, and pnpm's store has none once its project
-# registry is gone (pm_drop_pnpm_registry, before every save). A link would
-# send the install's writes, and a later restore or save, out of the
-# directory. Hardlinks, Windows junctions and a swap after the check are
-# not covered.
+# Check DIR, the runner-owned npm cache or pnpm store, before a cache restore
+# extracts into it, right after the restore, before each install and before
+# a save. DIR must be a real directory directly inside RUNNER_TEMP
+# (_pm_check_cache_root), and the tree inside it must hold no symlink,
+# wherever it points, and no FIFO, socket or device: npm's cache never has
+# one, and pnpm's store has none once its project registry is gone
+# (pm_drop_pnpm_registry, after every install). A link would send the
+# install's writes, and a later restore or save, out of the directory; a
+# special file has no place in either cache. Hardlinks, Windows junctions and
+# a swap after the check are not covered.
 # Usage: pm_check_cache_dir DIR || exit $?
 pm_check_cache_dir() {
 	local dir="${1:?pm_check_cache_dir: directory required}" link="" status=""
 	_pm_check_cache_root "$dir" || return $?
-	# find never prints an empty path, so an empty record marks the end of
-	# its list and the record after it is find's exit status: a tree it
-	# cannot read completely fails closed too.
+	# find stops at the first hit (-quit, GNU and BSD) and never prints an
+	# empty path, so an empty record marks the end of its list and the record
+	# after it is find's exit status: a tree it cannot read completely fails
+	# closed too. The reader drains whatever follows a hit, so the writer
+	# never meets a closed pipe (a "printf: write error: Broken pipe" on
+	# Linux otherwise reached the error message).
 	{
 		IFS= read -r -d '' link || link=""
 		if [[ -n "$link" ]]; then
 			status="link"
+			cat >/dev/null
 		else
 			IFS= read -r -d '' status || status=""
 		fi
 	} < <(
-		find "$dir" -mindepth 1 -type l -print0 2>/dev/null
+		find "$dir" -mindepth 1 \( -type l -o -type p -o -type s -o -type b -o -type c \) -print0 -quit 2>/dev/null
 		printf '\0%s\0' "$?"
 	)
 	if [[ "$status" == link ]]; then
-		echo "cache directory ${dir} contains a symlink (${link//["$_PM_CONTROL"]/?}); a restored npm cache or pnpm store holds none, so refusing to use it" >&2
+		echo "cache directory ${dir} contains a symlink or special file (${link//["$_PM_CONTROL"]/?}); a restored npm cache or pnpm store holds none, so refusing to use it" >&2
 		return 2
 	fi
 	if [[ "$status" != 0 ]]; then
@@ -234,19 +239,28 @@ pm_check_cache_dir() {
 }
 
 # Remove pnpm's project registry from STORE, then check STORE like
-# pm_check_cache_dir. The registry (v<N>/projects/<name>) is the store's only
-# symlinks: each records a project that used the store, for
-# `pnpm store prune`. In a CI job the projects are gone with the runner, so
-# it is dropped after the prune and before the save. Only links exactly
-# there are removed, never followed; a link anywhere else, or a v<N> or
-# projects that is itself a link, still fails the check.
+# pm_check_cache_dir. The registry (v<digits>/projects/<name>) is the store's
+# only symlinks: each records a project that used the store, for
+# `pnpm store prune`, which setup never runs. It is removed after every
+# install setup runs and before every cache restore, so a second setup in
+# the same job, for the same project or another, finds a store with no link.
+# Only direct leaf links in a real projects directory under a real
+# v<digits> directory are removed, never followed (find does not descend
+# into a linked directory); a link anywhere else, a linked v<digits> or
+# projects, or a layout name that is not v plus digits (vendor/, v1a/) stays
+# and fails the check.
 # Usage: pm_drop_pnpm_registry STORE || exit $?
 pm_drop_pnpm_registry() {
 	local store="${1:?pm_drop_pnpm_registry: store required}"
 	_pm_check_cache_root "$store" || return $?
+	# The second -path drops any first component with a non-digit after
+	# its v; -path's * can match "/", but only inside that component here,
+	# because the depth fixes /projects/ as the second.
 	if ! (cd -- "$store" &&
-		find . -mindepth 3 -maxdepth 3 -type l -path './v*/projects/*' -delete); then
-		echo "could not remove the pnpm project registry from ${store}; refusing to save it" >&2
+		find . -mindepth 3 -maxdepth 3 -type l \
+			-path './v[0123456789]*/projects/*' \
+			! -path './v*[!0123456789]*/projects/*' -delete); then
+		echo "could not remove the pnpm project registry from ${store}; refusing to use it" >&2
 		return 2
 	fi
 	pm_check_cache_dir "$store"
