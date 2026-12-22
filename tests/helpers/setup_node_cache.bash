@@ -11,7 +11,8 @@ SETUP_PM="${PROJECT_ROOT}/scripts/ci/actions/setup-package-manager.sh"
 
 # The pnpm-cache step asks pnpm for enable-global-virtual-store. A stub
 # answers it (PNPM_GVS, default "undefined", as pnpm prints for an unset
-# setting) and fails any other call, so the key tests need no real pnpm.
+# setting) and fails any other call, or a call that would load the
+# project's .pnpmfile.cjs, so the key tests need no real pnpm.
 # REAL_PNPM_CONFIG=1 leaves the pnpm on PATH in place.
 _pnpm_config_path() {
 	local stub="$BATS_TEST_TMPDIR/pnpm-config-stub"
@@ -24,6 +25,7 @@ _pnpm_config_path() {
 		cat >"$stub/pnpm" <<'STUB'
 #!/usr/bin/env bash
 [[ "$*" == "config get enable-global-virtual-store" ]] || exit 99
+[[ "${npm_config_ignore_pnpmfile:-}" == true ]] || exit 98
 printf '%s\n' "${PNPM_GVS:-undefined}"
 STUB
 		chmod +x "$stub/pnpm"

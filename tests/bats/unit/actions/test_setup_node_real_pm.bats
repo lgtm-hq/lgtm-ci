@@ -146,7 +146,7 @@ _setup_call() {
 	local default_store="$BATS_TEST_TMPDIR/default-store"
 	REAL_PNPM_CONFIG=1 WORKING_DIRECTORY=checkout _npm_cache false false lockhash pnpm
 	assert_success
-	assert_output "::warning title=setup-node::pnpm enable-global-virtual-store is true in checkout; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
+	assert_output "::warning title=setup-node::pnpm enable-global-virtual-store is 'true', not off, in checkout; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
 	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
 	assert_output ""
 	assert [ ! -e runner-temp/lgtm-ci-pnpm-store ]
@@ -158,6 +158,66 @@ _setup_call() {
 	run node -e 'require(process.argv[1])' "$BATS_TEST_TMPDIR/checkout/node_modules/runtime-dep"
 	assert_success
 	assert [ ! -e runner-temp/lgtm-ci-pnpm-store ]
+}
+
+# Round 5 review (#1992), P3: pnpm 10 prints "yes" for
+# enableGlobalVirtualStore: yes, which the key step read as off, so the job
+# failed at the save. Each spelling below is what a project writes; pnpm 10
+# echoes it, pnpm 12 normalises it. Either way only an off or unset answer
+# yields a key.
+@test "setup-node: a real pnpm keeps the cache only when the global virtual store is off or unset" {
+	_tarball_project pnpm
+	local value
+	for value in yes true false unset; do
+		rm -f checkout/pnpm-workspace.yaml checkout/.npmrc
+		if [[ "$value" != unset ]]; then
+			printf 'enableGlobalVirtualStore: %s\n' "$value" >checkout/pnpm-workspace.yaml
+			printf 'enable-global-virtual-store=%s\n' "$value" >checkout/.npmrc
+		fi
+		: >"$GITHUB_OUTPUT"
+		: >"$GITHUB_ENV"
+		REAL_PNPM_CONFIG=1 WORKING_DIRECTORY=checkout _npm_cache false false lockhash pnpm
+		assert_success
+		case "$value" in
+		yes | true)
+			assert_output --regexp "^::warning title=setup-node::pnpm enable-global-virtual-store is '(yes|true)', not off, in checkout; "
+			run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+			assert_output ""
+			;;
+		*)
+			assert_output ""
+			run grep -c '^key=' "$GITHUB_OUTPUT"
+			assert_output 1
+			;;
+		esac
+	done
+}
+
+# Round 5 review (#1992), P3: pnpm 10 ran a project .pnpmfile.cjs during the
+# version check and the global-virtual-store probe. Both now set
+# npm_config_ignore_pnpmfile; the install, which lgtm-ci only wraps, still
+# loads it.
+@test "setup-node: the pnpm metadata probes skip .pnpmfile.cjs and the install still runs it" {
+	mkdir runner-temp
+	_tarball_project pnpm
+	local version
+	version=$(cd checkout && pnpm --version)
+	jq --arg pm "pnpm@$version" '.packageManager = $pm' checkout/package.json >checkout/package.json.new
+	mv checkout/package.json.new checkout/package.json
+	# shellcheck disable=SC2016 # JavaScript, not shell.
+	printf '%s\n' 'require("fs").appendFileSync(require("path").join(__dirname, "marker"), "loaded\n");' \
+		'module.exports = { hooks: {} };' >checkout/.pnpmfile.cjs
+	run env STEP=pnpm-version WORKING_DIRECTORY=checkout GITHUB_OUTPUT="$GITHUB_OUTPUT" bash "$SCRIPT"
+	assert_success
+	REAL_PNPM_CONFIG=1 WORKING_DIRECTORY=checkout _npm_cache false false lockhash pnpm "$version"
+	assert_success
+	assert_output ""
+	assert [ ! -e checkout/marker ]
+	local store="$BATS_TEST_TMPDIR/runner-temp/lgtm-ci-pnpm-store"
+	run env RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" PACKAGE_MANAGER=pnpm WORKING_DIRECTORY=checkout \
+		FROZEN_LOCKFILE=false PNPM_STORE_DIR="$store" npm_config_offline=true bash "$SETUP_PM"
+	assert_success
+	assert [ -s checkout/marker ]
 }
 
 @test "setup-node: a pnpm store bucket linked into the checkout fails closed before a real install" {

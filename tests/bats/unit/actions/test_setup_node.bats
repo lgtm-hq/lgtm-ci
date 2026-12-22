@@ -649,18 +649,26 @@ OUT
 	assert_output ""
 }
 
-# A global virtual store keeps links in the store by design. When pnpm
-# reports the setting on, the key step warns and sets nothing, so the
-# workflow skips the restore and the save and the install uses pnpm's own
-# store. The answer is pnpm's; an unreadable setting fails closed.
+# A global virtual store keeps links in the store by design. Unless pnpm
+# reports the setting off or unset, the key step warns and sets nothing, so
+# the workflow skips the restore and the save and the install uses pnpm's
+# own store. The answer is pnpm's; an unreadable setting fails closed.
+# Round 5 review (#1992), P3: pnpm 10 echoes the raw value ("yes", "on",
+# "1"), which the step treated as off. Only a known off answer keeps the
+# cache now; any other answer, extra lines included, skips it.
 @test "setup-node: pnpm's global virtual store skips the cache with a warning" {
-	PNPM_GVS=true _npm_cache false false lockhash pnpm
-	assert_success
-	assert_output "::warning title=setup-node::pnpm enable-global-virtual-store is true in .; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
-	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
-	assert_output ""
-	assert [ ! -e runner-temp/lgtm-ci-pnpm-store ]
 	local value
+	for value in true yes on 1 TRUE $'false\nextra' "Warning: something"$'\nfalse'; do
+		: >"$GITHUB_OUTPUT"
+		: >"$GITHUB_ENV"
+		PNPM_GVS="$value" _npm_cache false false lockhash pnpm
+		assert_success
+		assert_equal "${#lines[@]}" 1
+		assert_output "::warning title=setup-node::pnpm enable-global-virtual-store is '${value//$'\n'/ }', not off, in .; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
+		run cat "$GITHUB_OUTPUT" "$GITHUB_ENV"
+		assert_output ""
+		assert [ ! -e runner-temp/lgtm-ci-pnpm-store ]
+	done
 	for value in false undefined ""; do
 		: >"$GITHUB_OUTPUT"
 		PNPM_GVS="$value" _npm_cache false false lockhash pnpm

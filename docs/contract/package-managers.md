@@ -110,9 +110,14 @@ are in [Python on the runner](python.md).
 - **pnpm's global virtual store skips the cache.** With
   `enable-global-virtual-store` on, the store holds links by design. The key
   step reads the effective setting from `pnpm config get` in the working
-  directory, after the pinned pnpm is installed, and when it is `true` warns
-  and sets no key: no restore, no save, and the install uses pnpm's own
-  store. The setting is never inferred from links found in the store.
+  directory, after the pinned pnpm is installed, and unless the answer is
+  `false`, `undefined` or empty (pnpm 10 echoes `yes`, `on` or `1` as
+  written; any other output counts too) warns and sets no key: no restore,
+  no save, and the install uses pnpm's own store. The setting is never
+  inferred from links found in the store. This probe and the `pnpm
+  --version` check run with `npm_config_ignore_pnpmfile=true`, so a project
+  `.pnpmfile.cjs` does not run before the install; the install loads it as
+  usual.
 - **One manager per cache.** A job restores, saves and prunes only its own
   manager's cache: a Pipenv or Poetry job never runs the uv cache or its
   prune, so it cannot claim a uv key (both lockfiles present) or save one in

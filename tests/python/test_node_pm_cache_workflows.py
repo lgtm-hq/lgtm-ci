@@ -14,6 +14,7 @@ from typing import Any
 
 import action_eval  # pylint: disable=import-error
 import gha_expr  # pylint: disable=import-error
+import node_pm_cache  # pylint: disable=import-error
 import pytest
 from assertpy import assert_that
 
@@ -113,14 +114,7 @@ def test_restore_reads_the_exact_key_only_and_nothing_prunes(
     """No restore-keys prefix: a lockfile change installs cold and saves fresh."""
     _, steps = job_steps(name, job)
     (restore,) = [step for step in steps if step.get("id") == "pm-restore"]
-    assert_that(restore["with"]).is_equal_to(
-        {
-            "path": "${{ steps.pm-cache.outputs.path }}",
-            "key": "${{ steps.pm-cache.outputs.key }}",
-        }
-    )
-    for step in steps:
-        assert_that(step.get("env", {}).get("STEP")).is_not_equal_to("pnpm-prune")
+    node_pm_cache.assert_exact_key_restore_without_prune(restore, steps)
     (resolve,) = [step for step in steps if step.get("id") == "pm-cache"]
     directory = "site-working-directory" if name == SITE.name else "working-directory"
     assert_that(resolve["env"]).contains_entry(

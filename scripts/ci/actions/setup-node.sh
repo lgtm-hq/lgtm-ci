@@ -19,8 +19,8 @@
 # For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
 #   pnpm-lock.yaml, PNPM_VERSION the version pnpm-version verified (in the
 #   key, ended by "_") and WORKING_DIRECTORY. When pnpm there reports
-#   enable-global-virtual-store=true, the store holds links by design, so the
-#   step warns and sets no output: no restore, no save, and the install uses
+#   enable-global-virtual-store as anything but false or unset, the store may
+#   hold links by design, so the step warns and sets no output: no restore, no save, and the install uses
 #   pnpm's own store. Otherwise the store is fixed under RUNNER_TEMP, a
 #   project registry left by an install in the job is removed
 #   (pm_drop_pnpm_registry), the install pins pnpm to the store
@@ -154,18 +154,26 @@ npm-cache | pnpm-cache)
 	fi
 	# A global virtual store keeps links in the store by design, which the
 	# cache never accepts. The setting comes from pnpm itself, never from
-	# links found in the store. One line per message, so a newline in the
-	# directory cannot start a workflow command.
+	# links found in the store. Only an answer known to mean off keeps the
+	# cache: pnpm 10 echoes the raw value ("yes", "on", "1"), so anything
+	# else, extra lines included, skips it. The probe ignores the project's
+	# .pnpmfile.cjs, which pnpm 10 would otherwise run; the install still
+	# loads it. One line per message, so a newline in the directory cannot
+	# start a workflow command.
 	if [[ "$manager" == pnpm ]]; then
 		where="${WORKING_DIRECTORY:-.}"
-		if ! gvs=$(cd -- "$where" && pnpm config get enable-global-virtual-store); then
+		if ! gvs=$(cd -- "$where" && npm_config_ignore_pnpmfile=true pnpm config get enable-global-virtual-store); then
 			echo "::error title=setup-node::could not read pnpm's enable-global-virtual-store setting in ${where//[$'\r\n']/ }" >&2
 			exit 2
 		fi
-		if [[ "$gvs" == true ]]; then
-			echo "::warning title=setup-node::pnpm enable-global-virtual-store is true in ${where//[$'\r\n']/ }; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
+		case "$gvs" in
+		"" | false | undefined) ;;
+		*)
+			gvs="${gvs//[$'\r\n']/ }"
+			echo "::warning title=setup-node::pnpm enable-global-virtual-store is '${gvs:0:40}', not off, in ${where//[$'\r\n']/ }; that store holds symlinks, so the pnpm cache is skipped (no restore, no save)"
 			exit 0
-		fi
+			;;
+		esac
 	fi
 	# A runner-owned directory, not `npm config get cache` or `pnpm store
 	# path`: a project .npmrc with `cache=node_modules` or `store-dir=...`

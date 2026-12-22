@@ -140,7 +140,9 @@ pm_pnpm_declared_version() {
 pm_pnpm_verify_version() {
 	local dir="${1:-.}" version actual
 	version=$(pm_pnpm_declared_version "$dir") || return $?
-	actual=$(cd "$dir" && pnpm --version) || actual=""
+	# Ignore the project's .pnpmfile.cjs, which pnpm 10 runs even here; the
+	# install still loads it.
+	actual=$(cd "$dir" && npm_config_ignore_pnpmfile=true pnpm --version) || actual=""
 	if [[ "$actual" != "$version" ]]; then
 		# One line, so a stray newline cannot start a workflow command.
 		actual="${actual//[$'\r\n']/ }"

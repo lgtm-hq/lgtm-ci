@@ -16,6 +16,7 @@ from typing import Any
 
 import action_eval  # pylint: disable=import-error
 import gha_expr  # pylint: disable=import-error
+import node_pm_cache  # pylint: disable=import-error
 import pytest
 from assertpy import assert_that
 
@@ -145,15 +146,7 @@ def test_pm_restore_reads_the_exact_key_only() -> None:
     """No restore-keys prefix: a lockfile change installs cold, nothing prunes."""
     steps = load_action()["runs"]["steps"]
     (restore,) = [step for step in steps if step["name"] == RESTORE]
-    assert_that(restore["with"]).is_equal_to(
-        {
-            "path": "${{ steps.pm-cache.outputs.path }}",
-            "key": "${{ steps.pm-cache.outputs.key }}",
-        }
-    )
-    for step in steps:
-        assert_that(step.get("env", {}).get("STEP")).is_not_equal_to("pnpm-prune")
-        assert_that(step.get("run", "")).does_not_contain("prune")
+    node_pm_cache.assert_exact_key_restore_without_prune(restore, steps)
 
 
 def test_validation_runs_before_any_download() -> None:
