@@ -192,6 +192,10 @@ steps:
 
 ## [Playwright package mirrors and update records](contract/apt.md)
 
+### [Runner mirror list pin](contract/apt.md#runner-mirror-list-pin)
+
+### [Output handling](contract/apt.md#output-handling)
+
 ## [PyPI upload (OIDC + attestation)](contract/pypi.md)
 
 ## [Python on the runner](contract/python.md)

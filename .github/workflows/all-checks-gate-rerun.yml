@@ -18,6 +18,7 @@ name: All Checks Gate - Refresh After Retry
       - CI
       - Security - Dependency Review
       - External Consumer Canary
+      - Self-test - apt mirror pin
       - Self-test - npm package-set reusable
       - Self-test - Playwright for Python
       - Self-test - Python with Pipenv

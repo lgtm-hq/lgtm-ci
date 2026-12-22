@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+#
+# Self-test for #1993: a caller's own `playwright install --with-deps` under
+# block-mode egress. The test job allows the Ubuntu hosts on :80 only, the
+# allow list that failed on AWS runners in a caller's site-quality job
+# (`archive.ubuntu.com:80 security.ubuntu.com:80 azure.archive.ubuntu.com:80`),
+# so the image's apt mirror list must be pinned to those hosts before the
+# caller's command runs. tests/fixtures/apt-mirror-pin/check-mirrors.sh fails
+# first unless the list is exactly the pinned list, whichever cloud the
+# runner lands in (the image's own Azure list fails too); probe-fallback.sh
+# then proves apt falls back past a refused first mirror (https://archive on
+# :443) to an allowed one; then Playwright's own apt call must succeed.
+---
+name: Self-test - apt mirror pin
+
+'on':
+  pull_request:
+    paths:
+      - '.github/actions/checkout-and-harden/**'
+      - '.github/workflows/apt-mirror-pin-self-test.yml'
+      - '.github/workflows/reusable-site-quality.yml'
+      - 'scripts/ci/actions/pin-apt-mirrors.sh'
+      - 'scripts/ci/lib/apt_pin.py'
+      - 'scripts/ci/lib/apt_mirrors.py'
+      - 'scripts/ci/lib/apt_failover.py'
+      - 'scripts/ci/lib/apt_sources.py'
+      - 'tests/fixtures/apt-mirror-pin/**'
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: >-
+    apt-mirror-pin-self-test-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  playwright-with-deps:
+    name: Playwright --with-deps in block mode
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/reusable-site-quality.yml
+    with:
+      job-name: Build apt mirror pin fixture
+      test-job-name: Playwright install --with-deps (block mode)
+      site-working-directory: tests/fixtures/apt-mirror-pin
+      working-directory: tests/fixtures/apt-mirror-pin
+      package-manager: bun
+      node-version: "26"
+      cache-dependency-path: tests/fixtures/apt-mirror-pin/bun.lock
+      build-command: bun run ci:build
+      test-command: bun run ci:test
+      enable-lychee: false
+      draft-pr-skip: false
+      egress-policy: block
+      allowed-endpoints-mode: append
+      allowed-endpoints: registry.npmjs.org:443
+      test-allowed-endpoints: >-
+        registry.npmjs.org:443
+        cdn.playwright.dev:443
+        storage.googleapis.com:443
+        playwright.download.prss.microsoft.com:443
+        archive.ubuntu.com:80
+        security.ubuntu.com:80
+        azure.archive.ubuntu.com:80
+        packages.microsoft.com:443
+      timeout-minutes: 20

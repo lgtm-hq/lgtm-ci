@@ -233,6 +233,75 @@ URIs (and, when a stanza is split by host, the suites) change; `Signed-By`
 and every other field stay. `LGTM_CI_APT_EGRESS_CONFIG` and `LGTM_CI_APT_MACHINE` are test
 hooks only; never set them in a workflow.
 
+## Runner mirror list pin
+
+The helper's rewrite covers only apt calls that go through it. A caller's
+own apt call does not: `playwright install --with-deps` in a
+`reusable-site-quality` `test-command` runs `apt-get` itself and reads the
+image's `mirror+file:/etc/apt/apt-mirrors.txt`. That list depends on the
+runner's cloud. In ai-skills run 51021784443, attempt 1 ran in AWS
+`us-west-2` and its list named `http://us-west-2.ec2.archive.ubuntu.com`,
+`https://archive.ubuntu.com` and `https://security.ubuntu.com`; the job
+allowed the Ubuntu hosts on `:80` only, so harden-runner refused all three
+(`connect (111: Connection refused)`). Attempt 2 ran in Azure `eastus`,
+whose list named `http://azure.archive.ubuntu.com`, and passed (#1993).
+
+So `checkout-and-harden` runs `scripts/ci/actions/pin-apt-mirrors.sh` on
+GitHub-hosted Linux runners, once the tooling checkout holds
+`scripts/ci/lib/apt_pin.py`:
+
+- **Proof.** `apt_pin.py` uses `apt_mirrors.load_policy`, the helper's own
+  check: block mode with exact `host:port` endpoints in
+  `/home/agent/agent.json`, an amd64 or i386 runner, and at least one target
+  archive host allowed. Anything else leaves the file as it is and logs why.
+- **Hosts.** The new list holds the helper's archive list: the allowed ones
+  of `https://archive.ubuntu.com`, `http://azure.archive.ubuntu.com` and
+  `http://archive.ubuntu.com`, in that order, each with its own `priority`.
+  The image already serves `-security` from this one list, and those hosts
+  carry the same signed `-security` pockets (see above).
+- **Stock lists only.** Every entry of the current list must be a stock
+  hosted-runner Ubuntu archive mirror: an `http` or `https` URI on
+  `archive.ubuntu.com`, `security.ubuntu.com` or a `*.archive.ubuntu.com`
+  host (`azure.archive`, `<region>.ec2.archive`), on the `/ubuntu` path,
+  with no user, password, port, query or fragment. A list with any other
+  entry, such as a Debian, private or credentialed mirror, is the runner
+  owner's and is left as it is. The log line counts such entries and names
+  only validated hosts, never a raw entry, which could carry credentials.
+- **Read.** The list is opened without following a symlink and with
+  `O_NONBLOCK`, and anything but a regular file of at most 64 KiB is
+  refused, so a FIFO or device at the path cannot hang the step in any
+  egress mode.
+- **Write.** The script always writes `/etc/apt/apt-mirrors.txt`; the
+  `APT_MIRROR_FILE` override applies only in the unprivileged
+  `APT_PIN_TEST_MODE` used by tests, which never runs `sudo`. As root, it
+  stages the new list with `mktemp` in `/etc/apt`, sets mode `0644`, then
+  renames it over the old list (`mv -T`, a `rename(2)` that replaces a
+  symlink at the path instead of following it). A failed write leaves the
+  old list in place and removes the staged file. The real list is the only
+  file written; a list that already matches is left alone.
+- **Hard failure.** A failure to stage, write or rename the list (for
+  example `sudo -n` refused) fails the `checkout-and-harden` step with an
+  `apt mirror pin failed` error, on purpose: the proof said block mode is
+  on and the list names hosts it refuses, so carrying on would only move
+  the failure to a later, less clear apt call. The skips above (no proof,
+  custom list, opt-out) are not failures.
+- **Opt out.** `LGTM_CI_APT_KEEP_MIRRORS=true` skips it, as for the helper.
+  Self-hosted runners are never touched: their apt configuration is their
+  owner's.
+
+`apt-mirror-pin-self-test.yml` runs a caller-style
+`playwright install --with-deps` through `reusable-site-quality` with only
+the `:80` Ubuntu hosts allowed. It first fails unless the list is exactly
+the pinned list (`http://azure.archive.ubuntu.com/ubuntu` at priority 1,
+`http://archive.ubuntu.com/ubuntu` at priority 2, under lgtm-ci's header),
+so the image's unpinned Azure list fails too. It then proves apt's mirror
+fallback under the same egress: a private `apt-get update` of the
+`-security` pocket through a list whose first entry is the refused
+`https://archive.ubuntu.com` must succeed from the second,
+`http://azure.archive.ubuntu.com`.
+
+## Output handling
+
 The helper reads apt's output on its main thread (`scripts/ci/lib/apt_stream.py`):
 no reader thread can outlive a call, write to stdout at exit or after a
 signal, or hide a call's output from the classification. Output is echoed as
@@ -262,6 +331,7 @@ deadline has its process group stopped.
 ## Workflow reference
 
 - [`reusable-build-rust-binaries`](../reference/reusable-build-rust-binaries.md)
+- [`reusable-site-quality`](../reference/reusable-site-quality.md)
 - [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)

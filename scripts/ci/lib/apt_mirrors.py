@@ -104,11 +104,10 @@ def is_mirror_uri(uri: str) -> bool:
 
 def _endpoint(uri: str) -> tuple[str, int] | None:
     """Return the host and port an ``http(s)`` URI connects to, if any."""
-    try:
-        parts = urlsplit(uri)
-        port = parts.port
-    except ValueError:
+    parsed = apt_failover.split_uri(uri)
+    if parsed is None:
         return None
+    parts, port = parsed
     scheme = parts.scheme.lower()
     if scheme not in PORTS or not parts.hostname:
         return None

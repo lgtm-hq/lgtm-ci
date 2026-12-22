@@ -51,6 +51,7 @@ import contextlib
 import os
 import stat
 from pathlib import Path
+from urllib.parse import SplitResult, urlsplit
 
 try:
     import apt_sources
@@ -61,6 +62,26 @@ except ImportError:  # python3 -I leaves this lib/ directory off sys.path
     import apt_sources
 
 LISTS_PREFIX = "lgtm-ci-apt-mirrors-"
+
+
+def split_uri(uri: str) -> tuple[SplitResult, int | None] | None:
+    """Split ``uri`` and validate its port, returning ``None`` if invalid.
+
+    Args:
+        uri: URI string to parse.
+
+    Returns:
+        ``(parts, port)`` on success, or ``None`` if ``urlsplit`` or port
+        parsing raises ``ValueError``.
+    """
+    try:
+        parts = urlsplit(uri)
+        port = parts.port
+    except ValueError:
+        return None
+    return parts, port
+
+
 MAIN_DIR = "main"
 # The main sources list's file name, in /etc/apt and in the private copy.
 MAIN_LIST = "sources.list"
