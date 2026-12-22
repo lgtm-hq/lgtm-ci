@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.129.0] - 2026-12-22
+
+### Added
+
+- **setup-node**: add pnpm and split npm/pnpm caches to the Node reusables (#1992)
+  (b90b6f0)
+
+### Changed
+
+- **sbom**: record the private-repository canary results and a Blacksmith quick start
+  (#1998) (e77bcf2)
+
+### Fixed
+
+- **apt**: pin the runner's apt mirror list to allowed hosts (#1997) (3277a6a)
+
 ## [0.128.0] - 2026-12-22
 
 ### Added
@@ -4207,7 +4223,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...HEAD
+[0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
 [0.128.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...v0.128.0
 [0.127.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.127.0
 [0.126.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.125.0...v0.126.0
