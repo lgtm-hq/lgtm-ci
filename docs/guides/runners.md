@@ -42,8 +42,11 @@ to Blacksmith on its own:
      --body blacksmith-2vcpu-ubuntu-2604
    ```
 
-3. Leave `runner-image` empty in the caller. An explicit `runner-image` still
-   wins, and a workflow without the input keeps its own runner.
+3. Leave `runner-image` empty for jobs that should move to Blacksmith. For
+   `reusable-publish-npm-set.yml`, pin `runner-image: ubuntu-26.04`: live npm
+   publishing requires a GitHub-hosted runner, even though dry runs pass on
+   Blacksmith. An explicit `runner-image` still wins, and a workflow without
+   the input keeps its own runner.
 4. Run any caller and open a job. `Set up runner` prints a
    `View this job: https://app.blacksmith.sh/...` line and the runner name
    starts with `blacksmith-`. The label `blacksmith-2vcpu-ubuntu-2604` gave
