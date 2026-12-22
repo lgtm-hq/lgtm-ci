@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **sbom**: verification modes that never write to public transparency logs (#1981)
-  (1fc6562)
+- **sbom** (**BREAKING** for private/internal `release-assets` callers): verification
+  modes that never write to public transparency logs (#1981) (1fc6562). Private and
+  internal repos now default to `github-attestation` instead of public Rekor; see
+  [docs/migration/v0.128.md](docs/migration/v0.128.md) for required permissions/plan
+  or opting into `digest` / `keyless-public`.
 - **deps**: update dependency @playwright/test to 1.66.1 (patch) (#1991) (7645547)
 
 ### Fixed
