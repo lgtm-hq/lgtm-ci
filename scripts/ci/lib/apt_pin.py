@@ -59,7 +59,6 @@ import stat
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.parse import urlsplit
 
 try:
     import apt_mirrors
@@ -113,11 +112,10 @@ def stock_mirror_host(uri: str) -> str | None:
         scheme or path, a host with upper-case or other characters, or a
         URI with a user, password, port, query or fragment.
     """
-    try:
-        parts = urlsplit(uri)
-        port = parts.port
-    except ValueError:
+    parsed = apt_mirrors.split_uri(uri)
+    if parsed is None:
         return None
+    parts, port = parsed
     if parts.scheme not in apt_mirrors.PORTS or parts.path not in STOCK_PATHS:
         return None
     if any(value is not None for value in (port, parts.username, parts.password)):
@@ -246,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as error:
-        return EXIT_USAGE if error.code else EXIT_PIN
+        return EXIT_USAGE if error.code not in (0, None) else EXIT_PIN
     # LGTM_CI_APT_EGRESS_CONFIG and LGTM_CI_APT_MACHINE are test hooks only,
     # shared with apt_helper.py; never set them in a workflow.
     config = Path(

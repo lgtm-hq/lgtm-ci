@@ -48,7 +48,7 @@ import platform
 import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 try:
     import apt_failover
@@ -102,13 +102,30 @@ def is_mirror_uri(uri: str) -> bool:
     return scheme == "mirror" or scheme.startswith("mirror+")
 
 
-def _endpoint(uri: str) -> tuple[str, int] | None:
-    """Return the host and port an ``http(s)`` URI connects to, if any."""
+def split_uri(uri: str) -> tuple[SplitResult, int | None] | None:
+    """Split ``uri`` and validate its port, returning ``None`` if invalid.
+
+    Args:
+        uri: URI string to parse.
+
+    Returns:
+        ``(parts, port)`` on success, or ``None`` if ``urlsplit`` or port
+        parsing raises ``ValueError``.
+    """
     try:
         parts = urlsplit(uri)
         port = parts.port
     except ValueError:
         return None
+    return parts, port
+
+
+def _endpoint(uri: str) -> tuple[str, int] | None:
+    """Return the host and port an ``http(s)`` URI connects to, if any."""
+    parsed = split_uri(uri)
+    if parsed is None:
+        return None
+    parts, port = parsed
     scheme = parts.scheme.lower()
     if scheme not in PORTS or not parts.hostname:
         return None
