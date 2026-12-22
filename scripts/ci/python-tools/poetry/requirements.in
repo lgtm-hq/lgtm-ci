@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Poetry for the package-manager: poetry path of setup-python.sh. Compile
+# requirements.txt from this file with the command in its header (the form
+# Renovate's pip-compile manager can rerun). --only-binary keeps the compile
+# to wheels; pm.sh installs with --only-binary :all: --require-hashes too.
+--only-binary :all:
+poetry==2.5.3

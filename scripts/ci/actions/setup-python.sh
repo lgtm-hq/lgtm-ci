@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Setup Python environment with uv, or Pipenv on a uv-installed
-# interpreter
+# Purpose: Setup Python environment with uv, or Pipenv or Poetry on a
+# uv-installed interpreter
 #
 # Required environment variables:
 #   STEP - Which step to run: validate, uv-version, python-install,
-#          python-version, pipenv-cache, deps, or prune
+#          python-version, pm-cache, deps, or prune
 #   PYTHON_VERSION - Python version to install (required for python-install
-#                    step); under pipenv it also picks the interpreter the
-#                    python-version and deps steps use
+#                    step); under pipenv or poetry it also picks the
+#                    interpreter the python-version and deps steps use
 #
 # Optional environment variables:
-#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv; checked
+#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty), pipenv or poetry; checked
 #                            before any step runs (scripts/ci/lib/python/pm.sh,
 #                            #1972)
 #   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full");
@@ -22,20 +22,21 @@
 #
 # The validate step runs first, before any download: the selector, then
 # EXTRAS (uv only) and CACHE_MODE (read-write, restore-only or off; the
-# last two need pipenv, since uv's cache has no modes). It exits 2 on any
-# other value and writes the output package-manager.
+# last two need pipenv or poetry, since uv's cache has no modes). It exits
+# 2 on any other value and writes the output package-manager.
 #
-# The pipenv-cache step (pipenv only) keys the download cache at
-# py_pm_cache_dir: pipenv-v1-<PLATFORM>-<pipenv>-<RESOLVED_PYTHON_VERSION>-
-# <sha256 of Pipfile.lock>. It writes the outputs path, key, restore-keys
-# (the key prefix with cache-mode read-write, else empty) and save (true
-# when CACHE_MODE is read-write and INSTALL_DEPENDENCIES is true). Before
-# writing them it checks the directory (a symlink at it, pip/ or pipenv/
-# fails the step) and then exports PIP_CACHE_DIR and PIPENV_CACHE_DIR
-# inside it to GITHUB_ENV, so a later caller install uses the restored
-# caches. With CACHE other than true, cache-mode off, no PLATFORM, no
-# resolved version or no Pipfile.lock it writes nothing, and the cache is
-# skipped.
+# The pm-cache step (pipenv and poetry) keys the download cache at
+# py_pm_cache_dir: <manager>-v1-<PLATFORM>-<manager version>-
+# <RESOLVED_PYTHON_VERSION>-<sha256 of Pipfile.lock or poetry.lock>. It
+# writes the outputs path, key, restore-keys (the key prefix with
+# cache-mode read-write, else empty) and save (true when CACHE_MODE is
+# read-write and INSTALL_DEPENDENCIES is true). Before writing them it
+# checks the directory (a symlink at it or at a subdirectory pm.sh uses
+# fails the step) and then exports the manager's cache variables
+# (PIP_CACHE_DIR and PIPENV_CACHE_DIR, or POETRY_CACHE_DIR) to GITHUB_ENV,
+# so a later caller install uses the restored caches. With CACHE other
+# than true, cache-mode off, no PLATFORM, no resolved version or no
+# lockfile it writes nothing, and the cache is skipped.
 #
 # The deps step always installs with `uv sync --frozen` (#1021). A plain
 # `uv sync` validates the lockfile against pyproject.toml first and, when it
@@ -48,8 +49,9 @@
 # fetched. Keeping the lockfile current is the consumer's job (`uv lock
 # --check` in its own CI).
 #
-# Under pipenv the deps step runs `pipenv verify` and `pipenv sync --dev`
-# into a venv in the job's private state directory under RUNNER_TEMP
+# Under pipenv the deps step runs `pipenv verify` and `pipenv sync --dev`,
+# under poetry `poetry check --lock` and `poetry sync`, into a venv in the
+# job's private state directory under RUNNER_TEMP
 # (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
 # run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
 # the outputs package-manager, package-manager-version, run-prefix and
@@ -85,7 +87,7 @@ validate)
 	read-write) ;;
 	restore-only | off)
 		if [[ "$PY_PM" == "uv" ]]; then
-			echo "::error title=Invalid cache-mode::cache-mode ${CACHE_MODE} needs package-manager pipenv; use cache: false for uv" >&2
+			echo "::error title=Invalid cache-mode::cache-mode ${CACHE_MODE} needs package-manager pipenv or poetry; use cache: false for uv" >&2
 			exit 2
 		fi
 		;;
@@ -97,9 +99,9 @@ validate)
 	set_github_output package-manager "$PY_PM"
 	;;
 
-pipenv-cache)
+pm-cache)
 	if [[ "$PY_PM" == "uv" ]]; then
-		echo "pipenv-cache: uv uses its own cache step" >&2
+		echo "pm-cache: uv uses its own cache step" >&2
 		exit 2
 	fi
 	if [[ "${CACHE:-}" != "true" || "${CACHE_MODE:-}" == "off" ]]; then
@@ -123,9 +125,9 @@ pipenv-cache)
 	restore_keys=""
 	[[ "$CACHE_MODE" != "read-write" ]] || restore_keys="$prefix"
 	# Check the directory before the restore step extracts into it: a
-	# symlink at it or at pip/ or pipenv/ would send the archive elsewhere,
+	# symlink at it or at a subdirectory would send the archive elsewhere,
 	# and without install-dependencies the install check never runs.
-	# py_pm_install checks it again before Pipenv runs.
+	# py_pm_install checks it again before the manager runs.
 	_py_pm_cache "$PY_PM" || exit 1
 	set_github_output path "$PY_PM_CACHE"
 	set_github_output key "${prefix}${hash}"
@@ -133,8 +135,12 @@ pipenv-cache)
 	set_github_output save "$save"
 	# A later caller install (install-dependencies false, say) uses the
 	# restored caches too.
-	set_github_env PIP_CACHE_DIR "${PY_PM_CACHE}/pip"
-	set_github_env PIPENV_CACHE_DIR "${PY_PM_CACHE}/pipenv"
+	if [[ "$PY_PM" == "poetry" ]]; then
+		set_github_env POETRY_CACHE_DIR "$PY_PM_CACHE"
+	else
+		set_github_env PIP_CACHE_DIR "${PY_PM_CACHE}/pip"
+		set_github_env PIPENV_CACHE_DIR "${PY_PM_CACHE}/pipenv"
+	fi
 	;;
 
 uv-version)

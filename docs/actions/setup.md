@@ -23,8 +23,8 @@ Configure common CI environment variables and PATH.
 
 ## setup-python
 
-Setup Python with [uv](https://github.com/astral-sh/uv), or with Pipenv on a
-uv-installed interpreter.
+Setup Python with [uv](https://github.com/astral-sh/uv), or with Pipenv or
+Poetry on a uv-installed interpreter.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/setup-python@<sha> # vX.Y.Z
@@ -32,14 +32,15 @@ uv-installed interpreter.
     python-version: "3.12" # optional, default: 3.12
     cache: "true" # optional, default: true
     install-dependencies: "true" # optional, default: true
-    package-manager: "uv" # optional, uv (default) or pipenv
+    package-manager: "uv" # optional, uv (default), pipenv or poetry
 ```
 
 Omit `uv-version` to use the Renovate-managed action default.
 
 **Outputs:** `python-version`, `uv-version`, `cache-hit`, `package-manager`,
 `package-manager-version`, `run-prefix` (`uv run --frozen` with uv, empty with
-Pipenv) and `venv-path` (the Pipenv environment, empty with uv).
+Pipenv or Poetry) and `venv-path` (the Pipenv or Poetry environment, empty with
+uv).
 
 The action uses [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) and installs
 dependencies from `pyproject.toml`, `uv.lock`, or `requirements.txt`. It caches only
@@ -84,6 +85,31 @@ inside it go to `GITHUB_ENV`, so a later install of your own (with
 `install-dependencies: "false"`, say) uses them. A Pipenv job never restores,
 saves or prunes the uv cache. See the
 [package-manager contract](../contract/package-managers.md).
+
+### Poetry
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/setup-python@<sha> # vX.Y.Z
+  with:
+    python-version: "3.12"
+    package-manager: "poetry"
+    working-directory: "service" # holds pyproject.toml and poetry.lock
+    cache-mode: "read-write" # optional: read-write (default), restore-only or off
+```
+
+With `package-manager: poetry` the setup matches Pipenv's: the interpreter
+comes from the pinned `uv python install` and is bound with `poetry env use`,
+and Poetry 2 installs from hash-locked requirements into a directory under
+`RUNNER_TEMP`. The install runs `poetry check --lock`, then `poetry sync`,
+which installs the main group and every non-optional group; a stale
+`poetry.lock` fails and no lockfile is rewritten. Poetry runs with
+`--no-plugins`, and its `POETRY_*` settings outrank the project's
+`poetry.toml`, so the environment is never placed in the checkout or skipped.
+`install-extras` must be empty. The cache holds `POETRY_CACHE_DIR` under
+`RUNNER_TEMP`, keyed
+`poetry-v1-<platform>-<poetry>-<python>-<sha256 of poetry.lock>`, with the
+same save rules as Pipenv's; `POETRY_CACHE_DIR` goes to `GITHUB_ENV` when it
+is restored.
 
 ## setup-node
 

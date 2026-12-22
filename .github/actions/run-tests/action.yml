@@ -20,8 +20,9 @@ inputs:
   python-package-manager:
     description: >-
       Python package manager when the runner is pytest: uv (default; also
-      when empty) or pipenv, matching the setup-python step that installed
-      the project. Never inferred; any other value fails before the tests.
+      when empty), pipenv or poetry, matching the setup-python step that
+      installed the project. Never inferred; any other value fails before the
+      tests.
     required: false
     default: "uv"
   coverage:

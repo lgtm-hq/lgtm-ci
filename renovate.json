@@ -15,9 +15,9 @@
     "**/__fixtures__/**"
   ],
   "pip-compile": {
-    "description": "Hash-locked Pipenv for package-manager: pipenv (#1972): bump the pin in requirements.in and recompile every hash in requirements.txt in one pull request.",
+    "description": "Hash-locked Pipenv and Poetry for package-manager: pipenv and poetry (#1972): bump the pin in requirements.in and recompile every hash in requirements.txt in one pull request.",
     "managerFilePatterns": [
-      "/^scripts/ci/python-tools/pipenv/requirements\\.txt$/"
+      "/^scripts/ci/python-tools/(pipenv|poetry)/requirements\\.txt$/"
     ]
   },
   "pip_requirements": {

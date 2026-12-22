@@ -63,7 +63,7 @@ _installed() {
 
 @test "setup-python pipenv: unknown, whitespace and auto selectors exit 2 before any step runs" {
 	local m
-	for m in auto poetry ' '; do
+	for m in auto POETRY ' '; do
 		PYTHON_PACKAGE_MANAGER="$m" run bash -c "STEP=uv-version bash '$SETUP'"
 		assert_failure 2
 		run python_pm_calls uv

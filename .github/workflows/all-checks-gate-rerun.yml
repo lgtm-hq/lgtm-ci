@@ -21,6 +21,7 @@ name: All Checks Gate - Refresh After Retry
       - Self-test - npm package-set reusable
       - Self-test - Playwright for Python
       - Self-test - Python with Pipenv
+      - Self-test - Python with Poetry
       - PR - Auto Assign
       - PR - Auto Label
       - PR - Semantic Title

@@ -15,9 +15,9 @@
 #                   report for the expected failures' marker reasons; "false"
 #                   adds none (a caller's own plain --junitxml is still read)
 #   WORKING_DIRECTORY - Directory to run tests in
-#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty) or pipenv
-#                            (scripts/ci/lib/python/pm.sh). Under pipenv the
-#                            setup step only checks that pytest,
+#   PYTHON_PACKAGE_MANAGER - uv (default; also when empty), pipenv or poetry
+#                            (scripts/ci/lib/python/pm.sh). Under pipenv or
+#                            poetry the setup step only checks that pytest,
 #                            pytest-json-report and, with coverage, pytest-cov
 #                            are locked and installed, and fails naming the
 #                            missing one; it never installs them. The run

@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: MIT
-"""The hash-locked Pipenv requirements behind package-manager: pipenv (#1972).
+"""The hash-locked Pipenv and Poetry requirements behind package-manager (#1972).
 
-scripts/ci/lib/python/pm.sh installs Pipenv with ``--require-hashes
---only-binary :all:`` from scripts/ci/python-tools/pipenv/requirements.txt.
-That is a supply-chain control only while the file pins every package,
-Pipenv's dependencies included, to one version with sha256 hashes, names no
-other index or source, and matches the pin in requirements.in.
+scripts/ci/lib/python/pm.sh installs Pipenv and Poetry with
+``--require-hashes --only-binary :all:`` from
+scripts/ci/python-tools/<tool>/requirements.txt. That is a supply-chain
+control only while each file pins every package, the tool's dependencies
+included, to one version with sha256 hashes, names no other index or
+source, and matches the pin in requirements.in. Every test runs for both
+tools.
 
 Renovate's pip-compile manager keeps the pin current only while it can parse
 the compile command in the lock's header. The header tests below apply the
 rules of Renovate 45.47.0's ``extractHeaderCommand``
 (lib/modules/manager/pip-compile/common.ts): a pull request that changes the
-header to a form Renovate rejects would otherwise stop Pipenv updates with
+header to a form Renovate rejects would otherwise stop tool updates with
 nothing but a warning in Renovate's log.
 """
 
@@ -26,7 +28,8 @@ import pytest
 from assertpy import assert_that
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TOOL_DIR = REPO_ROOT / "scripts" / "ci" / "python-tools" / "pipenv"
+TOOLS_DIR = REPO_ROOT / "scripts" / "ci" / "python-tools"
+TOOLS = ("pipenv", "poetry")
 PM_LIB = REPO_ROOT / "scripts" / "ci" / "lib" / "python" / "pm.sh"
 HEADER = (
     "#    uv pip compile --generate-hashes --universal --python-version=3.11"
@@ -89,15 +92,31 @@ PIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)==([A-Za-z0-9.+!-]+)(?: ; .+)? \\$")
 HASH = re.compile(r"^    --hash=sha256:[0-9a-f]{64}(?: \\)?$")
 
 
-def requirement_blocks() -> dict[str, list[str]]:
-    """Split requirements.txt into one block of lines per requirement.
+@pytest.fixture(name="tool", params=TOOLS)
+def fixture_tool(request: pytest.FixtureRequest) -> str:
+    """Each hash-locked tool in turn.
+
+    Args:
+        request: The parametrized request.
+
+    Returns:
+        The tool name, which is also its directory and its package.
+    """
+    return str(request.param)
+
+
+def requirement_blocks(tool: str) -> dict[str, list[str]]:
+    """Split a tool's requirements.txt into one block of lines per requirement.
+
+    Args:
+        tool: The tool whose lock to read.
 
     Returns:
         Requirement line to the lines that follow it, comments excluded.
     """
     blocks: dict[str, list[str]] = {}
     current: list[str] | None = None
-    text = (TOOL_DIR / "requirements.txt").read_text(encoding="utf-8")
+    text = (TOOLS_DIR / tool / "requirements.txt").read_text(encoding="utf-8")
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -111,9 +130,9 @@ def requirement_blocks() -> dict[str, list[str]]:
     return blocks
 
 
-def test_every_requirement_is_pinned_with_sha256_hashes() -> None:
+def test_every_requirement_is_pinned_with_sha256_hashes(tool: str) -> None:
     """Each package has one == version and only sha256 hash lines."""
-    blocks = requirement_blocks()
+    blocks = requirement_blocks(tool)
     assert_that(blocks).is_not_empty()
     for requirement, lines in blocks.items():
         assert_that(requirement).matches(PIN.pattern)
@@ -123,45 +142,51 @@ def test_every_requirement_is_pinned_with_sha256_hashes() -> None:
         assert_that(lines[-1]).described_as(requirement).does_not_match(r"\\$")
 
 
-def test_no_option_can_widen_the_install() -> None:
+def test_no_option_can_widen_the_install(tool: str) -> None:
     """No index, link, editable or option line sits in the lock."""
-    for requirement in requirement_blocks():
+    for requirement in requirement_blocks(tool):
         assert_that(requirement).does_not_match(r"^-")
         assert_that(requirement).does_not_contain("://", " @ ")
 
 
-def input_lines() -> list[str]:
-    """Return requirements.in without comments and blank lines.
+def input_lines(tool: str) -> list[str]:
+    """Return a tool's requirements.in without comments and blank lines.
+
+    Args:
+        tool: The tool whose input to read.
 
     Returns:
         The option and requirement lines, in order.
     """
-    source = (TOOL_DIR / "requirements.in").read_text(encoding="utf-8")
+    source = (TOOLS_DIR / tool / "requirements.in").read_text(encoding="utf-8")
     return [line for line in source.splitlines() if line and not line.startswith("#")]
 
 
-def test_lock_matches_the_input_pin() -> None:
-    """requirements.txt pins Pipenv at requirements.in's version."""
-    pins = [line for line in input_lines() if not line.startswith("-")]
+def test_lock_matches_the_input_pin(tool: str) -> None:
+    """requirements.txt pins the tool at requirements.in's version."""
+    pins = [line for line in input_lines(tool) if not line.startswith("-")]
     assert_that(pins).is_length(1)
-    assert_that(pins[0]).matches(r"^pipenv==[0-9.]+$")
-    locked = [requirement.split(" ", 1)[0] for requirement in requirement_blocks()]
+    assert_that(pins[0]).matches(rf"^{tool}==[0-9.]+$")
+    locked = [requirement.split(" ", 1)[0] for requirement in requirement_blocks(tool)]
     assert_that(locked).contains(pins[0])
 
 
-def test_input_compiles_wheels_only() -> None:
+def test_input_compiles_wheels_only(tool: str) -> None:
     """requirements.in keeps the compile to wheels, as the install is."""
-    options = [line for line in input_lines() if line.startswith("-")]
+    options = [line for line in input_lines(tool) if line.startswith("-")]
     assert_that(options).is_equal_to(["--only-binary :all:"])
 
 
-def renovate_header_command() -> dict[str, list[str] | str]:
+def renovate_header_command(tool: str) -> dict[str, list[str] | str]:
     """Parse the lock's header as Renovate 45.47.0's extractHeaderCommand does.
+
+    Args:
+        tool: The tool whose lock to read.
 
     Returns:
         The command, its source files and its output file.
     """
-    content = (TOOL_DIR / "requirements.txt").read_text(encoding="utf-8")
+    content = (TOOLS_DIR / tool / "requirements.txt").read_text(encoding="utf-8")
     match = RENOVATE_HEADER.match(content)
     if match is None:
         pytest.fail("Renovate finds no compile command in the header")
@@ -187,35 +212,36 @@ def renovate_header_command() -> dict[str, list[str] | str]:
     return {"sources": sources, "output": output}
 
 
-def test_header_is_the_renovate_compatible_compile() -> None:
+def test_header_is_the_renovate_compatible_compile(tool: str) -> None:
     """The header regenerates every hash, in a form Renovate can rerun."""
-    header = (TOOL_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()[1]
+    lock = TOOLS_DIR / tool / "requirements.txt"
+    header = lock.read_text(encoding="utf-8").splitlines()[1]
     assert_that(header).is_equal_to(HEADER)
 
 
-def test_renovate_extracts_pipenv_from_the_input_with_its_lock() -> None:
-    """Renovate pairs requirements.in with this lock and sees the Pipenv pin."""
-    command = renovate_header_command()
+def test_renovate_extracts_the_tool_from_the_input_with_its_lock(tool: str) -> None:
+    """Renovate pairs requirements.in with this lock and sees the tool pin."""
+    command = renovate_header_command(tool)
     assert_that(command["output"]).is_equal_to("requirements.txt")
     assert_that(command["sources"]).is_equal_to(["requirements.in"])
     for source in command["sources"]:
-        assert_that(str(TOOL_DIR / source)).is_file()
-    pin = next(line for line in input_lines() if line.startswith("pipenv=="))
-    locked = [requirement.split(" ", 1)[0] for requirement in requirement_blocks()]
+        assert_that(str(TOOLS_DIR / tool / source)).is_file()
+    pin = next(line for line in input_lines(tool) if line.startswith(f"{tool}=="))
+    locked = [requirement.split(" ", 1)[0] for requirement in requirement_blocks(tool)]
     assert_that(locked).contains(pin)
 
 
-def test_renovate_watches_this_lock() -> None:
+def test_renovate_watches_this_lock(tool: str) -> None:
     """renovate.json points pip-compile at the lock and nothing else reads it."""
     config = json.loads((REPO_ROOT / "renovate.json").read_text(encoding="utf-8"))
     patterns = config["pip-compile"]["managerFilePatterns"]
     assert_that(patterns).is_length(1)
     regex = re.compile(patterns[0].strip("/"))
     assert_that(
-        regex.search("scripts/ci/python-tools/pipenv/requirements.txt")
+        regex.search(f"scripts/ci/python-tools/{tool}/requirements.txt")
     ).is_not_none()
     assert_that(
-        regex.search("scripts/ci/python-tools/pipenv/requirements.in")
+        regex.search(f"scripts/ci/python-tools/{tool}/requirements.in")
     ).is_none()
     assert_that(config["pip_requirements"]["enabled"]).is_false()
 
@@ -226,14 +252,25 @@ def test_renovate_watches_this_lock() -> None:
         "--require-hashes",
         "--only-binary :all:",
         "--no-config",
-        '-r "$PY_PM_PIPENV_REQUIREMENTS"',
+        '-r "$req"',
     ],
 )
 def test_installer_enforces_the_hashes(
     flag: str,
 ) -> None:
-    """pm.sh installs Pipenv only from the lock, hashes required."""
+    """pm.sh installs Pipenv and Poetry only from their locks, hashes required."""
     text = PM_LIB.read_text(encoding="utf-8")
     assert_that(text.count("uv pip install")).is_equal_to(1)
     start = text.index("uv pip install")
     assert_that(text[start : text.index("\n\n", start)]).contains(flag)
+
+
+def test_installer_reads_each_tools_own_lock() -> None:
+    """The one install reads the requirements file of the tool it installs."""
+    text = PM_LIB.read_text(encoding="utf-8")
+    for tool in TOOLS:
+        assert_that(text).contains(
+            f"{tool}) printf '%s\\n' \"$PY_PM_{tool.upper()}_REQUIREMENTS\"",
+            f'readonly PY_PM_{tool.upper()}_REQUIREMENTS="${{_PY_PM_DIR}}'
+            f'/../../python-tools/{tool}/requirements.txt"',
+        )

@@ -1,0 +1,20 @@
+# Poetry project of .github/workflows/python-poetry-self-test.yml (#1982).
+# The Pipfile beside it is a competing Pipenv project file the Poetry callers
+# must never install from.
+[project]
+name = "poetry-consumer"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.poetry]
+package-mode = false
+
+[tool.poetry.group.dev.dependencies]
+pytest = "*"
+pytest-cov = "*"
+pytest-json-report = "*"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

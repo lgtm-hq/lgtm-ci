@@ -95,9 +95,9 @@ _sha256() {
 	assert_output "uv"
 }
 
-@test "py_pm_validate: uv and pipenv pass through" {
+@test "py_pm_validate: uv, pipenv and poetry pass through" {
 	local m
-	for m in uv pipenv; do
+	for m in uv pipenv poetry; do
 		PYTHON_PACKAGE_MANAGER="$m" run _pm py_pm_validate
 		assert_success
 		assert_output "$m"
@@ -110,13 +110,13 @@ _sha256() {
 	assert_output --partial "package-manager: auto is not supported"
 }
 
-@test "py_pm_validate: whitespace, poetry and unknown values exit 2 naming the value" {
+@test "py_pm_validate: whitespace, miscased and unknown values exit 2 naming the value" {
 	local m
-	for m in ' ' $'\t' ' uv' poetry pip UV 'uv;id'; do
+	for m in ' ' $'\t' ' uv' ' poetry' POETRY pip UV 'uv;id'; do
 		PYTHON_PACKAGE_MANAGER="$m" run _pm py_pm_validate
 		assert_failure 2
 		assert_output --partial "Unsupported Python package manager"
-		assert_output --partial "(expected uv, pipenv)"
+		assert_output --partial "(expected uv, pipenv, poetry)"
 	done
 }
 
@@ -172,7 +172,11 @@ _sha256() {
 	assert_output "uv-v3"
 	run _pm py_pm_cache_prefix pipenv
 	assert_output "pipenv-v1"
+	run _pm py_pm_lockfile poetry
+	assert_output "poetry.lock"
 	run _pm py_pm_cache_prefix poetry
+	assert_output "poetry-v1"
+	run _pm py_pm_cache_prefix pip
 	assert_failure 2
 }
 
@@ -658,9 +662,9 @@ _sha256() {
 }
 
 @test "py_pm_exec and py_pm_has: an unknown manager exits 2 before looking for a venv" {
-	run _pm py_pm_exec poetry pytest
+	run _pm py_pm_exec pip pytest
 	assert_failure 2
-	run _pm py_pm_has poetry pytest
+	run _pm py_pm_has pip pytest
 	assert_failure 2
-	refute_output --partial "No poetry environment"
+	refute_output --partial "No pip environment"
 }

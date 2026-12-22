@@ -99,16 +99,19 @@ on:
       extras:
         description: >-
           Comma-separated uv sync extras (e.g. dev,full); uv only, any
-          non-empty value (blanks and commas included) fails with pipenv
+          non-empty value (blanks and commas included) fails with pipenv or
+          poetry
         required: false
         type: string
         default: ""
       package-manager:
         description: >-
-          Python package manager: uv (default when omitted) or pipenv
+          Python package manager: uv (default when omitted), pipenv
           (pipenv verify, then pipenv sync --dev from the Pipfile.lock in
-          working-directory; pytest, pytest-json-report and, with coverage,
-          pytest-cov must be in it and are never installed). Never inferred
+          working-directory) or poetry (poetry check --lock, then poetry sync
+          from the poetry.lock in working-directory). With pipenv or poetry,
+          pytest, pytest-json-report and, with coverage, pytest-cov must be
+          in the lockfile and are never installed. Never inferred
           from lockfiles; any other value, an explicit empty one included,
           fails in a shell-only validate-inputs job with no token, before any
           job that checks out code or reads a credential (#1982)
@@ -117,8 +120,8 @@ on:
         default: "uv"
       cache-mode:
         description: >-
-          pipenv only: read-write (default; saves on default-branch pushes),
-          restore-only or off. The Pipenv cache holds pip's and Pipenv's
+          pipenv or poetry only: read-write (default; saves on default-branch
+          pushes), restore-only or off. The cache holds the manager's
           download caches, never the virtual environment. Any other value, or
           restore-only or off with uv, fails in the validate-inputs job
         required: false
@@ -357,8 +360,8 @@ jobs:
   validate-inputs:
     # Shell only (#1982): no action, no checkout, no secret and no token
     # (permissions: {}), so an unknown or explicitly empty package-manager,
-    # any extras with pipenv or an unknown cache-mode exits 2 here before any
-    # job starts that reads a credential. That includes prepare's
+    # any extras with pipenv or poetry or an unknown cache-mode exits 2 here
+    # before any job starts that reads a credential. That includes prepare's
     # harden-runner, whose pre hook downloads its agent with github.token
     # before any step of its job runs; a step inside prepare cannot precede
     # it. prepare, aggregate and publish-test-summary need this job and
@@ -398,15 +401,15 @@ jobs:
           mode="${CACHE_MODE-}"
           unsupported="Unsupported package manager"
           case "$manager" in
-            uv | pipenv) ;;
-            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
+            uv | pipenv | poetry) ;;
+            "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv, pipenv or poetry" ;;
             auto)
               refuse "$unsupported" "package-manager: auto is not supported;" \
-                "name the manager that owns the lockfile (uv, pipenv)"
+                "name the manager that owns the lockfile (uv, pipenv, poetry)"
               ;;
             *)
               refuse "$unsupported" \
-                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
+                "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv, poetry)"
               ;;
           esac
           if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
@@ -417,7 +420,8 @@ jobs:
             read-write) ;;
             restore-only | off)
               [[ "$manager" != uv ]] ||
-                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; omit cache-mode for uv"
+                refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv or poetry;" \
+                  "omit cache-mode for uv"
               ;;
             *)
               refuse "Invalid cache-mode" \
@@ -1569,10 +1573,11 @@ jobs:
           CACHE_ARCH: ${{ runner.arch }}
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
-      # The uv-managed interpreter Pipenv installs with; it keys the cache.
+      # The uv-managed interpreter Pipenv or Poetry installs with; it keys the
+      # cache.
       - name: Get Python version
         id: python-version
-        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
@@ -1594,16 +1599,16 @@ jobs:
           restore-keys: |
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-
             uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-
-      # Pipenv: a download cache (pip and Pipenv caches, never the venv) in a
-      # runner-owned directory, keyed on Pipfile.lock. Only a default-branch
+      # Pipenv or Poetry: the manager's download cache (never the venv) in a
+      # runner-owned directory, keyed on its lockfile. Only a default-branch
       # push saves; pull requests restore only.
-      - name: Resolve Pipenv cache key
-        id: pipenv-cache
-        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+      - name: Resolve Pipenv or Poetry cache key
+        id: pm-cache
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
-          STEP: pipenv-cache
+          STEP: pm-cache
           PYTHON_PACKAGE_MANAGER: ${{ needs.prepare.outputs.package-manager }}
           CACHE: "true"
           CACHE_MODE: ${{ inputs.cache-mode }}
@@ -1611,20 +1616,20 @@ jobs:
           PLATFORM: ${{ steps.py.outputs.platform }}
           RESOLVED_PYTHON_VERSION: ${{ steps.python-version.outputs.version }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
-      - name: Restore Pipenv cache
-        id: pipenv-restore
-        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pipenv-cache.outputs.key != ''
+      - name: Restore Pipenv or Poetry cache
+        id: pm-restore
+        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pm-cache.outputs.key != ''
         timeout-minutes: 10
         continue-on-error: true
         # Pinned to SHA for supply chain security
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.pipenv-cache.outputs.path }}
-          key: ${{ steps.pipenv-cache.outputs.key }}
-          restore-keys: ${{ steps.pipenv-cache.outputs.restore-keys }}
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
+          restore-keys: ${{ steps.pm-cache.outputs.restore-keys }}
       - name: Check for a default-branch push
         id: default-branch-push
-        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pipenv-cache.outputs.save == 'true'
+        if: needs.prepare.outputs.pipeline-skip != 'true' && steps.pm-cache.outputs.save == 'true'
         shell: bash
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -1651,9 +1656,10 @@ jobs:
           EXTRAS: ${{ inputs.extras }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
       # Its own step so the uv steps keep their environment. It exports
-      # PYTHON_PACKAGE_MANAGER=pipenv for Setup pytest and Run pytest.
-      - name: Install Pipenv dependencies
-        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'pipenv'
+      # PYTHON_PACKAGE_MANAGER (pipenv or poetry) for Setup pytest and Run
+      # pytest.
+      - name: Install Pipenv or Poetry dependencies
+        if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
@@ -1671,21 +1677,21 @@ jobs:
           GIT_DEPS_HOST: ${{ inputs.git-deps-host }}
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
-      - name: Save Pipenv cache
+      - name: Save Pipenv or Poetry cache
         if: >-
           success() && needs.prepare.outputs.pipeline-skip != 'true'
-          && steps.pipenv-cache.outputs.save == 'true'
+          && steps.pm-cache.outputs.save == 'true'
           && steps.default-branch-push.outputs.default-branch-push == 'true'
-          && steps.pipenv-restore.outputs.cache-hit != 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
         timeout-minutes: 10
         continue-on-error: true
         # Pinned to SHA for supply chain security
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.pipenv-cache.outputs.path }}
-          key: ${{ steps.pipenv-cache.outputs.key }}
-      # With pipenv (PYTHON_PACKAGE_MANAGER from the Pipenv install): checks
-      # that the plugins are locked, never installs them.
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
+      # With pipenv or poetry (PYTHON_PACKAGE_MANAGER from that install):
+      # checks that the plugins are locked, never installs them.
       - name: Setup pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
         shell: bash

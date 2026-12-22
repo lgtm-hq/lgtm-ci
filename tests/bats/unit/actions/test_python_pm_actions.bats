@@ -55,17 +55,17 @@ _sha256() {
 	fi
 }
 
-# Run the pipenv-cache step with the action's read-write defaults.
+# Run the pm-cache step with the action's read-write defaults.
 _cache_step() {
 	export PYTHON_PACKAGE_MANAGER=pipenv CACHE="${CACHE-true}" CACHE_MODE="${CACHE_MODE-read-write}"
 	export INSTALL_DEPENDENCIES="${INSTALL_DEPENDENCIES-true}" PLATFORM="${PLATFORM-Linux-X64-ubuntu24}"
 	export RESOLVED_PYTHON_VERSION="${RESOLVED_PYTHON_VERSION-3.12.9}"
-	_step pipenv-cache
+	_step pm-cache
 }
 
 @test "setup-python validate: unknown, whitespace, auto and miscased selectors exit 2 with no output" {
 	local m
-	for m in auto poetry pip ' ' ' uv' 'pipenv ' PIPENV Uv; do
+	for m in auto POETRY pip ' ' ' uv' 'pipenv ' PIPENV Uv; do
 		: >"$GITHUB_OUTPUT"
 		PYTHON_PACKAGE_MANAGER="$m" _step validate
 		assert_failure 2
@@ -138,11 +138,11 @@ _cache_step() {
 	for mode in restore-only off; do
 		PYTHON_PACKAGE_MANAGER=uv CACHE_MODE="$mode" _step validate
 		assert_failure 2
-		assert_output --partial "needs package-manager pipenv; use cache: false for uv"
+		assert_output --partial "needs package-manager pipenv or poetry; use cache: false for uv"
 	done
 }
 
-@test "setup-python pipenv-cache: key is pipenv-v1-platform-pipenv-python-sha256(Pipfile.lock)" {
+@test "setup-python pm-cache: key is pipenv-v1-platform-pipenv-python-sha256(Pipfile.lock)" {
 	_lock
 	_cache_step
 	assert_success
@@ -153,7 +153,7 @@ _cache_step() {
 	[[ -n "$PIPENV_VERSION" ]]
 }
 
-@test "setup-python pipenv-cache: the key follows Pipfile.lock and nothing else" {
+@test "setup-python pm-cache: the key follows Pipfile.lock and nothing else" {
 	_lock one
 	touch "${WORK_DIR}/uv.lock" "${WORK_DIR}/pyproject.toml"
 	_cache_step
@@ -169,7 +169,7 @@ _cache_step() {
 	refute [ "$(grep '^key=' "$GITHUB_OUTPUT")" = "$first" ]
 }
 
-@test "setup-python pipenv-cache: restore-only reads one exact key and never saves" {
+@test "setup-python pm-cache: restore-only reads one exact key and never saves" {
 	_lock
 	CACHE_MODE=restore-only _cache_step
 	assert_success
@@ -177,7 +177,7 @@ _cache_step() {
 	assert_output "$(printf '%s\n' restore-keys= save=false)"
 }
 
-@test "setup-python pipenv-cache: without install-dependencies nothing is saved" {
+@test "setup-python pm-cache: without install-dependencies nothing is saved" {
 	_lock
 	INSTALL_DEPENDENCIES=false _cache_step
 	assert_success
@@ -185,7 +185,7 @@ _cache_step() {
 	assert_output "save=false"
 }
 
-@test "setup-python pipenv-cache: cache false, cache-mode off, no platform or Python skip the cache" {
+@test "setup-python pm-cache: cache false, cache-mode off, no platform or Python skip the cache" {
 	_lock
 	local case
 	for case in CACHE=false CACHE_MODE=off PLATFORM= RESOLVED_PYTHON_VERSION= \
@@ -197,7 +197,7 @@ _cache_step() {
 	done
 }
 
-@test "setup-python pipenv-cache: an empty lockfile hash skips the cache with a warning" {
+@test "setup-python pm-cache: an empty lockfile hash skips the cache with a warning" {
 	touch "${WORK_DIR}/Pipfile"
 	_cache_step
 	assert_success
@@ -211,7 +211,7 @@ _cache_step() {
 	assert_output ""
 }
 
-@test "setup-python pipenv-cache: a symlink at the cache root or either child fails before any restore output" {
+@test "setup-python pm-cache: a symlink at the cache root or either child fails before any restore output" {
 	_lock
 	local cache="${RUNNER_TEMP}/lgtm-ci-pipenv-cache" sub mode
 	for mode in read-write restore-only; do
@@ -233,7 +233,7 @@ _cache_step() {
 	done
 }
 
-@test "setup-python pipenv-cache: a restored cache exports its pip and Pipenv paths for a later install" {
+@test "setup-python pm-cache: a restored cache exports its pip and Pipenv paths for a later install" {
 	_lock
 	local cache="${RUNNER_TEMP}/lgtm-ci-pipenv-cache" mode
 	for mode in read-write restore-only; do
@@ -250,7 +250,7 @@ _cache_step() {
 	done
 }
 
-@test "setup-python pipenv-cache: a skipped cache exports nothing" {
+@test "setup-python pm-cache: a skipped cache exports nothing" {
 	local case
 	touch "${WORK_DIR}/Pipfile"
 	: >"$GITHUB_ENV"
@@ -268,10 +268,10 @@ _cache_step() {
 	[[ ! -e "${RUNNER_TEMP}/lgtm-ci-pipenv-cache" ]]
 }
 
-@test "setup-python pipenv-cache: the uv selector is refused" {
+@test "setup-python pm-cache: the uv selector is refused" {
 	_lock
 	export CACHE=true CACHE_MODE=read-write PLATFORM=p RESOLVED_PYTHON_VERSION=3.12.9
-	PYTHON_PACKAGE_MANAGER=uv _step pipenv-cache
+	PYTHON_PACKAGE_MANAGER=uv _step pm-cache
 	assert_failure 2
 }
 
@@ -305,12 +305,12 @@ _cache_step() {
 
 @test "run-tests validate: python-package-manager exits 2 on auto, whitespace and unknown values" {
 	local m
-	for m in auto ' ' ' pipenv' poetry npm; do
+	for m in auto ' ' ' pipenv' POETRY npm; do
 		PYTHON_PACKAGE_MANAGER="$m" run env STEP=validate bash "$RUN_TESTS"
 		assert_failure 2
 		assert_output --partial "::error title=Unsupported package manager::"
 	done
-	for m in "" uv pipenv; do
+	for m in "" uv pipenv poetry; do
 		PYTHON_PACKAGE_MANAGER="$m" PACKAGE_MANAGER=bun run env STEP=validate bash "$RUN_TESTS"
 		assert_success
 	done

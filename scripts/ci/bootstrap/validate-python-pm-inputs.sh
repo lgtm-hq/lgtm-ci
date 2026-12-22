@@ -16,9 +16,10 @@
 # pm.sh), with one difference: the input defaults to uv, so an empty value
 # here is an explicit empty, which a missing caller expression produces.
 # It exits 2, never choosing uv in its place. Each of these exits 2:
-#   - package-manager other than uv or pipenv (empty, auto, any case or
-#     whitespace variant);
-#   - any non-empty extras with pipenv, separators and blanks included;
+#   - package-manager other than uv, pipenv or poetry (empty, auto, any
+#     case or whitespace variant);
+#   - any non-empty extras with pipenv or poetry, separators and blanks
+#     included;
 #   - cache-mode other than read-write, restore-only or off, and
 #     restore-only or off with uv.
 # On success it writes the output package-manager.
@@ -42,15 +43,15 @@ manager="${PYTHON_PACKAGE_MANAGER-}"
 mode="${CACHE_MODE-}"
 unsupported="Unsupported package manager"
 case "$manager" in
-  uv | pipenv) ;;
-  "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv or pipenv" ;;
+  uv | pipenv | poetry) ;;
+  "") refuse "$unsupported" "package-manager is empty; omit it for uv or name uv, pipenv or poetry" ;;
   auto)
     refuse "$unsupported" "package-manager: auto is not supported;" \
-      "name the manager that owns the lockfile (uv, pipenv)"
+      "name the manager that owns the lockfile (uv, pipenv, poetry)"
     ;;
   *)
     refuse "$unsupported" \
-      "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv)"
+      "Unsupported Python package manager: $(printf '%q' "$manager") (expected uv, pipenv, poetry)"
     ;;
 esac
 if [[ "$manager" != uv && -n "${EXTRAS-}" ]]; then
@@ -61,7 +62,8 @@ case "$mode" in
   read-write) ;;
   restore-only | off)
     [[ "$manager" != uv ]] ||
-      refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv; omit cache-mode for uv"
+      refuse "Invalid cache-mode" "cache-mode ${mode} needs package-manager pipenv or poetry;" \
+        "omit cache-mode for uv"
     ;;
   *)
     refuse "Invalid cache-mode" \

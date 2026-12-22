@@ -15,8 +15,8 @@
 #                       entered twice.
 #   PACKAGE_MANAGER - Node package manager, for vitest and playwright
 #   PYTHON_PACKAGE_MANAGER - Python package manager for pytest: uv (default;
-#                            also when empty) or pipenv. The validate step
-#                            exits 2 on any other value
+#                            also when empty), pipenv or poetry. The validate
+#                            step exits 2 on any other value
 #                            (scripts/ci/lib/python/pm.sh).
 
 set -euo pipefail

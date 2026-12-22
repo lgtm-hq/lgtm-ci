@@ -764,7 +764,7 @@ import sys
 from pathlib import Path
 p = Path(sys.argv[1])
 s = p.read_text()
-old = '      before setup.\n    required: false\n    default: "uv"\n'
+old = ' fails before setup.\n    required: false\n    default: "uv"\n'
 assert s.count(old) == 1
 p.write_text(s.replace(old, old.replace('"uv"', '"pipenv"')))
 PY
@@ -787,18 +787,18 @@ PY
 @test "composite actions: inlined-setup check compares Pipenv cache steps and their step-output guards" {
 	require_python_yaml
 	_copy_setup_actions
-	_rewrite_once "$PYTEST" "      if: steps.pipenv-cache.outputs.key != ''" \
-		"      if: steps.pipenv-cache.outputs.path != ''"
+	_rewrite_once "$PYTEST" "      if: steps.pm-cache.outputs.key != ''" \
+		"      if: steps.pm-cache.outputs.path != ''"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output "step 8 (Restore Pipenv cache): if: expected \"steps.pipenv-cache.outputs.key != ''\", got \"steps.pipenv-cache.outputs.path != ''\""
+	assert_output "step 8 (Restore Pipenv or Poetry cache): if: expected \"steps.pm-cache.outputs.key != ''\", got \"steps.pm-cache.outputs.path != ''\""
 	_copy_setup_actions
 	_rewrite_once "$PYTEST" "        CACHE_MODE: read-write
         INSTALL_DEPENDENCIES:" "        CACHE_MODE: restore-only
         INSTALL_DEPENDENCIES:"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "step 7 (Resolve Pipenv cache key): env:"
+	assert_output --partial "step 7 (Resolve Pipenv or Poetry cache key): env:"
 }
 
 @test "composite actions: inlined-setup check fails closed on an if: beyond inputs" {

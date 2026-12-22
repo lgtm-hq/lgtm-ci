@@ -1,0 +1,10 @@
+# A competing Pipenv project file next to pyproject.toml: the Poetry callers
+# of .github/workflows/python-poetry-self-test.yml must never install from it.
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+
+[dev-packages]
