@@ -54,23 +54,30 @@ Playwright browsers) or add their own `actions/cache` step in front and pass
 The prepare job rejects any other value before tool setup. Every mode still
 runs the frozen install, including on a cache hit.
 
-- `read-write` (default) keeps the existing restores and post-job saves.
+- `read-write` (default) keeps the existing Bun restores and post-job saves,
+  and for npm and pnpm restores the split dependency cache by its exact key
+  (no prefix fallback, no `pnpm store prune`) and saves it only on a
+  default-branch push that missed; a lockfile change means one cold install
+  ([package-manager contract](package-managers.md)).
   Bun caches its executable separately from its install cache and
   `<working-directory>/node_modules`. The dependency key includes runner OS,
   matrix Node version and the hash of all `bun.lock` and `bun.lockb` files.
   On a miss it tries the OS and Node version prefix, then the OS prefix.
-- `restore-only` requests only the exact Bun dependency and eligible npm keys.
+- `restore-only` requests only the exact Bun dependency, npm or pnpm keys.
   A miss proceeds to installation without a fallback or a save. Bun executable
   caching is disabled because its setup action would save on a miss.
 - `"off"` skips all shared cache restores and saves by these workflows.
   Quote the value so YAML readers treat it as a string.
 
-`setup-node` detects npm from the workspace root's `packageManager` or
-`devEngines.packageManager`, independently of the selected install manager.
-`restore-only` uses that same detection and the npm cache directory, runner OS,
-architecture and hash of the first root lockfile in order (`package-lock.json`,
-`npm-shrinkwrap.json`, `yarn.lock`). No npm declaration or no lockfile means
-no npm restore. The workflows do not cache pnpm or Yarn stores.
+With `package-manager: npm` or `pnpm`, the implicit cache of
+`actions/setup-node` is off and the split cache keys on the selected
+manager's lockfile in `working-directory` (`package-lock.json` and
+`npm-shrinkwrap.json`, or `pnpm-lock.yaml`); no lockfile means no cache.
+With `bun`, `actions/setup-node` still detects npm from the workspace root's
+`packageManager` or `devEngines.packageManager`, and `restore-only` uses that
+same detection and the npm cache directory, runner OS, architecture and hash
+of the first root lockfile in order (`package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`). The workflows do not cache Yarn.
 
 Uploading Pages coverage leaves the default unchanged. A shared cache can
 contain files written by another run, possibly on another branch. An exact

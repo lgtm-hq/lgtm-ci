@@ -808,6 +808,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
+          # npm and pnpm use the split cache below instead.
+          package-manager-cache: ${{ inputs.package-manager == 'bun' }}
       - name: Setup Bun
         if: inputs.package-manager == 'bun'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -820,6 +822,64 @@ jobs:
         with:
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.site-working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        id: pnpm-version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      # npm download cache or pnpm store, in a runner-owned directory keyed
+      # on the selected manager's lockfile (docs/contract/package-managers.md).
+      - name: Resolve dependency cache key
+        id: pm-cache
+        if: inputs.package-manager == 'npm' || inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: ${{ inputs.package-manager }}-cache
+          # The version the step above verified; empty for npm.
+          PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
+          # pnpm reads enable-global-virtual-store here.
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+          NODE_VERSION: ${{ inputs.node-version }}
+          OMIT_DEV: "false"
+          IGNORE_SCRIPTS: "false"
+          CACHE_DEPENDENCY_HASH: ${{ inputs.package-manager == 'pnpm'
+            && hashFiles(format('{0}/pnpm-lock.yaml', inputs.site-working-directory))
+            || inputs.package-manager == 'npm'
+            && hashFiles(format('{0}/package-lock.json', inputs.site-working-directory),
+            format('{0}/npm-shrinkwrap.json', inputs.site-working-directory)) || '' }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Restore dependency cache
+        id: pm-restore
+        if: steps.pm-cache.outputs.key != ''
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          # The exact key only: a lockfile change installs cold and saves a
+          # fresh entry, so nothing has to prune an old one.
+          key: ${{ steps.pm-cache.outputs.key }}
+      # Right after the restore: an archive holding any symlink fails here,
+      # before any install (the action's or a later caller's) writes through it.
+      - name: Check restored dependency cache
+        if: steps.pm-cache.outputs.key != ''
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Check for a default-branch push
+        id: default-branch-push
+        if: steps.pm-cache.outputs.key != ''
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/default-branch-push.sh
       - name: Get bun cache directory
         if: inputs.package-manager == 'bun'
         id: bun-cache
@@ -847,7 +907,32 @@ jobs:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
           FROZEN_LOCKFILE: "true"
+          NPM_CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-package-manager.sh
+      # Only a successful default-branch push saves; pull requests restore only.
+      # Right before the save: the directory must hold no symlink at all (the
+      # install step already removed pnpm's project registry), so the archive
+      # never reads from the checkout.
+      - name: Check dependency cache directory
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Save dependency cache
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
       - name: Apply build environment
         if: inputs.build-env != ''
         shell: bash
@@ -1548,6 +1633,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
+          # npm and pnpm use the split cache below instead.
+          package-manager-cache: ${{ inputs.package-manager == 'bun' }}
       - name: Setup Bun
         if: inputs.package-manager == 'bun'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -1560,6 +1647,64 @@ jobs:
         with:
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.site-working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        id: pnpm-version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      # npm download cache or pnpm store, in a runner-owned directory keyed
+      # on the selected manager's lockfile (docs/contract/package-managers.md).
+      - name: Resolve dependency cache key
+        id: pm-cache
+        if: inputs.package-manager == 'npm' || inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: ${{ inputs.package-manager }}-cache
+          # The version the step above verified; empty for npm.
+          PNPM_VERSION: ${{ steps.pnpm-version.outputs.version }}
+          # pnpm reads enable-global-virtual-store here.
+          WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
+          NODE_VERSION: ${{ inputs.node-version }}
+          OMIT_DEV: "false"
+          IGNORE_SCRIPTS: "false"
+          CACHE_DEPENDENCY_HASH: ${{ inputs.package-manager == 'pnpm'
+            && hashFiles(format('{0}/pnpm-lock.yaml', inputs.site-working-directory))
+            || inputs.package-manager == 'npm'
+            && hashFiles(format('{0}/package-lock.json', inputs.site-working-directory),
+            format('{0}/npm-shrinkwrap.json', inputs.site-working-directory)) || '' }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Restore dependency cache
+        id: pm-restore
+        if: steps.pm-cache.outputs.key != ''
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          # The exact key only: a lockfile change installs cold and saves a
+          # fresh entry, so nothing has to prune an old one.
+          key: ${{ steps.pm-cache.outputs.key }}
+      # Right after the restore: an archive holding any symlink fails here,
+      # before any install (the action's or a later caller's) writes through it.
+      - name: Check restored dependency cache
+        if: steps.pm-cache.outputs.key != ''
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Check for a default-branch push
+        id: default-branch-push
+        if: steps.pm-cache.outputs.key != ''
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/default-branch-push.sh
       - name: Get bun cache directory
         if: inputs.package-manager == 'bun'
         id: bun-cache
@@ -1587,7 +1732,32 @@ jobs:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.site-working-directory }}
           FROZEN_LOCKFILE: "true"
+          NPM_CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+          PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-package-manager.sh
+      # Only a successful default-branch push saves; pull requests restore only.
+      # Right before the save: the directory must hold no symlink at all (the
+      # install step already removed pnpm's project registry), so the archive
+      # never reads from the checkout.
+      - name: Check dependency cache directory
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          STEP: cache-check
+          CACHE_DIR: ${{ steps.pm-cache.outputs.path }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
+      - name: Save dependency cache
+        if: >-
+          steps.default-branch-push.outputs.default-branch-push == 'true'
+          && steps.pm-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pm-cache.outputs.path }}
+          key: ${{ steps.pm-cache.outputs.key }}
       - name: Run check command
         if: inputs.check-command != ''
         shell: bash

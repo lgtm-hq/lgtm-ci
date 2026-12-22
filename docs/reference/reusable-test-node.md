@@ -17,6 +17,7 @@
 - [Node package-manager contract (#1077)](../contract/node.md)
 - [Org ruleset check names](../contract/rulesets.md)
 - [Overlay variants](../guides/overlays.md)
+- [Package managers across Python and Node (#1982)](../contract/package-managers.md)
 - [Pages coverage HTML inputs (`reusable-test-node`)](../guides/node-coverage.md)
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)

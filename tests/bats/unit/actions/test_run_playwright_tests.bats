@@ -325,15 +325,39 @@ _failing_python() {
 	assert_output --partial "Working directory does not exist"
 }
 
-@test "run-playwright-tests run: fails when TEST_COMMAND empty" {
-	run env \
-		STEP=run \
-		WORKING_DIRECTORY="$WORK_DIR" \
-		TEST_COMMAND='   ' \
-		bash "$SCRIPT"
+# An empty or blank TEST_COMMAND (the workflow default) runs the installed
+# CLI through the selected manager's pm_exec_argv launcher (#1982).
+@test "run-playwright-tests run: empty TEST_COMMAND launches playwright test through each manager" {
+	local manager launcher command value
+	for manager in bun npm pnpm; do
+		case "$manager" in
+		bun) launcher=bun command="x --no-install playwright test" ;;
+		npm) launcher=npx command="--no-install playwright test" ;;
+		pnpm) launcher=pnpm command="exec playwright test" ;;
+		esac
+		mock_command_record "$launcher"
+		for value in "" "   "; do
+			: >"$GITHUB_OUTPUT"
+			run env STEP=run WORKING_DIRECTORY="$WORK_DIR" TEST_COMMAND="$value" \
+				PACKAGE_MANAGER="$manager" GREP="@smoke" bash "$SCRIPT"
+			assert_output --partial "Running Playwright: ${launcher} ${command} --grep=@smoke"
+		done
+		run cat "${BATS_TEST_TMPDIR}/mock_calls_${launcher}"
+		assert_line --index 0 "${command} --grep=@smoke --reporter=list,json,junit,html"
+		assert_line --index 1 "${command} --grep=@smoke --reporter=list,json,junit,html"
+	done
+}
 
-	assert_failure
-	assert_output --partial "TEST_COMMAND must not be empty"
+@test "run-playwright-tests: an unknown PACKAGE_MANAGER fails with exit 2 before Playwright runs" {
+	mock_command_record npx
+	local step
+	for step in run install-browsers; do
+		run env STEP="$step" WORKING_DIRECTORY="$WORK_DIR" PACKAGE_MANAGER=yarn bash "$SCRIPT"
+		assert_failure 2
+		assert_output --partial "Unsupported package manager: yarn"
+	done
+	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
+	assert_output ""
 }
 
 # Stub Playwright: records argv and the reporter env, writes the outputs the
@@ -505,11 +529,6 @@ EOF
 @test "run-playwright-tests run: pre-run validation failures publish exit-code=1" {
 	# The workflow's run step is continue-on-error; without this output the
 	# verdict step would have nothing to re-raise and the job stayed green.
-	run env STEP=run WORKING_DIRECTORY="$WORK_DIR" TEST_COMMAND='   ' bash "$SCRIPT"
-	assert_failure 1
-	assert_equal "1" "$(_github_output_value exit-code)"
-
-	: >"$GITHUB_OUTPUT"
 	run env STEP=run WORKING_DIRECTORY="${WORK_DIR}/missing" TEST_COMMAND='echo x' bash "$SCRIPT"
 	assert_failure 1
 	assert_equal "1" "$(_github_output_value exit-code)"
@@ -730,8 +749,8 @@ EOF
 	assert_line --index 0 --regexp '^-I .*/apt_helper\.py update$'
 	assert_line --index 1 --regexp '^-I .*/playwright_deps\.py --exit-code 0$'
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_line --index 0 "playwright install-deps --dry-run chromium firefox"
-	assert_line --index 1 "playwright install chromium firefox"
+	assert_line --index 0 "--no-install playwright install-deps --dry-run chromium firefox"
+	assert_line --index 1 "--no-install playwright install chromium firefox"
 	refute_output --partial "--with-deps"
 }
 
@@ -740,8 +759,8 @@ EOF
 	run env STEP=install-browsers WORKING_DIRECTORY="$WORK_DIR" BROWSERS=all bash "$SCRIPT"
 	assert_success
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_line --index 0 "playwright install-deps --dry-run"
-	assert_line --index 1 "playwright install"
+	assert_line --index 0 "--no-install playwright install-deps --dry-run"
+	assert_line --index 1 "--no-install playwright install"
 }
 
 @test "install-browsers: an apt helper failure fails the step before the browser install" {
@@ -762,7 +781,7 @@ EOF
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_python3"
 	assert_output ""
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_output "playwright install --with-deps chromium"
+	assert_output "--no-install playwright install --with-deps chromium"
 }
 
 # install-browsers cache hit and system-deps (#1433). The real
@@ -825,7 +844,7 @@ MOCK
 	assert_output --partial "not every artifact the install lists is complete; installing"
 	assert_output --partial "probe undecided"
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_line "playwright install chromium"
+	assert_line "--no-install playwright install chromium"
 }
 
 @test "install-browsers: an exact cache hit with every artifact downloads nothing" {
@@ -834,7 +853,7 @@ MOCK
 	assert_success
 	assert_output --partial "restored from the cache (exact key), download skipped"
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_line "playwright install --dry-run chromium"
+	assert_line "--no-install playwright install --dry-run chromium"
 	refute_output --regexp 'playwright install( chromium|$)'
 }
 
@@ -846,7 +865,7 @@ MOCK
 		run env STEP=install-browsers WORKING_DIRECTORY="$WORK_DIR" BROWSER_CACHE_HIT=true bash "$SCRIPT"
 		assert_success
 		run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-		assert_line "playwright install chromium"
+		assert_line "--no-install playwright install chromium"
 	done
 }
 
@@ -856,7 +875,7 @@ MOCK
 	run env STEP=install-browsers WORKING_DIRECTORY="$WORK_DIR" BROWSER_CACHE_HIT=true bash "$SCRIPT"
 	assert_success
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_line "playwright install chromium"
+	assert_line "--no-install playwright install chromium"
 }
 
 @test "install-browsers: if-missing on a warm cache runs no apt when the probe passes" {
@@ -876,7 +895,7 @@ MOCK
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_python3"
 	refute_output --partial "apt_helper.py"
 	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
-	assert_output "playwright install --dry-run chromium"
+	assert_output "--no-install playwright install --dry-run chromium"
 }
 
 @test "install-browsers: if-missing installs the system packages when the probe cannot decide" {
@@ -972,4 +991,40 @@ _cache_entry_env() {
 	assert_success
 	assert_output '[INFO] Playwright filter args: '"$quoted"
 	assert_equal "filter-args=$quoted" "$(cat "$GITHUB_OUTPUT")"
+}
+
+# install-browsers and cache-key launch Playwright through pm_exec_argv (#1982)
+
+@test "install-browsers: each manager launches its own Playwright CLI and never npx otherwise" {
+	local manager launcher prefix
+	for manager in bun npm pnpm; do
+		case "$manager" in
+		bun) launcher=bun prefix="x --no-install playwright" ;;
+		npm) launcher=npx prefix="--no-install playwright" ;;
+		pnpm) launcher=pnpm prefix="exec playwright" ;;
+		esac
+		rm -f "${BATS_TEST_TMPDIR}"/mock_calls_*
+		mock_command_record bun
+		mock_command_record npx
+		mock_command_record pnpm
+		run env STEP=install-browsers WORKING_DIRECTORY="$WORK_DIR" PACKAGE_MANAGER="$manager" \
+			RUNNER_OS=Windows bash "$SCRIPT"
+		assert_success
+		run cat "${BATS_TEST_TMPDIR}/mock_calls_${launcher}"
+		assert_output "${prefix} install --with-deps chromium"
+		run bash -c 'cat "$@" 2>/dev/null' _ "${BATS_TEST_TMPDIR}"/mock_calls_{bun,npx,pnpm}
+		assert_output "${prefix} install --with-deps chromium"
+	done
+}
+
+@test "cache-key: pnpm reads the installed Playwright version through pnpm exec" {
+	mock_command_record pnpm "Version 1.56.1"
+	mock_command_record npx "Version 9.9.9"
+	run env STEP=cache-key WORKING_DIRECTORY="$WORK_DIR" PACKAGE_MANAGER=pnpm bash "$SCRIPT"
+	assert_success
+	assert_equal "1.56.1" "$(_github_output_value playwright-version)"
+	run cat "${BATS_TEST_TMPDIR}/mock_calls_pnpm"
+	assert_output "exec playwright --version"
+	run cat "${BATS_TEST_TMPDIR}/mock_calls_npx"
+	assert_output ""
 }

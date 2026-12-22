@@ -1434,7 +1434,7 @@ Validate Lintro Version
 | [`scan-vulnerabilities`](#scan-vulnerabilities) | `preview` | Scan for vulnerabilities using Grype |
 | [`secure-checkout`](#secure-checkout) | `preview` | Checkout repository with security-hardened defaults |
 | [`setup-env`](#setup-env) | `preview` | Configure common CI environment variables and PATH |
-| [`setup-node`](#setup-node) | `preview` | Setup Node.js with bun or npm and dependency caching |
+| [`setup-node`](#setup-node) | `preview` | Setup Node.js with bun, npm or pnpm and dependency caching |
 | [`setup-python`](#setup-python) | `preview` | Setup Python with uv, Pipenv or Poetry and dependency caching |
 | [`setup-ruby`](#setup-ruby) | `preview` | Setup Ruby with bundler and gem caching |
 | [`setup-rust`](#setup-rust) | `preview` | Setup Rust toolchain with cargo caching |
@@ -2022,7 +2022,7 @@ Configure common CI environment variables and PATH
 
 #### `setup-node`
 
-Setup Node.js with bun or npm and dependency caching
+Setup Node.js with bun, npm or pnpm and dependency caching
 
 > [!WARNING]
 > **Preview.** No external-fixture run yet
@@ -2031,7 +2031,7 @@ Setup Node.js with bun or npm and dependency caching
 - **Tier:** preview
 - **Permissions:** `contents: read`
 - **Runners:** —
-- **Package managers:** `bun`, `npm`
+- **Package managers:** `bun`, `npm`, `pnpm`
 
 #### `setup-python`
 

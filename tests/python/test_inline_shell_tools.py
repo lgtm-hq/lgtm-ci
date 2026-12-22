@@ -284,6 +284,7 @@ INDIRECT: dict[str, str] = {
     "crane": "release/recover/detect-channels.sh",
     "cross": "release/build-rust-binary.sh",
     "env": "actions/run-ai-review.sh",
+    "npx": "lib/node/pm.sh",
     "readlink": "lib/github/comment_body_file.sh",
     "sudo": "actions/run-bats-tests.sh",
     "timeout": "actions/run-bats-tests.sh",

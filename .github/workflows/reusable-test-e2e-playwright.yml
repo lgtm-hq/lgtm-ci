@@ -11,10 +11,11 @@ on:
       test-command:
         description: >-
           Base Playwright CLI command (filters project/grep are appended).
-          Default: npx playwright test
+          Empty (default) runs the installed CLI through package-manager:
+          npx --no-install, bun x --no-install or pnpm exec playwright test.
         required: false
         type: string
-        default: "npx playwright test"
+        default: ""
       project:
         description: "Playwright --project filter (e.g. chromium, smoke)"
         required: false
@@ -789,6 +790,15 @@ jobs:
           # the action reads the repo-root package.json unless told otherwise.
           package_json_file: >-
             ${{ format('{0}/package.json', inputs.working-directory) }}
+      # pnpm/action-setup can still settle on another version (devEngines,
+      # say); fail before anything runs a pnpm the project did not pin.
+      - name: Verify pnpm version
+        if: inputs.package-manager == 'pnpm'
+        shell: bash
+        env:
+          STEP: pnpm-version
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Install dependencies
         shell: bash
         env:
@@ -801,6 +811,7 @@ jobs:
         shell: bash
         env:
           STEP: cache-key
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           BROWSERS: ${{ inputs.browsers }}
           BROWSER_INSTALL_MODE: ${{ inputs.browser-install-mode }}
@@ -833,6 +844,7 @@ jobs:
         timeout-minutes: 25
         env:
           STEP: install-browsers
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           BROWSERS: ${{ inputs.browsers }}
           BROWSER_CACHE_HIT: ${{ steps.playwright-browser-cache.outputs.cache-hit }}
@@ -876,6 +888,7 @@ jobs:
         shell: bash
         env:
           STEP: run
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           TEST_COMMAND: ${{ inputs.test-command }}
           PROJECT: ${{ inputs.project }}

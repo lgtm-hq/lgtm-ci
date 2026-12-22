@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""setup-node package-manager contract: Bun golden parity and the npm path (#1835).
+"""setup-node package-manager contract: Bun golden parity, npm and pnpm (#1835, #1982).
 
 The golden file was captured from the action before npm support existed. Each
 scenario evaluates every step's ``if:`` the way the runner does and records the
@@ -16,6 +16,7 @@ from typing import Any
 
 import action_eval  # pylint: disable=import-error
 import gha_expr  # pylint: disable=import-error
+import node_pm_cache  # pylint: disable=import-error
 import pytest
 from assertpy import assert_that
 
@@ -103,28 +104,49 @@ def test_explicit_bun_matches_default(overrides: dict[str, str]) -> None:
     assert_that(snapshot(explicit)).is_equal_to(snapshot(overrides))
 
 
-def npm_steps(
+MANAGERS = ("npm", "pnpm")
+INSTALL = "Install dependencies with npm or pnpm"
+RESTORE = "Restore dependency cache"
+SAVE = "Save dependency cache"
+CHECK = "Check dependency cache directory"
+RECHECK = "Check restored dependency cache"
+VERIFY = "Verify pnpm version"
+BRANCH = "Check for a default-branch push"
+RESOLVE_KEY = "Resolve dependency cache key"
+SETUP = {
+    "npm": ["Setup Node.js for npm or pnpm", "Get Node.js version"],
+    "pnpm": [
+        "Setup Node.js for npm or pnpm",
+        "Get Node.js version",
+        "Setup pnpm",
+        VERIFY,
+    ],
+}
+
+
+def pm_steps(
+    manager: str,
     overrides: dict[str, str],
     outputs: dict[str, str] | None = None,
 ) -> list[str]:
-    """Name the steps that run for an npm call, with rendered restore keys."""
+    """Name the steps that run for an npm or pnpm call."""
     action = load_action()
-    context = context_for(action, {"package-manager": "npm", **overrides})
+    context = context_for(action, {"package-manager": manager, **overrides})
     context.update(
         {
-            "steps.npm-cache.outputs.key": "npm-v1-key",
-            "steps.npm-cache.outputs.prefix": "npm-v1-",
+            "steps.pm-cache.outputs.key": f"{manager}-v1-key",
             "steps.default-branch-push.outputs.default-branch-push": "true",
             **(outputs or {}),
         }
     )
-    names = []
-    for step, seen in action_eval.running_steps(action, context):
-        names.append(step["name"])
-        if step["name"] == RESTORE:
-            restore_keys = gha_expr.render(step["with"]["restore-keys"], seen)
-            names.append(f"restore-keys={restore_keys}")
-    return names
+    return [step["name"] for step, _seen in action_eval.running_steps(action, context)]
+
+
+def test_pm_restore_reads_the_exact_key_only() -> None:
+    """No restore-keys prefix: a lockfile change installs cold, nothing prunes."""
+    steps = load_action()["runs"]["steps"]
+    (restore,) = [step for step in steps if step["name"] == RESTORE]
+    node_pm_cache.assert_exact_key_restore_without_prune(restore, steps)
 
 
 def test_validation_runs_before_any_download() -> None:
@@ -139,14 +161,16 @@ def test_validation_runs_before_any_download() -> None:
             "OMIT_DEV": "${{ inputs.omit-dev }}",
             "IGNORE_SCRIPTS": "${{ inputs.ignore-scripts }}",
             "CACHE_MODE": "${{ inputs.cache-mode }}",
+            "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
         }
     )
 
 
-def test_npm_skips_bun_and_the_implicit_npm_cache() -> None:
-    """npm never installs Bun and turns off actions/setup-node's own cache."""
+@pytest.mark.parametrize("manager", MANAGERS)
+def test_npm_and_pnpm_skip_bun_and_the_implicit_cache(manager: str) -> None:
+    """npm and pnpm never install Bun and turn off actions/setup-node's cache."""
     action = load_action()
-    context = context_for(action, {"package-manager": "npm"})
+    context = context_for(action, {"package-manager": manager})
     active = [
         step
         for step in action["runs"]["steps"]
@@ -159,6 +183,10 @@ def test_npm_skips_bun_and_the_implicit_npm_cache() -> None:
         "bun-cache",
         "cache",
     )
+    if manager == "npm":
+        assert_that(uses).does_not_contain("pnpm/action-setup")
+    else:
+        assert_that(uses).contains("pnpm/action-setup")
     (node,) = [
         step for step in active if uses[active.index(step)] == "actions/setup-node"
     ]
@@ -172,91 +200,167 @@ def test_npm_skips_bun_and_the_implicit_npm_cache() -> None:
     assert_that(install["run"]).ends_with(
         '/scripts/ci/actions/setup-package-manager.sh"'
     )
-    assert_that(install["env"]).contains_entry({"PACKAGE_MANAGER": "npm"})
+    assert_that(install["env"]).contains_entry(
+        {"PACKAGE_MANAGER": "${{ inputs.package-manager }}"},
+    )
     assert_that(install).does_not_contain_key("working-directory")
 
 
-INSTALL = "Install dependencies with npm"
-RESTORE = "Restore npm cache"
-SAVE = "Save npm cache"
-BRANCH = "Check for a default-branch push"
-RESOLVE = [
-    "Validate package-manager inputs",
-    "Setup Node.js for npm",
-    "Get Node.js version",
-]
-KEYED = [*RESOLVE, "Resolve npm cache key", RESTORE]
+def test_pnpm_comes_from_the_pinned_action_and_packagemanager() -> None:
+    """pnpm/action-setup is SHA-pinned, reads packageManager and caches nothing."""
+    steps = load_action()["runs"]["steps"]
+    (setup,) = [step for step in steps if step["name"] == "Setup pnpm"]
+    assert_that(setup["uses"]).matches(r"^pnpm/action-setup@[0-9a-f]{40}$")
+    assert_that(setup["with"]).is_equal_to(
+        {
+            "cache": "false",
+            "package_json_file": (
+                "${{ format('{0}/package.json', inputs.working-directory) }}"
+            ),
+        },
+    )
 
 
+def _keyed(manager: str) -> list[str]:
+    return [VALIDATE_NAME, *SETUP[manager], RESOLVE_KEY, RESTORE]
+
+
+VALIDATE_NAME = "Validate package-manager inputs"
+
+
+@pytest.mark.parametrize("manager", MANAGERS)
 @pytest.mark.parametrize(
-    ("overrides", "expected"),
+    ("overrides", "tail"),
     [
-        ({}, [*KEYED, "restore-keys=npm-v1-", BRANCH, INSTALL, SAVE]),
-        ({"cache-mode": "restore-only"}, [*KEYED, "restore-keys=", INSTALL]),
-        ({"cache-mode": "off"}, [*RESOLVE, INSTALL]),
-        ({"cache": "false"}, [*RESOLVE, INSTALL]),
-        ({"install-dependencies": "false"}, [*KEYED, "restore-keys=npm-v1-", BRANCH]),
+        ({}, [RECHECK, BRANCH, INSTALL, CHECK, SAVE]),
+        ({"cache-mode": "restore-only"}, [RECHECK, INSTALL]),
+        ({"install-dependencies": "false"}, [RECHECK, BRANCH]),
     ],
     ids=json.dumps,
 )
-def test_npm_cache_mode(overrides: dict[str, str], expected: list[str]) -> None:
-    """read-write saves, restore-only reads one exact key, off and false skip."""
-    assert_that(npm_steps(overrides)).is_equal_to(expected)
+def test_pm_cache_mode(
+    manager: str, overrides: dict[str, str], tail: list[str]
+) -> None:
+    """read-write saves after the check, restore-only never saves; no prune."""
+    assert_that(pm_steps(manager, overrides)).is_equal_to(_keyed(manager) + tail)
 
 
+@pytest.mark.parametrize("manager", MANAGERS)
+@pytest.mark.parametrize("overrides", [{"cache-mode": "off"}, {"cache": "false"}])
+def test_pm_cache_off_skips_every_cache_step(
+    manager: str,
+    overrides: dict[str, str],
+) -> None:
+    """cache-mode off and cache false run only setup and the install."""
+    expected = [VALIDATE_NAME, *SETUP[manager], INSTALL]
+    assert_that(pm_steps(manager, overrides)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize("manager", MANAGERS)
 @pytest.mark.parametrize(
-    ("outputs", "expected"),
+    ("outputs", "keyed"),
     [
-        (
-            {"steps.default-branch-push.outputs.default-branch-push": "false"},
-            [*KEYED, "restore-keys=npm-v1-", BRANCH, INSTALL],
-        ),
-        (
-            {"steps.npm-restore.outputs.cache-hit": "true"},
-            [*KEYED, "restore-keys=npm-v1-", BRANCH, INSTALL],
-        ),
-        (
-            {"steps.npm-cache.outputs.key": ""},
-            [*RESOLVE, "Resolve npm cache key", INSTALL],
-        ),
+        ({"steps.default-branch-push.outputs.default-branch-push": "false"}, True),
+        ({"steps.pm-restore.outputs.cache-hit": "true"}, True),
+        ({"steps.pm-cache.outputs.key": ""}, False),
     ],
     ids=["pull-request", "exact-hit", "no-lockfile"],
 )
-def test_npm_cache_saves_only_new_default_branch_entries(
+def test_pm_cache_saves_only_new_default_branch_entries(
+    manager: str,
     outputs: dict[str, str],
-    expected: list[str],
+    keyed: bool,
 ) -> None:
     """Pull requests, exact hits and an empty lockfile hash never save."""
-    assert_that(npm_steps({}, outputs)).is_equal_to(expected)
+    if keyed:
+        expected = [*_keyed(manager), RECHECK, BRANCH, INSTALL]
+    else:
+        expected = [VALIDATE_NAME, *SETUP[manager], RESOLVE_KEY, INSTALL]
+    assert_that(pm_steps(manager, {}, outputs)).is_equal_to(expected)
 
 
-def test_npm_cache_key_hashes_only_npm_lockfiles() -> None:
-    """The key tracks the working directory's npm lockfiles and the options."""
-    steps = load_action()["runs"]["steps"]
-    (resolve,) = [step for step in steps if step.get("id") == "npm-cache"]
-    assert_that(" ".join(resolve["env"]["CACHE_DEPENDENCY_HASH"].split())).is_equal_to(
-        "${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory),"
-        " format('{0}/npm-shrinkwrap.json', inputs.working-directory)) }}",
+@pytest.mark.parametrize(
+    ("manager", "present", "expected"),
+    [
+        ("npm", {"package-lock.json"}, "hash:package-lock.json"),
+        ("npm", {"npm-shrinkwrap.json", "pnpm-lock.yaml"}, "hash:npm-shrinkwrap.json"),
+        ("npm", {"pnpm-lock.yaml"}, ""),
+        ("pnpm", {"pnpm-lock.yaml", "package-lock.json"}, "hash:pnpm-lock.yaml"),
+        ("pnpm", {"package-lock.json", "npm-shrinkwrap.json", "bun.lock"}, ""),
+        ("bun", {"package-lock.json", "pnpm-lock.yaml"}, ""),
+    ],
+)
+def test_pm_cache_key_hashes_only_the_selected_lockfiles(
+    manager: str,
+    present: set[str],
+    expected: str,
+) -> None:
+    """The key tracks only the selected manager's lockfiles; none means no key."""
+    action = load_action()
+    (resolve,) = [
+        step for step in action["runs"]["steps"] if step.get("id") == "pm-cache"
+    ]
+    template = action_eval.stub_hash_files(
+        resolve["env"]["CACHE_DEPENDENCY_HASH"], present
     )
+    context = context_for(action, {"package-manager": manager})
+    value = gha_expr.render(template, context)
+    assert_that(value).is_equal_to(expected)
     assert_that(resolve["env"]).contains_entry(
+        {"STEP": "${{ inputs.package-manager }}-cache"},
         {"OMIT_DEV": "${{ inputs.omit-dev }}"},
         {"IGNORE_SCRIPTS": "${{ inputs.ignore-scripts }}"},
+        {"PNPM_VERSION": "${{ steps.pnpm-version.outputs.version }}"},
+        {"WORKING_DIRECTORY": "${{ inputs.working-directory }}"},
     )
-    (save,) = [step for step in steps if step["name"] == SAVE]
-    assert_that(save["with"]["path"]).is_equal_to("${{ steps.npm-cache.outputs.path }}")
 
 
-def test_npm_install_uses_the_cached_directory() -> None:
-    """The install pins npm to the restored path; no .npmrc lookup picks it."""
+def test_pm_install_and_save_use_the_cached_directory() -> None:
+    """The install pins the manager to the restored path; no .npmrc picks it."""
     steps = load_action()["runs"]["steps"]
-    (resolve,) = [step for step in steps if step.get("id") == "npm-cache"]
+    (resolve,) = [step for step in steps if step.get("id") == "pm-cache"]
     assert_that(resolve).does_not_contain_key("working-directory")
+    path = "${{ steps.pm-cache.outputs.path }}"
     (install,) = [step for step in steps if step["name"] == INSTALL]
     assert_that(install["env"]).contains_entry(
-        {"NPM_CACHE_DIR": "${{ steps.npm-cache.outputs.path }}"},
+        {"NPM_CACHE_DIR": path},
+        {"PNPM_STORE_DIR": path},
     )
     for name in (RESTORE, SAVE):
         (step,) = [step for step in steps if step["name"] == name]
-        assert_that(step["with"]["path"]).is_equal_to(
-            "${{ steps.npm-cache.outputs.path }}",
-        )
+        assert_that(step["with"]["path"]).is_equal_to(path)
+
+
+def test_pnpm_version_is_verified_and_the_save_rechecks_the_cache() -> None:
+    """pnpm setup is verified; the directory is rechecked just before the save."""
+    steps = load_action()["runs"]["steps"]
+    names = [step["name"] for step in steps]
+    assert_that(names.index(VERIFY)).is_equal_to(names.index("Setup pnpm") + 1)
+    (verify,) = [step for step in steps if step["name"] == VERIFY]
+    assert_that(verify["env"]).is_equal_to(
+        {
+            "STEP": "pnpm-version",
+            "WORKING_DIRECTORY": "${{ inputs.working-directory }}",
+        }
+    )
+    assert_that(verify["if"]).is_equal_to("inputs.package-manager == 'pnpm'")
+    # The key step reads the verified version from this step's output.
+    assert_that(verify["id"]).is_equal_to("pnpm-version")
+    assert_that(names.index(VERIFY)).is_less_than(names.index(RESOLVE_KEY))
+    # Right after the restore, before any install, the restored tree is checked.
+    assert_that(names.index(RECHECK)).is_equal_to(names.index(RESTORE) + 1)
+    (recheck,) = [step for step in steps if step["name"] == RECHECK]
+    assert_that(recheck["env"]).is_equal_to(
+        {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
+    )
+    assert_that(recheck["if"]).is_equal_to("steps.pm-cache.outputs.key != ''")
+    assert_that(recheck).does_not_contain_key("continue-on-error")
+    assert_that(names.index(CHECK)).is_equal_to(names.index(SAVE) - 1)
+    (check,) = [step for step in steps if step["name"] == CHECK]
+    (save,) = [step for step in steps if step["name"] == SAVE]
+    assert_that(check["env"]).is_equal_to(
+        {"STEP": "cache-check", "CACHE_DIR": "${{ steps.pm-cache.outputs.path }}"}
+    )
+    assert_that(check["if"]).is_equal_to(save["if"])
+    for step in (verify, check):
+        assert_that(step).does_not_contain_key("continue-on-error")

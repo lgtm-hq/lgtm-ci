@@ -118,13 +118,13 @@ is restored.
 
 ## setup-node
 
-Setup Node.js with [bun](https://bun.sh) (default) or npm.
+Setup Node.js with [bun](https://bun.sh) (default), npm or pnpm.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
   with:
     node-version: "22" # optional, default: 22
-    package-manager: "bun" # optional, bun (default) or npm
+    package-manager: "bun" # optional, bun (default), npm or pnpm
     cache: "true" # optional, default: true
     install-dependencies: "true" # optional, default: true
     frozen-lockfile: "true" # optional, default: true
@@ -132,7 +132,7 @@ Setup Node.js with [bun](https://bun.sh) (default) or npm.
 
 Omit `bun-version` to use the Renovate-managed action default.
 
-**Outputs:** `node-version`, `bun-version` (empty with npm), `cache-hit`.
+**Outputs:** `node-version`, `bun-version` (empty with npm and pnpm), `cache-hit`.
 
 By default, the action runs `bun install --frozen-lockfile` when `working-directory`
 contains `bun.lock` or `bun.lockb`. With only `package.json` or with
@@ -175,12 +175,91 @@ to that directory for later steps in the job, so a caller that sets
 cache. Its key is `npm-v1-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `package-lock.json` and `npm-shrinkwrap.json` in
 `working-directory`, so jobs that differ in an option never share an entry.
-Without either lockfile the cache is skipped with a warning. `read-write`
-restores the exact key or the newest entry with the same options and saves a
-new entry only after a successful install on a push to the default branch;
-`restore-only` restores the exact key and never saves; `"off"` and
+Without either lockfile the cache is skipped with a warning. Both modes
+restore the exact key only, with no prefix fallback. `read-write` saves a
+new entry only after a successful install on a push to the default branch,
+when the restore missed; `restore-only` never saves; `"off"` and
 `cache: "false"` skip it. See the
 [package-manager contract](../contract/package-managers.md).
+
+### pnpm
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/setup-node@<sha> # vX.Y.Z
+  with:
+    package-manager: "pnpm"
+    omit-dev: "true" # optional, default: false -> pnpm install --prod
+    ignore-scripts: "true" # optional, default: false -> --ignore-scripts
+    cache-mode: "read-write" # optional: read-write, restore-only or off
+```
+
+With `package-manager: pnpm` the action never installs Bun. pnpm comes from
+the SHA-pinned `pnpm/action-setup`, at the version that `packageManager`
+names in `working-directory`'s `package.json` (for example
+`"packageManager": "pnpm@10.12.1"`). The whole value must be `pnpm@` and an
+exact SemVer version (no leading `v`, no leading zeros, an optional
+pre-release such as `-rc.1`), optionally followed by `+sha256.` and 64 or
+`+sha512.` and 128 lowercase hex digits, the integrity suffix Corepack
+checks; nothing else may follow, not even whitespace or a newline. A missing
+value, a range, a tag, a flag or a truncated hash fails the first step with
+exit code 2. A `devEngines.packageManager` that names another
+manager or another version fails the same way, because `pnpm/action-setup`
+would install that one instead. After setup, the action runs `pnpm --version`
+in `working-directory` and fails with exit code 2 unless it prints the
+declared version. That check and the global-virtual-store probe below run
+with `npm_config_ignore_pnpmfile=true`, so a project `.pnpmfile.cjs` does
+not run before the install; the install loads it as usual. The install runs
+`pnpm install --frozen-lockfile` and fails without `pnpm-lock.yaml` or when
+the lockfile no longer matches
+`package.json`; with `frozen-lockfile: "false"` it runs `pnpm install`.
+
+The cache holds the pnpm store in `$RUNNER_TEMP/lgtm-ci-pnpm-store`, never
+`node_modules`. The install is pinned to it with `--store-dir`, which
+outranks a `store-dir` in the project's configuration, and later steps get
+`npm_config_store_dir` and `pnpm_config_store_dir`. Its key is
+`pnpm-v1-<pnpm-version>_<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+followed by the hash of `pnpm-lock.yaml`. The pnpm version is the one the
+action verified, ended by `_`, which no version contains, so a store written
+by one pnpm version is never restored for another. `cache-mode` works as for
+npm.
+
+**Exact key, no prune.** For both managers the restore asks for the exact
+key only, as `actions/setup-node` does for pnpm. A lockfile change (or a new
+pnpm, Node version or option) therefore misses, installs cold and saves a
+fresh entry on the next default-branch push; an entry never accumulates
+packages from older lockfiles, so nothing runs `pnpm store prune`. The cost
+is one cold install per lockfile change on each branch until the default
+branch saves the new key; old entries age out under GitHub's cache
+eviction.
+
+For both managers, the rule is: **a restored npm cache or pnpm store holds
+no symlinks and no FIFOs, sockets or devices.** npm's cache has none. pnpm's
+store has one kind of symlink, its project registry (`v<digits>/projects/`),
+which records the projects that used the store for `pnpm store prune`. The
+action removes it after every install it runs, on every event and on an
+exact hit too, so a second `setup-node` call in the same job, for the same
+project or another, finds a store with no link. The key step also removes
+one before its check, in case a caller ran its own install in between. Only
+direct links inside a real `v<digits>/projects` directory under a real
+`v<digits>` directory are removed, and none is followed; any other symlink
+(`vendor/projects/x`, a linked `v11` or `projects`) stays and fails. Before
+the restore, right after it, before the install and before the save, the job
+fails with exit code 2 if the directory holds any symlink, whatever it
+points to, or any special file. The cache directory must also be a real
+directory directly inside `RUNNER_TEMP`, with no control character (a
+newline, say) in its path or in `RUNNER_TEMP`; a `RUNNER_TEMP` that is
+itself a symlink (`/var` on macOS) works.
+
+pnpm's opt-in global virtual store (`enable-global-virtual-store`) keeps
+links inside the store by design. The key step asks pnpm for the setting in
+`working-directory` (`pnpm config get enable-global-virtual-store`); unless
+the answer is `false`, `undefined` or empty, the step prints a warning naming
+the setting and skips the pnpm cache for that call (pnpm 10 echoes `yes`,
+`on` or `1` as written, and unexpected output counts as on): no restore, no
+save, and the install uses pnpm's own store. The setting is never guessed
+from links in the store. Not covered:
+hardlinks, a swap after a check, and Windows runners, where the check does
+not detect NTFS junctions.
 
 ## setup-rust
 

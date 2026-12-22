@@ -42,8 +42,8 @@ are in [Python on the runner](python.md).
 ## Install options
 
 - **Named booleans only.** Options are `true`/`false` inputs with a default of
-  `false`, such as `omit-dev` (`npm ci --omit=dev`) and `ignore-scripts`
-  (`--ignore-scripts`). There is no free-form argument input: raw arguments
+  `false`, such as `omit-dev` (`npm ci --omit=dev`, `pnpm install --prod`)
+  and `ignore-scripts` (`--ignore-scripts`). There is no free-form argument input: raw arguments
   would let a caller pass a registry, a config file or a script. Any other
   value exits 2.
 - **Arrays, not strings.** Scripts build install arguments in a Bash array
@@ -67,7 +67,7 @@ are in [Python on the runner](python.md).
   | Manager | Cached path                         | Key                                                                    |
   | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
   | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
-  | pnpm    | `pnpm store path` (pruned)          | `pnpm-v1-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`          |
+  | pnpm    | `$RUNNER_TEMP/lgtm-ci-pnpm-store`   | `pnpm-v1-<pnpm>_<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`   |
   | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `$RUNNER_TEMP/lgtm-ci-poetry-cache` | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
@@ -76,13 +76,48 @@ are in [Python on the runner](python.md).
   archive the installed tree. The install is pinned to the cached path
   with `--cache`, which outranks every `.npmrc` and an inherited
   `NPM_CONFIG_CACHE`. Both spellings of the variable go to `GITHUB_ENV`, so
-  a later caller install uses the restored path too. Pipenv gets
+  a later caller install uses the restored path too. pnpm gets
+  `--store-dir` the same way, which outranks a project `store-dir`, and
+  `npm_config_store_dir` (pnpm 10 and older) and `pnpm_config_store_dir`
+  (newer) go to `GITHUB_ENV`. Pipenv gets
   `PIP_CACHE_DIR` and `PIPENV_CACHE_DIR` inside its cached path on every
   call, overriding any job value; both go to `GITHUB_ENV` when the cache
   is restored, as npm's do. Poetry gets `POETRY_CACHE_DIR` the same way.
   A symlink at the cached path or at one of its subdirectories (`pip/` and
   `pipenv/`, or `artifacts/` and `cache/`) fails the job before the restore,
-  and again before an install.
+  and again before an install. The npm cache and the pnpm store must be real
+  directories directly inside `$RUNNER_TEMP`, with no control character in
+  either path, and **hold no symlinks and no FIFOs, sockets or devices**.
+  npm's cache has none; pnpm's only links are its project registry
+  (`v<digits>/projects/<name>`), which the install step removes after every
+  pnpm install it runs (every event, exact hits included) and the key step
+  removes before its check. Only direct links in a real `projects` directory
+  under a real `v<digits>` directory go, none is followed, and any other
+  link stays and fails. The key step (before the restore extracts), the step
+  right after the restore, the install and the step just before the save
+  each check the whole tree and fail with exit 2 otherwise; no link is
+  allowed because of where it points, and there is no job-wide "already
+  checked" shortcut. The pnpm version in the key ends with `_`. Hardlinks
+  and a swap after a check are not covered. Windows runners are out of
+  scope for the npm and pnpm caches: the check does not detect NTFS
+  junctions.
+- **npm and pnpm restore the exact key only.** There is no restore-keys
+  prefix, as with `actions/setup-node`'s pnpm cache, and setup never runs
+  `pnpm store prune`: prune follows links and deletes files in a tree that
+  had not been validated, and with exact keys an entry never collects
+  packages from older lockfiles. A lockfile change costs one cold install per
+  branch until a default-branch push saves the new key.
+- **pnpm's global virtual store skips the cache.** With
+  `enable-global-virtual-store` on, the store holds links by design. The key
+  step reads the effective setting from `pnpm config get` in the working
+  directory, after the pinned pnpm is installed, and unless the answer is
+  `false`, `undefined` or empty (pnpm 10 echoes `yes`, `on` or `1` as
+  written; any other output counts too) warns and sets no key: no restore,
+  no save, and the install uses pnpm's own store. The setting is never
+  inferred from links found in the store. This probe and the
+  `pnpm --version` check run with `npm_config_ignore_pnpmfile=true`, so a
+  project `.pnpmfile.cjs` does not run before the install; the install loads
+  it as usual.
 - **One manager per cache.** A job restores, saves and prunes only its own
   manager's cache: a Pipenv or Poetry job never runs the uv cache or its
   prune, so it cannot claim a uv key (both lockfiles present) or save one in
@@ -134,12 +169,23 @@ surfaces accept only `uv` until their adapters ship (#1982).
 
 | Surface                                          | Today                                            |
 | ------------------------------------------------ | ------------------------------------------------ |
-| `setup-node`                                     | `bun` (default), `npm` (#1835)                   |
+| `setup-node`                                     | `bun` (default), `npm` (#1835), `pnpm`           |
 | Node test, e2e and deploy reusables              | `npm` (default), `bun`, `pnpm`                   |
 | `run-vitest`, `run-playwright`, `run-lighthouse` | `bun`, `npm`, `pnpm` (required)                  |
 | `setup-python`, `run-pytest`, `run-tests`        | `uv` (default), `pipenv`, `poetry`               |
 | `reusable-test-python`                           | `uv` (default), `pipenv`, `poetry`               |
 | Other Python actions and reusables               | `uv` only; Pipenv and Poetry planned under #1982 |
+
+The Node test reusables (`reusable-test-node`, `-custom`, `-run`) and both
+install jobs of `reusable-site-quality` use the same npm and pnpm split cache
+as `setup-node`, with the options at `false`. The test reusables honour their
+`cache-mode`; `reusable-site-quality` has no `cache-mode` and always runs
+`read-write`. Bun keeps its existing cache steps and keys there, and only Bun
+keeps the implicit cache of `actions/setup-node`.
+
+The Playwright e2e reusable launches the installed CLI through the selected
+manager (`npx --no-install`, `bun x --no-install`, `pnpm exec`) for the
+version probe, the browser install and the default `test-command`.
 
 Egress needs no new preset: the `pypi` preset already allows PyPI and the
 Node presets allow `registry.npmjs.org:443`. The `github-tooling` preset
@@ -153,6 +199,7 @@ lists the registry hosts in `allowed-endpoints`.
 ## Workflow reference
 
 - [`reusable-site-quality`](../reference/reusable-site-quality.md)
+- [`reusable-test-node`](../reference/reusable-test-node.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)
