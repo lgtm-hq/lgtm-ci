@@ -214,23 +214,28 @@ The cache holds the pnpm store in `$RUNNER_TEMP/lgtm-ci-pnpm-store`, never
 `node_modules`. The install is pinned to it with `--store-dir`, which
 outranks a `store-dir` in the project's configuration, and later steps get
 `npm_config_store_dir` and `pnpm_config_store_dir`. Its key is
-`pnpm-v1-<pnpm-version>-<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
+`pnpm-v1-<pnpm-version>_<os>-<arch>-<node-version>-omit-dev-<bool>-ignore-scripts-<bool>-`
 followed by the hash of `pnpm-lock.yaml`. The pnpm version is the one the
-action verified, and it is in the restore prefix too, so a store written by
-one pnpm version is never restored for another. `pnpm store prune` runs
-before a save. `cache-mode` works as for npm.
+action verified, and it is in the restore prefix too, ended by `_`, which
+no version contains: a store written by one pnpm version is never restored
+for another, and `9.1.0` never matches `9.1.0-rc.1` or `9.1.00`.
+`pnpm store prune` runs before a save. `cache-mode` works as for npm.
 
-For both managers, the cache directory must be a real directory directly
-inside `RUNNER_TEMP`. If it is a symlink or a file, or holds a symlink at
-any depth that resolves outside it or to nothing (absolute, relative
-`../..` or dangling), the job fails with exit code 2 before the restore.
-The check runs again right after the restore and before the install,
-`pnpm store prune` and the cache save, so a link restored from an archive
-or planted later never sends writes into the checkout or archives it.
-Links that stay inside the directory pass, as do pnpm's own project links
-under `v<N>/projects/`. A `RUNNER_TEMP` that is itself a symlink (`/var` on
-macOS) works. Windows runners are out of scope for the npm and pnpm caches:
-the check does not detect NTFS junctions.
+For both managers, the rule is: **a restored npm cache or pnpm store holds
+no symlinks at all.** npm's cache has none. pnpm's store has one kind, its
+project registry (`v<N>/projects/`), which records the projects that used
+the store for `pnpm store prune`; in a CI job those projects are gone with
+the runner. Before a save the action runs `pnpm store prune` while the
+registry is still there, then removes it, and fails with exit code 2 if any
+other symlink is left. After the restore, and again before the install, the
+job fails with exit code 2 if the directory holds any symlink, whatever it
+points to. The cache directory must also be a real directory directly inside
+`RUNNER_TEMP`, with no control character (a newline, say) in its path or in
+`RUNNER_TEMP`; a `RUNNER_TEMP` that is itself a symlink (`/var` on macOS)
+works. pnpm's opt-in global virtual store (`enable-global-virtual-store`)
+links packages to each other inside the store, so it fails the save check;
+leave it off with the cache. Not covered: hardlinks, a swap after a check,
+and Windows runners, where the check does not detect NTFS junctions.
 
 ## setup-rust
 

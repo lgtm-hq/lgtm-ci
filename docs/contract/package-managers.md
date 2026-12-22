@@ -67,7 +67,7 @@ are in [Python on the runner](python.md).
   | Manager | Cached path                         | Key                                                                    |
   | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
   | npm     | `$RUNNER_TEMP/lgtm-ci-npm-cache`    | `npm-v1-<os>-<arch>-<node>-<options>-<hash(package-lock, shrinkwrap)>` |
-  | pnpm    | `$RUNNER_TEMP/lgtm-ci-pnpm-store`   | `pnpm-v1-<pnpm>-<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`   |
+  | pnpm    | `$RUNNER_TEMP/lgtm-ci-pnpm-store`   | `pnpm-v1-<pnpm>_<os>-<arch>-<node>-<options>-<hash(pnpm-lock.yaml)>`   |
   | Pipenv  | `$RUNNER_TEMP/lgtm-ci-pipenv-cache` | `pipenv-v1-<platform>-<pipenv>-<python>-<hash(Pipfile.lock)>`          |
   | Poetry  | `$RUNNER_TEMP/lgtm-ci-poetry-cache` | `poetry-v1-<platform>-<poetry>-<python>-<hash(poetry.lock)>`           |
 
@@ -86,14 +86,18 @@ are in [Python on the runner](python.md).
   A symlink at the cached path or at one of its subdirectories (`pip/` and
   `pipenv/`, or `artifacts/` and `cache/`) fails the job before the restore,
   and again before an install. The npm cache and the pnpm store must be real
-  directories directly inside `$RUNNER_TEMP`, and every symlink in them, at
-  any depth, must resolve to an existing path inside them; the only exception
-  is pnpm's project registry (`v<N>/projects/<name>`), whose links name the
-  project directories and which pnpm only reads. The key step, the step right
-  after the restore, the install, `pnpm store prune` and the step just before
-  the save each check this and fail with exit 2 otherwise. Hardlinks and a
-  swap after a check are not covered. Windows runners are out of scope for
-  the npm and pnpm caches: the check does not detect NTFS junctions.
+  directories directly inside `$RUNNER_TEMP`, with no control character in
+  either path, and **hold no symlinks at all**. npm's cache has none; pnpm's
+  only links are its project registry (`v<N>/projects/`), which the step
+  before the save removes right after `pnpm store prune` has read it. The
+  key step, the step right after the restore, the install, the prune and the
+  step just before the save each check this and fail with exit 2 otherwise;
+  no link is allowed because of where it points. The pnpm version in the key
+  and restore prefix ends with `_`, so no version is a prefix of another.
+  pnpm's opt-in global virtual store makes links inside the store and fails
+  the save check. Hardlinks and a swap after a check are not covered.
+  Windows runners are out of scope for the npm and pnpm caches: the check
+  does not detect NTFS junctions.
 - **One manager per cache.** A job restores, saves and prunes only its own
   manager's cache: a Pipenv or Poetry job never runs the uv cache or its
   prune, so it cannot claim a uv key (both lockfiles present) or save one in

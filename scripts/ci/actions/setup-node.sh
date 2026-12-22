@@ -18,16 +18,18 @@
 #   version to it.
 # For pnpm-cache: as npm-cache, with CACHE_DEPENDENCY_HASH the hash of
 #   pnpm-lock.yaml and PNPM_VERSION the version pnpm-version verified, which
-#   goes into the key and restore prefix so a store written by one pnpm is
-#   never restored for another. The store is fixed under RUNNER_TEMP and the
+#   goes into the key and restore prefix, ended by "_", so a store written
+#   by one pnpm is never restored for another. The store is fixed under RUNNER_TEMP and the
 #   install pins pnpm to it (PNPM_STORE_DIR); store-dir goes to GITHUB_ENV
 #   for later caller installs. For pnpm-prune: PNPM_STORE_DIR.
 # For cache-check (right after the restore, and just before the save):
 #   CACHE_DIR, RUNNER_TEMP.
 #   npm-cache, pnpm-cache, pnpm-prune and cache-check exit 2 when the cache
 #   directory is a symlink, not a real directory directly inside RUNNER_TEMP,
-#   or holds a symlink at any depth that leaves it or dangles
-#   (pm_check_cache_dir).
+#   has a control character in its path, or holds any symlink at all
+#   (pm_check_cache_dir). pnpm-prune first removes pnpm's project registry,
+#   the store's only links, so the saved store holds none
+#   (pm_drop_pnpm_registry).
 # For npm-cache: NODE_VERSION, OMIT_DEV, IGNORE_SCRIPTS, RUNNER_OS,
 #   RUNNER_ARCH, RUNNER_TEMP, CACHE_DEPENDENCY_HASH (empty skips the cache).
 #   The cache directory is fixed under RUNNER_TEMP, never read from npm
@@ -152,14 +154,16 @@ npm-cache | pnpm-cache)
 	fi
 	# The install options are part of the key: jobs that differ only in an
 	# option never share an entry. So is the exact pnpm version, in the
-	# restore prefix too: a store one pnpm wrote is never restored for another.
+	# restore prefix too, ended by "_", which no SemVer version contains: a
+	# store one pnpm wrote is never restored for another, and 9.1.0 is never
+	# a prefix of 9.1.0-rc.1 or 9.1.00.
 	prefix="${manager}-v1-"
 	if [[ "$manager" == pnpm ]]; then
 		if [[ ! "${PNPM_VERSION:-}" =~ ^${_PM_SEMVER}$ ]]; then
 			echo "::error title=setup-node::the pnpm cache key needs the verified pnpm version (PNPM_VERSION, an exact SemVer version), got '${PNPM_VERSION//[$'\r\n']/ }'" >&2
 			exit 2
 		fi
-		prefix+="${PNPM_VERSION}-"
+		prefix+="${PNPM_VERSION}_"
 	fi
 	prefix+="${RUNNER_OS:?}-${RUNNER_ARCH:?}-${NODE_VERSION:?}"
 	prefix+="-omit-dev-${OMIT_DEV:?}-ignore-scripts-${IGNORE_SCRIPTS:?}-"
@@ -179,14 +183,21 @@ npm-cache | pnpm-cache)
 
 pnpm-prune)
 	# Drop packages no project references any more, so a saved store does
-	# not grow with every lockfile change. A failed prune only skips that;
-	# a store that is no longer the runner-owned directory fails the step.
-	if ! message=$(pm_check_cache_dir "${PNPM_STORE_DIR:?}" 2>&1); then
+	# not grow with every lockfile change. The install has just written the
+	# project registry, the store's only symlinks, which the prune reads;
+	# then the registry goes, so the saved store holds no symlink at all. A
+	# failed prune only skips pruning; a store that is no longer the
+	# runner-owned directory, or holds any other symlink, fails the step.
+	if ! message=$(_pm_check_cache_root "${PNPM_STORE_DIR:?}" 2>&1); then
 		echo "::error title=setup-node::${message}" >&2
 		exit 2
 	fi
 	if ! pnpm store prune --store-dir "$PNPM_STORE_DIR"; then
 		echo "::warning title=setup-node::pnpm store prune failed; saving the store unpruned"
+	fi
+	if ! message=$(pm_drop_pnpm_registry "$PNPM_STORE_DIR" 2>&1); then
+		echo "::error title=setup-node::${message}" >&2
+		exit 2
 	fi
 	;;
 

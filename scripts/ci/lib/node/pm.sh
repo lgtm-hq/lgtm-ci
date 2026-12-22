@@ -94,7 +94,6 @@ _PM_ALNUM='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 _PM_NUM='(0|[123456789][0123456789]*)'
 _PM_SEMVER_ID="(${_PM_NUM}|[${_PM_ALNUM}-]*[${_PM_ALNUM:10}-][${_PM_ALNUM}-]*)"
 readonly _PM_SEMVER="${_PM_NUM}\.${_PM_NUM}\.${_PM_NUM}(-${_PM_SEMVER_ID}(\.${_PM_SEMVER_ID})*)?"
-readonly _PM_NAME_CHARS="[${_PM_ALNUM}_-]"
 unset _PM_ALNUM _PM_NUM _PM_SEMVER_ID
 
 # The whole packageManager value setup accepts, matched against jq's JSON
@@ -151,59 +150,106 @@ pm_pnpm_verify_version() {
 	printf '%s\n' "$version"
 }
 
-# Check DIR, the runner-owned npm cache or pnpm store, before a cache restore,
-# install, prune or save uses it, and again right after the restore. DIR is
-# made when missing; it must then be a real directory (not a symlink) whose
-# physical path is directly inside RUNNER_TEMP's. Every symlink in the tree,
-# at any depth, must resolve to an existing path inside DIR's physical path:
-# one that leaves it (absolute or ../..) or points nowhere would send the
-# install's writes, and a later restore or save, into the checkout or
-# anywhere else. A link that stays inside (a pnpm global virtual store, say)
-# passes. The one exception is pnpm's project registry,
-# v<N>/projects/<name>, whose entries link to the project directories by
-# design and which pnpm only reads; nothing below them is walked.
-# Hardlinks, Windows junctions and a swap after the check are not covered.
-# Usage: pm_check_cache_dir DIR || exit $?
-pm_check_cache_dir() {
-	local dir="${1:?pm_check_cache_dir: directory required}" temp real link rel target status=""
-	if ! temp=$(cd "${RUNNER_TEMP:?pm_check_cache_dir: RUNNER_TEMP is required}" 2>/dev/null && pwd -P); then
+# Every ASCII control character (bash strings cannot hold NUL). A cache
+# directory or RUNNER_TEMP holding one is rejected: command substitution
+# strips trailing newlines, so such a path could compare equal to another.
+printf -v _PM_CONTROL '%b' '\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177'
+readonly _PM_CONTROL
+
+# Internal: set _PM_PHYSICAL to DIR's physical path with every byte kept (a
+# trailing newline included), or return 1 when DIR cannot be entered. It
+# sets a variable because a second command substitution would strip the
+# newline again.
+_pm_physical_path() {
+	_PM_PHYSICAL=$(cd -- "$1" 2>/dev/null && pwd -P && printf x) || return 1
+	_PM_PHYSICAL="${_PM_PHYSICAL%x}"
+	_PM_PHYSICAL="${_PM_PHYSICAL%$'\n'}"
+}
+
+# Internal: the checks on DIR itself. DIR is made when missing; it must then
+# be a real directory (not a symlink) whose physical path is directly inside
+# RUNNER_TEMP's, and neither path may hold a control character.
+_pm_check_cache_root() {
+	local dir="${1:?pm_check_cache_dir: directory required}" temp real=""
+	if [[ "$dir" == *["$_PM_CONTROL"]* || "${RUNNER_TEMP:-}" == *["$_PM_CONTROL"]* ]]; then
+		echo "cache directory or RUNNER_TEMP contains a control character; refusing to use it" >&2
+		return 2
+	fi
+	if ! _pm_physical_path "${RUNNER_TEMP:?pm_check_cache_dir: RUNNER_TEMP is required}"; then
 		echo "RUNNER_TEMP is not a directory: ${RUNNER_TEMP}" >&2
 		return 2
 	fi
-	if [[ ! -L "$dir" && ! -e "$dir" ]]; then
-		mkdir "$dir" 2>/dev/null || true
+	temp="$_PM_PHYSICAL"
+	if [[ "$temp" == *["$_PM_CONTROL"]* ]]; then
+		echo "RUNNER_TEMP resolves to a path with a control character; refusing to use it" >&2
+		return 2
 	fi
-	real=""
-	if [[ ! -L "$dir" && -d "$dir" ]]; then
-		real=$(cd "$dir" 2>/dev/null && pwd -P) || real=""
+	if [[ ! -L "$dir" && ! -e "$dir" ]]; then
+		mkdir -- "$dir" 2>/dev/null || true
+	fi
+	if [[ ! -L "$dir" && -d "$dir" ]] && _pm_physical_path "$dir"; then
+		real="$_PM_PHYSICAL"
 	fi
 	if [[ -z "$real" || "$real" != "${temp}/${dir##*/}" ]]; then
 		echo "cache directory ${dir} is a symlink, not a directory, or not directly inside RUNNER_TEMP; refusing to use it" >&2
 		return 2
 	fi
+}
+
+# Check DIR, the runner-owned npm cache or pnpm store, before a cache restore,
+# install, prune or save uses it, and again right after the restore. DIR
+# must be a real directory directly inside RUNNER_TEMP (_pm_check_cache_root),
+# and the tree inside it must hold no symlink at all, wherever it points:
+# npm's cache never has one, and pnpm's store has none once its project
+# registry is gone (pm_drop_pnpm_registry, before every save). A link would
+# send the install's writes, and a later restore or save, out of the
+# directory. Hardlinks, Windows junctions and a swap after the check are
+# not covered.
+# Usage: pm_check_cache_dir DIR || exit $?
+pm_check_cache_dir() {
+	local dir="${1:?pm_check_cache_dir: directory required}" link="" status=""
+	_pm_check_cache_root "$dir" || return $?
 	# find never prints an empty path, so an empty record marks the end of
 	# its list and the record after it is find's exit status: a tree it
 	# cannot read completely fails closed too.
-	while IFS= read -r -d '' link; do
-		if [[ -z "$link" ]]; then
+	{
+		IFS= read -r -d '' link || link=""
+		if [[ -n "$link" ]]; then
+			status="link"
+		else
 			IFS= read -r -d '' status || status=""
-			break
 		fi
-		rel="${link#"$dir"/}"
-		[[ "$rel" =~ ^v[0123456789]+/projects/${_PM_NAME_CHARS}+$ ]] && continue
-		if [[ ! -e "$link" ]] || ! target=$(realpath "$link" 2>/dev/null) ||
-			[[ "$target" != "$real" && "$target" != "$real"/* ]]; then
-			echo "cache directory ${dir} contains a symlink that leaves it or points nowhere (${link//[$'\r\n']/ }); refusing to use it" >&2
-			return 2
-		fi
-	done < <(
+	} < <(
 		find "$dir" -mindepth 1 -type l -print0 2>/dev/null
 		printf '\0%s\0' "$?"
 	)
+	if [[ "$status" == link ]]; then
+		echo "cache directory ${dir} contains a symlink (${link//["$_PM_CONTROL"]/?}); a restored npm cache or pnpm store holds none, so refusing to use it" >&2
+		return 2
+	fi
 	if [[ "$status" != 0 ]]; then
 		echo "cache directory ${dir} could not be read completely; refusing to use it" >&2
 		return 2
 	fi
+}
+
+# Remove pnpm's project registry from STORE, then check STORE like
+# pm_check_cache_dir. The registry (v<N>/projects/<name>) is the store's only
+# symlinks: each records a project that used the store, for
+# `pnpm store prune`. In a CI job the projects are gone with the runner, so
+# it is dropped after the prune and before the save. Only links exactly
+# there are removed, never followed; a link anywhere else, or a v<N> or
+# projects that is itself a link, still fails the check.
+# Usage: pm_drop_pnpm_registry STORE || exit $?
+pm_drop_pnpm_registry() {
+	local store="${1:?pm_drop_pnpm_registry: store required}"
+	_pm_check_cache_root "$store" || return $?
+	if ! (cd -- "$store" &&
+		find . -mindepth 3 -maxdepth 3 -type l -path './v*/projects/*' -delete); then
+		echo "could not remove the pnpm project registry from ${store}; refusing to save it" >&2
+		return 2
+	fi
+	pm_check_cache_dir "$store"
 }
 
 # Run a package.json script through the selected manager.

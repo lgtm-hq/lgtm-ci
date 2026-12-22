@@ -204,9 +204,8 @@ runs:
         key: ${{ steps.pm-cache.outputs.key }}
         restore-keys: ${{ inputs.cache-mode == 'read-write' && steps.pm-cache.outputs.prefix || '' }}
 
-    # Right after the restore: an archive holding a symlink that leaves the
-    # directory must fail here, before any install (the action's or a
-    # later caller's) writes through it.
+    # Right after the restore: an archive holding any symlink fails here,
+    # before any install (the action's or a later caller's) writes through it.
     - name: Check restored dependency cache
       if: steps.pm-cache.outputs.key != ''
       shell: bash
@@ -247,6 +246,8 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-package-manager.sh"
 
     # Only a successful default-branch push saves; pull requests restore only.
+    # The prune also removes pnpm's project registry, so the saved store
+    # holds no symlink at all.
     - name: Prune pnpm store
       if: >-
         success() && inputs.package-manager == 'pnpm' && inputs.cache-mode == 'read-write'
@@ -259,8 +260,8 @@ runs:
         PNPM_STORE_DIR: ${{ steps.pm-cache.outputs.path }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-node.sh"
 
-    # Right before the save: a symlink planted since the install must not
-    # make the archive read from the checkout.
+    # Right before the save: the directory must hold no symlink at all, so
+    # the archive never reads from the checkout.
     - name: Check dependency cache directory
       if: >-
         success() && inputs.cache-mode == 'read-write' && inputs.install-dependencies == 'true'
