@@ -415,7 +415,7 @@ requires-dist = [
     { name = "bandit", marker = "extra == 'dev'", specifier = ">=1.9.4" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=25.0.0" },
     { name = "coverage", marker = "extra == 'test'", specifier = ">=7.10" },
-    { name = "lintro", marker = "extra == 'dev'", specifier = "==0.190.0" },
+    { name = "lintro", marker = "extra == 'dev'", specifier = "==0.192.0" },
     { name = "lintro", marker = "extra == 'test'" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.19.1" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.4.0" },
@@ -549,7 +549,7 @@ wheels = [
 
 [[package]]
 name = "lintro"
-version = "0.190.0"
+version = "0.192.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -566,9 +566,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "watchdog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/5b/ccee617d4a5596c0caf6a2cd7dc608ec84b17d4764da9deaeaf6ce4a1fc2/lintro-0.190.0.tar.gz", hash = "sha256:3d0b0fc3a6e0c935c0a0d64d217959d2843f2526de58ba653be2e34160e2d83b", size = 3761558, upload-time = "2026-12-16T10:32:48.883Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/52/f8aab34c8c5f965232c0f6cc9f061d4f13c3fe02c0b4235a5148308b8033/lintro-0.192.0.tar.gz", hash = "sha256:823c5c24a194a0d95e73d703eb09fea5019117387810dee883898705af5a35d2", size = 3809929, upload-time = "2026-12-21T20:01:35.57Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/55/876ec4afdd5f1b7b07810d3ff7b9d535c840a077687f59b0aa0f022eb9b0/lintro-0.190.0-py3-none-any.whl", hash = "sha256:fc555da79ed6487754d8a1d1cf43ed2db9bd64c47df6a23b32395680ce13ae29", size = 2720051, upload-time = "2026-12-16T10:32:46.839Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/64/dc750edef9d4914103271b4baa1ee76b28aab3ec4ab897bb86abfeed2804/lintro-0.192.0-py3-none-any.whl", hash = "sha256:fab89bdabd6cf0cdd5efcc90a1b03a22785b5e25af1abf888fc6abc7b1aeb499", size = 2775119, upload-time = "2026-12-21T20:01:33.012Z" },
 ]
 
 [[package]]
