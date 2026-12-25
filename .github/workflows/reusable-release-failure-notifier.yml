@@ -50,7 +50,10 @@ name: Reusable - Release Failure Notifier
         required: true
         type: string
       tag:
-        description: Release tag whose publish is being reported (e.g. v1.2.3)
+        description: >-
+          Release tag whose publish is being reported (e.g. v1.2.3). It must
+          match ^[A-Za-z0-9][A-Za-z0-9._+/-]{0,127}$; any other value fails the
+          job and no issue is filed, updated or closed (#1768)
         required: true
         type: string
       channels:

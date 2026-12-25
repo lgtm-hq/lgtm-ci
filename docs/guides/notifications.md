@@ -65,7 +65,12 @@ release-failure-notifier:
 `channels` accepts `toJson(needs)` directly; per-job `url` (job link column)
 and an optional `probe` (whether the channel already has the version) can be
 added by building the JSON in a pre-step. Without a `url` the job column links
-to the run, which lists every job. Verdicts:
+to the run, which lists every job.
+
+A tag outside `^[A-Za-z0-9][A-Za-z0-9._+/-]{0,127}$` (a quote, `@` or a space,
+for example) is refused: the job fails and no issue is touched.
+
+Verdicts:
 
 - **every channel success/skipped** — comments on and closes the tag's issue.
 - **a channel failed** — files or updates the issue at once, with a channel
