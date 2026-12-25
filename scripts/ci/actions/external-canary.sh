@@ -268,11 +268,11 @@ classify_workflow() {
 		;;
 	# Probes of the negative-by-design workflows: each dispatches its
 	# negative, asserts the designed failure and is green when it holds.
-	perms-negative-probe.yml | playwright-negative-probe.yml | verify-negative-probe.yml | tooling-app-negative-probe.yml)
+	perms-negative-probe.yml | playwright-negative-probe.yml | verify-negative-probe.yml | tooling-app-negative-probe.yml | pytest-results-negative-probe.yml)
 		printf 'informational\tsuccess\n'
 		;;
 	# Negative-by-design workflows: a green run here is the finding.
-	verify-negative.yml | playwright-negative.yml | docker-scan-failure.yml | tooling-app-negative.yml)
+	verify-negative.yml | playwright-negative.yml | docker-scan-failure.yml | tooling-app-negative.yml | pytest-results-negative.yml)
 		printf 'informational\tfailure\n'
 		;;
 	# Under-permissioned callers: GitHub rejects the run at parse time, before
