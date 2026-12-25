@@ -84,7 +84,13 @@ def test_poetry_extras_reach_sync_one_argument_per_name(tmp_path: Path) -> None:
             "<--extras><ordering><--extras><my_extra>"
         ]
     )
-    assert_that(uv_verbs(job)).does_not_contain("sync", "run", "cache", "lock")
+    (
+        assert_that(uv_verbs(job))
+        .does_not_contain("sync")
+        .does_not_contain("run")
+        .does_not_contain("cache")
+        .does_not_contain("lock")
+    )
 
 
 @pytest.mark.parametrize(
@@ -104,7 +110,12 @@ def test_poetry_invalid_extras_stop_the_job_before_any_download(
     assert_that(job.ran[-1]).is_equal_to("Resolve Pipenv or Poetry cache key")
     assert_that(job.runner.caches).is_empty()
     assert_that(job.runner.calls("poetry")).is_empty()
-    assert_that(uv_verbs(job)).does_not_contain("pip", "venv", "sync")
+    (
+        assert_that(uv_verbs(job))
+        .does_not_contain("pip")
+        .does_not_contain("venv")
+        .does_not_contain("sync")
+    )
 
 
 def test_poetry_cache_key_differs_with_extras_and_only_then(tmp_path: Path) -> None:
@@ -145,7 +156,12 @@ def test_pipenv_extras_stop_the_job_naming_the_pipfile(tmp_path: Path) -> None:
     )
     assert_that(job.runner.caches).is_empty()
     assert_that(job.runner.calls("pipenv")).is_empty()
-    assert_that(uv_verbs(job)).does_not_contain("pip", "venv", "sync")
+    (
+        assert_that(uv_verbs(job))
+        .does_not_contain("pip")
+        .does_not_contain("venv")
+        .does_not_contain("sync")
+    )
 
 
 @pytest.mark.parametrize("case", sorted(CACHE_CASES))
