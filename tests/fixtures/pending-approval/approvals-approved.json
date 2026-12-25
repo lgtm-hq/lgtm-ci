@@ -1,0 +1,8 @@
+[
+  {
+    "state": "approved",
+    "comment": "ship it",
+    "environments": [{ "name": "pypi" }],
+    "user": { "login": "reviewer" }
+  }
+]

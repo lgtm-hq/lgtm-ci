@@ -1,0 +1,8 @@
+[
+  {
+    "state": "approved",
+    "comment": "5 minute wait timer",
+    "environments": [{ "name": "pypi" }],
+    "user": { "login": "github-actions[bot]" }
+  }
+]

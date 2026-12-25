@@ -32,6 +32,7 @@ its inputs, secrets, outputs and examples.
 - [`reusable-github-release`](reference/reusable-github-release.md)
 - [`reusable-link-check`](reference/reusable-link-check.md)
 - [`reusable-main-failure-notifier`](reference/reusable-main-failure-notifier.md)
+- [`reusable-pending-approval-reporter`](reference/reusable-pending-approval-reporter.md)
 - [`reusable-pr-auto-assign`](reference/reusable-pr-auto-assign.md)
 - [`reusable-pr-labeler`](reference/reusable-pr-labeler.md)
 - [`reusable-prune-build-staging-tags`](reference/reusable-prune-build-staging-tags.md)
@@ -124,6 +125,8 @@ its inputs, secrets, outputs and examples.
 ## [Main failure notifier](guides/notifications.md)
 
 ### [Release failure notifier (tag publishes)](guides/notifications.md#release-failure-notifier-tag-publishes)
+
+### [Pending approval reporter](guides/notifications.md#pending-approval-reporter)
 
 ## [Matrix aggregation waits for the artifact listing (#803)](guides/matrix-aggregation.md)
 
