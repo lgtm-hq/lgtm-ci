@@ -47,12 +47,14 @@ ref, with the same (no) inputs, and judges it by the new run:
   job. Its latest attempt must also be at least
   `CANARY_NEVER_STARTED_PRUNE_HOURS` old (default 24, and never less). The
   age runs from the later of `created_at` and `run_started_at`, because a
-  re-run keeps `created_at`. The canary tries to delete each such run once.
-  It then lists the ref again and reads every run still unfinished on it,
-  which must be one of the runs checked, still `queued` on the same attempt,
-  with no job, and old enough. Only then does it delete the ref, whether or
-  not GitHub allowed the run delete. An empty second listing (every run
-  deleted) also lets the ref go. That is safe for four reasons:
+  re-run keeps `created_at`. The canary then lists the ref again. That
+  listing must still show every recorded dispatch (below), and every run still
+  unfinished on it is read again: it must be one of the runs checked, still
+  `queued` on the same attempt, with no job, and old enough. Only then does
+  the canary delete the ref, and only once the ref is gone does it try, once,
+  to delete each of those runs. A cleanup that fails before or at the ref
+  delete has therefore changed nothing, and the next one decides on the same
+  evidence. Deleting the ref under such a run is safe for four reasons:
   - GitHub ends a job that waits for a runner after 24 hours, so a run with
     no job at that age has no job that could start.
   - The run is pinned to its head SHA, not to the ref.
@@ -65,10 +67,9 @@ ref, with the same (no) inputs, and judges it by the new run:
     it, because GitHub has no compare-and-delete: if such a run still started
     after the ref is gone, the cost is one failed fixture run nobody waits for.
 
-  A ref removed while a refused run is still listed `queued` is logged and
-  counted in the summary, so the queued runs left behind stay visible. A ref
-  whose runs were all deleted but whose own delete then failed lists no runs
-  from then on. A ref with no run goes only once its owning attempt
+  No later canary retries a run delete that failed, because the ref is gone:
+  the run stays `queued`, and is logged and counted in the summary so that it
+  stays visible. A ref with no run goes only once its owning attempt
   completed at least `CANARY_NEVER_STARTED_PRUNE_HOURS` ago (the attempt's
   `updated_at`; the attempts API has no `completed_at`): no canary attempt
   waits that long for a run to appear, and an earlier empty listing cannot
@@ -85,7 +86,7 @@ ref, with the same (no) inputs, and judges it by the new run:
   retries and ambiguous responses included, as a notice titled
   `external canary dispatches` on its own check run
   (`<branch> <total> <file>=<count> ...`). A later canary reads it from the
-  owning attempt's job and keeps the ref when:
+  check run of the owning attempt's only job and keeps the ref when:
   - the record is missing, unreadable, truncated, contradictory, names
     another branch or has an empty or repeated workflow name. That includes
     refs left by a canary from before this record existed, and by one whose

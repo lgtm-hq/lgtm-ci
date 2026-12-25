@@ -293,7 +293,7 @@ case "$args" in
 *"git/matching-refs/heads/canary/"*)
 	;;
 *"repos/lgtm-hq/lgtm-ci/actions/runs/"*"/attempts/"*"/jobs?"*)
-	echo 900
+	echo https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/900
 	;;
 *"repos/lgtm-hq/lgtm-ci/check-runs/900/annotations"*)
 	# Dispatch record of the settled stale ref SWEEP_STALE (#2011).
