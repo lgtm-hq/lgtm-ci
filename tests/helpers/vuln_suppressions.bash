@@ -109,7 +109,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
 #     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
-#   - api repos/<repo> --jq .default_branch: main
+#   - api repos/<repo> --jq .default_branch: main, or, when
+#     MOCK_DEFAULT_BRANCH_FAIL=true, an error body on stdout and status 1
 #   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); .../branches/<cleanup
 #     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
 #     branch: HTTP 404
@@ -119,8 +120,9 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     verified, bot author, marker line)
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
-#   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
-#     MOCK_CONTENTS_SHA when set
+#   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout (HTTP
+#     404 when it has none), MOCK_CONTENTS_SHA when set, or a failure printing
+#     MOCK_CONTENTS_ERROR
 #   - api graphql: saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
 #   - api -X DELETE: succeeds unless MOCK_DELETE_FAIL=true
 mock_gh_for_cleanup_pr() {
@@ -230,6 +232,11 @@ case "$args" in
 	exit 0
 	;;
 *"--jq .default_branch"*)
+	if [[ "${MOCK_DEFAULT_BRANCH_FAIL:-false}" == "true" ]]; then
+		echo '{"message":"Server Error"}'
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	echo "main"
 	exit 0
 	;;
@@ -262,14 +269,20 @@ case "$args" in
 	exit 1
 	;;
 *"/contents/"*)
+	if [[ -n "${MOCK_CONTENTS_ERROR:-}" ]]; then
+		echo "$MOCK_CONTENTS_ERROR" >&2
+		exit 1
+	fi
 	if [[ -n "${MOCK_CONTENTS_SHA:-}" ]]; then
 		echo "$MOCK_CONTENTS_SHA"
 		exit 0
 	fi
 	path="${args#*/contents/}"
 	path="${path%%\?*}"
-	git rev-parse "HEAD:${path}"
-	exit $?
+	path="${path%% -f *}"
+	git rev-parse --verify -q "HEAD:${path}" && exit 0
+	echo "gh: Not Found (HTTP 404)" >&2
+	exit 1
 	;;
 *" -X DELETE "*)
 	[[ "${MOCK_DELETE_FAIL:-false}" == "true" ]] && exit 1
