@@ -452,12 +452,19 @@ source run, and no leg fetches history.
 
 ##### Refreshing the reviewed snapshot
 
-The initial snapshot comes from the merged `shell-bats-durations` artifact of
-[CI run 49488280837](https://github.com/lgtm-hq/lgtm-ci/actions/runs/49488280837),
-attempt 1, a successful push to `main` at `7b8f89fb` on 2026-12-15. All 439 paths
-had timings. The snapshot stays fixed until a reviewed change replaces it.
+The current snapshot comes from the merged `shell-bats-durations` artifact of
+[CI run 51051447026](https://github.com/lgtm-hq/lgtm-ci/actions/runs/51051447026),
+attempt 1, a successful push to `main` at `3277a6af` on 2026-12-22, with timings
+for all 462 paths. The snapshot stays fixed until a reviewed change replaces it.
 Refresh after substantial suite or runner changes. A file can become slower
 without changing its path, and the measurements exclude per-file setup costs.
+
+The snapshot it replaced (run `49488280837`, 2026-12-15) no longer covered 29 of
+those paths. Replaying both on the per-file times of three later `main` runs
+(`51785958792`, `51784640925`, `51783914021`), the eight-shard spread of summed
+test time fell from 41–73% to 25–34%, and the largest shard's sum fell by 20–51
+seconds. These are replays of recorded test time, not measured hosted step
+times.
 
 To refresh this repository, run the following from the root with read access to
 Actions. For another caller, substitute its repository, default branch, workflow
