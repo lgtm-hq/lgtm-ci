@@ -10,6 +10,10 @@ no virtual environment must not move the environment into the checkout or
 the interpreter, one choosing virtualenv's app data or other options fails
 before any environment is made, and poetry.lock is never rewritten. The
 fixture's own package is installed and imports from the environment alone.
+Its extra "ordering" is installed only when EXTRAS names it (#2004): the
+extra's package then imports and its suite passes, an extra the project does
+not define fails in Poetry, and a flag or malformed name fails before Poetry
+is even installed.
 
 They need uv, a uv-managed Python and PyPI, and skip without them.
 """
@@ -89,6 +93,90 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _imports(venv: Path, job: Job, module: str) -> bool:
+    """Report whether the environment imports a module, away from the checkout.
+
+    Args:
+        venv: The Poetry environment.
+        job: The job, whose RUNNER_TEMP is the working directory.
+        module: The module to import.
+
+    Returns:
+        True when the import succeeds in isolated mode.
+    """
+    result = subprocess.run(
+        [str(venv / "bin" / "python"), "-I", "-c", f"import {module}"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=job.runner_temp,
+    )
+    return result.returncode == 0
+
+
+def _run_suite(job: Job, test_path: str) -> subprocess.CompletedProcess[str]:
+    """Run run-pytest's setup and run steps in the environment deps exported.
+
+    Args:
+        job: The job deps ran in.
+        test_path: The TEST_PATH to run.
+
+    Returns:
+        The finished run step.
+    """
+    exported = dict(line.split("=", 1) for line in job.github_lines("env"))
+    later = {
+        "LGTM_CI_PYTHON_PM_HOME": exported["LGTM_CI_PYTHON_PM_HOME"],
+        "COVERAGE": "true",
+    }
+    assert_exit(_poetry(job, "run-pytest.sh", "setup", later), 0)
+    return _poetry(job, "run-pytest.sh", "run", {**later, "TEST_PATH": test_path})
+
+
+def test_extras_install_the_extra_and_its_suite_passes(
+    job: Job, python_version: str
+) -> None:
+    """EXTRAS=ordering installs sortedcontainers and both suites pass (#2004)."""
+    lock = _sha256(job.project / "poetry.lock")
+    deps = {"PYTHON_VERSION": python_version, "EXTRAS": "ordering"}
+    result = _poetry(job, "setup-python.sh", "deps", deps)
+    assert_exit(result, 0)
+    assert_that(result.stdout).contains("poetry sync --extras ordering...")
+    _, venv = exported_venv(job)
+    assert_that(_sha256(job.project / "poetry.lock")).is_equal_to(lock)
+    assert_that(_imports(venv, job, "sortedcontainers")).is_true()
+    assert_that(_imports(venv, job, "poetry_consumer.ordering")).is_true()
+    run = _run_suite(job, "tests")
+    assert_exit(run, 0)
+    assert_that(run.stdout).contains("2 passed")
+
+
+def test_an_extra_the_project_does_not_define_fails_the_install(
+    job: Job, python_version: str
+) -> None:
+    """Poetry refuses an unknown extra; nothing is exported or rewritten."""
+    lock = _sha256(job.project / "poetry.lock")
+    deps = {"PYTHON_VERSION": python_version, "EXTRAS": "ordering,missing"}
+    result = _poetry(job, "setup-python.sh", "deps", deps)
+    assert_that(result.returncode).described_as(result.stdout).is_equal_to(1)
+    assert_that(result.stdout + result.stderr).contains("missing")
+    assert_that(_sha256(job.project / "poetry.lock")).is_equal_to(lock)
+    assert_nothing_exported(job)
+
+
+@pytest.mark.parametrize("extras", ["--all-extras", "-E", "ordering,", "ordering;id"])
+def test_invalid_extras_fail_before_poetry_is_installed(
+    job: Job, python_version: str, extras: str
+) -> None:
+    """A flag or a malformed name exits 2 with no state directory or download."""
+    deps = {"PYTHON_VERSION": python_version, "EXTRAS": extras}
+    result = _poetry(job, "setup-python.sh", "deps", deps)
+    assert_exit(result, 2)
+    assert_that(result.stderr).contains("::error title=Invalid extras::")
+    assert_that(list(job.runner_temp.iterdir())).is_empty()
+    assert_nothing_exported(job)
+
+
 def test_deps_syncs_outside_the_checkout_and_runs_the_suite(
     job: Job, python_version: str
 ) -> None:
@@ -125,12 +213,10 @@ def test_deps_syncs_outside_the_checkout_and_runs_the_suite(
 
     exported = dict(line.split("=", 1) for line in job.github_lines("env"))
     assert_that(exported).contains_entry({"VIRTUAL_ENV": str(venv)})
-    later = {
-        "LGTM_CI_PYTHON_PM_HOME": exported["LGTM_CI_PYTHON_PM_HOME"],
-        "COVERAGE": "true",
-    }
-    assert_exit(_poetry(job, "run-pytest.sh", "setup", later), 0)
-    run = _poetry(job, "run-pytest.sh", "run", {**later, "TEST_PATH": "tests"})
+    # Without extras the fixture's extra "ordering" stays out (#2004), so
+    # only the suite that does not need it runs.
+    assert_that(_imports(venv, job, "sortedcontainers")).is_false()
+    run = _run_suite(job, "tests/test_poetry_consumer.py")
     assert_exit(run, 0)
     assert_that(run.stdout).contains("1 passed")
     assert_that(str(project / "pytest-results.json")).is_file()

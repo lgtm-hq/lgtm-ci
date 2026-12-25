@@ -116,20 +116,24 @@ default 'json'), `coverage-threshold` (default 0) and the per-metric
 `<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
 see [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
-`extras` (uv only), `package-manager` (default 'uv'), `cache-mode` (default
+`extras` (uv and poetry), `package-manager` (default 'uv'), `cache-mode` (default
 'read-write'), `git-deps-host` (default 'github.com'), `git-deps-username`
 (default 'x-access-token').
 
 **Pipenv and Poetry (#1982).** With `package-manager: pipenv` every leg runs
 `pipenv verify` and `pipenv sync --dev` from the `Pipfile.lock` in
 `working-directory`; with `package-manager: poetry` it runs
-`poetry check --lock` and `poetry sync` from the `poetry.lock` there. pytest
+`poetry check --lock` and `poetry sync` from the `poetry.lock` there, with
+`--extras <name>` for each name in `extras`. pytest
 runs from that environment, never through uv. `pytest`, `pytest-json-report`
 and, with coverage, `pytest-cov` must be in the lockfile (dev packages, or a
 non-optional Poetry group); a missing one fails the leg naming it. A
 shell-only `validate-inputs` job (`permissions: {}`, no action, checkout or
-secret) rejects `auto`, an unknown or explicitly empty manager, any non-empty
-`extras` with `pipenv` or `poetry` and an unknown `cache-mode` (exit 2). Every job that
+secret) rejects `auto`, an unknown or explicitly empty manager, an `extras`
+name that is not an extra name (a flag, say), an empty `extras` element with
+`poetry`, any non-empty `extras` with `pipenv` (Pipenv extras go on the
+dependency's entry in the `Pipfile`) and an unknown `cache-mode` (exit 2).
+Legs that differ only in `extras` get different Poetry cache keys. Every job that
 reads a credential waits for it and requires its success, harden-runner's
 agent download included; the shell-only `Aggregate Python Results` gate
 then fails the required check instead of skipping it. The credentialed

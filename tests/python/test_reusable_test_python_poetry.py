@@ -70,6 +70,84 @@ def test_poetry_consumer_in_a_subdirectory_runs_pytest_from_its_venv(
     assert_that(pytest_args).contains("tests", "--json-report", "--cov")
 
 
+def test_poetry_extras_reach_sync_one_argument_per_name(tmp_path: Path) -> None:
+    """extras become --extras NAME pairs on poetry sync, each its own argument."""
+    job = Job(tmp_path, POETRY_LAYOUTS["poetry-only"], env=ALL_PLUGINS)
+    context = job.run("poetry", {"extras": "ordering, my_extra"})
+    assert_that(job.failed).is_none()
+    assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
+    project = job.project.resolve()
+    argv = [line for line in job.runner.calls("poetry_argv") if "<sync>" in line]
+    assert_that(argv).is_equal_to(
+        [
+            f"<--no-plugins><--no-ansi><--project><{project}><sync>"
+            "<--extras><ordering><--extras><my_extra>"
+        ]
+    )
+    assert_that(uv_verbs(job)).does_not_contain("sync", "run", "cache", "lock")
+
+
+@pytest.mark.parametrize(
+    "extras",
+    ["--all-extras", "-E", "ordering,", "ordering;id", "ordering --with dev"],
+)
+def test_poetry_invalid_extras_stop_the_job_before_any_download(
+    tmp_path: Path,
+    extras: str,
+) -> None:
+    """A flag or a malformed name fails the first step that reads extras."""
+    job = Job(tmp_path, POETRY_LAYOUTS["poetry-only"], env=ALL_PLUGINS)
+    job.run("poetry", {"extras": extras})
+    failed = failure(job)
+    assert_that(failed.returncode).is_equal_to(2)
+    assert_that(failed.stderr).contains("::error title=Invalid extras::")
+    assert_that(job.ran[-1]).is_equal_to("Resolve Pipenv or Poetry cache key")
+    assert_that(job.runner.caches).is_empty()
+    assert_that(job.runner.calls("poetry")).is_empty()
+    assert_that(uv_verbs(job)).does_not_contain("pip", "venv", "sync")
+
+
+def test_poetry_cache_key_differs_with_extras_and_only_then(tmp_path: Path) -> None:
+    """Legs that differ only in extras never share a key; no extras keeps the key."""
+    keys: dict[str, tuple[str, str]] = {}
+    for index, extras in enumerate(("", "ordering", "ordering,other")):
+        root = tmp_path / str(index)
+        root.mkdir()
+        job = Job(root, POETRY_LAYOUTS["poetry-only"], env=ALL_PLUGINS)
+        context = job.run("poetry", {"extras": extras})
+        assert_that(job.failed).is_none()
+        keys[extras] = (
+            str(context["steps.pm-cache.outputs.key"]),
+            str(context["steps.pm-cache.outputs.restore-keys"]),
+        )
+    sha = "[0-9a-f]{64}"
+    base = rf"^poetry-v1-{PLATFORM}-[0-9.]+-3\.12\.9"
+    assert_that(keys[""][0]).matches(rf"{base}-{sha}$")
+    assert_that(keys[""][1]).matches(rf"{base}-$")
+    assert_that(keys["ordering"][0]).matches(rf"{base}_extras-{sha}-{sha}$")
+    assert_that(keys["ordering"][1]).matches(rf"{base}_extras-{sha}-$")
+    assert_that({key for key, _ in keys.values()}).is_length(3)
+    # No restore prefix of one set matches a key of another, the default included.
+    for extras, (_, prefix) in keys.items():
+        others = [key for name, (key, _) in keys.items() if name != extras]
+        assert_that([key for key in others if key.startswith(prefix)]).is_empty()
+
+
+def test_pipenv_extras_stop_the_job_naming_the_pipfile(tmp_path: Path) -> None:
+    """Pipenv has no extras flag: a non-empty value exits 2 before any install."""
+    job = Job(tmp_path, ("Pipfile", "Pipfile.lock"), env=ALL_PLUGINS)
+    job.run("pipenv", {"extras": "ordering"})
+    failed = failure(job)
+    assert_that(failed.returncode).is_equal_to(2)
+    assert_that(failed.stderr).contains(
+        "::error title=Extras not supported::",
+        "Declare the extra on the dependency's entry in the Pipfile",
+    )
+    assert_that(job.runner.caches).is_empty()
+    assert_that(job.runner.calls("pipenv")).is_empty()
+    assert_that(uv_verbs(job)).does_not_contain("pip", "venv", "sync")
+
+
 @pytest.mark.parametrize("case", sorted(CACHE_CASES))
 def test_poetry_cache_saves_only_new_default_branch_entries(
     tmp_path: Path,

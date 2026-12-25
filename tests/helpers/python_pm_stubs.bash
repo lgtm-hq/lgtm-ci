@@ -25,8 +25,11 @@
 #           and exits MOCK_PYTEST_EXIT; `--venv` prints it, or
 #           MOCK_PIPENV_VENV when set.
 #   poetry  records "$*", the POETRY_* environment pm.sh fixes and every
-#           VIRTUALENV_* variable it sees to mock_calls_poetry; `check`
-#           exits MOCK_CHECK_EXIT; `sync` and
+#           VIRTUALENV_* variable it sees to mock_calls_poetry, and each
+#           argument as <arg> on the call's line of mock_calls_poetry_argv,
+#           so a test can tell two arguments from one holding a space;
+#           `check` exits MOCK_CHECK_EXIT; `sync` (with or without
+#           `--extras`) and
 #           `env info` make the project venv
 #           POETRY_VIRTUALENVS_PATH/<project dir name>-abc-py3.12 (the same
 #           python and pytest as Pipenv's); `env info --path` prints it, or
@@ -49,6 +52,7 @@ python_pm_stubs() {
 	: >"${PYTHON_PM_CALLS}_pipenv_exe"
 	: >"${PYTHON_PM_CALLS}_pipenv_pin"
 	: >"${PYTHON_PM_CALLS}_poetry"
+	: >"${PYTHON_PM_CALLS}_poetry_argv"
 	: >"${PYTHON_PM_CALLS}_poetry_pin"
 
 	cat >"$PYTHON_PM_FAKEPY" <<'PY'
@@ -101,6 +105,10 @@ PIPENV
 	env | grep '^VIRTUALENV_' | LC_ALL=C sort | sed 's/^/ /' | tr -d '\n'
 	printf '\n'
 } >>"${PYTHON_PM_CALLS}_poetry"
+{
+	printf '<%s>' "$@"
+	printf '\n'
+} >>"${PYTHON_PM_CALLS}_poetry_argv"
 project=""
 args=()
 while [[ $# -gt 0 ]]; do
@@ -120,7 +128,7 @@ make_venv() {
 }
 case "${args[*]}" in
 "check --lock") exit "${MOCK_CHECK_EXIT:-0}" ;;
-sync) make_venv ;;
+sync | "sync --extras "*) make_venv ;;
 "env info --path")
 	make_venv
 	echo "${MOCK_POETRY_VENV:-$venv}"
@@ -164,7 +172,7 @@ UV
 }
 
 # Print the recorded calls of one stub (uv, pipenv, pipenv_exe, pipenv_pin,
-# poetry, poetry_pin).
+# poetry, poetry_argv, poetry_pin).
 python_pm_calls() {
 	cat "${PYTHON_PM_CALLS}_$1"
 }

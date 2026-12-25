@@ -79,7 +79,7 @@ _installed() {
 	: >"$GITHUB_OUTPUT"
 }
 
-@test "setup-python poetry validate: poetry passes, cache modes are allowed, extras are not" {
+@test "setup-python poetry validate: poetry passes with every cache mode and with extra names" {
 	local mode extras
 	for mode in read-write restore-only off; do
 		: >"$GITHUB_OUTPUT"
@@ -88,25 +88,143 @@ _installed() {
 		run cat "$GITHUB_OUTPUT"
 		assert_output "package-manager=poetry"
 	done
-	for extras in dev " , " " " ","; do
+	for extras in dev "dev,test" " dev , test " "A1" "postgres-binary,my_extra,v1.2"; do
+		: >"$GITHUB_OUTPUT"
+		CACHE_MODE=read-write EXTRAS="$extras" _setup_step validate
+		assert_success
+		run cat "$GITHUB_OUTPUT"
+		assert_output "package-manager=poetry"
+	done
+	run python_pm_calls uv
+	assert_output ""
+}
+
+# Every value Poetry must never see: an empty element, a flag, a name with a
+# character outside extra names (a non-ASCII letter included), or one that
+# does not start and end with a letter or digit.
+# shellcheck disable=SC2016 # the command substitution is data, never expanded
+BAD_EXTRAS=(" , " " " "," "dev," ",dev" "dev,,test" "-E" "--all-extras"
+	"--directory=/tmp" "dev,-x" "dev test" "dev;id" 'dev$(id)' "dev/../x" "dev=1"
+	".dev" "dev." "_dev" "dev-" "dev[x]" $'d\303\251v')
+
+# One value per kind (flag, whitespace, empty element, metacharacter,
+# non-ASCII) for the other steps: the validate test covers the whole table,
+# and each extra spawn costs time under kcov.
+# shellcheck disable=SC2016 # the command substitution is data, never expanded
+BAD_EXTRAS_SAMPLE=("-E" "dev test" "dev,,test" 'dev$(id)' $'d\303\251v')
+
+@test "setup-python poetry validate: an empty element, a flag or an invalid name exits 2 with no output" {
+	local extras
+	for extras in "${BAD_EXTRAS[@]}"; do
 		: >"$GITHUB_OUTPUT"
 		CACHE_MODE=read-write EXTRAS="$extras" _setup_step validate
 		assert_failure 2
-		assert_output --partial "install-extras is uv-only; with package-manager: poetry"
+		assert_output --partial "::error title=Invalid extras::"
 		run cat "$GITHUB_OUTPUT"
 		assert_output ""
 	done
+	CACHE_MODE=read-write EXTRAS=$'dev\ntest' _setup_step validate
+	assert_failure 2
+	assert_output --partial "is not an extra name"
+	CACHE_MODE=read-write EXTRAS="dev,," _setup_step validate
+	assert_output --partial "extras has an empty element"
+	assert_output --partial "with package-manager: poetry name each extra once"
+	run python_pm_calls uv
+	assert_output ""
 }
 
-@test "setup-python poetry: blank extras fail the deps step before any install" {
+@test "setup-python poetry: invalid extras fail the deps and pm-cache steps before any download" {
 	_lock
-	EXTRAS=" , " _setup_step deps
-	assert_failure 2
-	assert_output --partial "install-extras is uv-only"
+	local extras step
+	for extras in "${BAD_EXTRAS_SAMPLE[@]}"; do
+		for step in deps pm-cache; do
+			EXTRAS="$extras" CACHE=true CACHE_MODE=read-write PLATFORM=Linux-X64-ubuntu24 \
+				RESOLVED_PYTHON_VERSION=3.12.9 _setup_step "$step"
+			assert_failure 2
+			assert_output --partial "::error title=Invalid extras::"
+		done
+	done
 	run python_pm_calls uv
 	assert_output ""
 	run python_pm_calls poetry
 	assert_output ""
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV" "$GITHUB_PATH"
+	assert_output ""
+	[[ ! -e "${RUNNER_TEMP}/lgtm-ci-poetry-cache" ]]
+}
+
+@test "setup-python poetry: extras reach poetry sync as one --extras argument per name" {
+	_lock
+	EXTRAS="postgres, my_extra,v1.2" _setup_step deps
+	assert_success
+	assert_output --partial "Installing dependencies with poetry sync --extras postgres --extras my_extra --extras v1.2..."
+	run grep -E -o '(check --lock|sync.*)$' "${PYTHON_PM_CALLS}_poetry"
+	assert_output "$(printf '%s\n' "check --lock" "sync --extras postgres --extras my_extra --extras v1.2")"
+	# Each flag and each name is its own argument, none joined by a space.
+	run grep -F '<sync>' "${PYTHON_PM_CALLS}_poetry_argv"
+	assert_output "<--no-plugins><--no-ansi><--project><${WORK_DIR}><sync><--extras><postgres><--extras><my_extra><--extras><v1.2>"
+	run grep -c '^venv-path=' "$GITHUB_OUTPUT"
+	assert_output "1"
+}
+
+@test "setup-python poetry: without extras poetry sync takes no extras argument" {
+	_lock
+	local extras
+	for extras in unset ""; do
+		: >"${PYTHON_PM_CALLS}_poetry_argv"
+		if [[ "$extras" == unset ]]; then
+			_setup_step deps
+		else
+			EXTRAS="" _setup_step deps
+		fi
+		assert_success
+		assert_output --partial "Installing dependencies with poetry sync..."
+		run grep -F '<sync>' "${PYTHON_PM_CALLS}_poetry_argv"
+		assert_output "<--no-plugins><--no-ansi><--project><${WORK_DIR}><sync>"
+	done
+}
+
+@test "pm.sh py_pm_install: a bad extra returns 2 before any download, whoever calls it" {
+	_lock
+	local name
+	for name in "-E" "--all-extras" "" "a b" "a,b"; do
+		run bash -c "cd '$WORK_DIR' && source '${PROJECT_ROOT}/scripts/ci/lib/python/pm.sh' && py_pm_install poetry dev \"\$1\"" _ "$name"
+		assert_failure 2
+		assert_output --partial "::error title=Invalid extras::"
+	done
+	run python_pm_calls uv
+	assert_output ""
+	run python_pm_calls poetry
+	assert_output ""
+}
+
+@test "pm.sh py_pm_extras: uv keeps its split, poetry is strict, pipenv refuses" {
+	local lib="${PROJECT_ROOT}/scripts/ci/lib/python/pm.sh"
+	# shellcheck disable=SC2016 # expanded by the inner shell
+	local show='source "$0" && py_pm_extras "$1" "$2" && for e in ${PY_PM_EXTRAS[@]+"${PY_PM_EXTRAS[@]}"}; do printf "<%s>" "$e"; done'
+	run bash -c "$show" "$lib" uv "dev, full,,"
+	assert_success
+	assert_output "<dev><full>"
+	run bash -c "$show" "$lib" uv " , "
+	assert_success
+	assert_output ""
+	run bash -c "$show" "$lib" poetry " dev , full "
+	assert_success
+	assert_output "<dev><full>"
+	run bash -c "$show" "$lib" poetry ""
+	assert_success
+	assert_output ""
+	run bash -c "$show" "$lib" poetry "dev, full,,"
+	assert_failure 2
+	run bash -c "$show" "$lib" uv "dev,-x"
+	assert_failure 2
+	assert_output --partial "::error title=Invalid extras::-x is not an extra name"
+	run bash -c "$show" "$lib" pipenv "dev"
+	assert_failure 2
+	assert_output --partial "::error title=Extras not supported::"
+	run bash -c "$show" "$lib" pip "dev"
+	assert_failure 2
+	assert_output --partial "Unsupported Python package manager"
 }
 
 @test "setup-python poetry: deps installs with check --lock then sync and exports the venv" {
@@ -182,6 +300,58 @@ _installed() {
 	_lock two
 	_cache_step
 	refute [ "$(grep '^key=' "$GITHUB_OUTPUT")" = "$first" ]
+}
+
+# Print the key and restore-keys the pm-cache step writes for EXTRAS=$1.
+_keys_for() {
+	: >"$GITHUB_OUTPUT"
+	EXTRAS="$1" _cache_step
+	[[ "$status" -eq 0 ]] || return 1
+	grep -E '^(key|restore-keys)=' "$GITHUB_OUTPUT"
+}
+
+@test "setup-python poetry pm-cache: an empty extras value leaves the key byte for byte as it was" {
+	_lock
+	local prefix="poetry-v1-Linux-X64-ubuntu24-${POETRY_VERSION}-3.12.9-"
+	local want
+	want="$(printf '%s\n' "key=${prefix}$(_sha256 "${WORK_DIR}/poetry.lock")" "restore-keys=${prefix}")"
+	_cache_step
+	assert_success
+	assert_equal "$(grep -E '^(key|restore-keys)=' "$GITHUB_OUTPUT")" "$want"
+	assert_equal "$(_keys_for "")" "$want"
+}
+
+@test "setup-python poetry pm-cache: extras are part of the key and of restore-keys" {
+	_lock
+	local lock default one two digest
+	lock="$(_sha256 "${WORK_DIR}/poetry.lock")"
+	default="$(_keys_for "")"
+	one="$(_keys_for "postgres")"
+	two="$(_keys_for "postgres,redis")"
+	refute [ "$one" = "$default" ]
+	refute [ "$two" = "$default" ]
+	refute [ "$one" = "$two" ]
+	# The names are hashed in normalised form, one per line, sorted.
+	digest="$(printf 'postgres\nredis\n' >"${BATS_TEST_TMPDIR}/names" && _sha256 "${BATS_TEST_TMPDIR}/names")"
+	local base="poetry-v1-Linux-X64-ubuntu24-${POETRY_VERSION}-3.12.9"
+	assert_equal "$two" "$(printf '%s\n' "key=${base}_extras-${digest}-${lock}" "restore-keys=${base}_extras-${digest}-")"
+	# The default restore prefix ends in "-" after the Python version, so it
+	# never matches an entry saved with extras, and the reverse.
+	[[ "${two#key=}" != "${base}-"* ]]
+	[[ "${default#key=}" != "${base}_extras-"* ]]
+}
+
+@test "setup-python poetry pm-cache: one set of extras has one key, whatever its order or spelling" {
+	_lock
+	local want
+	want="$(_keys_for "my-extra,postgres")"
+	local extras
+	for extras in "postgres,my-extra" " postgres , my-extra " "Postgres,My_Extra" \
+		"my.extra,postgres,MY--EXTRA"; do
+		assert_equal "$(_keys_for "$extras")" "$want"
+	done
+	refute [ "$(_keys_for "my-extra")" = "$want" ]
+	refute [ "$(_keys_for "myextra,postgres")" = "$want" ]
 }
 
 @test "setup-python poetry pm-cache: restore-only never saves; off, no lock or cache false skip" {

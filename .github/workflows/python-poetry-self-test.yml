@@ -8,6 +8,11 @@ name: Self-test - Python with Poetry
 # in a subdirectory, next to a competing Pipfile it must never install
 # from. One call collects coverage behind a threshold and publishes the PR
 # summary; the other runs two Python versions with cache-mode restore-only.
+# The coverage call installs the fixture's extra "ordering" through extras
+# (#2004) and runs the whole suite, one test of which imports the extra's
+# package; the matrix call names no extra and runs only the test that does
+# not need it, so both the extras and the default install and cache key run
+# on a hosted runner.
 # A push to main saves the Poetry download cache, so later pull requests
 # restore it warm. A red suite, a plugin missing from the lockfile and
 # rejected inputs are covered by
@@ -61,6 +66,7 @@ jobs:
     with:
       job-name: "Poetry Self-Test"
       package-manager: poetry
+      extras: ordering
       working-directory: tests/fixtures/python-pm/poetry-consumer
       test-path: tests
       coverage: true
@@ -82,7 +88,8 @@ jobs:
       python-versions: "3.12,3.13"
       cache-mode: restore-only
       working-directory: tests/fixtures/python-pm/poetry-consumer
-      test-path: tests
+      # No extras: the one suite that does not import the extra's package.
+      test-path: tests/test_poetry_consumer.py
       publish-test-summary: false
       artifact-prefix: poetry_matrix
       timeout-minutes: 15

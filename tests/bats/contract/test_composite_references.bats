@@ -539,7 +539,7 @@ from pathlib import Path
 p = Path(sys.argv[1])
 s = p.read_text()
 old = (
-    "STEP: deps\n        EXTRAS: \"\"\n"
+    "STEP: deps\n        EXTRAS: ${{ inputs.install-extras }}\n"
     "        PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}\n"
     "        PYTHON_VERSION: ${{ inputs.python-version }}\n"
     "      run: bash \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh\""
@@ -625,12 +625,47 @@ PY
 @test "composite actions: inlined-setup check flags a changed setup-python default" {
 	require_python_yaml
 	_copy_setup_actions
+	# cache-mode is an input run-pytest lacks, so its default is inlined.
+	sed -i.bak '/^  cache-mode:/,/^  [a-z]/ s/default: "read-write"/default: "off"/' "$SETUP"
+	run grep -c 'default: "off"' "$SETUP"
+	assert_output "1"
+	run _inlined_setup_python_check "$SETUP" "$PYTEST"
+	assert_equal "$status" 1
+	assert_output --partial "CACHE_MODE"
+}
+
+@test "composite actions: inlined-setup check flags install-extras defaults that differ (#2004)" {
+	require_python_yaml
+	_copy_setup_actions
+	# Both actions declare install-extras, so run-pytest forwards its own
+	# input and the two defaults must agree.
 	sed -i.bak '/^  install-extras:/,/^  [a-z]/ s/default: ""/default: "dev"/' "$SETUP"
 	run grep -c 'default: "dev"' "$SETUP"
 	assert_output "1"
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output --partial "EXTRAS"
+	assert_output "input install-extras: setup-python defaults to 'dev', run-pytest to ''"
+}
+
+@test "composite actions: inlined-setup check flags extras that run-pytest stops forwarding (#2004)" {
+	require_python_yaml
+	local step
+	for step in validate pm-cache deps; do
+		_copy_setup_actions
+		"$PY" - "$PYTEST" "$step" <<'PY'
+import sys
+from pathlib import Path
+p, step = Path(sys.argv[1]), sys.argv[2]
+lines = p.read_text().splitlines(keepends=True)
+start = next(i for i, l in enumerate(lines) if l.strip() == f"STEP: {step}")
+end = next(i for i in range(start, len(lines)) if "EXTRAS:" in lines[i])
+lines[end] = lines[end].replace("${{ inputs.install-extras }}", '""')
+p.write_text("".join(lines))
+PY
+		run _inlined_setup_python_check "$SETUP" "$PYTEST"
+		assert_equal "$status" 1
+		assert_output --partial "'EXTRAS': '\${{ inputs.install-extras }}'"
+	done
 }
 
 # Rewrite a copied action with a Python snippet: $1 file, $2 old, $3 new.

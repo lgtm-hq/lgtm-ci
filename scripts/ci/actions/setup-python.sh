@@ -14,21 +14,26 @@
 #   PYTHON_PACKAGE_MANAGER - uv (default; also when empty), pipenv or poetry; checked
 #                            before any step runs (scripts/ci/lib/python/pm.sh,
 #                            #1972)
-#   EXTRAS - Comma-separated uv extras to install (deps step, e.g. "dev,full");
-#            uv only, any non-empty value (even " , ") fails under any other
-#            manager
+#   EXTRAS - Comma-separated extras of the project to install (validate,
+#            pm-cache and deps steps, e.g. "dev,full"): uv sync --extra or
+#            poetry sync --extras, one per name. Every name is checked
+#            (py_pm_extras in pm.sh); under poetry an empty element fails
+#            too, and under pipenv any non-empty value (even " , ") does
 #   CACHE_HIT - Whether actions/cache restored the exact primary key (prune step)
 #   CACHE_OS, CACHE_ARCH - Runner OS and architecture for the cache (python-install)
 #
 # The validate step runs first, before any download: the selector, then
-# EXTRAS (uv only) and CACHE_MODE (read-write, restore-only or off; the
-# last two need pipenv or poetry, since uv's cache has no modes). It exits
-# 2 on any other value and writes the output package-manager.
+# EXTRAS and CACHE_MODE (read-write, restore-only or off; the last two
+# need pipenv or poetry, since uv's cache has no modes). It exits 2 on any
+# other value and writes the output package-manager.
 #
 # The pm-cache step (pipenv and poetry) keys the download cache at
 # py_pm_cache_dir: <manager>-v1-<PLATFORM>-<manager version>-
-# <RESOLVED_PYTHON_VERSION>-<sha256 of Pipfile.lock or poetry.lock>. It
-# writes the outputs path, key, restore-keys (the key prefix with
+# <RESOLVED_PYTHON_VERSION>-<sha256 of Pipfile.lock or poetry.lock>. With
+# extras the Python version is followed by _extras-<sha256 of the names>
+# (py_pm_extras_key), so installs that differ in extras never share an
+# entry, by exact key or by restore-keys; without them the key is as it
+# was. It writes the outputs path, key, restore-keys (the key prefix with
 # cache-mode read-write, else empty) and save (true when CACHE_MODE is
 # read-write and INSTALL_DEPENDENCIES is true). Before writing them it
 # checks the directory (a symlink at it or at a subdirectory pm.sh uses
@@ -50,7 +55,8 @@
 # --check` in its own CI).
 #
 # Under pipenv the deps step runs `pipenv verify` and `pipenv sync --dev`,
-# under poetry `poetry check --lock` and `poetry sync`, into a venv in the
+# under poetry `poetry check --lock` and `poetry sync` (with `--extras
+# NAME` per extra), into a venv in the
 # job's private state directory under RUNNER_TEMP
 # (pm.sh), exports that directory as LGTM_CI_PYTHON_PM_HOME for
 # run-pytest, puts the venv on the job's PATH as VIRTUAL_ENV, and writes
@@ -70,19 +76,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
 : "${STEP:?STEP is required}"
 PY_PM="$(py_pm_validate)" || exit $?
 
-# Exit 2 when EXTRAS is non-empty under a manager other than uv; blanks and
-# commas count, so a mistyped value never passes as no extras.
-reject_extras() {
-	if [[ "$PY_PM" != "uv" && -n "${EXTRAS}" ]]; then
-		echo "::error title=Extras not supported::install-extras is uv-only; with package-manager: ${PY_PM} put the packages in the lockfile instead" >&2
-		exit 2
-	fi
+# Split EXTRAS into PY_PM_EXTRAS, or exit 2 on a value the manager cannot
+# install (pm.sh). The validate, pm-cache and deps steps all run it, so
+# none of them trusts another to have checked.
+parse_extras() {
+	py_pm_extras "$PY_PM" "${EXTRAS:-}" || exit $?
 }
 
 case "$STEP" in
 validate)
-	: "${EXTRAS:=}"
-	reject_extras
+	parse_extras
 	case "${CACHE_MODE-read-write}" in
 	read-write) ;;
 	restore-only | off)
@@ -104,6 +107,7 @@ pm-cache)
 		echo "pm-cache: uv uses its own cache step" >&2
 		exit 2
 	fi
+	parse_extras
 	if [[ "${CACHE:-}" != "true" || "${CACHE_MODE:-}" == "off" ]]; then
 		echo "${PY_PM} cache off"
 		exit 0
@@ -117,7 +121,8 @@ pm-cache)
 		echo "::warning title=${PY_PM} cache skipped::No $(py_pm_lockfile "$PY_PM") in working-directory; the ${PY_PM} cache is skipped"
 		exit 0
 	fi
-	prefix="$(py_pm_cache_prefix "$PY_PM")-${PLATFORM}-$(py_pm_tool_version "$PY_PM")-${RESOLVED_PYTHON_VERSION}-"
+	extras_part="$(py_pm_extras_key ${PY_PM_EXTRAS[@]+"${PY_PM_EXTRAS[@]}"})"
+	prefix="$(py_pm_cache_prefix "$PY_PM")-${PLATFORM}-$(py_pm_tool_version "$PY_PM")-${RESOLVED_PYTHON_VERSION}${extras_part}-"
 	save=false
 	if [[ "$CACHE_MODE" == "read-write" && "${INSTALL_DEPENDENCIES:-}" == "true" ]]; then
 		save=true
@@ -190,10 +195,9 @@ python-version)
 	;;
 
 deps)
-	: "${EXTRAS:=}"
+	parse_extras
 	if [[ "$PY_PM" != "uv" ]]; then
-		reject_extras
-		py_pm_install "$PY_PM"
+		py_pm_install "$PY_PM" ${PY_PM_EXTRAS[@]+"${PY_PM_EXTRAS[@]}"}
 		# run-pytest finds this project's venv through the private state
 		# directory, never through VIRTUAL_ENV.
 		set_github_env LGTM_CI_PYTHON_PM_HOME "$LGTM_CI_PYTHON_PM_HOME"
@@ -231,16 +235,11 @@ deps)
 			uv lock
 		fi
 		echo "Installing dependencies with uv sync --frozen..."
-		if [[ -n "$EXTRAS" ]]; then
-			# Convert comma-separated extras to multiple --extra flags
+		if ((${#PY_PM_EXTRAS[@]} > 0)); then
+			# One --extra per name py_pm_extras split and checked.
 			UV_ARGS=()
-			IFS=',' read -ra EXTRA_ARRAY <<<"$EXTRAS"
-			for extra in "${EXTRA_ARRAY[@]}"; do
-				# Trim whitespace and skip empty values
-				trimmed="${extra// /}"
-				if [[ -n "$trimmed" ]]; then
-					UV_ARGS+=("--extra" "$trimmed")
-				fi
+			for extra in "${PY_PM_EXTRAS[@]}"; do
+				UV_ARGS+=("--extra" "$extra")
 			done
 			uv sync --frozen "${UV_ARGS[@]}"
 		else

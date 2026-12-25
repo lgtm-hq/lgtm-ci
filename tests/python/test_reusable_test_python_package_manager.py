@@ -331,6 +331,23 @@ def test_selector_reaches_only_the_pipenv_and_poetry_steps() -> None:
         assert_that(by_name[name]["env"]).does_not_contain_key(
             "PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"
         )
+    # The extras input reaches the cache key and both installs (#2004), and
+    # no other step of the job.
+    reads_extras = {
+        step["name"]: step["env"]["EXTRAS"]
+        for step in workflow["jobs"]["test"]["steps"]
+        if "EXTRAS" in step.get("env", {})
+    }
+    assert_that(reads_extras).is_equal_to(
+        dict.fromkeys(
+            (
+                "Resolve Pipenv or Poetry cache key",
+                "Install dependencies",
+                "Install Pipenv or Poetry dependencies",
+            ),
+            "${{ inputs.extras }}",
+        )
+    )
 
 
 @pytest.mark.parametrize("skip", ["true", "false"])
@@ -361,16 +378,27 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
         ({"package-manager": " "}, 2, "Unsupported Python package manager"),
         ({"package-manager": "POETRY"}, 2, "Unsupported Python package manager"),
         ({"package-manager": "PIPENV"}, 2, "Unsupported Python package manager"),
-        ({"package-manager": "pipenv", "extras": "test"}, 2, "install-extras is uv"),
+        ({"package-manager": "pipenv", "extras": "test"}, 2, "entry in the Pipfile"),
         ({"package-manager": "pipenv", "cache-mode": "rw"}, 2, "cache-mode must be"),
         ({"package-manager": "uv", "cache-mode": "off"}, 2, "omit cache-mode for uv"),
         ({"cache-mode": ""}, 2, "cache-mode must be"),
         ({"package-manager": ""}, 2, "package-manager is empty"),
-        ({"package-manager": "pipenv", "extras": " , "}, 2, "install-extras is uv"),
-        ({"package-manager": "pipenv", "extras": " "}, 2, "install-extras is uv"),
+        ({"package-manager": "pipenv", "extras": " , "}, 2, "pipenv takes no extras"),
+        ({"package-manager": "pipenv", "extras": " "}, 2, "pipenv takes no extras"),
         ({}, 0, "package-manager=uv"),
         ({"extras": "test"}, 0, "package-manager=uv"),
         ({"extras": " , "}, 0, "package-manager=uv"),
+        ({"extras": "dev, full,,"}, 0, "package-manager=uv"),
+        ({"extras": "--index-url=https://x.invalid"}, 2, "is not an extra name"),
+        ({"extras": "dev,-x"}, 2, "-x is not an extra name"),
+        ({"package-manager": "poetry", "extras": "test"}, 0, "=poetry"),
+        ({"package-manager": "poetry", "extras": " a , b_c.d-e "}, 0, "=poetry"),
+        ({"package-manager": "poetry", "extras": " , "}, 2, "an empty element"),
+        ({"package-manager": "poetry", "extras": "test,"}, 2, "an empty element"),
+        ({"package-manager": "poetry", "extras": "-E"}, 2, "is not an extra name"),
+        ({"package-manager": "poetry", "extras": "--all-extras"}, 2, "Invalid extras"),
+        ({"package-manager": "poetry", "extras": "a b"}, 2, "is not an extra name"),
+        ({"package-manager": "poetry", "extras": "a;id"}, 2, "is not an extra name"),
         ({"package-manager": "pipenv"}, 0, "package-manager=pipenv"),
         ({"package-manager": "pipenv", "cache-mode": "off"}, 0, "=pipenv"),
         ({"package-manager": "pipenv", "cache-mode": "restore-only"}, 0, "=pipenv"),

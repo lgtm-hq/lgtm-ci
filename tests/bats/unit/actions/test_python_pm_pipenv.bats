@@ -80,10 +80,19 @@ _installed() {
 
 @test "setup-python pipenv: non-empty extras fail fast instead of being ignored" {
 	_lock
-	EXTRAS="dev" _setup_step deps
-	assert_failure 2
-	assert_output --partial "install-extras is uv-only"
+	local step
+	for step in deps pm-cache; do
+		EXTRAS="dev" CACHE=true CACHE_MODE=read-write PLATFORM=Linux-X64-ubuntu24 \
+			RESOLVED_PYTHON_VERSION=3.12.9 _setup_step "$step"
+		assert_failure 2
+		assert_output --partial "::error title=Extras not supported::package-manager: pipenv takes no extras"
+		assert_output --partial "Declare the extra on the dependency's entry in the Pipfile"
+	done
 	run python_pm_calls uv
+	assert_output ""
+	run python_pm_calls pipenv
+	assert_output ""
+	run cat "$GITHUB_OUTPUT" "$GITHUB_ENV" "$GITHUB_PATH"
 	assert_output ""
 }
 
@@ -91,9 +100,20 @@ _installed() {
 	_lock
 	EXTRAS=" , " _setup_step deps
 	assert_failure 2
-	assert_output --partial "install-extras is uv-only"
+	assert_output --partial "pipenv takes no extras"
 	EXTRAS="" _setup_step deps
 	assert_success
+}
+
+@test "pm.sh py_pm_install: pipenv with an extra returns 2 before any download" {
+	_lock
+	run bash -c "cd '$WORK_DIR' && source '${PROJECT_ROOT}/scripts/ci/lib/python/pm.sh' && py_pm_install pipenv dev"
+	assert_failure 2
+	assert_output --partial "::error title=Extras not supported::"
+	run python_pm_calls uv
+	assert_output ""
+	run python_pm_calls pipenv
+	assert_output ""
 }
 
 @test "setup-python pipenv: deps installs with verify then sync --dev and exports the venv" {

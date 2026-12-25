@@ -6,7 +6,8 @@
 # Usage:
 #   source "$(dirname "${BASH_SOURCE[0]}")/../lib/python/pm.sh"
 #   manager=$(py_pm_validate) || exit $?
-#   py_pm_install "$manager"
+#   py_pm_extras "$manager" "$EXTRAS" || exit $?
+#   py_pm_install "$manager" ${PY_PM_EXTRAS[@]+"${PY_PM_EXTRAS[@]}"}
 #   py_pm_has "$manager" pytest_cov || die "add pytest-cov to the lockfile"
 #   py_pm_exec "$manager" pytest tests
 #
@@ -24,8 +25,15 @@
 #           exec    <venv>/bin/<bin>, never `pipenv run`
 #   poetry  install poetry env use, poetry check --lock, then poetry sync
 #           (main and every non-optional group, the project itself
-#           included; poetry.lock is never rewritten)
+#           included; poetry.lock is never rewritten), with one
+#           --extras NAME per requested extra (#2004)
 #           exec    <venv>/bin/<bin>, never `poetry run`
+#
+# Extras (py_pm_extras) are the project's own optional dependency sets
+# (PEP 508 extras), which uv and Poetry install and Pipenv cannot: pipenv
+# sync has no extras flag, so a non-empty value fails there. Every name is
+# checked before any download and reaches the manager as its own quoted
+# array element, never as a string a flag could hide in.
 #
 # uv's install stays in setup-python.sh's deps step, where the #1021
 # contract test pins it; py_pm_install handles every other manager.
@@ -169,6 +177,98 @@ py_pm_require() {
 	fi
 	echo "::error title=${name} lockfile missing::${msg}" >&2
 	return 2
+}
+
+# Internal: true when NAME is a PEP 508 extra name: ASCII letters, digits,
+# ".", "_" and "-", starting and ending with a letter or digit, so it is
+# never empty and never reads as a flag.
+_py_pm_extra_ok() {
+	local LC_ALL=C
+	[[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]]
+}
+
+# Internal: fail (2) when MANAGER cannot install the extras NAME...: any
+# name at all under pipenv, an empty or invalid one under uv or poetry.
+# Usage: _py_pm_extras_ok MANAGER [NAME...]
+_py_pm_extras_ok() {
+	local manager="$1" name shown
+	shift
+	(($# > 0)) || return 0
+	if [[ "$manager" == pipenv ]]; then
+		echo "::error title=Extras not supported::package-manager: pipenv takes no extras: pipenv sync has no extras flag. Declare the extra on the dependency's entry in the Pipfile (requests = {version = \"*\", extras = [\"socks\"]}), run pipenv lock, and leave extras empty" >&2
+		return 2
+	fi
+	for name in "$@"; do
+		if [[ -z "$name" ]]; then
+			echo "::error title=Invalid extras::extras has an empty element (a leading, trailing or doubled comma, or only blanks); with package-manager: ${manager} name each extra once, separated by commas" >&2
+			return 2
+		fi
+		if ! _py_pm_extra_ok "$name"; then
+			shown="$(printf '%q' "$name")"
+			printf '::error title=Invalid extras::%s is not an extra name: use letters, digits, ".", "_" and "-", starting and ending with a letter or digit\n' "${shown//%/%25}" >&2
+			return 2
+		fi
+	done
+}
+
+# Split the comma-separated extras VALUE into the array PY_PM_EXTRAS and
+# check every name, before any download. Returns 2 on a value the manager
+# cannot install. Run it in the current shell, not in $(...).
+#   uv      read as its deps step always read it, so no existing caller
+#           changes: the first line only, spaces removed, blank elements
+#           skipped ("dev, full,," is dev and full)
+#   poetry  spaces around a name are dropped; an empty element (" , ", a
+#           trailing comma) fails, so a mistyped value never passes as no
+#           extras
+#   pipenv  any non-empty value fails, blanks and commas included
+# Usage: py_pm_extras MANAGER VALUE
+py_pm_extras() {
+	local manager="${1:?py_pm_extras: manager required}" value="${2-}" item rest
+	local -a items=()
+	PY_PM_EXTRAS=()
+	manager="$(py_pm_validate "$manager")" || return $?
+	[[ -n "$value" ]] || return 0
+	case "$manager" in
+	pipenv)
+		_py_pm_extras_ok "$manager" "$value"
+		return
+		;;
+	uv)
+		IFS=',' read -ra items <<<"$value"
+		for item in ${items[@]+"${items[@]}"}; do
+			item="${item// /}"
+			[[ -z "$item" ]] || PY_PM_EXTRAS+=("$item")
+		done
+		;;
+	*)
+		rest="${value},"
+		while [[ -n "$rest" ]]; do
+			item="${rest%%,*}"
+			rest="${rest#*,}"
+			item="${item#"${item%%[! ]*}"}"
+			PY_PM_EXTRAS+=("${item%"${item##*[! ]}"}")
+		done
+		;;
+	esac
+	if ! _py_pm_extras_ok "$manager" ${PY_PM_EXTRAS[@]+"${PY_PM_EXTRAS[@]}"}; then
+		PY_PM_EXTRAS=()
+		return 2
+	fi
+}
+
+# Print the part extras NAME... add to a manager's cache key: nothing
+# without a name, so the key keeps its bytes, else "_extras-" and the sha256
+# of the names in normalised form (PEP 685: lower case, runs of ".", "_" and
+# "-" as one "-"), sorted and without duplicates. Two spellings or orders of
+# one set share an entry; two different sets never do.
+# Usage: part=$(py_pm_extras_key [NAME...])
+py_pm_extras_key() {
+	(($# > 0)) || return 0
+	local names
+	names="$(printf '%s\n' "$@" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -E 's/[._-]+/-/g' | LC_ALL=C sort -u)" || return 1
+	local digest
+	digest="$(printf '%s\n' "$names" | _py_pm_sha256)" || return 1
+	printf '_extras-%s\n' "$digest"
 }
 
 # Print the lockfile that keys a manager's dependency cache.
@@ -552,12 +652,18 @@ _py_pm_record() {
 
 # Install the project's locked dependencies at $PWD and set PY_PM_VENV to
 # the environment they went into. Not for uv (see the top of this file).
-# Usage: py_pm_install MANAGER
+# Each EXTRA is one extra of the project to install as well (poetry only;
+# py_pm_extras builds the list). The names are checked here again, before
+# any download, and a pipenv install with one returns 2.
+# Usage: py_pm_install MANAGER [EXTRA...]
 py_pm_install() {
-	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp
+	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp extra
+	local label="poetry sync"
+	local -a extras=("${@:2}") sync_args=()
 	case "$manager" in
 	pipenv | poetry)
 		_PY_PM_NAME="$(_py_pm_display "$manager")"
+		_py_pm_extras_ok "$manager" ${extras[@]+"${extras[@]}"} || return $?
 		py_pm_require "$manager" || return $?
 		[[ "$manager" != pipenv ]] || _py_pm_reject_venv_pointer || return $?
 		_py_pm_home || return 1
@@ -577,8 +683,13 @@ py_pm_install() {
 			_py_pm_poetry env use "$py" || return 1
 			echo "Checking poetry.lock against pyproject.toml with poetry check --lock..."
 			_py_pm_poetry check --lock || return 1
-			echo "Installing dependencies with poetry sync..."
-			_py_pm_poetry sync || return 1
+			# One --extras per name, each its own array element.
+			for extra in ${extras[@]+"${extras[@]}"}; do
+				sync_args+=(--extras "$extra")
+			done
+			((${#sync_args[@]} == 0)) || label+=" ${sync_args[*]}"
+			echo "Installing dependencies with ${label}..."
+			_py_pm_poetry sync ${sync_args[@]+"${sync_args[@]}"} || return 1
 			venv="$(_py_pm_poetry env info --path)" || return 1
 		fi
 		PY_PM_VENV="$(_py_pm_owned_venv "$venv")" || return 1
