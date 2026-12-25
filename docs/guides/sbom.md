@@ -20,6 +20,12 @@ archive against the [committed SHA-256](../contract/supplier-pins.md) for the
 runner platform, and record the version in the job summary. A missing pin or
 checksum mismatch stops the job before generation or signing.
 
+A directory SBOM never includes `.lgtm-ci-tooling`, lgtm-ci's own checkout in
+your workspace: both modes move it to `$RUNNER_TEMP` while Syft scans, then put
+it back. Your `.syft.yaml` applies as usual. A `target` inside
+`.lgtm-ci-tooling` fails. Releases `v0.14.0` to `v0.129.0` did include it, so
+regenerate release SBOMs published with those versions.
+
 **Breaking (#480):** `fail-on-severity` previously defaulted to `""` (advisory
 only). Callers that must keep advisory-only behavior should pass
 `fail-on-severity: ""` or `none`.

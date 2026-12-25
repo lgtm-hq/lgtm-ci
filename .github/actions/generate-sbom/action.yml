@@ -64,6 +64,16 @@ runs:
       shell: bash
       run: $SCRIPTS_DIR/ci/actions/prime-syft-tool-cache.sh
 
+    # lgtm-ci's own checkout is not part of the caller's software (#1999).
+    - name: Move lgtm-ci tooling out of the scan target
+      id: tooling
+      shell: bash
+      env:
+        STEP: hide
+        TARGET: ${{ inputs.target }}
+        TARGET_TYPE: ${{ inputs.target-type }}
+      run: $SCRIPTS_DIR/ci/actions/move-sbom-tooling.sh
+
     - name: Generate SBOM
       id: generate
       # Pinned to SHA for supply chain security
@@ -80,6 +90,16 @@ runs:
         upload-artifact: ${{ inputs.upload-artifact }}
         artifact-name: ${{ inputs.artifact-name }}
         upload-release-assets: ${{ inputs.upload-release-assets }}
+
+    # Before any step that uses the tooling again. The script is the copy the
+    # move step left outside the checkout.
+    - name: Restore lgtm-ci tooling
+      if: always() && steps.tooling.outputs.aside != ''
+      shell: bash
+      env:
+        STEP: restore
+        TOOLING_ASIDE: ${{ steps.tooling.outputs.aside }}
+      run: bash "${RUNNER_TEMP}/move-sbom-tooling.sh"
 
     - name: Generate summary
       if: inputs.output-file != ''

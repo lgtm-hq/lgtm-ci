@@ -263,9 +263,10 @@ second command or command substitution. Its shape is
       rejected;
   - a staged copy listed in `STAGED_COPIES` in
     `scripts/ci/quality/inline_shell_rules.py`, with its tested source. Today
-    that is `${RUNNER_TEMP}/check-tooling-ref-divergence.sh`, which
+    those are `${RUNNER_TEMP}/check-tooling-ref-divergence.sh`, which
     `checkout-and-harden` copies out of its bootstrap checkout before the
-    tooling it judges is on disk.
+    tooling it judges is on disk, and `${RUNNER_TEMP}/move-sbom-tooling.sh`,
+    which `generate-sbom` leaves there to restore the checkout it moved.
 
 A named file must exist and be a regular file, and no part of its path may
 be a symbolic link: a link under `scripts/` could point anywhere. There are no

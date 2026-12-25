@@ -28,6 +28,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
 source "$SCRIPT_DIR/../lib/actions.sh"
+# shellcheck source=move-sbom-tooling.sh
+source "$SCRIPT_DIR/move-sbom-tooling.sh"
 
 # Parse FORMATS into canonical Syft format names (one per line).
 # Usage: parse_sbom_format_list "spdx-json, cyclonedx-json"
@@ -125,6 +127,10 @@ generate)
 		log_error "Unsupported target type: ${TARGET_TYPE}"
 		exit 1
 	fi
+
+	# lgtm-ci's own checkout is not part of the caller's software (#1999).
+	sbom_tooling_hide "${TARGET}" "${TARGET_TYPE}"
+	trap 'sbom_tooling_restore "${SBOM_TOOLING_ASIDE}"' EXIT
 
 	generated=()
 	for format in "${format_list[@]}"; do
