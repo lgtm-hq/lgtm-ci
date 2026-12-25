@@ -239,7 +239,7 @@ def test_env_message_names_the_list(tree: Tree) -> None:
 
     assert_that(tree.findings()).contains(
         "may not set `MY_SETTING`: only the names on the reviewed list may reach "
-        "the tooling App mint; if this one is safe, add it with its reason to "
+        "an App token mint; if this one is safe, add it with its reason to "
         "ENV_KEYS in scripts/ci/quality/tooling_app_ambient.py",
     )
 

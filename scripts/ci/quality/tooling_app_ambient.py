@@ -3,7 +3,8 @@
 """What reaches the tooling App mint besides its own ``with:`` (#1622).
 
 Used by ``tooling_app_credential.py`` for a reusable that takes the tooling
-App credential. The minting action, ``actions/create-github-app-token`` at the
+App credential; ``app_mint_ambient.py`` applies parts of it to every App mint
+(#1630). The minting action, ``actions/create-github-app-token`` at the
 pinned commit, reads its inputs from the process environment: every variable
 whose name starts with ``INPUT_PERMISSION-`` becomes a requested permission
 (``lib/get-permissions-from-inputs.js``). The check step before it is a bash
@@ -149,6 +150,10 @@ ENV_KEYS = {
     "AI_REVIEW_AUTH": "ai-review: auth mode chosen from inputs, vars or defaults",
     "AI_REVIEW_AUTH_SOURCE": "ai-review: where the auth mode came from",
     "LINTRO_IMAGE": "lint and audit jobs: the pinned lintro image input",
+    # external-consumer-canary.yml (#1630): numbers its own scripts read.
+    "CANARY_NEVER_STARTED_PRUNE_HOURS": "canary: age at which a stale ref is pruned",
+    "CANARY_SWEEP_MAX_REFS": "canary: refs one sweep may visit",
+    "CANARY_SWEEP_BUDGET_SECONDS": "canary: time one sweep may take",
 }
 
 # Actions that may run before the mint, by name; the pin is not written here
@@ -338,8 +343,8 @@ def check_env(check: Workflow, where: str, env: Node, listed: bool) -> None:
         check.fail(
             env.line,
             "app",
-            f"{where} must be a mapping in a reusable that takes the tooling App "
-            "credential; an expression could hand the mint an INPUT_ variable",
+            f"{where} must be a mapping in a workflow that mints an App token; "
+            "an expression could hand the mint an INPUT_ variable",
         )
         return
     for key, _ in env.pairs:
@@ -349,7 +354,7 @@ def check_env(check: Workflow, where: str, env: Node, listed: bool) -> None:
         if not listed and name and not refused_key(name):
             continue
         rule = (
-            "only the names on the reviewed list may reach the tooling App mint; "
+            "only the names on the reviewed list may reach an App token mint; "
             f"if this one is safe, add it with its reason to ENV_KEYS in {THIS_FILE}"
             if listed
             else "only plain upper-case names off the loader list may be set"
@@ -376,8 +381,8 @@ def check_defaults(check: Workflow) -> None:
             check.fail(
                 run.line,
                 "app",
-                f"{label} sets `defaults.run` in a reusable that takes the tooling "
-                "App credential; it would change the shell of a step before the mint",
+                f"{label} sets `defaults.run` in a workflow that mints an App "
+                "token; it would change the shell of a step before the mint",
             )
 
 

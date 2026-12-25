@@ -143,9 +143,10 @@ jobs:
     other name is refused, so a new one is one reviewed edit. Today the list
     is `LGTM_CI_EGRESS_PRESETS`, the two `LGTM_CI_EGRESS_RESULTS_STORAGE*`
     values beside it, the three `LGTM_CI_TOOLING_APP_*` variables,
-    `GIT_DEPS_TOKEN_PRESENT`, the four `AI_REVIEW_*` choices and
-    `LINTRO_IMAGE`. A deny-list cannot keep up: git reads its configuration
-    from the environment (`GIT_CONFIG_*`, `GIT_CONFIG_GLOBAL`) and runs
+    `GIT_DEPS_TOKEN_PRESENT`, the four `AI_REVIEW_*` choices,
+    `LINTRO_IMAGE` and the three `CANARY_*` limits of the consumer canary. A
+    deny-list cannot keep up: git reads its configuration from the environment
+    (`GIT_CONFIG_*`, `GIT_CONFIG_GLOBAL`) and runs
     filters and hooks during the caller checkout, OpenSSL loads modules into
     the mint's Node process (`OPENSSL_CONF`, `OPENSSL_MODULES`), and bash, the
     dynamic loader, proxies and `HARDEN_RUNNER_*` all read their own

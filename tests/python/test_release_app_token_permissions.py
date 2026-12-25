@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT
 """Least-privilege contracts for GitHub App installation token mints."""
 
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -107,6 +110,7 @@ def load(path: Path) -> dict[Any, Any]:
     return document if isinstance(document, dict) else {}
 
 
+@cache
 def collect_mints() -> dict[str, dict[str, str]]:
     """Find every App token mint under ``.github/``.
 
@@ -191,6 +195,40 @@ def test_every_tooling_mint_requests_contents_read_only() -> None:
     assert_that(tooling).is_not_empty()
     for key, grants in tooling.items():
         assert_that(grants).described_as(key).is_equal_to(TOOLING_PERMISSIONS)
+
+
+@pytest.mark.parametrize("key", sorted(collect_mints()))
+def test_mint_environment_adds_no_permission(
+    key: str,
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """The process a mint starts with asks for its named permissions only (#1630).
+
+    The action reads every ``INPUT_PERMISSION-*`` variable, so the workflow,
+    job and step ``env:`` count as well as ``with:``.
+
+    Args:
+        key: The mint to check.
+        load_script: Loads the validator, and the ambient rules beside it.
+    """
+    ambient = load_script("scripts/ci/quality/validate_tooling_token.py").app.ambient
+    file, job_name, step_id = key.split(":")
+    root = ambient.parse((GITHUB_DIR / file).read_text(encoding="utf-8"))[0]
+    job = ambient.descend(root, "jobs", job_name)
+    mint = next(
+        step
+        for step in ambient.descend(job, "steps").items
+        if (ambient.descend(step, "id") or step).text == step_id
+    )
+
+    names = ambient.mint_environment(root, job, mint)
+
+    requested = {name for name in names if name.startswith("INPUT_PERMISSION-")}
+    named = {f"INPUT_{name.upper()}" for name in collect_mints()[key]}
+    assert_that(requested).is_equal_to(named)
+    given = {name for name in names if not name.startswith("INPUT_")}
+    assert_that(sorted(filter(ambient.refused_key, given))).is_empty()
+    assert_that(ambient.descend(mint, "env")).is_none()
 
 
 def test_only_the_governor_mint_omits_permissions() -> None:

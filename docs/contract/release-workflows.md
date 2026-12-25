@@ -259,6 +259,22 @@ has no input for the organisation Variables permission, so that token keeps
 the App's own narrow set. `tests/python/test_release_app_token_permissions.py`
 pins the permissions of every mint and lists that exception by name.
 
+**The App's registration is the real limit (#1630).** A `permission-*` input
+only narrows a token inside what the App was registered and installed with, so
+register each App with only what its mints name. The minting action also
+requests every `INPUT_PERMISSION-*` variable it finds in its environment, so
+an `env:` entry or a `GITHUB_ENV` write could ask for more than the step
+names, up to the registration. `scripts/ci/quality/validate-tooling-token.sh`
+refuses that for every job here that mints an App token
+(`scripts/ci/quality/app_mint_ambient.py`):
+
+- the workflow and job `env:` hold only names on the reviewed `ENV_KEYS` list
+  of `scripts/ci/quality/tooling_app_ambient.py`, and the mint has no `env:`;
+- there is no `defaults.run` and no job `container:`;
+- each step before the mint is a listed action, a generated block, a listed
+  script, or one call of a tooling script, and no block or script may itself
+  name `GITHUB_ENV`. The check does not follow the libraries a script sources.
+
 **Egress (#1093):** both version-PR reusables default to
 `egress-preset: release-version-pr` — `github-tooling` plus the registries the
 ecosystem bump scripts reach under `block`: `pypi.org` /

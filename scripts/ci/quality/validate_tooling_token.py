@@ -98,6 +98,10 @@ Each violation is printed as ``file:line: [rule] message``:
   (``tooling_app_pins.py``); a pin source that does not hold exactly that
   literal is an ``app`` error on that file.
 
+- ``app-mint``: every job of every workflow that mints an App token (#1630),
+  callable or not, is held to the environment and step rules of
+  ``app_mint_ambient.py``. Not in the tooling pin scope.
+
 Pin scope (#1829): ``LGTM_CI_TOOLING_PIN_SCOPE`` is ``global`` (the default,
 also when unset or empty) or ``tooling``; any other value exits 2. With
 ``tooling`` the run prints one ``::notice::`` saying so and, never an error,
@@ -134,6 +138,7 @@ except ImportError:  # pragma: no cover - only on an interpreter without PyYAML
 # The YAML reader and the App credential rules live next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # pylint: disable=wrong-import-position
+import app_mint_ambient as app_mints  # noqa: E402
 import tooling_app_credential as app  # noqa: E402
 import tooling_app_pins as pin_sources  # noqa: E402
 from tooling_token_check import (  # noqa: E402
@@ -748,7 +753,10 @@ def validate_global(
     workflows_dir: Path,
     actions_dir: Path,
 ) -> tuple[list[Finding], int]:
-    """Check every reusable workflow and every composite (the global scope).
+    """Check every workflow and every composite (the global scope).
+
+    Any workflow is held to the App mint rule (#1630); only a reusable to the
+    rest.
 
     Args:
         workflows_dir: Directory holding the workflow files.
@@ -767,11 +775,11 @@ def validate_global(
         if broken:
             findings += broken
             continue
-        named = workflow.name.startswith("reusable-")
-        if not named and not is_reusable(check.root):
-            continue
-        findings += check.run()
-        converted += check.uses_tooling
+        app_mints.check_app_mints(check)
+        if check.called:
+            check.run()
+            converted += check.uses_tooling
+        findings += check.findings
     return sorted(set(findings)), converted
 
 
