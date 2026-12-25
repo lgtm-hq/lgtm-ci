@@ -19,6 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.129.1] - 2026-12-25
+
+### Changed
+
+- **test-shell**: refresh the BATS duration snapshot (#2022) (3c84e32)
+- **canary**: classify the pytest-results negative fixture workflows (#2021) (34f2de4)
+- **deps**: update step-security/harden-runner (#1967) (09e5c73)
+- **deps**: override css-select to 7 to clear domutils advisories (#2016) (ef50d76)
+
+### Fixed
+
+- **deps**: update dependency @openai/codex to 0.179.0 (minor) (#1969) (2425161)
+- **sbom**: verify the pinned Syft archive for release assets (#2007) (6914082)
+
 ## [0.129.0] - 2026-12-22
 
 ### Added
@@ -4223,7 +4237,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.1...HEAD
+[0.129.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.129.1
 [0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
 [0.128.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...v0.128.0
 [0.127.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.127.0
