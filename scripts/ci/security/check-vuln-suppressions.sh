@@ -12,10 +12,10 @@
 # cleanup PR from this check (on that branch, or on the timestamped
 # chore/remove-stale-vulns-* branches of earlier releases) is closed with a
 # link to the current one, and its branch deleted. When nothing on the
-# default branch is stale any more (removed by hand, or needed again), the
-# open cleanup PRs are closed instead. The title gives the count and the IDs;
-# the body has one row per advisory (link, package, locked versions, why it
-# is stale with evidence, the original reason), built by
+# default branch is stale any more (removed by hand, the file deleted, or
+# needed again), the open cleanup PRs are closed instead. The title gives the
+# count and the IDs; the body has one row per advisory (link, package, locked
+# versions, why it is stale with evidence, the original reason), built by
 # describe_stale_suppressions.py from the OSV record and an osv-scanner
 # --all-packages inventory.
 #
@@ -32,7 +32,8 @@
 # Environment:
 #   CLEANUP_MODE       - pull-request (default when unset) or report (no edits or GitHub calls)
 #   GH_TOKEN           - GitHub token with contents:write and pull-requests:write
-#                        (pull-request only; also closes superseded cleanup PRs)
+#                        (pull-request only; also closes superseded cleanup PRs.
+#                        Not required without a suppression file)
 #   GITHUB_REPOSITORY  - Target repository (owner/repo); required to open a cleanup PR
 #   CONFIG_PATH        - Suppression TOML path (default: .osv-scanner.toml)
 #   WORKFLOW_FILE      - Caller workflow filename for PR footer link (optional)
@@ -45,7 +46,8 @@
 # before osv-scanner runs.
 #
 # Exit status:
-#   0   - no suppression file, or nothing expired (a cleanup PR may be open)
+#   0   - no suppression file (also when closing its cleanup PRs fails), or
+#         nothing expired (a cleanup PR may be open)
 #   1   - expired suppressions flagged, or a token, git, API or PR error, or
 #         a scan that is refused (nothing removed)
 #   69  - python3 is missing or older than 3.11 (one ::error:: line),
@@ -337,8 +339,40 @@ close_cleanup_prs() {
 	done <<<"$CLEANUP_PRS"
 }
 
+# The last suppression may have been removed by deleting the file. Its open
+# cleanup PRs then propose only removals already on the default branch, so
+# they are closed (#1940). The checkout can be behind or on another ref, so
+# only the default branch answering 404 for the file counts. Failures only
+# warn: there is nothing to check.
+close_prs_of_deleted_file() {
+	local default_branch err
+	[[ "$CLEANUP_MODE" == pull-request && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || return 0
+	REPO="$GITHUB_REPOSITORY"
+	if ! list_cleanup_prs; then
+		github_annotation "::warning::Could not list the open cleanup PRs; any that are left are not closed"
+		return 0
+	fi
+	[[ -n "$CLEANUP_PRS" ]] || return 0
+	default_branch=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch' || true)
+	err=$(mktemp)
+	if [[ -n "$default_branch" ]] &&
+		gh api "repos/${REPO}/contents/${COMMIT_PATH_SHOWN}?ref=${default_branch}" >/dev/null 2>"$err"; then
+		rm -f "$err"
+		return 0
+	fi
+	if [[ -z "$default_branch" ]] || ! grep -qF 'HTTP 404' "$err"; then
+		rm -f "$err"
+		github_annotation "::warning::Could not check $(safe_text "$COMMIT_PATH_SHOWN") on the default branch; open cleanup PRs are not closed"
+		return 0
+	fi
+	rm -f "$err"
+	DEFAULT_BRANCH="$default_branch"
+	close_cleanup_prs "Closed: ${COMMIT_PATH_SHOWN} no longer exists on the default branch, so nothing in this PR is left to remove." "$default_branch"
+}
+
 if [[ ! -f "$OSV_TOML" ]]; then
 	log_plain "[SUCCESS] No $OSV_TOML found. Nothing to check."
+	close_prs_of_deleted_file
 	exit 0
 fi
 

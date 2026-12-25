@@ -119,8 +119,9 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     verified, bot author, marker line)
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
-#   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout, or
-#     MOCK_CONTENTS_SHA when set
+#   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout (HTTP
+#     404 when it has none), MOCK_CONTENTS_SHA when set, or a failure printing
+#     MOCK_CONTENTS_ERROR
 #   - api graphql: saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
 #   - api -X DELETE: succeeds unless MOCK_DELETE_FAIL=true
 mock_gh_for_cleanup_pr() {
@@ -262,14 +263,19 @@ case "$args" in
 	exit 1
 	;;
 *"/contents/"*)
+	if [[ -n "${MOCK_CONTENTS_ERROR:-}" ]]; then
+		echo "$MOCK_CONTENTS_ERROR" >&2
+		exit 1
+	fi
 	if [[ -n "${MOCK_CONTENTS_SHA:-}" ]]; then
 		echo "$MOCK_CONTENTS_SHA"
 		exit 0
 	fi
 	path="${args#*/contents/}"
 	path="${path%%\?*}"
-	git rev-parse "HEAD:${path}"
-	exit $?
+	git rev-parse --verify -q "HEAD:${path}" && exit 0
+	echo "gh: Not Found (HTTP 404)" >&2
+	exit 1
 	;;
 *" -X DELETE "*)
 	[[ "${MOCK_DELETE_FAIL:-false}" == "true" ]] && exit 1

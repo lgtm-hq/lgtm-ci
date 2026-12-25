@@ -329,6 +329,7 @@ something nobody has seen before'
 
 @test "fail-closed: a CONFIG_PATH with a command never reaches the log as one (#1613)" {
 	setup_suppression_repo
+	mock_gh_for_cleanup_pr
 	export CONFIG_PATH=$'missing\n##[error]FORGED ::error::x'
 	run_check_script
 	assert_success
