@@ -172,7 +172,7 @@ class JobSteps:
 
     Args:
         check: The workflow check.
-        pins: The commits in use per action of ``ACTIONS``.
+        pins: The commits in use per remote action of ``ACTIONS``.
     """
 
     def __init__(self, check: Workflow, pins: ambient.Pins) -> None:
@@ -207,12 +207,13 @@ class JobSteps:
         given = descend(step, "with")
         if given is not None and given.kind != MAPPING:
             return "its `with:` is not a plain mapping"
-        name = text.partition("@")[0]
+        # A local action takes no ref, so its whole text is the name looked up.
+        name = text if text.startswith("./") else text.partition("@")[0]
         if name not in ACTIONS:
             return f"it uses `{text}`, which is not spelled as listed in {THIS_FILE}"
         inputs = fields(given)
         problem: str
-        if text == COMPOSITE:
+        if name == COMPOSITE:
             problem = composite_problem() if self.tooling else NO_CHECKOUT
         else:
             problem = ambient.uses_problem(uses, self.pins)
@@ -341,7 +342,8 @@ def check_app_mints(check: Workflow) -> None:
         if owner is None or id(owner) in minting:
             ambient.check_env(check, where, env, listed=True)
     ambient.check_defaults(check, minting)
-    pins = ambient.accepted_pins(check.path.parent, ACTIONS)
+    remote = [name for name in ACTIONS if name != COMPOSITE]
+    pins = ambient.accepted_pins(check.path.parent, remote)
     for job, steps in held:
         for key in ("container", "services"):
             entry = fields(job).get(key)

@@ -193,6 +193,7 @@ def test_respelled_mint_is_still_a_mint(check: Check, name: str) -> None:
 
 
 GOVERNOR = "runner-governor.yml"
+AUTO_MERGE = "release-auto-merge.yml"
 REUSABLE = "reusable-ai-review.yml"
 AUTO_TAG = "reusable-release-auto-tag.yml"
 VERSION_PR = "reusable-release-version-pr.yml"
@@ -312,6 +313,20 @@ def test_step_before_a_mint(
         assert_that(found).contains("[app-mint] step `Early`", expected)
     else:
         assert_that(found).is_empty()
+
+
+@pytest.mark.parametrize("name", [GOVERNOR, AUTO_MERGE, REUSABLE])
+def test_composite_with_a_ref_is_refused(check: Check, name: str) -> None:
+    """A commit after the local action does not make it a pinned remote one."""
+    document = read(name)
+    job, index = mint_of(name)
+    uses = f"./.lgtm-ci-tooling/{COMPOSITE}@{'a' * 40}"
+    document["jobs"][job]["steps"].insert(index, {"name": "Early", "uses": uses})
+
+    assert_that(check(name, document)).contains(
+        "[app-mint] step `Early`",
+        f"it uses `{uses}`, which is not spelled as listed in",
+    )
 
 
 def test_unreviewed_generated_blocks_are_refused(

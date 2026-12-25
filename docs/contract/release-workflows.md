@@ -276,7 +276,8 @@ refuses that for every job here that mints an App token
   `scripts/ci/quality/app_mint_allowed.py`: an action at the repository's one
   commit with only the listed inputs, or a generated block, script or script
   call with exactly the listed `env:` keys. A new one is one reviewed edit;
-- no composite action mints an App token;
+- no composite action under `.github/actions/**` mints an App token (a local
+  action elsewhere is not scanned);
 - a called script comes from a checkout earlier in the job, the tooling's in a
   reusable and the repository's own elsewhere. Neither it nor
   `checkout-and-harden` may name `GITHUB_ENV`. The check does not follow the
