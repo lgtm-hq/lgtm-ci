@@ -129,6 +129,214 @@ if [[ "$CLEANUP_MODE" != pull-request && "$CLEANUP_MODE" != report ]]; then
 	exit 1
 fi
 
+# Shared with run-lintro-audit.sh (lib/annotation.sh).
+replay_untrusted() {
+	github_replay_untrusted vuln-suppressions
+}
+
+# Run a command whose stderr can hold caller or repository text (gh, git, the
+# scanner, the Python scripts): stderr is captured and replayed between
+# stop-commands markers, stdout is left to the caller. Returns its status.
+run_guarded() {
+	local log status=0
+	log=$(mktemp)
+	"$@" 2>"$log" || status=$?
+	if [[ -s "$log" ]]; then
+		replay_untrusted <"$log"
+	fi
+	rm -f "$log"
+	return "$status"
+}
+
+# As run_guarded, for a command whose stdout is only log text: both streams
+# are captured and replayed.
+run_logged() {
+	local log status=0
+	log=$(mktemp)
+	"$@" >"$log" 2>&1 || status=$?
+	if [[ -s "$log" ]]; then
+		replay_untrusted <"$log"
+	fi
+	rm -f "$log"
+	return "$status"
+}
+
+# One cleanup branch per suppression file (#1940). The default file keeps
+# the plain name; another CONFIG_PATH adds a readable suffix (its letters and
+# digits, other runs of characters as one "-", cut to 40) and the first 8
+# hex digits of the path's git blob hash, so two files never share a branch
+# and the name is always a valid ref (no ".", so no ".." or ".lock").
+CLEANUP_BRANCH="chore/vuln-suppression-cleanup"
+_config_name="${OSV_TOML#./}"
+if [[ "$_config_name" != ".osv-scanner.toml" ]]; then
+	_config_suffix=$(printf '%s' "$_config_name" | LC_ALL=C tr -c 'A-Za-z0-9' '-' | LC_ALL=C tr -s '-')
+	_config_suffix="${_config_suffix#-}"
+	_config_suffix="${_config_suffix:0:40}"
+	_config_hash=$(printf '%s' "$_config_name" | git hash-object --stdin)
+	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix%-}-${_config_hash:0:8}"
+fi
+# Branches earlier releases opened, one per run. Their names never said which
+# suppression file they edit, so one is closed only when it targets the
+# default branch and changes nothing but this run's file (#1971).
+LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
+
+# The open cleanup PRs of this check, as "number<TAB>branch<TAB>url<TAB>base"
+# lines in CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Every lookup
+# reads the REST pulls list and keeps only PRs whose head is in this
+# repository before anything else, so a fork's PR on a branch of the same
+# name never counts. The PR on the fixed branch is asked for by its head;
+# the legacy timestamped ones by reading every open PR, page by page. The
+# GitHub search the earlier releases used never matched their own title,
+# which is how duplicates piled up (#1940).
+CLEANUP_PRS=""
+CURRENT_PR_URL=""
+_PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)\t\(.base.ref)"'
+
+# Print the same-repository open PRs whose head matches the jq condition
+# <select>; <query> is appended to the pulls URL.
+same_repo_prs() {
+	local query="$1" select="$2"
+	run_guarded gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100${query}" \
+		--jq ".[] | select(.head.repo.full_name == \"${REPO}\") | select(${select}) | ${_PR_ROW}"
+}
+
+# Print the rows of the open same-repository PRs on CLEANUP_BRANCH.
+current_cleanup_prs() {
+	same_repo_prs "&head=${REPO%%/*}:${CLEANUP_BRANCH}" ".head.ref == \"${CLEANUP_BRANCH}\""
+}
+
+list_cleanup_prs() {
+	local current legacy number head url base
+	current=$(current_cleanup_prs) || return 1
+	legacy=$(same_repo_prs "" "(.head.ref | test(\"${LEGACY_BRANCH_PATTERN}\"))") || return 1
+	CLEANUP_PRS="${current}${current:+${legacy:+$'\n'}}${legacy}"
+	while IFS=$'\t' read -r number head url base; do
+		if [[ -n "$url" && -z "$CURRENT_PR_URL" ]]; then
+			CURRENT_PR_URL="$url"
+		fi
+	done <<<"$current"
+}
+
+# A person's work on a cleanup branch is never reset away, closed or deleted
+# (#1940). The check's own commit is made through createCommitOnBranch, so
+# GitHub commits it as web-flow, signs it (verified), credits a bot author,
+# and its message carries this line.
+BOT_COMMIT_MARKER="Detected by the weekly vuln-suppression-check workflow."
+# The head branch_is_rewritable saw, or "none" for a branch that does not
+# exist; the reset is refused if the branch has moved away from it since.
+BRANCH_HEAD_SEEN=""
+
+# Status 0 when <branch> may be rewritten or deleted: it does not exist, or
+# the commits it has beyond <base> are at most one commit of the check's own
+# (web-flow, verified, bot author, marker line) and merges GitHub made with
+# "Update branch" (web-flow, verified, every other parent on <base>). An
+# amended or hand-made commit, a local merge (it is not web-flow verified,
+# so it may carry edits or a conflict resolution), a merge that brings in
+# branch-only work, a second bot commit, a comparison too long to list, or a
+# lookup that fails gives status 1. The comparison is pinned to the head
+# read first, which BRANCH_HEAD_SEEN keeps for the reset.
+branch_is_rewritable() {
+	local base="$1" branch="$2" err head others
+	BRANCH_HEAD_SEEN=""
+	err=$(mktemp)
+	if ! head=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>"$err"); then
+		if grep -qiE 'not found|HTTP 404' "$err"; then
+			rm -f "$err"
+			BRANCH_HEAD_SEEN=none
+			return 0
+		fi
+		rm -f "$err"
+		return 1
+	fi
+	rm -f "$err"
+	[[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+	others=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq "
+		def web: (.committer.login // \"\") == \"web-flow\" and .commit.verification.verified == true;
+		def ours: (.parents | length) == 1 and web and (.author.type // \"\") == \"Bot\"
+			and (.commit.message | contains(\"${BOT_COMMIT_MARKER}\"));
+		if .total_commits > (.commits | length) then \"unknown\" else
+		[.commits[].sha] as \$own
+		| ([.commits[] | select(ours)] | length) as \$bots
+		| [.commits[] | select(
+			if (.parents | length) > 1
+			then (web | not) or any(.parents[1:][].sha; . as \$p | any(\$own[]; . == \$p))
+			else (ours | not) end)]
+		| if \$bots > 1 then \"many\" else length end end" 2>/dev/null) || return 1
+	[[ "$others" == 0 ]] || return 1
+	BRANCH_HEAD_SEEN="$head"
+}
+
+# The comment on a superseded PR. A legacy branch never named its file, so
+# the comment does not claim the current PR covers the same one.
+superseded_comment() {
+	printf 'Closed by the vulnerability suppression check: its cleanup PRs now live on one fixed branch per suppression file and are updated in place (lgtm-hq/lgtm-ci#1940). The current cleanup PR for %s is %s.' "$COMMIT_PATH_SHOWN" "$1"
+}
+COMMIT_PATH_SHOWN="${OSV_TOML#./}"
+
+# Status 0 when legacy cleanup PR <number> with base <base> belongs to this
+# run's suppression file: it targets DEFAULT_BRANCH and its only changed file
+# is COMMIT_PATH_SHOWN. Another file's PR, another base, more files or a
+# lookup that fails gives status 1, so the PR is left alone (#1971).
+legacy_pr_is_ours() {
+	local number="$1" base="$2" files
+	[[ -n "${DEFAULT_BRANCH:-}" && "$base" == "$DEFAULT_BRANCH" ]] || return 1
+	files=$(gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
+		--jq '.[].filename' 2>/dev/null) || return 1
+	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
+}
+
+# Status 0 when no open same-repository PR other than <closed> has head
+# <branch>, on any base. A lookup that fails gives status 1, so a branch
+# another PR still uses (say one targeting a maintenance branch) is kept
+# (#1971).
+branch_has_no_other_open_prs() {
+	local branch="$1" closed="$2" others
+	others=$(same_repo_prs "&head=${REPO%%/*}:${branch}" \
+		".head.ref == \"${branch}\" and .number != ${closed}") || return 1
+	[[ -z "$others" ]]
+}
+
+# Close every listed cleanup PR except <keep-url>, with <comment>, and delete
+# its branch. A PR whose branch holds a person's commits (compared with
+# <base>) is left open. The cleanup branch is never deleted while a PR on it
+# is kept, and a legacy branch only once no other open PR uses it. Failures
+# only warn: the cleanup itself already succeeded.
+close_cleanup_prs() {
+	local comment="$1" base="$2" keep="${3:-}" number head url pr_base
+	[[ -n "$CLEANUP_PRS" ]] || return 0
+	while IFS=$'\t' read -r number head url pr_base; do
+		[[ -n "$number" && "$url" != "$keep" ]] || continue
+		if ! [[ "$number" =~ ^[0-9]+$ ]] ||
+			! [[ "$head" == "$CLEANUP_BRANCH" || "$head" =~ $LEGACY_BRANCH_PATTERN ]]; then
+			continue
+		fi
+		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! legacy_pr_is_ours "$number" "$pr_base"; then
+			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: it does not change only ${COMMIT_PATH_SHOWN} on the default branch"
+			continue
+		fi
+		if ! branch_is_rewritable "$base" "$head"; then
+			github_annotation "::warning::Cleanup PR #${number} has commits besides the check's own, so it was left open; close or merge it by hand"
+			continue
+		fi
+		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
+			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
+		else
+			github_annotation "::warning::Could not close the earlier cleanup PR #${number}; close it by hand"
+			continue
+		fi
+		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
+			continue
+		fi
+		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! branch_has_no_other_open_prs "$head" "$number"; then
+			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: another open PR uses it, or the open PRs could not be listed"
+			continue
+		fi
+		if ! run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${head}" >/dev/null; then
+			log_plain "[WARN] Could not delete branch ${head} of the closed PR #${number}"
+		fi
+	done <<<"$CLEANUP_PRS"
+}
+
 if [[ ! -f "$OSV_TOML" ]]; then
 	log_plain "[SUCCESS] No $OSV_TOML found. Nothing to check."
 	exit 0
@@ -164,38 +372,6 @@ PROBE_CONFIG=$(mktemp)
 trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"} ${CLASSIFICATION_FILE:+"$CLASSIFICATION_FILE"} ${INVENTORY_FILE:+"$INVENTORY_FILE"}; [[ -z "$DESCRIBE_DIR" ]] || rm -rf "$DESCRIBE_DIR"' EXIT
 PROBE_STDERR=$(mktemp)
 printf 'ScanGoModVersion = true\n' >"$PROBE_CONFIG"
-
-# Shared with run-lintro-audit.sh (lib/annotation.sh).
-replay_untrusted() {
-	github_replay_untrusted vuln-suppressions
-}
-
-# Run a command whose stderr can hold caller or repository text (gh, git, the
-# scanner, the Python scripts): stderr is captured and replayed between
-# stop-commands markers, stdout is left to the caller. Returns its status.
-run_guarded() {
-	local log status=0
-	log=$(mktemp)
-	"$@" 2>"$log" || status=$?
-	if [[ -s "$log" ]]; then
-		replay_untrusted <"$log"
-	fi
-	rm -f "$log"
-	return "$status"
-}
-
-# As run_guarded, for a command whose stdout is only log text: both streams
-# are captured and replayed.
-run_logged() {
-	local log status=0
-	log=$(mktemp)
-	"$@" >"$log" 2>&1 || status=$?
-	if [[ -s "$log" ]]; then
-		replay_untrusted <"$log"
-	fi
-	rm -f "$log"
-	return "$status"
-}
 
 # Sets PROBE_OUTPUT and PROBE_EXIT and leaves the scanner's stderr in
 # PROBE_STDERR for the caller to check and replay.
@@ -401,182 +577,6 @@ done
 for id in "${STALE_IDS[@]+"${STALE_IDS[@]}"}"; do
 	log_plain "[WARN] Stale: $id"
 done
-
-# One cleanup branch per suppression file (#1940). The default file keeps
-# the plain name; another CONFIG_PATH adds a readable suffix (its letters and
-# digits, other runs of characters as one "-", cut to 40) and the first 8
-# hex digits of the path's git blob hash, so two files never share a branch
-# and the name is always a valid ref (no ".", so no ".." or ".lock").
-CLEANUP_BRANCH="chore/vuln-suppression-cleanup"
-_config_name="${OSV_TOML#./}"
-if [[ "$_config_name" != ".osv-scanner.toml" ]]; then
-	_config_suffix=$(printf '%s' "$_config_name" | LC_ALL=C tr -c 'A-Za-z0-9' '-' | LC_ALL=C tr -s '-')
-	_config_suffix="${_config_suffix#-}"
-	_config_suffix="${_config_suffix:0:40}"
-	_config_hash=$(printf '%s' "$_config_name" | git hash-object --stdin)
-	CLEANUP_BRANCH="${CLEANUP_BRANCH}-${_config_suffix%-}-${_config_hash:0:8}"
-fi
-# Branches earlier releases opened, one per run. Their names never said which
-# suppression file they edit, so one is closed only when it targets the
-# default branch and changes nothing but this run's file (#1971).
-LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
-
-# The open cleanup PRs of this check, as "number<TAB>branch<TAB>url<TAB>base"
-# lines in CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Every lookup
-# reads the REST pulls list and keeps only PRs whose head is in this
-# repository before anything else, so a fork's PR on a branch of the same
-# name never counts. The PR on the fixed branch is asked for by its head;
-# the legacy timestamped ones by reading every open PR, page by page. The
-# GitHub search the earlier releases used never matched their own title,
-# which is how duplicates piled up (#1940).
-CLEANUP_PRS=""
-CURRENT_PR_URL=""
-_PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)\t\(.base.ref)"'
-
-# Print the same-repository open PRs whose head matches the jq condition
-# <select>; <query> is appended to the pulls URL.
-same_repo_prs() {
-	local query="$1" select="$2"
-	run_guarded gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100${query}" \
-		--jq ".[] | select(.head.repo.full_name == \"${REPO}\") | select(${select}) | ${_PR_ROW}"
-}
-
-# Print the rows of the open same-repository PRs on CLEANUP_BRANCH.
-current_cleanup_prs() {
-	same_repo_prs "&head=${REPO%%/*}:${CLEANUP_BRANCH}" ".head.ref == \"${CLEANUP_BRANCH}\""
-}
-
-list_cleanup_prs() {
-	local current legacy number head url base
-	current=$(current_cleanup_prs) || return 1
-	legacy=$(same_repo_prs "" "(.head.ref | test(\"${LEGACY_BRANCH_PATTERN}\"))") || return 1
-	CLEANUP_PRS="${current}${current:+${legacy:+$'\n'}}${legacy}"
-	while IFS=$'\t' read -r number head url base; do
-		if [[ -n "$url" && -z "$CURRENT_PR_URL" ]]; then
-			CURRENT_PR_URL="$url"
-		fi
-	done <<<"$current"
-}
-
-# A person's work on a cleanup branch is never reset away, closed or deleted
-# (#1940). The check's own commit is made through createCommitOnBranch, so
-# GitHub commits it as web-flow, signs it (verified), credits a bot author,
-# and its message carries this line.
-BOT_COMMIT_MARKER="Detected by the weekly vuln-suppression-check workflow."
-# The head branch_is_rewritable saw, or "none" for a branch that does not
-# exist; the reset is refused if the branch has moved away from it since.
-BRANCH_HEAD_SEEN=""
-
-# Status 0 when <branch> may be rewritten or deleted: it does not exist, or
-# the commits it has beyond <base> are at most one commit of the check's own
-# (web-flow, verified, bot author, marker line) and merges GitHub made with
-# "Update branch" (web-flow, verified, every other parent on <base>). An
-# amended or hand-made commit, a local merge (it is not web-flow verified,
-# so it may carry edits or a conflict resolution), a merge that brings in
-# branch-only work, a second bot commit, a comparison too long to list, or a
-# lookup that fails gives status 1. The comparison is pinned to the head
-# read first, which BRANCH_HEAD_SEEN keeps for the reset.
-branch_is_rewritable() {
-	local base="$1" branch="$2" err head others
-	BRANCH_HEAD_SEEN=""
-	err=$(mktemp)
-	if ! head=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>"$err"); then
-		if grep -qiE 'not found|HTTP 404' "$err"; then
-			rm -f "$err"
-			BRANCH_HEAD_SEEN=none
-			return 0
-		fi
-		rm -f "$err"
-		return 1
-	fi
-	rm -f "$err"
-	[[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-	others=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq "
-		def web: (.committer.login // \"\") == \"web-flow\" and .commit.verification.verified == true;
-		def ours: (.parents | length) == 1 and web and (.author.type // \"\") == \"Bot\"
-			and (.commit.message | contains(\"${BOT_COMMIT_MARKER}\"));
-		if .total_commits > (.commits | length) then \"unknown\" else
-		[.commits[].sha] as \$own
-		| ([.commits[] | select(ours)] | length) as \$bots
-		| [.commits[] | select(
-			if (.parents | length) > 1
-			then (web | not) or any(.parents[1:][].sha; . as \$p | any(\$own[]; . == \$p))
-			else (ours | not) end)]
-		| if \$bots > 1 then \"many\" else length end end" 2>/dev/null) || return 1
-	[[ "$others" == 0 ]] || return 1
-	BRANCH_HEAD_SEEN="$head"
-}
-
-# The comment on a superseded PR. A legacy branch never named its file, so
-# the comment does not claim the current PR covers the same one.
-superseded_comment() {
-	printf 'Closed by the vulnerability suppression check: its cleanup PRs now live on one fixed branch per suppression file and are updated in place (lgtm-hq/lgtm-ci#1940). The current cleanup PR for %s is %s.' "$COMMIT_PATH_SHOWN" "$1"
-}
-COMMIT_PATH_SHOWN="${OSV_TOML#./}"
-
-# Status 0 when legacy cleanup PR <number> with base <base> belongs to this
-# run's suppression file: it targets DEFAULT_BRANCH and its only changed file
-# is COMMIT_PATH_SHOWN. Another file's PR, another base, more files or a
-# lookup that fails gives status 1, so the PR is left alone (#1971).
-legacy_pr_is_ours() {
-	local number="$1" base="$2" files
-	[[ -n "${DEFAULT_BRANCH:-}" && "$base" == "$DEFAULT_BRANCH" ]] || return 1
-	files=$(gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
-		--jq '.[].filename' 2>/dev/null) || return 1
-	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
-}
-
-# Status 0 when no open same-repository PR other than <closed> has head
-# <branch>, on any base. A lookup that fails gives status 1, so a branch
-# another PR still uses (say one targeting a maintenance branch) is kept
-# (#1971).
-branch_has_no_other_open_prs() {
-	local branch="$1" closed="$2" others
-	others=$(same_repo_prs "&head=${REPO%%/*}:${branch}" \
-		".head.ref == \"${branch}\" and .number != ${closed}") || return 1
-	[[ -z "$others" ]]
-}
-
-# Close every listed cleanup PR except <keep-url>, with <comment>, and delete
-# its branch. A PR whose branch holds a person's commits (compared with
-# <base>) is left open. The cleanup branch is never deleted while a PR on it
-# is kept, and a legacy branch only once no other open PR uses it. Failures
-# only warn: the cleanup itself already succeeded.
-close_cleanup_prs() {
-	local comment="$1" base="$2" keep="${3:-}" number head url pr_base
-	[[ -n "$CLEANUP_PRS" ]] || return 0
-	while IFS=$'\t' read -r number head url pr_base; do
-		[[ -n "$number" && "$url" != "$keep" ]] || continue
-		if ! [[ "$number" =~ ^[0-9]+$ ]] ||
-			! [[ "$head" == "$CLEANUP_BRANCH" || "$head" =~ $LEGACY_BRANCH_PATTERN ]]; then
-			continue
-		fi
-		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! legacy_pr_is_ours "$number" "$pr_base"; then
-			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: it does not change only ${COMMIT_PATH_SHOWN} on the default branch"
-			continue
-		fi
-		if ! branch_is_rewritable "$base" "$head"; then
-			github_annotation "::warning::Cleanup PR #${number} has commits besides the check's own, so it was left open; close or merge it by hand"
-			continue
-		fi
-		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
-			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
-		else
-			github_annotation "::warning::Could not close the earlier cleanup PR #${number}; close it by hand"
-			continue
-		fi
-		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
-			continue
-		fi
-		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! branch_has_no_other_open_prs "$head" "$number"; then
-			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: another open PR uses it, or the open PRs could not be listed"
-			continue
-		fi
-		if ! run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${head}" >/dev/null; then
-			log_plain "[WARN] Could not delete branch ${head} of the closed PR #${number}"
-		fi
-	done <<<"$CLEANUP_PRS"
-}
 
 if [[ "$(<"$REMOVE_IDS_FILE")" == "[]" ]]; then
 	# Nothing on the default branch is stale any more: every open cleanup PR
