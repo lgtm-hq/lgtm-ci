@@ -3,7 +3,7 @@
 # Purpose: Scan for vulnerabilities using Grype
 #
 # Required environment variables:
-#   STEP - Which step to run: resolve-target, install, scan, parse, counts, sarif, summary
+#   STEP - Which step to run: resolve-target, scan, parse, counts, sarif, summary
 #   TARGET - Target to scan (SBOM file, image, directory)
 #   TARGET_TYPE - Type of target (sbom, image, dir)
 #   FAIL_ON - Severity threshold to fail on (critical, high, medium, low, none)
@@ -30,10 +30,6 @@ resolve-target)
 	else
 		set_github_output "path" "${TARGET}"
 	fi
-	;;
-
-install)
-	install_anchore_tool "grype" "${SCAN_GRYPE_VERSION:-latest}"
 	;;
 
 scan)

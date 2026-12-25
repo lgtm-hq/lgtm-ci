@@ -8,6 +8,7 @@
 #   TARGET_TYPE - Type of target (dir, image, file)
 #   FORMAT - SBOM output format (cyclonedx-json, spdx-json)
 #   OUTPUT_FILE - Output file path
+#   SBOM_SYFT_BIN - Verified executable from the install step (generate only)
 
 set -euo pipefail
 
@@ -20,7 +21,7 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 
 case "$STEP" in
 install)
-	install_anchore_tool "syft" "${SYFT_VERSION:-latest}"
+	exec bash "$SCRIPT_DIR/prime-syft-tool-cache.sh" --direct
 	;;
 
 generate)
@@ -59,7 +60,7 @@ generate)
 	log_info "Output: $OUTPUT_FILE"
 
 	# Generate SBOM
-	syft "$SYFT_TARGET" -o "$FORMAT=$OUTPUT_FILE"
+	"${SBOM_SYFT_BIN:?Missing verified Syft path}" "$SYFT_TARGET" -o "$FORMAT=$OUTPUT_FILE"
 
 	if [[ -f "$OUTPUT_FILE" ]]; then
 		log_success "SBOM generated: $OUTPUT_FILE"

@@ -68,6 +68,14 @@ teardown() {
 	assert_output --partial "::error::Unsupported SBOM format: not-a-format"
 }
 
+@test "generate-sbom-release-assets: generate cannot fall back to PATH without the install output" {
+	mock_command syft "unverified binary ran"
+	run env STEP=generate SBOM_SYFT_BIN= TARGET="$BATS_TEST_TMPDIR" OUTPUT_DIR="$RUNNER_TEMP" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Missing verified Syft path"
+	refute_output --partial "unverified binary ran"
+}
+
 @test "generate-sbom-release-assets: generate writes files and assembles upload paths" {
 	local target_dir="${BATS_TEST_TMPDIR}/src"
 	mkdir -p "$target_dir"
@@ -93,7 +101,7 @@ done
 printf '{"bomFormat":"CycloneDX"}\n' >"$outfile"
 EOF
 	chmod +x "${mock_bin}/syft"
-	export PATH="${mock_bin}:$PATH"
+	export SBOM_SYFT_BIN="${mock_bin}/syft"
 
 	run env \
 		STEP=generate \
@@ -133,7 +141,7 @@ done
 printf '{}\n' >"$outfile"
 MOCK
 	chmod +x "${mock_bin}/syft"
-	export PATH="${mock_bin}:$PATH"
+	export SBOM_SYFT_BIN="${mock_bin}/syft"
 	cd "$target_dir"
 	run env STEP=generate TARGET=. TARGET_TYPE=dir FORMATS=spdx-json \
 		OUTPUT_DIR=sbom OUTPUT_ROOT="$root" bash "$SCRIPT"
@@ -157,7 +165,7 @@ MOCK
 	mkdir -p "$mock_bin"
 	printf '#!/usr/bin/env bash\nexit 0\n' >"${mock_bin}/syft"
 	chmod +x "${mock_bin}/syft"
-	export PATH="${mock_bin}:$PATH"
+	export SBOM_SYFT_BIN="${mock_bin}/syft"
 	run env STEP=generate TARGET="$target_dir" TARGET_TYPE=dir FORMATS=spdx-json \
 		OUTPUT_DIR="${BATS_TEST_TMPDIR}/sbom" bash "$SCRIPT"
 	assert_failure

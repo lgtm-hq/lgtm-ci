@@ -343,3 +343,90 @@ _run_script() {
 		"${PROJECT_ROOT}/.github/actions/generate-sbom/action.yml"
 	assert_success
 }
+
+# Exercise the real install branches with the repository's version, replacing
+# just the committed digest in a disposable tooling tree for the test tarball.
+_direct_fixture() {
+	local ci="${PROJECT_ROOT}/scripts/ci"
+	local fixture="${BATS_TEST_TMPDIR}/ci"
+	mkdir -p "$fixture/actions"
+	ln -s "$ci/lib" "$fixture/lib"
+	cp "$ci/actions/"{prime-syft-tool-cache,generate-sbom-release-assets,generate-sbom}.sh "$fixture/actions/"
+	SYFT_TEST_VERSION="$(sed -n 's/^DEFAULT_SYFT_VERSION="\([^"]*\)".*/\1/p' "$ci/versions.env")"
+	[[ -n "$SYFT_TEST_VERSION" ]]
+	ARCHIVE_NAME="syft_${SYFT_TEST_VERSION}_${SYFT_OS}_${SYFT_GOARCH}.tar.gz"
+	_publish_release
+	local pin
+	pin="DEFAULT_SYFT_SHA256_$(echo "${SYFT_OS}_${SYFT_GOARCH}" | tr '[:lower:]' '[:upper:]')"
+	sed "s/^${pin}=\"[^\"]*\"/${pin}=\"$(_sha256_of "${SERVER_DIR}/${ARCHIVE_NAME}")\"/" \
+		"$ci/versions.env" >"$fixture/versions.env"
+	SCRIPT="$fixture/actions/generate-sbom-release-assets.sh"
+}
+
+@test "release-assets: installs the repository pin even with a stale PATH and tool cache" {
+	_direct_fixture
+	local cached="$RUNNER_TOOL_CACHE/syft/$SYFT_TEST_VERSION/$SYFT_NODE_ARCH"
+	mkdir -p "$cached"
+	printf '#!/usr/bin/env bash\nexit 99\n' >"$MOCK_BIN/syft"
+	chmod +x "$MOCK_BIN/syft"
+	cp "$MOCK_BIN/syft" "$cached/syft"
+	touch "$cached.complete"
+
+	run env STEP=install SYFT_VERSION=latest bash "$SCRIPT"
+	assert_success
+	assert_github_output "syft-version" "v$SYFT_TEST_VERSION"
+	assert_equal "$(cat "$CURL_CALLS")" "https://github.com/anchore/syft/releases/download/v$SYFT_TEST_VERSION/$ARCHIVE_NAME"
+	grep -F "Syft v$SYFT_TEST_VERSION" "$GITHUB_STEP_SUMMARY"
+	run "$(get_github_output syft-path)" version
+	assert_success
+	assert_output "syft $SYFT_TEST_VERSION"
+}
+
+@test "report and release-assets: a single versions.env pin selects both generators" {
+	_direct_fixture
+	local report="$BATS_TEST_TMPDIR/ci/actions/prime-syft-tool-cache.sh"
+	run env -u SYFT_VERSION bash "$report"
+	assert_success
+	assert_github_output "syft-version" "v$SYFT_TEST_VERSION"
+	local report_version
+	report_version="$(get_github_output syft-version)"
+	: >"$GITHUB_OUTPUT"
+	run env -u SYFT_VERSION STEP=install bash "$SCRIPT"
+	assert_success
+	assert_github_output "syft-version" "$report_version"
+}
+
+@test "release-assets: absent and floating repository pins fail before any download" {
+	_direct_fixture
+	local value
+	for value in '' 'DEFAULT_SYFT_VERSION="latest"'; do
+		printf '%s\n' "$value" >"$BATS_TEST_TMPDIR/ci/versions.env"
+		run env STEP=install DEFAULT_SYFT_VERSION="$SYFT_TEST_VERSION" bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "Syft"
+		assert_equal "$(_curl_call_count)" "0"
+	done
+}
+
+@test "release-assets: a missing committed digest fails even with the verification escape set" {
+	_direct_fixture
+	printf 'DEFAULT_SYFT_VERSION="%s"\n' "$SYFT_TEST_VERSION" >"$BATS_TEST_TMPDIR/ci/versions.env"
+	run env STEP=install LGTM_CI_ALLOW_UNVERIFIED=1 bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "no committed digest for SYFT_SHA256_"
+	! grep -q '^syft-path=' "$GITHUB_OUTPUT"
+}
+
+@test "release-assets and Docker: a digest override cannot bless an archive the repository rejects" {
+	_direct_fixture
+	# _publish_release exported the archive's actual digest. Both entry points
+	# must ignore it and enforce the committed one even with the escape set.
+	cp "$PROJECT_ROOT/scripts/ci/versions.env" "$BATS_TEST_TMPDIR/ci/versions.env"
+	local generator
+	for generator in generate-sbom-release-assets.sh generate-sbom.sh; do
+		run env STEP=install LGTM_CI_ALLOW_UNVERIFIED=1 bash "$BATS_TEST_TMPDIR/ci/actions/$generator"
+		assert_failure
+		assert_output --partial "::error title=digest mismatch::"
+		! grep -q '^syft-path=' "$GITHUB_OUTPUT"
+	done
+}

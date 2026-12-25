@@ -2117,6 +2117,7 @@ jobs:
           sparse-checkout-extra: |
             scripts/ci/
       - name: Install Syft
+        id: syft
         shell: bash
         env:
           STEP: install
@@ -2137,6 +2138,7 @@ jobs:
         shell: bash
         env:
           STEP: generate
+          SBOM_SYFT_BIN: ${{ steps.syft.outputs.syft-path }}
           TARGET: ${{ inputs.target }}
           TARGET_TYPE: ${{ inputs.target-type }}
           FORMATS: ${{ inputs.formats }}
