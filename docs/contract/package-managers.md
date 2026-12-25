@@ -68,7 +68,8 @@ are in [Python on the runner](python.md).
   `poetry` an empty element (`a,,b`, a trailing comma, only blanks) exits 2
   too, so a mistyped value never passes as no extras, and spaces around a
   name are dropped. `uv` keeps the split it always had (spaces removed,
-  blank elements skipped), so no existing caller changes.
+  blank elements skipped). A name that fails this check, which `uv sync`
+  refuses too, now fails before any download.
 
 ## Caching
 
