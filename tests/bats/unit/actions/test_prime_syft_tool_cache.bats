@@ -351,7 +351,7 @@ _direct_fixture() {
 	local fixture="${BATS_TEST_TMPDIR}/ci"
 	mkdir -p "$fixture/actions"
 	ln -s "$ci/lib" "$fixture/lib"
-	cp "$ci/actions/"{prime-syft-tool-cache,generate-sbom-release-assets,generate-sbom}.sh "$fixture/actions/"
+	cp "$ci/actions/"{prime-syft-tool-cache,generate-sbom-release-assets,generate-sbom,move-sbom-tooling}.sh "$fixture/actions/"
 	SYFT_TEST_VERSION="$(sed -n 's/^DEFAULT_SYFT_VERSION="\([^"]*\)".*/\1/p' "$ci/versions.env")"
 	[[ -n "$SYFT_TEST_VERSION" ]]
 	ARCHIVE_NAME="syft_${SYFT_TEST_VERSION}_${SYFT_OS}_${SYFT_GOARCH}.tar.gz"

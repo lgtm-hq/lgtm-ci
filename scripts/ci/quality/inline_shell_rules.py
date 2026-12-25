@@ -73,6 +73,10 @@ STAGED_COPIES: dict[tuple[str, str], str] = {
         "RUNNER_TEMP",
         "/check-tooling-ref-divergence.sh",
     ): ".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
+    (
+        "RUNNER_TEMP",
+        "/move-sbom-tooling.sh",
+    ): "scripts/ci/actions/move-sbom-tooling.sh",
 }
 PRINTABLE = re.compile(r"[\t\n\x20-\x7e]*")
 
