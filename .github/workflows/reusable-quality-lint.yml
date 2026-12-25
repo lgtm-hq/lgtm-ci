@@ -113,7 +113,7 @@ on:
         required: false
         type: string
         # yamllint disable-line rule:line-length
-        default: "ghcr.io/lgtm-hq/py-lintro@sha256:cb2f3bc983534f767d6871ae5b8d33ba735808a6780fc786850a5172d13bb7f3"
+        default: "ghcr.io/lgtm-hq/py-lintro@sha256:3e7b69fb52fd7a52a594c4fda0546e08d653d645a39cff0a283aea5afc8116af"
       runner-image:
         description: >-
           Runner label override. Empty (default) resolves to the org variable
@@ -813,7 +813,7 @@ jobs:
         env:
           # Keep this Renovate-managed copy aligned with the lintro-image default.
           # yamllint disable-line rule:line-length
-          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:cb2f3bc983534f767d6871ae5b8d33ba735808a6780fc786850a5172d13bb7f3"
+          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:3e7b69fb52fd7a52a594c4fda0546e08d653d645a39cff0a283aea5afc8116af"
           STEP: check
           TOOLS: ${{ inputs.tools }}
           TOOL_OPTIONS: ${{ inputs.lintro-tool-options }}
