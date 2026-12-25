@@ -82,7 +82,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -163,6 +163,8 @@ PRE_MINT_ACTIONS = {
     pin_sources.CHECKOUT_NAME: "the caller checkout; it runs nothing it fetches",
     MINT_NAME: "the release App mint, which release jobs need before their tooling",
 }
+# How often each commit is used, per listed action name.
+Pins = dict[str, Counter[str]]
 PINNED_USES = re.compile(r"""uses:\s*['"]?([\w.-]+/[\w./-]+)@([0-9a-f]{40})""")
 # Which pin rule applies (#1829): GLOBAL, the default, is the one-commit
 # rule across the checked directory; TOOLING is the opt-in narrowed rule of
@@ -363,17 +365,18 @@ def check_env(check: Workflow, where: str, env: Node, listed: bool) -> None:
         check.fail(key.line, "app", f"{where} may not set `{shown}`: {rule}")
 
 
-def check_defaults(check: Workflow) -> None:
+def check_defaults(check: Workflow, jobs: set[int] | None = None) -> None:
     """Refuse ``defaults.run`` at workflow and job level.
 
     Args:
         check: The workflow check.
+        jobs: Identities of the jobs to look at; every job when None.
     """
     places = [("the workflow", check.root)]
     places += [
         (f"job `{key.text}`", job)
         for key, job in fields(descend(check.root, "jobs")).values()
-        if key.kind == SCALAR
+        if key.kind == SCALAR and (jobs is None or id(job) in jobs)
     ]
     for label, node in places:
         run = descend(node, "defaults", "run")
@@ -441,7 +444,10 @@ def mint_uses() -> str:
     return uses.text.strip() if uses is not None else ""
 
 
-def accepted_pins(directory: Path) -> dict[str, Counter[str]]:
+def accepted_pins(
+    directory: Path,
+    names: Iterable[str] = tuple(PRE_MINT_ACTIONS),
+) -> Pins:
     """Count every pin of each listed action in a workflows directory.
 
     The global scope. The minting action's pin in ``MINT_SOURCE`` counts too,
@@ -449,12 +455,12 @@ def accepted_pins(directory: Path) -> dict[str, Counter[str]]:
 
     Args:
         directory: The workflows directory under check.
+        names: The listed actions.
 
     Returns:
-        dict[str, Counter[str]]: How often each commit is used, per listed
-        action name.
+        Pins: How often each commit is used, per listed action name.
     """
-    pins: dict[str, Counter[str]] = {name: Counter() for name in PRE_MINT_ACTIONS}
+    pins: Pins = {name: Counter() for name in names}
     paths = [*directory.glob("*.yml"), *directory.glob("*.yaml")]
     texts = [path.read_text(encoding="utf-8", errors="replace") for path in paths]
     texts.append(f"uses: {mint_uses()}")
@@ -510,7 +516,7 @@ def env_keys(step: Node) -> set[str] | None:
     return set(fields(env))
 
 
-def uses_problem(uses: Node, pins: dict[str, Counter[str]]) -> str:
+def uses_problem(uses: Node, pins: Pins) -> str:
     """Tell why a ``uses:`` step before the mint is not a reviewed shape.
 
     The global scope. A listed action passes only when its ref is a full
@@ -527,7 +533,7 @@ def uses_problem(uses: Node, pins: dict[str, Counter[str]]) -> str:
     """
     found = uses.text.strip() if uses.kind == SCALAR else f"a {uses.kind}"
     name = found.partition("@")[0]
-    if name not in PRE_MINT_ACTIONS:
+    if name not in pins:
         accepted = ", ".join(
             f"{action}@{commit}"
             for action, commits in sorted(pins.items())

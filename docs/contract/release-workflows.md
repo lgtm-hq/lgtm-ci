@@ -270,10 +270,21 @@ refuses that for every job here that mints an App token
 
 - the workflow and job `env:` hold only names on the reviewed `ENV_KEYS` list
   of `scripts/ci/quality/tooling_app_ambient.py`, and the mint has no `env:`;
-- there is no `defaults.run` and no job `container:`;
-- each step before the mint is a listed action, a generated block, a listed
-  script, or one call of a tooling script, and no block or script may itself
-  name `GITHUB_ENV`. The check does not follow the libraries a script sources.
+- neither the workflow nor the job sets `defaults.run`, and the job has no
+  `container:`;
+- each step before the mint, and the mint, is an exact entry of
+  `scripts/ci/quality/app_mint_allowed.py`: an action at the repository's one
+  commit with only the listed inputs, or a generated block, script or script
+  call with exactly the listed `env:` keys. A new one is one reviewed edit;
+- a called script comes from a checkout earlier in the job, the tooling's in a
+  reusable and the repository's own elsewhere. Neither it nor
+  `checkout-and-harden` may name `GITHUB_ENV`. The check does not follow the
+  libraries a script sources.
+
+One App token is minted outside the action, so this check does not see it:
+`scripts/ci/maintenance/duplication_scan.py` calls the API from Python to
+verify the scan's coverage. Its request names `contents: read` as a literal
+and reads no `INPUT_*` variable ([duplication-scan.md](../duplication-scan.md)).
 
 **Egress (#1093):** both version-PR reusables default to
 `egress-preset: release-version-pr` — `github-tooling` plus the registries the

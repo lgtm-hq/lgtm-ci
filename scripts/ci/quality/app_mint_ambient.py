@@ -4,181 +4,341 @@
 
 ``actions/create-github-app-token`` requests every ``INPUT_PERMISSION-*``
 variable of its process environment, whoever set it. ``tooling_app_ambient.py``
-guards the tooling App mint; this module applies its rules to every job that
-mints any App token, in every workflow of the checked directory, callable or
-not. ``validate_tooling_token.py`` runs it in the global scope only: in the
-tooling scope the directory belongs to another repository.
+guards the tooling App mint; this module holds every other App mint, in every
+workflow of the checked directory, callable or not, to the same kind of list.
+``validate_tooling_token.py`` runs it in the global scope only: in the tooling
+scope the directory belongs to another repository.
 
-Rule ``app-mint``, for the environment (the checks of
-``tooling_app_ambient.py``, reported under its rule ``app``):
+A job is held when it mints any App token but the generated tooling one. For
+the environment, under the rule ``app`` of ``tooling_app_ambient.py``: the
+workflow and job ``env:`` hold only names on ``ENV_KEYS``, and neither sets
+``defaults.run``. Under the rule ``app-mint``, the job has no ``container:``
+and every step up to and including its last such mint is on the lists of
+``app_mint_allowed.py``:
 
-- The workflow ``env:`` and the job ``env:`` hold only names on ``ENV_KEYS``.
-- No ``defaults.run`` in the file.
+- A ``uses:`` is spelled exactly as listed in ``ACTIONS``, at the one commit
+  the directory pins it at, with only the inputs listed there and no ``env:``.
+  The mint itself is held the same way.
+- A ``run:`` is exactly a reviewed block or script (``PRE_MINT_BLOCKS`` and
+  ``PRE_MINT_SCRIPTS`` of ``tooling_app_ambient.py``, ``MORE_BLOCKS``,
+  ``MORE_SCRIPTS``) or one of ``PRE_MINT_CALLS``, with exactly the ``env:``
+  keys listed for it.
+- A called script comes from a checkout this check knows: the tooling checkout
+  in a callable workflow, the default checkout of the workflow's own
+  repository in any other. Neither the script nor ``checkout-and-harden`` and
+  its helpers may name ``GITHUB_ENV`` or ``set_github_env``.
 
-And for the job itself:
-
-- No ``container:``.
-- Every step up to and including the last mint is a known shape. A ``uses:``
-  names an action in ``PRE_MINT_ACTIONS`` or ``EXPORTS_REVIEWED`` and has no
-  ``env:``, the mint included. A ``run:`` is a script of ``PRE_MINT_SCRIPTS``
-  or ``INLINE_REVIEWED``, a generated block, or one call of a tooling script
-  (``SCRIPT_CALL``); neither the block nor the script may name ``GITHUB_ENV``
-  or its helper. Its ``env:`` ends with the step, so ``INPUT_*`` is allowed
-  there, but no other loader name: ``BASH_ENV`` would run code.
-
-The steps are held less tightly than those before the tooling mint, because
-these jobs run the tooling first. Not seen: a library a script sources, and
-what a reviewed action does beyond the reason given for it. The App's
-registration is the real limit of a token in every case.
+Not seen: a library a script sources, and what a reviewed action does beyond
+the reason given for it. The App's registration is the real limit of a token.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Protocol
 
 import tooling_app_ambient as ambient
 import tooling_app_credential as app
-from tooling_token_yaml import MAPPING, SCALAR, SEQUENCE, Node, descend, fields
-
-THIS_FILE = "scripts/ci/quality/app_mint_ambient.py"
-# The checkout this file is in: the scripts the steps call are read from it.
-TOOLING_ROOT = Path(__file__).resolve().parents[3]
-COMPOSITE = "./.lgtm-ci-tooling/.github/actions/checkout-and-harden"
-
-# Actions that may run before an App mint, besides PRE_MINT_ACTIONS, with
-# what each exports to later steps.
-EXPORTS_REVIEWED = {
-    COMPOSITE: "the tooling's own composite; none of its steps exports a variable",
-    "astral-sh/setup-uv": "exports UV_* names and VIRTUAL_ENV only",
-    "actions/setup-node": "exports NPM_CONFIG_USERCONFIG and NODE_AUTH_TOKEN only",
-    "actions/download-artifact": "exports nothing",
-}
-# Inline scripts that may run before an App mint, besides PRE_MINT_SCRIPTS.
-INLINE_REVIEWED = frozenset(
-    {
-        # The generated check step of the tooling mint.
-        str(app.TARGET_STEP["run"]),
-        # reusable-ai-review.yml: fails when the review App pair is not set.
-        '[[ -z "${APP_ID}" || "${APP_KEY_PRESENT}" != "true" ]] || exit 0\n'
-        "printf '%s\\n' \"${MISSING_APP_ERRORS}\"\nexit 1\n",
-    },
+import tooling_app_pins as pin_sources
+from app_mint_allowed import (
+    ACTIONS,
+    CALLER_CHECKOUT,
+    MORE_BLOCKS,
+    MORE_SCRIPTS,
+    PRE_MINT_CALLS,
+    REQUIRED,
+    THIS_FILE,
+    TOOLING_CHECKOUT,
+    TOOLING_REFS,
+    Inputs,
 )
-SCRIPT_CALL = re.compile(
-    r"(?:bash |python3 -I )?(\.lgtm-ci-tooling/)?"
-    r"(scripts/ci/(?:[\w-]+/)*[\w-]+\.(?:sh|py))(?: --[\w-]+)*\n?",
+from tooling_token_check import Finding
+from tooling_token_yaml import (
+    MAPPING,
+    SCALAR,
+    SEQUENCE,
+    TOOLING_PATH,
+    Node,
+    descend,
+    fields,
+    walk,
 )
+
+COMPOSITE_DIR = ".github/actions/checkout-and-harden"
+COMPOSITE = f"./{TOOLING_PATH}/{COMPOSITE_DIR}"
+
+Entries = dict[str, tuple[Node, Node]]
+SCRIPT = re.compile(rf"(?:{re.escape(TOOLING_PATH)}/)?scripts/ci/[\w./-]+\.(?:sh|py)")
 EXPORT = re.compile(r"GITHUB_ENV|set_github_env")
 USES_KEYS = ambient.USES_KEYS | {"continue-on-error"}
 RUN_KEYS = ambient.RUN_KEYS | {"continue-on-error"}
+NO_CHECKOUT = (
+    "no earlier step always checks out the repository its code comes from (the "
+    "tooling in a callable workflow, the workflow's own in any other)"
+)
+
+
+class Workflow(app.Workflow, Protocol):  # pylint: disable=too-few-public-methods
+    """What this rule needs from the workflow check that calls it."""
+
+    pair: bool
+    findings: list[Finding]
 
 
 def is_app_mint(step: Node) -> bool:
-    """Tell whether a step uses the minting action, in any letter case."""
+    """Tell whether a step runs the minting action, however it is spelled."""
     uses = descend(step, "uses")
     if uses is None or uses.kind != SCALAR:
         return False
-    name: str = uses.text.strip().partition("@")[0].lower()
-    return name == str(ambient.MINT_NAME)
+    found: bool = pin_sources.action_repository(uses.text) == pin_sources.MINT_NAME
+    return found
 
 
-def run_problem(run: str, *, called: bool) -> str:
-    """Tell why a ``run:`` before an App mint is refused.
+def exporter(root: Path, script: str) -> str:
+    """Tell why a script cannot be trusted not to export a variable.
 
     Args:
-        run: The ``run:`` text.
-        called: Whether the workflow can be called; a bare ``scripts/ci`` path
-            is then a file of the calling repository.
+        root: The checkout the script is read from.
+        script: Its path in that checkout.
 
     Returns:
-        str: The reason, or an empty string for a known shape.
+        str: The reason, or an empty string.
     """
-    if run in ambient.PRE_MINT_SCRIPTS or run in INLINE_REVIEWED:
-        return ""
-    begin = ambient.BEGIN.match(run)
-    call = SCRIPT_CALL.fullmatch(run)
-    sync = ambient.sync_inline_blocks
-    if begin and begin.group(1) in {*sync.BLOCKS, *sync.PROFILE_BLOCKS}:
-        text = run if run == ambient.block_text(begin.group(1)) else ""
-    elif call and (call.group(1) or not called):
-        script = TOOLING_ROOT / call.group(2)
-        text = script.read_text(encoding="utf-8") if script.is_file() else ""
-    else:
-        text = ""
-    if not text:
-        return (
-            "its `run:` is not a generated block, one call of a tooling script "
-            f"or a script listed in {THIS_FILE}"
-        )
-    return "it can write GITHUB_ENV" if EXPORT.search(text) else ""
-
-
-def env_problem(step: Node) -> str:
-    """Tell why the ``env:`` of a ``run:`` step before an App mint is refused."""
-    keys = ambient.env_keys(step)
-    if keys is None:
-        return "its `env:` is not a plain mapping"
-    for name in sorted(keys):
-        if ambient.refused_key(name) and not name.startswith("INPUT_"):
-            return f"its `env:` sets `{name}`"
+    path = root / script
+    if not path.is_file():
+        return f"`{script}` is not in the checkout it is called from"
+    if EXPORT.search(path.read_text(encoding="utf-8")):
+        return f"`{script}` can write GITHUB_ENV"
     return ""
 
 
-def step_problem(step: Node, *, called: bool) -> str:
-    """Tell why a step up to and including an App mint is refused.
-
-    Args:
-        step: The step mapping.
-        called: Whether the workflow can be called.
+def composite_problem() -> str:
+    """Tell why ``checkout-and-harden`` may not run before a mint.
 
     Returns:
-        str: The reason, or an empty string for a known shape.
+        str: What is wrong with the first of its files, or of the tooling
+        scripts it names, that can write ``GITHUB_ENV``; empty when none can.
     """
-    uses = descend(step, "uses")
-    extra = sorted(set(fields(step)) - (USES_KEYS if uses else RUN_KEYS))
-    if extra:
-        return f"it sets `{extra[0]}`"
-    if uses is not None:
-        name = uses.text.strip().partition("@")[0]
-        if is_app_mint(step) or name in {*ambient.PRE_MINT_ACTIONS, *EXPORTS_REVIEWED}:
-            return ""
-        return f"it uses `{name}`, which is not listed in {THIS_FILE}"
-    shell = descend(step, "shell")
-    if shell is not None and (shell.kind, shell.text) != (SCALAR, "bash"):
-        return "its `shell:` is not `bash`"
-    run = descend(step, "run")
-    text = run.text if run is not None and run.kind == SCALAR else ""
-    return run_problem(text, called=called) or env_problem(step)
+    root = ambient.SOURCE_ROOT
+    action = f"{COMPOSITE_DIR}/action.yml"
+    problem = exporter(root, action)
+    if problem:
+        return problem
+    helpers = sorted((root / COMPOSITE_DIR).glob("*.sh"))
+    names = [f"{COMPOSITE_DIR}/{helper.name}" for helper in helpers]
+    for name in SCRIPT.findall((root / action).read_text(encoding="utf-8")):
+        names.append(name.removeprefix(f"{TOOLING_PATH}/"))
+    return next(filter(None, (exporter(root, name) for name in names)), "")
 
 
-def check_app_mints(check: app.Workflow) -> None:
+def inputs_problem(inputs: Entries, allowed: Inputs) -> str:
+    """Tell why the ``with:`` of a step up to a mint is refused.
+
+    Args:
+        inputs: The entries of the ``with:`` mapping.
+        allowed: The accepted inputs of the action.
+
+    Returns:
+        str: The reason, or an empty string.
+    """
+    for name, (_, value) in inputs.items():
+        if name not in allowed:
+            return f"it sets the input `{name}`, which is not listed in {THIS_FILE}"
+        expected = allowed[name]
+        if expected is not None and (value.kind, value.text) != (SCALAR, expected):
+            return f"its input `{name}` is not exactly `{expected}`"
+    return ""
+
+
+def reviewed_run(run: str) -> frozenset[str] | None:
+    """Return the ``env:`` keys of a reviewed block or script, or None."""
+    begin = ambient.BEGIN.match(run)
+    block_id = begin.group(1) if begin else ""
+    keys: frozenset[str] | None = ambient.reviewed_run(run)
+    if block_id in MORE_BLOCKS and run == ambient.block_text(block_id):
+        keys = MORE_BLOCKS[block_id]
+    else:
+        keys = MORE_SCRIPTS.get(run, keys)
+    return keys
+
+
+class JobSteps:
+    """Judges the steps of one job in order, up to its last App mint.
+
+    Args:
+        check: The workflow check.
+        pins: The commits in use per action of ``ACTIONS``.
+    """
+
+    def __init__(self, check: Workflow, pins: ambient.Pins) -> None:
+        self.called = check.called
+        self.pins = pins
+        # The validated repository, which a bare `scripts/ci` path is read from.
+        self.own_root = check.path.resolve().parent.parent.parent
+        # Which known checkout is in the workspace at this point of the job.
+        self.tooling = False
+        self.own = False
+
+    def checkout_problem(self, step: Node, inputs: Entries) -> str:
+        """Judge a checkout, and record what it leaves in the workspace."""
+        given = {name: value.text for name, (_, value) in inputs.items()}
+        always = not {"if", "continue-on-error"} & set(fields(step))
+        if self.called and TOOLING_CHECKOUT.items() <= given.items():
+            self.tooling = always
+            if given.get("ref") in TOOLING_REFS:
+                return ""
+            return f"its `ref` is not one of TOOLING_REFS in {THIS_FILE}"
+        allowed = ACTIONS[pin_sources.CHECKOUT_NAME] or {}
+        if self.called:
+            allowed = allowed | CALLER_CHECKOUT
+        # A checkout into the workspace removes what an earlier one left.
+        self.tooling = False
+        self.own = always and not self.called
+        return inputs_problem(inputs, allowed)
+
+    def uses_problem(self, step: Node, uses: Node) -> str:
+        """Tell why a ``uses:`` step up to a mint is refused."""
+        text = uses.text.strip() if uses.kind == SCALAR else ""
+        given = descend(step, "with")
+        if given is not None and given.kind != MAPPING:
+            return "its `with:` is not a plain mapping"
+        if text == COMPOSITE:
+            return composite_problem() if self.tooling else NO_CHECKOUT
+        name = text.partition("@")[0]
+        if name not in ACTIONS:
+            return f"it uses `{text}`, which is not spelled as listed in {THIS_FILE}"
+        inputs = fields(given)
+        problem: str = ambient.uses_problem(uses, self.pins)
+        if name == pin_sources.CHECKOUT_NAME:
+            return self.checkout_problem(step, inputs) or problem
+        allowed = ACTIONS[name]
+        if allowed is None:
+            return problem
+        if name == pin_sources.MINT_NAME:
+            named = [key for key in inputs if key.startswith("permission-")]
+            allowed = allowed | dict.fromkeys(named)
+        missing = REQUIRED.get(name, frozenset()) - set(inputs)
+        if missing:
+            problem = problem or f"it does not set `{min(missing)}:`"
+        return problem or inputs_problem(inputs, allowed)
+
+    def call_problem(self, run: str) -> str:
+        """Tell why the script of a listed call may not run at this point."""
+        script = SCRIPT.findall(run)[0]
+        bare = script.removeprefix(f"{TOOLING_PATH}/")
+        ready, root = self.own, self.own_root
+        if bare != script:
+            ready, root = self.tooling, ambient.SOURCE_ROOT
+        return exporter(root, bare) if ready else NO_CHECKOUT
+
+    def run_problem(self, step: Node) -> str:
+        """Tell why a ``run:`` step up to a mint is refused."""
+        shell = descend(step, "shell")
+        if shell is not None and (shell.kind, shell.text) != (SCALAR, "bash"):
+            return "its `shell:` is not `bash`"
+        run = descend(step, "run")
+        text = run.text if run is not None and run.kind == SCALAR else ""
+        selected = descend(step, "env", "STEP")
+        call = (text, selected.text if selected is not None else "")
+        allowed = PRE_MINT_CALLS.get(call)
+        if allowed is None:
+            allowed = reviewed_run(text)
+        elif problem := self.call_problem(text):
+            return problem
+        if allowed is None:
+            return (
+                "its `run:` is not exactly a block, script or call listed in "
+                f"{THIS_FILE} or {ambient.THIS_FILE}"
+            )
+        found = ambient.env_keys(step)
+        if found is None or frozenset(found) != allowed:
+            return f"its `env:` keys are not exactly {sorted(allowed) or 'none'}"
+        return ""
+
+    def problem(self, step: Node) -> str:
+        """Tell why a step up to and including a mint is refused.
+
+        Args:
+            step: The next step of the job.
+
+        Returns:
+            str: The reason, or an empty string for a reviewed step.
+        """
+        uses = descend(step, "uses")
+        extra = sorted(set(fields(step)) - (USES_KEYS if uses else RUN_KEYS))
+        if extra:
+            return f"it sets `{extra[0]}`"
+        return self.uses_problem(step, uses) if uses else self.run_problem(step)
+
+
+def held_steps(check: Workflow, job: Node) -> list[Node]:
+    """Return the steps of a job up to its last App mint.
+
+    Args:
+        check: The workflow check.
+        job: The job mapping.
+
+    Returns:
+        list[Node]: Empty when the job mints nothing, or only the generated
+        tooling token in a file the ``app`` rule holds.
+    """
+    sequence = descend(job, "steps")
+    steps = sequence.items if sequence and sequence.kind == SEQUENCE else []
+    generated = check.called and check.pair
+    mints = [
+        index
+        for index, step in enumerate(steps)
+        if is_app_mint(step) and not (generated and app.step_id(step) == app.MINT_ID)
+    ]
+    return steps[: mints[-1] + 1] if mints else []
+
+
+def check_steps(
+    check: Workflow,
+    steps: list[Node],
+    judge: JobSteps,
+    reported: set[int],
+) -> None:
+    """Report every refused step of one job.
+
+    Args:
+        check: The workflow check.
+        steps: The job's steps up to its last App mint.
+        judge: The judge of that job.
+        reported: Lines the ``app`` rule already refused.
+    """
+    for step in steps:
+        problem = judge.problem(step)
+        if problem and reported.isdisjoint(node.line for node, _ in walk(step)):
+            label = ambient.step_label(step)
+            message = f"step `{label}` runs up to an App token mint: {problem}"
+            check.fail(step.line, "app-mint", message)
+
+
+def check_app_mints(check: Workflow) -> None:
     """Apply the rule to every job of a workflow that mints an App token.
+
+    Runs after the ``app`` rule: a step or container that rule already refused
+    is not reported a second time.
 
     Args:
         check: The workflow check.
     """
-    minting: list[tuple[Node, list[Node]]] = []
-    for _, job in fields(descend(check.root, "jobs")).values():
-        sequence = descend(job, "steps") if job.kind == MAPPING else None
-        steps = sequence.items if sequence and sequence.kind == SEQUENCE else []
-        mints = [index for index, step in enumerate(steps) if is_app_mint(step)]
-        if mints:
-            minting.append((job, steps[: mints[-1] + 1]))
-    if not minting:
+    jobs = [job for _, job in fields(descend(check.root, "jobs")).values()]
+    held = [(job, steps) for job in jobs if (steps := held_steps(check, job))]
+    if not held:
         return
-    jobs = {id(job) for job, _ in minting}
+    reported = {found.line for found in check.findings if found.rule == "app"}
+    minting = {id(job) for job, _ in held}
     for where, env, owner in ambient.env_mappings(check.root):
-        if owner is None or id(owner) in jobs:
+        if owner is None or id(owner) in minting:
             ambient.check_env(check, where, env, listed=True)
-    ambient.check_defaults(check)
-    for job, steps in minting:
+    ambient.check_defaults(check, minting)
+    pins = ambient.accepted_pins(check.path.parent, ACTIONS)
+    for job, steps in held:
         container = fields(job).get("container")
-        if container is not None:
+        if container is not None and container[0].line not in reported:
             message = "a job that mints an App token may not run in a `container:`"
             check.fail(container[0].line, "app-mint", message)
-        for step in steps:
-            problem = step_problem(step, called=check.called)
-            if problem:
-                label = ambient.step_label(step)
-                message = f"step `{label}` runs up to an App token mint: {problem}"
-                check.fail(step.line, "app-mint", message)
+        check_steps(check, steps, JobSteps(check, pins), reported)

@@ -100,7 +100,8 @@ Each violation is printed as ``file:line: [rule] message``:
 
 - ``app-mint``: every job of every workflow that mints an App token (#1630),
   callable or not, is held to the environment and step rules of
-  ``app_mint_ambient.py``. Not in the tooling pin scope.
+  ``app_mint_ambient.py``. The ``yaml`` rule then covers every workflow too,
+  because a repeated key could hide a mint. Not in the tooling pin scope.
 
 Pin scope (#1829): ``LGTM_CI_TOOLING_PIN_SCOPE`` is ``global`` (the default,
 also when unset or empty) or ``tooling``; any other value exits 2. With
@@ -755,8 +756,8 @@ def validate_global(
 ) -> tuple[list[Finding], int]:
     """Check every workflow and every composite (the global scope).
 
-    Any workflow is held to the App mint rule (#1630); only a reusable to the
-    rest.
+    Any workflow is held to the ``yaml`` and App mint rules (#1630); only a
+    reusable to the rest.
 
     Args:
         workflows_dir: Directory holding the workflow files.
@@ -775,10 +776,13 @@ def validate_global(
         if broken:
             findings += broken
             continue
-        app_mints.check_app_mints(check)
         if check.called:
             check.run()
             converted += check.uses_tooling
+        else:
+            for line, message in check.problems:
+                check.fail(line, "yaml", message)
+        app_mints.check_app_mints(check)
         findings += check.findings
     return sorted(set(findings)), converted
 

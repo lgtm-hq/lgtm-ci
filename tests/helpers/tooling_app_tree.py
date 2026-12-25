@@ -40,6 +40,22 @@ FORWARD_BLOCK = (
 )
 
 
+def workflow_files(directory: Path) -> list[Path]:
+    """Return every workflow file GitHub reads in a directory."""
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+
+
+def is_mint(step: dict[str, Any]) -> bool:
+    """Tell whether a step runs the minting action, as the runner resolves it.
+
+    The runner splits the name on slashes and backslashes, drops empty
+    segments, ignores letter case and reads what follows as a path.
+    """
+    name = str(step.get("uses", "")).partition("@")[0].replace("\\", "/").lower()
+    segments = [part.strip() for part in name.split("/") if part.strip()]
+    return segments[:2] == ["actions", "create-github-app-token"]
+
+
 def source_uses_line() -> str:
     """Return the mint's ``uses:`` line, pin and version comment, from the source.
 
