@@ -111,7 +111,7 @@ case "$*" in
 	id="${id%%/jobs*}"
 	jq -n --argjson id "${id/\/attempts\//0}" '{jobs: [{id: $id}]}' | jq -r "${@: -1}"
 	;;
-*'repos/lgtm-hq/lgtm-ci/check-runs/'*'/annotations?per_page=100 --paginate --jq '*)
+*'repos/lgtm-hq/lgtm-ci/check-runs/'*'/annotations?per_page=50 --paginate --jq '*)
 	# Its annotations: one notice per line of the record file, beside another notice.
 	id="${args##*/check-runs/}"
 	jq -R '{annotation_level: "notice", title: "external canary dispatches", message: .}' "$MOCK_DIR/records/${id%%/*}" |
@@ -959,10 +959,10 @@ sweep() {
 	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/$(sweep_branch b 201 1)"
 }
 
-@test "runs: a missing, foreign, truncated, malformed or conflicting dispatch record keeps the ref" {
+@test "runs: a bad dispatch record keeps the ref as no-record, a failed read of it as api-error" {
 	local id
 	printf '%s\n' 200000 >"$MOCK_DIR/clock"
-	for id in 201 202 203 204 205; do sweep_ref a "$id" 1 completed completed; done
+	for id in 201 202 203 204 205 210 211; do sweep_ref a "$id" 1 completed completed; done
 	# No record, as for a legacy ref; an old empty listing does not excuse it.
 	sweep_ref a 206 1 completed '' 100000
 	: >"$MOCK_DIR/records/20101"
@@ -971,6 +971,9 @@ sweep() {
 	dispatch_record 203 1 "$(sweep_branch a 203 1) 2 one.yml=1"
 	dispatch_record 204 1 "$(sweep_branch a 204 1) 1 one.yml=x"
 	dispatch_record 205 1 "$(sweep_branch a 205 1) 1 one.yml=1" "$(sweep_branch a 205 1) 2 one.yml=2"
+	# An empty and a repeated workflow name, both adding up to their totals.
+	dispatch_record 210 1 "$(sweep_branch a 210 1) 2 one.yml=1 =1"
+	dispatch_record 211 1 "$(sweep_branch a 211 1) 2 one.yml=1 one.yml=1"
 	# The annotations read fails.
 	sweep_ref a 207 1 completed completed
 	rm "$MOCK_DIR/records/20701"
@@ -981,7 +984,8 @@ sweep() {
 	dispatch_record 209 1 "$(sweep_branch b 209 1) 0"
 	run sweep
 	assert_success
-	assert_output --partial '- Kept 7, dispatch record of the owning attempt missing or unreadable:'
+	assert_output --partial '- Kept 8, dispatch record of the owning attempt missing or unreadable:'
+	assert_output --partial "- Kept 1, API error or timeout: \`$(sweep_branch a 207 1)\`"
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_output "$(printf 'api -X DELETE repos/owner/fixture/git/refs/heads/%s\n' \
 		"$(sweep_branch b 208 1)" "$(sweep_branch b 209 1)")"

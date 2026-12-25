@@ -141,6 +141,8 @@ jobs:
       pull-requests: read
       # Verify stale refs belong to completed canaries before pruning them.
       actions: read
+      # Read the owning canary's dispatch record from its check-run annotations.
+      checks: read
     steps:
       - name: Harden runner
         # Pinned to SHA for supply chain security

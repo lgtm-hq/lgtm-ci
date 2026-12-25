@@ -86,16 +86,18 @@ ref, with the same (no) inputs, and judges it by the new run:
   `external canary dispatches` on its own check run
   (`<branch> <total> <file>=<count> ...`). A later canary reads it from the
   owning attempt's job and keeps the ref when:
-  - the record is missing, unreadable, truncated, contradictory or names
-    another branch. That includes refs left by a canary from before this
-    record existed, and by one whose runner died before cleanup;
+  - the record is missing, unreadable, truncated, contradictory, names
+    another branch or has an empty or repeated workflow name. That includes
+    refs left by a canary from before this record existed, and by one whose
+    runner died before cleanup;
   - GitHub lists some runs on the ref but fewer than the record counts for a
     workflow. A dispatch GitHub really rejected looks the same.
 
   Neither reason expires with age. An empty listing still follows the 24-hour
-  rule above, once the record is readable. The record adds no permission or
-  egress host: annotations of a public repository are readable without
-  `checks: read`. A private copy without that permission keeps the refs.
+  rule above, once the record is readable. A failed read of the record (API or
+  auth error, timeout, spent budget) also keeps the ref, reported as an API
+  error so a later canary tries again. Reading it takes `checks: read` on the
+  canary job and no extra egress host.
 
   To recover such a ref by hand, check that its owning attempt (the run and
   attempt in the ref name) has completed and that no fixture run on the
@@ -299,8 +301,9 @@ requests **Actions: write** (dispatch and poll),
 `.github/workflows/` without it, through the git data API too; a token
 without it fails at "create tree" with HTTP 403). The token has no access to
 any lgtm-hq repository; the candidate ref, PR file list, and stale canary
-owners' run status are read with the job's own `github.token` (`contents: read`,
-`pull-requests: read`, and `actions: read`). The mint step is skipped on fork PRs and
+owners' run status and dispatch records are read with the job's own
+`github.token` (`contents: read`, `pull-requests: read`, `actions: read` and
+`checks: read`). The mint step is skipped on fork PRs and
 runs with `continue-on-error`, so a failed mint never turns a skip run red;
 a full run then fails with "GH_TOKEN is required for a full run". The
 token reaches the canary step as one named env value, there is no

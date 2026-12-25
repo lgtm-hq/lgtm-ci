@@ -2099,6 +2099,8 @@ observed_run() {
 	refute_output --partial 'external canary verdict'
 	run grep -F '| `python.yml` | gate | `success` | `success` | ✅ pass |' "$GITHUB_STEP_SUMMARY"
 	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" '^mode=full$'
+	assert_file_contains "$GITHUB_OUTPUT" '^gate-failures=0$'
 }
 
 @test "external-canary: inconclusive cannot be overridden by the informational label" {

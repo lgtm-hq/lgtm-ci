@@ -830,7 +830,7 @@ recheck_never_started_runs() {
 # runner, so a canary that leaves its ref behind publishes the counts as a
 # notice on its own check run: "<branch> <total> <file>=<count> ...", retries
 # and ambiguous responses included. A later cleanup reads it from the owning
-# attempt's job. It needs no extra token permission or egress host.
+# attempt's job. Reading it takes `checks: read` and no extra egress host.
 CANARY_DISPATCH_RECORD_TITLE="external canary dispatches"
 
 # "count file" per workflow this attempt tried to dispatch. Fails without a
@@ -861,22 +861,25 @@ publish_dispatch_record() {
 }
 
 # Print the record of branch $1, owned by lgtm-ci run $2, attempt $3, as
-# "count file" lines. Fails when it is missing, unreadable, names another
-# branch, conflicts with a second record or does not add up to its total
-# (GitHub truncates long annotations).
+# "count file" lines. Returns 2 when an API call fails (auth, timeout and spent
+# sweep budget included), and 1 when the record is missing or malformed: it
+# names another branch, conflicts with a second record, has an empty or
+# repeated workflow name or does not add up to its total (GitHub truncates long
+# annotations).
 read_dispatch_record() {
 	local branch="${1:?}" run_id="${2:?}" attempt="${3:?}" job notes
 	job="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
-		--jq '.jobs | select(length == 1) | .[0].id')" || return 1
+		--jq '.jobs | select(length == 1) | .[0].id')" || return 2
 	[[ "$job" =~ ^[0-9]+$ ]] || return 1
-	notes="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/check-runs/${job}/annotations?per_page=100" --paginate \
-		--jq ".[] | select(.annotation_level == \"notice\" and .title == \"${CANARY_DISPATCH_RECORD_TITLE}\") | .message")" || return 1
+	notes="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/check-runs/${job}/annotations?per_page=50" --paginate \
+		--jq ".[] | select(.annotation_level == \"notice\" and .title == \"${CANARY_DISPATCH_RECORD_TITLE}\") | .message")" || return 2
 	# The canary step and the always-run cleanup step may both publish it.
 	sort -u <<<"$notes" | awk -v branch="$branch" '
 		NR > 1 || $1 != branch || $2 !~ /^[0-9]+$/ { bad = 1; exit }
 		{
 			for (i = 3; i <= NF; i++) {
-				if (split($i, entry, "=") != 2 || entry[2] !~ /^[1-9][0-9]*$/) { bad = 1; exit }
+				if (split($i, entry, "=") != 2 || entry[1] == "" || seen[entry[1]]++ ||
+					entry[2] !~ /^[1-9][0-9]*$/) { bad = 1; exit }
 				sum += entry[2]
 				out = out entry[2] " " entry[1] "\n"
 			}
@@ -928,7 +931,13 @@ prune_stale_canary_ref() {
 		log_warn "cannot verify fixture runs on ${branch}; leaving it untouched"
 		return 0
 	fi
-	if ! counts="$(read_dispatch_record "$branch" "$run_id" "$attempt")"; then
+	status=0
+	counts="$(read_dispatch_record "$branch" "$run_id" "$attempt")" || status=$?
+	if ((status == 2)); then
+		log_warn "cannot read the dispatch record of ${branch}; leaving it untouched"
+		return 0
+	fi
+	if ((status != 0)); then
 		STALE_REF_OUTCOME="no-record"
 		log_warn "kept ${FIXTURE_REPO}@${branch}: its owning attempt's dispatch record is missing or unreadable"
 		return 0
@@ -1189,11 +1198,12 @@ sweep_bounded_gh() {
 # Cost bound: at most CANARY_SWEEP_MAX_REFS refs (default 20; 0 disables the
 # sweep) are checked per canary run. The ref listing is one paginated read. A
 # ref then costs one owner read in lgtm-ci (status and completion time in one
-# call) and one page of fixture runs (a canary attempt dispatches about 45
-# runs, under the page size of 100), plus the ref delete: 3 calls. A ref held
-# by k never-started runs costs 4 + 5k (per run: two reads, the run delete and
-# two re-reads; plus the second listing). With the default cap that is about
-# 60 calls per canary run when no ref holds a never-started run.
+# call), one page of fixture runs (a canary attempt dispatches about 45
+# runs, under the page size of 100) and two reads in lgtm-ci for the dispatch
+# record, plus the ref delete: 5 calls. A ref held by k never-started runs
+# costs 6 + 5k (per run: two reads, the run delete and two re-reads; plus the
+# second listing). With the default cap that is about 100 calls per canary run
+# when no ref holds a never-started run.
 #
 # Time bound: sweep_time_bounds and sweep_bounded_gh. The sweep stops before a
 # ref once CANARY_SWEEP_BUDGET_SECONDS (default 120) have passed, and no call
