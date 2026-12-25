@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: MIT
 """Least-privilege contracts for GitHub App installation token mints."""
 
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 import yaml
 from assertpy import assert_that
+from tooling_app_tree import is_mint
 
 GITHUB_DIR = Path(__file__).resolve().parents[2] / ".github"
 WORKFLOWS = GITHUB_DIR / "workflows"
@@ -107,30 +111,52 @@ def load(path: Path) -> dict[Any, Any]:
     return document if isinstance(document, dict) else {}
 
 
-def collect_mints() -> dict[str, dict[str, str]]:
+def mint_places() -> list[tuple[str, str, int]]:
     """Find every App token mint under ``.github/``.
 
     Returns:
-        The ``permission-*`` inputs of each mint, keyed "file:job:step-id".
-        A composite action's steps are reported under the job name "runs".
+        The file, job and step index of each mint. A composite action's steps
+        are reported under the job name "runs".
     """
-    mints: dict[str, dict[str, str]] = {}
+    places = []
     for path in sorted([*GITHUB_DIR.rglob("*.yml"), *GITHUB_DIR.rglob("*.yaml")]):
         document = load(path=path)
         jobs = dict(document.get("jobs") or {})
         if isinstance(document.get("runs"), dict):
             jobs["runs"] = document["runs"]
-        for job_name, job in jobs.items():
-            for step in (job or {}).get("steps") or []:
-                if not str(step.get("uses", "")).startswith(MINT_ACTION):
-                    continue
-                relative = path.relative_to(GITHUB_DIR).as_posix()
-                key = f"{relative}:{job_name}:{step.get('id', step.get('name'))}"
-                mints[key] = {
-                    name: value
-                    for name, value in (step.get("with") or {}).items()
-                    if name.startswith("permission-")
-                }
+        relative = path.relative_to(GITHUB_DIR).as_posix()
+        places += [
+            (relative, job_name, index)
+            for job_name, job in jobs.items()
+            for index, step in enumerate((job or {}).get("steps") or [])
+            if is_mint(step)
+        ]
+    return places
+
+
+MINT_PLACES = mint_places()
+
+
+@cache
+def collect_mints() -> dict[str, dict[str, str]]:
+    """Read the permissions of every App token mint under ``.github/``.
+
+    Returns:
+        The ``permission-*`` inputs of each mint, keyed "file:job:step-id".
+    """
+    mints: dict[str, dict[str, str]] = {}
+    for file, job_name, index in MINT_PLACES:
+        document = load(path=GITHUB_DIR / file)
+        job = document["runs"] if job_name == "runs" else document["jobs"][job_name]
+        step = job["steps"][index]
+        key = f"{file}:{job_name}:{step.get('id', step.get('name'))}"
+        assert_that(mints).described_as("one key per mint").does_not_contain_key(key)
+        # The runner ignores the letter case of an input name.
+        mints[key] = {
+            name: value
+            for name, value in (step.get("with") or {}).items()
+            if name.lower().startswith("permission-")
+        }
     return mints
 
 
@@ -191,6 +217,57 @@ def test_every_tooling_mint_requests_contents_read_only() -> None:
     assert_that(tooling).is_not_empty()
     for key, grants in tooling.items():
         assert_that(grants).described_as(key).is_equal_to(TOOLING_PERMISSIONS)
+
+
+def test_no_composite_action_mints() -> None:
+    """The environment rule reads workflows, so a composite may not mint (#1630)."""
+    outside = [place for place in MINT_PLACES if not place[0].startswith("workflows/")]
+
+    assert_that(outside).is_empty()
+
+
+@pytest.mark.parametrize(("file", "job_name", "index"), MINT_PLACES)
+def test_mint_environment_adds_no_permission(
+    file: str,
+    job_name: str,
+    index: int,
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """The process a mint starts with asks for its named permissions only (#1630).
+
+    The action reads every ``INPUT_*`` variable, so the workflow, job and step
+    ``env:`` count as well as ``with:``. They may set none, only names on the
+    reviewed list.
+
+    Args:
+        file: The workflow or action, relative to ``.github``.
+        job_name: The minting job, or "runs" for a composite action.
+        index: The mint's position in the job.
+        load_script: Loads the validator, and the ambient rules beside it.
+    """
+    ambient = load_script("scripts/ci/quality/validate_tooling_token.py").app.ambient
+    root, problems = ambient.parse((GITHUB_DIR / file).read_text(encoding="utf-8"))
+    assert_that(problems).is_empty()
+    # A composite action's steps sit under `runs`, not under a job.
+    job = ambient.descend(root, *(["jobs"] if job_name != "runs" else []), job_name)
+    mint = ambient.descend(job, "steps").items[index]
+
+    for owner in (root, job):
+        env = ambient.descend(owner, "env")
+        if env is None:
+            continue
+        # An expression could set any name.
+        assert_that(env.kind).is_equal_to(ambient.MAPPING)
+        names = [key.text for key, _ in env.pairs]
+        given = [name for name in names if name.upper().startswith("INPUT_")]
+        assert_that(given).is_empty()
+        assert_that(set(names) - set(ambient.ENV_KEYS)).is_empty()
+    assert_that(ambient.descend(mint, "env")).is_none()
+    inputs = ambient.descend(mint, "with")
+    assert_that(inputs).is_not_none()
+    assert_that(inputs.kind).is_equal_to(ambient.MAPPING)
+    for name in ambient.fields(inputs):
+        assert_that(name).matches(r"^[a-z][a-z-]*$")
 
 
 def test_only_the_governor_mint_omits_permissions() -> None:

@@ -259,6 +259,41 @@ has no input for the organisation Variables permission, so that token keeps
 the App's own narrow set. `tests/python/test_release_app_token_permissions.py`
 pins the permissions of every mint and lists that exception by name.
 
+**The App's registration is the real limit (#1630).** A `permission-*` input
+only narrows a token inside what the App was registered and installed with, so
+register each App with only what its mints name. The minting action also
+requests every `INPUT_PERMISSION-*` variable it finds in its environment, so
+an `env:` entry or a `GITHUB_ENV` write could ask for more than the step
+names, up to the registration. `scripts/ci/quality/validate-tooling-token.sh`
+refuses that for every job here that mints an App token
+(`scripts/ci/quality/app_mint_ambient.py`):
+
+- the workflow and job `env:` hold only names on the reviewed `ENV_KEYS` list
+  of `scripts/ci/quality/tooling_app_ambient.py`, and the mint has no `env:`;
+- neither the workflow nor the job sets `defaults.run`, and the job has no
+  `container:` or `services:`;
+- each step before the mint, and the mint, is an exact entry of
+  `scripts/ci/quality/app_mint_allowed.py`: an action at the repository's one
+  commit with only the listed inputs, or a generated block, script or script
+  call with exactly the listed `env:` keys. A new one is one reviewed edit;
+- no composite action under `.github/actions/**` mints an App token (a local
+  action elsewhere is not scanned);
+- a called script comes from a checkout earlier in the job, the tooling's in a
+  reusable and the repository's own elsewhere. Neither it nor
+  `checkout-and-harden` may name `GITHUB_ENV`. The check does not follow the
+  libraries a script sources.
+
+Two limits of that check. It does not read a remote action used after the mint,
+although a `runs.pre` hook in one would run before the mint; none of the six in
+use has such a hook, so look for one when adding an action there. And it allows
+a `GITHUB_PATH` write: `install-blacksmith.sh` and `install-ai-review-cli.sh`
+each add the directory of their pinned tool to the `PATH` of later steps.
+
+One App token is minted outside the action, so this check does not see it:
+`scripts/ci/maintenance/duplication_scan.py` calls the API from Python to
+verify the scan's coverage. Its request names `contents: read` as a literal
+and reads no `INPUT_*` variable ([duplication-scan.md](../duplication-scan.md)).
+
 **Egress (#1093):** both version-PR reusables default to
 `egress-preset: release-version-pr` — `github-tooling` plus the registries the
 ecosystem bump scripts reach under `block`: `pypi.org` /

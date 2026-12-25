@@ -49,6 +49,10 @@ def _scratch(root: Path, sync: ModuleType) -> Path:
     """Copy what the sync check and the validator read into ``root``."""
     shutil.copytree(ROOT / ".github", root / ".github")
     shutil.copytree(ROOT / "examples", root / "examples")
+    # The scripts that run before an App mint (#1630).
+    for folder in ("actions", "lib", "release", "runners"):
+        scripts = Path("scripts") / "ci" / folder
+        shutil.copytree(ROOT / scripts, root / scripts)
     for source in (
         *(block.script for block in sync.BLOCKS.values()),
         "scripts/ci/versions.env",
@@ -142,7 +146,7 @@ def test_split_mint_bump_fails_both_checks(
     # version-PR prepare and version-pr jobs, #1622, and the vuln-suppression
     # cleanup job, #1687): its pin now differs from the source's, so it is no
     # longer the repository's one pin.
-    release = [f for f in findings if f not in mints]
+    release = [f for f in findings if f not in mints and "[app] " in f]
     step = "step `Create GitHub App installation token`"
     assert_that(release).is_length(3)
     files = sorted(finding.partition(":")[0] for finding in release)
@@ -158,6 +162,14 @@ def test_split_mint_bump_fails_both_checks(
             f"{step} runs before the tooling App mint",
             "pins `actions/create-github-app-token` at more than one commit",
             f"the source is {MINT_SOURCE}",
+        )
+    # And one per App mint in any other job (#1630), each reported once.
+    others = [f for f in findings if f not in mints and f not in release]
+    assert_that(others).is_length(8)
+    for finding in others:
+        assert_that(finding).contains(
+            "[app-mint] step",
+            "pins `actions/create-github-app-token` at more than one commit",
         )
 
 
@@ -239,7 +251,7 @@ def test_env_message_names_the_list(tree: Tree) -> None:
 
     assert_that(tree.findings()).contains(
         "may not set `MY_SETTING`: only the names on the reviewed list may reach "
-        "the tooling App mint; if this one is safe, add it with its reason to "
+        "an App token mint; if this one is safe, add it with its reason to "
         "ENV_KEYS in scripts/ci/quality/tooling_app_ambient.py",
     )
 

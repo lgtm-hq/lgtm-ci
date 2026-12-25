@@ -81,7 +81,8 @@ Each violation is printed as ``file:line: [rule] message``:
   as its ``with.path``, and a checkout whose ``path`` cannot be told apart
   from it is an error, except the pass-through ``path: ${{ inputs.path }}``
   of an input whose default is not the tooling directory (the caller's
-  ``with.path`` is then covered by ``unclassified``).
+  ``with.path`` is then covered by ``unclassified``). No composite may mint an
+  App token (#1630): ``app-mint`` reads the steps of workflows only.
 
 - ``app``: a file that names a tooling App secret (#1622) takes the App
   credential. Its tooling checkouts and composite calls carry the fail-closed
@@ -97,6 +98,11 @@ Each violation is printed as ``file:line: [rule] message``:
   actions directly must use the tooling's pin before and after the mint
   (``tooling_app_pins.py``); a pin source that does not hold exactly that
   literal is an ``app`` error on that file.
+
+- ``app-mint``: every job of every workflow that mints an App token (#1630),
+  callable or not, is held to the environment and step rules of
+  ``app_mint_ambient.py``. The ``yaml`` rule then covers every workflow too,
+  because a repeated key could hide a mint. Not in the tooling pin scope.
 
 Pin scope (#1829): ``LGTM_CI_TOOLING_PIN_SCOPE`` is ``global`` (the default,
 also when unset or empty) or ``tooling``; any other value exits 2. With
@@ -134,6 +140,7 @@ except ImportError:  # pragma: no cover - only on an interpreter without PyYAML
 # The YAML reader and the App credential rules live next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # pylint: disable=wrong-import-position
+import app_mint_ambient as app_mints  # noqa: E402
 import tooling_app_credential as app  # noqa: E402
 import tooling_app_pins as pin_sources  # noqa: E402
 from tooling_token_check import (  # noqa: E402
@@ -182,6 +189,7 @@ from tooling_token_yaml import (  # noqa: E402
     is_expression,
     line_at,
     loose_reads,
+    walk,
 )
 
 # pylint: enable=wrong-import-position
@@ -538,6 +546,12 @@ class CompositeCheck(Check):
         """
         self.fail(line, "composite", message)
 
+    def check_mints(self) -> None:
+        """Refuse an App token mint, which ``app-mint`` could not hold here."""
+        for node, _ in walk(self.root) if self.root else []:
+            if app_mints.is_app_mint(node):
+                self.broken(node.line, "a composite may not mint an App token")
+
     def check_reads(self) -> None:
         """Let only the permitted ``token:`` read the token input."""
         for node, key in self.scalars():
@@ -559,6 +573,7 @@ class CompositeCheck(Check):
         """
         for line, message in self.problems:
             self.broken(line, message)
+        self.check_mints()
         declared = fields(self.root).get("inputs")
         if declared is None or INPUT not in fields(declared[1]):
             line = declared[0].line if declared else 1
@@ -606,6 +621,7 @@ class CompositeCheck(Check):
         """
         for line, message in self.problems:
             self.broken(line, message)
+        self.check_mints()
         default = classify_path(descend(self.root, "inputs", "path", "default"))
         for keys, uses, kind, _ in self.steps():
             inputs = self.step_inputs(keys, uses, "composite")
@@ -748,7 +764,10 @@ def validate_global(
     workflows_dir: Path,
     actions_dir: Path,
 ) -> tuple[list[Finding], int]:
-    """Check every reusable workflow and every composite (the global scope).
+    """Check every workflow and every composite (the global scope).
+
+    Any workflow is held to the ``yaml`` and App mint rules (#1630); only a
+    reusable to the rest.
 
     Args:
         workflows_dir: Directory holding the workflow files.
@@ -767,11 +786,14 @@ def validate_global(
         if broken:
             findings += broken
             continue
-        named = workflow.name.startswith("reusable-")
-        if not named and not is_reusable(check.root):
-            continue
-        findings += check.run()
-        converted += check.uses_tooling
+        if check.called:
+            check.run()
+            converted += check.uses_tooling
+        else:
+            for line, message in check.problems:
+                check.fail(line, "yaml", message)
+        app_mints.check_app_mints(check)
+        findings += check.findings
     return sorted(set(findings)), converted
 
 

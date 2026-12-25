@@ -255,6 +255,23 @@ def accepted_pins(root: Path) -> tuple[dict[str, str], list[Problem]]:
     return pins, problems
 
 
+def action_repository(uses: str) -> str:
+    """Return the repository a ``uses:`` runs from, as the runner reads it.
+
+    The runner splits the part before ``@`` on slashes and backslashes, drops
+    empty segments and takes the first two as the repository; the rest is a
+    path in it. GitHub ignores the letter case of a repository name.
+
+    Args:
+        uses: The ``uses:`` value.
+
+    Returns:
+        str: ``owner/name`` in lower case (``./name`` for a local action).
+    """
+    segments = re.split(r"[/\\]", uses.partition("@")[0].lower())
+    return "/".join([part.strip() for part in segments if part.strip()][:2])
+
+
 def listed_uses(step: Node) -> tuple[str, str]:
     """Return the held action a step uses and its ref, or two empty strings.
 
