@@ -30,6 +30,10 @@
 #   registry-resolved packages, so it must run against the published tarball,
 #   never a local re-pack. The meta package's optional dependencies are the
 #   platform packages, which is why the install waits for the whole set.
+#   The attestation endpoint can answer 404 for minutes after the packument
+#   already lists dist.attestations (#1555), so that 404, and only that, is
+#   retried with backoff (5 s doubling to 30 s) for up to ATTESTATION_WAIT
+#   seconds of waiting. Any other audit failure is final at once.
 # Optional:
 #   - SMOKE command run in the scratch install directory (host platform);
 #     its output is shown so a failure is diagnosable from the log.
@@ -48,6 +52,9 @@
 #   ATTEMPTS       Propagation polls before giving up (default 30)
 #   DELAY          Cap in seconds between polls (default 30)
 #   DELAY_START    Seconds before the first retry, doubling up to DELAY (default 5)
+#   ATTESTATION_WAIT
+#                  Seconds to keep retrying the audit while the attestation
+#                  endpoint answers 404 (default 300)
 #   NPM_CMD        npm binary name (overridable in tests; default npm)
 #   SLEEP_CMD      sleep command (overridable in tests; default sleep)
 
@@ -63,6 +70,7 @@ SMOKE="${SMOKE:-}"
 ATTEMPTS="${ATTEMPTS:-30}"
 DELAY="${DELAY:-30}"
 DELAY_START="${DELAY_START:-5}"
+ATTESTATION_WAIT="${ATTESTATION_WAIT:-300}"
 NPM="${NPM_CMD:-npm}"
 SLEEP="${SLEEP_CMD:-sleep}"
 
@@ -76,6 +84,10 @@ if [[ ! "$DELAY" =~ ^(0|[1-9][0-9]*)$ ]]; then
 fi
 if [[ ! "$DELAY_START" =~ ^(0|[1-9][0-9]*)$ ]]; then
 	echo "ERROR: DELAY_START must be a non-negative integer (got '$DELAY_START')" >&2
+	exit 1
+fi
+if [[ ! "$ATTESTATION_WAIT" =~ ^(0|[1-9][0-9]*)$ ]]; then
+	echo "ERROR: ATTESTATION_WAIT must be a non-negative integer (got '$ATTESTATION_WAIT')" >&2
 	exit 1
 fi
 if [[ -z "$DIST_TAG" ]]; then
@@ -249,6 +261,36 @@ wait_for_propagation() {
 	return 1
 }
 
+# Run `npm audit signatures` in directory $1, retrying while it fails with a
+# 404 from the attestation endpoint. The last report is left in AUDIT_OUTPUT.
+# Returns 0 on a pass, 2 when the 404 outlasted ATTESTATION_WAIT, 1 otherwise.
+# The backoff is fixed rather than taken from DELAY_START/DELAY: a caller's
+# propagation-delay of 0 would never spend the budget.
+AUDIT_OUTPUT=""
+audit_with_attestation_retry() {
+	local scratch="$1"
+	local waited=0 delay=5 pause url
+	while true; do
+		if AUDIT_OUTPUT="$(cd "$scratch" && "$NPM" audit signatures 2>&1)"; then
+			return 0
+		fi
+		url="$(sed -n 's|.*404 Not Found - GET \([^ ]*/-/npm/v1/attestations/[^ ]*\).*|\1|p' <<<"$AUDIT_OUTPUT")"
+		[[ -n "$url" ]] || return 1
+		((waited < ATTESTATION_WAIT)) || return 2
+		pause=$((ATTESTATION_WAIT - waited))
+		if ((pause > delay)); then
+			pause="$delay"
+		fi
+		echo "    attestation not served yet (404 from $url); retrying in ${pause}s (${waited}s of ${ATTESTATION_WAIT}s waited)"
+		"$SLEEP" "$pause"
+		waited=$((waited + pause))
+		delay=$((delay * 2))
+		if ((delay > 30)); then
+			delay=30
+		fi
+	done
+}
+
 # Args: $1 package name, $2 version — the exact published spec.
 audit_meta_signatures() {
 	local name="$1" version="$2"
@@ -268,13 +310,18 @@ audit_meta_signatures() {
 		return 0
 	}
 	# Quiet on success; on failure the audit's own report is the diagnostic.
-	local audit_out
-	if audit_out="$(cd "$scratch" && "$NPM" audit signatures 2>&1)"; then
+	local audit_status=0
+	audit_with_attestation_retry "$scratch" || audit_status=$?
+	if ((audit_status == 0)); then
 		echo "    npm audit signatures passed for $spec"
 	else
-		printf '%s\n' "$audit_out" >&2
-		echo "ERROR: npm audit signatures failed for $spec" >&2
-		FAILURES+=("$spec npm audit signatures failed")
+		printf '%s\n' "$AUDIT_OUTPUT" >&2
+		local reason="npm audit signatures failed"
+		if ((audit_status == 2)); then
+			reason+=" (attestation still 404 after ${ATTESTATION_WAIT}s of retries)"
+		fi
+		echo "ERROR: $reason for $spec" >&2
+		FAILURES+=("$spec $reason")
 	fi
 	if [[ -n "$SMOKE" ]]; then
 		echo "==> Running smoke command: $SMOKE"

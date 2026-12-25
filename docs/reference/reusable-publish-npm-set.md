@@ -42,7 +42,7 @@
 - `job-name` (string, optional, default `"Publish npm package set"`) — GitHub check name for the publish job
 - `environment` (string, optional, default `""`) — GitHub deployment environment to bind the publish job to (approval gate; also the environment claim in the OIDC token, so an npm trusted publisher registered with an environment name keeps matching). Empty runs the job without an environment.
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label. npm trusted publishing and provenance require a GitHub-hosted runner; pin runner-image when the org variable selects a self-hosted runner.
-- `timeout-minutes` (number, optional, default `30`) — Job timeout in minutes. Leave room for the propagation wait (propagation-attempts x propagation-delay) on top of the publish.
+- `timeout-minutes` (number, optional, default `30`) — Job timeout in minutes. Leave room for the propagation wait (propagation-attempts x propagation-delay) and the attestation retry (up to five minutes) on top of the publish.
 
 ## Secrets
 

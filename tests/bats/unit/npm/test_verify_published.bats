@@ -133,6 +133,112 @@ BODY
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "npm audit signatures failed for @lgtm-hq/pkg@1.2.3"
+	run grep -c "audit signatures" "$CALLS"
+	assert_output 1
+	run grep -c "" "$SLEEPS"
+	assert_output 0
+}
+
+ATTESTATION_URL="https://registry.npmjs.org/-/npm/v1/attestations/@lgtm-hq%2fpkg@1.2.3"
+
+# A propagated registry whose audit runs the script at $AUDIT_BODY. $1 is the
+# 1-based audit attempt inside that script.
+write_audit_mock() {
+	export AUDIT_BODY="${BATS_TEST_TMPDIR}/audit_body"
+	cat >"$AUDIT_BODY"
+	cat >"${BATS_TEST_TMPDIR}/mock_body" <<'BODY'
+	*view*dist.attestations*) echo '{"dist.attestations":"x","dist.integrity":"sha512-abc"}';;
+	*view*dist-tags*) echo '{"latest":"1.2.3"}';;
+	*install*) exit 0;;
+	*audit*signatures*) bash "$AUDIT_BODY" "$(grep -c "audit signatures" "$CALLS")";;
+BODY
+	make_npm_mock_from "${BATS_TEST_TMPDIR}/mock_body"
+}
+
+# Print the report npm gives for a failed registry GET. $1 status, $2 URL.
+npm_http_error() {
+	printf "printf '%%s\\\\n' 'npm error code E%s' 'npm error %s - GET %s - Not found' >&2\nexit 1\n" \
+		"${1%% *}" "$1" "$2"
+}
+
+@test "verify-published: retries the audit while the attestation endpoint answers 404" {
+	export ORDER='["meta"]'
+	write_audit_mock <<BODY
+[ "\$1" -ge 3 ] && exit 0
+$(npm_http_error "404 Not Found" "$ATTESTATION_URL")
+BODY
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "404 from ${ATTESTATION_URL}); retrying in 5s (0s of 300s waited)"
+	assert_output --partial "retrying in 10s (5s of 300s waited)"
+	assert_output --partial "npm audit signatures passed for @lgtm-hq/pkg@1.2.3"
+	run cat "$SLEEPS"
+	assert_output $'5\n10'
+}
+
+@test "verify-published: an attestation that stays 404 fails after the retry window" {
+	export ORDER='["meta"]'
+	write_audit_mock < <(npm_http_error "404 Not Found" "$ATTESTATION_URL")
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "attestation still 404 after 300s of retries) for @lgtm-hq/pkg@1.2.3"
+	assert_output --partial "npm error 404 Not Found - GET ${ATTESTATION_URL}"
+	# The waits add up to the window exactly, the last one trimmed to fit.
+	run cat "$SLEEPS"
+	assert_output $'5\n10\n20\n30\n30\n30\n30\n30\n30\n30\n30\n25'
+	run grep -c "audit signatures" "$CALLS"
+	assert_output 13
+}
+
+@test "verify-published: a server error from the attestation endpoint is not retried" {
+	export ORDER='["meta"]'
+	write_audit_mock < <(npm_http_error "500 Internal Server Error" "$ATTESTATION_URL")
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "npm audit signatures failed for @lgtm-hq/pkg@1.2.3"
+	run grep -c "" "$SLEEPS"
+	assert_output 0
+}
+
+@test "verify-published: a 404 from another endpoint is not retried" {
+	export ORDER='["meta"]'
+	write_audit_mock < <(npm_http_error "404 Not Found" "https://registry.npmjs.org/-/npm/v1/keys")
+
+	run bash "$SCRIPT"
+	assert_failure
+	run grep -c "" "$SLEEPS"
+	assert_output 0
+}
+
+@test "verify-published: a different failure after a 404 ends the retries" {
+	export ORDER='["meta"]'
+	write_audit_mock <<BODY
+if [ "\$1" -ge 2 ]; then
+	echo "invalid attestation" >&2
+	exit 1
+fi
+$(npm_http_error "404 Not Found" "$ATTESTATION_URL")
+BODY
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "invalid attestation"
+	refute_output --partial "still 404"
+	run cat "$SLEEPS"
+	assert_output "5"
+}
+
+@test "verify-published: rejects a non-numeric ATTESTATION_WAIT" {
+	export ORDER='["meta"]'
+	export ATTESTATION_WAIT=soon
+	make_npm_mock_from /dev/null
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "ATTESTATION_WAIT must be a non-negative integer"
 }
 
 @test "verify-published: fails a package missing dist.attestations" {

@@ -45,7 +45,10 @@ order that callers must not reorder around (asserted by
    when each package appeared. Only then `npm audit signatures` on a scratch
    install of the meta package (its optional dependencies are the platform
    packages, which lag the registry by minutes) and the optional
-   `smoke-command`. Callers can opt out with `post-publish-verify: false`
+   `smoke-command`. A 404 from npm's attestation endpoint during the audit is
+   propagation lag, so the audit is retried with backoff for up to five
+   minutes; any other audit failure, or a 404 that outlasts the window, fails
+   the job. Callers can opt out with `post-publish-verify: false`
    (default `true`); not recommended for live releases.
 
 The publish job is bound to the optional `environment` input (string,
