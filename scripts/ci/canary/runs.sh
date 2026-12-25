@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Bound fixture dispatches, distinguish queue/execution time, and cancel owned runs.
 # Host functions: fixture_api, lgtm_ci_api, dispatch_workflow, delete_canary_branch,
-# is_gate, workflow_role, log_info, log_warn and _write_summary (external-canary.sh), and
-# infra_canary_signatures (../lib/infra-signatures.sh, sourced by the host).
+# is_gate, workflow_role, log_info, log_warn and _write_summary (external-canary.sh),
+# infra_canary_signatures (../lib/infra-signatures.sh) and github_annotation
+# (../lib/annotation.sh), both sourced by the host.
 
 # TSV: workflow file, status, conclusion, URL, name. Paginate so probe children
 # and retried runs beyond the first page also participate in cleanup.
@@ -715,12 +716,16 @@ poll_runs() {
 # job, younger attempt, threshold that is unset, malformed or below 24, or any
 # other unfinished run keeps the ref.
 #
-# When every unfinished run on the ref is such a run, each is deleted once
-# (DELETE /actions/runs/{id}). The ref is then listed again, and every run
-# still unfinished on it is read again: it must be one of the runs checked,
-# still `queued` on the branch, on the same attempt, still with no job and
-# still old enough. Only then is the ref deleted, whether or not GitHub
-# allowed the run delete. Why that is safe:
+# When every unfinished run on the ref is such a run, the ref is listed again.
+# The listing must still show every recorded dispatch, and every run still
+# unfinished on it is read again: it must be one of the runs checked, still
+# `queued` on the branch, on the same attempt, still with no job and still old
+# enough. Only then is the ref deleted, and only once it is gone is each of
+# those runs deleted, once (DELETE /actions/runs/{id}). In this order a
+# cleanup that fails before or at the ref delete has changed nothing, so the
+# next one decides on the same evidence. Deleting a run first would leave the
+# listing short of the dispatch record (#2011), which keeps a ref for good.
+# Why deleting the ref under such a run is safe:
 #   - GitHub ends a job that waits for a runner after 24 hours, and a run with
 #     no job at that age has no job that could start;
 #   - the run is pinned to its head SHA, not to the ref;
@@ -733,11 +738,9 @@ poll_runs() {
 #     cannot close it (GitHub has no compare-and-delete): if such a run did
 #     still start after the ref is gone, the cost is one failed fixture run
 #     that no canary waits for.
-# The run delete is still tried because it may succeed for other runs. A ref
-# removed while a refused run is still listed queued is counted and logged,
-# so the queued runs left behind stay visible. A ref whose runs were all
-# deleted but whose own delete then failed lists no runs on the next cleanup;
-# prune_stale_canary_ref removes it once its owning attempt is old enough.
+# The run delete is still tried because it may succeed for other runs. With
+# the ref gone no later cleanup retries it, so runs whose delete failed are
+# counted and logged, and the queued runs left behind stay visible.
 
 # Seconds a never-started run's latest attempt must reach, from
 # CANARY_NEVER_STARTED_PRUNE_HOURS. Fail when it is unset, malformed or
@@ -769,17 +772,15 @@ never_started_run_age() {
 	printf '%s\t%s\n' "$attempt" "$((now - created))"
 }
 
-# Try to delete the never-started runs that pin a completed attempt's branch
-# ($1), given its run listing ($2). Return 0 when every unfinished run on it is
-# a never-started run past the threshold (each delete tried once); 2 when every
-# unfinished run is a never-started run but one is too young (the ref is kept
-# and counted); 1 otherwise (the ref is kept). Fills the caller's
-# NEVER_STARTED_ATTEMPT (run id to attempt) and NEVER_STARTED_REFUSED (runs
-# GitHub would not delete).
-delete_never_started_runs() {
-	local branch="${1:?}" runs="${2:?}" file status url id info min error young=0
+# Check the unfinished runs that pin a completed attempt's branch ($1), given
+# its run listing ($2). Changes nothing. Return 0 when every unfinished run on
+# it is a never-started run past the threshold; 2 when every unfinished run is
+# a never-started run but one is too young (the ref is kept and counted); 1
+# otherwise (the ref is kept). Fills the caller's NEVER_STARTED_ATTEMPT (run id
+# to attempt).
+check_never_started_runs() {
+	local branch="${1:?}" runs="${2:?}" file status url id info min young=0
 	NEVER_STARTED_ATTEMPT=()
-	NEVER_STARTED_REFUSED=()
 	if ! min="$(never_started_threshold_seconds)"; then
 		log_warn "kept ${FIXTURE_REPO}@${branch}: CANARY_NEVER_STARTED_PRUNE_HOURS threshold unset, malformed or below 24h ('${CANARY_NEVER_STARTED_PRUNE_HOURS:-}')"
 		return 1
@@ -797,24 +798,18 @@ delete_never_started_runs() {
 		log_info "kept ${FIXTURE_REPO}@${branch}: a fixture run on it never started but its latest attempt is younger than ${CANARY_NEVER_STARTED_PRUNE_HOURS}h"
 		return 2
 	fi
-	for id in "${!NEVER_STARTED_ATTEMPT[@]}"; do
-		if error="$(fixture_api -X DELETE "repos/${FIXTURE_REPO}/actions/runs/${id}" 2>&1 >/dev/null)"; then
-			log_info "deleted never-started fixture run ${id} on ${branch}"
-		else
-			NEVER_STARTED_REFUSED+=("$id")
-			log_info "GitHub did not delete never-started fixture run ${id} on ${branch} ($(api_text "$error")); the ref goes if a fresh check still finds only never-started runs"
-		fi
-	done
 }
 
-# After delete_never_started_runs, list branch $1 again and read every run still
-# unfinished on it: it must be one of the runs checked, still `queued` on the
-# branch, on the same attempt, with no job and past the threshold. Print the
-# ids of those runs. Fail on any difference or error.
+# After check_never_started_runs, list branch $1 again. The listing must still
+# show every dispatch counted in $2, and every run still unfinished on it must
+# be one of the runs checked, still `queued` on the branch, on the same
+# attempt, with no job and past the threshold. Print the ids of those runs.
+# Fail on any difference or error.
 recheck_never_started_runs() {
-	local branch="${1:?}" runs file status url id info min
+	local branch="${1:?}" counts="${2?}" runs file status url id info min
 	min="$(never_started_threshold_seconds)" || return 1
 	runs="$(list_canary_runs "$branch")" || return 1
+	dispatches_visible "$runs" "$counts" || return 1
 	while IFS=$'\x1f' read -r file status _ url _; do
 		[[ -n "$file" && "$status" != completed ]] || continue
 		id="${url##*/}"
@@ -825,12 +820,96 @@ recheck_never_started_runs() {
 	done < <(tr '\t' '\037' <<<"$runs")
 }
 
+# Try once to delete each never-started run in $2 (one id per line), left by
+# branch $1, whose ref is already gone. Adds the ids whose delete failed to the
+# caller's STALE_REF_LEFTOVER.
+delete_never_started_runs() {
+	local branch="${1:?}" id error
+	while IFS= read -r id; do
+		[[ -n "$id" ]] || continue
+		if error="$(fixture_api -X DELETE "repos/${FIXTURE_REPO}/actions/runs/${id}" 2>&1 >/dev/null)"; then
+			log_info "deleted never-started fixture run ${id} of removed ref ${branch}"
+		else
+			STALE_REF_LEFTOVER="${STALE_REF_LEFTOVER:+${STALE_REF_LEFTOVER} }${id}"
+			log_info "could not delete never-started fixture run ${id} of removed ref ${branch} ($(api_text "$error"))"
+		fi
+	done <<<"${2?}"
+}
+
+# Dispatch record (#2011). The journal of attempted dispatches dies with the
+# runner, so a canary that leaves its ref behind publishes the counts as a
+# notice on its own check run: "<branch> <total> <file>=<count> ...", retries
+# and ambiguous responses included. A later cleanup reads it from the owning
+# attempt's job. Reading it takes `checks: read` and no extra egress host.
+CANARY_DISPATCH_RECORD_TITLE="external canary dispatches"
+
+# "count file" per workflow this attempt tried to dispatch. Fails without a
+# readable journal, which create_canary_branch starts empty.
+journaled_dispatches() {
+	[[ -r "$CANARY_STATE_DIR/attempted" ]] || return 1
+	sort "$CANARY_STATE_DIR/attempted" | uniq -c
+}
+
+# True when run listing $1 shows every dispatch counted in $2 ("count file").
+dispatches_visible() {
+	local count file
+	while read -r count file; do
+		[[ -n "$file" ]] || continue
+		awk -F'\t' -v f="$file" -v expected="$count" '$1 == f { found++ } END { exit found < expected }' <<<"$1" || return 1
+	done <<<"$2"
+}
+
+publish_dispatch_record() {
+	local branch="${1:?}" counts
+	if ! counts="$(journaled_dispatches)"; then
+		log_warn "no dispatch journal for ${branch}; a later cleanup will keep the ref"
+		return 0
+	fi
+	github_annotation "::notice title=${CANARY_DISPATCH_RECORD_TITLE}::$(awk -v branch="$branch" '
+		NF { total += $1; list = list " " $2 "=" $1 }
+		END { print branch " " total + 0 list }' <<<"$counts")"
+}
+
+# Print the record of branch $1, owned by lgtm-ci run $2, attempt $3, as
+# "count file" lines. Returns 2 when an API call fails (auth, timeout and spent
+# sweep budget included), and 1 when the attempt does not have exactly one job
+# with a check run in this repository, or when the record is missing or
+# malformed: it names another branch, conflicts with a second record, has an
+# empty or repeated workflow name or does not add up to its total (GitHub
+# truncates long annotations).
+read_dispatch_record() {
+	local branch="${1:?}" run_id="${2:?}" attempt="${3:?}" check_run notes
+	# Job and check-run ids are distinct API identities; the job names its check run.
+	check_run="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
+		--jq '.jobs | select(length == 1) | .[0].check_run_url')" || return 2
+	[[ "$check_run" =~ ^https://[^[:space:]]+/repos/"${GITHUB_REPOSITORY}"/check-runs/([0-9]+)$ ]] || return 1
+	check_run="${BASH_REMATCH[1]}"
+	notes="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/check-runs/${check_run}/annotations?per_page=50" --paginate \
+		--jq ".[] | select(.annotation_level == \"notice\" and .title == \"${CANARY_DISPATCH_RECORD_TITLE}\") | .message")" || return 2
+	# The canary step and the always-run cleanup step may both publish it.
+	sort -u <<<"$notes" | awk -v branch="$branch" '
+		NR > 1 || $1 != branch || $2 !~ /^[0-9]+$/ { bad = 1; exit }
+		{
+			for (i = 3; i <= NF; i++) {
+				if (split($i, entry, "=") != 2 || entry[1] == "" || seen[entry[1]]++ ||
+					entry[2] !~ /^[1-9][0-9]*$/) { bad = 1; exit }
+				sum += entry[2]
+				out = out entry[2] " " entry[1] "\n"
+			}
+			total = $2
+		}
+		END { if (bad || sum + 0 != total + 0) exit 1; printf "%s", out }'
+}
+
 # Decide one stale ref, well formed as canary/<40-hex>-<run>-<attempt>: branch
 # $1, owned by lgtm-ci run $2, attempt $3. The per-SHA cleanup and the
 # cross-SHA sweep (#1652) both call this, so the guards exist once:
 #   - the owning attempt (the run and attempt in the ref name, read from
 #     lgtm-ci independently of fixture visibility) has completed; an active
 #     attempt may still dispatch between waves;
+#   - the owning attempt's dispatch record is readable, and a listing with any
+#     run shows every dispatch in it (#2011); neither gap expires with age. An
+#     empty listing follows the age rule below;
 #   - every fixture run on the ref is completed, or is a proven never-started
 #     run (above, #1605);
 #   - an empty listing cannot prove that an ambiguous dispatch was rejected,
@@ -839,16 +918,16 @@ recheck_never_started_runs() {
 #     for a run to appear. The completion time is the attempt's `updated_at`
 #     (the attempts API has no completed_at);
 #   - any API error, or a missing or unparseable value, keeps the ref.
-# Sets STALE_REF_OUTCOME to removed, owner-active, unfinished-run,
-# never-started-young, empty-young, unverifiable (the owning attempt's
+# Sets STALE_REF_OUTCOME to removed, owner-active, no-record, unseen-dispatch,
+# unfinished-run, never-started-young, empty-young, unverifiable (the owning attempt's
 # completion time is unreadable or in the future, or the threshold is unset,
 # malformed or below 24h) or api-error (a failed call, including the ref
-# delete), and STALE_REF_LEFTOVER to the never-started runs left queued without
-# a ref because GitHub refused their delete.
+# delete), and STALE_REF_LEFTOVER to the never-started runs of a removed ref
+# whose own delete failed. Nothing is deleted before the ref itself, so every
+# other outcome leaves the evidence as it was.
 prune_stale_canary_ref() {
-	local branch="${1:?}" run_id="${2:?}" attempt="${3:?}" owner owner_status completed runs status left id now min
+	local branch="${1:?}" run_id="${2:?}" attempt="${3:?}" owner owner_status completed runs counts status left="" now min
 	local -A NEVER_STARTED_ATTEMPT=()
-	local -a NEVER_STARTED_REFUSED=()
 	STALE_REF_OUTCOME="api-error"
 	STALE_REF_LEFTOVER=""
 	if ! owner="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}" \
@@ -863,6 +942,22 @@ prune_stale_canary_ref() {
 	fi
 	if ! runs="$(list_canary_runs "$branch")"; then
 		log_warn "cannot verify fixture runs on ${branch}; leaving it untouched"
+		return 0
+	fi
+	status=0
+	counts="$(read_dispatch_record "$branch" "$run_id" "$attempt")" || status=$?
+	if ((status == 2)); then
+		log_warn "cannot read the dispatch record of ${branch}; leaving it untouched"
+		return 0
+	fi
+	if ((status != 0)); then
+		STALE_REF_OUTCOME="no-record"
+		log_warn "kept ${FIXTURE_REPO}@${branch}: its owning attempt's dispatch record is missing or unreadable"
+		return 0
+	fi
+	if [[ -n "$runs" ]] && ! dispatches_visible "$runs" "$counts"; then
+		STALE_REF_OUTCOME="unseen-dispatch"
+		log_warn "kept ${FIXTURE_REPO}@${branch}: its owning attempt dispatched more fixture runs than GitHub lists"
 		return 0
 	fi
 	# Both an empty listing and an unfinished run are judged against the
@@ -888,7 +983,7 @@ prune_stale_canary_ref() {
 		fi
 	elif ! awk -F'\t' '$2 != "completed" { exit 1 }' <<<"$runs"; then
 		status=0
-		delete_never_started_runs "$branch" "$runs" || status=$?
+		check_never_started_runs "$branch" "$runs" || status=$?
 		if ((status == 2)); then
 			STALE_REF_OUTCOME="never-started-young"
 			return 0
@@ -897,24 +992,17 @@ prune_stale_canary_ref() {
 			STALE_REF_OUTCOME="unfinished-run"
 			return 0
 		fi
-		# An empty fresh listing (every run deleted) lets the ref go.
-		if ! left="$(recheck_never_started_runs "$branch")"; then
+		if ! left="$(recheck_never_started_runs "$branch" "$counts")"; then
 			STALE_REF_OUTCOME="unfinished-run"
 			log_warn "kept ${FIXTURE_REPO}@${branch}: cannot confirm that only its never-started fixture runs are unfinished"
 			return 0
 		fi
-		# Runs left queued without a ref: refused deletes still listed queued.
-		for id in "${NEVER_STARTED_REFUSED[@]}"; do
-			if grep -qx "$id" <<<"$left"; then STALE_REF_LEFTOVER="${STALE_REF_LEFTOVER:+${STALE_REF_LEFTOVER} }${id}"; fi
-		done
 	fi
-	if ! delete_canary_branch "$branch"; then
-		STALE_REF_LEFTOVER=""
-		return 0
-	fi
+	delete_canary_branch "$branch" || return 0
 	STALE_REF_OUTCOME="removed"
+	delete_never_started_runs "$branch" "$left"
 	[[ -z "$STALE_REF_LEFTOVER" ]] ||
-		log_warn "removed ${FIXTURE_REPO}@${branch}; GitHub refused to delete its never-started run(s) ${STALE_REF_LEFTOVER}, which stay queued"
+		log_warn "removed ${FIXTURE_REPO}@${branch}; could not delete its never-started run(s) ${STALE_REF_LEFTOVER}, which stay queued"
 }
 
 # Stale refs of earlier attempts for this run's candidate SHA (owned branch $1
@@ -941,8 +1029,8 @@ cleanup_stale_canary_branches() {
 		fi
 	done <<<"$refs"
 	if ((orphaned)); then
-		log_warn "removed ${orphaned} stale canary ref(s) for ${sha} despite a refused run delete; ${queued_left} never-started fixture run(s) stay queued without a ref (#1605)"
-		_write_summary "" "> ℹ️ Removed ${orphaned} stale canary ref(s) for \`${sha}\` in \`${FIXTURE_REPO}\` whose never-started fixture runs GitHub would not delete; ${queued_left} such run(s) stay queued without a ref."
+		log_warn "removed ${orphaned} stale canary ref(s) for ${sha} with a failed run delete; ${queued_left} never-started fixture run(s) stay queued without a ref (#1605)"
+		_write_summary "" "> ℹ️ Removed ${orphaned} stale canary ref(s) for \`${sha}\` in \`${FIXTURE_REPO}\` whose never-started fixture runs could not be deleted; ${queued_left} such run(s) stay queued without a ref."
 	fi
 	((kept)) || return 0
 	log_warn "kept ${kept} stale canary ref(s) for ${sha} because their never-started fixture runs are younger than ${CANARY_NEVER_STARTED_PRUNE_HOURS}h (#1605)"
@@ -1116,11 +1204,12 @@ sweep_bounded_gh() {
 # Cost bound: at most CANARY_SWEEP_MAX_REFS refs (default 20; 0 disables the
 # sweep) are checked per canary run. The ref listing is one paginated read. A
 # ref then costs one owner read in lgtm-ci (status and completion time in one
-# call) and one page of fixture runs (a canary attempt dispatches about 45
-# runs, under the page size of 100), plus the ref delete: 3 calls. A ref held
-# by k never-started runs costs 4 + 5k (per run: two reads, the run delete and
-# two re-reads; plus the second listing). With the default cap that is about
-# 60 calls per canary run when no ref holds a never-started run.
+# call), one page of fixture runs (a canary attempt dispatches about 45
+# runs, under the page size of 100) and two reads in lgtm-ci for the dispatch
+# record, plus the ref delete: 5 calls. A ref held by k never-started runs
+# costs 6 + 5k (per run: two reads, the run delete and two re-reads; plus the
+# second listing). With the default cap that is about 100 calls per canary run
+# when no ref holds a never-started run.
 #
 # Time bound: sweep_time_bounds and sweep_bounded_gh. The sweep stops before a
 # ref once CANARY_SWEEP_BUDGET_SECONDS (default 120) have passed, and no call
@@ -1236,13 +1325,15 @@ sweep_stale_canary_refs_run() {
 		log_warn "stale canary ref sweep: budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=${CANARY_SWEEP_BUDGET_SECONDS}), $((total - checked)) ref(s) left for the next run"
 		report+=$'\n'"- Budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=${CANARY_SWEEP_BUDGET_SECONDS}), $((total - checked)) ref(s) left for the next run."
 	fi
-	for reason in removed owner-active unfinished-run never-started-young empty-young unverifiable api-error; do
+	for reason in removed owner-active no-record unseen-dispatch unfinished-run never-started-young empty-young unverifiable api-error; do
 		[[ -n "${by_reason[$reason]:-}" ]] || continue
 		read -r -a names <<<"${by_reason[$reason]}"
 		count="${#names[@]}"
 		case "$reason" in
 		removed) line="Removed ${count}" ;;
 		owner-active) line="Kept ${count}, owning lgtm-ci attempt still active" ;;
+		no-record) line="Kept ${count}, dispatch record of the owning attempt missing or unreadable" ;;
+		unseen-dispatch) line="Kept ${count}, dispatched fixture run not listed by GitHub" ;;
 		unfinished-run) line="Kept ${count}, unfinished fixture run that is not a proven never-started run" ;;
 		never-started-young) line="Kept ${count}, never-started fixture run younger than ${CANARY_NEVER_STARTED_PRUNE_HOURS}h" ;;
 		empty-young) line="Kept ${count}, no fixture run and owning attempt completed less than ${CANARY_NEVER_STARTED_PRUNE_HOURS}h ago" ;;
@@ -1254,7 +1345,7 @@ sweep_stale_canary_refs_run() {
 	done
 	if ((queued_left)); then
 		log_warn "stale canary ref sweep: ${queued_left} never-started fixture run(s) stay queued without a ref: ${leftover[*]}"
-		report+=$'\n'"- ${queued_left} never-started fixture run(s) stay queued without a ref (GitHub refused the run delete): ${leftover[*]}"
+		report+=$'\n'"- ${queued_left} never-started fixture run(s) stay queued without a ref (the run delete failed): ${leftover[*]}"
 	fi
 	if ((${#malformed[@]})); then
 		log_info "stale canary ref sweep: left ${#malformed[@]} ref(s) with an unparseable name alone: ${malformed[*]}"
@@ -1295,7 +1386,7 @@ run_stale_ref_sweep() {
 # created the ref, so a failed create never cancels another canary's runs.
 # Stale refs of this SHA go first, then this run's own ref, then the
 # cross-SHA sweep, which runs whatever the own-ref cleanup returned and never
-# changes the status returned here.
+# changes the status returned here. A ref left behind gets a dispatch record.
 cleanup_fixture_runs() {
 	[[ -n "$CANARY_STATE_DIR" && -f "$CANARY_STATE_DIR/branch" ]] || return 0
 	local branch rc=0
@@ -1303,6 +1394,7 @@ cleanup_fixture_runs() {
 	[[ "$branch" == canary/* ]] || return 1
 	cleanup_stale_canary_branches "$branch"
 	cleanup_owned_canary_branch "$branch" || rc=$?
+	[[ ! -f "$CANARY_STATE_DIR/branch" ]] || publish_dispatch_record "$branch"
 	run_stale_ref_sweep "$branch"
 	return "$rc"
 }
@@ -1310,18 +1402,14 @@ cleanup_fixture_runs() {
 # Cancel every unfinished run on this run's own ref ($1) and delete it once
 # every attempted dispatch is visible and settled.
 cleanup_owned_canary_branch() {
-	local branch="${1:?}" runs file status url id name conclusion attempt missing count
+	local branch="${1:?}" runs file status url id name conclusion attempt missing counts
 	for attempt in 1 2 3; do
 		if ! runs="$(list_canary_runs "$branch")"; then
 			log_warn "retained ${FIXTURE_REPO}@${branch}: cannot verify fixture runs"
 			return 0
 		fi
 		missing=0
-		if [[ -f "$CANARY_STATE_DIR/attempted" ]]; then
-			while read -r count file; do
-				awk -F'\t' -v f="$file" -v expected="$count" '$1 == f { found++ } END { exit found < expected }' <<<"$runs" || missing=1
-			done < <(sort "$CANARY_STATE_DIR/attempted" | uniq -c)
-		fi
+		if ! counts="$(journaled_dispatches)" || ! dispatches_visible "$runs" "$counts"; then missing=1; fi
 		while IFS=$'\x1f' read -r file status conclusion url name; do
 			[[ -n "$file" && "$status" != completed ]] || continue
 			missing=1

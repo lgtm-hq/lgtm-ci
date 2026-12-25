@@ -292,6 +292,13 @@ case "$args" in
 	;;
 *"git/matching-refs/heads/canary/"*)
 	;;
+*"repos/lgtm-hq/lgtm-ci/actions/runs/"*"/attempts/"*"/jobs?"*)
+	echo https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/900
+	;;
+*"repos/lgtm-hq/lgtm-ci/check-runs/900/annotations"*)
+	# Dispatch record of the settled stale ref SWEEP_STALE (#2011).
+	echo "canary/3333333333333333333333333333333333333333-100-1 2 python.yml=1 verify-negative.yml=1"
+	;;
 *"repos/lgtm-hq/lgtm-ci/actions/runs/"*"/attempts/"*)
 	# Owning attempt of a stale ref: status and completion epoch.
 	[[ "${MOCK_OWNER_FAIL:-}" != 1 ]] || exit 1
@@ -2037,6 +2044,9 @@ observed_run() {
 	assert_output --partial '::notice::candidate pull request #1222 is closed or merged'
 	run grep 'repos/owner/fixture' "$MOCK_CALLS"
 	refute_output
+	run cat "$GITHUB_OUTPUT"
+	assert_line 'mode=skipped'
+	assert_line 'gate-failures=0'
 }
 
 @test "external-canary: merged candidate PR exits with a notice" {
@@ -2052,13 +2062,21 @@ observed_run() {
 	refute_output --partial '::notice::'
 }
 
-@test "external-canary: PR merged while polling overrides a real gate failure" {
+@test "external-canary: PR merged while polling does not block on a real gate failure but reports it" {
 	retry_snapshots failure failure
 	setup_failure_jobs 'Run tests'
 	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_LABELS=needs-external-canary MOCK_PR_FINAL_STATE=merged bash "$SCRIPT" "$CANDIDATE"
 	assert_success
-	assert_output --partial '::notice::candidate pull request #1222 is closed or merged'
+	assert_output --partial '::notice::candidate pull request #1222 is closed or merged; canary no longer applies (1 gate failure(s) observed)'
 	refute_output --partial '::error'
+	refute_output --partial 'external canary verdict'
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial '| `python.yml` | gate | `success` | `failure` | ❌ **gate failed** | [run](https://github.com/owner/fixture/actions/runs/11) |'
+	assert_output --partial 'with 1 gate failure(s), are a record and not a verdict'
+	run cat "$GITHUB_OUTPUT"
+	assert_line 'mode=full'
+	assert_line 'gate-failures=1'
+	assert_output --partial '| `python.yml` | gate |'
 }
 
 @test "external-canary: PR state error after polling cannot turn a pass green" {
@@ -2080,6 +2098,11 @@ observed_run() {
 	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_LABELS=needs-external-canary MOCK_PR_FINAL_STATE=closed bash "$SCRIPT" "$CANDIDATE"
 	assert_success
 	assert_output --partial '::notice::candidate pull request #1222 is closed or merged'
+	refute_output --partial 'external canary verdict'
+	run grep -F '| `python.yml` | gate | `success` | `success` | ✅ pass |' "$GITHUB_STEP_SUMMARY"
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" '^mode=full$'
+	assert_file_contains "$GITHUB_OUTPUT" '^gate-failures=0$'
 }
 
 @test "external-canary: inconclusive cannot be overridden by the informational label" {

@@ -150,9 +150,10 @@ _header_list() {
 	run grep -cE '^permissions: \{\}$' "$WORKFLOW"
 	assert_output "1"
 	# Job permission block is read-only: contents (ref, script) and
-	# pull-requests (changed-file list) and actions (stale-ref owner status).
+	# pull-requests (changed-file list), actions (stale-ref owner status) and
+	# checks (stale-ref dispatch record).
 	run awk '/^    permissions:/ { on = 1; next } on && /^      [a-z-]+:/ { print } on && !/^      / { on = 0 }' "$WORKFLOW"
-	assert_output "$(printf '      contents: read\n      pull-requests: read\n      actions: read')"
+	assert_output "$(printf '      contents: read\n      pull-requests: read\n      actions: read\n      checks: read')"
 }
 
 @test "external-canary workflow: runs on every pull_request and on workflow_dispatch(ref), with no job-level guard" {

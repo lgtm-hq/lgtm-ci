@@ -204,14 +204,14 @@ CANARY_MAX_REDISPATCHES="${CANARY_MAX_REDISPATCHES:-3}"
 # 24 is also the minimum: stale cleanup keeps every such ref on an unset,
 # malformed or lower value, and the full run rejects one up front.
 CANARY_NEVER_STARTED_PRUNE_HOURS="${CANARY_NEVER_STARTED_PRUNE_HOURS:-24}"
-# Each ref the cross-SHA sweep checks costs about three API calls, so the
-# default bounds it at about 60 per canary run (#1652; see
+# Each ref the cross-SHA sweep checks costs about five API calls, so the
+# default bounds it at about 100 per canary run (#1652; see
 # sweep_stale_canary_refs). Cleanup skips the sweep on a malformed value, and
 # the full run rejects one up front.
 CANARY_SWEEP_MAX_REFS="${CANARY_SWEEP_MAX_REFS:-20}"
 # The sweep runs in the EXIT trap of the result step, so its time counts
 # against the job's limit: 120s holds the default cap at ordinary latency
-# (about 60 calls), and every call is bounded on its own (#1656).
+# (about 100 calls), and every call is bounded on its own (#1656).
 CANARY_SWEEP_BUDGET_SECONDS="${CANARY_SWEEP_BUDGET_SECONDS:-120}"
 CANARY_SWEEP_CALL_TIMEOUT_SECONDS="${CANARY_SWEEP_CALL_TIMEOUT_SECONDS:-30}"
 # Keep in sync with timeout-minutes of the canary job in
@@ -778,6 +778,7 @@ create_canary_branch() {
 	fixture_write "create branch ${branch}" -X POST "repos/${FIXTURE_REPO}/git/refs" \
 		-f ref="refs/heads/${branch}" -f sha="$commit_sha" --jq .ref >/dev/null ||
 		die "cannot create ${FIXTURE_REPO}@${branch} (this run's ref may already exist; it is left untouched)"
+	: >"$CANARY_STATE_DIR/attempted"
 	printf '%s\n' "$branch" >"$CANARY_STATE_DIR/branch"
 	log_info "created ${FIXTURE_REPO}@${branch} (${commit_sha})"
 	printf '%s\n' "$commit_sha"
@@ -1106,7 +1107,7 @@ main() {
 	done
 	[[ "$CANARY_JOB_TIMEOUT_MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || die "CANARY_JOB_TIMEOUT_MINUTES must be an integer from 1 to 9999 without leading zeros"
 	[[ "$CANARY_MAX_IN_FLIGHT" =~ ^[1-9][0-9]*$ ]] || die "CANARY_MAX_IN_FLIGHT must be a positive integer"
-	local sha since results table failures fixture_head
+	local sha since results table failures failure_count fixture_head
 	sha="$(resolve_candidate_sha "$ref")"
 	CANARY_BRANCH="$(canary_branch_name "$sha")"
 	CANARY_WORKDIR="$(mktemp -d)"
@@ -1177,21 +1178,25 @@ main() {
 			poll_runs "$CANARY_BRANCH" "$since" "${to_dispatch[@]}" || exit 1
 		if ((${#extra_rows[@]})); then printf '%s\n' "${extra_rows[@]}"; fi
 	)" || die "cannot monitor fixture runs"
-	check_candidate_pr || die "cannot read candidate pull request state; refusing to skip"
-	if [[ "$CANDIDATE_PR_INACTIVE" == true ]]; then
-		inactive_candidate_notice
-		return 0
-	fi
 	results="$(sort <<<"$results")"
 	table="$(render_summary "$sha" "$CANARY_BRANCH" <<<"$results")"
 	printf '%s\n' "$table"
 	_write_summary "$table"
 
 	failures="$(failed_gates <<<"$results")"
-	_write_output "mode=full" "branch=${CANARY_BRANCH}" \
-		"gate-failures=$(grep -c . <<<"$failures" || true)"
+	failure_count="$(grep -c . <<<"$failures" || true)"
+	_write_output "mode=full" "branch=${CANARY_BRANCH}" "gate-failures=${failure_count}"
 	# The table quotes fixture check names: random delimiter (#1675).
 	set_github_output_multiline "table" "$table" || die "cannot write the table output"
+
+	# A PR that closed or merged meanwhile needs no blocking verdict, but keeps
+	# the results above (#2011). This returns before the pass verdict too.
+	check_candidate_pr || die "cannot read candidate pull request state; refusing to skip"
+	if [[ "$CANDIDATE_PR_INACTIVE" == true ]]; then
+		github_annotation "::notice::candidate pull request #${PR_NUMBER} is closed or merged; canary no longer applies (${failure_count} gate failure(s) observed)"
+		_write_summary "" "> ℹ️ Candidate pull request #${PR_NUMBER} was closed or merged while the canary ran. The results above, with ${failure_count} gate failure(s), are a record and not a verdict."
+		return 0
+	fi
 
 	local conclusion
 	if [[ -n "$failures" ]]; then

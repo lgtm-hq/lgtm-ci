@@ -26,7 +26,8 @@ setup() {
 	export CANARY_SWEEP_BUDGET_SECONDS=120 CANARY_SWEEP_CALL_TIMEOUT_SECONDS=30 CANARY_JOB_TIMEOUT_MINUTES=55
 	unset GITHUB_RUN_NUMBER
 	mkdir -p "$MOCK_DIR/bin" "$CANARY_STATE_DIR" "$MOCK_DIR/stale-runs/canary" "$MOCK_DIR/owners" \
-		"$MOCK_DIR/run-info" "$MOCK_DIR/job-count"
+		"$MOCK_DIR/run-info" "$MOCK_DIR/job-count" "$MOCK_DIR/records" \
+		"$MOCK_DIR/owner-jobs" "$MOCK_DIR/before-recheck"
 	printf '100\n' >"$MOCK_DIR/clock"
 	printf '0\n' >"$MOCK_DIR/poll"
 	: >"$MOCK_DIR/calls"
@@ -79,21 +80,21 @@ case "$*" in
 	id="${id%%/*}"
 	[[ -f "$MOCK_DIR/job-count/$id" ]] || exit 1
 	cat "$MOCK_DIR/job-count/$id"
+	# The count is the last read of a run's first check. What changes before the
+	# recheck: a row that appears on owner 100's ref, a replacement listing for
+	# it, and a run's new fresh-read TSV or job count.
+	if [[ -n "${MOCK_RECHECK_APPEND:-}" ]]; then
+		printf '%s\n' "$MOCK_RECHECK_APPEND" >>"$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
+	fi
+	if [[ -f "$MOCK_DIR/before-recheck/listing" ]]; then
+		mv "$MOCK_DIR/before-recheck/listing" "$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
+	fi
+	for kind in run-info job-count; do
+		if [[ -f "$MOCK_DIR/before-recheck/$kind.$id" ]]; then mv "$MOCK_DIR/before-recheck/$kind.$id" "$MOCK_DIR/$kind/$id"; fi
+	done
 	;;
 *'-X DELETE repos/owner/fixture/actions/runs/'*)
 	id="${args##*/runs/}"
-	# A row that appears on owner 100's ref by the fresh listing.
-	if [[ -n "${MOCK_RUN_DELETE_APPEND:-}" ]]; then
-		printf '%s\n' "$MOCK_RUN_DELETE_APPEND" >>"$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
-	fi
-	# What changes by the fresh listing and reads: a replacement listing for
-	# owner 100's ref, and a run's new fresh-read TSV or job count.
-	if [[ -f "$MOCK_DIR/after-delete/listing" ]]; then
-		mv "$MOCK_DIR/after-delete/listing" "$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
-	fi
-	for kind in run-info job-count; do
-		if [[ -f "$MOCK_DIR/after-delete/$kind.$id" ]]; then mv "$MOCK_DIR/after-delete/$kind.$id" "$MOCK_DIR/$kind/$id"; fi
-	done
 	if [[ "${MOCK_RUN_DELETE_FAIL:-false}" == true ]]; then
 		# What GitHub answered the owner for a never-started run (#1605).
 		echo 'HTTP 403: Could not delete the workflow run' >&2
@@ -104,6 +105,27 @@ case "$*" in
 		{ grep -vF "/runs/${id}"$'\t' "$listing" || true; } >"$listing.tmp"
 		mv "$listing.tmp" "$listing"
 	done
+	;;
+*'/attempts/'*'/jobs?per_page=100 --jq '*)
+	# The owning attempt's one job (#2011). Its check-run id is made of its run
+	# and attempt; its job id is another number. $MOCK_DIR/owner-jobs/<check-run
+	# id> replaces the response, and an empty file fails the call.
+	id="${args##*/runs/}"
+	id="${id%%/jobs*}"
+	id="${id/\/attempts\//0}"
+	if [[ -f "$MOCK_DIR/owner-jobs/$id" ]]; then
+		[[ -s "$MOCK_DIR/owner-jobs/$id" ]] || exit 1
+		jq -r "${@: -1}" "$MOCK_DIR/owner-jobs/$id"
+		exit 0
+	fi
+	jq -n --arg id "$id" '{jobs: [{id: 7, check_run_url: "https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/\($id)"}]}' |
+		jq -r "${@: -1}"
+	;;
+*'repos/lgtm-hq/lgtm-ci/check-runs/'*'/annotations?per_page=50 --paginate --jq '*)
+	# Its annotations: one notice per line of the record file, beside another notice.
+	id="${args##*/check-runs/}"
+	jq -R '{annotation_level: "notice", title: "external canary dispatches", message: .}' "$MOCK_DIR/records/${id%%/*}" |
+		jq -s '. + [{annotation_level: "notice", title: "external canary", message: "other"}]' | jq -r "${@: -1}"
 	;;
 *'/attempts/'*' --jq [.status, (try (.updated_at '*)
 	id="${args##*/runs/}"
@@ -174,6 +196,7 @@ delete_canary_branch() { fixture_api -X DELETE "repos/$FIXTURE_REPO/git/refs/hea
 is_gate() { return 1; }
 log_info() { :; }
 log_warn() { echo "$*" >&2; }
+github_annotation() { printf '%s\n' "$*"; }
 _write_summary() { printf '%s\n' "$2"; }
 date() { cat "$MOCK_DIR/clock"; }
 sleep() {
@@ -362,11 +385,19 @@ run_row() {
 	assert_output --partial 'could not cancel fixture run 11'
 }
 
+# Dispatch record of owner run $1, attempt $2 (#2011): one notice per further argument.
+dispatch_record() {
+	local file="$MOCK_DIR/records/${1}0${2}"
+	shift 2
+	printf '%s\n' "$@" >"$file"
+}
+
 stale_ref() {
 	local attempt="${4:-1}" branch
 	branch="canary/${STALE_SHA}-${1}-${attempt}"
 	printf 'refs/heads/%s\n' "$branch" >>"$MOCK_DIR/refs"
 	printf '%s\n' "${3:-completed}" >"$MOCK_DIR/owners/$1-$attempt"
+	dispatch_record "$1" "$attempt" "$branch 1 one.yml=1"
 	if [[ -n "$2" ]]; then
 		run_row one.yml "$2" success 11 >"$MOCK_DIR/stale-runs/$branch"
 	else
@@ -381,7 +412,7 @@ stale_ref() {
 	run_row child.yml completed failure 12 >>"$MOCK_DIR/stale-runs/canary/${STALE_SHA}-12345-1"
 	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
-	run grep '/actions/runs/12345' "$MOCK_DIR/calls"
+	run grep '/actions/runs/12345/attempts/1 ' "$MOCK_DIR/calls"
 	assert_output 'api -X GET repos/lgtm-hq/lgtm-ci/actions/runs/12345/attempts/1 --jq [.status, (try (.updated_at | fromdateiso8601 | floor) catch "")] | @tsv'
 	run grep -E '/cancel|-X DELETE' "$MOCK_DIR/calls"
 	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-12345-1"
@@ -491,7 +522,7 @@ queued_run() {
 # Mock clock: 100,000s (about 27.8h) after a run created at 100,000.
 NEVER_STARTED_NOW=200000
 
-@test "runs: stale cleanup deletes an old never-started run of a completed attempt, then its ref" {
+@test "runs: stale cleanup deletes the ref of an old never-started run of a completed attempt, then the run" {
 	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
 	stale_ref 100 completed
 	queued_run 100 12 100000
@@ -500,24 +531,47 @@ NEVER_STARTED_NOW=200000
 	refute_output --partial 'Kept'
 	refute_output --partial 'Removed'
 	run grep -E -- '-X DELETE|/cancel' "$MOCK_DIR/calls"
-	assert_output "$(printf '%s\n' 'api -X DELETE repos/owner/fixture/actions/runs/12' \
-		"api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1")"
-	# The ref goes only on a fresh listing taken after the run delete.
+	assert_output "$(printf '%s\n' "api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1" \
+		'api -X DELETE repos/owner/fixture/actions/runs/12')"
+	# The ref goes only on a fresh listing taken after the first check.
 	run grep -c "actions/runs?branch=canary/${STALE_SHA}-100-1" "$MOCK_DIR/calls"
 	assert_output 2
 }
 
-@test "runs: stale cleanup deletes the ref when the fresh listing is empty after the run delete" {
+@test "runs: a failed ref delete leaves the never-started run in place, so the next cleanup removes both" {
+	local branch="canary/${STALE_SHA}-100-1"
 	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
-	stale_ref 100 ""
+	stale_ref 100 completed
 	queued_run 100 12 100000
+	dispatch_record 100 1 "$branch 2 one.yml=1 stuck.yml=1"
+	cp "$MOCK_DIR/stale-runs/$branch" "$MOCK_DIR/before"
+	run env MOCK_DELETE_FAIL=true bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/${branch}"
+	run diff "$MOCK_DIR/before" "$MOCK_DIR/stale-runs/$branch"
+	assert_success
+	: >"$MOCK_DIR/calls"
 	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
-	run cat "$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
-	assert_output ''
-	run grep -E -- '-X DELETE|/cancel' "$MOCK_DIR/calls"
-	assert_output "$(printf '%s\n' 'api -X DELETE repos/owner/fixture/actions/runs/12' \
-		"api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1")"
+	refute_output --partial 'dispatched more fixture runs than GitHub lists'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "$(printf '%s\n' "api -X DELETE repos/owner/fixture/git/refs/heads/${branch}" \
+		'api -X DELETE repos/owner/fixture/actions/runs/12')"
+}
+
+@test "runs: stale cleanup keeps the ref when the fresh listing no longer shows every dispatch" {
+	local branch="canary/${STALE_SHA}-100-1"
+	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
+	stale_ref 100 completed
+	queued_run 100 12 100000
+	dispatch_record 100 1 "$branch 2 one.yml=1 stuck.yml=1"
+	run_row one.yml completed success 11 >"$MOCK_DIR/before-recheck/listing"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	assert_output --partial 'cannot confirm that only its never-started fixture runs are unfinished'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
 }
 
 @test "runs: stale cleanup keeps and counts a ref whose never-started run is younger than the threshold" {
@@ -647,14 +701,14 @@ NEVER_STARTED_NOW=200000
 	queued_run 100 12 100000
 	run env MOCK_RUN_DELETE_FAIL=true bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
-	assert_output --partial "removed owner/fixture@canary/${STALE_SHA}-100-1; GitHub refused to delete its never-started run(s) 12, which stay queued"
-	assert_output --partial "removed 1 stale canary ref(s) for ${STALE_SHA} despite a refused run delete; 1 never-started fixture run(s) stay queued without a ref"
+	assert_output --partial "removed owner/fixture@canary/${STALE_SHA}-100-1; could not delete its never-started run(s) 12, which stay queued"
+	assert_output --partial "removed 1 stale canary ref(s) for ${STALE_SHA} with a failed run delete; 1 never-started fixture run(s) stay queued without a ref"
 	assert_output --partial "Removed 1 stale canary ref(s) for \`${STALE_SHA}\`"
 	refute_output --partial 'Kept'
 	run grep -E -- '-X DELETE|/cancel' "$MOCK_DIR/calls"
-	assert_output "$(printf '%s\n' 'api -X DELETE repos/owner/fixture/actions/runs/12' \
-		"api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1")"
-	# The ref goes on a fresh listing and a fresh read of the refused run.
+	assert_output "$(printf '%s\n' "api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1" \
+		'api -X DELETE repos/owner/fixture/actions/runs/12')"
+	# The ref goes on a fresh listing and a fresh read of the run.
 	run grep -c "actions/runs?branch=canary/${STALE_SHA}-100-1" "$MOCK_DIR/calls"
 	assert_output 2
 	run grep -c -- '-X GET repos/owner/fixture/actions/runs/12 --jq' "$MOCK_DIR/calls"
@@ -663,20 +717,19 @@ NEVER_STARTED_NOW=200000
 	assert_output 2
 }
 
-@test "runs: stale cleanup counts no queued leftover for a refused run that completed by the fresh listing" {
+@test "runs: stale cleanup neither deletes nor counts a never-started run that completed by the fresh listing" {
 	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
 	stale_ref 100 completed
 	queued_run 100 12 100000
-	mkdir -p "$MOCK_DIR/after-delete"
 	{
 		run_row one.yml completed success 11
 		run_row stuck.yml completed cancelled 12
-	} >"$MOCK_DIR/after-delete/listing"
-	run env MOCK_RUN_DELETE_FAIL=true bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	} >"$MOCK_DIR/before-recheck/listing"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
 	refute_output --partial 'Removed'
 	refute_output --partial 'stay queued'
-	run grep -F -- '-X DELETE repos/owner/fixture/git/refs' "$MOCK_DIR/calls"
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1"
 }
 
@@ -686,7 +739,7 @@ NEVER_STARTED_NOW=200000
 	queued_run 100 12 100000
 	local row
 	for row in "$(run_row other.yml queued '' 13)" "$(run_row stuck.yml in_progress '' 12)"; do
-		run env MOCK_RUN_DELETE_FAIL=true MOCK_RUN_DELETE_APPEND="$row" \
+		run env MOCK_RECHECK_APPEND="$row" \
 			bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 		assert_success
 		assert_output --partial 'cannot confirm that only its never-started fixture runs are unfinished'
@@ -695,7 +748,7 @@ NEVER_STARTED_NOW=200000
 		run_row one.yml completed success 11 >"$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
 		run_row stuck.yml queued '' 12 >>"$MOCK_DIR/stale-runs/canary/${STALE_SHA}-100-1"
 	done
-	run grep -F -- '-X DELETE repos/owner/fixture/git/refs' "$MOCK_DIR/calls"
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_failure
 }
 
@@ -703,20 +756,65 @@ NEVER_STARTED_NOW=200000
 	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
 	stale_ref 100 completed
 	queued_run 100 12 100000
-	mkdir -p "$MOCK_DIR/after-delete"
 	# The run picks up a job (waiting for a runner) while still `queued`.
-	printf '1\n' >"$MOCK_DIR/after-delete/job-count.12"
-	run env MOCK_RUN_DELETE_FAIL=true bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	printf '1\n' >"$MOCK_DIR/before-recheck/job-count.12"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
 	assert_output --partial 'cannot confirm that only its never-started fixture runs are unfinished'
 	refute_output --partial 'Removed'
 	# Someone re-runs it: same id, still queued with no job, attempt 2.
 	printf '0\n' >"$MOCK_DIR/job-count/12"
-	run_info 100 12 100000 0 '' 100000 2 >"$MOCK_DIR/after-delete/run-info.12"
-	run env MOCK_RUN_DELETE_FAIL=true bash "$MOCK_DIR/eval.sh" 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	run_info 100 12 100000 0 '' 100000 2 >"$MOCK_DIR/before-recheck/run-info.12"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
 	assert_success
 	assert_output --partial 'cannot confirm that only its never-started fixture runs are unfinished'
-	run grep -F -- '-X DELETE repos/owner/fixture/git/refs' "$MOCK_DIR/calls"
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: a retained ref's published record keeps it until every dispatch, retry included, is listed and settled" {
+	local branch="canary/${STALE_SHA}-100-1" record
+	printf '%s\n' "$branch" >"$CANARY_STATE_DIR/branch"
+	# two.yml was retried, so it has two attempts.
+	printf 'one.yml\ntwo.yml\ntwo.yml\n' >"$CANARY_STATE_DIR/attempted"
+	stale_ref 100 completed
+	run_row two.yml completed failure 12 >>"$MOCK_DIR/stale-runs/$branch"
+	run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+	assert_success
+	assert_output --partial "retained owner/fixture@${branch}"
+	assert_line "::notice title=external canary dispatches::${branch} 3 one.yml=1 two.yml=2"
+	record="$(sed -n 's/^::notice title=external canary dispatches:://p' <<<"$output")"
+	dispatch_record 100 1 "$record"
+	# Every listed run is completed, but the retry is not listed, at any age.
+	printf '%s\n' 200000 >"$MOCK_DIR/clock"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	assert_output --partial "kept owner/fixture@${branch}: its owning attempt dispatched more fixture runs than GitHub lists"
+	# It appears, still running.
+	cp "$MOCK_DIR/stale-runs/$branch" "$MOCK_DIR/settled"
+	run_row two.yml in_progress '' 13 >>"$MOCK_DIR/stale-runs/$branch"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+	# It settles (cancelled counts): the ref goes.
+	run_row two.yml completed cancelled 13 >>"$MOCK_DIR/settled"
+	mv "$MOCK_DIR/settled" "$MOCK_DIR/stale-runs/$branch"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/${branch}"
+}
+
+@test "runs: cleanup without a readable dispatch journal retains the ref and publishes no record" {
+	printf 'canary/test\n' >"$CANARY_STATE_DIR/branch"
+	run_row one.yml completed success 11 >"$MOCK_DIR/runs.1"
+	run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+	assert_success
+	assert_output --partial 'retained owner/fixture@canary/test'
+	assert_output --partial 'no dispatch journal for canary/test'
+	refute_output --partial '::notice'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_failure
 }
 
@@ -735,6 +833,7 @@ sweep_ref() {
 	branch="$(sweep_branch "$1" "$2" "$3")"
 	printf 'refs/heads/%s\n' "$branch" >>"$MOCK_DIR/refs"
 	printf '%s\t%s\n' "$4" "${6:-}" >"$MOCK_DIR/owners/$2-$3"
+	dispatch_record "$2" "$3" "$branch 1 one.yml=1"
 	if [[ -n "$5" ]]; then
 		run_row one.yml "$5" success 11 >"$MOCK_DIR/stale-runs/$branch"
 	else
@@ -866,10 +965,10 @@ sweep() {
 	run sweep MOCK_RUN_DELETE_FAIL=true
 	assert_success
 	assert_output --partial "- Removed 1: \`canary/${STALE_SHA}-100-1\`"
-	assert_output --partial '- 1 never-started fixture run(s) stay queued without a ref (GitHub refused the run delete): 12'
+	assert_output --partial '- 1 never-started fixture run(s) stay queued without a ref (the run delete failed): 12'
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
-	assert_output "$(printf '%s\n' 'api -X DELETE repos/owner/fixture/actions/runs/12' \
-		"api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1")"
+	assert_output "$(printf '%s\n' "api -X DELETE repos/owner/fixture/git/refs/heads/canary/${STALE_SHA}-100-1" \
+		'api -X DELETE repos/owner/fixture/actions/runs/12')"
 }
 
 @test "runs: an empty listing goes only once its owning attempt completed CANARY_NEVER_STARTED_PRUNE_HOURS ago" {
@@ -886,6 +985,72 @@ sweep() {
 	assert_output --partial "- Kept 1, no fixture run and owning attempt completed less than 24h ago: \`$(sweep_branch a 200 1)\`"
 	assert_output --partial "- Kept 2, unverifiable (owning attempt's completion time unreadable or in the future, or threshold invalid): \`$(sweep_branch c 202 1)\`, \`$(sweep_branch d 203 1)\`"
 	refute_output --partial 'API error'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/$(sweep_branch b 201 1)"
+}
+
+@test "runs: a bad dispatch record keeps the ref as no-record, a failed read of it as api-error" {
+	local id
+	printf '%s\n' 200000 >"$MOCK_DIR/clock"
+	for id in 201 202 203 204 205 210 211; do sweep_ref a "$id" 1 completed completed; done
+	# No record, as for a legacy ref; an old empty listing does not excuse it.
+	sweep_ref a 206 1 completed '' 100000
+	: >"$MOCK_DIR/records/20101"
+	: >"$MOCK_DIR/records/20601"
+	dispatch_record 202 1 "$(sweep_branch a 999 1) 1 one.yml=1"
+	dispatch_record 203 1 "$(sweep_branch a 203 1) 2 one.yml=1"
+	dispatch_record 204 1 "$(sweep_branch a 204 1) 1 one.yml=x"
+	dispatch_record 205 1 "$(sweep_branch a 205 1) 1 one.yml=1" "$(sweep_branch a 205 1) 2 one.yml=2"
+	# An empty and a repeated workflow name, both adding up to their totals.
+	dispatch_record 210 1 "$(sweep_branch a 210 1) 2 one.yml=1 =1"
+	dispatch_record 211 1 "$(sweep_branch a 211 1) 2 one.yml=1 one.yml=1"
+	# The annotations read fails.
+	sweep_ref a 207 1 completed completed
+	rm "$MOCK_DIR/records/20701"
+	# The same record from both cleanup steps is one record; no dispatch is a record too.
+	sweep_ref b 208 1 completed completed
+	dispatch_record 208 1 "$(sweep_branch b 208 1) 1 one.yml=1" "$(sweep_branch b 208 1) 1 one.yml=1"
+	sweep_ref b 209 1 completed '' 100000
+	dispatch_record 209 1 "$(sweep_branch b 209 1) 0"
+	run sweep
+	assert_success
+	assert_output --partial '- Kept 8, dispatch record of the owning attempt missing or unreadable:'
+	assert_output --partial "- Kept 1, API error or timeout: \`$(sweep_branch a 207 1)\`"
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "$(printf 'api -X DELETE repos/owner/fixture/git/refs/heads/%s\n' \
+		"$(sweep_branch b 208 1)" "$(sweep_branch b 209 1)")"
+}
+
+@test "runs: the record is read through the owner job's check run: none is no-record, a failed jobs read api-error" {
+	local id url=https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs
+	for id in 201 202 203 204 205 206; do sweep_ref a "$id" 1 completed completed; done
+	# The jobs read fails.
+	: >"$MOCK_DIR/owner-jobs/20101"
+	# No job, and two jobs.
+	printf '{"jobs":[]}\n' >"$MOCK_DIR/owner-jobs/20201"
+	printf '{"jobs":[{"id":7,"check_run_url":"%s/20301"},{"id":8,"check_run_url":"%s/20301"}]}\n' "$url" "$url" \
+		>"$MOCK_DIR/owner-jobs/20301"
+	# No check-run URL (a numeric job id does not stand in for it), a malformed
+	# id, and another repository's check run.
+	printf '{"jobs":[{"id":20401}]}\n' >"$MOCK_DIR/owner-jobs/20401"
+	printf '{"jobs":[{"id":7,"check_run_url":"%s/20501x"}]}\n' "$url" >"$MOCK_DIR/owner-jobs/20501"
+	printf '{"jobs":[{"id":7,"check_run_url":"%s/20601"}]}\n' "${url/lgtm-ci/other}" >"$MOCK_DIR/owner-jobs/20601"
+	run sweep
+	assert_success
+	assert_output --partial "- Kept 5, dispatch record of the owning attempt missing or unreadable: \`$(sweep_branch a 202 1)\`"
+	assert_output --partial "- Kept 1, API error or timeout: \`$(sweep_branch a 201 1)\`"
+	run grep -E -- '-X DELETE|/annotations' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: sweep keeps a ref with a dispatch GitHub does not list, and reports it" {
+	sweep_ref a 200 1 completed completed
+	dispatch_record 200 1 "$(sweep_branch a 200 1) 2 one.yml=1 two.yml=1"
+	sweep_ref b 201 1 completed completed
+	run sweep
+	assert_success
+	assert_output --partial "- Kept 1, dispatched fixture run not listed by GitHub: \`$(sweep_branch a 200 1)\`"
+	assert_output --partial "- Removed 1: \`$(sweep_branch b 201 1)\`"
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_output "api -X DELETE repos/owner/fixture/git/refs/heads/$(sweep_branch b 201 1)"
 }
@@ -1027,21 +1192,21 @@ sweep() {
 @test "runs: a slow API stops the sweep at its budget and the rest waits for the next run" {
 	local id
 	for id in 201 202 203 204; do sweep_ref a "$id" 1 completed completed; done
-	# Every call takes 3 mock seconds against a 10s budget from clock 100:
-	# listing ends at 103, the first ref at 112 (its delete began at 109).
-	run sweep CANARY_SWEEP_BUDGET_SECONDS=10 MOCK_SLOW_SECONDS=3
+	# Every call takes 3 mock seconds against a 16s budget from clock 100:
+	# listing ends at 103, the first ref at 118 (its delete began at 115).
+	run sweep CANARY_SWEEP_BUDGET_SECONDS=16 MOCK_SLOW_SECONDS=3
 	assert_success
 	assert_output --partial "- Removed 1: \`$(sweep_branch a 201 1)\`"
-	assert_output --partial 'Budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=10), 3 ref(s) left for the next run.'
+	assert_output --partial 'Budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=16), 3 ref(s) left for the next run.'
 	assert_output --partial 'checked 1 of 4'
-	# 4 seconds a call: the delete would start after the deadline and is not made.
+	# 4 seconds a call, 20s budget: the delete would start at the deadline and is not made.
 	: >"$MOCK_DIR/calls"
 	printf '100\n' >"$MOCK_DIR/clock"
-	run sweep CANARY_SWEEP_BUDGET_SECONDS=10 MOCK_SLOW_SECONDS=4
+	run sweep CANARY_SWEEP_BUDGET_SECONDS=20 MOCK_SLOW_SECONDS=4
 	assert_success
 	assert_output --partial 'stale canary ref sweep: budget spent, call not made'
 	assert_output --partial "- Kept 1, API error or timeout: \`$(sweep_branch a 201 1)\`"
-	assert_output --partial 'Budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=10), 3 ref(s) left for the next run.'
+	assert_output --partial 'Budget exhausted (CANARY_SWEEP_BUDGET_SECONDS=20), 3 ref(s) left for the next run.'
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_failure
 }
