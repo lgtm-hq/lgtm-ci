@@ -1012,6 +1012,7 @@ jobs:
           HEALTH_CHECK_TIMEOUT: ${{ inputs.health-check-timeout }}
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
       - name: Install Syft
+        id: syft
         if: inputs.push && inputs.health-check-cmd != ''
         shell: bash
         env:
@@ -1022,6 +1023,7 @@ jobs:
         shell: bash
         env:
           STEP: generate
+          SBOM_SYFT_BIN: ${{ steps.syft.outputs.syft-path }}
           TARGET: ${{ steps.local-health-check-image.outputs.image }}
           TARGET_TYPE: image
           FORMAT: spdx-json

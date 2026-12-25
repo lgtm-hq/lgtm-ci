@@ -169,6 +169,25 @@ Consequences of the contract:
   and produces no allowlist; the former `resolve-egress-allowlist` composite
   and the bundled `.github/actions/harden-runner/` resolver were removed
   because nothing they produced could reach the pre hook.
+- **Ubuntu apt hosts follow the allowlist, not the other way round (#1993).**
+  GitHub's Ubuntu images read every Ubuntu suite through
+  `/etc/apt/apt-mirrors.txt`, whose hosts depend on the cloud the runner
+  lands in: `http://azure.archive.ubuntu.com` on Azure, a regional
+  `*.ec2.archive.ubuntu.com` mirror then `https://archive.ubuntu.com` and
+  `https://security.ubuntu.com` on AWS. A caller's own apt call, such as
+  `playwright install --with-deps` in a `test-command`, used to pass on
+  Azure runners and fail on AWS ones with `connect (111: Connection refused)`
+  when the allowlist held the Ubuntu hosts on `:80` only. So
+  `checkout-and-harden`, on GitHub-hosted Linux runners whose sparse set
+  includes `scripts/ci/`, rewrites that one file to the allowed archive
+  hosts (`scripts/ci/actions/pin-apt-mirrors.sh`, `scripts/ci/lib/apt_pin.py`).
+  It does so only when harden-runner's agent configuration proves `block`
+  and every entry of the list is a stock Ubuntu archive mirror, and only to
+  hosts the job's allowlist already names, so the allowlist is
+  never widened; details in [apt.md](apt.md#runner-mirror-list-pin). An
+  allowlist for apt therefore needs one of `azure.archive.ubuntu.com:80`,
+  `archive.ubuntu.com:80` or `archive.ubuntu.com:443`, not every regional
+  mirror.
 
 ## Egress opt-out variable
 

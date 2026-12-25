@@ -287,6 +287,7 @@ INDIRECT: dict[str, str] = {
     "npx": "lib/node/pm.sh",
     "readlink": "lib/github/comment_body_file.sh",
     "sudo": "actions/run-bats-tests.sh",
+    "syft": "actions/generate-sbom-release-assets.sh",
     "timeout": "actions/run-bats-tests.sh",
     "trivy": "actions/docker/trivy-sarif.sh",
     "xargs": "release/ecosystems/_runner.sh",

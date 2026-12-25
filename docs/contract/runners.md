@@ -63,8 +63,12 @@ candidate lgtm-ci commit, such as `reusable-test-shell-run.yml`, in block mode
 `LGTM_CI_EGRESS_POLICY` unset). The pinned harden-runner supports Blacksmith
 (supported since v2.19.0), but Blacksmith runners are self-hosted, so
 `Verify harden-runner agent` only warns that hardening is not verified there.
-Read blocked endpoints from the harden-runner summary; add any required hosts
-to the relevant presets in `scripts/ci/lib/egress/presets.sh`, then run
+On a private repository in an org without StepSecurity TLS enabled,
+harden-runner logs `TLS_NOT_ENABLED`, skips its agent, and neither enforces
+nor reports egress, so there is no blocked-endpoint report to read (accepted
+in #1233; seen again in #1994). Where the agent does run, read blocked
+endpoints from the harden-runner summary; add any required hosts to the
+relevant presets in `scripts/ci/lib/egress/presets.sh`, then run
 `bash scripts/ci/egress/sync-workflow-presets.sh`.
 
 The auto-rerun matcher already recognizes

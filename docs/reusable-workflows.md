@@ -189,6 +189,8 @@ its inputs, secrets, outputs and examples.
 
 ## [Runner pinning](guides/runners.md)
 
+### [Switch a private repository to Blacksmith](guides/runners.md#switch-a-private-repository-to-blacksmith)
+
 ### [macOS runner images](guides/runners.md#macos-runner-images)
 
 ### [Known to work on macOS](guides/runners.md#known-to-work-on-macos)
@@ -208,6 +210,8 @@ its inputs, secrets, outputs and examples.
 ## [SBOM release upload (`reusable-sbom-release-upload.yml`)](guides/sbom-upload.md)
 
 ### [Verification modes (#1960)](guides/sbom-upload.md#verification-modes-1960)
+
+### [Private-repository canary (#1994)](guides/sbom-upload.md#private-repository-canary-1994)
 
 ### [What the uploader accepts (#1750)](guides/sbom-upload.md#what-the-uploader-accepts-1750)
 

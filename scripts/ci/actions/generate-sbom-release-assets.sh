@@ -3,7 +3,7 @@
 # Purpose: Generate multi-format SBOMs for release-asset mode.
 #
 # Required environment variables:
-#   none (defaults applied)
+#   SBOM_SYFT_BIN - Verified executable from the install step (generate only)
 #
 # Optional environment variables:
 #   TARGET       - Scan target (default: .)
@@ -14,7 +14,6 @@
 #   OUTPUT_ROOT  - When set, ignore OUTPUT_DIR and generate into a new private
 #                  directory under it (mktemp -d), so no file already in the
 #                  checkout can join the release set (#1960)
-#   SYFT_VERSION - Syft version for install step (default: latest)
 #   STEP         - install | generate | parse-formats (default: generate)
 #
 # parse-formats prints one canonical format per line (for tests / callers).
@@ -93,7 +92,7 @@ parse-formats)
 	;;
 
 install)
-	install_anchore_tool "syft" "${SYFT_VERSION:-latest}"
+	exec bash "$SCRIPT_DIR/prime-syft-tool-cache.sh" --direct
 	;;
 
 generate)
@@ -135,7 +134,7 @@ generate)
 			log_error "Refusing to reuse an existing file: ${outfile}"
 			exit 1
 		fi
-		syft "${SYFT_TARGET}" -o "${format}=${outfile}"
+		"${SBOM_SYFT_BIN:?Missing verified Syft path}" "${SYFT_TARGET}" -o "${format}=${outfile}"
 		if [[ ! -f "${outfile}" || -L "${outfile}" ]]; then
 			log_error "Failed to generate SBOM as a regular file: ${outfile}"
 			exit 1

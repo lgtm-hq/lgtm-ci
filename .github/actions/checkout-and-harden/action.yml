@@ -11,7 +11,10 @@ description: >-
   action's pre hook. The repository checkout stays a separate workflow step
   before this action; a bootstrap sparse checkout of
   .github/actions/checkout-and-harden must precede it because the composite
-  lives in lgtm-ci.
+  lives in lgtm-ci. When the sparse set holds scripts/ci/ on a GitHub-hosted
+  Linux runner, it also points the image's apt mirror list at the Ubuntu
+  hosts the job's block-mode allow list names (#1993); that adapts apt to
+  the policy and never changes it.
 author: "lgtm-hq"
 
 inputs:
@@ -142,6 +145,20 @@ runs:
       env:
         TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref-override }}
       run: bash .lgtm-ci-tooling/scripts/ci/actions/warn-tooling-ref-override.sh
+
+    # The image's apt mirror list depends on the runner's cloud: on AWS it
+    # names a regional EC2 mirror and archive/security on :443, which the
+    # job's block-mode allow list may not hold, so an apt call outside the
+    # apt helper (a caller's `playwright install --with-deps`) is refused on
+    # some runners only (#1993). Point the list at the allowed archive hosts.
+    # GitHub-hosted Linux only; jobs without scripts/ci/ never run apt.
+    - name: Pin apt mirrors to allowed hosts
+      if: >-
+        runner.os == 'Linux'
+        && runner.environment == 'github-hosted'
+        && hashFiles('.lgtm-ci-tooling/scripts/ci/lib/apt_pin.py') != ''
+      shell: bash
+      run: bash .lgtm-ci-tooling/scripts/ci/actions/pin-apt-mirrors.sh
 
     - name: Resolve scripts directory
       id: paths
