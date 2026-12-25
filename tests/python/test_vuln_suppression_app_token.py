@@ -647,7 +647,12 @@ def test_no_output_or_shared_env_carries_a_token(workflow: dict[Any, Any]) -> No
     assert_that(workflow[True]["workflow_call"]).does_not_contain_key("outputs")
     for scope in (workflow.get("env", {}), job.get("env", {})):
         text = yaml.safe_dump(scope).lower()
-        assert_that(text).does_not_contain("app-token", "release_app", "gh_token")
+        (
+            assert_that(text)
+            .does_not_contain("app-token")
+            .does_not_contain("release_app")
+            .does_not_contain("gh_token")
+        )
 
 
 @pytest.mark.parametrize(

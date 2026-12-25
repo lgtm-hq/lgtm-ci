@@ -178,10 +178,11 @@ def test_npm_and_pnpm_skip_bun_and_the_implicit_cache(manager: str) -> None:
     ]
     uses = [step.get("uses", "").split("@")[0] for step in active]
     assert_that(uses).does_not_contain("oven-sh/setup-bun")
-    assert_that([step.get("id") for step in active]).does_not_contain(
-        "bun-version",
-        "bun-cache",
-        "cache",
+    (
+        assert_that([step.get("id") for step in active])
+        .does_not_contain("bun-version")
+        .does_not_contain("bun-cache")
+        .does_not_contain("cache")
     )
     if manager == "npm":
         assert_that(uses).does_not_contain("pnpm/action-setup")

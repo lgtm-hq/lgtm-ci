@@ -256,7 +256,7 @@ def test_an_empty_check_now_is_not_the_clock(bench: Bench, scan: str) -> None:
 
     assert_that(run.status).is_zero()
     assert_that(run.out).contains(UNDECIDED.format(cause=BAD_CHECK_NOW))
-    assert_that(run.out).does_not_contain("EXPIRED", "Expired")
+    assert_that(run.out).does_not_contain("EXPIRED").does_not_contain("Expired")
 
 
 MALFORMED: dict[str, str | bytes] = {

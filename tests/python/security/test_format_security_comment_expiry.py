@@ -110,7 +110,12 @@ def _assert_kept(output: str | None, scan: str) -> None:
     assert_that(output).is_not_none()
     comment = str(output)
     assert_that(comment).contains(UNDECIDED, UNDATED_ROW)
-    assert_that(comment).does_not_contain(DECIDED, "Staleness unknown", "EXPIRED")
+    (
+        assert_that(comment)
+        .does_not_contain(DECIDED)
+        .does_not_contain("Staleness unknown")
+        .does_not_contain("EXPIRED")
+    )
     if scan == "failed-scan":
         assert_that(comment).contains(SCANNER_ERROR, SCANNER_OUTPUT)
     else:
@@ -176,7 +181,11 @@ def test_a_mixed_array_lists_no_entry_of_the_file(
     assert_that(output).is_not_none()
     comment = str(output)
     assert_that(comment).contains(FILE, "so no entry of `.osv-scanner.toml` is listed")
-    assert_that(comment).does_not_contain(UNDATED_ROW, "No suppressions configured.")
+    (
+        assert_that(comment)
+        .does_not_contain(UNDATED_ROW)
+        .does_not_contain("No suppressions configured.")
+    )
     assert_that(comment).contains(SCANNER_ERROR if scan == "failed-scan" else CLEAN)
     assert_that(capsys.readouterr().err).contains(
         "IgnoredVulns must be an array of tables"
@@ -231,7 +240,11 @@ def test_undecided_rows_show_the_effective_timebox_in_iso_form(
         "| `GHSA-dt` | 2027-01-01T00:00:00 | Expiry unknown | s |",
         UNDATED_ROW,
     )
-    assert_that(output).does_not_contain("listed as written", "job log")
+    (
+        assert_that(output)
+        .does_not_contain("listed as written")
+        .does_not_contain("job log")
+    )
 
 
 def test_undecidable_expiry_keeps_the_exit_status(

@@ -135,11 +135,12 @@ def test_unsuccessful_producer_keeps_its_result(
         "No counts are shown",
         "**Line Coverage** | unavailable",
     )
-    assert_that(rendered.comment).does_not_contain(
-        "| **Total** |",
-        "319",
-        "91.5",
-        "PASSED",
+    (
+        assert_that(rendered.comment)
+        .does_not_contain("| **Total** |")
+        .does_not_contain("319")
+        .does_not_contain("91.5")
+        .does_not_contain("PASSED")
     )
     output = (tmp_path / "github-output").read_text(encoding="utf-8")
     assert_that(output).contains("results unavailable")
@@ -202,11 +203,12 @@ def test_comment_links_only_checked_ids(tmp_path: Path, run_id: str, sha: str) -
         "- **Commit:** unknown",
         "run unknown (attempt 2) at commit unknown",
     )
-    assert_that(rendered.comment).does_not_contain(
-        "@team",
-        "/actions/runs/",
-        "/commit/",
-        "View full build details",
+    (
+        assert_that(rendered.comment)
+        .does_not_contain("@team")
+        .does_not_contain("/actions/runs/")
+        .does_not_contain("/commit/")
+        .does_not_contain("View full build details")
     )
     assert_that(rendered.stderr).does_not_contain("@team")
 
@@ -355,7 +357,12 @@ def test_zero_matches_ignore_results_committed_in_the_checkout(
         RESULTS_DIR=str(download_dir),
         EXPECTED_COUNT="1",
     )
-    assert_that(rendered.comment).does_not_contain("| **Total** |", "13", "85.5")
+    (
+        assert_that(rendered.comment)
+        .does_not_contain("| **Total** |")
+        .does_not_contain("13")
+        .does_not_contain("85.5")
+    )
     if job_result == "success":
         assert_that(rendered.returncode).is_equal_to(1)
         assert_that(rendered.stderr).contains("::error title=test results missing::")
@@ -411,7 +418,12 @@ def test_failed_before_tests_document_keeps_the_result_without_counts(
         "**Build:** ⚠️ Test counts unavailable",
         "No test counts were parsed",
     )
-    assert_that(rendered.comment).does_not_contain("| **Total** |", "319", "PASSED")
+    (
+        assert_that(rendered.comment)
+        .does_not_contain("| **Total** |")
+        .does_not_contain("319")
+        .does_not_contain("PASSED")
+    )
 
 
 @pytest.mark.parametrize("job_result", ["failure", "success"])

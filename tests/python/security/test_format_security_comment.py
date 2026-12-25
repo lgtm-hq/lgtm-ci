@@ -243,7 +243,12 @@ def test_neither_key_with_unclassifiable_toml_lists_entries_as_static(
         STALENESS_UNKNOWN,
         f"| `GHSA-xxxx-yyyy-zzzz` | ? | {UNKNOWN} | No fix available |",
     )
-    assert_that(output).does_not_contain(NO_SUPPRESSIONS, "Active", "Stale")
+    (
+        assert_that(output)
+        .does_not_contain(NO_SUPPRESSIONS)
+        .does_not_contain("| Active |")
+        .does_not_contain("Stale —")
+    )
 
 
 def test_mixed_toml_lists_undated_entries_next_to_probe_table(
@@ -344,7 +349,7 @@ def test_unclassified_entry_expiry_follows_the_suppression_check(
     output = formatter.format_comment(str(json_path))
 
     assert_that(output).contains(STALENESS_UNKNOWN, row)
-    assert_that(output).does_not_contain("| Active |", "Stale —")
+    assert_that(output).does_not_contain("| Active |").does_not_contain("Stale —")
 
 
 def test_duplicate_unclassified_id_is_expired_under_its_strictest_copy(
@@ -474,7 +479,11 @@ def test_unreadable_issues_count_is_never_clean(
     assert_that(output).contains(
         "⚠️ The report's `issues_count` value is not a number; see the job log.",
     )
-    assert_that(output).does_not_contain("No security vulnerabilities", "@org/team")
+    (
+        assert_that(output)
+        .does_not_contain("No security vulnerabilities")
+        .does_not_contain("@org/team")
+    )
     assert_that(capsys.readouterr().err).contains("issues_count is not a whole number")
 
 

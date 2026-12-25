@@ -146,7 +146,7 @@ def test_no_option_can_widen_the_install(tool: str) -> None:
     """No index, link, editable or option line sits in the lock."""
     for requirement in requirement_blocks(tool):
         assert_that(requirement).does_not_match(r"^-")
-        assert_that(requirement).does_not_contain("://", " @ ")
+        assert_that(requirement).does_not_contain("://").does_not_contain(" @ ")
 
 
 def input_lines(tool: str) -> list[str]:

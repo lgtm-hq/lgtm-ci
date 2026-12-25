@@ -90,10 +90,11 @@ def test_shard_matrix_is_summed_and_reasons_are_sanitised(tmp_path: Path) -> Non
         "- **TICKET-12 ",
         "  - `pkg.test_x`: `test_xfail_raises`",
     )
-    assert_that(comment).does_not_contain(
-        "<img",
-        "<!-- lgtm-ci:history:start -->",
-        "[x](javascript",
+    (
+        assert_that(comment)
+        .does_not_contain("<img")
+        .does_not_contain("<!-- lgtm-ci:history:start -->")
+        .does_not_contain("[x](javascript")
     )
 
 

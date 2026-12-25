@@ -149,8 +149,14 @@ def test_authenticated_connect(
     )
     assert_that(traffic.posts).is_equal_to([("/example", None)])
     captured = capsys.readouterr()
-    assert_that(captured.out + captured.err).does_not_contain(
-        traffic.proxy, "sample", "abc", encoded, "notify.invalid", "/example"
+    (
+        assert_that(captured.out + captured.err)
+        .does_not_contain(traffic.proxy)
+        .does_not_contain("sample")
+        .does_not_contain("abc")
+        .does_not_contain(encoded)
+        .does_not_contain("notify.invalid")
+        .does_not_contain("/example")
     )
 
 
@@ -255,15 +261,16 @@ def test_proxy_failure(
     assert_that(traffic.posts).is_empty()
     captured = capsys.readouterr()
     assert_that(captured.err.count("transport error")).is_equal_to(3)
-    assert_that(captured.out + captured.err).does_not_contain(
-        "127.0.0.1",
-        traffic.proxy,
-        "sample",
-        "example",
-        "notify.invalid",
-        "Basic",
-        "Traceback",
-        "proxy rejected",
+    (
+        assert_that(captured.out + captured.err)
+        .does_not_contain("127.0.0.1")
+        .does_not_contain(traffic.proxy)
+        .does_not_contain("sample")
+        .does_not_contain("example")
+        .does_not_contain("notify.invalid")
+        .does_not_contain("Basic")
+        .does_not_contain("Traceback")
+        .does_not_contain("proxy rejected")
     )
 
 
@@ -281,6 +288,11 @@ def test_unsupported_proxy(
     assert_that(traffic.tunnels).is_empty()
     assert_that(traffic.posts).is_empty()
     captured = capsys.readouterr()
-    assert_that(captured.out + captured.err).does_not_contain(
-        "127.0.0.1", "localhost", "sample", "example", "Traceback"
+    (
+        assert_that(captured.out + captured.err)
+        .does_not_contain("127.0.0.1")
+        .does_not_contain("localhost")
+        .does_not_contain("sample")
+        .does_not_contain("example")
+        .does_not_contain("Traceback")
     )

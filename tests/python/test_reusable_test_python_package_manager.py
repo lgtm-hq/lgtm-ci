@@ -231,7 +231,12 @@ def test_validation_job_holds_no_credential() -> None:
     assert_that([step["id"] for step in steps]).is_equal_to(["package-manager"])
     assert_that([key for step in steps for key in step if key == "uses"]).is_empty()
     text = json.dumps(job)
-    assert_that(text).does_not_contain("secrets.", "github.token", "GITHUB_TOKEN")
+    (
+        assert_that(text)
+        .does_not_contain("secrets.")
+        .does_not_contain("github.token")
+        .does_not_contain("GITHUB_TOKEN")
+    )
     assert_that(job["outputs"]).is_equal_to(
         {"package-manager": "${{ steps.package-manager.outputs.package-manager }}"}
     )
@@ -272,14 +277,21 @@ def test_validation_runs_before_any_checkout_or_credential() -> None:
     assert_that(validate["run"]).starts_with(
         "# lgtm-ci-inline:begin validate-python-pm-inputs"
     )
-    assert_that(validate["run"]).does_not_contain("${{", ".lgtm-ci-tooling")
+    (
+        assert_that(validate["run"])
+        .does_not_contain("${{")
+        .does_not_contain(".lgtm-ci-tooling")
+    )
     # prepare keeps no copy: its harden-runner pre hook would precede it.
     prepare_ids = [step.get("id") for step in workflow["jobs"]["prepare"]["steps"]]
     assert_that(prepare_ids).does_not_contain("package-manager")
     # A rejected input skips prepare, which never overrides its implicit
     # success(), and so never reaches a checkout or the App token.
-    assert_that(str(workflow["jobs"]["prepare"]["if"])).does_not_contain(
-        "always()", "failure()", "cancelled()"
+    (
+        assert_that(str(workflow["jobs"]["prepare"]["if"]))
+        .does_not_contain("always()")
+        .does_not_contain("failure()")
+        .does_not_contain("cancelled()")
     )
     spec = workflow["on"]["workflow_call"]["inputs"]
     assert_that(spec["package-manager"]).contains_entry(
@@ -338,7 +350,8 @@ def test_pipeline_skip_runs_no_pipenv_step(skip: str) -> None:
             assert_that(names).is_equal_to(["Pipeline skip"])
         else:
             assert_that(names).contains(install, "Run pytest")
-            assert_that(names).does_not_contain(*(set(installs.values()) - {install}))
+            others = set(installs.values()) - {install}
+            assert_that(others & set(names)).is_empty()
 
 
 @pytest.mark.parametrize(
@@ -430,9 +443,16 @@ def test_results_gate_holds_no_credential() -> None:
         }
     )
     assert_that(step["run"]).starts_with("# lgtm-ci-inline:begin python-results-gate")
-    assert_that(step["run"]).does_not_contain("${{", ".lgtm-ci-tooling")
-    assert_that(json.dumps(gate)).does_not_contain(
-        "secrets.", "github.token", "GITHUB_TOKEN"
+    (
+        assert_that(step["run"])
+        .does_not_contain("${{")
+        .does_not_contain(".lgtm-ci-tooling")
+    )
+    (
+        assert_that(json.dumps(gate))
+        .does_not_contain("secrets.")
+        .does_not_contain("github.token")
+        .does_not_contain("GITHUB_TOKEN")
     )
 
 
@@ -766,8 +786,8 @@ def test_pipenv_consumer_in_a_subdirectory_runs_pytest_from_its_venv(
     context = job.run("pipenv")
     assert_that(job.failed).is_none()
     assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
-    assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
-    assert_that(uv_verbs(job)).does_not_contain("sync", "run", "cache", "lock")
+    assert_that(set(job.ran) & set(UV_CACHE_STEPS)).is_empty()
+    assert_that(set(uv_verbs(job)) & {"sync", "run", "cache", "lock"}).is_empty()
     pip = [c for c in job.runner.calls("uv") if c.startswith("pip install")]
     assert_that(pip).is_length(1)
     assert_that(pip[0]).contains("--require-hashes", "--only-binary :all:")
@@ -817,8 +837,10 @@ def test_pipenv_missing_locked_plugin_fails_naming_it(
         f"Missing from the pipenv environment: {missing}."
     )
     assert_that(uv_verbs(job)).does_not_contain("run")
-    assert_that(job.runner.calls("uv")).does_not_contain(
-        "pip install pytest pytest-json-report", "pip install pytest-cov"
+    (
+        assert_that(job.runner.calls("uv"))
+        .does_not_contain("pip install pytest pytest-json-report")
+        .does_not_contain("pip install pytest-cov")
     )
 
 
@@ -865,7 +887,7 @@ def test_pipenv_cache_saves_only_new_default_branch_entries(
     context = job.run("pipenv", {"cache-mode": cache_mode}, github)
     assert_that(job.failed).is_none()
     assert_that(job.runner.caches).is_equal_to(expected)
-    assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
+    assert_that(set(job.ran) & set(UV_CACHE_STEPS)).is_empty()
     assert_that(uv_verbs(job)).does_not_contain("cache")
     if cache_mode == "off":
         assert_that(context).does_not_contain_key("steps.pm-cache.outputs.key")
