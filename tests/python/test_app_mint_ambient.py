@@ -105,6 +105,12 @@ def set_container(document: Workflow, job: Workflow, index: int) -> None:
     job["container"] = {"image": "example.invalid/image", "env": dict(WIDENED)}
 
 
+def set_services(document: Workflow, job: Workflow, index: int) -> None:
+    """Start a service container beside the mint."""
+    del document, index
+    job["services"] = {"db": {"image": "example.invalid/image"}}
+
+
 def set_defaults(document: Workflow, job: Workflow, index: int) -> None:
     """Change the shell of the steps before the mint."""
     del job, index
@@ -137,7 +143,8 @@ def set_tag(document: Workflow, job: Workflow, index: int) -> None:
         (set_workflow_env, "workflow `env:` may not set `INPUT_PERMISSION-"),
         (set_job_env, "env may not set `INPUT_PERMISSION-"),
         (set_mint_env, "runs up to an App token mint: it sets `env`"),
-        (set_container, "may not run in a `container:`"),
+        (set_container, "may not set `container:`"),
+        (set_services, "may not set `services:`"),
         (set_defaults, "the workflow sets `defaults.run`"),
         (set_job_defaults, "sets `defaults.run`"),
         (set_github_env, "step `Early` runs up to an App token mint: its `run:`"),
@@ -271,6 +278,16 @@ def used(action: str, **inputs: str) -> Workflow:
         (GOVERNOR, used("actions/checkout", ref="main"), "`ref`"),
         (REUSABLE, used("actions/checkout", ref="main"), "`ref` is not exactly"),
         (GOVERNOR, used(MINT, github_api_url="x"), "`github-api-url`"),
+        (GOVERNOR, used(MINT, permission_pull_requests="read"), ""),
+        *(
+            (GOVERNOR, {**used(MINT), "with": {key: "write"}}, f"the input `{key}`")
+            for key in (
+                "permission-${{ inputs.x }}",
+                "permission-Contents",
+                "permission-contents x",
+                "permission-",
+            )
+        ),
         (
             GOVERNOR,
             {**used(MINT), "with": "${{ x }}"},
@@ -362,6 +379,41 @@ def test_tooling_checkout_at_another_ref_is_refused(check: Check) -> None:
     checkout["with"]["ref"] = "${{ github.head_ref }}"
 
     assert_that(check(REUSABLE, document)).contains("its `ref` is not one of")
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("tooling-ref", "${{ github.head_ref }}", "`tooling-ref` is not exactly"),
+        ("tooling-repository", "o/r", "`tooling-repository` is not exactly"),
+        ("tooling-ref-allow-divergence", "true", "-divergence` is not exactly"),
+        ("sparse-checkout-extra", "x", "`sparse-checkout-extra` is not exactly"),
+        ("unknown", "x", "it sets the input `unknown`"),
+        ("tooling-ref", None, "it does not set `tooling-ref:`"),
+        ("tooling-ref-override", None, "it does not set `tooling-ref-override:`"),
+        ("tooling-ref-allow-divergence", None, "it does not set `tooling-ref-allow"),
+        ("workflow-sha", None, "it does not set `workflow-sha:`"),
+    ],
+)
+@pytest.mark.parametrize("workflow", [REUSABLE, "reusable-trivyignore-check.yml"])
+def test_composite_with_other_inputs_is_refused(
+    check: Check,
+    workflow: str,
+    name: str,
+    value: str | None,
+    expected: str,
+) -> None:
+    """``checkout-and-harden`` takes exactly the inputs every reusable gives it."""
+    document = read(workflow)
+    steps = document["jobs"][mint_of(workflow)[0]]["steps"]
+    inputs = next(s for s in steps if s.get("uses", "").endswith(COMPOSITE))["with"]
+    inputs.pop(name, None)
+    if value is not None:
+        inputs[name] = value
+
+    found = check(workflow, document)
+
+    assert_that(found).contains("[app-mint] step `", expected)
 
 
 def test_script_is_read_from_the_validated_repository(

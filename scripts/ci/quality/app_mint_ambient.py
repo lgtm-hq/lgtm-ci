@@ -13,8 +13,8 @@ A job is held when it mints any App token but the generated tooling one. For
 the environment, under the rule ``app`` of ``tooling_app_ambient.py``: the
 workflow and job ``env:`` hold only names on ``ENV_KEYS``, and neither sets
 ``defaults.run``. Under the rule ``app-mint``, the job has no ``container:``
-and every step up to and including its last such mint is on the lists of
-``app_mint_allowed.py``:
+or ``services:`` and every step up to and including its last such mint is on the
+lists of ``app_mint_allowed.py``:
 
 - A ``uses:`` is spelled exactly as listed in ``ACTIONS``, at the one commit
   the directory pins it at, with only the inputs listed there and no ``env:``.
@@ -29,7 +29,11 @@ and every step up to and including its last such mint is on the lists of
   its helpers may name ``GITHUB_ENV`` or ``set_github_env``.
 
 Not seen: a library a script sources, and what a reviewed action does beyond
-the reason given for it. The App's registration is the real limit of a token.
+the reason given for it. Two more limits: a remote action after the mint is not
+read, though a ``runs.pre`` hook would run before it (none of the six in use
+has one); and ``GITHUB_PATH`` writes are allowed (``install-blacksmith.sh`` and
+``install-ai-review-cli.sh`` add their pinned tools). The App's registration is
+the real limit of a token.
 """
 
 from __future__ import annotations
@@ -44,6 +48,8 @@ import tooling_app_pins as pin_sources
 from app_mint_allowed import (
     ACTIONS,
     CALLER_CHECKOUT,
+    COMPOSITE,
+    COMPOSITE_DIR,
     MORE_BLOCKS,
     MORE_SCRIPTS,
     PRE_MINT_CALLS,
@@ -65,12 +71,10 @@ from tooling_token_yaml import (
     walk,
 )
 
-COMPOSITE_DIR = ".github/actions/checkout-and-harden"
-COMPOSITE = f"./{TOOLING_PATH}/{COMPOSITE_DIR}"
-
 Entries = dict[str, tuple[Node, Node]]
 SCRIPT = re.compile(rf"(?:{re.escape(TOOLING_PATH)}/)?scripts/ci/[\w./-]+\.(?:sh|py)")
 EXPORT = re.compile(r"GITHUB_ENV|set_github_env")
+PERMISSION = re.compile(r"permission-[a-z][a-z-]*")
 USES_KEYS = ambient.USES_KEYS | {"continue-on-error"}
 RUN_KEYS = ambient.RUN_KEYS | {"continue-on-error"}
 NO_CHECKOUT = (
@@ -203,20 +207,22 @@ class JobSteps:
         given = descend(step, "with")
         if given is not None and given.kind != MAPPING:
             return "its `with:` is not a plain mapping"
-        if text == COMPOSITE:
-            return composite_problem() if self.tooling else NO_CHECKOUT
         name = text.partition("@")[0]
         if name not in ACTIONS:
             return f"it uses `{text}`, which is not spelled as listed in {THIS_FILE}"
         inputs = fields(given)
-        problem: str = ambient.uses_problem(uses, self.pins)
+        problem: str
+        if text == COMPOSITE:
+            problem = composite_problem() if self.tooling else NO_CHECKOUT
+        else:
+            problem = ambient.uses_problem(uses, self.pins)
         if name == pin_sources.CHECKOUT_NAME:
             return self.checkout_problem(step, inputs) or problem
         allowed = ACTIONS[name]
         if allowed is None:
             return problem
         if name == pin_sources.MINT_NAME:
-            named = [key for key in inputs if key.startswith("permission-")]
+            named = [key for key in inputs if PERMISSION.fullmatch(key)]
             allowed = allowed | dict.fromkeys(named)
         missing = REQUIRED.get(name, frozenset()) - set(inputs)
         if missing:
@@ -337,8 +343,9 @@ def check_app_mints(check: Workflow) -> None:
     ambient.check_defaults(check, minting)
     pins = ambient.accepted_pins(check.path.parent, ACTIONS)
     for job, steps in held:
-        container = fields(job).get("container")
-        if container is not None and container[0].line not in reported:
-            message = "a job that mints an App token may not run in a `container:`"
-            check.fail(container[0].line, "app-mint", message)
+        for key in ("container", "services"):
+            entry = fields(job).get(key)
+            if entry is not None and entry[0].line not in reported:
+                message = f"a job that mints an App token may not set `{key}:`"
+                check.fail(entry[0].line, "app-mint", message)
         check_steps(check, steps, JobSteps(check, pins), reported)

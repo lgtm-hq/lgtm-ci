@@ -16,6 +16,8 @@ import tooling_app_pins as pin_sources
 from tooling_token_yaml import TOOLING_PATH, WORKFLOW_REPOSITORY
 
 THIS_FILE = "scripts/ci/quality/app_mint_allowed.py"
+COMPOSITE_DIR = ".github/actions/checkout-and-harden"
+COMPOSITE = f"./{TOOLING_PATH}/{COMPOSITE_DIR}"
 
 # The inputs an action may take before a mint: None accepts any value, a text
 # only that value. An action mapped to None is held by other rules of
@@ -46,10 +48,25 @@ ACTIONS: dict[str, Inputs | None] = {
         "github-token": "${{ github.token }}",
         "path": "ai-review-state",
     },
+    # Checks the tooling out again, so its ref decides what later steps run.
+    COMPOSITE: {
+        "tooling-ref": "${{ inputs.tooling-ref != '' && inputs.tooling-ref "
+        "|| job.workflow_sha }}",
+        "tooling-repository": WORKFLOW_REPOSITORY,
+        "tooling-ref-override": "${{ inputs.tooling-ref }}",
+        "tooling-ref-allow-divergence": "${{ inputs.tooling-ref-allow-divergence }}",
+        "workflow-sha": "${{ job.workflow_sha }}",
+        "tooling-token": app.APP_FORWARD_EXPR,
+        "sparse-checkout-extra": "scripts/ci/\n",
+    },
 }
 # Inputs that must be given: without a path, an artifact unpacks into the
-# workspace, over the tooling.
-REQUIRED = {"actions/download-artifact": frozenset({"path"})}
+# workspace, over the tooling; without the others, the composite skips its
+# check of the tooling commit or falls back to a default.
+REQUIRED = {
+    "actions/download-artifact": frozenset({"path"}),
+    COMPOSITE: frozenset(ACTIONS[COMPOSITE] or {}) - {"sparse-checkout-extra"},
+}
 # What a callable workflow's checkout of its caller may also set. Nothing it
 # fetches is run before the mint.
 CALLER_CHECKOUT: Inputs = {"path": "caller", "ref": "${{ github.sha }}"}
@@ -96,7 +113,8 @@ PRE_MINT_CALLS: dict[tuple[str, str], frozenset[str]] = {
             "RELEASE_FILES",
         },
     ),
-    # Installs one pinned, checksummed binary and adds it to the PATH.
+    # Installs one pinned, checksummed binary and adds it to the PATH
+    # (GITHUB_PATH), as install-ai-review-cli.sh below does with its CLI.
     ("bash scripts/ci/runners/install-blacksmith.sh", ""): frozenset(),
     # Prints a warning.
     (f"bash {SCRIPTS_DIR}/warn-deprecated-workflow-input.sh", ""): frozenset(

@@ -271,15 +271,22 @@ refuses that for every job here that mints an App token
 - the workflow and job `env:` hold only names on the reviewed `ENV_KEYS` list
   of `scripts/ci/quality/tooling_app_ambient.py`, and the mint has no `env:`;
 - neither the workflow nor the job sets `defaults.run`, and the job has no
-  `container:`;
+  `container:` or `services:`;
 - each step before the mint, and the mint, is an exact entry of
   `scripts/ci/quality/app_mint_allowed.py`: an action at the repository's one
   commit with only the listed inputs, or a generated block, script or script
   call with exactly the listed `env:` keys. A new one is one reviewed edit;
+- no composite action mints an App token;
 - a called script comes from a checkout earlier in the job, the tooling's in a
   reusable and the repository's own elsewhere. Neither it nor
   `checkout-and-harden` may name `GITHUB_ENV`. The check does not follow the
   libraries a script sources.
+
+Two limits of that check. It does not read a remote action used after the mint,
+although a `runs.pre` hook in one would run before the mint; none of the six in
+use has such a hook, so look for one when adding an action there. And it allows
+a `GITHUB_PATH` write: `install-blacksmith.sh` and `install-ai-review-cli.sh`
+each add the directory of their pinned tool to the `PATH` of later steps.
 
 One App token is minted outside the action, so this check does not see it:
 `scripts/ci/maintenance/duplication_scan.py` calls the API from Python to

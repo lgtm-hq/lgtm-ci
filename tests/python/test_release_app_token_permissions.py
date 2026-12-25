@@ -240,15 +240,16 @@ def test_mint_environment_adds_no_permission(
     reviewed list.
 
     Args:
-        file: The workflow, relative to ``.github``.
-        job_name: The minting job.
+        file: The workflow or action, relative to ``.github``.
+        job_name: The minting job, or "runs" for a composite action.
         index: The mint's position in the job.
         load_script: Loads the validator, and the ambient rules beside it.
     """
     ambient = load_script("scripts/ci/quality/validate_tooling_token.py").app.ambient
     root, problems = ambient.parse((GITHUB_DIR / file).read_text(encoding="utf-8"))
     assert_that(problems).is_empty()
-    job = ambient.descend(root, "jobs", job_name)
+    # A composite action's steps sit under `runs`, not under a job.
+    job = ambient.descend(root, *(["jobs"] if job_name != "runs" else []), job_name)
     mint = ambient.descend(job, "steps").items[index]
 
     for owner in (root, job):
@@ -263,6 +264,7 @@ def test_mint_environment_adds_no_permission(
         assert_that(set(names) - set(ambient.ENV_KEYS)).is_empty()
     assert_that(ambient.descend(mint, "env")).is_none()
     inputs = ambient.descend(mint, "with")
+    assert_that(inputs).is_not_none()
     assert_that(inputs.kind).is_equal_to(ambient.MAPPING)
     for name in ambient.fields(inputs):
         assert_that(name).matches(r"^[a-z][a-z-]*$")

@@ -629,6 +629,31 @@ def test_composite_violations(tree: Tree, old: str, new: str, expected: str) -> 
     assert_that(tree.run()).contains(expected)
 
 
+@pytest.mark.parametrize("name", ["checkout-and-harden", "other"])
+@pytest.mark.parametrize(
+    "action",
+    ["actions/create-github-app-token", "Actions//Create-GitHub-App-Token"],
+)
+def test_composite_that_mints_an_app_token_fails(
+    tree: Tree,
+    name: str,
+    action: str,
+) -> None:
+    """No composite may mint: the App mint rules read workflow steps only (#1630)."""
+    text = f"{COMPOSITE}    - uses: {action}@{'0' * 40}\n"
+    if name == "other":
+        text = text.replace("path: .lgtm-ci-tooling", "path: other")
+    (tree.actions / name).mkdir(exist_ok=True)
+    (tree.actions / name / "action.yml").write_text(text)
+
+    assert_that(tree.run()).is_equal_to(
+        [
+            f"{name}/action.yml:{line_of(text, action)}: [composite] a composite "
+            "may not mint an App token",
+        ],
+    )
+
+
 def test_missing_composite_fails(tree: Tree) -> None:
     """Rule f: the composite has to exist."""
     (tree.actions / "checkout-and-harden" / "action.yml").unlink()

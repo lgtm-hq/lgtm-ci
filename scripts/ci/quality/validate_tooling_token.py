@@ -81,7 +81,8 @@ Each violation is printed as ``file:line: [rule] message``:
   as its ``with.path``, and a checkout whose ``path`` cannot be told apart
   from it is an error, except the pass-through ``path: ${{ inputs.path }}``
   of an input whose default is not the tooling directory (the caller's
-  ``with.path`` is then covered by ``unclassified``).
+  ``with.path`` is then covered by ``unclassified``). No composite may mint an
+  App token (#1630): ``app-mint`` reads the steps of workflows only.
 
 - ``app``: a file that names a tooling App secret (#1622) takes the App
   credential. Its tooling checkouts and composite calls carry the fail-closed
@@ -188,6 +189,7 @@ from tooling_token_yaml import (  # noqa: E402
     is_expression,
     line_at,
     loose_reads,
+    walk,
 )
 
 # pylint: enable=wrong-import-position
@@ -544,6 +546,12 @@ class CompositeCheck(Check):
         """
         self.fail(line, "composite", message)
 
+    def check_mints(self) -> None:
+        """Refuse an App token mint, which ``app-mint`` could not hold here."""
+        for node, _ in walk(self.root) if self.root else []:
+            if app_mints.is_app_mint(node):
+                self.broken(node.line, "a composite may not mint an App token")
+
     def check_reads(self) -> None:
         """Let only the permitted ``token:`` read the token input."""
         for node, key in self.scalars():
@@ -565,6 +573,7 @@ class CompositeCheck(Check):
         """
         for line, message in self.problems:
             self.broken(line, message)
+        self.check_mints()
         declared = fields(self.root).get("inputs")
         if declared is None or INPUT not in fields(declared[1]):
             line = declared[0].line if declared else 1
@@ -612,6 +621,7 @@ class CompositeCheck(Check):
         """
         for line, message in self.problems:
             self.broken(line, message)
+        self.check_mints()
         default = classify_path(descend(self.root, "inputs", "path", "default"))
         for keys, uses, kind, _ in self.steps():
             inputs = self.step_inputs(keys, uses, "composite")
