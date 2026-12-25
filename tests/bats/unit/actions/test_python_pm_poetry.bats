@@ -107,6 +107,12 @@ BAD_EXTRAS=(" , " " " "," "dev," ",dev" "dev,,test" "-E" "--all-extras"
 	"--directory=/tmp" "dev,-x" "dev test" "dev;id" 'dev$(id)' "dev/../x" "dev=1"
 	".dev" "dev." "_dev" "dev-" "dev[x]" $'d\303\251v')
 
+# One value per kind (flag, whitespace, empty element, metacharacter,
+# non-ASCII) for the other steps: the validate test covers the whole table,
+# and each extra spawn costs time under kcov.
+# shellcheck disable=SC2016 # the command substitution is data, never expanded
+BAD_EXTRAS_SAMPLE=("-E" "dev test" "dev,,test" 'dev$(id)' $'d\303\251v')
+
 @test "setup-python poetry validate: an empty element, a flag or an invalid name exits 2 with no output" {
 	local extras
 	for extras in "${BAD_EXTRAS[@]}"; do
@@ -130,7 +136,7 @@ BAD_EXTRAS=(" , " " " "," "dev," ",dev" "dev,,test" "-E" "--all-extras"
 @test "setup-python poetry: invalid extras fail the deps and pm-cache steps before any download" {
 	_lock
 	local extras step
-	for extras in "${BAD_EXTRAS[@]}"; do
+	for extras in "${BAD_EXTRAS_SAMPLE[@]}"; do
 		for step in deps pm-cache; do
 			EXTRAS="$extras" CACHE=true CACHE_MODE=read-write PLATFORM=Linux-X64-ubuntu24 \
 				RESOLVED_PYTHON_VERSION=3.12.9 _setup_step "$step"

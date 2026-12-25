@@ -96,15 +96,16 @@ _validate() {
 }
 
 # One table for both validators: the generated step and setup-python.sh's
-# validate step must give every value the same exit status.
-@test "validate-python-pm-inputs.sh: agrees with setup-python.sh's validate step on every extras value" {
+# validate step must give every value the same exit status. One value per
+# kind is enough here (the rejection tests hold the long lists), and each
+# extra spawn costs time under kcov.
+@test "validate-python-pm-inputs.sh: agrees with setup-python.sh's validate step on each kind of extras value" {
 	local setup="${PROJECT_ROOT}/scripts/ci/actions/setup-python.sh"
 	local extras manager inline
 	# shellcheck disable=SC2016 # the command substitution is data, never expanded
 	for manager in uv pipenv poetry; do
-		for extras in "" dev "dev,test" " dev , test " "dev, full,," " , " " " "," "dev," \
-			"-E" "--all-extras" "dev,-x" "dev test" "dev;id" 'dev$(id)' ".dev" "dev." \
-			"A1" "a.b_c-d" $'dev\ntest' $'dev\n-x' $'d\303\251v' "dev%0Ax"; do
+		for extras in "" " dev , test " "a.b_c-d" "dev, full,," " " "-E" "dev test" \
+			'dev$(id)' ".dev" $'dev\n-x' $'d\303\251v' "dev%0Ax"; do
 			_validate "$manager" "$extras" read-write
 			inline="$status"
 			run env STEP=validate PYTHON_PACKAGE_MANAGER="$manager" EXTRAS="$extras" \

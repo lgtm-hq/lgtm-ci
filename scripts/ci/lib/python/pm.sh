@@ -266,7 +266,9 @@ py_pm_extras_key() {
 	(($# > 0)) || return 0
 	local names
 	names="$(printf '%s\n' "$@" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -E 's/[._-]+/-/g' | LC_ALL=C sort -u)" || return 1
-	printf '_extras-%s\n' "$(printf '%s\n' "$names" | _py_pm_sha256)"
+	local digest
+	digest="$(printf '%s\n' "$names" | _py_pm_sha256)" || return 1
+	printf '_extras-%s\n' "$digest"
 }
 
 # Print the lockfile that keys a manager's dependency cache.

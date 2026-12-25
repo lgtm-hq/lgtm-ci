@@ -38,9 +38,9 @@ inputs:
     description: >-
       Comma-separated extras of the project to install (e.g., "dev,test"):
       uv sync --extra or poetry sync --extras, one per name. A name that is
-      not an extra name fails before any download, and so does any
-      non-empty value with pipenv, which has no extras flag (declare them
-      on the dependency in the Pipfile)
+      not an extra name fails before any download, as does an empty
+      element with poetry and any non-empty value with pipenv, which has no
+      extras flag (declare them on the dependency in the Pipfile)
     required: false
     default: ""
   package-manager:
