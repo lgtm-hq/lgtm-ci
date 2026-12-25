@@ -16,8 +16,15 @@
 # only (`{outputs: object}` for a job that calls another reusable workflow).
 # The pattern matches those object types alone; `needs.<job_id>` already
 # carries `result` and is still checked. Remove once actionlint knows it.
+#
+# `concurrency.queue` is documented GitHub.com syntax that actionlint <= 1.7.12
+# rejects. The auto-rerun reusable needs `queue: max` (#1618); the ignore is
+# limited to that file. Remove once actionlint knows the key.
 ---
 paths:
+  .github/workflows/reusable-auto-rerun-on-infra-failure.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section.+'
   .github/workflows/**/*.{yml,yaml}:
     ignore:
       - 'property "workflow_(sha|repository)" is not defined in object type \{check_run_id: number;.+'
