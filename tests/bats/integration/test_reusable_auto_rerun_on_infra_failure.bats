@@ -6,6 +6,13 @@ load "../../helpers/common"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-auto-rerun-on-infra-failure.yml"
 
+@test "auto-rerun: queues jobs per target run without cancelling (#1618)" {
+	run awk '/^    concurrency:$/{f=1;next} f&&/^    [a-z-]+:/{exit} f{print}' "$WORKFLOW"
+	assert_output --partial 'group: auto-rerun-on-infra-failure-${{ inputs.run-id }}'
+	assert_output --partial "cancel-in-progress: false"
+	assert_output --partial "queue: max"
+}
+
 @test "auto-rerun: requires run-id and run-attempt inputs" {
 	local input
 	for input in run-id run-attempt; do

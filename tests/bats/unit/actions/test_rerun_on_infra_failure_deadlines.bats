@@ -28,8 +28,9 @@ load "../../../helpers/rerun_on_infra_failure"
 	export PATH
 	run env -u BASH_ENV bash "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, rerun.
-	assert_equal "5" "$(_call_count "$TIMEOUT_CALLS")"
+	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
+	# live state, rerun.
+	assert_equal "6" "$(_call_count "$TIMEOUT_CALLS")"
 	run grep -c -- "--failed" "$RERUN_CALLS"
 	assert_output "1"
 }
@@ -54,13 +55,14 @@ load "../../../helpers/rerun_on_infra_failure"
 	_mock_gh "Failed to resolve action download info"
 	run bash "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, rerun:
+	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
+	# live state, rerun:
 	# every gh call is bounded, the head reads by HEAD_CMD_TIMEOUT (15s).
-	assert_equal "5" "$(_call_count "$TIMEOUT_CALLS")"
+	assert_equal "6" "$(_call_count "$TIMEOUT_CALLS")"
 	run grep -c -- "42 gh api" "$TIMEOUT_CALLS"
 	assert_output "1"
 	run grep -c -- " 15 gh api" "$TIMEOUT_CALLS"
-	assert_output "2"
+	assert_output "3"
 	run grep -c -- "42 gh run view" "$TIMEOUT_CALLS"
 	assert_output "1"
 	run grep -c -- "42 gh run rerun" "$TIMEOUT_CALLS"
@@ -178,6 +180,7 @@ case "\$*" in
 		echo "The runner has received a shutdown signal"
 		;;
 	api\ *jobs*) printf '7\ttest\t3\n' ;;
+	api\ *run_attempt*) printf 'completed\\037failure\\0371' ;;
 	api\ *head_sha*) printf '%s\037pull_request\037main\037main\037lgtm-hq/Rustume' '${RUN_HEAD_SHA}' ;;
 	api\ *commits/*) printf '%s' '${RUN_HEAD_SHA}' ;;
 	run\ rerun\ *) echo "\$*" >> '${RERUN_CALLS}' ;;
@@ -193,9 +196,11 @@ EOF
 	# block rather than see EOF — exactly the shape of the hang being excluded.
 	run bash -c 'exec 9<>"$1"; bash "$2" <&9' _ "$fifo" "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, rerun.
+	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
+	# live state, rerun.
 	run grep -c "^eof=1$" "$probe"
-	assert_output "5"
+	assert_output "6"
+	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
 }
 
 @test "rerun-on-infra-failure: the watchdog turns a hang into a diagnostic and exits 0" {

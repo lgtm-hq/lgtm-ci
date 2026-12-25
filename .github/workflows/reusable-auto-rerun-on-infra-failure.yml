@@ -126,9 +126,9 @@ name: Reusable - Auto Re-run on Infra Failure
         # matched-signature path is LOG_FETCH_DEADLINE (180s) for the refetch
         # loop, plus up to LOG_PROBE_TIME_BUDGET (60s) of #794 probe time that
         # the loop credits back, plus one in-flight fetch (70s), the head reads
-        # (at most four: 80s) and one `gh run rerun` (70s): 460s, already past
-        # the script's own WATCHDOG_DEADLINE (420s). The other reads can add
-        # far more: the #967 protection reads (up to two calls, 140s), the
+        # (at most four: 80s), the #1618 live-state read (20s) and one `gh run
+        # rerun` (70s): 480s, already past the script's own WATCHDOG_DEADLINE
+        # (420s). The other reads can add far more: the #967 protection reads (up to two calls, 140s), the
         # runner-acquisition annotations (up to ACQUISITION_MAX_JOBS, 10 calls,
         # 700s) and the harden-runner agent check (#1616: one listing plus up
         # to AGENT_CHECK_MAX_JOBS, 3, jobs at two reads each, 490s). The
@@ -265,6 +265,13 @@ jobs:
     name: Re-run failed jobs on infra failure
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
+    # One job at a time per target run (#1618): a second delivery for the same
+    # run waits, then reads the run's live state. `queue: max` keeps every
+    # waiting job; the default cancels the older one when a third arrives.
+    concurrency:
+      group: auto-rerun-on-infra-failure-${{ inputs.run-id }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       # Re-run failed jobs and read failed-job logs
       actions: write

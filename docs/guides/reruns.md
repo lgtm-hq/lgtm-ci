@@ -134,6 +134,26 @@ out before any read (no numeric id) does not count. When the budget runs out
 with shape-matching jobs left unread, the run says so with a warning and none
 of them is re-run. The step summary names the job, the step and the rule.
 
+## One re-run per attempt (#1618)
+
+The `workflow_run` event can be delivered twice, and a person can re-run the
+target while the job is still deciding. So the reusable:
+
+- queues its jobs per target run id (`concurrency` with
+  `cancel-in-progress: false` and `queue: max`), so two jobs for one run never
+  decide at the same time;
+- reads the failed-job log of the attempt it was given, not of the latest one;
+- reads the run again just before `gh run rerun`, and re-runs only while it is
+  `completed`, its conclusion is `failure` and its attempt is still the one the
+  verdict was computed for. That attempt is within `max-reruns`, so the live
+  attempt decides the budget.
+
+Anything else is a skip: the job passes and the step summary says whether the
+run is now running, was already re-run, changed attempt or is no longer
+failed. A live state that cannot be read re-runs nothing and passes with a
+warning. `gh run rerun` answering that the run is already running is a skip
+too; any other error still fails the job.
+
 ## A superseded commit is not re-run (#1706)
 
 Immediately before re-running, the reusable compares the run's head commit

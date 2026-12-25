@@ -8,7 +8,8 @@
 # to press re-run. This script inspects the failed-job logs of a completed
 # run and, when a known infra signature matches, re-runs only the failed
 # jobs. RUN_ATTEMPT gating caps automation at MAX_RERUNS re-runs per run so
-# a persistent outage can never loop.
+# a persistent outage can never loop. The run is read again just before the
+# re-run, and only a run still failed on that attempt is re-run (#1618).
 #
 # Environment variables:
 #   RUN_ID            - Workflow run id to inspect and potentially re-run (required)
@@ -61,8 +62,8 @@
 #   HEAD_CMD_TIMEOUT  - Wall-clock bound in seconds on each `gh` read of the
 #                       #1706 head check (the run; for a push or
 #                       workflow_dispatch run its branches and tags; the
-#                       branch or tag commit), at least 1
-#                       (default: 15)
+#                       branch or tag commit) and on the #1618 live-state
+#                       read, at least 1 (default: 15)
 #   GITHUB_REPOSITORY - owner/repo (provided by GitHub Actions)
 #   GH_TOKEN          - Token with actions: write (re-run, logs), checks: read
 #                       (annotations) and contents: read (the current tip of
@@ -286,8 +287,11 @@ gh_bounded() {
 	"$TIMEOUT_BIN" --kill-after=10s "$GH_CMD_TIMEOUT" gh "$@" </dev/null
 }
 
+# The log of the attempt under judgement, not of the latest one: a duplicate
+# delivery must reach the live-state check, not read a newer attempt (#1618).
 fetch_failed_logs() {
-	gh_bounded run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed
+	gh_bounded run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+		--attempt "$RUN_ATTEMPT" --log-failed
 }
 
 # True when the payload contains at least one non-whitespace character.
@@ -1164,18 +1168,92 @@ head_unknown() {
 	add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
 }
 
+# =============================================================================
+# Live state of the target run (#1618)
+# =============================================================================
+#
+# RUN_ATTEMPT comes from the workflow_run event, which can be delivered twice
+# and says nothing about what happened since: a replayed event, the caller's
+# job run again, or a person re-running the target by hand. So the run is read
+# once more just before `gh run rerun`, and re-run only while it is completed,
+# failed, and still on the attempt the verdict was computed for. That attempt
+# already passed the MAX_RERUNS gate, so the live attempt decides the budget.
+#
+# The reusable workflow queues the jobs of one target run in one concurrency
+# group, so a second job reads this only after the first has requested its
+# re-run. A person can still re-run between the read and the request; the
+# "already running" answer of `gh run rerun` covers that.
+
+LIVE_RUN_JQ='if type == "object" and (.status | type) == "string"'
+LIVE_RUN_JQ+=' and (.run_attempt | type) == "number"'
+LIVE_RUN_JQ+=' then [.status, .conclusion // "", .run_attempt] | map(tostring) | join("\u001f")'
+LIVE_RUN_JQ+=' else error("malformed run") end'
+readonly LIVE_RUN_JQ
+
+# Report a re-run that is no longer wanted: someone or something else has
+# already acted on the run. Not a failure.
+skip_rerun() {
+	local matched="$1" note="$2" detail="$3"
+	log_info "Not re-running run ${RUN_ID} (${note}): ${detail}"
+	github_annotation "::notice::Run ${RUN_ID} ${note}; not re-running"
+	add_github_summary "## Auto re-run on infra failure"
+	add_github_summary ""
+	add_github_summary "Skipped, the run ${note}: matched transient infra signature \`${matched}\` in run ${RUN_ID} attempt ${RUN_ATTEMPT}, but ${detail}. This job did **not** request a re-run."
+}
+
+# Return 0 when the run is still as the verdict found it; return 1, having
+# written the summary, when it moved on or its state cannot be read.
+check_live_state() {
+	local matched="$1" meta status=0 run_status conclusion attempt budget=""
+	log_phase "Reading the live state of run ${RUN_ID}"
+	meta="$(gh_head_bounded api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
+		--jq "$LIVE_RUN_JQ")" || status=$?
+	IFS=$'\x1f' read -r run_status conclusion attempt <<<"$meta"
+	if ((status != 0)) || [[ ! "$run_status" =~ ^[a-z_]+$ || ! "$attempt" =~ ^[1-9][0-9]*$ ]]; then
+		log_warn "Cannot read the live state of run ${RUN_ID} (gh exit ${status}); not re-running"
+		github_annotation "::warning::Could not read the live state of run ${RUN_ID} (gh exit ${status}); the failed jobs were not re-run"
+		add_github_summary "## Auto re-run on infra failure"
+		add_github_summary ""
+		add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not read its live state (\`gh api\` exited ${status}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still failed."
+		return 1
+	fi
+	if ((attempt > MAX_RERUNS)); then
+		budget=", past the max of ${MAX_RERUNS} automatic re-run(s)"
+	fi
+	if [[ "$run_status" != completed ]]; then
+		skip_rerun "$matched" "is now running" "it is ${run_status} on attempt ${attempt}${budget}"
+	elif ((attempt > RUN_ATTEMPT)); then
+		skip_rerun "$matched" "was already re-run" "it is now on attempt ${attempt}${budget}"
+	elif ((attempt != RUN_ATTEMPT)); then
+		skip_rerun "$matched" "changed attempt" "it now reports attempt ${attempt}"
+	elif [[ "$conclusion" != failure ]]; then
+		skip_rerun "$matched" "is no longer failed" "its conclusion is now \`${conclusion:-none}\`"
+	else
+		return 0
+	fi
+	return 1
+}
+
 # Re-run the failed jobs for a matched signature and report. Fails loudly when
 # `gh run rerun` is killed or errors: a matched signature the script could not
-# act on is the worst outcome, and a human must press re-run.
+# act on is the worst outcome, and a human must press re-run. The one exception
+# is a run that is already running, which needs nothing (#1618).
 perform_rerun() {
 	local matched="$1" rerun_status=0
+	local err_file="${WATCHDOG_STATE_DIR}/rerun.err"
 	log_info "Infra signature matched for run ${RUN_ID}: ${matched}"
-	# Last check before acting, so the window for a new push is as short as
-	# the API allows (#1706).
+	# Last checks before acting, so the window for a new push or a second
+	# re-run is as short as the API allows (#1706, #1618).
 	check_current_head "$matched" || return 0
+	check_live_state "$matched" || return 0
 	log_phase "Re-running the failed jobs of run ${RUN_ID}"
-	gh_bounded run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed || rerun_status=$?
+	gh_bounded run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed 2>"$err_file" || rerun_status=$?
+	cat "$err_file" >&2
 	if ((rerun_status != 0)); then
+		if ((rerun_status != TIMEOUT_EXIT_STATUS)) && grep -qi 'already running' "$err_file"; then
+			skip_rerun "$matched" "is now running" "\`gh run rerun\` answered that it is already running"
+			return 0
+		fi
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
 		if ((rerun_status == TIMEOUT_EXIT_STATUS)); then

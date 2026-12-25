@@ -289,9 +289,10 @@ _expect() {
 	_mock_gh "$SIGNATURE"
 	_run_head 0 "$RUN_HEAD_SHA" push main "lgtm-hq/Rustume"
 	_expect rerun
-	# Run, branches, tags and tip under HEAD_CMD_TIMEOUT; nothing under 42.
+	# Run, branches, tags, tip and the #1618 live state under HEAD_CMD_TIMEOUT;
+	# nothing under 42.
 	run grep -c -- " 7 gh api" "$TIMEOUT_CALLS"
-	assert_output "4"
+	assert_output "5"
 	run grep -c -- "42 gh api .*head_sha\|42 gh api .*commits/\|42 gh api .*matching-refs" "$TIMEOUT_CALLS"
 	assert_output "0"
 }

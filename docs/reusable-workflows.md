@@ -97,6 +97,8 @@ its inputs, secrets, outputs and examples.
 
 ## [Auto re-run on infra failure](guides/reruns.md)
 
+### [One re-run per attempt (#1618)](guides/reruns.md#one-re-run-per-attempt-1618)
+
 ### [A superseded commit is not re-run (#1706)](guides/reruns.md#a-superseded-commit-is-not-re-run-1706)
 
 ## [Build, Coverage, And Supply Chain](guides/build.md)

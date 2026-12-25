@@ -132,7 +132,17 @@ _init_probe_dir() {
 	_ref_tip 0 "$RUN_HEAD_SHA"
 	_ref_heads 0 refs/heads/feat/x refs/heads/main
 	_ref_tags 0
+	# #1618 live-state read: with no fixture the run is still completed and
+	# failed on the attempt under judgement.
+	rm -f "${PROBE_DIR}/run.live" "${PROBE_DIR}/run.live.status"
 	: >"$HEAD_CALLS"
+}
+
+# Set the run the #1618 live-state read sees: _run_live <exit-code> <run JSON>.
+# The stub applies the script's own jq filter to it.
+_run_live() {
+	printf '%s' "$1" >"${PROBE_DIR}/run.live.status"
+	printf '%s' "$2" >"${PROBE_DIR}/run.live"
 }
 
 # The head commit of the run in the #1706 fixtures.
@@ -180,11 +190,24 @@ _ref_tags() {
 	done
 }
 
-# `gh api` branches for the #1706 head check: the run's head (told apart from
-# the #967 run metadata by `.head_sha` in its jq), the tags with the branch's
-# name, and the tip of its branch.
+# `gh api` branches for the checks made just before a re-run: the #1618 live
+# state (told apart by `.run_attempt` in its jq), and for the #1706 head check
+# the run's head (told apart from the #967 run metadata by `.head_sha` in its
+# jq), the tags with the branch's name, and the tip of its branch.
 _gh_head_case() {
 	cat <<EOF
+	"api "*"/actions/runs/"*".run_attempt"*)
+		echo "\$*" >> '${HEAD_CALLS}'
+		if [[ ! -f '${PROBE_DIR}/run.live' ]]; then
+			printf 'completed\\037failure\\037%s' "\$RUN_ATTEMPT"
+			exit 0
+		fi
+		live_status="\$(cat '${PROBE_DIR}/run.live.status')"
+		if [[ "\$live_status" != 0 ]]; then
+			exit "\$live_status"
+		fi
+		jq -r "\${@: -1}" '${PROBE_DIR}/run.live'
+		;;
 	"api "*"/actions/runs/"*".head_sha"*)
 		echo "\$*" >> '${HEAD_CALLS}'
 		cat '${PROBE_DIR}/run.head'

@@ -56,11 +56,13 @@ re-runs. When the bounds are exhausted the job reports _timed out reading logs_
 (GitHub answered with nothing) and from "no signature matched" (logs were read)
 — and exits successfully without re-running. A `gh run rerun` that is killed or
 errors fails the job loudly instead, because a matched signature the script
-could not act on needs a human. A coreutils `timeout` is required: the script
-picks whichever of `timeout` or `gtimeout` is on `PATH` — `runner-image` is a
-caller input, and macOS runners ship the binary under the second name — and
-fails up front when neither is present rather than silently reverting to
-unbounded calls. Set `TIMEOUT_BIN` explicitly to name a different binary.
+could not act on needs a human; a run that is already running is the one
+exception ([one re-run per attempt](reruns.md#one-re-run-per-attempt-1618)).
+A coreutils `timeout` is required: the script picks whichever of `timeout` or
+`gtimeout` is on `PATH` — `runner-image` is a caller input, and macOS runners
+ship the binary under the second name — and fails up front when neither is
+present rather than silently reverting to unbounded calls. Set `TIMEOUT_BIN`
+explicitly to name a different binary.
 
 Those bounds cover `gh`; they cannot cover the shell itself. A quadratic
 parameter expansion over a multi-megabyte failed-job log once burned the whole
