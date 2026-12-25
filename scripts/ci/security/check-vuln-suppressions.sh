@@ -345,7 +345,7 @@ close_cleanup_prs() {
 # only the default branch answering 404 for the file counts. Failures only
 # warn: there is nothing to check.
 close_prs_of_deleted_file() {
-	local default_branch err
+	local default_branch err unchecked
 	[[ "$CLEANUP_MODE" == pull-request && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || return 0
 	REPO="$GITHUB_REPOSITORY"
 	if ! list_cleanup_prs; then
@@ -353,16 +353,22 @@ close_prs_of_deleted_file() {
 		return 0
 	fi
 	[[ -n "$CLEANUP_PRS" ]] || return 0
-	default_branch=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch' || true)
+	unchecked="::warning::Could not check $(safe_text "$COMMIT_PATH_SHOWN") on the default branch; open cleanup PRs are not closed"
+	# A failed call can print its error body on stdout: never use it as a ref.
+	if ! default_branch=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch') ||
+		[[ -z "$default_branch" ]]; then
+		github_annotation "$unchecked"
+		return 0
+	fi
 	err=$(mktemp)
-	if [[ -n "$default_branch" ]] &&
-		gh api "repos/${REPO}/contents/${COMMIT_PATH_SHOWN}?ref=${default_branch}" >/dev/null 2>"$err"; then
+	if gh api -X GET "repos/${REPO}/contents/${COMMIT_PATH_SHOWN}" -f "ref=${default_branch}" >/dev/null 2>"$err"; then
 		rm -f "$err"
 		return 0
 	fi
-	if [[ -z "$default_branch" ]] || ! grep -qF 'HTTP 404' "$err"; then
+	if ! grep -qF 'HTTP 404' "$err"; then
+		replay_untrusted <"$err"
 		rm -f "$err"
-		github_annotation "::warning::Could not check $(safe_text "$COMMIT_PATH_SHOWN") on the default branch; open cleanup PRs are not closed"
+		github_annotation "$unchecked"
 		return 0
 	fi
 	rm -f "$err"

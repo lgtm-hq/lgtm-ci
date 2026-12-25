@@ -1112,10 +1112,12 @@ delete_suppression_file() {
 	mock_open_prs \
 		"1105:chore/remove-stale-vulns-20261102120750-41442110378-1-22365" \
 		"7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
 
 	run_check_script
 	assert_success
 	assert_output --partial "Nothing to check"
+	grep -qF "compare/main...${MOCK_CLEANUP_BRANCH_HEAD}" "$MOCK_GH_LOG"
 	assert_output --partial "Closed cleanup PR #1105"
 	assert_output --partial "Closed cleanup PR #7"
 	run grep -F "pr close 7 --repo test-org/test-repo --comment Closed: .osv-scanner.toml no longer exists on the default branch" "$MOCK_GH_LOG"
@@ -1123,6 +1125,22 @@ delete_suppression_file() {
 	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
 	assert_success
 	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a deleted file leaves a PR with a person's commits open (#1940)" {
+	setup_suppression_repo
+	delete_suppression_file
+
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	mock_compare_commits "1111111111111111111111111111111111111111:b1:keep this"
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::Cleanup PR #7 has commits besides the check's own, so it was left open"
+	run grep -E "^pr close |-X DELETE " "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1150,8 +1168,24 @@ delete_suppression_file() {
 
 	run_check_script
 	assert_success
+	assert_output --partial "gh: Server Error (HTTP 502)"
 	assert_output --partial "::warning::Could not check .osv-scanner.toml on the default branch"
 	run grep -F "pr close" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a missing file with an unknown default branch looks nothing up (#1940)" {
+	setup_suppression_repo
+	delete_suppression_file
+
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_DEFAULT_BRANCH_FAIL=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "::warning::Could not check .osv-scanner.toml on the default branch"
+	run grep -E "/contents/|^pr close " "$MOCK_GH_LOG"
 	assert_failure
 }
 

@@ -109,7 +109,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
 #     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
-#   - api repos/<repo> --jq .default_branch: main
+#   - api repos/<repo> --jq .default_branch: main, or, when
+#     MOCK_DEFAULT_BRANCH_FAIL=true, an error body on stdout and status 1
 #   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); .../branches/<cleanup
 #     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
 #     branch: HTTP 404
@@ -231,6 +232,11 @@ case "$args" in
 	exit 0
 	;;
 *"--jq .default_branch"*)
+	if [[ "${MOCK_DEFAULT_BRANCH_FAIL:-false}" == "true" ]]; then
+		echo '{"message":"Server Error"}'
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	echo "main"
 	exit 0
 	;;
@@ -273,6 +279,7 @@ case "$args" in
 	fi
 	path="${args#*/contents/}"
 	path="${path%%\?*}"
+	path="${path%% -f *}"
 	git rev-parse --verify -q "HEAD:${path}" && exit 0
 	echo "gh: Not Found (HTTP 404)" >&2
 	exit 1
