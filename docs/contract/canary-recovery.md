@@ -79,6 +79,34 @@ ref, with the same (no) inputs, and judges it by the new run:
   unset, malformed or below 24 hours; such refs are logged but not counted.
   The full run rejects such a threshold up front.
 
+  **Dispatch record (#2011).** A listing in which every run is completed does
+  not prove that every dispatch is in it: a run can appear late. A canary
+  that leaves its ref behind therefore publishes what it tried to dispatch,
+  retries and ambiguous responses included, as a notice titled
+  `external canary dispatches` on its own check run
+  (`<branch> <total> <file>=<count> ...`). A later canary reads it from the
+  owning attempt's job and keeps the ref when:
+  - the record is missing, unreadable, truncated, contradictory or names
+    another branch. That includes refs left by a canary from before this
+    record existed, and by one whose runner died before cleanup;
+  - GitHub lists some runs on the ref but fewer than the record counts for a
+    workflow. A dispatch GitHub really rejected looks the same.
+
+  Neither reason expires with age. An empty listing still follows the 24-hour
+  rule above, once the record is readable. The record adds no permission or
+  egress host: annotations of a public repository are readable without
+  `checks: read`. A private copy without that permission keeps the refs.
+
+  To recover such a ref by hand, check that its owning attempt (the run and
+  attempt in the ref name) has completed and that no fixture run on the
+  branch is unfinished. If a dispatch is unaccounted for, also wait until the
+  attempt completed at least 24 hours ago. Then delete the ref:
+
+  ```bash
+  gh run list --repo TurboCoder13/lgtm-ci-consumer-fixture --branch <ref> --limit 100
+  gh api -X DELETE repos/TurboCoder13/lgtm-ci-consumer-fixture/git/refs/heads/<ref>
+  ```
+
   **Cross-SHA sweep (#1652).** The steps above alone reach only refs of the
   current candidate, so leftovers of earlier candidates were never revisited.
   After its own cleanup (stale refs of its SHA, then its own ref), every
@@ -138,7 +166,8 @@ ref, with the same (no) inputs, and judges it by the new run:
     `||`), so each call is checked explicitly. The own-ref cleanup's status
     is kept and returned after the sweep;
   - reports in the log and the step summary the refs removed, the refs kept
-    with their reason (owning attempt active, unfinished run, never-started
+    with their reason (owning attempt active, dispatch record missing or
+    unreadable, dispatched run not listed, unfinished run, never-started
     run too young, no run and owning attempt completed too recently,
     unverifiable, API error or timeout), the refs left for the next run by
     the cap or the budget, the unparseable names and the never-started runs
@@ -156,10 +185,10 @@ ref, with the same (no) inputs, and judges it by the new run:
 
   API cost per canary run: one paginated listing of `canary/` refs, then per
   ref one owner read in lgtm-ci (status and completion time in one call), one
-  page of fixture runs and the ref delete, so 3 calls; a ref held by `k`
-  never-started runs costs `4 + 5k`. With the default cap that is about 60
-  calls when no ref holds a never-started run, and the budget bounds the time
-  whatever the count.
+  page of fixture runs, two reads for the dispatch record and the ref delete,
+  so 5 calls; a ref held by `k` never-started runs costs `6 + 5k`. With the
+  default cap that is about 100 calls when no ref holds a never-started run,
+  and the budget bounds the time whatever the count.
 
 - A fixture is dispatched at most twice for any reason: after a second
   dispatch for a never-started run there is no infrastructure retry, and
@@ -210,7 +239,10 @@ the fixture job log, which the canary cannot classify yet (see above).
 For `pull_request` events, the candidate PR number from the workflow context
 is queried through the lgtm-ci GitHub API at start and again after polling,
 before the final verdict. A closed or merged candidate ends with `::notice::`
-and exit 0 because the canary no longer applies; cleanup still runs. Failed,
+and exit 0 because the canary no longer applies; cleanup still runs. Closed at
+the start, it is skipped without fixture writes. Closed while the canary ran,
+it keeps the results table and the real `gate-failures` count (`mode=full`),
+and never emits the pass verdict (#2011). Failed,
 empty, or unrecognized API state lookups fail closed, never as a closed PR.
 Manual dispatch has no PR context and is unchanged.
 
