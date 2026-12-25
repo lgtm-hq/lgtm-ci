@@ -1,0 +1,8 @@
+[
+  {
+    "state": "rejected",
+    "comment": "not yet",
+    "environments": [{ "name": "pypi" }],
+    "user": { "login": "reviewer" }
+  }
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "environment": { "id": 11, "name": "pypi" },
+    "wait_timer": 0,
+    "wait_timer_started_at": null,
+    "current_user_can_approve": false,
+    "reviewers": [{ "type": "User", "reviewer": { "login": "reviewer" } }]
+  }
+]

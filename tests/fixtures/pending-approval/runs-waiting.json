@@ -1,0 +1,14 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "id": 501,
+      "status": "waiting",
+      "conclusion": null,
+      "run_attempt": 1,
+      "head_branch": "v1.2.3",
+      "run_started_at": "2026-12-22T11:49:19Z",
+      "updated_at": "2026-12-22T12:32:12Z"
+    }
+  ]
+}

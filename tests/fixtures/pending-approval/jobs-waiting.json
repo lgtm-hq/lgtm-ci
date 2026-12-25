@@ -1,0 +1,19 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "name": "Build Python distribution",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-22T11:55:01Z",
+      "started_at": "2026-12-22T11:56:16Z"
+    },
+    {
+      "name": "Upload to PyPI",
+      "status": "waiting",
+      "conclusion": null,
+      "created_at": "2026-12-22T12:32:11Z",
+      "started_at": "2026-12-22T12:32:11Z"
+    }
+  ]
+}

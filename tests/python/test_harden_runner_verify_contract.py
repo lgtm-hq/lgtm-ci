@@ -689,16 +689,22 @@ def test_runner_policy_validator_reads_the_effective_policy() -> None:
 
 
 def test_notifier_refusal_skips_an_opted_out_caller() -> None:
-    """The notifier refuses block on hosted macOS/Windows only without audit."""
-    refusals = [
-        step
-        for _w, _j, steps in _jobs()
+    """Issue reporters refuse block on hosted macOS/Windows only without audit."""
+    refusals = {
+        workflow: step
+        for workflow, _j, steps in _jobs()
         for step in steps
         if step.get("name") == "Refuse block egress on runners that cannot enforce it"
-    ]
-    assert_that(refusals).is_length(1)
-    condition = _normalize(str(refusals[0]["if"]))
-    assert_that(condition).starts_with("vars.LGTM_CI_EGRESS_POLICY != 'audit' &&")
+    }
+    assert_that(sorted(refusals)).is_equal_to(
+        [
+            "reusable-pending-approval-reporter.yml",
+            "reusable-release-failure-notifier.yml",
+        ],
+    )
+    for step in refusals.values():
+        condition = _normalize(str(step["if"]))
+        assert_that(condition).starts_with("vars.LGTM_CI_EGRESS_POLICY != 'audit' &&")
 
 
 def _egress_inputs() -> Iterator[tuple[str, dict[str, Any]]]:

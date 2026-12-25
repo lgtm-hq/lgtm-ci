@@ -167,8 +167,9 @@ job:
 - removes each step whose only purpose is to configure or check
   harden-runner: `Fail on unknown egress-preset`, `validate-runner-policy`,
   the Docker `Wait for hardener Docker readiness` barrier (it waits for an
-  agent that is not installed) and the release failure notifier's `Refuse
-block egress on runners that cannot enforce it`;
+  agent that is not installed) and, in the release failure notifier and the
+  pending approval reporter, the step
+  `Refuse block egress on runners that cannot enforce it`;
 - sets every `egress-policy` value and input default to `none`, so no step
   sees a caller's `block` (for example the AI review provider check that
   applies only under `block`). The `egress-policy`, `egress-preset` and
