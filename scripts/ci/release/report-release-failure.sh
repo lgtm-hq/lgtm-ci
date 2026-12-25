@@ -23,6 +23,8 @@
 #                         Required by both subcommands.
 #   GH_TOKEN            — GitHub token with issues: write (notify_failure only)
 #   GITHUB_REPOSITORY   — Target repository (owner/name) (notify_failure only)
+#   RELEASE_TAG         — Release mode only: the tag, which must match
+#                         RELEASE_TAG_PATTERN below
 #
 # Optional parameterization (defaults preserve the release wording so existing
 # callers and open dedup'd issues keep working):
@@ -46,6 +48,8 @@ source "$SCRIPT_DIR/../lib/github/summary.sh"
 # decided by exactly the same signatures the auto-rerun safety net acts on.
 # shellcheck source=../lib/infra-signatures.sh
 source "$SCRIPT_DIR/../lib/infra-signatures.sh"
+# shellcheck source=../lib/github/comment_sanitize.sh
+source "$SCRIPT_DIR/../lib/github/comment_sanitize.sh"
 
 usage() {
 	cat <<'EOF'
@@ -197,16 +201,22 @@ failed_step_summary() {
 		return
 	fi
 
-	local failed
-	# gh --jq receives this expression literally; shell variables inside it are jq variables.
-	# shellcheck disable=SC2016
-	failed=$(
-		gh run view "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}" \
-			--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
-			--json jobs \
-			--jq '.jobs[] | select(.conclusion == "failure") | .name as $job | if ([.steps[]? | select(.conclusion == "failure")] | length) > 0 then .steps[]? | select(.conclusion == "failure") | "- **Job:** " + $job + "\n  **Step:** " + .name else "- **Job:** " + $job + "\n  **Step:** unavailable" end' \
-			2>/dev/null || true
-	)
+	local jobs names failed=""
+	jobs="$(gh run view "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}" \
+		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
+		--json jobs 2>/dev/null || true)"
+	# Job and step names are text the caller wrote, so they pass the shared
+	# sanitiser (#1768) as one flat [job, step, job, step, ...] array. Any
+	# failure on the way leaves the details out rather than inserting raw names.
+	# shellcheck disable=SC2016 # $job and $names are jq variables
+	if names="$(jq -c '[.jobs[] | select(.conclusion == "failure") | .name as $job
+			| [.steps[]? | select(.conclusion == "failure") | .name]
+			| if length > 0 then .[] else "unavailable" end
+			| $job, .]' <<<"$jobs" 2>/dev/null)" &&
+		names="$(comment_sanitize text --json <<<"$names")"; then
+		failed="$(jq -r '. as $names | range(0; length; 2)
+			| "- **Job:** " + $names[.] + "\n  **Step:** " + $names[. + 1]' <<<"$names" 2>/dev/null || true)"
+	fi
 
 	if [[ -n "$failed" ]]; then
 		echo "$failed"
@@ -279,56 +289,71 @@ Open the failed run, inspect the failed step logs, and either fix the release au
 EOF
 }
 
+# Print the number of the listed open issue whose title is exactly $1, else of
+# one carrying the exact tracking-key footer for $2 (a retitled issue); print
+# nothing otherwise. A search hit alone is never enough: a near match must not
+# be commented on or closed (#1712, #1768). The other arguments select the
+# listing.
 lookup_open_issue() {
-	local search_query="$1"
-	local issue_number
-	local search_output
+	local title="$1"
+	local key="$2"
+	shift 2
+	local listing
 	local gh_stderr
 
 	gh_stderr="$(mktemp)"
-	if ! search_output="$(gh issue list \
+	if ! listing="$(gh issue list \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--state open \
-		--limit 1 \
-		--search "$search_query" \
-		--json number \
-		--jq '.[0].number // empty' 2>"$gh_stderr")"; then
+		--json number,title,body \
+		"$@" 2>"$gh_stderr")"; then
 		log_info "Release failure issue search failed: $(cat "$gh_stderr")"
 		rm -f "$gh_stderr"
 		return 1
 	fi
 	rm -f "$gh_stderr"
 
-	issue_number="$search_output"
-	if [[ "$issue_number" =~ ^[0-9]+$ ]]; then
-		echo "$issue_number"
+	jq -r --arg title "$title" --arg footer "**Tracking key:** \`${key}\`" '
+		(map(select(.title == $title))
+			+ map(select((.body // "") | split("\n") | any(rtrimstr("\r") == $footer))))
+		| .[0].number // empty' <<<"$listing"
+}
+
+# Print the number of the target's open issue, or nothing when there is none.
+# Returns 1 when none was found and the tracking-key search failed, so the
+# caller cannot tell whether one exists.
+find_open_issue() {
+	local target="${1:?target is required}"
+	local title key number
+	local key_search_failed=0
+
+	title="$(failure_issue_title "$target")"
+	key="$(marker_key "$target")"
+	if ! number="$(lookup_open_issue "$title" "$key" --limit 50 --search "\"${title}\" in:title")"; then
+		log_info "Title search unavailable; falling back to tracking key"
+		number=""
 	fi
-	return 0
+	# Visible tracking keys are indexed; HTML comment markers may not be.
+	if [[ -z "$number" ]] &&
+		! number="$(lookup_open_issue "$title" "$key" --limit 50 --search "\"${key}\"")"; then
+		key_search_failed=1
+		number=""
+	fi
+	# The search index lags behind an issue filed minutes ago; the plain
+	# listing (newest first) does not use it (#1712).
+	if [[ -z "$number" ]]; then
+		number="$(lookup_open_issue "$title" "$key" --limit 100)" || number=""
+	fi
+
+	if [[ -n "$number" ]]; then
+		echo "$number"
+		return 0
+	fi
+	((key_search_failed == 0))
 }
 
 find_existing_issue() {
-	local target_branch="${1:?target_branch is required}"
-	local title
-	local search_key
-	local issue_number
-
-	title="$(failure_issue_title "$target_branch")"
-	if issue_number="$(lookup_open_issue "\"${title}\" in:title")"; then
-		if [[ -n "$issue_number" ]]; then
-			echo "$issue_number"
-			return
-		fi
-	else
-		log_info "Title search unavailable; falling back to tracking key"
-	fi
-
-	# Visible tracking keys are indexed; HTML comment markers may not be.
-	search_key="$(marker_key "$target_branch")"
-	if issue_number="$(lookup_open_issue "\"${search_key}\"")"; then
-		if [[ -n "$issue_number" ]]; then
-			echo "$issue_number"
-		fi
-	else
+	if ! find_open_issue "$1"; then
 		log_error "Could not search for existing release failure issues"
 		exit 1
 	fi
@@ -501,6 +526,24 @@ release_tag() {
 	echo "${RELEASE_TAG:?RELEASE_TAG is required}"
 }
 
+# The tag reaches the issue title, the body and a quoted search, so only these
+# characters pass (#1768): no quote, backtick, @, # or whitespace. Keep it in
+# step with the reusable's `tag` input description.
+readonly RELEASE_TAG_PATTERN='^[A-Za-z0-9][A-Za-z0-9._+/-]{0,127}$'
+
+require_valid_release_tag() {
+	local LC_ALL=C
+	if [[ -z "${RELEASE_TAG:-}" ]]; then
+		log_error "RELEASE_TAG is required"
+		exit 1
+	fi
+	# The refused value is not echoed into the log.
+	if [[ ! "$RELEASE_TAG" =~ $RELEASE_TAG_PATTERN ]]; then
+		log_error "RELEASE_TAG refused: it must match ${RELEASE_TAG_PATTERN}; no issue was filed, updated or closed"
+		exit 1
+	fi
+}
+
 # Validations shared by the release-mode issue-writing subcommands.
 _require_issue_access() {
 	if [[ -z "${GH_TOKEN:-}" ]]; then
@@ -516,10 +559,7 @@ _require_issue_access() {
 		exit 1
 	fi
 	workflow_key >/dev/null
-	if [[ -z "${RELEASE_TAG:-}" ]]; then
-		log_error "RELEASE_TAG is required"
-		exit 1
-	fi
+	require_valid_release_tag
 }
 
 # jq filter shared by the channel table and the verdict: normalizes the two
@@ -685,29 +725,17 @@ notify_release_failure() {
 close_release_failure() {
 	_require_issue_access
 	local tag
-	local title
 	local existing
 	tag="$(release_tag)"
 	FAILURE_MARKER_PREFIX="release-failure"
 	FAILURE_TITLE_PREFIX="fix(release): tag publish failed:"
-	title="$(failure_issue_title "$tag")"
 
 	# Soft lookups on purpose: the close job runs on a successful release run,
 	# and a search API hiccup must not redden a green publish. No open issue is
 	# the normal repeat-success case, not an error.
-	# Fall through to the visible tracking key both when the title search is
-	# unavailable and when it succeeds with no match: an operator who edited
-	# the issue title still keeps the key footer, and a green publish must
-	# close that issue rather than leave it open.
-	if ! existing="$(lookup_open_issue "\"${title}\" in:title")"; then
-		log_info "Title search unavailable; falling back to tracking key"
-		existing=""
-	fi
-	if [[ -z "$existing" ]]; then
-		if ! existing="$(lookup_open_issue "\"$(marker_key "$tag")\"")"; then
-			log_warn "Could not search for the open release-failure issue; leaving it open"
-			exit 0
-		fi
+	if ! existing="$(find_open_issue "$tag")"; then
+		log_warn "Could not search for the open release-failure issue; leaving it open"
+		exit 0
 	fi
 	if [[ -z "$existing" ]]; then
 		log_info "No open release-failure issue for tag '${tag}'; nothing to close"
@@ -905,6 +933,9 @@ classify_release_failure() {
 	local max_reruns="${MAX_RERUNS:-0}"
 	local verdict
 	local reason=""
+
+	# The reusable's first step with a token: refuse the tag before any API call.
+	require_valid_release_tag
 
 	if [[ -n "$attempt" && ! "$attempt" =~ ^[0-9]+$ ]]; then
 		log_warn "RUN_ATTEMPT '${attempt}' is not an integer; treating this as the final attempt"

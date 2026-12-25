@@ -32,6 +32,12 @@ fall back to a visible tracking key footer
 marker is retained for backward compatibility. Recurring failures add comments
 to the same open issue.
 
+A search hit alone is never enough: an issue is commented on or closed only when
+its title or its tracking key line matches exactly. When neither search finds
+one, the newest 100 open issues are listed without the search index, so index
+lag does not hide an issue filed minutes earlier (#1712). Job and step names go
+through the shared [comment sanitiser](../comment-sanitize.md).
+
 ## Tag publish failure reporting (release mode)
 
 Every workflow performing an irreversible publish from a tag MUST end with the
@@ -56,6 +62,13 @@ their least-privilege sets.
 | `failure-issue-labels` | Labels on auto-opened failure issues (missing labels skipped) |
 
 <!-- markdownlint-enable MD013 -->
+
+`tag` must match `^[A-Za-z0-9][A-Za-z0-9._+/-]{0,127}$` (#1768): it reaches the
+issue title, the body and a search query. Tags such as `v1.2.3`,
+`v1.2.3-rc.1+build.5` and `crate/v1.2.3` pass; a quote, backtick, `@`, `#` or
+space does not, so a scoped package tag such as `@scope/name@1.0.0` is refused.
+A refused tag fails the notifier job before any API call and no issue is filed,
+updated or closed, so the failed run is the only report.
 
 Behavior: every channel `success`/`skipped` comments on and closes the tag's
 issue; a failed channel files or updates, at once, one issue titled

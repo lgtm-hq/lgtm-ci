@@ -24,6 +24,10 @@ setup() {
 	export GITHUB_ACTOR=test-actor
 	export GITHUB_SERVER_URL=https://github.com
 	export RELEASE_WORKFLOW_KEY=release-version-pr
+	export RELEASE_TAG=v1.2.3
+	# `issue list` answers: the open failure issue of each mode, as number $1.
+	export BRANCH_TITLE="fix(release): release automation failed on main (release-version-pr)"
+	export TAG_TITLE="fix(release): tag publish failed: v1.2.3 (publish-python-release)"
 	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/step-summary.md"
 	: >"$GITHUB_STEP_SUMMARY"
 	# The classifier's bounded log fetch retries empty fetches until
@@ -31,6 +35,12 @@ setup() {
 	export GH_CMD_TIMEOUT=5
 	export LOG_FETCH_DEADLINE=1
 	export LOG_FETCH_RETRY_DELAY=0
+}
+
+# `gh issue list --json number,title,body` answer with one issue.
+_listing() {
+	jq -nc --argjson number "$1" --arg title "$2" --arg body "${3:-}" \
+		'[{number: $number, title: $title, body: $body}]'
 }
 
 teardown() {
@@ -124,9 +134,11 @@ EOF
 }
 
 @test "report-release-failure: notify_failure deduplicates by issue title" {
+	LISTING="$(_listing 77 "$BRANCH_TITLE")"
+	export LISTING
 	mock_command_multi "gh" '
 		*repo*view*) echo "main";;
-		*in:title*) echo "77";;
+		*in:title*) echo "$LISTING";;
 		*issue*comment*) echo "commented";;
 		*run*view*) exit 0;;
 		*) exit 1;;
@@ -181,9 +193,11 @@ EOF
 }
 
 @test "report-release-failure: notify_failure comments on existing issue" {
+	LISTING="$(_listing 77 "$BRANCH_TITLE")"
+	export LISTING
 	mock_command_multi "gh" '
 		*repo*view*) echo "main";;
-		*issue*list*) echo "77";;
+		*issue*list*) echo "$LISTING";;
 		*issue*comment*) echo "commented";;
 		*run*view*) exit 0;;
 		*) exit 1;;
@@ -204,7 +218,7 @@ case "\$*" in
 		;;
 	*issue*list*)
 		echo "Warning: rate limit approaching" >&2
-		echo "77"
+		echo '$(_listing 77 "$BRANCH_TITLE")'
 		exit 0
 		;;
 	*issue*comment*)
@@ -364,7 +378,7 @@ case "\$*" in
 		exit 1
 		;;
 	*issue*list*)
-		echo "88"
+		echo '$(_listing 88 "$BRANCH_TITLE")'
 		exit 0
 		;;
 	*issue*comment*)
@@ -636,8 +650,10 @@ EOF
 	export WORKFLOW_KEY=publish-python-release
 	export RELEASE_TAG=v1.2.3
 	export GITHUB_REF_NAME=v1.2.3
+	LISTING="$(_listing 77 "$TAG_TITLE")"
+	export LISTING
 	mock_command_multi "gh" '
-		*issue*list*) echo "77";;
+		*issue*list*) echo "$LISTING";;
 		*issue*comment*) echo "commented";;
 		*) exit 1;;
 	'
@@ -660,8 +676,10 @@ EOF
 	export WORKFLOW_KEY=publish-python-release
 	export RELEASE_TAG=v1.2.3
 	export GITHUB_REF_NAME=v1.2.3
+	LISTING="$(_listing 77 "$TAG_TITLE")"
+	export LISTING
 	mock_command_multi "gh" '
-		*issue*list*) echo "77";;
+		*issue*list*) echo "$LISTING";;
 		*issue*close*) echo "closed";;
 		*) exit 1;;
 	'
@@ -672,7 +690,7 @@ EOF
 }
 
 # A gh stand-in with issue state in $ISSUES_DIR: `issue list` answers the open
-# issue's number (any query), `issue create` opens #90 and keeps its body,
+# issue (any query), `issue create` opens #90 and keeps its title and body,
 # `issue comment` and `issue close` act on it. Every call is logged.
 _stateful_issue_gh() {
 	export ISSUES_DIR="${BATS_TEST_TMPDIR}/issues"
@@ -685,11 +703,14 @@ case "$*" in
 *"issue list"*) [[ -f "${ISSUES_DIR}/open" ]] && cat "${ISSUES_DIR}/open" || echo "" ;;
 *"label list"*) printf 'bug\nci\nrelease\nautomation\ninfrastructure\n' ;;
 *"issue create"*)
+	title=""
 	while [[ $# -gt 0 ]]; do
+		[[ "$1" != --title ]] || title="$2"
 		[[ "$1" != --body-file ]] || cp "$2" "${ISSUES_DIR}/body.md"
 		shift
 	done
-	echo 90 >"${ISSUES_DIR}/open"
+	jq -nc --arg title "$title" --rawfile body "${ISSUES_DIR}/body.md" \
+		'[{number: 90, title: $title, body: $body}]' >"${ISSUES_DIR}/open"
 	echo created >>"${ISSUES_DIR}/events"
 	echo "https://github.com/lgtm-hq/lgtm-ci/issues/90"
 	;;
@@ -1102,9 +1123,11 @@ _release_attempt() {
 	export GITHUB_REF_NAME=v1.2.3
 	# A retitled issue: the title search succeeds with no match, the visible
 	# tracking key still finds it.
+	LISTING="$(_listing 78 "renamed by hand" '**Tracking key:** `release-failure:publish-python-release:v1.2.3`')"
+	export LISTING
 	mock_command_multi "gh" '
 		*issue*list*in:title*) echo "";;
-		*issue*list*release-failure:publish-python-release:v1.2.3*) echo "78";;
+		*issue*list*release-failure:publish-python-release:v1.2.3*) echo "$LISTING";;
 		*issue*close*) echo "closed";;
 		*) exit 1;;
 	'
