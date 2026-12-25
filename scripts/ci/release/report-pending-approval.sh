@@ -118,10 +118,17 @@ add_labels() {
 	local -a labels
 	IFS=',' read -ra labels <<<"${FAILURE_ISSUE_LABELS:-}"
 	for label in "${labels[@]+"${labels[@]}"}"; do
+		label="$(printf '%s\n' "$label" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 		[[ -n "$label" ]] || continue
 		gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 ||
 			log_warn "Could not add the label '${label}' to ${issue}"
 	done
+}
+
+# title_safe <ref>: plain ASCII, so it can go into an issue title as it is.
+title_safe() {
+	local LC_ALL=C
+	[[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]{0,99}$ ]]
 }
 
 # report_run <run id> <attempt> <ref>: file the issue if the wait is over the
@@ -131,7 +138,8 @@ report_run() {
 	# The job's creation is when its wait started; the run's start would count
 	# the build before it. Reviews are read before the pending deployments, so
 	# one that lands in between ends the wait instead of joining the baseline.
-	since="$(read_api "the jobs of run ${run}" "actions/runs/${run}/jobs?per_page=100" '
+	since="$(read_api "the jobs of run ${run}" \
+		"actions/runs/${run}/attempts/${attempt}/jobs?per_page=100" '
 		[.[] | .jobs | must(type == "array") | .[] | select(.status == "waiting")
 			| .created_at | fromdateiso8601] | {since: min}')" || return 1
 	reviews="$(review_counts "$run")" || return 1
@@ -154,7 +162,7 @@ report_run() {
 		return 0
 	fi
 	title="run ${run}"
-	[[ ! "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]{0,99}$ ]] || title="$ref"
+	! title_safe "$ref" || title="$ref"
 	body="<!-- ${MARKER}:${TRACKING_KEY} run=${run} attempt=${attempt}"
 	body+=" approved=$(jq -r .approved <<<"$reviews") rejected=$(jq -r .rejected <<<"$reviews")"
 	body+=" since=${since} -->
@@ -185,17 +193,16 @@ Open the run and approve or reject the deployment. This issue closes itself when
 # Close or annotate the issue once its run attempt has concluded.
 resolve_issue() {
 	local number="$1" run="$2" attempt="$3" approved="$4" rejected="$5" since="$6" body="$7"
-	local state conclusion reviews outcome
+	local state conclusion reviews outcome tag posted
 	state="$(read_api "run ${run} attempt ${attempt}" "actions/runs/${run}/attempts/${attempt}" '
 		.[0] | must((.status | type) == "string" and (.updated_at | type) == "string")
 		| must(.status != "completed" or (.conclusion | type == "string" and test("^[a-z_]+$")))
 		| {status, conclusion, ended: (.updated_at | fromdateiso8601)}')" || return 1
 	[[ "$(jq -r .status <<<"$state")" == completed ]] || return 0
-	reviews="$(review_counts "$run")" || return 1
 	conclusion="$(jq -r .conclusion <<<"$state")"
-	if (($(jq -r .rejected <<<"$reviews") > rejected)); then
-		outcome="Rejected: a reviewer rejected the deployment to \`${APPROVAL_ENVIRONMENT}\`."
-	elif [[ "$conclusion" == success ]]; then
+	# Success first: the review history spans re-runs, and a later rejection
+	# must not keep a green attempt's issue open.
+	if [[ "$conclusion" == success ]]; then
 		if ! gh issue close "$number" --repo "$GITHUB_REPOSITORY" --reason completed \
 			--comment "Resolved: [run ${run}]($(run_url "$run")) attempt ${attempt} concluded successfully." >/dev/null; then
 			log_error "Could not close issue #${number}"
@@ -203,6 +210,10 @@ resolve_issue() {
 		fi
 		add_github_summary "- Run ${run}: concluded successfully, issue #${number} closed"
 		return 0
+	fi
+	reviews="$(review_counts "$run")" || return 1
+	if (($(jq -r .rejected <<<"$reviews") > rejected)); then
+		outcome="Rejected: a reviewer rejected the deployment to \`${APPROVAL_ENVIRONMENT}\`."
 	elif (($(jq -r .approved <<<"$reviews") > approved)); then
 		outcome="Approved, but the run concluded \`${conclusion}\`."
 	elif [[ "$conclusion" == cancelled ]]; then
@@ -212,12 +223,22 @@ resolve_issue() {
 	else
 		outcome="Ended without approval: the run concluded \`${conclusion}\`."
 	fi
-	# Comment first, as it is what notifies; then retire the marker so this
-	# happens once. The issue stays open for a person.
-	if ! gh issue comment "$number" --repo "$GITHUB_REPOSITORY" \
-		--body "${outcome} Run: $(run_url "$run")" >/dev/null ||
-		! gh issue edit "$number" --repo "$GITHUB_REPOSITORY" \
-			--body "${body/"${MARKER}:"/"${MARKER}-ended:"}
+	# Comment first, as it is what notifies, then retire the marker; the issue
+	# stays open for a person. The comment carries its own marker, so a failed
+	# edit is retried without posting the outcome again.
+	tag="<!-- ${MARKER}-outcome:run=${run} attempt=${attempt} -->"
+	posted="$(read_api "the comments of issue #${number}" "issues/${number}/comments?per_page=100" "
+		map(must(type == \"array\")) | add
+		| {posted: any(.[]; .user.login == \"${BOT}\" and .user.type == \"Bot\"
+			and ((.body // \"\") | startswith(\"${tag}\")))}")" || return 1
+	if [[ "$(jq -r .posted <<<"$posted")" != true ]] &&
+		! gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "${tag}
+${outcome} Run: $(run_url "$run")" >/dev/null; then
+		log_error "Could not comment the outcome on issue #${number}"
+		return 1
+	fi
+	if ! gh issue edit "$number" --repo "$GITHUB_REPOSITORY" \
+		--body "${body/"${MARKER}:"/"${MARKER}-ended:"}
 
 ## Outcome
 

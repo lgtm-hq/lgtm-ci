@@ -124,10 +124,10 @@ jobs:
       threshold-minutes: 60
 ```
 
-**What a pending approval holds open.** Until a reviewer decides, or GitHub fails the job after 30 days, the run stays
-unfinished. Jobs that `needs` the waiting job, a release failure notifier
-included, do not start. A concurrency group the run holds stays held, so a
-later run in the same group does not proceed past it.
+**What a pending approval holds open.** Until a reviewer decides, or GitHub fails
+the job after 30 days, the run stays unfinished. Jobs that `needs` the waiting
+job, a release failure notifier included, do not start. A concurrency group the
+run holds stays held, so a later run in the same group does not proceed past it.
 
 **What the reporter does:**
 
