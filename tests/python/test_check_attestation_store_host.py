@@ -122,7 +122,7 @@ def test_another_host_is_a_mismatch_with_a_deterministic_body(
     assert_that(err).contains("elsewhere.example").does_not_contain("SECRET")
     assert_that(first).starts_with(check.ISSUE_MARKER)
     assert_that(first).contains(f"- `{STORE}`", "- `elsewhere.example`")
-    assert_that(first).does_not_contain("SECRET", "v2.105.0")
+    assert_that(first).does_not_contain("SECRET").does_not_contain("v2.105.0")
     assert_that(body.read_text("utf-8")).is_equal_to(first)
 
 

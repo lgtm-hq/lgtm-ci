@@ -47,7 +47,12 @@ def test_installer_embeds_central_pins_without_runtime_file_reads(
         f'checksum={"a" * 64}',
         f'checksum={"b" * 64}',
     )
-    assert_that(text).does_not_contain("@DEFAULT_TRIVY_", "source ", "DEFAULT_TRIVY_")
+    (
+        assert_that(text)
+        .does_not_contain("@DEFAULT_TRIVY_")
+        .does_not_contain("source ")
+        .does_not_contain("DEFAULT_TRIVY_")
+    )
     assert_that(path.stat().st_mode & 0o111).is_not_zero()
 
 

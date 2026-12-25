@@ -74,7 +74,7 @@ def _hidden(value: str) -> list[str]:
 
 def _assert_inert_html(out: str) -> None:
     """Inert in a raw-HTML line: no tag, marker, live mention, reference or URL."""
-    assert_that(out).does_not_contain("<", MARKER)
+    assert_that(out).does_not_contain("<").does_not_contain(MARKER)
     assert_that(_hidden(out)).is_empty()
     shown = html.unescape(out)
     assert_that(re.search(r"@[A-Za-z0-9_.+-]", shown)).is_none()
@@ -417,7 +417,12 @@ def test_log_names_lines_reasons_and_examples_only(fields: ModuleType) -> None:
             "the job log lists each reason",
         ],
     )
-    assert_that("\n".join(lines)).does_not_contain("pwned", "x.example", "staging\n")
+    (
+        assert_that("\n".join(lines))
+        .does_not_contain("pwned")
+        .does_not_contain("x.example")
+        .does_not_contain("staging\n")
+    )
 
 
 def test_log_is_capped(fields: ModuleType) -> None:

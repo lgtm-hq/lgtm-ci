@@ -244,8 +244,11 @@ def test_coverage_only_caller_without_counts_invents_none(
     assert_that(run.failed).described_as(run.stderr).is_false()
     assert_that(run.output("compose", "mode")).is_equal_to("combined")
     assert_that(run.comment).contains(status, "reported no test counts", TABLE_PASSED)
-    assert_that(run.comment).does_not_contain(
-        "| **Total** |", "No tests ran", "Tests unknown"
+    (
+        assert_that(run.comment)
+        .does_not_contain("| **Total** |")
+        .does_not_contain("No tests ran")
+        .does_not_contain("Tests unknown")
     )
     assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
         "results unavailable"

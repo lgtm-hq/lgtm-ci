@@ -85,7 +85,11 @@ def test_review_cwd_holds_only_an_empty_repository_and_config(
     assert_that(tracked).is_empty()
     config = (work / ".git/config").read_text(encoding="utf-8")
     assert_that(config).contains("https://github.com/owner/project.git")
-    assert_that(config).does_not_contain("dummy-read-token", "dummy-write-token")
+    (
+        assert_that(config)
+        .does_not_contain("dummy-read-token")
+        .does_not_contain("dummy-write-token")
+    )
     assert_that(list((work / ".git").glob("hooks/*"))).is_empty()
     hooks = git(env, "config", "core.hooksPath", cwd=work).stdout.strip()
     assert_that(hooks).is_equal_to(os.devnull)
@@ -249,7 +253,11 @@ def test_real_git_fetch_authenticates_with_the_read_token(
     expected = base64.b64encode(b"x-access-token:dummy-read-token").decode()
     assert_that(received).is_equal_to([f"Basic {expected}"])
     assert_that(result.returncode).is_not_zero()
-    assert_that(result.stderr).does_not_contain("dummy-read-token", "dummy-write-token")
+    (
+        assert_that(result.stderr)
+        .does_not_contain("dummy-read-token")
+        .does_not_contain("dummy-write-token")
+    )
 
 
 @pytest.mark.parametrize(

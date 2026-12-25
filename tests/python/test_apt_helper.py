@@ -527,8 +527,11 @@ def test_missing_agent_keeps_the_mirror_list_and_gives_one_hint(
         "keeping default apt mirrors",
         "LGTM_CI_APT_KEEP_MIRRORS=true",
     )
-    assert_that(result.stderr).does_not_contain(
-        "overrode", "egress enforcement not proven", "cannot read"
+    (
+        assert_that(result.stderr)
+        .does_not_contain("overrode")
+        .does_not_contain("egress enforcement not proven")
+        .does_not_contain("cannot read")
     )
 
 
@@ -1270,7 +1273,11 @@ def test_mirror_rewrite_follows_the_job_allow_list(
     copy = result.calls[0]["sources"]["ubuntu.sources"]
     assert_that(copy).contains("URIs: http://azure.archive.ubuntu.com/ubuntu\n")
     # security.ubuntu.com is not in this list, so its stanza moves too.
-    assert_that(copy).does_not_contain("security.ubuntu.com", "mirror+file")
+    (
+        assert_that(copy)
+        .does_not_contain("security.ubuntu.com")
+        .does_not_contain("mirror+file")
+    )
     assert_that(result.stderr).contains(f"allowed archive hosts from {config})")
 
 
@@ -1291,10 +1298,11 @@ def test_mirror_rewrite_opt_out(
     )
 
     assert_that(result.calls[0]["sources"]["ubuntu.sources"]).is_equal_to(original)
-    assert_that(result.stderr).does_not_contain(
-        "overrode",
-        "archive sources unchanged",
-        "LGTM_CI_APT_KEEP_MIRRORS",
+    (
+        assert_that(result.stderr)
+        .does_not_contain("overrode")
+        .does_not_contain("archive sources unchanged")
+        .does_not_contain("LGTM_CI_APT_KEEP_MIRRORS")
     )
 
 

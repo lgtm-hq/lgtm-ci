@@ -49,8 +49,8 @@ def test_poetry_consumer_in_a_subdirectory_runs_pytest_from_its_venv(
     assert_that(job.failed).is_none()
     assert_that(context["steps.run.outputs.exit-code"]).is_equal_to("0")
     assert_that(job.ran).contains("Install Pipenv or Poetry dependencies")
-    assert_that(job.ran).does_not_contain("Install dependencies", *UV_CACHE_STEPS)
-    assert_that(uv_verbs(job)).does_not_contain("sync", "run", "cache", "lock")
+    assert_that(set(job.ran) & {"Install dependencies", *UV_CACHE_STEPS}).is_empty()
+    assert_that(set(uv_verbs(job)) & {"sync", "run", "cache", "lock"}).is_empty()
     pip = [c for c in job.runner.calls("uv") if c.startswith("pip install")]
     assert_that(pip).is_length(1)
     assert_that(pip[0]).contains(
@@ -81,7 +81,7 @@ def test_poetry_cache_saves_only_new_default_branch_entries(
     context = job.run("poetry", {"cache-mode": cache_mode}, github)
     assert_that(job.failed).is_none()
     assert_that(job.runner.caches).is_equal_to(expected)
-    assert_that(job.ran).does_not_contain(*UV_CACHE_STEPS)
+    assert_that(set(job.ran) & set(UV_CACHE_STEPS)).is_empty()
     if cache_mode == "off":
         assert_that(context).does_not_contain_key("steps.pm-cache.outputs.key")
         return

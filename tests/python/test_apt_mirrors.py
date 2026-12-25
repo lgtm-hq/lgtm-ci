@@ -374,7 +374,11 @@ def test_missing_config_keeps_default_mirrors(
     assert_that(note).contains(
         "keeping default apt mirrors", "LGTM_CI_APT_KEEP_MIRRORS=true"
     )
-    assert_that(note).does_not_contain("egress enforcement not proven", "cannot read")
+    (
+        assert_that(note)
+        .does_not_contain("egress enforcement not proven")
+        .does_not_contain("cannot read")
+    )
 
 
 @pytest.mark.parametrize(

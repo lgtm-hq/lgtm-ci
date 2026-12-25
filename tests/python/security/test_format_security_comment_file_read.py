@@ -157,7 +157,11 @@ def test_an_array_with_an_item_that_is_not_a_table_is_a_malformed_file(
     output = _comment(formatter, workspace, NOT_TABLES[toml], PROBE_METADATA[probe])
 
     assert_that(output).contains(NOTICE).does_not_contain(NO_SUPPRESSIONS)
-    assert_that(output).does_not_contain("Staleness unknown", "Expiry unknown")
+    (
+        assert_that(output)
+        .does_not_contain("Staleness unknown")
+        .does_not_contain("Expiry unknown")
+    )
     if probe == "matching-probe":
         assert_that(output).contains(MATCHING_ROW)
         assert_that(output.index(MATCHING_ROW)).is_less_than(output.index(NOTICE))
@@ -165,7 +169,11 @@ def test_an_array_with_an_item_that_is_not_a_table_is_a_malformed_file(
         assert_that(output).does_not_contain("`GHSA-1`")
     err = capsys.readouterr().err
     assert_that(err).contains("IgnoredVulns must be an array of tables")
-    assert_that(err).does_not_contain("Traceback", "Suppression status unavailable")
+    (
+        assert_that(err)
+        .does_not_contain("Traceback")
+        .does_not_contain("Suppression status unavailable")
+    )
 
 
 @pytest.mark.parametrize("toml", list(NOT_TOML))

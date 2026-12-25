@@ -132,7 +132,13 @@ def _closes_early(span: str) -> bool:
 def test_inline_text_invariants(sanitize: ModuleType, mode: str, value: str) -> None:
     """Inline text has no raw ``<``, line break, hidden character or live link."""
     out = getattr(sanitize, mode)(value)
-    assert_that(out).does_not_contain("<", "\n", "\r", MARKER)
+    (
+        assert_that(out)
+        .does_not_contain("<")
+        .does_not_contain("\n")
+        .does_not_contain("\r")
+        .does_not_contain(MARKER)
+    )
     assert_that(_hidden(out)).is_empty()
     # GitHub links and mentions on the text after entities are decoded.
     shown = html.unescape(out)
@@ -150,7 +156,12 @@ def test_inline_text_invariants(sanitize: ModuleType, mode: str, value: str) -> 
 def test_code_span_invariants(sanitize: ModuleType, mode: str, value: str) -> None:
     """A code span is one line, cannot close early and hides no marker."""
     out = getattr(sanitize, mode)(value)
-    assert_that(out).does_not_contain("\n", "\r", MARKER)
+    (
+        assert_that(out)
+        .does_not_contain("\n")
+        .does_not_contain("\r")
+        .does_not_contain(MARKER)
+    )
     assert_that([c for c in _hidden(out) if c != "\u200b"]).is_empty()
     assert_that(_closes_early(out)).is_false()
     if mode == "cell_code":
@@ -170,7 +181,7 @@ def test_fence_invariants(sanitize: ModuleType, value: str) -> None:
     inner = "\n".join(lines[1:-1])
     longest = max((len(r) for r in re.findall(r"`+", inner)), default=0)
     assert_that(longest).is_less_than(len(fence))
-    assert_that(out).does_not_contain(MARKER, "\r")
+    assert_that(out).does_not_contain(MARKER).does_not_contain("\r")
     assert_that([c for c in _hidden(out) if c != "\u200b"]).is_empty()
 
 
@@ -181,7 +192,7 @@ def test_markdown_keeps_markup_but_not_hidden_content(
 ) -> None:
     """Markdown mode removes hidden characters and the marker, nothing else."""
     out = sanitize.markdown(value)
-    assert_that(out).does_not_contain(MARKER, "\r")
+    assert_that(out).does_not_contain(MARKER).does_not_contain("\r")
     assert_that([c for c in _hidden(out) if c != "\u200b"]).is_empty()
     if value == HOSTILE["link-syntax"]:
         assert_that(out).is_equal_to(value)
@@ -472,7 +483,13 @@ def test_github_hosts_are_named_once(
 def test_html_mode_is_inert_in_raw_html(sanitize: ModuleType, value: str) -> None:
     """``html`` output has no tag and no live mention, reference or URL."""
     out = sanitize.html(value)
-    assert_that(out).does_not_contain("<", "\n", "\r", MARKER)
+    (
+        assert_that(out)
+        .does_not_contain("<")
+        .does_not_contain("\n")
+        .does_not_contain("\r")
+        .does_not_contain(MARKER)
+    )
     assert_that(_hidden(out)).is_empty()
     live = [r"@[A-Za-z0-9_.+-]", r"#[0-9]", r"[A-Za-z]://", r"/issues/[0-9]"]
     found = [p for p in live if re.search(p, html.unescape(out))]

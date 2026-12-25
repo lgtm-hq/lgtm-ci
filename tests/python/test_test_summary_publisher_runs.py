@@ -407,8 +407,11 @@ def test_node_passing_coverage_never_hides_the_producer(
         "### 📊 Coverage status: ✅ PASSED",
         "| **Lines** | 🟢 100% | 80% |",
     )
-    assert_that(comment).does_not_contain(
-        "### 📊 Status: ✅ PASSED", "| **Total** |", "**Line Coverage**"
+    (
+        assert_that(comment)
+        .does_not_contain("### 📊 Status: ✅ PASSED")
+        .does_not_contain("| **Total** |")
+        .does_not_contain("**Line Coverage**")
     )
     assert_that(comment.index(status)).is_less_than(
         comment.index("### 📊 Coverage Details")
@@ -601,7 +604,8 @@ def test_custom_node_never_invents_counts(
     run = _ran(run_publisher(tmp_path, NODE_CUSTOM, context, {}))
     assert_that(run.failed).described_as(run.stderr).is_false()
     assert_that(run.comment).contains(status, "reported no test counts")
-    assert_that(run.comment).does_not_contain(*NO_INVENTED_COUNTS)
+    for invented in NO_INVENTED_COUNTS:
+        assert_that(run.comment).does_not_contain(invented)
     assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
         "results unavailable"
     )
@@ -640,7 +644,11 @@ def test_custom_node_failure_with_coverage_keeps_its_status_above_the_table(
     assert_that(run.comment.index("reported no test counts")).is_less_than(
         run.comment.index("### 📊 Coverage Details"),
     )
-    assert_that(run.comment).does_not_contain("| **Total** |", "No tests ran")
+    (
+        assert_that(run.comment)
+        .does_not_contain("| **Total** |")
+        .does_not_contain("No tests ran")
+    )
 
 
 def _site_context(result: str, parsed: dict[str, str]) -> dict[str, Any]:
@@ -737,7 +745,8 @@ def test_site_quality_without_counts_invents_none(
     run = _ran(run_publisher(tmp_path, SITE, _site_context(result, parsed), {}))
     assert_that(run.failed).described_as(run.stderr).is_false()
     assert_that(run.comment).contains(status, "reported no test counts")
-    assert_that(run.comment).does_not_contain(*NO_INVENTED_COUNTS)
+    for invented in NO_INVENTED_COUNTS:
+        assert_that(run.comment).does_not_contain(invented)
     assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
         "results unavailable"
     )

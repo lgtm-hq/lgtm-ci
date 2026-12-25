@@ -172,9 +172,12 @@ def test_rejection(
     assert_that(hook.output.read_bytes()).is_equal_to(b"delivered=false\n")
     assert_that(hook.requests).is_length(1)
     assert_that(hook.sleeps).is_empty()
-    assert_that(capsys.readouterr().err).contains(
-        f"webhook rejected the request (HTTP {status})", "delivery failed"
-    ).does_not_contain(URL, "format=json")
+    (
+        assert_that(capsys.readouterr().err)
+        .contains(f"webhook rejected the request (HTTP {status})", "delivery failed")
+        .does_not_contain(URL)
+        .does_not_contain("format=json")
+    )
 
 
 @pytest.mark.parametrize(
@@ -260,8 +263,11 @@ def test_invalid_delivery(
 ) -> None:
     """Reject malformed input without logging the URL."""
     assert_that(cli.deliver.send(url=url, payload=payload)).is_false()
-    assert_that(capsys.readouterr().err).contains(message).does_not_contain(
-        "example.invalid", "[bad"
+    (
+        assert_that(capsys.readouterr().err)
+        .contains(message)
+        .does_not_contain("example.invalid")
+        .does_not_contain("[bad")
     )
 
 
