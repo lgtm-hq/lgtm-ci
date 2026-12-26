@@ -286,7 +286,52 @@ _bad_listings() {
 
 	run bash "$SCRIPT" notify_release_failure
 	assert_success
-	assert_file_contains_literal "$BODY" "unrecognized channel payload shape"
+	assert_file_contains_literal "$BODY" "unparseable channel payload"
 	run grep -F "| npm |" "$BODY"
 	assert_failure
+}
+
+# Payloads jq reads as success that the strict parse refuses, NUL separated.
+_lenient_payloads() {
+	local ok='"result":"success"'
+	local bad='"result":"failure"'
+	printf '%s\0' \
+		"{\"npm\":{${ok},\"probe\":NaN}}" \
+		"{\"npm\":{${ok},\"probe\":Infinity}}" \
+		"{\"npm\":{${ok},\"probe\":-Infinity}}" \
+		"{\"npm\":{${ok},\"probe\":01}}" \
+		"[{\"name\":\"npm\",${ok},\"probe\":NaN}]" \
+		"{\"npm\":{${bad},${ok}}}" \
+		"[{\"name\":\"npm\",${bad},${ok}}]" \
+		"{\"npm\":{${bad}},\"npm\":{${ok}}}" \
+		"{\"npm\":{${bad}},\"\\u006epm\":{${ok}}}" \
+		"{\"npm\":{${ok},\"outputs\":{\"a\":\"1\",\"a\":\"2\"}}}" \
+		"{\"\\udc00\":{${bad}},\"\\udc01\":{${ok}}}"
+}
+
+@test "channels: non-standard JSON and repeated names never read as success (#2051)" {
+	local payload
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	while IFS= read -r -d '' payload; do
+		export CHANNELS_JSON="$payload"
+		: >"$GITHUB_OUTPUT"
+		run bash "$SCRIPT" classify_release_failure
+		assert_success
+		assert_file_contains_literal "$GITHUB_OUTPUT" "verdict=failure"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "reason=channels-invalid"
+	done < <(_lenient_payloads)
+}
+
+@test "channels: a refused payload is filed without channel rows (#2051)" {
+	local payload
+	while IFS= read -r -d '' payload; do
+		export CHANNELS_JSON="$payload"
+		rm -f "$BODY"
+		run bash "$SCRIPT" notify_release_failure
+		assert_success
+		assert_output --partial "Created release failure issue"
+		assert_file_contains_literal "$BODY" "unparseable channel payload"
+		run grep -F "| npm |" "$BODY"
+		assert_failure
+	done < <(_lenient_payloads)
 }

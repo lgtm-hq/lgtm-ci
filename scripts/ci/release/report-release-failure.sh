@@ -597,9 +597,45 @@ CHANNELS_NORMALIZE_JQ='
 	else error("unrecognized channel payload shape") end
 '
 
-# True when CHANNELS_JSON parses and has one of the accepted shapes.
+# Exits 0 only when stdin is one RFC 8259 document in which no object repeats
+# a name. jq alone is not enough: it reads NaN, Infinity and 01, and keeps the
+# last of two equal names, so a later "success" hid a "failure" (#2051). A
+# name with a lone surrogate is refused too: jq turns each one into U+FFFD, so
+# two different names become equal.
+CHANNELS_STRICT_PY='
+import json
+import sys
+
+
+def reject_constant(name):
+    raise ValueError("non-standard constant")
+
+
+def unique_object(pairs):
+    for name, _ in pairs:
+        name.encode("utf-8")  # raises on a lone surrogate
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("repeated object name")
+    return obj
+
+
+json.loads(
+    sys.stdin.buffer.read().decode("utf-8"),
+    parse_constant=reject_constant,
+    object_pairs_hook=unique_object,
+)
+'
+
+# True when CHANNELS_JSON passes the strict parse above.
+channels_json_strict() {
+	printf '%s' "$1" | python3 -I -c "$CHANNELS_STRICT_PY" >/dev/null 2>&1
+}
+
+# True when CHANNELS_JSON parses strictly and has one of the accepted shapes.
 channels_shape_ok() {
-	printf '%s' "$1" | jq -e --slurp "$CHANNELS_NORMALIZE_JQ" >/dev/null 2>&1
+	channels_json_strict "$1" &&
+		printf '%s' "$1" | jq -e --slurp "$CHANNELS_NORMALIZE_JQ" >/dev/null 2>&1
 }
 
 # Rows of the publish-channel table from CHANNELS_JSON.
@@ -611,7 +647,7 @@ channels_shape_ok() {
 # does not supply one the column renders an em dash rather than a lie.
 channel_table_rows() {
 	local channels="${CHANNELS_JSON:-[]}"
-	if ! printf '%s' "$channels" | jq -e . >/dev/null 2>&1; then
+	if ! channels_json_strict "$channels"; then
 		log_warn "CHANNELS_JSON is not valid JSON; the channel table will say so"
 		echo "| *(unparseable channel payload)* | | | |"
 		return 0

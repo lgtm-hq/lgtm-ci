@@ -73,7 +73,9 @@ A refused tag fails the notifier job before any API call and no issue is filed,
 updated or closed, so the failed run is the only report.
 
 A `channels` value that is not exactly one JSON document of an accepted shape is
-filed as a failure, never read as success (#2051).
+filed as a failure, never read as success (#2051). The parse is strict RFC 8259:
+`NaN`, `Infinity`, a number such as `01`, a repeated object name and a name with
+a lone surrogate all count as invalid.
 
 Behavior: every channel `success`/`skipped` comments on and closes the tag's
 issue; a failed channel files or updates, at once, one issue titled
