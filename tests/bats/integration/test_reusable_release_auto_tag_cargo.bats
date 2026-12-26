@@ -26,6 +26,25 @@ load "../../helpers/common"
 	assert_success
 }
 
+@test "reusable-release-auto-tag: an already released tag publishes nothing" {
+	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
+	local gate="steps.tag.outputs.already-released != 'true'"
+
+	# Release recheck and step, floating tag recheck and step, summary.
+	run grep -cF "$gate" "$workflow"
+	assert_output "5"
+	local step
+	for step in "Create GitHub release" "Update floating tag" "Release summary"; do
+		run awk -v name="      - name: ${step}" -v gate="$gate" '
+			$0 == name { inside = 1; next }
+			inside && /^      - name:/ { exit }
+			inside && index($0, gate) { found = 1 }
+			END { exit !found }
+		' "$workflow"
+		assert_success
+	done
+}
+
 @test "reusable-release-auto-tag: guards release commit before version resolve" {
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
 

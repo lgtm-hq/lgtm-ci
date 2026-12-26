@@ -962,13 +962,19 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           PUSH: "true"
+          # As "Resolve version": an existing tag's commit must resolve to
+          # the same version, or the step fails (#910).
+          VERSION_SOURCE: >-
+            ${{ inputs.version != '' && 'commit' || inputs.version-source }}
+          VERSION_FILE: ${{ inputs.version-file }}
         run: .lgtm-ci-tooling/scripts/ci/release/create-tag.sh
       - name: Recheck harden-runner agent before Create GitHub release
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success' &&
           (steps.version.outputs.found == 'true' && (inputs.skip-if-unchanged != true ||
-          steps.unchanged.outputs.should-tag == 'true') && inputs.create-release) }}
+          steps.unchanged.outputs.should-tag == 'true') && inputs.create-release &&
+          steps.tag.outputs.already-released != 'true') }}
         timeout-minutes: 1
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -1068,7 +1074,8 @@ jobs:
           steps.version.outputs.found == 'true' &&
           (inputs.skip-if-unchanged != true ||
           steps.unchanged.outputs.should-tag == 'true') &&
-          inputs.create-release
+          inputs.create-release &&
+          steps.tag.outputs.already-released != 'true'
         id: github-release
         shell: bash
         env:
@@ -1081,7 +1088,8 @@ jobs:
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success' &&
           (steps.version.outputs.found == 'true' && (inputs.skip-if-unchanged != true ||
-          steps.unchanged.outputs.should-tag == 'true')) }}
+          steps.unchanged.outputs.should-tag == 'true') &&
+          steps.tag.outputs.already-released != 'true') }}
         timeout-minutes: 1
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -1177,10 +1185,12 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
       - name: Update floating tag
+        # Not for an already released tag: it may be older than the newest one.
         if: >-
           steps.version.outputs.found == 'true' &&
           (inputs.skip-if-unchanged != true ||
-          steps.unchanged.outputs.should-tag == 'true')
+          steps.unchanged.outputs.should-tag == 'true') &&
+          steps.tag.outputs.already-released != 'true'
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag-name }}
@@ -1191,7 +1201,8 @@ jobs:
         if: >-
           steps.version.outputs.found == 'true' &&
           (inputs.skip-if-unchanged != true ||
-          steps.unchanged.outputs.should-tag == 'true')
+          steps.unchanged.outputs.should-tag == 'true') &&
+          steps.tag.outputs.already-released != 'true'
         shell: bash
         env:
           SUMMARY_TYPE: release

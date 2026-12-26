@@ -76,6 +76,107 @@ run_create_tag() {
 	assert_output --partial "already exists"
 }
 
+# Tag v1.2.3 on a commit with subject $1, then move HEAD past it.
+release_then_advance() {
+	add_commit "$1"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	TAGGED_SHA=$(git -C "$MOCK_GIT_REPO" rev-parse HEAD)
+	add_commit "chore(release): version 1.2.3 (#9)"
+}
+
+# Commit a Cargo.toml carrying version $1.
+commit_cargo_version() {
+	printf '[package]\nname = "demo"\nversion = "%s"\n' "$1" >"$MOCK_GIT_REPO/Cargo.toml"
+	git -C "$MOCK_GIT_REPO" add Cargo.toml
+	git -C "$MOCK_GIT_REPO" commit -q -m "chore(release): bump"
+}
+
+@test "create-tag: skips a same-version tag on an ancestor of HEAD" {
+	release_then_advance "chore(release): version 1.2.3 (#7)"
+	local tag_object
+	tag_object=$(git -C "$MOCK_GIT_REPO" rev-parse refs/tags/v1.2.3)
+
+	# PUSH=true with no origin: any push would fail the run.
+	VERSION="1.2.3" PUSH="true" run run_create_tag
+	assert_success
+	assert_output --partial "::notice title=already released::"
+	assert_output --partial "already-released=true"
+	assert_file_contains "$GITHUB_STEP_SUMMARY" "Skipped: already released"
+	assert_file_contains "$GITHUB_OUTPUT" "already-released=true"
+	assert_file_contains "$GITHUB_OUTPUT" "tag-name=v1.2.3"
+	assert_file_contains "$GITHUB_OUTPUT" "commit-sha=${TAGGED_SHA}"
+	# The resolver run on the tag commit must not leak its step outputs.
+	run grep -c '^found=' "$GITHUB_OUTPUT"
+	assert_output "0"
+	run git -C "$MOCK_GIT_REPO" rev-parse refs/tags/v1.2.3
+	assert_output "$tag_object"
+}
+
+@test "create-tag: fails on a same-version tag that is not an ancestor" {
+	git -C "$MOCK_GIT_REPO" checkout -q -b side
+	add_commit "chore(release): version 1.2.3"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	git -C "$MOCK_GIT_REPO" checkout -q -
+	add_commit "chore(release): version 1.2.3 (#9)"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "not an ancestor of HEAD"
+}
+
+@test "create-tag: fails when the tag commit releases another version" {
+	release_then_advance "chore(release): version 1.2.2"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "the versions differ: 1.2.2 at the tag commit"
+}
+
+@test "create-tag: fails when the tag commit has no release version" {
+	release_then_advance "feat: add feature"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "unresolved at the tag commit"
+}
+
+@test "create-tag: fails when the tag commit released a prerelease" {
+	release_then_advance "chore(release): version 1.2.3-rc.1"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "unresolved at the tag commit"
+}
+
+@test "create-tag: fails when HEAD releases a prerelease of the tagged version" {
+	release_then_advance "chore(release): version 1.2.3"
+	add_commit "chore(release): version 1.2.3-rc.2"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "the versions differ"
+}
+
+@test "create-tag: cargo source skips when the tag commit has the same version" {
+	commit_cargo_version "1.2.3"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	add_commit "chore(release): notes"
+
+	VERSION="1.2.3" VERSION_SOURCE="cargo" run run_create_tag
+	assert_success
+	assert_output --partial "already-released=true"
+}
+
+@test "create-tag: cargo source fails when the tag commit has another version" {
+	commit_cargo_version "1.2.2"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	commit_cargo_version "1.2.3"
+
+	VERSION="1.2.3" VERSION_SOURCE="cargo" run run_create_tag
+	assert_failure
+	assert_output --partial "the versions differ: 1.2.2 at the tag commit"
+}
+
 @test "create-tag: uses custom MESSAGE for tag annotation" {
 	VERSION="1.2.3" MESSAGE="custom tag message" run run_create_tag
 	assert_success
@@ -89,6 +190,7 @@ run_create_tag() {
 	VERSION="1.2.3" run run_create_tag
 	assert_success
 
+	assert_file_contains "$GITHUB_OUTPUT" "already-released=false"
 	assert_file_contains "$GITHUB_OUTPUT" "tag-name=v1.2.3"
 	assert_file_contains "$GITHUB_OUTPUT" "version=1.2.3"
 	assert_file_contains "$GITHUB_OUTPUT" "tag-sha="
