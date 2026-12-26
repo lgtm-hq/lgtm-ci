@@ -511,7 +511,12 @@ poll_runs() {
 					retry_since[$file]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 				fi
 				# Journal before the write: cancellation can interrupt the response.
-				[[ -z "$CANARY_STATE_DIR" ]] || printf '%s\n' "$file" >>"$CANARY_STATE_DIR/attempted"
+				# An unjournaled dispatch lets cleanup delete the ref under its run,
+				# so abort. The caller's `||` turns `set -e` off: return explicitly.
+				if [[ -n "$CANARY_STATE_DIR" ]] && ! printf '%s\n' "$file" >>"$CANARY_STATE_DIR/attempted"; then
+					log_warn "cannot journal the dispatch of ${file}; aborting before it is dispatched"
+					return 1
+				fi
 				dispatched[$file]="$(date +%s)"
 				errf="$(mktemp)"
 				if dispatch_workflow "$file" "$branch" 2>"$errf"; then
@@ -851,11 +856,13 @@ journaled_dispatches() {
 }
 
 # True when run listing $1 shows every dispatch counted in $2 ("count file").
+# Each run counts once, keyed by its URL (which ends in the run id): a
+# paginated listing can repeat a run, which must not stand in for a missing one.
 dispatches_visible() {
 	local count file
 	while read -r count file; do
 		[[ -n "$file" ]] || continue
-		awk -F'\t' -v f="$file" -v expected="$count" '$1 == f { found++ } END { exit found < expected }' <<<"$1" || return 1
+		awk -F'\t' -v f="$file" -v expected="$count" '$1 == f && !seen[$4]++ { found++ } END { exit found < expected }' <<<"$1" || return 1
 	done <<<"$2"
 }
 

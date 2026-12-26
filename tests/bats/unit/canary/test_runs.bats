@@ -246,6 +246,33 @@ run_row() {
 	assert_output "$(printf 'one.yml\ntwo.yml\nthree.yml')"
 }
 
+@test "runs: failed journal append aborts before the dispatch" {
+	export CANARY_DISPATCH=true
+	# A directory in the journal's place makes the append fail, even as root.
+	mkdir "$CANARY_STATE_DIR/attempted"
+	# The host calls poll_runs before `||`, which turns `set -e` off inside it.
+	run call_fn 'poll_runs canary/test since one.yml two.yml || exit 7'
+	assert_failure 7
+	assert_output --partial 'cannot journal the dispatch of one.yml; aborting before it is dispatched'
+	run cat "$MOCK_DIR/calls"
+	assert_output ''
+}
+
+@test "runs: journal append failing between dispatches stops the next one" {
+	export CANARY_DISPATCH=true
+	# The journal breaks after the first dispatch.
+	run call_fn 'dispatch_workflow() {
+			printf "%s\n" "$1" >>"$MOCK_DIR/dispatched"
+			rm "$CANARY_STATE_DIR/attempted"
+			mkdir "$CANARY_STATE_DIR/attempted"
+		}
+		poll_runs canary/test since one.yml two.yml || exit 7'
+	assert_failure 7
+	assert_output --partial 'cannot journal the dispatch of two.yml'
+	run cat "$MOCK_DIR/dispatched"
+	assert_output one.yml
+}
+
 @test "runs: ambiguous dispatch failure keeps its slot until observed terminal" {
 	export CANARY_DISPATCH=true CANARY_MAX_IN_FLIGHT=1 MOCK_DISPATCH_FAIL=one.yml
 	export CANARY_FIXTURE_HEAD="$STALE_SHA"
@@ -814,6 +841,40 @@ NEVER_STARTED_NOW=200000
 	assert_output --partial 'retained owner/fixture@canary/test'
 	assert_output --partial 'no dispatch journal for canary/test'
 	refute_output --partial '::notice'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: a run listed twice counts once, so cleanup keeps the ref for the unlisted dispatch" {
+	printf 'canary/test\n' >"$CANARY_STATE_DIR/branch"
+	printf 'one.yml\none.yml\n' >"$CANARY_STATE_DIR/attempted"
+	# Two pages repeat run 11; the second dispatch is not listed.
+	{
+		run_row one.yml completed success 11
+		run_row one.yml completed success 11
+	} >"$MOCK_DIR/runs.1"
+	run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+	assert_success
+	assert_output --partial 'retained owner/fixture@canary/test'
+	[[ -f "$CANARY_STATE_DIR/branch" ]]
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+	# A second distinct run id makes both dispatches visible.
+	run_row one.yml completed success 12 >>"$MOCK_DIR/runs.1"
+	run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+	assert_success
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output 'api -X DELETE repos/owner/fixture/git/refs/heads/canary/test'
+}
+
+@test "runs: stale cleanup does not let a repeated run stand in for a recorded dispatch" {
+	local branch="canary/${STALE_SHA}-100-1"
+	stale_ref 100 completed
+	dispatch_record 100 1 "$branch 2 one.yml=2"
+	run_row one.yml completed success 11 >>"$MOCK_DIR/stale-runs/$branch"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	assert_output --partial "kept owner/fixture@${branch}: its owning attempt dispatched more fixture runs than GitHub lists"
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_failure
 }
