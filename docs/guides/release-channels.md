@@ -130,8 +130,10 @@ message names both.
 - **Homebrew:** every version `Formula/<name>.rb` installs on the tap's default
   branch. If its platforms (`on_arm`, `on_intel` and so on) differ, the formula
   is wrong. `resource`, `head`, `livecheck` and `patch` blocks do not count. A
-  url whose version cannot be read gives no verdict; a formula that installs a
-  PyPI sdist needs that project in `pypi-packages`.
+  url that shows no version takes it from a `version` line in its own block or
+  an enclosing one, never from a sibling platform's; without one there is no
+  verdict. A formula that installs a PyPI sdist needs that project in
+  `pypi-packages`.
 - **GHCR:** the image has a tag equal to the version and, with
   `ghcr-check-latest`, `latest` has the same digest. Images are read without
   credentials, so a private image gives no verdict.

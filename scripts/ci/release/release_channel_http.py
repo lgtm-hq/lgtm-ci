@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -71,6 +72,25 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class Deadline(urllib.request.BaseHandler):
+    """Give each request of one read, redirects included, only the time left.
+
+    Args:
+        seconds: Time limit of the read, from now.
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self._end = time.monotonic() + seconds
+
+    def https_request(self, req: urllib.request.Request) -> urllib.request.Request:
+        """Limit ``req`` to the time left; urllib calls this before every send."""
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise Unreachable("the time limit passed first")
+        req.timeout = left
+        return req
+
+
 def _reason(exc: Exception, detail: object) -> str:
     """Describe a transport error in characters safe for Markdown and logs."""
     return f"{type(exc).__name__}: {plain(detail)[:200]}"
@@ -88,7 +108,8 @@ def fetch(
         url: Absolute ``https://`` URL.
         headers: Extra request headers.
         timeout: Seconds the server may stay silent, capped at
-            ``TIMEOUT_SECONDS``.
+            ``TIMEOUT_SECONDS``. Redirects share them, and none is followed
+            once they have passed.
 
     Returns:
         The decoded body and the response headers.
@@ -107,10 +128,11 @@ def fetch(
     token = os.environ.get("GITHUB_TOKEN", "")
     if token and urllib.parse.urlsplit(url).netloc == "api.github.com":
         request.add_header("Authorization", f"Bearer {token}")
-    opener = urllib.request.build_opener(SameHostRedirects)
+    seconds = min(timeout, TIMEOUT_SECONDS)
+    opener = urllib.request.build_opener(SameHostRedirects, Deadline(seconds))
     try:
         # nosemgrep: dynamic-urllib-use-detected
-        with opener.open(request, timeout=min(timeout, TIMEOUT_SECONDS)) as response:
+        with opener.open(request, timeout=seconds) as response:
             return Response(response.read().decode("utf-8"), response.headers)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

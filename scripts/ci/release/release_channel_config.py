@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from release_channel_text import quoted
-from release_channel_versions import valid_version
+from release_channel_versions import valid_version, without_v
 
 RELEASE_GATE = "release-gate"
 AUDIT = "audit"
@@ -143,7 +143,7 @@ def _expected(env: Mapping[str, str]) -> str | None:
         raise ConfigError(
             f"EXPECTED_VERSION: {quoted(value)} is not a SemVer or PEP 440 version",
         )
-    return value.lstrip("vV") or None
+    return without_v(value) or None
 
 
 def _check_combination(config: Config, *, job_minutes: int) -> None:

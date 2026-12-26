@@ -706,6 +706,26 @@ def test_a_rejected_value_is_inert_wherever_it_is_shown(
     assert_that(summary).matches(rf"{name}: `[^`\n]+` is not")
 
 
+@pytest.mark.parametrize("version", [f"vv{NEW}", f"vv{NEW}-1"])
+def test_a_doubled_v_from_a_registry_exits_two(
+    main: Callable[..., tuple[int, str, str]],
+    version: str,
+) -> None:
+    """A malformed version gives no verdict, neither green nor skew."""
+    code, output, summary = main(
+        stubs.stub({stubs.PYPI_URL: stubs.pypi(version)}),
+        EXPECTED_VERSION=NEW,
+        NPM_PACKAGES="",
+        RELEASE_ASSETS="",
+        TAP_FORMULAS="",
+        GHCR_IMAGES="",
+    )
+
+    assert_that(code).is_equal_to(2)
+    assert_that(output).contains("status=degraded\n")
+    assert_that(summary).contains("no readable version")
+
+
 def test_one_package_of_several_behind_fails_the_run(
     main: Callable[..., tuple[int, str, str]],
 ) -> None:

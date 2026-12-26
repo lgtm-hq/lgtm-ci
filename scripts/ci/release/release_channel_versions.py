@@ -37,6 +37,11 @@ def valid_version(version: str) -> bool:
     )
 
 
+def without_v(version: str) -> str:
+    """Return ``version`` without its one leading ``v``, if it has one."""
+    return version[1:] if version[:1] in ("v", "V") else version
+
+
 def _label_key(label: str) -> tuple[tuple[int, int, str], ...]:
     """Return the SemVer precedence of a dotted prerelease label."""
     return tuple(
@@ -59,7 +64,9 @@ def version_key(version: str) -> tuple[Any, Any]:
     label = semver["pre"] if semver else None
     # PEP 440 reads 1.2.3-1 as a post-release; PyPI itself shows 1.2.3.post1.
     numeric = label is not None and label.split(".")[0].isdigit()
-    key = version_order.pep440_key(version)
+    # Build metadata orders nothing, and PEP 440 cannot read all of SemVer's.
+    public = version.partition("+")[0] if semver else version
+    key = version_order.pep440_key(public)
     if semver is None or label is None or (key is not None and not numeric):
         return key.parts, ()
     epoch, numbers, _pre, post, dev = version_order.pep440_key(semver["core"]).parts

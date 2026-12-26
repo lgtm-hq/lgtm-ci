@@ -44,6 +44,7 @@ from release_channel_versions import (  # noqa: E402
     same_version,
     valid_version,
     version_key,
+    without_v,
 )
 
 _MANIFEST_TYPES = ", ".join(
@@ -124,10 +125,11 @@ def _timestamp(value: object) -> datetime | None:
 
 def _readable(value: object, source: str) -> str:
     """Return a version read from a registry; anything else is no answer."""
-    text = value.strip().lstrip("vV") if isinstance(value, str) else ""
+    text = value.strip() if isinstance(value, str) else ""
+    # Validated before the v is removed: vv1.2.3 must not pass as v1.2.3.
     if not valid_version(text):
         raise Unreachable(f"no readable version in {source}")
-    return text
+    return str(without_v(text))
 
 
 def _pypi(config: Config, name: str, fetcher: Fetcher) -> Observation:
@@ -165,14 +167,15 @@ def _npm(config: Config, name: str, fetcher: Fetcher) -> Observation:
     """Read the version an npm dist-tag points at.
 
     Raises:
-        NotFound: When the package has dist-tags, but not this one.
+        NotFound: When the package's dist-tags lack this one.
     """
     url = f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}"
     payload = fetch_object(fetcher, url)
-    tag, tags = config.npm_dist_tag, table(payload, "dist-tags")
-    if tags and tag not in tags:
+    tag, tags = config.npm_dist_tag, payload.get("dist-tags")
+    # An empty table is an answer; a missing or malformed one is not.
+    if isinstance(tags, dict) and tag not in tags:
         raise NotFound(f"no dist-tag {tag}")
-    version = _readable(tags.get(tag), f"dist-tags.{tag}")
+    version = _readable(table(payload, "dist-tags").get(tag), f"dist-tags.{tag}")
     return Observation(version, _timestamp(table(payload, "time").get(version)))
 
 

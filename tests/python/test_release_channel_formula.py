@@ -67,6 +67,12 @@ def _state(source: str) -> ChannelState:
         ([_block('resource "dep" do', 'version "9.9.9"')], ()),
         ([_block("head do", FOREIGN), _asset(NEW)], (NEW,)),
         ([_block("livecheck do", "url :stable"), _asset(NEW)], (NEW,)),
+        ([f'version "{NEW}"', _block("on_intel do", FOREIGN)], (NEW,)),
+        (
+            [_block("on_macos do", f'version "{NEW}"', _block("on_arm do", FOREIGN))],
+            (NEW,),
+        ),
+        ([f'version "{NEW}" if Hardware::CPU.arm?', FOREIGN], ()),
     ],
 )
 def test_only_the_formulas_own_urls_count(
@@ -116,6 +122,44 @@ def test_nested_platforms_that_agree_are_current() -> None:
 def test_a_platform_without_a_readable_version_gives_no_verdict() -> None:
     """A url that cannot be compared is not silently passed over."""
     source = _formula(_block("on_arm do", _asset(NEW)), _block("on_intel do", FOREIGN))
+
+    assert_that(_state(source).error).contains("no readable version")
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (
+            _block("on_arm do", f'version "{NEW}"', FOREIGN),
+            _block("on_intel do", FOREIGN),
+        ),
+        (
+            _block("on_arm do", f'version "{NEW}"', _asset("#{version}")),
+            _block("on_intel do", FOREIGN),
+        ),
+        (
+            _block("on_macos do", _block("on_arm do", f'version "{NEW}"', FOREIGN)),
+            _block("on_linux do", FOREIGN),
+        ),
+        (f'if Hardware::CPU.arm?\n  version "{NEW}"\nelse\n  {FOREIGN}\nend',),
+        (
+            _block("on_arm do", "# comment", f'version "{NEW}"', FOREIGN),
+            "# a comment in the first column\n" + _block("on_intel do", FOREIGN),
+        ),
+    ],
+)
+def test_a_platform_version_does_not_cover_a_sibling(parts: tuple[str, ...]) -> None:
+    """An unreadable url is not vouched for by another platform's version."""
+    state = _state(_formula(*parts))
+
+    assert_that(state.settled).is_false()
+    assert_that(state.error).contains("no readable version")
+
+
+@pytest.mark.parametrize("tag", ["vv1.2.3", "vv1.2.3-1"])
+def test_a_doubled_v_in_a_release_url_is_not_read(tag: str) -> None:
+    """Only one ``v`` of a tag is a prefix."""
+    source = _formula(f'url "{RELEASES}/{tag}/tool"')
 
     assert_that(_state(source).error).contains("no readable version")
 

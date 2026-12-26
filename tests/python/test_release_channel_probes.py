@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import http.client
 import io
+import time
 import urllib.error
 import urllib.request
+import urllib.response
 from email.message import Message
 from typing import Any
 
@@ -162,7 +164,51 @@ def test_an_absent_npm_dist_tag_is_a_problem() -> None:
     assert_that(state.error).is_none()
 
 
-@pytest.mark.parametrize("tags", [None, {}, [], {"next": None}])
+def test_an_empty_npm_dist_tag_table_is_a_problem() -> None:
+    """An empty table answers that the tag is not there."""
+    replies = {stubs.NPM_URL: stubs.body({"dist-tags": {}})}
+
+    state = _check("npm", replies)
+
+    assert_that(state.problem).contains("no dist-tag latest", NEW)
+    assert_that(state.error).is_none()
+
+
+@pytest.mark.parametrize("kind", ["pypi", "npm", "homebrew"])
+@pytest.mark.parametrize("version", [f"vv{NEW}", f"vv{NEW}-1", f"Vv{NEW}"])
+def test_a_doubled_v_is_malformed(kind: str, version: str) -> None:
+    """At most one leading ``v`` is removed from what a registry shows."""
+    shown = stubs.registries(version)[SOURCES[kind]]
+    replies = {**stubs.registries(NEW), SOURCES[kind]: shown}
+    if kind == "homebrew":
+        replies[stubs.FORMULA_URL] = Response(f'  version "{version}"\n', {})
+
+    state = _check(kind, replies)
+
+    assert_that(state.error).contains("no readable version")
+    assert_that(state.problem).is_none()
+
+
+@pytest.mark.parametrize(
+    ("version", "plain_spelling"),
+    [
+        (f"{NEW}+build--linux", NEW),
+        (f"v{NEW}+a-.b", NEW),
+        (f"{NEW}-rc.1+build--linux", f"{NEW}rc1"),
+        (f"{NEW}-1+build--linux", f"{NEW}-1"),
+    ],
+)
+def test_build_metadata_pep440_cannot_read_is_ignored(
+    version: str,
+    plain_spelling: str,
+) -> None:
+    """Valid SemVer build metadata orders like the version without it."""
+    assert_that(valid_version(version)).is_true()
+    assert_that(same_version(version, plain_spelling)).is_true()
+    assert_that(is_prerelease(version)).is_equal_to(is_prerelease(plain_spelling))
+
+
+@pytest.mark.parametrize("tags", [None, [], {"next": None}])
 def test_unusable_npm_dist_tags_are_an_error(tags: object) -> None:
     """Without a readable tag table nothing is known about the tag."""
     replies = {stubs.NPM_URL: stubs.body({"dist-tags": tags})}
@@ -432,6 +478,62 @@ def test_a_redirect_to_another_host_is_refused() -> None:
     for target in ("https://evil.example/b", "http://api.github.com/b"):
         with pytest.raises(Unreachable):
             redirect(target)
+
+
+def _redirecting(
+    monkeypatch: pytest.MonkeyPatch,
+    seconds_per_hop: float,
+) -> list[tuple[str, float]]:
+    """Answer one redirect and then a body, each hop taking the given time."""
+    now = [100.0]
+    sent: list[tuple[str, float]] = []
+
+    def https_open(_self: object, request: Any) -> Any:
+        """Record the request and answer it."""
+        sent.append((request.full_url, request.timeout))
+        now[0] += seconds_per_hop
+        headers = Message()
+        code = 200
+        if len(sent) == 1:
+            code, headers["Location"] = 302, "/moved"
+        response = urllib.response.addinfourl(
+            io.BytesIO(b"{}"),
+            headers,
+            request.full_url,
+            code,
+        )
+        response.msg = ""  # type: ignore[attr-defined]
+        return response
+
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    return sent
+
+
+@pytest.mark.parametrize("seconds", [5.0, 7.0])
+def test_no_redirect_is_followed_once_the_time_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+) -> None:
+    """A redirect that arrives at or after the limit starts no request."""
+    sent = _redirecting(monkeypatch, seconds)
+
+    with pytest.raises(Unreachable, match="time limit"):
+        fetch("https://pypi.org/x", timeout=5)
+
+    assert_that(sent).is_equal_to([("https://pypi.org/x", 5.0)])
+
+
+def test_a_redirected_request_gets_only_the_time_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second hop does not start the timeout again."""
+    sent = _redirecting(monkeypatch, 2.0)
+
+    assert_that(fetch("https://pypi.org/x", timeout=5).body).is_equal_to("{}")
+    assert_that(sent).is_equal_to(
+        [("https://pypi.org/x", 5.0), ("https://pypi.org/moved", 3.0)],
+    )
 
 
 def test_only_https_is_fetched() -> None:
