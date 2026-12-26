@@ -65,6 +65,7 @@ run_create_tag() {
 	assert_output --partial "skipping creation"
 	assert_output --partial "tag-name=v1.2.3"
 	assert_file_contains "$GITHUB_OUTPUT" "tag-name=v1.2.3"
+	assert_file_contains "$GITHUB_OUTPUT" "already-released=false"
 }
 
 @test "create-tag: fails when tag exists at a different commit" {
@@ -84,11 +85,11 @@ release_then_advance() {
 	add_commit "chore(release): version 1.2.3 (#9)"
 }
 
-# Commit a Cargo.toml carrying version $1.
+# Commit a Cargo.toml carrying version $1, with subject $2.
 commit_cargo_version() {
 	printf '[package]\nname = "demo"\nversion = "%s"\n' "$1" >"$MOCK_GIT_REPO/Cargo.toml"
 	git -C "$MOCK_GIT_REPO" add Cargo.toml
-	git -C "$MOCK_GIT_REPO" commit -q -m "chore(release): bump"
+	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "${2:-chore(release): bump}"
 }
 
 @test "create-tag: skips a same-version tag on an ancestor of HEAD" {
@@ -154,7 +155,102 @@ commit_cargo_version() {
 
 	VERSION="1.2.3" run run_create_tag
 	assert_failure
-	assert_output --partial "the versions differ"
+	assert_output --partial "unresolved at HEAD"
+}
+
+@test "create-tag: fails when HEAD releases another version" {
+	release_then_advance "chore(release): version 1.2.3"
+	add_commit "chore(release): version 1.3.0"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "1.3.0 at HEAD, 1.2.3 requested"
+}
+
+@test "create-tag: fails on an explicit VERSION when HEAD is not a release commit" {
+	release_then_advance "chore(release): version 1.2.3"
+	add_commit "feat: next feature"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "unresolved at HEAD"
+}
+
+@test "create-tag: fails when the tag commit subject extends the version" {
+	local suffix
+	for suffix in ".1" "rc1" "+build.1"; do
+		git -C "$MOCK_GIT_REPO" tag -d v1.2.3 >/dev/null 2>&1 || true
+		release_then_advance "chore(release): version 1.2.3${suffix}"
+
+		VERSION="1.2.3" run run_create_tag
+		assert_failure
+		assert_output --partial "unresolved at the tag commit"
+	done
+}
+
+@test "create-tag: fails when the HEAD subject extends the version" {
+	release_then_advance "chore(release): version 1.2.3"
+	local suffix
+	for suffix in ".1" "rc1"; do
+		add_commit "chore(release): version 1.2.3${suffix}"
+
+		VERSION="1.2.3" run run_create_tag
+		assert_failure
+		assert_output --partial "unresolved at HEAD"
+	done
+}
+
+@test "create-tag: accepts a prerelease mentioned later in the subject" {
+	release_then_advance "chore(release): version 1.2.3 (supersedes 1.2.3-rc.1)"
+	add_commit "chore(release): version 1.2.3 (supersedes 1.2.3-rc.1)"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_success
+	assert_output --partial "already-released=true"
+}
+
+@test "create-tag: accepts the prepare release subject" {
+	release_then_advance "chore(release): prepare v1.2.3 (#7)"
+	add_commit "chore(release): prepare v1.2.3"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_success
+	assert_output --partial "already-released=true"
+}
+
+@test "create-tag: skips a lightweight tag on an ancestor of HEAD" {
+	add_commit "chore(release): version 1.2.3"
+	tag_mock_repo "v1.2.3"
+	local tagged_sha
+	tagged_sha=$(git -C "$MOCK_GIT_REPO" rev-parse HEAD)
+	add_commit "chore(release): version 1.2.3 (#9)"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_success
+	assert_output --partial "already-released=true"
+	assert_file_contains "$GITHUB_OUTPUT" "tag-sha=${tagged_sha}"
+	assert_file_contains "$GITHUB_OUTPUT" "commit-sha=${tagged_sha}"
+}
+
+@test "create-tag: fails on a tag that does not point to a commit" {
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "tree" "HEAD^{tree}"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "does not point to a commit"
+}
+
+@test "create-tag: fails closed in a shallow clone" {
+	release_then_advance "chore(release): version 1.2.3"
+	local shallow="${BATS_TEST_TMPDIR}/shallow"
+	git clone -q --depth 1 "file://${MOCK_GIT_REPO}" "$shallow"
+	git -C "$shallow" fetch -q --depth 1 origin "refs/tags/v1.2.3:refs/tags/v1.2.3"
+	MOCK_GIT_REPO="$shallow"
+
+	VERSION="1.2.3" run run_create_tag
+	assert_failure
+	assert_output --partial "ancestry cannot be determined"
+	refute_output --partial "already-released=true"
 }
 
 @test "create-tag: cargo source skips when the tag commit has the same version" {
@@ -175,6 +271,26 @@ commit_cargo_version() {
 	VERSION="1.2.3" VERSION_SOURCE="cargo" run run_create_tag
 	assert_failure
 	assert_output --partial "the versions differ: 1.2.2 at the tag commit"
+}
+
+@test "create-tag: cargo source fails when HEAD has another version" {
+	commit_cargo_version "1.2.3"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	commit_cargo_version "1.3.0" "chore(release): version 1.2.3"
+
+	VERSION="1.2.3" VERSION_SOURCE="cargo" run run_create_tag
+	assert_failure
+	assert_output --partial "1.3.0 at HEAD, 1.2.3 requested"
+}
+
+@test "create-tag: cargo source ignores the commit subject" {
+	commit_cargo_version "1.2.3" "chore(release): version 1.2.3-rc.1"
+	git -C "$MOCK_GIT_REPO" tag -a v1.2.3 -m "existing"
+	add_commit "chore(release): drop 1.2.3-rc.1"
+
+	VERSION="1.2.3" VERSION_SOURCE="cargo" run run_create_tag
+	assert_success
+	assert_output --partial "already-released=true"
 }
 
 @test "create-tag: uses custom MESSAGE for tag annotation" {

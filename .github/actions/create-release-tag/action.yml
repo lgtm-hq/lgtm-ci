@@ -41,8 +41,8 @@ outputs:
     value: ${{ steps.tag.outputs.version }}
   already-released:
     description: >-
-      true when the tag already marks this version on an ancestor of HEAD, so
-      nothing was tagged or pushed
+      true when the tag is already on an ancestor of HEAD and both commits
+      release this version, so nothing was tagged or pushed
     value: ${{ steps.tag.outputs.already-released }}
 
 runs:

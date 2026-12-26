@@ -7,13 +7,14 @@ See [live release state](release-state.md) for duplicate PRs and recovery,
 [failure reporting](release-reporting.md) for alerts.
 
 **Existing release tag.** `reusable-release-auto-tag` reuses a tag on the run's
-own commit (a re-run). A tag on an ancestor of that commit that resolves to the
-same version there is already released (#910): the job succeeds with a summary
-and creates no tag, GitHub release or floating tag. If that release is missing
-one of them, re-run the workflow run of the tagged commit. A tag outside the
-commit's history, or one whose commit resolves to another or no version, fails
-the job. With `skip-if-unchanged: true`, an existing tag still skips the tagging
-step before any of these checks.
+own commit (a re-run). A tag on an ancestor of that commit is already released
+(#910) when both the tagged commit and the run's commit resolve to the tag's
+version through `version-source`, also when `version` is passed: the job succeeds
+with a summary and creates no tag, GitHub release or floating tag. If that
+release is missing one of them, re-run the workflow run of the tagged commit. A
+tag outside the commit's history, or either commit resolving to another or no
+version, fails the job. With `skip-if-unchanged: true`, an existing tag still
+skips the tagging step before any of these checks.
 
 `reusable-release-auto-tag` uses **two** lgtm-ci checkouts:
 

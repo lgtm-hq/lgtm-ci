@@ -15,9 +15,10 @@
 #
 # Outputs: tag-name, tag-sha, commit-sha, version, already-released
 #
-# A tag that exists on an ancestor of HEAD and resolves to VERSION there is
-# already released (#910): nothing is tagged or pushed, already-released is
-# true and commit-sha is the tag's commit. Any other existing tag off HEAD fails.
+# A tag on an ancestor of HEAD is already released (#910) when both the tag
+# commit and HEAD resolve to VERSION: nothing is tagged or pushed,
+# already-released is true and commit-sha is the tag's commit. Any other existing
+# tag off HEAD fails. Ancestry needs full history (fetch-depth: 0).
 
 set -euo pipefail
 
@@ -52,7 +53,7 @@ TAG_NAME="${TAG_PREFIX}${CLEAN_VERSION}"
 
 # Print the version VERSION_SOURCE resolves at a commit, or fail.
 version_at_commit() {
-	local commit="$1" subject manifest resolved status=0
+	local commit="$1" subject manifest resolved rest status=0
 	case "$VERSION_SOURCE" in
 	cargo)
 		manifest=$(mktemp)
@@ -67,8 +68,12 @@ version_at_commit() {
 		[[ -n "$subject" ]] || return 1
 		resolved=$(env -u GITHUB_OUTPUT COMMIT_MESSAGE="$subject" \
 			"$RELEASE_SCRIPT_DIR/extract-version-from-commit.sh" | sed -n 's/^version=//p') || return 1
-		# The resolver drops a -pre or +build suffix: that is another version.
-		[[ "$subject" != *"${resolved}-"* && "$subject" != *"${resolved}+"* ]] || return 1
+		# The resolver truncates a longer version (1.2.3-rc.1, 1.2.3.1, 1.2.3rc1),
+		# so the match must end the subject or be followed by whitespace.
+		rest="${subject#"chore(release): version ${resolved}"}"
+		[[ "$rest" != "$subject" ]] ||
+			rest="${subject#"chore(release): prepare v${resolved}"}"
+		[[ -z "$rest" || "$rest" == [[:space:]]* ]] || return 1
 		;;
 	*) return 1 ;;
 	esac
@@ -91,20 +96,25 @@ set_tag_outputs() {
 
 # Exit 0 when the existing tag is an ancestor release of VERSION, else exit 1.
 skip_if_already_released() {
-	local tag_commit="$1" head_commit="$2" tag_version head_subject message
+	local tag_commit="$1" head_commit="$2" tag_version head_version message status=0
 	local exists="Tag $TAG_NAME already exists at $tag_commit but HEAD is $head_commit"
 
-	if ! git merge-base --is-ancestor "$tag_commit" "$head_commit"; then
-		log_error "$exists, and the tag commit is not an ancestor of HEAD"
+	git merge-base --is-ancestor "$tag_commit" "$head_commit" || status=$?
+	if ((status != 0)); then
+		# A shallow clone answers 1 for a real ancestor beyond its boundary.
+		if ((status == 1)) && [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
+			log_error "$exists, and the tag commit is not an ancestor of HEAD"
+		else
+			log_error "$exists, and ancestry cannot be determined (git merge-base" \
+				"exit $status; shallow clone or missing history, use fetch-depth: 0)"
+		fi
 		exit 1
 	fi
 	tag_version=$(version_at_commit "$tag_commit") || tag_version="unresolved"
-	head_subject=$(git log -1 --format='%s' "$head_commit")
-	if [[ "$tag_version" != "$CLEAN_VERSION" ||
-		"$head_subject" == "chore(release): "*"${CLEAN_VERSION}-"* ||
-		"$head_subject" == "chore(release): "*"${CLEAN_VERSION}+"* ]]; then
+	head_version=$(version_at_commit "$head_commit") || head_version="unresolved"
+	if [[ "$tag_version" != "$CLEAN_VERSION" || "$head_version" != "$CLEAN_VERSION" ]]; then
 		log_error "$exists, and the versions differ:" \
-			"$tag_version at the tag commit, $CLEAN_VERSION requested ($head_subject)"
+			"$tag_version at the tag commit, $head_version at HEAD, $CLEAN_VERSION requested"
 		exit 1
 	fi
 
@@ -124,7 +134,10 @@ log_info "Creating tag: $TAG_NAME"
 # job, not a collision — skip creation so the job can converge (idempotent).
 TAG_EXISTS=false
 if git rev-parse --verify --quiet "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
-	EXISTING_COMMIT=$(git rev-parse "${TAG_NAME}^{}")
+	if ! EXISTING_COMMIT=$(git rev-parse --verify --quiet "refs/tags/${TAG_NAME}^{commit}"); then
+		log_error "Tag $TAG_NAME already exists but does not point to a commit"
+		exit 1
+	fi
 	HEAD_COMMIT=$(git rev-parse HEAD)
 	if [[ "$EXISTING_COMMIT" == "$HEAD_COMMIT" ]]; then
 		log_info "Tag $TAG_NAME already exists at $EXISTING_COMMIT; skipping creation"

@@ -962,10 +962,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           PUSH: "true"
-          # As "Resolve version": an existing tag's commit must resolve to
-          # the same version, or the step fails (#910).
-          VERSION_SOURCE: >-
-            ${{ inputs.version != '' && 'commit' || inputs.version-source }}
+          # An existing tag off HEAD: its commit and HEAD must both resolve to
+          # VERSION through this source, or the step fails (#910).
+          VERSION_SOURCE: ${{ inputs.version-source }}
           VERSION_FILE: ${{ inputs.version-file }}
         run: .lgtm-ci-tooling/scripts/ci/release/create-tag.sh
       - name: Recheck harden-runner agent before Create GitHub release

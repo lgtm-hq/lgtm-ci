@@ -4,6 +4,16 @@
 
 load "../../helpers/common"
 
+# Succeed when the step named $2 in workflow $1 has a line containing $3.
+step_contains() {
+	awk -v name="      - name: $2" -v text="$3" '
+		$0 == name { inside = 1; next }
+		inside && /^      - name:/ { exit }
+		inside && index($0, text) { found = 1 }
+		END { exit !found }
+	' "$1"
+}
+
 @test "reusable-release-auto-tag: defines cargo version-source inputs" {
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
 
@@ -34,13 +44,25 @@ load "../../helpers/common"
 	run grep -cF "$gate" "$workflow"
 	assert_output "5"
 	local step
-	for step in "Create GitHub release" "Update floating tag" "Release summary"; do
-		run awk -v name="      - name: ${step}" -v gate="$gate" '
-			$0 == name { inside = 1; next }
-			inside && /^      - name:/ { exit }
-			inside && index($0, gate) { found = 1 }
-			END { exit !found }
-		' "$workflow"
+	for step in \
+		"Recheck harden-runner agent before Create GitHub release" \
+		"Create GitHub release" \
+		"Recheck harden-runner agent before Update floating tag" \
+		"Update floating tag" \
+		"Release summary"; do
+		run step_contains "$workflow" "$step" "$gate"
+		assert_success
+	done
+}
+
+@test "reusable-release-auto-tag: create-tag resolves through version-source" {
+	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
+	local line
+	# shellcheck disable=SC2016 # literal workflow expressions
+	for line in \
+		'VERSION_SOURCE: ${{ inputs.version-source }}' \
+		'VERSION_FILE: ${{ inputs.version-file }}'; do
+		run step_contains "$workflow" "Create release tag" "$line"
 		assert_success
 	done
 }
