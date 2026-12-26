@@ -35,7 +35,7 @@ _cosign_exhausted_log() {
 
 @test "rerun-on-infra-failure: non-numeric RUN_ATTEMPT fails with a clear error" {
 	export RUN_ATTEMPT="not-a-number"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::RUN_ATTEMPT must be a non-negative integer (got 'not-a-number')"
@@ -44,7 +44,7 @@ _cosign_exhausted_log() {
 
 @test "rerun-on-infra-failure: non-numeric MAX_RERUNS fails with a clear error" {
 	export MAX_RERUNS="one"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::MAX_RERUNS must be a non-negative integer (got 'one')"
@@ -53,7 +53,7 @@ _cosign_exhausted_log() {
 
 @test "rerun-on-infra-failure: negative RUN_ATTEMPT fails validation" {
 	export RUN_ATTEMPT="-1"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "RUN_ATTEMPT must be a non-negative integer"
@@ -62,7 +62,7 @@ _cosign_exhausted_log() {
 
 @test "rerun-on-infra-failure: non-numeric LOG_FETCH_ATTEMPTS fails with a clear error" {
 	export LOG_FETCH_ATTEMPTS="lots"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_FETCH_ATTEMPTS must be a positive integer (got 'lots')"
@@ -74,7 +74,7 @@ _cosign_exhausted_log() {
 	# Zero attempts would silently disable the log inspection the safety net is
 	# built on, so it is a typo, not a valid opt-out.
 	export LOG_FETCH_ATTEMPTS="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_FETCH_ATTEMPTS must be a positive integer (got '0')"
@@ -84,7 +84,7 @@ _cosign_exhausted_log() {
 
 @test "rerun-on-infra-failure: non-numeric LOG_FETCH_DELAY fails with a clear error" {
 	export LOG_FETCH_DELAY="5s"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_FETCH_DELAY must be a non-negative integer (got '5s')"
@@ -97,7 +97,8 @@ _cosign_exhausted_log() {
 # =============================================================================
 
 @test "rerun-on-infra-failure: 'Failed to resolve action download info' triggers rerun" {
-	_mock_gh "job: Failed to resolve action download info. Error: Service Unavailable"
+	_mock_gh "Failed to resolve action download info. Error: Service Unavailable"
+	_agent_jobs 0 "$(_job_json test "Set up job=failure" "Run tests=skipped")"
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "::notice::"
@@ -146,6 +147,7 @@ _cosign_exhausted_log() {
 	# No SIGNATURES input: the marker must be a built-in, otherwise a flake that
 	# outlived the in-step retry leaves the run failed for a human.
 	_mock_gh "$(_cosign_exhausted_log "fetching ambient OIDC credentials")"
+	_agent_jobs 0 "$(_job_json "publish / Publish" "Sign artifacts=failure")"
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "fetching ambient OIDC credentials"
@@ -163,6 +165,7 @@ _cosign_exhausted_log() {
 	while IFS= read -r marker; do
 		[[ -z "$marker" ]] && continue
 		_mock_gh "$(_cosign_exhausted_log "$marker")"
+		_agent_jobs 0 "$(_job_json "publish / Publish" "Sign artifacts=failure")"
 		run bash "$SCRIPT"
 		assert_success
 		assert_output --partial "$marker"
@@ -241,7 +244,7 @@ ${job}##[error]Process completed with exit code 1."
 # =============================================================================
 
 @test "rerun-on-infra-failure: rerun targets only failed jobs of the run" {
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_success
 	run cat "$RERUN_CALLS"
@@ -269,7 +272,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: RUN_ATTEMPT above MAX_RERUNS skips without fetching logs" {
 	export RUN_ATTEMPT="2"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	_mock_sleep
 	run bash "$SCRIPT"
 	assert_success
@@ -282,7 +285,7 @@ ${job}##[error]Process completed with exit code 1."
 @test "rerun-on-infra-failure: raised MAX_RERUNS allows a second attempt" {
 	export RUN_ATTEMPT="2"
 	export MAX_RERUNS="2"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_success
 	run grep -c -- "--failed" "$RERUN_CALLS"
@@ -329,7 +332,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: defaults still match when SIGNATURES is set" {
 	export SIGNATURES="No space left on device"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_success
 	run grep -c -- "--failed" "$RERUN_CALLS"
@@ -344,18 +347,45 @@ ${job}##[error]Process completed with exit code 1."
 	[ ! -s "$RERUN_CALLS" ]
 }
 
+@test "rerun-on-infra-failure: a tabbed SIGNATURES entry counts only in that failed step" {
+	export SIGNATURES=$'Run tests\tregistry flake'
+	_mock_gh "a registry flake"
+	_agent_jobs 0 "$(_job_json test "Set up job=success" "Lint=failure")"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+
+	_agent_jobs 0 "$(_job_json test "Set up job=success" "Run tests=failure")"
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c -- "--failed" "$RERUN_CALLS"
+	assert_output "1"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'`registry flake (job 7 "test", step "Run tests", rule caller-step)`'
+}
+
+@test "rerun-on-infra-failure: a backtick in a job name cannot close the summary code span" {
+	_mock_gh $'te`st\tUNKNOWN STEP\tlost communication with the server'
+	_agent_jobs 0 "$(_job_json 'te`st' "Set up job=success" "Run tests=cancelled")"
+	run bash "$SCRIPT"
+	assert_success
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'``lost communication with the server (job 7 "te`st", no failed step, interrupted step "Run tests", rule runner-loss)``'
+}
+
 # =============================================================================
 # Step summary on rerun
 # =============================================================================
 
 @test "rerun-on-infra-failure: writes a step summary naming the signature" {
 	_mock_gh "Failed to resolve action download info"
+	_agent_jobs 0 "$(_job_json test "Set up job=failure" "Run tests=skipped")"
 	run bash "$SCRIPT"
 	assert_success
 	run grep -c "Auto re-run on infra failure" "$GITHUB_STEP_SUMMARY"
 	assert_output "1"
-	run grep -c "Failed to resolve action download info" "$GITHUB_STEP_SUMMARY"
-	assert_output "1"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'Failed to resolve action download info (job 7 "test", step "Set up job", rule set-up-job)'
 }
 
 # =============================================================================
@@ -419,7 +449,7 @@ ${job}##[error]Process completed with exit code 1."
 }
 
 @test "rerun-on-infra-failure: matching logs on the first attempt never sleep" {
-	_mock_gh_attempts "0:Failed to resolve action download info"
+	_mock_gh_attempts "0:lost communication with the server"
 	_mock_sleep
 	run bash "$SCRIPT"
 	assert_success
@@ -515,7 +545,7 @@ ${job}##[error]Process completed with exit code 1."
 @test "rerun-on-infra-failure: LOG_FETCH_DELAY controls the backoff passed to sleep" {
 	export LOG_FETCH_ATTEMPTS="2"
 	export LOG_FETCH_DELAY="7"
-	_mock_gh_attempts "0:" "0:Failed to resolve action download info"
+	_mock_gh_attempts "0:" "0:lost communication with the server"
 	_mock_sleep
 	run bash "$SCRIPT"
 	assert_success
@@ -539,7 +569,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric GH_CMD_TIMEOUT fails with a clear error" {
 	export GH_CMD_TIMEOUT="90s"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::GH_CMD_TIMEOUT must be a positive integer (got '90s')"
@@ -551,7 +581,7 @@ ${job}##[error]Process completed with exit code 1."
 	# coreutils reads `timeout 0` as "no limit", which is precisely the
 	# unbounded call this guard exists to forbid.
 	export GH_CMD_TIMEOUT="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::GH_CMD_TIMEOUT must be a positive integer (got '0')"
@@ -560,7 +590,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric LOG_FETCH_DEADLINE fails with a clear error" {
 	export LOG_FETCH_DEADLINE="3m"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_FETCH_DEADLINE must be a positive integer (got '3m')"
@@ -569,7 +599,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: LOG_FETCH_DEADLINE of zero is rejected" {
 	export LOG_FETCH_DEADLINE="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_FETCH_DEADLINE must be a positive integer (got '0')"
@@ -577,7 +607,7 @@ ${job}##[error]Process completed with exit code 1."
 }
 
 @test "rerun-on-infra-failure: a rerun that errors is reported, not a silent success" {
-	_mock_gh "Failed to resolve action download info" "0" "1"
+	_mock_gh "lost communication with the server" "0" "1"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "gh run rerun exited 1"
@@ -593,7 +623,18 @@ ${job}##[error]Process completed with exit code 1."
 	_mock_gh "irrelevant"
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "rerun-on-infra-failure: starting (run=${RUN_ID} attempt=not-a-number)"
+	assert_output --partial "rerun-on-infra-failure: starting (run=${RUN_ID} attempt=<invalid>)"
+}
+
+@test "rerun-on-infra-failure: the startup line never echoes a non-numeric input" {
+	export RUN_ID=$'1\n::warning::from-run-id'
+	export RUN_ATTEMPT=$'1\n::warning::from-attempt'
+	_mock_gh "irrelevant"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_line "[INFO] rerun-on-infra-failure: starting (run=<invalid> attempt=<invalid>)"
+	# No injected value may start a line of its own.
+	refute_output --partial $'\n::warning::'
 }
 
 @test "rerun-on-infra-failure: logs the phase and payload size it is working on" {
@@ -608,7 +649,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric WATCHDOG_DEADLINE fails with a clear error" {
 	export WATCHDOG_DEADLINE="soon"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::WATCHDOG_DEADLINE must be a positive integer (got 'soon')"
@@ -619,7 +660,7 @@ ${job}##[error]Process completed with exit code 1."
 @test "rerun-on-infra-failure: WATCHDOG_DEADLINE of zero is rejected" {
 	# Zero would mean "expired before starting", disabling the safety net.
 	export WATCHDOG_DEADLINE="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "WATCHDOG_DEADLINE must be a positive integer"
@@ -628,7 +669,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric LOG_PROBE_TIME_BUDGET fails with a clear error" {
 	export LOG_PROBE_TIME_BUDGET="a minute"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_TIME_BUDGET must be a positive integer (got 'a minute')"
@@ -637,7 +678,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: LOG_PROBE_TIME_BUDGET of zero is rejected" {
 	export LOG_PROBE_TIME_BUDGET="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_TIME_BUDGET must be a positive integer (got '0')"
@@ -646,7 +687,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric LOG_PROBE_CMD_TIMEOUT fails with a clear error" {
 	export LOG_PROBE_CMD_TIMEOUT="quick"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_CMD_TIMEOUT must be a positive integer (got 'quick')"
@@ -655,7 +696,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: LOG_PROBE_CMD_TIMEOUT of zero is rejected" {
 	export LOG_PROBE_CMD_TIMEOUT="0"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_CMD_TIMEOUT must be a positive integer (got '0')"
@@ -664,7 +705,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric LOG_PROBE_MAX_JOBS fails with a clear error" {
 	export LOG_PROBE_MAX_JOBS="five"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_MAX_JOBS must be a non-negative integer (got 'five')"
@@ -673,7 +714,7 @@ ${job}##[error]Process completed with exit code 1."
 
 @test "rerun-on-infra-failure: non-numeric LOG_PROBE_MAX_CALLS fails with a clear error" {
 	export LOG_PROBE_MAX_CALLS="lots"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "::error::LOG_PROBE_MAX_CALLS must be a non-negative integer (got 'lots')"
@@ -899,4 +940,87 @@ ${job}##[error]Process completed with exit code 1."
 	run bash "$SCRIPT"
 	assert_success
 	[ ! -s "$RERUN_CALLS" ]
+}
+
+# =============================================================================
+# The failed job's shape must agree with the signature (#1617)
+# =============================================================================
+
+@test "rerun-on-infra-failure: a failed step that prints a signature is not re-run, and the summary says why" {
+	_mock_gh "lost communication with the server"
+	_agent_jobs 0 "$(_job_json test "Set up job=success" "Run tests=failure")"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "no failed job's shape agrees with it"
+}
+
+@test "rerun-on-infra-failure: a runner loss is re-run and the summary names job, step and rule" {
+	_mock_gh "lost communication with the server"
+	run bash "$SCRIPT"
+	assert_success
+	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'(job 7 "test", no failed step, interrupted step "Run tests", rule runner-loss)'
+}
+
+@test "rerun-on-infra-failure: a signature whose jobs cannot be listed is inconclusive" {
+	_mock_gh "lost communication with the server"
+	_agent_jobs 1
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+	assert_output --partial "::warning::Could not judge the failed jobs"
+	assert_output --partial "the failed jobs could not be listed"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "Inconclusive: the signature"
+}
+
+@test "rerun-on-infra-failure: a job listing with nothing to judge is inconclusive" {
+	local listing
+	for listing in "" "not json" '{"id":7,"name":"test","conclusion":"cancelled","steps":[]}'; do
+		_mock_gh "lost communication with the server"
+		_agent_jobs 0 "$listing"
+		: >"$GITHUB_STEP_SUMMARY"
+		run bash "$SCRIPT"
+		assert_success
+		[ ! -s "$RERUN_CALLS" ]
+		assert_output --partial "::warning::Could not judge the failed jobs"
+		refute_output --partial "No infra signature matched"
+		assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "Inconclusive: the signature"
+		run grep -c "The failure looks real" "$GITHUB_STEP_SUMMARY"
+		assert_output 0
+	done
+}
+
+# The runner reads `##[cmd]` anywhere in a log line, except in a line that is
+# itself a `::cmd::` annotation, which it reads as that command instead.
+_refute_legacy_command() {
+	run grep -c '##\[error\]boom' <<<"$(grep -v '^::' <<<"$1")"
+	assert_output 0
+}
+
+@test "rerun-on-infra-failure: a job or step name cannot smuggle a ##[ command into the log" {
+	local job='test ##[error]boom' step='Run ##[error]boom' transcript
+	_mock_gh "${job}	UNKNOWN STEP	lost communication with the server"
+	_agent_jobs 0 "$(_job_json "$job" "Set up job=success" "${step}=cancelled")"
+	_failed_jobs 0 "7	${job}	3"
+	run bash "$SCRIPT"
+	assert_success
+	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
+	transcript="$output"
+	assert_output --partial 'lost communication with the server (job 7 "test # #[error]boom"'
+	assert_output --partial 'interrupted step "Run # #[error]boom"'
+	_refute_legacy_command "$transcript"
+	# The step summary keeps the names as they are.
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "$job"
+}
+
+@test "rerun-on-infra-failure: a protected job's name cannot smuggle a ##[ command into the log" {
+	_mock_gh "lost communication with the server"
+	_failed_jobs 0 "7	publish ##[error]boom	3"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+	assert_output --partial 'publish # #[error]boom'
+	_refute_legacy_command "$output"
 }

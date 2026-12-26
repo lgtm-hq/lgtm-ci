@@ -16,7 +16,9 @@
 #   RUN_ATTEMPT       - Attempt number of the failed run (required)
 #   MAX_RERUNS        - Maximum automatic re-runs per run (default: 1)
 #   SIGNATURES        - Extra newline-separated log signatures appended to the
-#                       built-in defaults (optional)
+#                       built-in defaults (optional). "<step name><TAB><text>"
+#                       counts when that step is a job's first failed step;
+#                       plain text only in a failed job with no failed step
 #   PROTECTED_WORKFLOWS - Newline- or comma-separated workflow files (basename
 #                       or .github/workflows path) or workflow names whose runs
 #                       are never re-run automatically, because their jobs have
@@ -84,9 +86,14 @@ exec </dev/null
 # unlocalisable from the log alone; this line makes "the script never started"
 # distinguishable from "the script started and stopped somewhere". Written with
 # a raw printf because log.sh is not sourced yet, and to stderr because bash
-# writes builtin output straight through without buffering it.
+# writes builtin output straight through without buffering it. Only digits are
+# echoed: any other value could carry a runner command into the log.
+startup_run="${RUN_ID:-<unset>}"
+startup_attempt="${RUN_ATTEMPT:-<unset>}"
+[[ -z "${RUN_ID:-}" || "$RUN_ID" =~ ^[0-9]+$ ]] || startup_run="<invalid>"
+[[ -z "${RUN_ATTEMPT:-}" || "$RUN_ATTEMPT" =~ ^[0-9]+$ ]] || startup_attempt="<invalid>"
 printf '[INFO] rerun-on-infra-failure: starting (run=%s attempt=%s)\n' \
-	"${RUN_ID:-<unset>}" "${RUN_ATTEMPT:-<unset>}" >&2
+	"$startup_run" "$startup_attempt" >&2
 
 : "${RUN_ID:?RUN_ID is required}"
 : "${RUN_ATTEMPT:?RUN_ATTEMPT is required}"
@@ -695,12 +702,21 @@ fetch_failed_logs_with_retry() {
 	return 1
 }
 
-# Print the first signature found in the logs on stdin; return 1 when none
-# match. Delegates to the shared lib; see infra_match_signature for why
-# matching stays case-sensitive (#719).
-match_signature() {
-	local logs="$1"
-	infra_match_signature "$logs"
+# The failed jobs of this attempt as JSON objects, one per line, fetched once
+# and cached: a signature is judged against its job's shape (#1617), and the
+# harden-runner agent check reads the same listing.
+FAILED_JOB_OBJECTS=""
+FAILED_JOB_OBJECTS_STATUS=""
+
+fetch_failed_job_objects() {
+	local status=0
+	if [[ -z "$FAILED_JOB_OBJECTS_STATUS" ]]; then
+		FAILED_JOB_OBJECTS="$(gh_bounded api \
+			"repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
+			--paginate --jq "$INFRA_FAILED_JOBS_JQ")" || status=$?
+		FAILED_JOB_OBJECTS_STATUS=$status
+	fi
+	return "$FAILED_JOB_OBJECTS_STATUS"
 }
 
 # =============================================================================
@@ -913,22 +929,22 @@ check_runner_acquisition() {
 # Print a description naming the job, the step and the rule; return 1 when no
 # job qualifies.
 check_harden_runner_agent() {
-	local jobs job shape after matrix id name messages cause log evidence
+	local job shape after matrix id name messages cause log evidence
 	local examined=0 unexamined=0 status=0
 	((AGENT_CHECK_MAX_JOBS > 0)) || return 1
 	if [[ "$RUN_ATTEMPT" != 1 ]]; then
 		log_info "Run ${RUN_ID} is on attempt ${RUN_ATTEMPT}; the harden-runner agent start-up rule re-runs attempt 1 only"
 		return 1
 	fi
-	jobs="$(gh_bounded api \
-		"repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
-		--paginate --jq '.jobs[] | select(.conclusion == "failure") | tojson')" || status=$?
+	fetch_failed_job_objects || status=$?
 	if ((status != 0)); then
 		log_warn "Listing the failed jobs of run ${RUN_ID} for the harden-runner agent check exited ${status}"
 		return 1
 	fi
 	while IFS= read -r job; do
 		[[ -n "$job" ]] || continue
+		# The listing also holds timed_out and other logged jobs (#1617).
+		jq -e '.conclusion == "failure"' <<<"$job" >/dev/null 2>&1 || continue
 		shape="$(infra_harden_runner_shape <<<"$job")" || continue
 		IFS=$'\t' read -r _ after matrix <<<"$shape"
 		id="$(jq -r '.id | numbers' <<<"$job" 2>/dev/null)" || continue
@@ -964,7 +980,7 @@ check_harden_runner_agent() {
 				"$id" "$name" "$INFRA_HR_VERIFY_STEP" "$INFRA_HR_STARTUP_MESSAGE" "$evidence"
 		fi
 		return 0
-	done <<<"$jobs"
+	done <<<"$FAILED_JOB_OBJECTS"
 	if ((unexamined > 0)); then
 		log_warn "The harden-runner agent check of run ${RUN_ID} read ${examined} job(s) (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}) and left ${unexamined} more failed job(s) with the agent-failure shape unexamined; none of those was re-run"
 		github_annotation "::warning::harden-runner agent check: ${unexamined} failed job(s) with the agent-failure shape were not examined (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}); a transient agent failure among them was not re-run" >&2
@@ -1112,7 +1128,7 @@ check_current_head() {
 		github_annotation "::notice::Run ${RUN_ID} is for superseded commit ${head_sha:0:12} (its ${kind} is now at ${tip:0:12}); not re-running"
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
-		add_github_summary "Superseded: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but the run is for commit \`${head_sha}\` and ${kind} $(md_code "$branch") (${head_repo}) is now at \`${tip}\`. A re-run would test a commit that is no longer the head and could cancel the current commit's run in the same concurrency group, so the failed jobs were **not** re-run."
+		add_github_summary "Superseded: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but the run is for commit \`${head_sha}\` and ${kind} $(md_code "$branch") (${head_repo}) is now at \`${tip}\`. A re-run would test a commit that is no longer the head and could cancel the current commit's run in the same concurrency group, so the failed jobs were **not** re-run."
 		return 1
 	fi
 	log_info "Run ${RUN_ID} is for the current commit of ${kind} ${branch} in ${head_repo} (${head_sha})"
@@ -1165,7 +1181,7 @@ head_unknown() {
 	github_annotation "::warning::Could not tell whether run ${RUN_ID} is for the current head (${reason}); the failed jobs were not re-run"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
+	add_github_summary "Inconclusive: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
 }
 
 # =============================================================================
@@ -1198,7 +1214,7 @@ skip_rerun() {
 	github_annotation "::notice::Run ${RUN_ID} ${note}; not re-running"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Skipped, the run ${note}: matched transient infra signature \`${matched}\` in run ${RUN_ID} attempt ${RUN_ATTEMPT}, but ${detail}. This job did **not** request a re-run."
+	add_github_summary "Skipped, the run ${note}: matched transient infra signature $(md_code "$matched") in run ${RUN_ID} attempt ${RUN_ATTEMPT}, but ${detail}. This job did **not** request a re-run."
 }
 
 # Return 0 when the run is still as the verdict found it; return 1, having
@@ -1214,7 +1230,7 @@ check_live_state() {
 		github_annotation "::warning::Could not read the live state of run ${RUN_ID} (gh exit ${status}); the failed jobs were not re-run"
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
-		add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not read its live state (\`gh api\` exited ${status}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still failed."
+		add_github_summary "Inconclusive: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but could not read its live state (\`gh api\` exited ${status}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still failed."
 		return 1
 	fi
 	if ((attempt > MAX_RERUNS)); then
@@ -1257,16 +1273,16 @@ perform_rerun() {
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
 		if ((rerun_status == TIMEOUT_EXIT_STATUS)); then
-			add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exceeded \`GH_CMD_TIMEOUT=${GH_CMD_TIMEOUT}\`s and was killed. The failed jobs were **not** re-run — press re-run manually."
+			add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exceeded \`GH_CMD_TIMEOUT=${GH_CMD_TIMEOUT}\`s and was killed. The failed jobs were **not** re-run — press re-run manually."
 			die "Timed out re-running failed jobs of run ${RUN_ID} after ${GH_CMD_TIMEOUT}s"
 		fi
-		add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exited ${rerun_status}. The failed jobs were **not** re-run — press re-run manually."
+		add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exited ${rerun_status}. The failed jobs were **not** re-run — press re-run manually."
 		die "Failed to re-run failed jobs of run ${RUN_ID}: gh run rerun exited ${rerun_status}"
 	fi
 	github_annotation "::notice::Re-ran failed jobs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}): matched infra signature '${matched}'"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}); re-ran the failed jobs."
+	add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}); re-ran the failed jobs."
 	log_success "Re-ran failed jobs of run ${RUN_ID}"
 }
 
@@ -1342,27 +1358,50 @@ evaluate_and_rerun() {
 	fi
 
 	log_phase "Matching infra signatures against ${#FETCHED_LOGS} bytes of failed-job logs for run ${RUN_ID}"
-	if ! matched="$(match_signature "$FETCHED_LOGS")"; then
-		# The log may belong to a different failed job than the one that was
-		# never acquired: a matrix can lose one runner while another job fails
-		# for real. The acquisition check reads annotations, not logs, so it
-		# still applies here (#967).
-		if matched="$(check_runner_acquisition)"; then
-			perform_rerun "$matched"
-			return 0
+	# A signature string counts only in a failed job whose shape agrees (#1617).
+	local mentioned="" unjudged="" status=0
+	if mentioned="$(infra_mentioned_signature "$FETCHED_LOGS")"; then
+		fetch_failed_job_objects || status=$?
+		if ((status != 0)); then
+			unjudged="the failed jobs could not be listed (\`gh api\` exited ${status})"
+		else
+			matched="$(infra_match_signature "$FETCHED_LOGS" "$FAILED_JOB_OBJECTS")" || status=$?
+			if ((status == 0)); then
+				perform_rerun "$matched"
+				return 0
+			fi
+			# 2: the listing answered, but with nothing to judge.
+			((status != 2)) || unjudged="the job listing was unreadable or named no failed job"
 		fi
-		if matched="$(check_harden_runner_agent)"; then
-			perform_rerun "$matched"
-			return 0
-		fi
-		log_info "No infra signature matched in failed-job logs of run ${RUN_ID}; not re-running"
-		add_github_summary "## Auto re-run on infra failure"
-		add_github_summary ""
-		add_github_summary "No infra signature matched in the failed-job logs of run ${RUN_ID}; not re-running. The failure looks real — investigate it."
-		return 0
 	fi
 
-	perform_rerun "$matched"
+	# The log may belong to a different failed job than the one that was
+	# never acquired: a matrix can lose one runner while another job fails
+	# for real. The acquisition check reads annotations, not logs, so it
+	# still applies here (#967).
+	if matched="$(check_runner_acquisition)"; then
+		perform_rerun "$matched"
+		return 0
+	fi
+	if matched="$(check_harden_runner_agent)"; then
+		perform_rerun "$matched"
+		return 0
+	fi
+	add_github_summary "## Auto re-run on infra failure"
+	add_github_summary ""
+	if [[ -n "$unjudged" ]]; then
+		log_warn "Cannot judge the failed jobs of run ${RUN_ID}: ${unjudged}; inconclusive, not re-running"
+		github_annotation "::warning::Could not judge the failed jobs of run ${RUN_ID}: ${unjudged}; no job's shape could be checked and the failed jobs were not re-run"
+		add_github_summary "Inconclusive: the signature $(md_code "$mentioned") appears in the failed-job logs of run ${RUN_ID}, but ${unjudged}, so no job's shape could be checked. The failed jobs were **not** re-run — re-check the run manually."
+		return 0
+	fi
+	log_info "No infra signature matched in failed-job logs of run ${RUN_ID}; not re-running"
+	add_github_summary "No infra signature matched in the failed-job logs of run ${RUN_ID}; not re-running. The failure looks real — investigate it."
+	if [[ -n "$mentioned" ]]; then
+		log_info "Signature '${mentioned}' appears in the logs, but no failed job's shape agrees with it"
+		add_github_summary ""
+		add_github_summary "The signature $(md_code "$mentioned") appears in the logs, but no failed job's shape agrees with it, so it was not counted."
+	fi
 }
 
 # The verdict first, then the #794 evidence appended beneath it, so the summary

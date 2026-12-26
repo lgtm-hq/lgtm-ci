@@ -5,6 +5,8 @@ Apply changes starting with the oldest applicable release.
 
 ## v0.120 and later
 
+- [v0.131](v0.131.md) — **Breaking.** A failure signature counts only when the failed
+  job's step shape agrees. Name the step on your custom `signatures`.
 - [v0.128](v0.128.md) — **Breaking.** Private SBOM releases use GitHub attestations, not
   public Rekor. Set AI review depth and strictness; check the new summary line.
 - [v0.125](v0.125.md) — **Breaking.** Upload signed SBOM pairs and restrict site deployment

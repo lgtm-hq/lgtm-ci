@@ -121,9 +121,10 @@ _init_probe_dir() {
 	: >"${PROBE_DIR}/annotations.default"
 	printf '0' >"${PROBE_DIR}/annotations.default.status"
 	: >"$JOBS_CALLS"
-	# #1616 harden-runner agent check: the failed jobs with their steps, one
-	# JSON object per line. Empty by default, so the check finds no job.
-	: >"${PROBE_DIR}/jobs.full"
+	# The failed jobs with their steps, one JSON object per line (#1617, #1616).
+	# A runner loss by default (no failed step), so a runner signature in the
+	# log counts; the harden-runner check finds no agent failure in it.
+	_job_json test "Set up job=success" "Run tests=cancelled" >"${PROBE_DIR}/jobs.full"
 	printf '0' >"${PROBE_DIR}/jobs.full.status"
 	: >"$AGENT_CALLS"
 	# #1706 head check: a pull_request run for the current head of its branch,
@@ -136,6 +137,23 @@ _init_probe_dir() {
 	# failed on the attempt under judgement.
 	rm -f "${PROBE_DIR}/run.live" "${PROBE_DIR}/run.live.status"
 	: >"$HEAD_CALLS"
+}
+
+# One failed job of the attempt-jobs listing: _job_json <job name>
+# <step name>=<conclusion>..., steps numbered from 1.
+_job_json() {
+	local name="$1"
+	shift
+	jq -nc --arg name "$name" '{id: 7, name: $name, conclusion: "failure",
+		steps: [$ARGS.positional | to_entries[] | {number: (.key + 1),
+			name: (.value | split("=")[0]), conclusion: (.value | split("=")[1])}]}' \
+		--args "$@"
+}
+
+# Give bare log lines the job and step columns of `gh run view --log-failed`,
+# naming the default job.
+_as_failed_log() {
+	awk '/[^[:space:]]/ && !index($0, "\t") { $0 = "test\tUNKNOWN STEP\t" $0 } { print }'
 }
 
 # Set the run the #1618 live-state read sees: _run_live <exit-code> <run JSON>.
@@ -371,7 +389,7 @@ _mock_gh() {
 	mkdir -p "$mock_bin"
 
 	local logs_file="${mock_bin}/.failed_logs"
-	printf '%s\n' "$logs" >"$logs_file"
+	printf '%s\n' "$logs" | _as_failed_log >"$logs_file"
 	: >"$RERUN_CALLS"
 	: >"$FETCH_CALLS"
 	_init_probe_dir
@@ -422,8 +440,12 @@ _mock_gh_attempts() {
 	local count=0 spec
 	for spec in "$@"; do
 		count=$((count + 1))
-		printf '%s' "${spec#*:}" >"${spec_dir}/${count}.log"
 		printf '%s' "${spec%%:*}" >"${spec_dir}/${count}.status"
+		if [[ "${spec%%:*}" == hang ]]; then
+			printf '%s' "${spec#*:}" >"${spec_dir}/${count}.log"
+		else
+			printf '%s' "${spec#*:}" | _as_failed_log >"${spec_dir}/${count}.log"
+		fi
 	done
 	printf '%s' "$count" >"${spec_dir}/count"
 
@@ -494,7 +516,7 @@ _call_count() {
 _minimal_path_dir() {
 	local dir="${BATS_TEST_TMPDIR}/sysbin" tool src
 	mkdir -p "$dir"
-	for tool in bash env cat chmod dirname grep kill mkfifo mktemp rm sleep; do
+	for tool in awk bash env cat chmod dirname grep jq kill mkfifo mktemp rm sleep; do
 		src="$(command -v "$tool" 2>/dev/null)" || continue
 		ln -sf "$src" "${dir}/${tool}"
 	done
@@ -525,7 +547,7 @@ case "\$*" in
 	run\ view\ *--log-failed*)
 		echo "\$*" >> '${FETCH_CALLS}'
 		yes '	shell-tests	2026-07-26T12:45:31.1234567Z ok 1 a test name with spaces' | head -c '${bytes}'
-		printf '\n%s\n' '${trailer}'
+		printf '\ntest\tUNKNOWN STEP\t%s\n' '${trailer}'
 		;;
 	run\ rerun\ *)
 		echo "\$*" >> '${RERUN_CALLS}'

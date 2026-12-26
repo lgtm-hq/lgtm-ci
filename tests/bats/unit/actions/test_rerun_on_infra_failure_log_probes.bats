@@ -70,7 +70,7 @@ load "../../../helpers/rerun_on_infra_failure"
 }
 
 @test "rerun-on-infra-failure: probe evidence does not change a matched verdict" {
-	_mock_gh_attempts "0:" "0:Failed to resolve action download info"
+	_mock_gh_attempts "0:" "0:lost communication with the server"
 	_mock_sleep
 	_probe_listing "0" "$(printf '55501\tfailure\t2026-08-31T10:00:00Z')"
 	_probe_job_log "55501" "0" "nothing infra-shaped here"

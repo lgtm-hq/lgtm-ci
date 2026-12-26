@@ -35,6 +35,8 @@ setup() {
 	export GH_CMD_TIMEOUT=5
 	export LOG_FETCH_DEADLINE=1
 	export LOG_FETCH_RETRY_DELAY=0
+	# The attempt-jobs listing of a runner loss: no step concluded `failure`.
+	export RUNNER_LOSS_JOB='{"id":1,"name":"npm","conclusion":"failure","steps":[]}'
 }
 
 # `gh issue list --json number,title,body` answer with one issue.
@@ -699,7 +701,8 @@ _stateful_issue_gh() {
 #!/usr/bin/env bash
 echo "$*" >>"${ISSUES_DIR}/calls"
 case "$*" in
-*--log-failed*) echo "error: lost communication with the server" ;;
+*--log-failed*) printf 'npm\tUNKNOWN STEP\terror: lost communication with the server\n' ;;
+*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB" ;;
 *"issue list"*) [[ -f "${ISSUES_DIR}/open" ]] && cat "${ISSUES_DIR}/open" || echo "" ;;
 *"label list"*) printf 'bug\nci\nrelease\nautomation\ninfrastructure\n' ;;
 *"issue create"*)
@@ -880,7 +883,8 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=1
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -897,7 +901,8 @@ _release_attempt() {
 	local output_file="${BATS_TEST_TMPDIR}/github-output"
 	export GITHUB_OUTPUT="$output_file"
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -943,14 +948,101 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=1
 	export INFRA_SIGNATURES=$'my-custom-registry-flake'
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
 	mock_command_multi "gh" '
-		*--log-failed*) echo "upstream error: my-custom-registry-flake retry me";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "upstream error: my-custom-registry-flake retry me";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
 	run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
 	assert_success
 	assert_output "failure"
+	assert_file_contains_literal "$output_file" "reason=rerun-may-follow"
+}
+
+@test "report-release-failure: classify ignores a signature a failed step printed" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
+	export RUN_ATTEMPT=1
+	export MAX_RERUNS=1
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
+	export FAILED_STEP_JOB='{"id":1,"name":"npm","conclusion":"failure","steps":[{"number":1,"name":"Run tests","conclusion":"failure"}]}'
+	mock_command_multi "gh" '
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$FAILED_STEP_JOB";;
+		*) exit 1;;
+	'
+
+	run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
+	assert_success
+	assert_output "failure"
+	assert_file_contains_literal "$output_file" "reason=no-infra-signature"
+}
+
+@test "report-release-failure: classify reports logs-unavailable when the job listing fails" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
+	export RUN_ATTEMPT=1
+	export MAX_RERUNS=1
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
+	mock_command_multi "gh" '
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) exit 1;;
+		*) exit 1;;
+	'
+
+	run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
+	assert_success
+	assert_output "failure"
+	assert_file_contains_literal "$output_file" "reason=logs-unavailable"
+}
+
+@test "report-release-failure: classify reports logs-unavailable when the job listing names no job" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
+	export RUN_ATTEMPT=1
+	export MAX_RERUNS=1
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
+	mock_command_multi "gh" '
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) exit 0;;
+		*) exit 1;;
+	'
+
+	run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
+	assert_success
+	assert_output "failure"
+	assert_file_contains_literal "$output_file" "reason=logs-unavailable"
+}
+
+@test "report-release-failure: classify counts a step-named signature only when that step failed" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
+	export RUN_ATTEMPT=1
+	export MAX_RERUNS=1
+	export INFRA_SIGNATURES=$'Publish\tregistry flake'
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
+	mock_command_multi "gh" '
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "a registry flake";;
+		*"/attempts/"*"/jobs"*) echo "$STEP_JOB";;
+		*) exit 1;;
+	'
+
+	local case step reason
+	for case in Publish:rerun-may-follow Lint:no-infra-signature; do
+		step="${case%%:*}"
+		reason="${case#*:}"
+		STEP_JOB="$(jq -nc --arg step "$step" '{id: 1, name: "npm", conclusion: "failure",
+			steps: [{number: 1, name: $step, conclusion: "failure"}]}')"
+		export STEP_JOB
+		: >"$output_file"
+		run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
+		assert_success
+		assert_output "failure"
+		assert_file_contains_literal "$output_file" "reason=${reason}"
+	done
 }
 
 @test "report-release-failure: classify files a run the auto-rerun never re-runs (#1706)" {
@@ -959,7 +1051,8 @@ _release_attempt() {
 	export MAX_RERUNS=3
 	local output_file="${BATS_TEST_TMPDIR}/github-output"
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 	local case event ref_type
@@ -986,7 +1079,8 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=3
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 	local case
@@ -1011,7 +1105,8 @@ _release_attempt() {
 	export GITHUB_OUTPUT="$output_file"
 	# A matching infra signature must still file: nothing will re-run this.
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -1175,7 +1270,8 @@ _release_attempt() {
 	export LOG_FETCH_DEADLINE=0
 	export LOG_FETCH_RETRY_DELAY=0
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 

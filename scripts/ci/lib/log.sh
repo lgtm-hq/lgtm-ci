@@ -32,6 +32,10 @@ _log_line() {
 	local message="$*"
 	message="${message//$'\r'/\\r}"
 	message="${message//$'\n'/\\n}"
+	# The runner also reads the legacy `##[cmd]` form anywhere in a line, and a
+	# message can quote a job or step name its author chose.
+	local legacy='##['
+	message="${message//"$legacy"/# #[}"
 	printf '%s[%s]%s %s\n' "$colour" "$level" "${colour:+${LGTM_CI_NC-}}" "$message" >&2
 }
 

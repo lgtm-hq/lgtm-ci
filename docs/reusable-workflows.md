@@ -98,6 +98,12 @@ its inputs, secrets, outputs and examples.
 
 ## [Auto re-run on infra failure](guides/reruns.md)
 
+### [A signature needs a matching job shape](guides/reruns.md#a-signature-needs-a-matching-job-shape)
+
+### [Caller signatures](guides/reruns.md#caller-signatures)
+
+### [The cosign give-up line](guides/reruns.md#the-cosign-give-up-line)
+
 ### [One re-run per attempt (#1618)](guides/reruns.md#one-re-run-per-attempt-1618)
 
 ### [A superseded commit is not re-run (#1706)](guides/reruns.md#a-superseded-commit-is-not-re-run-1706)

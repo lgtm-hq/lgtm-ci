@@ -38,8 +38,10 @@ jobs:
       # converges — runner-shutdown streaks commonly eat the first retry
       # (#833). The reusable workflow still hands off to a human past the cap.
       max-reruns: "3"
-      # signatures: |
-      #   Some extra transient failure signature
+      # A signature counts only where the failed job's shape agrees (#1617):
+      # "step name<TAB>text" when that step is the job's first failed step,
+      # plain text only when no step failed (a runner loss).
+      # signatures: "Run tests\tSome extra transient failure signature"
       # Runs of workflows with irreversible steps are never re-run (#967);
       # list every publish/promote workflow this consumer watches. Failed jobs
       # named publish|promote|release|upload are protected by default

@@ -2,7 +2,8 @@
 name: Reusable - Auto Re-run on Infra Failure
 
 # Re-runs the failed jobs of a completed workflow run when — and only when —
-# the failed-job logs match a known transient-infrastructure signature
+# a failed job's log matches a known transient-infrastructure signature and
+# its step shape agrees (#1617)
 # (GitHub-side outages such as "Failed to resolve action download info").
 # RUN_ATTEMPT gating caps automation at max-reruns re-run(s) per run so a
 # persistent outage can never loop. Runs of protected workflows and runs with
@@ -43,7 +44,9 @@ name: Reusable - Auto Re-run on Infra Failure
       signatures:
         description: >-
           Extra newline-separated failure-log signatures appended to the
-          built-in transient-infra defaults
+          built-in transient-infra defaults. "step name<TAB>text" counts when
+          that step is a job's first failed step; plain text only in a failed
+          job with no failed step (#1617)
         required: false
         type: string
         default: ""
@@ -126,9 +129,10 @@ name: Reusable - Auto Re-run on Infra Failure
         # matched-signature path is LOG_FETCH_DEADLINE (180s) for the refetch
         # loop, plus up to LOG_PROBE_TIME_BUDGET (60s) of #794 probe time that
         # the loop credits back, plus one in-flight fetch (70s), the head reads
-        # (at most four: 80s), the #1618 live-state read (20s) and one `gh run
-        # rerun` (70s): 480s, already past the script's own WATCHDOG_DEADLINE
-        # (420s). The other reads can add far more: the #967 protection reads (up to two calls, 140s), the
+        # (at most four: 80s), the #1618 live-state read (20s), the #1617 job
+        # listing (70s) and one `gh run rerun` (70s): 550s, already past the
+        # script's own WATCHDOG_DEADLINE (420s). The other reads can add far
+        # more: the #967 protection reads (up to two calls, 140s), the
         # runner-acquisition annotations (up to ACQUISITION_MAX_JOBS, 10 calls,
         # 700s) and the harden-runner agent check (#1616: one listing plus up
         # to AGENT_CHECK_MAX_JOBS, 3, jobs at two reads each, 490s). The

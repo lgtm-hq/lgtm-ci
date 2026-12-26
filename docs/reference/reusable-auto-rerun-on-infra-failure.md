@@ -22,7 +22,7 @@
 - `run-id` (string, required) — Workflow run id to inspect and potentially re-run
 - `run-attempt` (string, required) — Attempt number of the failed run
 - `max-reruns` (string, optional, default `"1"`) — Maximum automatic re-runs per run
-- `signatures` (string, optional, default `""`) — Extra newline-separated failure-log signatures appended to the built-in transient-infra defaults
+- `signatures` (string, optional, default `""`) — Extra newline-separated failure-log signatures appended to the built-in transient-infra defaults. "step name&lt;TAB&gt;text" counts when that step is a job's first failed step; plain text only in a failed job with no failed step (#1617)
 - `protected-workflows` (string, optional, default `""`) — Newline- or comma-separated workflow files (basename or .github/workflows path) or workflow names whose runs are never re-run automatically because their jobs have irreversible steps (publish, promote). Checked before any log is read (#967)
 - `protected-job-pattern` (string, optional, default `"publish|promote|release|upload"`) — Case-insensitive extended regex; a failed job whose name matches is never re-run automatically, and since `gh run rerun --failed` cannot exclude jobs the whole run is left alone. Empty disables the guard
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).

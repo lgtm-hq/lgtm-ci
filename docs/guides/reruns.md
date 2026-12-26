@@ -6,15 +6,58 @@ Read the [publish safeguards](rerun-safety.md) before enabling automatic retries
 
 `reusable-auto-rerun-on-infra-failure.yml` re-runs the failed jobs of a
 completed workflow run when — and only when — the failed-job logs match a
-known transient-infrastructure signature. Built-in signatures, matched
-anywhere in the failed-job logs:
+known transient-infrastructure signature.
 
-- `Failed to resolve action download info`
-- `The runner has received a shutdown signal`
-- `lost communication with the server`
+## A signature needs a matching job shape
 
-A cosign signing step whose in-step OIDC retry gave up is the fourth built-in
-case, matched only in one line, not anywhere. cosign's transient ambient-OIDC
+Any step can print a signature, so the string alone never counts (#1617). It
+must appear in the log of a failed job whose steps agree with it:
+
+<!-- markdownlint-disable MD013 -->
+
+| Signature                                                                         | Rule           | The failed job must have                                                              |
+| --------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------- |
+| `The runner has received a shutdown signal`, `lost communication with the server` | `runner-loss`  | no step that concluded `failure` (the interrupted step is `cancelled` or unfinished)  |
+| `Failed to resolve action download info`                                          | `set-up-job`   | its first step, `Set up job`, as the failed step                                      |
+| the cosign OIDC give-up line (below)                                              | `signing-step` | a first failed step named exactly `Sign image`, `Sign SBOM files` or `Sign artifacts` |
+
+<!-- markdownlint-enable MD013 -->
+
+So a test, a build script or a Dockerfile step that prints a signature and
+fails is not re-run. The step summary names the job, the step and the rule
+behind each re-run. When a signature is in the logs but no job agrees, it says
+so. Failed jobs that share a name must all agree, because a log line names its
+job only by name; one listed without its steps, or that concluded `timed_out`
+or another non-`failure` result whose log `--log-failed` prints, never agrees. A
+signature is read from the log message, never from the job or step name beside
+it. When `gh` names the step a line came from, a rule that asks for a failed
+step (`set-up-job`, `signing-step`, a `<step name>` line) also needs the line to
+come from that step; for `UNKNOWN STEP` (reusable workflow jobs) the job's
+shape alone decides. A job listing that is unreadable or names no such job is
+inconclusive: nothing is re-run and the summary says so.
+
+`--failed` re-runs every failed job, so one job that qualifies also re-runs a
+job that failed for real beside it.
+
+## Caller signatures
+
+The `signatures` input takes one signature per line, matched as a fixed string
+in one of two forms:
+
+- `<step name><TAB><text>` counts when the job's first failed step is named
+  exactly `<step name>` and the job's log contains `<text>`. In YAML, a
+  double-quoted scalar writes the tab as `\t`:
+  `signatures: "Run tests\tconnection reset by peer"`.
+- `<text>` alone counts only in a failed job with no step that concluded
+  `failure`. It never matches a step that failed by itself.
+
+A line whose tab was turned into spaces is read as the second form. For a step
+inside a composite action, the name is that of the step that uses the action:
+GitHub reports the action as one step.
+
+## The cosign give-up line
+
+cosign's transient ambient-OIDC
 markers (`fetching ambient OIDC credentials`, `retrieving ID token`,
 `reading ID token`) are single-sourced from `scripts/ci/lib/cosign.sh`, so the
 in-step signing retry and this after-the-fact safety net cannot drift apart.
@@ -26,10 +69,12 @@ failed for <target> after <N> attempt(s): transient OIDC failure persisted
 `##[error]Process completed with exit code <N>.`. Anywhere else, such as a
 test that prints the marker, it is not a signature: run 44749053360 failed on
 one ordinary test and was re-run because a passing cosign test had printed
-`fetching ambient OIDC credentials`. A step that prints that pair on purpose
-still gets its job re-run: this reads the log, it does not prove where a line
-came from, and the cost is compute up to `max-reruns`, for the current head
-only.
+`fetching ambient OIDC credentials`. Since #1617 the job's first failed step
+must also be the signing step, and when `gh` names the step both lines must come
+from it. This reads the log and the step names, it does
+not prove where a line came from: a caller's own step with one of those names
+that prints the pair still gets its job re-run, at the cost of compute up to
+`max-reruns`, for the current head only.
 
 Egress refusals are deliberately not signatures: under harden-runner's block
 policy a host missing from the allowlist fails identically on every attempt
@@ -38,7 +83,7 @@ policy a host missing from the allowlist fails identically on every attempt
 jobs that already published. `Error resolving allowed domain` was a built-in
 signature until 0.74.2 and re-ran a publish run into the npm approval gate
 (#967). A caller that knows a refusal is transient in its own environment can
-still add it through `signatures`.
+still add it through `signatures`, with the step name of the step that hits it.
 
 A job that GitHub could not place on a runner ("The job repeatedly failed to
 be acquired (5 attempts)") never starts, so it leaves no log for the matcher.

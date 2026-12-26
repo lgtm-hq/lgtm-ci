@@ -18,7 +18,7 @@
 - `tag` (string, required) — Release tag whose publish is being reported (e.g. v1.2.3). It must match ^\[A-Za-z0-9\]\[A-Za-z0-9.\_+/-\]{0,127}$; any other value fails the job and no issue is filed, updated or closed (#1768)
 - `channels` (string, optional, default `"[]"`) — JSON of the caller's publish-job results, either an array of {name, result, url, probe} or `toJson(needs)`; unknown shapes are reported as a failure so the run stays visible
 - `max-reruns` (number, optional, default `0`) — Automatic re-runs the caller allows for this run. Leave 0 unless reusable-auto-rerun-on-infra-failure.yml watches this workflow, then match its max-reruns input. It changes only the issue's wording: a failure within budget whose failed-job logs match an infra signature files at once and says an automatic re-run may follow
-- `signatures` (string, optional, default `""`) — Extra newline-separated failure-log signatures appended to the built-in transient-infra defaults; pass the same value as the auto-rerun reusable so the two classifiers cannot disagree
+- `signatures` (string, optional, default `""`) — Extra newline-separated failure-log signatures appended to the built-in transient-infra defaults, in the same "step name&lt;TAB&gt;text" or plain-text forms; pass the same value as the auto-rerun reusable so the two classifiers cannot disagree
 - `failure-issue-labels` (string, optional, default `"bug,ci,release,automation,infrastructure"`) — Comma-separated labels for auto-opened failure issues
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `10`) — Timeout for the notifier job
