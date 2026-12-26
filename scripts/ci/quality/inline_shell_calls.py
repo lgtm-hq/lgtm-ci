@@ -23,7 +23,9 @@ is, in order of preference:
   trigger is ``workflow_call``, after an interpreter and alone or right after
   ``$GITHUB_WORKSPACE/``; ``${{ COND && 'a' || 'b' }}`` is accepted when
   each of ``a`` and ``b`` names a file. Anything else is rejected;
-- a staged copy listed in ``STAGED_COPIES``, with its source.
+- a staged copy listed in ``STAGED_COPIES``, only in the composite action named
+  there, after the step that makes the copy, and with the step's own ``env:``
+  giving its variable the listed value (or not setting it, when none is listed).
 
 A named file must exist, be a regular file, and no part of its path may be a
 symbolic link. A relative path is read from ``working-directory`` when one is
@@ -42,6 +44,7 @@ from inline_shell_rules import (
     INTERPRETERS,
     STAGED_COPIES,
     TOOLING_CHECKOUTS,
+    StagedCopy,
     StepContext,
 )
 
@@ -169,6 +172,40 @@ def _split(parts: list[tuple[str, str]], context: StepContext) -> _Split | CallV
     return _Split(root, base, name, prefix, suffix)
 
 
+def _producer_problem(copy: StagedCopy, context: StepContext, repo: Path) -> str:
+    """Say why no earlier step makes the staged copy, else return ""."""
+    made = [step for step in context.earlier if step.step_id == copy.producer_id]
+    if len(made) != 1 or made[0].run is None:
+        return f"no single earlier run: step has the id {copy.producer_id}"
+    # The reason of an accepted call to a repository file is the file's path.
+    producer = script_call(made[0].run, made[0].context, repo)
+    if not producer.ok or producer.reason != copy.producer:
+        return f"step {copy.producer_id} does not call {copy.producer} alone"
+    mode = copy.producer_mode
+    if mode is not None and made[0].context.env.get("STEP") != mode:
+        return f"step {copy.producer_id} must set STEP to {mode}"
+    return ""
+
+
+def _staged_copy(
+    name: str,
+    copy: StagedCopy,
+    context: StepContext,
+    repo: Path,
+) -> CallVerdict:
+    """Accept a staged copy in its own action, after the step that makes it."""
+    if context.action_dir != copy.action_dir:
+        return _reject(f"the staged copy in ${name} belongs to {copy.action_dir}")
+    if copy.value is None and name in context.env:
+        return _reject(f"env: sets {name}, which is the runner's own")
+    if copy.value is not None and context.env.get(name) != copy.value:
+        return _reject(f"the step's env: must set {name} to {copy.value}")
+    problem = _producer_problem(copy, context, repo)
+    if problem:
+        return _reject(problem)
+    return CallVerdict(ok=True, reason=f"staged copy of {copy.source}")
+
+
 def script_path(
     word: Word,
     context: StepContext,
@@ -191,9 +228,10 @@ def script_path(
     if word.defaulted:
         return _reject("the path has a default word, so it may be any file")
     if len(parts) == 2 and parts[0][0] == "var" and parts[1][0] == "lit":
-        staged = STAGED_COPIES.get((parts[0][1], parts[1][1]))
-        if staged is not None:
-            return CallVerdict(ok=True, reason=f"staged copy of {staged}")
+        name = parts[0][1]
+        copy = STAGED_COPIES.get((name, parts[1][1]))
+        if copy is not None:
+            return _staged_copy(name, copy, context, repo)
     split = _split(parts, context)
     if isinstance(split, CallVerdict):
         return split

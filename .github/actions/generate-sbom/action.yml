@@ -40,10 +40,11 @@ inputs:
 outputs:
   sbom-file:
     description: >-
-      Path to the generated SBOM file. Returns the value of inputs.output-file (defaults
-      to 'sbom.json' if not specified). Note: anchore/sbom-action does not expose
-      auto-generated filenames, so this output relies on the explicit output-file input.
-    value: ${{ inputs.output-file }}
+      Path to the generated SBOM file. Returns the value of inputs.output-file, without
+      surrounding whitespace (defaults to 'sbom.json' if not specified). Note:
+      anchore/sbom-action does not expose auto-generated filenames, so this output relies
+      on the explicit output-file input.
+    value: ${{ steps.request.outputs.output-file }}
   sbom-format:
     description: "Format of the generated SBOM"
     value: ${{ inputs.format }}
@@ -64,14 +65,25 @@ runs:
       shell: bash
       run: $SCRIPTS_DIR/ci/actions/prime-syft-tool-cache.sh
 
+    # Every later step uses these outputs, not the inputs: sbom-action trims its
+    # inputs, so a check of the raw value could judge another path (#2048).
+    - name: Check SBOM inputs
+      id: request
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TARGET_TYPE: ${{ inputs.target-type }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: python3 -I "$SCRIPTS_DIR/ci/actions/sbom_output.py" check
+
     # lgtm-ci's own checkout is not part of the caller's software (#1999).
     - name: Move lgtm-ci tooling out of the scan target
       id: tooling
       shell: bash
       env:
         STEP: hide
-        TARGET: ${{ inputs.target }}
-        TARGET_TYPE: ${{ inputs.target-type }}
+        TARGET: ${{ steps.request.outputs.target }}
+        TARGET_TYPE: ${{ steps.request.outputs.target-type }}
       run: $SCRIPTS_DIR/ci/actions/move-sbom-tooling.sh
 
     - name: Generate SBOM
@@ -82,31 +94,44 @@ runs:
         # Single-sourced from prime-syft-tool-cache.sh so the primed cache
         # entry and the version the action looks for cannot drift apart.
         syft-version: ${{ steps.syft.outputs.syft-version }}
-        path: ${{ inputs.target-type == 'dir' && inputs.target || '' }}
-        image: ${{ inputs.target-type == 'image' && inputs.target || '' }}
-        file: ${{ inputs.target-type == 'file' && inputs.target || '' }}
+        path: ${{ steps.request.outputs.target-type == 'dir' && steps.request.outputs.target || '' }}
+        image: ${{ steps.request.outputs.target-type == 'image' && steps.request.outputs.target || '' }}
+        file: ${{ steps.request.outputs.target-type == 'file' && steps.request.outputs.target || '' }}
         format: ${{ inputs.format }}
-        output-file: ${{ inputs.output-file }}
+        # sbom-action writes with Node's writeFileSync, which follows symbolic
+        # links, so it writes into the private directory (#2048).
+        output-file: ${{ steps.tooling.outputs.stage }}/sbom.out
         upload-artifact: ${{ inputs.upload-artifact }}
         artifact-name: ${{ inputs.artifact-name }}
         upload-release-assets: ${{ inputs.upload-release-assets }}
 
-    # Before any step that uses the tooling again. The script is the copy the
-    # move step left outside the checkout.
+    # Refuses a symbolic link anywhere in the path. This script and the restore
+    # script are the copies the move step left in the private directory.
+    - name: Publish SBOM
+      if: steps.request.outputs.output-file != ''
+      shell: bash
+      env:
+        SBOM_TOOLING_STAGE: ${{ steps.tooling.outputs.stage }}
+        OUTPUT_FILE: ${{ steps.request.outputs.output-file }}
+      run: python3 -I "${SBOM_TOOLING_STAGE}/sbom_output.py" publish
+
+    # Before any step that uses the tooling again. Also removes the private
+    # directories, so it runs when nothing was moved too.
     - name: Restore lgtm-ci tooling
-      if: always() && steps.tooling.outputs.aside != ''
+      if: always() && steps.tooling.outputs.stage != ''
       shell: bash
       env:
         STEP: restore
         TOOLING_ASIDE: ${{ steps.tooling.outputs.aside }}
-      run: bash "${RUNNER_TEMP}/move-sbom-tooling.sh"
+        SBOM_TOOLING_STAGE: ${{ steps.tooling.outputs.stage }}
+      run: bash "${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh"
 
     - name: Generate summary
-      if: inputs.output-file != ''
+      if: steps.request.outputs.output-file != ''
       shell: bash
       env:
         STEP: summary
-        SBOM_FILE: ${{ inputs.output-file }}
+        SBOM_FILE: ${{ steps.request.outputs.output-file }}
         FORMAT: ${{ inputs.format }}
       run: $SCRIPTS_DIR/ci/actions/generate-sbom.sh
 

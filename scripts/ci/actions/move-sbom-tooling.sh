@@ -6,44 +6,77 @@
 #          exclude list in a caller's .syft.yaml.
 #
 # Source it for sbom_tooling_hide / sbom_tooling_restore, or run it with:
-#   STEP=hide     TARGET, TARGET_TYPE; writes the output "aside" if it moved
-#   STEP=restore  TOOLING_ASIDE
+#   STEP=hide     TARGET, TARGET_TYPE; writes the outputs "stage" and "aside"
+#                 (aside is empty if nothing moved)
+#   STEP=restore  TOOLING_ASIDE; run from the copy in "stage", which it removes
 #
-# STEP=hide leaves a copy at $RUNNER_TEMP/move-sbom-tooling.sh, and restore runs
-# from that copy because the checkout is gone. So this file sources nothing.
+# STEP=hide leaves copies of this file and of sbom_output.py in "stage", a new
+# private directory, and later steps run them from there because the checkout is
+# gone. So this file sources nothing. The directory name is random: a symbolic
+# link checked in by the caller cannot point a later write at a copy (#2048).
+
+# Prints a new directory under RUNNER_TEMP that only this user can enter.
+sbom_tooling_private_dir() {
+	local dir
+	dir="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/lgtm-ci-tooling.XXXXXXXX")" &&
+		chmod 0700 "$dir" && printf '%s\n' "$dir"
+}
+
+# Removes a directory sbom_tooling_private_dir made, and nothing else. Failing to
+# is not an error: Windows keeps a directory that holds a running script.
+sbom_tooling_remove_dir() {
+	[[ -n "${RUNNER_TEMP:-}" && "$1" == "$RUNNER_TEMP"/lgtm-ci-tooling.???????? ]] || return 0
+	rm -rf -- "$1" || true
+}
 
 # Sets SBOM_TOOLING_ASIDE to the moved checkout, or to "" if nothing moved.
+# Each command that can fail returns 1 itself: set -e does not apply to a function
+# called in a condition.
 # Usage: sbom_tooling_hide <target> <target-type>
 sbom_tooling_hide() {
-	local target="$1" type="$2" scan_dir tooling_dir aside
+	local target="$1" type="$2" scan_path tooling_dir aside
 	local tooling="${GITHUB_WORKSPACE:-$PWD}/.lgtm-ci-tooling"
 	SBOM_TOOLING_ASIDE=""
 
+	[[ -d "$tooling" ]] || return 0
 	case "$type" in
-	dir | directory) scan_dir="$target" ;;
-	file) scan_dir="$(dirname "$target")" ;;
+	dir | directory)
+		[[ -d "$target" ]] || return 0
+		;;
+	file)
+		[[ -e "$target" ]] || return 0
+		;;
 	*) return 0 ;;
 	esac
-	[[ -d "$tooling" && -d "$scan_dir" ]] || return 0
-	scan_dir="$(cd "$scan_dir" && pwd -P)"
-	tooling_dir="$(cd "$tooling" && pwd -P)"
+	# The target itself, not only its directory: it may be a link (#2048). Not cd,
+	# which reads "-" and CDPATH.
+	if ! scan_path="$(realpath -- "$target")"; then
+		echo "::error::Cannot resolve the SBOM target." >&2
+		return 1
+	fi
+	tooling_dir="$(realpath -- "$tooling")" || return 1
 
-	if [[ "$scan_dir/" == "$tooling_dir/"* ]]; then
+	if [[ "$scan_path/" == "$tooling_dir/"* ]]; then
 		echo "::error::The SBOM target is inside .lgtm-ci-tooling," \
 			"which is lgtm-ci's own checkout. Point target at your own files." >&2
 		return 1
 	fi
-	[[ "$type" != file && "$tooling_dir/" == "${scan_dir%/}/"* ]] || return 0
+	[[ "$type" != file && "$tooling_dir/" == "${scan_path%/}/"* ]] || return 0
 
-	aside="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/lgtm-ci-tooling.XXXXXXXX")"
-	mv "$tooling" "$aside/"
+	aside="$(sbom_tooling_private_dir)" || return 1
+	if ! mv -- "$tooling" "$aside/"; then
+		# Not rm: a move that stopped half way may have left files here.
+		rmdir -- "$aside" 2>/dev/null || true
+		return 1
+	fi
 	SBOM_TOOLING_ASIDE="$aside/.lgtm-ci-tooling"
 }
 
 # Usage: sbom_tooling_restore <aside>  (does nothing when <aside> is empty)
 sbom_tooling_restore() {
 	[[ -n "${1:-}" ]] || return 0
-	mv "$1" "${GITHUB_WORKSPACE:-$PWD}/.lgtm-ci-tooling"
+	mv -- "$1" "${GITHUB_WORKSPACE:-$PWD}/.lgtm-ci-tooling" || return 1
+	rmdir -- "$(dirname "$1")" 2>/dev/null || true
 }
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
@@ -53,16 +86,27 @@ case "${STEP:?STEP is required}" in
 hide)
 	# Run from a copy outside the checkout: Windows will not rename a directory
 	# that holds a running script.
-	staged="${RUNNER_TEMP:?RUNNER_TEMP is required}/move-sbom-tooling.sh"
-	if [[ ! "${BASH_SOURCE[0]}" -ef "$staged" ]]; then
-		cp "${BASH_SOURCE[0]}" "$staged"
-		exec bash "$staged"
+	if [[ "${1:-}" != staged ]]; then
+		source_dir="$(dirname "${BASH_SOURCE[0]}")"
+		stage="$(sbom_tooling_private_dir)"
+		cp "$source_dir/move-sbom-tooling.sh" "$source_dir/sbom_output.py" "$stage/"
+		exec bash "$stage/move-sbom-tooling.sh" staged
 	fi
-	sbom_tooling_hide "${TARGET:-}" "${TARGET_TYPE:-dir}"
-	echo "aside=${SBOM_TOOLING_ASIDE}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+	stage="$(dirname "${BASH_SOURCE[0]}")"
+	if ! sbom_tooling_hide "${TARGET:-}" "${TARGET_TYPE:-dir}"; then
+		sbom_tooling_remove_dir "$stage"
+		exit 1
+	fi
+	{
+		echo "stage=${stage}"
+		echo "aside=${SBOM_TOOLING_ASIDE}"
+	} >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 	;;
 restore)
-	sbom_tooling_restore "${TOOLING_ASIDE:-}"
+	status=0
+	sbom_tooling_restore "${TOOLING_ASIDE:-}" || status=1
+	sbom_tooling_remove_dir "$(dirname "${BASH_SOURCE[0]}")"
+	exit "$status"
 	;;
 *)
 	echo "::error::Unknown STEP: ${STEP}" >&2

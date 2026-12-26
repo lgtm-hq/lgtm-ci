@@ -396,11 +396,6 @@ def test_a_long_allowed_conditional_fails_only_the_line_limit(
             id="env-under-scripts",
         ),
         pytest.param(f"bash scripts/../{SCRIPT}", None, id="normalised"),
-        pytest.param(
-            'bash "${RUNNER_TEMP}/check-tooling-ref-divergence.sh"',
-            None,
-            id="staged",
-        ),
         pytest.param(f"bash {SCRIPT}\n# trailing comment\n", None, id="comment"),
     ],
 )
@@ -440,6 +435,11 @@ def test_script_calls_pass(
         pytest.param('bash "$HOME/x.sh"', None, id="other-root"),
         pytest.param('bash "docs/${NAME}"', {"NAME": "x"}, id="env-outside-scripts"),
         pytest.param('bash "${RUNNER_TEMP}/other.sh"', None, id="unlisted-staged"),
+        pytest.param(
+            'bash "${RUNNER_TEMP}/move-sbom-tooling.sh"',
+            None,
+            id="staged-predictable-path",
+        ),
     ],
 )
 def test_non_calls_fail(
@@ -749,12 +749,6 @@ def test_the_deny_list_has_no_overlap(denylist: ModuleType) -> None:
     assert_that(denylist.PROTECTED_ENV).is_equal_to(
         denylist.RUNNER_PATHS | denylist.CODE_HOOK_ENV | denylist.TLS_ENV,
     )
-
-
-def test_staged_copy_source_exists(rules: ModuleType) -> None:
-    """Each staged copy names a tested source file that exists."""
-    for source in rules.STAGED_COPIES.values():
-        assert_that((ROOT / source).is_file()).is_true()
 
 
 def test_docs_list_every_generated_block(
