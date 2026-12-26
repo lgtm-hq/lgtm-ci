@@ -370,7 +370,7 @@ EOF
 
 # One TSV row of a run-list snapshot.
 run_row() {
-	printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "https://github.com/owner/fixture/actions/runs/${4:-1}" "fixture-${1%.yml}"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "https://github.com/owner/fixture/actions/runs/${4:-1}" "fixture-${1%.yml}" "${4:-1}"
 }
 
 # Gate green, informational negative red as expected.
@@ -1572,9 +1572,9 @@ EOF
 		first_job_start() { echo 100; }
 		list_canary_runs() {
 			if (($(cat "$clock") < 104)); then
-				printf "python.yml\tin_progress\t\thttps://example/runs/11\tpython\n"
+				printf "python.yml\tin_progress\t\thttps://example/runs/11\tpython\t11\n"
 			else
-				printf "python.yml\tcompleted\tsuccess\thttps://example/runs/11\tpython\n"
+				printf "python.yml\tcompleted\tsuccess\thttps://example/runs/11\tpython\t11\n"
 			fi
 		}
 		CANARY_QUEUE_TIMEOUT_SECONDS=2 CANARY_TIMEOUT_SECONDS=20 poll_runs canary/test since python.yml
@@ -1608,12 +1608,12 @@ EOF
 			for path in "$state"/*.done; do
 				[[ -f "$path" ]] || continue
 				file=${path##*/}; file=${file%.done}
-				printf "%s\tcompleted\tsuccess\thttps://example/runs/11\tname\n" "$file"
+				printf "%s\tcompleted\tsuccess\thttps://example/runs/11\tname\t11\n" "$file"
 			done
 			for path in "$state"/*.active; do
 				[[ -f "$path" ]] || continue
 				file=${path##*/}; file=${file%.active}
-				printf "%s\tqueued\t\thttps://example/runs/11\tname\n" "$file"
+				printf "%s\tqueued\t\thttps://example/runs/11\tname\t11\n" "$file"
 			done
 			rm -f "$state/freed"
 		}
@@ -2325,7 +2325,7 @@ setup_failure_jobs() {
 	run bash "$CANARY_EVAL" '
 		CANARY_STATE_DIR=""
 		date() { echo 100; }
-		list_canary_runs() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/11\tname\n"; }
+		list_canary_runs() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/11\tname\t11\n"; }
 		dispatch_workflow() { exit 91; }
 		CANARY_QUEUE_TIMEOUT_SECONDS=0 poll_runs canary/test since python.yml
 	'
@@ -2356,7 +2356,7 @@ setup_failure_jobs() {
 					else id=21; fi
 				fi
 				mv "$state/$file.active" "$state/$file.done"
-				printf "%s\tcompleted\t%s\thttps://example/runs/%s\tname\n" "$file" "$result" "$id" >"$state/$file.row"
+				printf "%s\tcompleted\t%s\thttps://example/runs/%s\tname\t%s\n" "$file" "$result" "$id" "$id" >"$state/$file.row"
 				# Free just one slot per fetch; queued workflows still use slots.
 				break
 			done
@@ -2364,7 +2364,7 @@ setup_failure_jobs() {
 			for file in "$state"/*.active; do
 				[[ -f "$file" ]] || continue
 				file=${file##*/}; file=${file%.active}
-				printf "%s\tqueued\t\thttps://example/runs/12\tname\n" "$file"
+				printf "%s\tqueued\t\thttps://example/runs/12\tname\t12\n" "$file"
 			done
 		}
 		first_job_start() { :; }
@@ -2495,10 +2495,10 @@ setup_failure_jobs() {
 		head=cafecafecafecafecafecafecafecafecafecafe
 		since=$(($(date +%s) - 60))
 		if observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml "$head" "$since"; then exit 91; fi
-		observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml "$head" "$since" https://github.com/owner/fixture/actions/runs/11
+		observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml "$head" "$since" 11
 	'
 	assert_success
-	assert_output "$(printf 'python.yml\tcompleted\tsuccess\thttps://github.com/owner/fixture/actions/runs/21\tfixture')"
+	assert_output "$(printf 'python.yml\tcompleted\tsuccess\thttps://github.com/owner/fixture/actions/runs/21\tfixture\t21')"
 }
 
 @test "external-canary: mixed inconclusive and failed gates annotate every row" {
@@ -3155,15 +3155,15 @@ _poll_stuck() {
 }
 
 _stuck_row() {
-	printf '%s\t%s\t%s\thttps://example/runs/%s\tname\n' "$1" "$2" "${3:-}" "$4"
+	printf '%s\t%s\t%s\thttps://example/runs/%s\tname\t%s\n' "$1" "$2" "${3:-}" "$4" "$4"
 }
 
 @test "external-canary: a run that never starts is dispatched again and the green second run decides" {
 	_poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 		retry_rows() {
-			if (($1 < 1600)); then printf "python.yml\tqueued\t\thttps://example/runs/21\tname\n"
-			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\n"; fi
+			if (($1 < 1600)); then printf "python.yml\tqueued\t\thttps://example/runs/21\tname\t21\n"
+			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\t21\n"; fi
 		}
 	' python.yml
 	assert_success
@@ -3183,8 +3183,8 @@ _stuck_row() {
 
 @test "external-canary: a fixture whose second run never starts either stays inconclusive" {
 	_poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
-		retry_rows() { printf "python.yml\tqueued\t\thttps://example/runs/21\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
+		retry_rows() { printf "python.yml\tqueued\t\thttps://example/runs/21\tname\t21\n"; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/21\tname\t\t\tnever-started\tdispatched\thttps://example/runs/11')"
@@ -3202,8 +3202,8 @@ _stuck_row() {
 	echo 1000 >"$MOCK_RUNS_DIR/started.11"
 	_poll_stuck '
 		main_rows() {
-			if (($1 < 1500)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\n"
-			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\n"; fi
+			if (($1 < 1500)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\t11\n"
+			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\t11\n"; fi
 		}
 		retry_eligible() { return 1; }
 	' python.yml
@@ -3219,7 +3219,7 @@ _stuck_row() {
 @test "external-canary: a queued run that has jobs waits for the queue budget without a second dispatch" {
 	echo 2 >"$MOCK_RUNS_DIR/jobs.11"
 	_poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/11\tname')"
@@ -3233,7 +3233,7 @@ _stuck_row() {
 
 @test "external-canary: a never-started run is not dispatched again before the threshold" {
 	STUCK_AFTER=2000 _poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/11\tname')"
@@ -3244,10 +3244,10 @@ _stuck_row() {
 	_poll_stuck_cap() {
 		STUCK_CAP="$1" _poll_stuck '
 			main_rows() {
-				printf "one.yml\tqueued\t\thttps://example/runs/11\tname\n"
-				printf "two.yml\tqueued\t\thttps://example/runs/12\tname\n"
+				printf "one.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"
+				printf "two.yml\tqueued\t\thttps://example/runs/12\tname\t12\n"
 			}
-			retry_rows() { printf "one.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\n"; }
+			retry_rows() { printf "one.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\t21\n"; }
 		' one.yml two.yml
 	}
 	_poll_stuck_cap 1
@@ -3275,13 +3275,13 @@ _stuck_row() {
 @test "external-canary: a first run that starts late and fails anyway decides over a green second run" {
 	_poll_stuck '
 		main_rows() {
-			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"
-			elif (($1 < 1700)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\n"
-			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\n"; fi
+			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"
+			elif (($1 < 1700)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\t11\n"
+			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\t11\n"; fi
 		}
 		retry_rows() {
-			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\n"
-			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\n"; fi
+			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\t21\n"
+			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\t21\n"; fi
 		}
 		first_job_start() { [[ "$1" != 21 ]] || echo 1400; }
 	' python.yml
@@ -3305,13 +3305,13 @@ _stuck_row() {
 _poll_late_first() {
 	_poll_stuck '
 		main_rows() {
-			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"
-			elif (($1 < 1600)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\n"
-			else printf "python.yml\tcompleted\t'"$1"'\thttps://example/runs/11\tname\n"; fi
+			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"
+			elif (($1 < 1600)); then printf "python.yml\tin_progress\t\thttps://example/runs/11\tname\t11\n"
+			else printf "python.yml\tcompleted\t'"$1"'\thttps://example/runs/11\tname\t11\n"; fi
 		}
 		retry_rows() {
-			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\n"
-			else printf "python.yml\tcompleted\t'"$2"'\thttps://example/runs/21\tname\n"; fi
+			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\t21\n"
+			else printf "python.yml\tcompleted\t'"$2"'\thttps://example/runs/21\tname\t21\n"; fi
 		}
 		first_job_start() { [[ "$1" != 21 ]] || echo 1400; }
 	' python.yml
@@ -3320,16 +3320,16 @@ _poll_late_first() {
 @test "external-canary: a late first run that fails on infrastructure is inconclusive, not a gate failure" {
 	_poll_stuck '
 		main_rows() {
-			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"
-			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\n"; fi
+			if (($1 < 1500)); then printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"
+			else printf "python.yml\tcompleted\tfailure\thttps://example/runs/11\tname\t11\n"; fi
 		}
 		retry_rows() {
-			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\n"
-			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\n"; fi
+			if (($1 < 1800)); then printf "python.yml\tin_progress\t\thttps://example/runs/21\tname\t21\n"
+			else printf "python.yml\tcompleted\tsuccess\thttps://example/runs/21\tname\t21\n"; fi
 		}
 		first_job_start() { [[ "$1" != 21 ]] || echo 1400; }
 		# Only the late first run carries infrastructure proof.
-		retry_eligible() { [[ "$3" == https://example/runs/11 ]] && echo infra; }
+		retry_eligible() { [[ "$3" == 11 ]] && echo infra; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tfailure\thttps://example/runs/11\tname\t\tinfra\tnever-started\tlate-first\thttps://example/runs/21')"
@@ -3364,8 +3364,8 @@ _poll_late_first() {
 
 @test "external-canary: a never-started run whose second run fails on infrastructure is not dispatched a third time" {
 	_poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
-		retry_rows() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/21\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
+		retry_rows() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/21\tname\t21\n"; }
 		retry_eligible() { echo startup_failure; }
 	' python.yml
 	assert_success
@@ -3377,8 +3377,8 @@ _poll_late_first() {
 
 @test "external-canary: an infrastructure retry whose run never starts is not dispatched a third time" {
 	_poll_stuck '
-		main_rows() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/11\tname\n"; }
-		retry_rows() { printf "python.yml\tqueued\t\thttps://example/runs/21\tname\n"; }
+		main_rows() { printf "python.yml\tcompleted\tstartup_failure\thttps://example/runs/11\tname\t11\n"; }
+		retry_rows() { printf "python.yml\tqueued\t\thttps://example/runs/21\tname\t21\n"; }
 		retry_eligible() { [[ "$2" != startup_failure ]] || echo startup_failure; }
 	' python.yml
 	assert_success
@@ -3391,7 +3391,7 @@ _poll_late_first() {
 
 @test "external-canary: a failed second dispatch keeps the never-started run inconclusive" {
 	STUCK_DISPATCH_FAIL_AT=2 _poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/11\tname\tgh: HTTP 502 \tnever-started\tnever-started\tfailed\thttps://example/runs/11')"
@@ -3405,7 +3405,7 @@ _poll_late_first() {
 @test "external-canary: the queue budget can end before a never-started run is dispatched again" {
 	# Detected at 2400, one poll before the 2500 deadline: no admission is left.
 	STUCK_AFTER=1400 _poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 	' python.yml
 	assert_success
 	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/11\tname\t\tnever-started')"
@@ -3418,7 +3418,7 @@ _poll_late_first() {
 
 @test "external-canary: manual release callers are never dispatched again" {
 	_poll_stuck '
-		main_rows() { printf "release-version-pr.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "release-version-pr.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 	' release-version-pr.yml
 	assert_success
 	assert_line "$(printf 'release-version-pr.yml\tqueued-timeout\thttps://example/runs/11\tname')"
@@ -3439,7 +3439,7 @@ _poll_late_first() {
 
 @test "external-canary: a failed job count never triggers a second dispatch" {
 	_poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\n"; }
+		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
 		run_job_count() { return 1; }
 	' python.yml
 	assert_success
