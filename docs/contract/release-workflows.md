@@ -21,11 +21,21 @@ input), `X.Y.Z` must end the subject or be followed by whitespace. A suffixed
 version such as `1.2.3-rc.1` or `1.2.3+build` fails the job; it is never
 truncated to `1.2.3`.
 
-**Floating tag.** The floating major tag never moves backwards. When a newer
-stable release tag of the same major exists, as on a re-run of an older tagged
-commit, the job leaves the floating tag where it is, adds a notice and still
-succeeds. A re-run uses the scripts its original run was pinned to, so runs
-from before this check are not covered.
+**Floating tag.** Release precedence is SemVer 2.0.0
+(`1.3.0-rc.1` < `1.3.0-rc.2` < `1.3.0`), judged against the release tags of the
+same prefix and major:
+
+| Release being tagged | The floating major tag stays where it is when         |
+| -------------------- | ----------------------------------------------------- |
+| stable               | a newer stable release exists                         |
+| prerelease           | any stable release exists, or a newer prerelease does |
+
+The job then adds a notice and still succeeds, as on a re-run of an older tagged
+commit. Prereleases never hold back a stable release: a stable release moves the
+floating tag off a prerelease even when that prerelease has the higher version.
+Apart from that case, the floating tag does not move backwards between release
+tags. A re-run uses the scripts its original run was pinned to, so runs from
+before this check are not covered.
 
 `reusable-release-auto-tag` uses **two** lgtm-ci checkouts:
 

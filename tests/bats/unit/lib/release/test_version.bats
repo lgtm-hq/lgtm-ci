@@ -483,3 +483,8 @@ teardown() {
 	assert_success
 	assert_output "1"
 }
+
+@test "compare_versions: prerelease identifiers compare in ASCII order in any locale" {
+	run bash -c "export LC_ALL=en_US.UTF-8; source '$LIB_DIR/release/version.sh'; compare_versions 1.0.0-Beta 1.0.0-alpha"
+	assert_equal "$status" 2
+}

@@ -114,7 +114,8 @@ _compare_prerelease_id() {
 		return 1
 	fi
 
-	# Both non-numeric - compare lexically
+	# Both non-numeric - compare in ASCII order, not the locale's collation
+	local LC_ALL=C
 	if [[ "$id1" > "$id2" ]]; then
 		return 1
 	elif [[ "$id1" < "$id2" ]]; then

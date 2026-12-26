@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Update major version floating tag to point to latest release
 #
-# The floating tag never moves backwards: when a newer stable release tag of the
-# same major exists (locally, or on origin with PUSH=true), as on a re-run of an
-# older release, nothing is moved and the script succeeds. The push is leased on
-# the floating tag it read, so a concurrent update is re-checked, not overwritten.
+# The floating tag does not move, and the script succeeds, when a release tag of
+# the same major (locally, or on origin with PUSH=true) supersedes TAG:
+#   - a stable TAG: a newer stable release, as on a re-run of an older one.
+#     Prereleases never hold it back.
+#   - a prerelease TAG: any stable release, or a newer prerelease.
+# Precedence is SemVer 2.0.0. The push is leased on the floating tag it read, so
+# a concurrent update is re-checked, not overwritten.
 #
 # Required environment variables:
 #   TAG - Full semver tag (e.g., v1.2.3)
@@ -50,29 +53,48 @@ FLOATING_TAG="${TAG_PREFIX}${MAJOR}"
 # What precedes the version in TAG, shared by the release tags compared with it.
 RELEASE_PREFIX="${TAG%"${CLEAN_VERSION#v}"}"
 
-# Print the highest stable release tag of MAJOR that is newer than TAG, or
-# nothing. Reads tag names on stdin.
-newer_release() {
-	local name version status newest="" newest_version="$CLEAN_VERSION"
+is_prerelease() {
+	local core="${1%%+*}"
+	[[ "$core" == *-* ]]
+}
+
+is_newer() {
+	local status=0
+	compare_versions "$1" "$2" || status=$?
+	((status == 1))
+}
+
+# Print the highest release tag of MAJOR that keeps the floating tag from moving
+# to TAG, or nothing. Reads tag names on stdin.
+blocking_release() {
+	local name version blocker="" blocker_version=""
 	while IFS= read -r name; do
 		[[ "$name" == "$RELEASE_PREFIX"* ]] || continue
 		version="${name#"$RELEASE_PREFIX"}"
-		# Stable releases only (build metadata allowed), never a prerelease.
-		[[ "$version" =~ ^${MAJOR}\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$ ]] || continue
-		status=0
-		compare_versions "$version" "$newest_version" || status=$?
-		if ((status == 1)); then
-			newest="$name"
-			newest_version="$version"
+		[[ "$version" == "${MAJOR}."* ]] || continue
+		# Strict SemVer only: v1.03.0 is not a release.
+		validate_semver "$version" || continue
+		if is_prerelease "$version"; then
+			# A prerelease never holds back a stable release.
+			if ! is_prerelease "$CLEAN_VERSION"; then continue; fi
+			if ! is_newer "$version" "$CLEAN_VERSION"; then continue; fi
+		elif ! is_prerelease "$CLEAN_VERSION"; then
+			# Any stable release holds back a prerelease, whatever its version;
+			# a stable TAG is held back only by a newer one.
+			if ! is_newer "$version" "$CLEAN_VERSION"; then continue; fi
+		fi
+		if [[ -z "$blocker" ]] || is_newer "$version" "$blocker_version"; then
+			blocker="$name"
+			blocker_version="$version"
 		fi
 	done
-	printf '%s' "$newest"
+	printf '%s' "$blocker"
 }
 
 # One check-then-write pass. Returns 1 when origin could not be read or written.
 # It runs as an "until" condition, where errexit is off: fail explicitly.
 update_floating_tag() {
-	local remote_refs="" local_names remote_names newer
+	local remote_refs="" local_names remote_names blocker reason
 	local target_commit remote_object remote_commit
 
 	# One snapshot holds both the release tags and the floating tag to lease.
@@ -83,10 +105,13 @@ update_floating_tag() {
 	remote_names=$(awk '{sub("^refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2}' \
 		<<<"$remote_refs") || exit 1
 
-	newer=$(newer_release <<<"${local_names}"$'\n'"${remote_names}") || exit 1
-	if [[ -n "$newer" ]]; then
+	blocker=$(blocking_release <<<"${local_names}"$'\n'"${remote_names}") || exit 1
+	if [[ -n "$blocker" ]]; then
+		reason="the stable release $blocker outranks a prerelease"
+		! is_newer "${blocker#"$RELEASE_PREFIX"}" "$CLEAN_VERSION" ||
+			reason="the newer release $blocker exists"
 		github_annotation --title "floating tag not moved" notice \
-			"$FLOATING_TAG is not moved to $TAG: the newer release $newer exists"
+			"$FLOATING_TAG is not moved to $TAG: $reason"
 		return 0
 	fi
 

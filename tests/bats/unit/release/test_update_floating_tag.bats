@@ -357,3 +357,132 @@ HOOK
 	run git -C "$MOCK_GIT_REPO" rev-parse --verify refs/tags/v1
 	assert_failure
 }
+
+@test "update-floating-tag: versions with leading zeros are not releases" {
+	create_release_tag "v1.2.3"
+	local tag
+	for tag in v1.03.0 v1.3.00 v01.3.0; do
+		add_release "$tag"
+	done
+
+	run run_update_floating_tag "v1.2.3"
+
+	assert_success
+	refute_output --partial "not moved"
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" v1.2.3)" "$(tag_commit "$MOCK_GIT_REPO" v1)"
+}
+
+# =============================================================================
+# Tests: prereleases follow SemVer precedence and never replace a stable release
+# =============================================================================
+
+@test "update-floating-tag: rerun of rc.1 does not overwrite rc.2" {
+	setup_bare_remote
+	create_release_tag "v1.3.0-rc.1"
+	add_release "v1.3.0-rc.2"
+	run run_update_floating_tag_push "v1.3.0-rc.2"
+	assert_success
+	git -C "$MOCK_GIT_REPO" push -q origin refs/tags/v1.3.0-rc.2
+	git -C "$MOCK_GIT_REPO" tag -d v1 v1.3.0-rc.2
+
+	run run_update_floating_tag_push "v1.3.0-rc.1"
+
+	assert_success
+	assert_output --partial "the newer release v1.3.0-rc.2 exists"
+	refute_output --partial "Pushed floating tag"
+	assert_equal "$(tag_commit "$BARE_REMOTE" v1.3.0-rc.2)" "$(tag_commit "$BARE_REMOTE" v1)"
+}
+
+@test "update-floating-tag: a concurrent newer prerelease is not overwritten" {
+	setup_bare_remote
+	create_release_tag "v1.3.0-rc.1"
+	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "release v1.3.0-rc.2"
+	git -C "$MOCK_GIT_REPO" tag next
+	cat >"${MOCK_GIT_REPO}/.git/hooks/pre-push" <<HOOK
+#!/usr/bin/env bash
+[ -e "${BATS_TEST_TMPDIR}/raced" ] && exit 0
+touch "${BATS_TEST_TMPDIR}/raced"
+git push -q --no-verify "$BARE_REMOTE" next:refs/tags/v1.3.0-rc.2 next:refs/tags/v1
+HOOK
+	chmod +x "${MOCK_GIT_REPO}/.git/hooks/pre-push"
+
+	run run_update_floating_tag_push "v1.3.0-rc.1"
+
+	assert_success
+	assert_output --partial "retrying"
+	assert_output --partial "the newer release v1.3.0-rc.2 exists"
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" next)" "$(tag_commit "$BARE_REMOTE" v1)"
+}
+
+@test "update-floating-tag: newer prereleases move the floating tag in SemVer order" {
+	local tag
+	for tag in v1.3.0-alpha v1.3.0-rc.2 v1.3.0-rc.10 v1.4.0-alpha; do
+		add_release "$tag"
+		run run_update_floating_tag "$tag"
+		assert_success
+		assert_equal "$(tag_commit "$MOCK_GIT_REPO" "$tag")" "$(tag_commit "$MOCK_GIT_REPO" v1)"
+	done
+
+	run run_update_floating_tag "v1.3.0-rc.10"
+	assert_success
+	assert_output --partial "the newer release v1.4.0-alpha exists"
+}
+
+@test "update-floating-tag: a prerelease never replaces a stable release" {
+	create_release_tag "v1.2.3"
+	run run_update_floating_tag "v1.2.3"
+	assert_success
+	add_release "v1.3.0-rc.1"
+
+	run run_update_floating_tag "v1.3.0-rc.1"
+
+	assert_success
+	assert_output --partial "the stable release v1.2.3 outranks a prerelease"
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" v1.2.3)" "$(tag_commit "$MOCK_GIT_REPO" v1)"
+
+	add_release "v1.3.0"
+	run run_update_floating_tag "v1.3.0-rc.1"
+
+	assert_success
+	assert_output --partial "the newer release v1.3.0 exists"
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" v1.2.3)" "$(tag_commit "$MOCK_GIT_REPO" v1)"
+}
+
+@test "update-floating-tag: a stable release replaces a prerelease with a higher version" {
+	add_release "v1.3.0-rc.1"
+	run run_update_floating_tag "v1.3.0-rc.1"
+	assert_success
+	add_release "v1.2.4"
+
+	run run_update_floating_tag "v1.2.4"
+
+	assert_success
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" v1.2.4)" "$(tag_commit "$MOCK_GIT_REPO" v1)"
+}
+
+@test "update-floating-tag: replaces an annotated floating tag after a stale lease" {
+	setup_bare_remote
+	create_release_tag "v1.2.3"
+	run run_update_floating_tag_push "v1.2.3"
+	assert_success
+	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "unreleased"
+	git -C "$MOCK_GIT_REPO" tag -a other -m "other writer"
+	add_release "v1.3.0"
+	# Another writer re-annotates v1 between this run's read of origin and its push.
+	cat >"${MOCK_GIT_REPO}/.git/hooks/pre-push" <<HOOK
+#!/usr/bin/env bash
+[ -e "${BATS_TEST_TMPDIR}/raced" ] && exit 0
+touch "${BATS_TEST_TMPDIR}/raced"
+git push -q --no-verify "$BARE_REMOTE" +refs/tags/other:refs/tags/v1
+HOOK
+	chmod +x "${MOCK_GIT_REPO}/.git/hooks/pre-push"
+
+	run run_update_floating_tag_push "v1.3.0"
+
+	assert_success
+	assert_output --partial "rejected"
+	assert_output --partial "retrying"
+	assert_output --partial "Pushed floating tag: v1"
+	assert_equal "$(tag_commit "$MOCK_GIT_REPO" v1.3.0)" "$(tag_commit "$BARE_REMOTE" v1)"
+	assert_equal "tag" "$(git -C "$BARE_REMOTE" cat-file -t refs/tags/v1)"
+}
