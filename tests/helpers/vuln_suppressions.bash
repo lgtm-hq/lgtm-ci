@@ -106,7 +106,13 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     PR (default: main). A head= lookup after the first one answers
 #     MOCK_OPEN_PRS_JSON_LATER, when set
 #   - api .../pulls/<n>: that PR of MOCK_OPEN_PRS_JSON as it is now: its state,
-#     with the JSON object MOCK_PR_NOW_<n> merged in ("fail" fails)
+#     with the JSON object MOCK_PR_NOW_<n> merged in ("fail" fails). The PR of
+#     MOCK_PR_URL (after a pr create) and of MOCK_PR_AFTER_FAIL are answered
+#     too, open from the cleanup branch
+#   - MOCK_OPEN_PRS_ON_COMMIT, MOCK_OPEN_PRS_ON_NODE_ID and
+#     MOCK_OPEN_PRS_ON_EDIT (REST shape): from the createCommitOnBranch call,
+#     the node ID lookup or the pr edit --title call on, these are the open
+#     PRs, whatever was closed before
 #   - api --paginate .../pulls/<n>/files: applies the real --jq filter to
 #     MOCK_PR_FILES_<n> (default: .osv-scanner.toml only); "fail" fails
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
@@ -174,9 +180,28 @@ for ((i = 1; i < $#; i++)); do
 	next=$((i + 1))
 	[[ "${!i}" == "--jq" ]] && filter="${!next}"
 done
+# The open PRs after someone changed them mid-run (MOCK_OPEN_PRS_ON_*).
+now_open="${BATS_TEST_TMPDIR}/open-prs-now.json"
+change_open_prs() {
+	[[ -z "$1" ]] || printf '%s' "$1" >"$now_open"
+}
+# The PRs as they are now.
+open_prs() {
+	if [[ -f "$now_open" ]]; then
+		cat "$now_open"
+	else
+		printf '%s' "${MOCK_OPEN_PRS_JSON:-[]}"
+	fi
+}
+# A PR of a cleanup branch in the REST shape: <url> <base> [<head>].
+cleanup_pr_json() {
+	printf '{"number":%s,"html_url":"%s","base":{"ref":"%s"},"head":{"ref":"%s","repo":{"full_name":"test-org/test-repo"}}}' \
+		"${1##*/}" "$1" "$2" "${3:-chore/vuln-suppression-cleanup}"
+}
 # The numbers of the PRs this run closed, as a JSON array.
 closed_prs() {
-	if [[ "${MOCK_CLOSE_FAIL:-false}" == "true" || "${MOCK_REOPEN_ON_CLOSE:-false}" == "true" ]]; then
+	if [[ "${MOCK_CLOSE_FAIL:-false}" == "true" || "${MOCK_REOPEN_ON_CLOSE:-false}" == "true" ||
+		-f "$now_open" ]]; then
 		echo '[]'
 		return
 	fi
@@ -221,9 +246,23 @@ case "$args" in
 		echo "gh: Server Error (HTTP 502)" >&2
 		exit 1
 	fi
+	prs=$(open_prs)
+	# A PR this run created, or one that exists despite a create error.
+	if [[ -f "${BATS_TEST_TMPDIR}/pr-create-attempted" ]] &&
+		! jq -e --argjson n "$number" 'any(.[]; .number == $n)' <<<"$prs" >/dev/null; then
+		made=""
+		# The pr create mock kept the head it was given.
+		head=$(<"${BATS_TEST_TMPDIR}/pr-create-attempted")
+		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" && "$number" == "${MOCK_PR_AFTER_FAIL##*/}" ]]; then
+			made=$(cleanup_pr_json "$MOCK_PR_AFTER_FAIL" "${MOCK_PR_AFTER_FAIL_BASE:-main}" "$head")
+		elif [[ "$number" == "${MOCK_PR_URL##*/}" ]]; then
+			made=$(cleanup_pr_json "$MOCK_PR_URL" main "$head")
+		fi
+		[[ -z "$made" ]] || prs="[${made}]"
+	fi
 	jq -c --argjson n "$number" --argjson closed "$(closed_prs)" --argjson now "$now" \
 		'.[] | select(.number == $n) | .state = (if any($closed[]; . == $n) then "closed" else "open" end) | . * $now' \
-		<<<"${MOCK_OPEN_PRS_JSON:-[]}" | jq -r "$filter"
+		<<<"$prs" | jq -r "$filter"
 	exit $?
 	;;
 *"/pulls?"*)
@@ -249,9 +288,10 @@ case "$args" in
 		fi
 		json="[]"
 		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" ]]; then
-			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"base\":{\"ref\":\"${MOCK_PR_AFTER_FAIL_BASE:-main}\"},\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
+			json="[$(cleanup_pr_json "$MOCK_PR_AFTER_FAIL" "${MOCK_PR_AFTER_FAIL_BASE:-main}")]"
 		fi
 	fi
+	[[ ! -f "$now_open" ]] || json=$(<"$now_open")
 	# Text that is not JSON reaches the filter as it is.
 	open=$(jq -c --argjson closed "$(closed_prs)" \
 		'map(select(.number as $n | any($closed[]; . == $n) | not))' <<<"$json" 2>/dev/null) || open="$json"
@@ -278,6 +318,7 @@ case "$args" in
 		[[ "$1" == "--body" ]] && printf '%s' "$2" >"$MOCK_PR_EDIT_BODY"
 		shift
 	done
+	change_open_prs "${MOCK_OPEN_PRS_ON_EDIT:-}"
 	exit 0
 	;;
 *" pr create "*)
@@ -285,6 +326,7 @@ case "$args" in
 	[[ -z "${MOCK_PUSH_ON_CREATE:-}" ]] || echo "$MOCK_PUSH_ON_CREATE" >"${BATS_TEST_TMPDIR}/pushed-head"
 	for ((i = 1; i < $#; i++)); do
 		next=$((i + 1))
+		[[ "${!i}" == "--head" ]] && printf '%s' "${!next}" >"${BATS_TEST_TMPDIR}/pr-create-attempted"
 		[[ "${!i}" == "--title" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_TITLE"
 		[[ "${!i}" == "--body" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_BODY"
 	done
@@ -331,6 +373,7 @@ case "$args" in
 	;;
 *" graphql "*)
 	cat >"$MOCK_GH_GRAPHQL_PAYLOAD"
+	change_open_prs "${MOCK_OPEN_PRS_ON_COMMIT:-}"
 	echo '{"data":{"createCommitOnBranch":{"commit":{"oid":"abc123abc123abc123abc123abc123abc123abc1","url":"https://github.com/test-org/test-repo/commit/abc123"}}}}'
 	exit 0
 	;;
@@ -353,6 +396,7 @@ case "$args" in
 	exit 0
 	;;
 *"--jq .node_id"*)
+	change_open_prs "${MOCK_OPEN_PRS_ON_NODE_ID:-}"
 	[[ "${MOCK_NODE_ID:-}" != "fail" ]] || exit 1
 	echo "${MOCK_NODE_ID:-R_test}"
 	exit 0

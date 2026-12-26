@@ -348,19 +348,27 @@ branch_has_no_open_prs() {
 	[[ -z "$rows" ]]
 }
 
+# Look up the repository's node ID once and keep it in REPO_NODE_ID. A delete
+# calls this before it lists the open PRs, so no request sits between that
+# list and the delete: a PR reopened during the lookup is still seen (#2050).
+# Call it directly, not in $(...), or the value is lost.
+REPO_NODE_ID=""
+resolve_repo_node_id() {
+	local repo_id
+	[[ -z "$REPO_NODE_ID" ]] || return 0
+	repo_id=$(run_guarded gh api "repos/${REPO}" --jq '.node_id') || return 1
+	[[ -n "$repo_id" && "$repo_id" != null ]] || return 1
+	REPO_NODE_ID="$repo_id"
+}
+
 # Delete <branch> only while it still points at <sha>. The REST ref delete is
 # unconditional; updateRefs compares beforeOid and deletes in one step, so a
 # commit pushed after the check is never dropped (#2044). It goes through gh
-# with GH_TOKEN: the checkout keeps no git credentials. The repository's node
-# ID is looked up by the run's first delete and kept in REPO_NODE_ID.
-REPO_NODE_ID=""
+# with GH_TOKEN: the checkout keeps no git credentials. Without a node ID
+# (resolve_repo_node_id) nothing is deleted.
 delete_branch_at() {
-	local branch="$1" sha="$2" repo_id
-	if [[ -z "$REPO_NODE_ID" ]]; then
-		repo_id=$(run_guarded gh api "repos/${REPO}" --jq '.node_id') || return 1
-		[[ -n "$repo_id" && "$repo_id" != null ]] || return 1
-		REPO_NODE_ID="$repo_id"
-	fi
+	local branch="$1" sha="$2"
+	[[ -n "$REPO_NODE_ID" ]] || return 1
 	# shellcheck disable=SC2016 # GraphQL variables, not shell
 	run_guarded gh api graphql \
 		-f query='mutation($repo: ID!, $name: GitRefname!, $before: GitObjectID!, $after: GitObjectID!) { updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, beforeOid: $before, afterOid: $after}]}) { clientMutationId } }' \
@@ -409,6 +417,11 @@ close_cleanup_prs() {
 			log_plain "[INFO] Left cleanup PR #${number} (${head}) alone: it was closed or retargeted during this run, or could not be read again"
 			continue
 		fi
+		# Nor is it closed in favour of a PR that is no longer the current one.
+		if [[ -n "$keep" ]] && ! pr_is_still_ours "${keep##*/}" "$CLEANUP_BRANCH"; then
+			github_annotation "::warning::Cleanup PR ${keep} was closed or retargeted during this run, or could not be read again, so no other PR was closed in its favour"
+			return 0
+		fi
 		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
 			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
 		else
@@ -417,6 +430,10 @@ close_cleanup_prs() {
 		fi
 		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
 			continue
+		fi
+		# Before the list below. A failed lookup makes the delete fail and warn.
+		if [[ "$checked_sha" != none ]]; then
+			resolve_repo_node_id || true
 		fi
 		if ! branch_has_no_open_prs "$head"; then
 			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: an open PR uses it, or the open PRs could not be listed"
@@ -813,6 +830,18 @@ if ! list_cleanup_prs; then
 	exit 1
 fi
 
+# Base the commit on the default branch head as GitHub sees it, not on the
+# local checkout: a workflow_dispatch run may be checked out on another ref.
+# Resolved before the suppression file is edited, so a failed lookup leaves
+# the checkout as it was.
+if ! DEFAULT_BRANCH=$(read_default_branch) ||
+	! BASE_SHA=$(run_guarded gh api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha') ||
+	[[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+	log_plain "[ERROR] Could not resolve the default branch head of ${REPO}"
+	exit 1
+fi
+CURRENT_PR_URL=$(current_pr_url <<<"$CLEANUP_PRS")
+
 # The remover's stderr is kept to replay it and to list, in the PR body, the
 # comments the edit deleted ("Removed comment line N: <JSON string>") and the
 # kept comments that touch a removed table ("Kept comment line N: ..."). On a
@@ -885,16 +914,6 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 		exit 1
 	fi
 
-	# Base the commit on the default branch head as GitHub sees it, not on the
-	# local checkout: a workflow_dispatch run may be checked out on another ref.
-	if ! DEFAULT_BRANCH=$(read_default_branch) ||
-		! BASE_SHA=$(run_guarded gh api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha') ||
-		[[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-		log_plain "[ERROR] Could not resolve the default branch head of ${REPO}"
-		exit 1
-	fi
-	CURRENT_PR_URL=$(current_pr_url <<<"$CLEANUP_PRS")
-
 	# The commit uploads the whole edited file, so the edit must start from the
 	# version the base holds. If the default branch changed the file since
 	# checkout (or the run is on another ref), stop instead of clobbering it.
@@ -934,7 +953,8 @@ Detected by the weekly vuln-suppression-check workflow."
 	# and body are kept (#1971). An open PR from the branch into another base
 	# would have its commits rewritten by a reset, so that stops it too (#2050).
 	# The PRs are listed again for this, last, so one opened or retargeted
-	# during the run counts.
+	# during the run counts, and once more by create-signed-commit.sh after the
+	# commit exists, right before it moves the branch (--require-pr-base).
 	KEEP_PR_TEXT=false
 	RESET_REFUSED=""
 	if [[ "$SAME_EDIT" == true ]]; then
@@ -974,6 +994,8 @@ Detected by the weekly vuln-suppression-check workflow."
 			--mode reset
 			--base "$BASE_SHA"
 			--expected-head "${BRANCH_HEAD_SEEN:-none}"
+			# Asked again right before the branch moves (#2050).
+			--require-pr-base "$DEFAULT_BRANCH"
 			--message "$COMMIT_HEADLINE"
 			--body "$COMMIT_BODY"
 		)
@@ -1046,14 +1068,22 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 ---
 *Auto-created by [vuln-suppression-check](${WF_URL}).*"
 
-	# Closed or retargeted since it was listed: neither edited nor labelled, and
-	# no other PR is closed in its favour. The next run starts from a new list.
-	if [[ -n "$CURRENT_PR_URL" ]] && ! pr_is_still_ours "${CURRENT_PR_URL##*/}" "$BRANCH"; then
-		github_annotation "::warning::Cleanup PR ${CURRENT_PR_URL} was closed or retargeted during this run, or could not be read again, so it was not edited"
+	# Stop before PR <url> is changed again when it is no longer ours: closed or
+	# retargeted since it was listed or created. It is neither edited nor
+	# labelled further, and no other PR is closed in its favour. The next run
+	# starts from a new list.
+	stop_unless_pr_is_ours() {
+		local url="$1" outcome="$2"
+		pr_is_still_ours "${url##*/}" "$BRANCH" && return 0
+		github_annotation "::warning::Cleanup PR ${url} was closed or retargeted during this run, or could not be read again, so ${outcome}"
 		if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
 			exit 1
 		fi
 		exit 0
+	}
+
+	if [[ -n "$CURRENT_PR_URL" ]]; then
+		stop_unless_pr_is_ours "$CURRENT_PR_URL" "it was not edited"
 	fi
 
 	if [[ "$KEEP_PR_TEXT" == true ]]; then
@@ -1097,6 +1127,11 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 			fi
 			# The PR may exist even though gh reported an error; never delete its
 			# branch. If the lookup itself fails we cannot tell, so leave the branch.
+			# The node ID is looked up first, so nothing sits between that list and
+			# the delete.
+			if [[ "$CREATED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+				resolve_repo_node_id || true
+			fi
 			if ! PR_ROWS=$(current_cleanup_prs); then
 				github_annotation "::error::$CREATE_CAUSE" >&2
 				log_plain "[ERROR] Creating the cleanup PR failed and checking for an existing PR on $BRANCH also failed; leaving the branch in place: $COMPARE_URL"
@@ -1119,7 +1154,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 				if [[ "$CREATED_SHA" =~ ^[0-9a-f]{40}$ ]] && delete_branch_at "$BRANCH" "$CREATED_SHA"; then
 					log_plain "[INFO] Deleted branch $BRANCH"
 					write_cleanup_failure_summary "$CREATE_CAUSE The branch was deleted." "deleted"
-				elif [[ -n "$CREATED_SHA" ]] && branch_moved_from "$BRANCH" "$CREATED_SHA"; then
+				elif [[ "$CREATED_SHA" =~ ^[0-9a-f]{40}$ ]] && branch_moved_from "$BRANCH" "$CREATED_SHA"; then
 					log_plain "[ERROR] Branch $BRANCH moved after the cleanup commit, so it was left in place; review its new commits: $COMPARE_URL"
 					write_cleanup_failure_summary "$CREATE_CAUSE The branch moved after the cleanup commit, so it was left in place." "left in place"
 				else
@@ -1139,6 +1174,9 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 			label="${label#"${label%%[![:space:]]*}"}"
 			label="${label%"${label##*[![:space:]]}"}"
 			[[ -n "$label" ]] || continue
+			# Before each label: a label is added by a call of its own, and the
+			# PR (also one found after a failed create) can change in between.
+			stop_unless_pr_is_ours "$PR_URL" "no more labels were added and no other PR was closed"
 			if ! run_guarded gh pr edit "$PR_URL" --repo "$REPO" --add-label "$label" >/dev/null; then
 				log_plain "[WARN] Could not add label '$label' to $PR_URL (missing in ${REPO}?); continuing"
 			fi
