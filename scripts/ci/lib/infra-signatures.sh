@@ -33,6 +33,9 @@ source "$LIB_DIR/cosign.sh"
 #     step is `cancelled` or unfinished, later steps `skipped`);
 #   - set-up-job: the job's first failed step is its first step, `Set up job`.
 #
+# When the log line names its step (gh's step column is not `UNKNOWN STEP`),
+# a rule anchored to a failed step also needs the line to come from that step.
+#
 # The cosign ambient-OIDC markers (COSIGN_OIDC_TRANSIENT_MARKERS) are not in
 # this list: see infra_match_cosign_exhausted. They are the flake class that
 # scripts/ci/lib/cosign.sh already retries in-step; the in-step retry is the
@@ -70,10 +73,16 @@ INFRA_SIGNING_STEPS='Sign artifacts
 Sign image
 Sign SBOM files'
 
-# `gh api --jq` filter over the attempt-jobs listing: the failed jobs, one JSON
-# object per line, as infra_match_signature and the harden-runner check read them.
+# jq condition on a job's conclusion: the jobs whose lines `gh run view
+# --log-failed` prints (cli/cli IsFailureState; `cancelled` is not one). A line
+# names its job only by name, so all of them must be known to the matcher.
+INFRA_LOGGED_JOB_JQ='IN("failure", "timed_out", "startup_failure", "action_required")'
+
+# `gh api --jq` filter over the attempt-jobs listing: those jobs, one JSON
+# object per line, as infra_match_signature and the harden-runner check read
+# them. Only a `failure` job can qualify; the harden-runner check skips the rest.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-INFRA_FAILED_JOBS_JQ='.jobs[] | select(.conclusion == "failure") | tojson'
+INFRA_FAILED_JOBS_JQ=".jobs[] | select(.conclusion | ${INFRA_LOGGED_JOB_JQ}) | tojson"
 
 # Infrastructure signatures of the external consumer canary (#1475), one per
 # line as "<label><TAB><failed step name><TAB><annotation message ERE>".
@@ -526,15 +535,17 @@ infra_mentioned_signature() {
 	infra_match_cosign_exhausted "$logs"
 }
 
-# Print one row per failed job of the job JSON objects on stdin, as
+# Print one row per logged job (INFRA_LOGGED_JOB_JQ) of the job JSON objects on
+# stdin, as
 # "<name>\x1f<id>\x1f<state>\x1f<first failed step>\x1f<its number>\x1f<interrupted step>"
 # (empty fields when there is none). The state is `failed` (a step concluded
-# `failure`, whatever its name), `clean` (none did) or `invalid` (no steps
-# array, so no shape to judge). An invalid job keeps its row: it must still
-# count against the other jobs of its name.
+# `failure`, whatever its name), `clean` (none did) or `invalid` (the job did
+# not conclude `failure`, or has no steps array, so no shape to judge). An
+# invalid job keeps its row: it must still count against the other jobs of its
+# name. Returns non-zero when stdin is not JSON objects.
 infra_failed_job_table() {
-	jq -r 'select(.conclusion == "failure")
-		| if (.steps | type) == "array" then
+	jq -r "select(.conclusion | ${INFRA_LOGGED_JOB_JQ})"'
+		| if .conclusion == "failure" and (.steps | type) == "array" then
 			(.steps | sort_by(.number)) as $s
 			| ([$s[] | select(.conclusion == "failure")][0]) as $f
 			| ([$s[] | select(.conclusion == "cancelled" or .conclusion == null)][0]) as $i
@@ -546,10 +557,12 @@ infra_failed_job_table() {
 
 # Print "job <id> "<name>", <step>, rule <rule>" when the jobs named $3 in the
 # job table $4 have the shape rule $1 asks for ($2: the caller-step step name);
-# return 1 otherwise. A log line names its job only by name, so every failed job
-# of that name must agree.
+# return 1 otherwise. A log line names its job only by name, so every logged job
+# of that name must agree. $5 is the step column of the line: for a rule
+# anchored to a failed step it must be that step, or `UNKNOWN STEP` when gh
+# cannot tell (reusable workflow jobs), where the job's shape alone decides.
 infra_job_verdict() {
-	local rule="$1" anchor="$2" name="$3" table="$4"
+	local rule="$1" anchor="$2" name="$3" table="$4" logged="$5"
 	local job id state failed number interrupted step verdict=""
 	while IFS=$'\x1f' read -r job id state failed number interrupted; do
 		[[ "$job" == "$name" ]] || continue
@@ -565,47 +578,58 @@ infra_job_verdict() {
 		caller-step) [[ "$failed" == "$anchor" ]] || return 1 ;;
 		*) return 1 ;;
 		esac
+		case "$rule" in
+		set-up-job | signing-step | caller-step)
+			[[ "$logged" == "UNKNOWN STEP" || "$logged" == "$failed" ]] || return 1
+			;;
+		esac
 		verdict="job ${id} \"${name}\", ${step}, rule ${rule}"
 	done <<<"$table"
 	[[ -n "$verdict" ]] && printf '%s\n' "$verdict"
 }
 
 # Print "<signature> (job <id> "<name>", <step>, rule <rule>)" for the first
-# signature that a failed job's log and shape both support; return 1 when none
-# does. $1 is `gh run view --log-failed` output, `<job>\t<step>\t<message>`
-# lines: the first field is the job name gh wrote, and a signature counts only
-# in the message, never in either name. $2 is the failed jobs of the same
-# attempt, one JSON object per line (INFRA_FAILED_JOBS_JQ).
+# signature that a failed job's log and shape both support. Return 1 when none
+# does, and 2 when $2 gives no job to judge (empty, not JSON, or naming no
+# logged job), which is inconclusive rather than a verdict. $1 is `gh run view
+# --log-failed` output, `<job>\t<step>\t<message>` lines: the first two fields
+# are the job and step names gh wrote, and a signature counts only in the
+# message, never in either name. $2 is the logged jobs of the same attempt, one
+# JSON object per line (INFRA_FAILED_JOBS_JQ).
 infra_match_signature() {
-	local logs="$1" table rule step text name names verdict marker job_logs
-	table="$(infra_failed_job_table <<<"$2")" || return 1
-	[[ -n "$table" ]] || return 1
+	local logs="$1" table rule step text name logged hits verdict marker step_logs
+	table="$(infra_failed_job_table <<<"$2")" || return 2
+	[[ -n "$table" ]] || return 2
 	while IFS=$'\x1f' read -r rule step text; do
 		# grep only narrows the lines; awk decides. awk, not `sort -u`: distinct
 		# names can collate as equal in a UTF-8 locale.
-		names="$(grep -aF -- "$text" <<<"$logs" | INFRA_TEXT="$text" LC_ALL=C awk '
+		hits="$(grep -aF -- "$text" <<<"$logs" | INFRA_TEXT="$text" LC_ALL=C awk '
 			{
 				if ((t = index($0, "\t")) == 0) next
 				name = substr($0, 1, t - 1)
 				rest = substr($0, t + 1)
 				if ((t = index(rest, "\t")) == 0) next
-				if (index(substr(rest, t + 1), ENVIRON["INFRA_TEXT"]) > 0 && !seen[name]++) print name
+				column = substr(rest, 1, t - 1)
+				if (index(substr(rest, t + 1), ENVIRON["INFRA_TEXT"]) > 0 && !seen[name "\t" column]++)
+					print name "\037" column
 			}')" || continue
-		while IFS= read -r name; do
+		while IFS=$'\x1f' read -r name logged; do
 			[[ -n "$name" ]] || continue
-			verdict="$(infra_job_verdict "$rule" "$step" "$name" "$table")" || continue
+			verdict="$(infra_job_verdict "$rule" "$step" "$name" "$table" "$logged")" || continue
 			printf '%s (%s)\n' "$text" "$verdict"
 			return 0
-		done <<<"$names"
+		done <<<"$hits"
 	done < <(infra_signature_rules)
-	# The cosign markers, read from the signing job's own lines, once per name.
-	while IFS= read -r name; do
-		verdict="$(infra_job_verdict signing-step "" "$name" "$table")" || continue
-		job_logs="$(INFRA_JOB="$name" awk -F'\t' 'NF > 2 && ($1 "") == (ENVIRON["INFRA_JOB"] "")' <<<"$logs")"
-		marker="$(infra_match_cosign_exhausted "$job_logs")" || continue
+	# The cosign markers, read from one step's own lines of the signing job, so
+	# another step cannot supply either line of the pair.
+	while IFS=$'\x1f' read -r name logged; do
+		verdict="$(infra_job_verdict signing-step "" "$name" "$table" "$logged")" || continue
+		step_logs="$(INFRA_JOB="$name" INFRA_STEP="$logged" LC_ALL=C awk -F'\t' '
+			NF > 2 && ($1 "") == (ENVIRON["INFRA_JOB"] "") && ($2 "") == (ENVIRON["INFRA_STEP"] "")' <<<"$logs")"
+		marker="$(infra_match_cosign_exhausted "$step_logs")" || continue
 		printf '%s (%s)\n' "$marker" "$verdict"
 		return 0
-	done < <(awk -F'\037' '!seen[$1]++ { print $1 }' <<<"$table")
+	done < <(LC_ALL=C awk -F'\t' 'NF > 2 && !seen[$1 "\t" $2]++ { print $1 "\037" $2 }' <<<"$logs")
 	return 1
 }
 

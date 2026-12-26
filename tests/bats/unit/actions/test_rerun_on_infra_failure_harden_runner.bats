@@ -168,6 +168,16 @@ _recheck_case() {
 	assert_output --partial "for the harden-runner agent check exited 1"
 }
 
+@test "rerun-on-infra-failure: a timed-out job with the start-up shape is not re-run" {
+	_startup_case
+	_agent_jobs 0 "$(jq -c '.conclusion = "timed_out"' <<<"$STARTUP_JOB")"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+	run grep -c 'check-runs/135649511127/annotations' "$JOBS_CALLS"
+	assert_output 0
+}
+
 @test "rerun-on-infra-failure: AGENT_CHECK_MAX_JOBS=0 disables the agent check" {
 	_startup_case
 	export AGENT_CHECK_MAX_JOBS=0

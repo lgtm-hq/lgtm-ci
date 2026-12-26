@@ -938,6 +938,8 @@ check_harden_runner_agent() {
 	fi
 	while IFS= read -r job; do
 		[[ -n "$job" ]] || continue
+		# The listing also holds timed_out and other logged jobs (#1617).
+		jq -e '.conclusion == "failure"' <<<"$job" >/dev/null 2>&1 || continue
 		shape="$(infra_harden_runner_shape <<<"$job")" || continue
 		IFS=$'\t' read -r _ after matrix <<<"$shape"
 		id="$(jq -r '.id | numbers' <<<"$job" 2>/dev/null)" || continue
@@ -1352,12 +1354,19 @@ evaluate_and_rerun() {
 
 	log_phase "Matching infra signatures against ${#FETCHED_LOGS} bytes of failed-job logs for run ${RUN_ID}"
 	# A signature string counts only in a failed job whose shape agrees (#1617).
-	local mentioned="" unlisted=0
+	local mentioned="" unjudged="" status=0
 	if mentioned="$(infra_mentioned_signature "$FETCHED_LOGS")"; then
-		fetch_failed_job_objects || unlisted=$?
-		if ((unlisted == 0)) && matched="$(infra_match_signature "$FETCHED_LOGS" "$FAILED_JOB_OBJECTS")"; then
-			perform_rerun "$matched"
-			return 0
+		fetch_failed_job_objects || status=$?
+		if ((status != 0)); then
+			unjudged="the failed jobs could not be listed (\`gh api\` exited ${status})"
+		else
+			matched="$(infra_match_signature "$FETCHED_LOGS" "$FAILED_JOB_OBJECTS")" || status=$?
+			if ((status == 0)); then
+				perform_rerun "$matched"
+				return 0
+			fi
+			# 2: the listing answered, but with nothing to judge.
+			((status != 2)) || unjudged="the job listing was unreadable or named no failed job"
 		fi
 	fi
 
@@ -1375,10 +1384,10 @@ evaluate_and_rerun() {
 	fi
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	if ((unlisted != 0)); then
-		log_warn "Listing the failed jobs of run ${RUN_ID} exited ${unlisted}; inconclusive, not re-running"
-		github_annotation "::warning::Could not list the failed jobs of run ${RUN_ID} (gh exit ${unlisted}); no job's shape could be checked and the failed jobs were not re-run"
-		add_github_summary "Inconclusive: the signature $(md_code "$mentioned") appears in the failed-job logs of run ${RUN_ID}, but the failed jobs could not be listed (\`gh api\` exited ${unlisted}), so no job's shape could be checked. The failed jobs were **not** re-run — re-check the run manually."
+	if [[ -n "$unjudged" ]]; then
+		log_warn "Cannot judge the failed jobs of run ${RUN_ID}: ${unjudged}; inconclusive, not re-running"
+		github_annotation "::warning::Could not judge the failed jobs of run ${RUN_ID}: ${unjudged}; no job's shape could be checked and the failed jobs were not re-run"
+		add_github_summary "Inconclusive: the signature $(md_code "$mentioned") appears in the failed-job logs of run ${RUN_ID}, but ${unjudged}, so no job's shape could be checked. The failed jobs were **not** re-run — re-check the run manually."
 		return 0
 	fi
 	log_info "No infra signature matched in failed-job logs of run ${RUN_ID}; not re-running"

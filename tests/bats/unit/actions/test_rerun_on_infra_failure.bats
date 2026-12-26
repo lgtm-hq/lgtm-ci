@@ -959,6 +959,57 @@ ${job}##[error]Process completed with exit code 1."
 	run bash "$SCRIPT"
 	assert_success
 	[ ! -s "$RERUN_CALLS" ]
-	assert_output --partial "::warning::Could not list the failed jobs"
+	assert_output --partial "::warning::Could not judge the failed jobs"
+	assert_output --partial "the failed jobs could not be listed"
 	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "Inconclusive: the signature"
+}
+
+@test "rerun-on-infra-failure: a job listing with nothing to judge is inconclusive" {
+	local listing
+	for listing in "" "not json" '{"id":7,"name":"test","conclusion":"cancelled","steps":[]}'; do
+		_mock_gh "lost communication with the server"
+		_agent_jobs 0 "$listing"
+		: >"$GITHUB_STEP_SUMMARY"
+		run bash "$SCRIPT"
+		assert_success
+		[ ! -s "$RERUN_CALLS" ]
+		assert_output --partial "::warning::Could not judge the failed jobs"
+		refute_output --partial "No infra signature matched"
+		assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "Inconclusive: the signature"
+		run grep -c "The failure looks real" "$GITHUB_STEP_SUMMARY"
+		assert_output 0
+	done
+}
+
+# The runner reads `##[cmd]` anywhere in a log line, except in a line that is
+# itself a `::cmd::` annotation, which it reads as that command instead.
+_refute_legacy_command() {
+	run grep -c '##\[error\]boom' <<<"$(grep -v '^::' <<<"$1")"
+	assert_output 0
+}
+
+@test "rerun-on-infra-failure: a job or step name cannot smuggle a ##[ command into the log" {
+	local job='test ##[error]boom' step='Run ##[error]boom' transcript
+	_mock_gh "${job}	UNKNOWN STEP	lost communication with the server"
+	_agent_jobs 0 "$(_job_json "$job" "Set up job=success" "${step}=cancelled")"
+	_failed_jobs 0 "7	${job}	3"
+	run bash "$SCRIPT"
+	assert_success
+	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
+	transcript="$output"
+	assert_output --partial 'lost communication with the server (job 7 "test # #[error]boom"'
+	assert_output --partial 'interrupted step "Run # #[error]boom"'
+	_refute_legacy_command "$transcript"
+	# The step summary keeps the names as they are.
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "$job"
+}
+
+@test "rerun-on-infra-failure: a protected job's name cannot smuggle a ##[ command into the log" {
+	_mock_gh "lost communication with the server"
+	_failed_jobs 0 "7	publish ##[error]boom	3"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+	assert_output --partial 'publish # #[error]boom'
+	_refute_legacy_command "$output"
 }

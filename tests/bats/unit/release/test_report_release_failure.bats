@@ -999,6 +999,24 @@ _release_attempt() {
 	assert_file_contains_literal "$output_file" "reason=logs-unavailable"
 }
 
+@test "report-release-failure: classify reports logs-unavailable when the job listing names no job" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
+	export RUN_ATTEMPT=1
+	export MAX_RERUNS=1
+	local output_file="${BATS_TEST_TMPDIR}/github-output"
+	export GITHUB_OUTPUT="$output_file"
+	mock_command_multi "gh" '
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) exit 0;;
+		*) exit 1;;
+	'
+
+	run bash -c "bash \"$SCRIPT\" classify_release_failure 2>/dev/null"
+	assert_success
+	assert_output "failure"
+	assert_file_contains_literal "$output_file" "reason=logs-unavailable"
+}
+
 @test "report-release-failure: classify counts a step-named signature only when that step failed" {
 	export CHANNELS_JSON='{"npm":{"result":"failure"}}'
 	export RUN_ATTEMPT=1

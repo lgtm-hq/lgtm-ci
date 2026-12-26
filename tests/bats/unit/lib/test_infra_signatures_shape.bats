@@ -30,10 +30,18 @@ _log() {
 	printf '%s\tUNKNOWN STEP\t2026-12-26T10:00:00.0000000Z %s\n' "$1" "$2"
 }
 
+# _step_log <job name> <step name> <text>: a line whose step gh could name.
+_step_log() {
+	printf '%s\t%s\t2026-12-26T10:00:00.0000000Z %s\n' "$1" "$2" "$3"
+}
+
+COSIGN_GAVE_UP="[ERROR] cosign sign failed for img after 3 attempt(s): transient OIDC failure persisted (matched 'reading ID token')"
+STEP_DIED="##[error]Process completed with exit code 1."
+
 # The two lines an exhausted cosign retry ends its step with.
 _cosign_log() {
-	_log "$1" "[ERROR] cosign sign failed for img after 3 attempt(s): transient OIDC failure persisted (matched 'reading ID token')"
-	_log "$1" "##[error]Process completed with exit code 1."
+	_log "$1" "$COSIGN_GAVE_UP"
+	_log "$1" "$STEP_DIED"
 }
 
 LOSS=("Set up job=success" "Run tests=cancelled" "Post checkout=skipped")
@@ -134,9 +142,98 @@ FAILED=("Set up job=success" "Run tests=failure")
 
 @test "infra signatures: no job listing, no verdict" {
 	local jobs
-	for jobs in "" "not json" '{"id":7,"name":"build","conclusion":"failure"}'; do
+	# Nothing to judge is inconclusive (2), not "no job agrees" (1).
+	for jobs in "" "not json" "null" '[1]' \
+		'{"id":7,"name":"build","conclusion":"success"}' \
+		'{"id":7,"name":"build","conclusion":"cancelled","steps":[]}' \
+		"$(printf '%s\n' "$(_job build "${LOSS[@]}")" '{"id":')"; do
 		run infra_match_signature "$(_log build "lost communication with the server")" "$jobs"
-		assert_failure
+		assert_failure 2
+		assert_output ""
+	done
+	run infra_match_signature "$(_log build "lost communication with the server")" \
+		'{"id":7,"name":"build","conclusion":"failure"}'
+	assert_failure 1
+}
+
+@test "infra signatures: a named step must be the one a caller signature anchors to" {
+	export INFRA_SIGNATURES=$'Deploy\tregistry flake'
+	local job
+	job="$(_job build "Set up job=success" "Deploy=failure" "Cleanup=failure")"
+	run infra_match_signature "$(_step_log build Cleanup $'Deploy\tregistry flake')" "$job"
+	assert_failure 1
+	assert_output ""
+	run infra_match_signature "$(_step_log build Cleanup "a registry flake")" "$job"
+	assert_failure 1
+	run infra_match_signature "$(_step_log build Deploy "a registry flake")" "$job"
+	assert_success
+	assert_output 'registry flake (job 7 "build", step "Deploy", rule caller-step)'
+	# gh cannot name the step (a reusable workflow job): the shape decides.
+	run infra_match_signature "$(_log build "a registry flake")" "$job"
+	assert_success
+	# A later step's copy does not hide the anchored step's own line.
+	run infra_match_signature "$(printf '%s\n' "$(_step_log build Cleanup "a registry flake")" \
+		"$(_step_log build Deploy "a registry flake")")" "$job"
+	assert_success
+}
+
+@test "infra signatures: a named step must be Set up job for the set-up-job rule" {
+	local text="Failed to resolve action download info" job
+	job="$(_job build "Set up job=failure" "Cleanup=failure")"
+	run infra_match_signature "$(_step_log build Cleanup "$text")" "$job"
+	assert_failure 1
+	run infra_match_signature "$(_step_log build "Set up job" "$text")" "$job"
+	assert_success
+}
+
+@test "infra signatures: a named step must be the failed signing step for the cosign pair" {
+	local job step
+	job="$(_job publish "Sign image=failure" "Cleanup=failure" "Sign artifacts=failure")"
+	# Another step, a later signing one included, printed the pair.
+	for step in "Cleanup" "Sign artifacts"; do
+		run infra_match_signature "$(printf '%s\n' "$(_step_log publish "$step" "$COSIGN_GAVE_UP")" \
+			"$(_step_log publish "$step" "$STEP_DIED")")" "$job"
+		assert_failure 1
+		assert_output ""
+	done
+	# Both lines must come from the signing step.
+	run infra_match_signature "$(printf '%s\n' "$(_step_log publish "Sign image" "$COSIGN_GAVE_UP")" \
+		"$(_step_log publish Cleanup "$STEP_DIED")")" "$job"
+	assert_failure 1
+	run infra_match_signature "$(printf '%s\n' "$(_step_log publish Cleanup "$COSIGN_GAVE_UP")" \
+		"$(_step_log publish "Sign image" "$STEP_DIED")")" "$job"
+	assert_failure 1
+	run infra_match_signature "$(printf '%s\n' "$(_step_log publish "Sign image" "$COSIGN_GAVE_UP")" \
+		"$(_step_log publish "Sign image" "$STEP_DIED")" \
+		"$(_step_log publish Cleanup "done")")" "$job"
+	assert_success
+	assert_output 'reading ID token (job 7 "publish", step "Sign image", rule signing-step)'
+}
+
+@test "infra signatures: the listing keeps every job whose log --log-failed prints" {
+	local listing
+	listing="$(jq -nc '{jobs: [("failure", "timed_out", "startup_failure", "action_required",
+		"cancelled", "success", "skipped", null) | {conclusion: .}]}')"
+	run jq -r "$INFRA_FAILED_JOBS_JQ" <<<"$listing"
+	assert_success
+	assert_output '{"conclusion":"failure"}
+{"conclusion":"timed_out"}
+{"conclusion":"startup_failure"}
+{"conclusion":"action_required"}'
+}
+
+@test "infra signatures: a same-name job that did not conclude failure fails closed" {
+	local conclusion other jobs
+	for conclusion in timed_out startup_failure action_required; do
+		other="$(_job build "Set up job=success" "Run tests=cancelled" |
+			jq -c --arg c "$conclusion" '.id = 8 | .conclusion = $c')"
+		jobs="$(printf '%s\n' "$(_job build "${LOSS[@]}")" "$other")"
+		run infra_match_signature "$(_log build "lost communication with the server")" "$jobs"
+		assert_failure 1
+		assert_output ""
+		# Alone it never qualifies, whatever its steps look like.
+		run infra_match_signature "$(_log build "lost communication with the server")" "$other"
+		assert_failure 1
 	done
 }
 

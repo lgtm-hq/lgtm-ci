@@ -924,7 +924,14 @@ rerun_may_be_in_flight() {
 		RERUN_BLOCK_REASON="logs-unavailable"
 		return 1
 	fi
-	if ! infra_match_signature "$logs" "$jobs" >/dev/null; then
+	local match_status=0
+	infra_match_signature "$logs" "$jobs" >/dev/null || match_status=$?
+	if ((match_status == 2)); then
+		# No job to judge: unclassified, like a listing that could not be read.
+		RERUN_BLOCK_REASON="logs-unavailable"
+		return 1
+	fi
+	if ((match_status != 0)); then
 		RERUN_BLOCK_REASON="no-infra-signature"
 		return 1
 	fi

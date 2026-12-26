@@ -341,6 +341,13 @@ LEVELS
 	assert_output $'\033[0;34m[INFO]\033[0m first second\n\033[0;32m[SUCCESS]\033[0m done\n\033[1;33m[WARN]\033[0m careful\n\033[0;31m[ERROR]\033[0m failed\n\033[0;34m[VERBOSE]\033[0m details\nend'
 }
 
+@test "log helpers break up the legacy ##[ runner command wherever it appears" {
+	run bash -c 'source "$LIB_DIR/log.sh" && log_info "a ##[error]x" "###[add-mask]y" 2>&1'
+	assert_success
+	assert_output --partial 'a # #[error]x ## #[add-mask]y'
+	refute_output --partial '##['
+}
+
 @test "log helpers join arguments with spaces even when the caller splits on newlines" {
 	run bash -O xpg_echo -c '
 		source "$LIB_DIR/log.sh"

@@ -27,8 +27,14 @@ So a test, a build script or a Dockerfile step that prints a signature and
 fails is not re-run. The step summary names the job, the step and the rule
 behind each re-run. When a signature is in the logs but no job agrees, it says
 so. Failed jobs that share a name must all agree, because a log line names its
-job only by name; one listed without its steps never agrees. A signature is read
-from the log message, never from the job or step name beside it.
+job only by name; one listed without its steps, or that concluded `timed_out`
+or another non-`failure` result whose log `--log-failed` prints, never agrees. A
+signature is read from the log message, never from the job or step name beside
+it. When `gh` names the step a line came from, a rule that asks for a failed
+step (`set-up-job`, `signing-step`, a `<step name>` line) also needs the line to
+come from that step; for `UNKNOWN STEP` (reusable workflow jobs) the job's
+shape alone decides. A job listing that is unreadable or names no such job is
+inconclusive: nothing is re-run and the summary says so.
 
 `--failed` re-runs every failed job, so one job that qualifies also re-runs a
 job that failed for real beside it.
@@ -64,7 +70,8 @@ failed for <target> after <N> attempt(s): transient OIDC failure persisted
 test that prints the marker, it is not a signature: run 44749053360 failed on
 one ordinary test and was re-run because a passing cosign test had printed
 `fetching ambient OIDC credentials`. Since #1617 the job's first failed step
-must also be the signing step. This reads the log and the step names, it does
+must also be the signing step, and when `gh` names the step both lines must come
+from it. This reads the log and the step names, it does
 not prove where a line came from: a caller's own step with one of those names
 that prints the pair still gets its job re-run, at the cost of compute up to
 `max-reruns`, for the current head only.
