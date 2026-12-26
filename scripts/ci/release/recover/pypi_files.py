@@ -47,8 +47,9 @@ from release_channel_text import plain  # noqa: E402
 from release_channel_versions import version_order  # noqa: E402
 
 _ARCHIVES = (".tar.gz", ".zip")
-#: Group 2 is the whole rest of the line: nothing of a name is trimmed away.
-_LINE = re.compile(r"([0-9a-fA-F]{64})[ \t]+\*?(.+)")
+#: The separator is exactly what ``sha256sum`` writes (two spaces, or space and
+#: ``*`` in binary mode), so group 2 is the name it would open, nothing trimmed.
+_LINE = re.compile(r"([0-9a-fA-F]{64}) [ *](.+)")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 #: A project name as PEP 508 defines it.
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -105,7 +106,7 @@ def _manifest_files(manifest: str) -> dict[str, str]:
 
     Raises:
         ValueError: When a line is no checksum entry; any entry's path has
-            whitespace, a non-printable or non-ASCII character, or no filename
+            whitespace, ``*``, a non-printable or non-ASCII character, or no filename
             (checked before the suffix, which such a character would hide,
             calling the release complete without that file); or two entries
             name the same distribution: only one of them could be uploaded.
@@ -121,7 +122,10 @@ def _manifest_files(manifest: str) -> dict[str, str]:
         path = match.group(2)
         filename = path.rsplit("/", 1)[-1]
         # isascii: some invisible characters, such as U+FE0F, are "printable".
-        if not (filename and path.isascii() and path.isprintable()) or " " in path:
+        # A ``*`` here follows the text-mode separator, so it is part of the
+        # name and would leave an sdist matching no project, silently skipped.
+        safe = filename and path.isascii() and path.isprintable()
+        if not safe or " " in path or "*" in path:
             raise ValueError(f"the manifest lists an unsafe filename {path!r}")
         if not filename.endswith((".whl", *_ARCHIVES)):
             continue

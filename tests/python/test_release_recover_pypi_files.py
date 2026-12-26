@@ -372,6 +372,44 @@ def test_suffixed_entry_is_never_skipped_or_trimmed(
     assert_that(verdict.files).is_empty()
 
 
+@pytest.mark.parametrize(
+    "separator",
+    ["   ", "\t", "  \t", " \t", " ", "  *", " **"],
+    ids=ascii,
+)
+def test_non_standard_separator_never_trims_the_filename(
+    pypi: ModuleType,
+    separator: str,
+) -> None:
+    """``sha256sum --check`` finds no such file, so it is never complete."""
+    manifest = f"{'a' * 64}  {SDIST}\n{'b' * 64}{separator}{WHEEL}\n"
+
+    verdict = _compare(pypi, {"my-pkg": {SDIST: "a" * 64}}, manifest=manifest)
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.files).is_empty()
+
+
+def test_binary_mode_separator_is_accepted(pypi: ModuleType) -> None:
+    """``sha256sum -b`` writes `` *`` between the digest and the name."""
+    manifest = f"{'a' * 64} *{SDIST}\n{'b' * 64} *{WHEEL}\n"
+
+    verdict = _compare(pypi, {"my-pkg": {SDIST: "a" * 64}}, manifest=manifest)
+
+    assert_that(verdict.state).is_equal_to("MISSING")
+    assert_that(verdict.files).is_equal_to(_planned((WHEEL, "b" * 64)))
+
+
+def test_text_mode_asterisk_never_hides_an_sdist(pypi: ModuleType) -> None:
+    """An sdist read as ``*name`` matches no project and must not be skipped."""
+    manifest = f"{'b' * 64}  {WHEEL}\n{'a' * 64}  *{SDIST}\n"
+
+    verdict = _compare(pypi, {"my-pkg": {WHEEL: "b" * 64}}, manifest=manifest)
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.files).is_empty()
+
+
 @pytest.mark.parametrize("line", [" ", "\t", "\r"], ids=ascii)
 def test_whitespace_only_line_is_no_entry(pypi: ModuleType, line: str) -> None:
     """Only an empty line is skipped."""
