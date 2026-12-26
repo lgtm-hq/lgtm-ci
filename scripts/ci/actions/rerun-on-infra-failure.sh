@@ -192,6 +192,17 @@ if [[ ! "$AGENT_CHECK_MAX_JOBS" =~ ^[0-9]+$ ]]; then
 	github_annotation "::error::AGENT_CHECK_MAX_JOBS must be a non-negative integer (got '${AGENT_CHECK_MAX_JOBS}')"
 	exit 1
 fi
+# Bash arithmetic reads a leading zero as octal, so `08` and `09` are errors
+# there: the test comes out false and the budget it guards is skipped (#2053).
+# Read the values that may carry one as base 10. The positive bounds above
+# already reject a leading zero.
+RUN_ATTEMPT=$((10#$RUN_ATTEMPT))
+MAX_RERUNS=$((10#$MAX_RERUNS))
+LOG_FETCH_DELAY=$((10#$LOG_FETCH_DELAY))
+LOG_PROBE_MAX_JOBS=$((10#$LOG_PROBE_MAX_JOBS))
+LOG_PROBE_MAX_CALLS=$((10#$LOG_PROBE_MAX_CALLS))
+ACQUISITION_MAX_JOBS=$((10#$ACQUISITION_MAX_JOBS))
+AGENT_CHECK_MAX_JOBS=$((10#$AGENT_CHECK_MAX_JOBS))
 # A malformed pattern would make grep exit 2 on every job name, which reads
 # like "no protected job" — the one misreading this guard exists to prevent.
 if [[ -n "$PROTECTED_JOB_PATTERN" ]]; then
