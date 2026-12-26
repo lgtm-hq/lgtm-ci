@@ -12,6 +12,7 @@
 #   GITHUB_REPOSITORY  owner/repo (required)
 #   NPM_ARTIFACT       Artifact holding the npm package set (empty: skip)
 #   RELEASE_ARTIFACT   Artifact holding the GitHub Release assets (empty: skip)
+#   PYPI_ARTIFACT      Artifact holding the files uploaded to PyPI (empty: skip)
 #   TARGET_DIR         Download root (default recovery-artifacts)
 #   GH_CMD             gh binary override (default gh)
 
@@ -21,10 +22,11 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 NPM_ARTIFACT="${NPM_ARTIFACT:-}"
 RELEASE_ARTIFACT="${RELEASE_ARTIFACT:-}"
+PYPI_ARTIFACT="${PYPI_ARTIFACT:-}"
 TARGET_DIR="${TARGET_DIR:-recovery-artifacts}"
 GH="${GH_CMD:-gh}"
 
-if [[ -z "$NPM_ARTIFACT" && -z "$RELEASE_ARTIFACT" ]]; then
+if [[ -z "$NPM_ARTIFACT" && -z "$RELEASE_ARTIFACT" && -z "$PYPI_ARTIFACT" ]]; then
 	echo "No artifacts configured; nothing to download."
 	exit 0
 fi
@@ -49,3 +51,4 @@ download() {
 
 [[ -z "$NPM_ARTIFACT" ]] || download "$NPM_ARTIFACT" "$TARGET_DIR/npm"
 [[ -z "$RELEASE_ARTIFACT" ]] || download "$RELEASE_ARTIFACT" "$TARGET_DIR/release"
+[[ -z "$PYPI_ARTIFACT" ]] || download "$PYPI_ARTIFACT" "$TARGET_DIR/pypi"

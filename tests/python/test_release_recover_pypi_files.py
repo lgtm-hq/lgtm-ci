@@ -29,8 +29,18 @@ def fixture_pypi(load_script: Callable[[str], ModuleType]) -> ModuleType:
     return load_script(SCRIPT)
 
 
+def _entry(filename: object, sha256: object) -> dict[str, object]:
+    """Return one element of PyPI's ``urls`` list."""
+    return {"filename": filename, "digests": {"sha256": sha256}}
+
+
+def _planned(*files: tuple[str, str]) -> list[dict[str, str]]:
+    """Return the resume list for ``(filename, sha256)`` pairs."""
+    return [{"filename": name, "sha256": digest} for name, digest in files]
+
+
 def _fetcher(pypi: ModuleType, answers: dict[str, Any]) -> Callable[..., Any]:
-    """Answer each project from ``answers``: a file map or an exception name."""
+    """Answer each project: a file map, a raw ``urls`` value or an exception name."""
 
     def fetch(url: str, headers: object = None) -> object:
         """Return the release document of the project named in ``url``."""
@@ -39,10 +49,9 @@ def _fetcher(pypi: ModuleType, answers: dict[str, Any]) -> Callable[..., Any]:
         answer = answers[project]
         if isinstance(answer, str):
             raise getattr(pypi, answer)("HTTP 503")
-        entries = [
-            {"filename": name, "digests": {"sha256": digest}}
-            for name, digest in answer.items()
-        ]
+        entries = answer
+        if isinstance(answer, dict):
+            entries = [_entry(name, digest) for name, digest in answer.items()]
         body = json.dumps({"urls": entries})
         return pypi.fetch.__globals__["Response"](body, {})
 
@@ -72,7 +81,7 @@ def test_one_absent_wheel_is_resumable_and_listed(pypi: ModuleType) -> None:
     verdict = _compare(pypi, {"my-pkg": {SDIST: "a" * 64}})
 
     assert_that(verdict.state).is_equal_to("MISSING")
-    assert_that(verdict.files).is_equal_to([WHEEL])
+    assert_that(verdict.files).is_equal_to(_planned((WHEEL, "b" * 64)))
     assert_that(verdict.detail).contains("resumable: 1/2", WHEEL)
 
 
@@ -81,7 +90,9 @@ def test_absent_version_is_resumable(pypi: ModuleType) -> None:
     verdict = _compare(pypi, {"my-pkg": "NotFound"})
 
     assert_that(verdict.state).is_equal_to("MISSING")
-    assert_that(verdict.files).is_equal_to([WHEEL, SDIST])
+    assert_that(verdict.files).is_equal_to(
+        _planned((WHEEL, "b" * 64), (SDIST, "a" * 64)),
+    )
 
 
 @pytest.mark.parametrize(
@@ -123,7 +134,7 @@ def test_two_projects_are_compared_separately(pypi: ModuleType) -> None:
         projects=("my-pkg", "my-pkg-catalog"),
     )
 
-    assert_that(verdict.files).is_equal_to([CATALOG])
+    assert_that(verdict.files).is_equal_to(_planned((CATALOG, "c" * 64)))
 
 
 def test_mismatch_outranks_an_unreachable_project(pypi: ModuleType) -> None:
@@ -144,8 +155,22 @@ def test_mismatch_outranks_an_unreachable_project(pypi: ModuleType) -> None:
         (MANIFEST + f"{'c' * 64}  {CATALOG}\n", ("my-pkg",)),
         (MANIFEST, ("my-pkg", "my-pkg-catalog")),
         (f"{'a' * 64}  my_pkg-1.2.4-py3-none-any.whl\n", ("my-pkg",)),
+        (MANIFEST + f"{'c' * 64}  my_pkg-1.2.4.tar.gz\n", ("my-pkg",)),
+        (MANIFEST + f"{'c' * 64}  other/{WHEEL}\n", ("my-pkg",)),
+        (MANIFEST + f"{'b' * 64}  {WHEEL}\n", ("my-pkg",)),
+        (MANIFEST + "c" * 64 + "\n", ("my-pkg",)),
+        (MANIFEST + f"{'c' * 63}  {CATALOG}\n", ("my-pkg",)),
     ],
-    ids=["unconfigured-wheel", "project-without-file", "other-version"],
+    ids=[
+        "unconfigured-wheel",
+        "project-without-file",
+        "other-version",
+        "other-version-sdist",
+        "same-name-in-two-directories",
+        "same-entry-twice",
+        "digest-without-a-name",
+        "short-digest",
+    ],
 )
 def test_manifest_that_cannot_be_assigned_is_unknown(
     pypi: ModuleType,
@@ -153,9 +178,117 @@ def test_manifest_that_cannot_be_assigned_is_unknown(
     projects: tuple[str, ...],
 ) -> None:
     """Completeness is never claimed for files the comparison would skip."""
-    verdict = _compare(pypi, {}, manifest=manifest, projects=projects)
+    published = {SDIST: "a" * 64, WHEEL: "b" * 64}
+
+    verdict = _compare(
+        pypi,
+        {"my-pkg": published, "my-pkg-catalog": "NotFound"},
+        manifest=manifest,
+        projects=projects,
+    )
 
     assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.files).is_empty()
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        None,
+        {"filename": SDIST},
+        [None],
+        ["my_pkg"],
+        [_entry(None, "a" * 64)],
+        [_entry("", "a" * 64)],
+        [{"filename": SDIST}],
+        [{"filename": SDIST, "digests": None}],
+        [{"filename": SDIST, "digests": {}}],
+        [_entry(SDIST, None)],
+        [_entry(SDIST, "")],
+        [_entry(SDIST, "a" * 63)],
+        [_entry(SDIST, "a" * 64 + "\n")],
+        [_entry(SDIST, "g" * 64)],
+        [_entry(SDIST, "a" * 64), _entry(SDIST, "a" * 64)],
+        [_entry(SDIST, "f" * 64), _entry(SDIST, "a" * 64)],
+    ],
+)
+def test_malformed_pypi_answer_is_unknown_not_a_mismatch(
+    pypi: ModuleType,
+    urls: object,
+) -> None:
+    """A file list that cannot be trusted neither completes nor refuses."""
+
+    def fetch(url: str, headers: object = None) -> object:
+        """Return ``urls`` as the file list of any project."""
+        del url, headers
+        return pypi.fetch.__globals__["Response"](json.dumps({"urls": urls}), {})
+
+    verdict = pypi.compare(MANIFEST, ["my-pkg"], VERSION, fetch)
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.files).is_empty()
+
+
+def test_last_manifest_line_counts_without_a_newline(pypi: ModuleType) -> None:
+    """An unterminated manifest still lists its last file."""
+    verdict = _compare(
+        pypi,
+        {"my-pkg": {SDIST: "a" * 64}},
+        manifest=MANIFEST.removesuffix("\n"),
+    )
+
+    assert_that(verdict.files).is_equal_to(_planned((WHEEL, "b" * 64)))
+
+
+def test_unicode_line_separators_do_not_split_an_entry(pypi: ModuleType) -> None:
+    """The shell verifier would read one entry here, so two are never seen."""
+    manifest = f"{'c' * 64}  notes\u2028{'b' * 64}  {WHEEL}\n{'a' * 64}  {SDIST}\n"
+
+    verdict = _compare(pypi, {"my-pkg": "NotFound"}, manifest=manifest)
+
+    assert_that([file["filename"] for file in verdict.files]).does_not_contain(WHEEL)
+
+
+@pytest.mark.parametrize(
+    ("version", "filename", "matches"),
+    [
+        ("1.2.3", "my_pkg-1.2.3.0.tar.gz", True),
+        ("1.2.3-post1", "my_pkg-1.2.3.post1.tar.gz", True),
+        ("1.2.3", "my_pkg-1.2.3+local.tar.gz", False),
+        ("1.2.3", "my_pkg-1.2.3.post1.tar.gz", False),
+        ("not-a-version", "my_pkg-not-a-version.tar.gz", False),
+    ],
+)
+def test_versions_are_compared_in_canonical_form(
+    pypi: ModuleType,
+    version: str,
+    filename: str,
+    *,
+    matches: bool,
+) -> None:
+    """Spellings of one PEP 440 version match, other releases never do."""
+    fetcher = _fetcher(pypi, {"my-pkg": "NotFound"})
+
+    verdict = pypi.compare(f"{'a' * 64}  {filename}\n", ["my-pkg"], version, fetcher)
+
+    assert_that(verdict.state).is_equal_to("MISSING" if matches else "UNKNOWN")
+
+
+def test_url_segments_are_quoted(pypi: ModuleType) -> None:
+    """A version cannot leave its path segment."""
+    urls: list[str] = []
+
+    def fetch(url: str, headers: object = None) -> object:
+        """Record ``url`` and answer that nothing is there."""
+        del headers
+        urls.append(url)
+        raise pypi.NotFound("HTTP 404")
+
+    pypi.published_files("my-pkg", "1.0/../x?y#z", fetch)
+
+    assert_that(urls).is_equal_to(
+        ["https://pypi.org/pypi/my-pkg/1.0%2F..%2Fx%3Fy%23z/json"],
+    )
 
 
 def test_binary_archives_in_the_manifest_are_ignored(pypi: ModuleType) -> None:
@@ -178,6 +311,40 @@ def test_project_list_forms_are_normalised(pypi: ModuleType, value: str) -> None
     assert_that(pypi.parse_projects(value)).is_equal_to(["my-pkg", "my-pkg-catalog"])
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["", "  ", ",", "[]", "[null]", '["my-pkg", ""]', "[1]", "-pkg", '["a b"]', "[x"],
+)
+def test_project_list_without_valid_names_is_refused(
+    pypi: ModuleType,
+    value: str,
+) -> None:
+    """A null never becomes a project called none."""
+    assert_that(pypi.parse_projects).raises(ValueError).when_called_with(value)
+
+
+@pytest.mark.parametrize("value", ["[]", "[null]", ","])
+def test_main_reports_a_bad_project_list(
+    pypi: ModuleType,
+    value: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The three lines are printed for a configuration that names nothing."""
+    manifest = tmp_path / "SHA256SUMS"
+    manifest.write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setenv("PYPI_MANIFEST", str(manifest))
+    monkeypatch.setenv("PYPI_PACKAGE", value)
+    monkeypatch.setenv("VERSION", VERSION)
+
+    pypi.main()
+
+    lines = capsys.readouterr().out.splitlines()
+    assert_that(lines).is_length(3)
+    assert_that(lines[0]).is_equal_to("UNKNOWN")
+
+
 def test_main_reports_a_missing_manifest(
     pypi: ModuleType,
     tmp_path: Path,
@@ -185,7 +352,7 @@ def test_main_reports_a_missing_manifest(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Without the verified manifest the three lines say nothing is known."""
-    monkeypatch.setenv("RELEASE_MANIFEST", str(tmp_path / "SHA256SUMS"))
+    monkeypatch.setenv("PYPI_MANIFEST", str(tmp_path / "SHA256SUMS"))
 
     pypi.main()
 

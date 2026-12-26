@@ -83,12 +83,27 @@ name: Reusable Release Recovery
       pypi-package:
         description: >-
           PyPI project name(s), comma or space separated or a JSON array. With
-          release-artifact-name set, missing files are reported as resumable;
+          pypi-artifact-name set, missing files are reported as resumable;
           this workflow never uploads them (Trusted Publishing needs the
           caller-level resume-pypi job, see examples/release-recover.yml)
         required: false
         type: string
         default: ""
+      pypi-artifact-name:
+        description: >-
+          Source-run artifact holding every file uploaded to PyPI and their
+          checksums manifest. Opts in to the file-level PyPI comparison;
+          release-artifact-name alone never does
+        required: false
+        type: string
+        default: ""
+      pypi-checksums-file:
+        description: >-
+          SHA256SUMS manifest inside the PyPI artifact (written by
+          reusable-build-python-dist.yml)
+        required: false
+        type: string
+        default: SHA256SUMS
       npm-package:
         description: npm meta package name for the detection probe
         required: false
@@ -342,6 +357,8 @@ jobs:
       source-workflow: ${{ inputs.source-workflow }}
       channels: ${{ inputs.channels }}
       pypi-package: ${{ inputs.pypi-package }}
+      pypi-artifact-name: ${{ inputs.pypi-artifact-name }}
+      pypi-checksums-file: ${{ inputs.pypi-checksums-file }}
       npm-package: ${{ inputs.npm-package }}
       npm-artifact-name: ${{ inputs.npm-artifact-name }}
       npm-packages-dir: ${{ inputs.npm-packages-dir }}

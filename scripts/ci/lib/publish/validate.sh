@@ -24,7 +24,8 @@ validate_pypi_package() {
 
 	# Check for wheel or sdist files
 	local has_files=false
-	if compgen -G "$dist_dir/*.whl" >/dev/null || compgen -G "$dist_dir/*.tar.gz" >/dev/null; then
+	if compgen -G "$dist_dir/*.whl" >/dev/null || compgen -G "$dist_dir/*.tar.gz" >/dev/null ||
+		compgen -G "$dist_dir/*.zip" >/dev/null; then
 		has_files=true
 	fi
 

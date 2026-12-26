@@ -215,7 +215,7 @@ release_manifest_env() {
 	assert_success
 	run grep -F 'unresumable=["pypi"]' "$GITHUB_OUTPUT"
 	assert_success
-	run grep -F "configure release-artifact-name" "$GITHUB_STEP_SUMMARY"
+	run grep -F "configure pypi-artifact-name" "$GITHUB_STEP_SUMMARY"
 	assert_success
 }
 
@@ -246,6 +246,20 @@ release_manifest_env() {
 	assert_output --partial "1/2 manifest assets published; absent: pkg-1.2.3.tar.gz"
 	run grep -F 'missing=["github-release"]' "$GITHUB_OUTPUT"
 	assert_success
+}
+
+@test "detect-channels: the last asset counts without a trailing newline" {
+	detect_env
+	release_manifest_env
+	printf '%s' "$(cat "$RELEASE_MANIFEST")" >"$RELEASE_MANIFEST.cut"
+	export RELEASE_MANIFEST="$RELEASE_MANIFEST.cut"
+	mock_command_multi "gh" "
+		*release*view*) printf 'pkg-1.2.3-py3-none-any.whl\tsha256:${H1}\n';;
+	"
+
+	run bash "$DETECT"
+	assert_success
+	assert_output --partial "1/2 manifest assets published; absent: pkg-1.2.3.tar.gz"
 }
 
 @test "detect-channels: a release that does not exist is missing" {
@@ -545,6 +559,40 @@ attest_mock() {
 	assert_output --partial "Verifying tool+x64"
 }
 
+@test "verify-recovery-artifacts: the last entry is verified without a trailing newline" {
+	verify_env
+	echo "last-bytes" >"$ARTIFACTS_DIR/last"
+	printf '%064d  last' 0 >>"$ARTIFACTS_DIR/SHA256SUMS"
+	attest_mock 0
+
+	run bash "$VERIFY"
+	assert_failure
+	assert_output --partial "sha256 mismatch for 'last'"
+}
+
+@test "verify-recovery-artifacts: refuses a file the manifest lists twice" {
+	verify_env
+	# The right digest last: it must not hide the entry before it.
+	local entry
+	entry="$(cat "$ARTIFACTS_DIR/SHA256SUMS")"
+	printf '%064d  tool-linux-x64\n%s\n' 0 "$entry" >"$ARTIFACTS_DIR/SHA256SUMS"
+	attest_mock 0
+
+	run bash "$VERIFY"
+	assert_failure
+	assert_output --partial "lists 'tool-linux-x64' more than once"
+}
+
+@test "verify-recovery-artifacts: refuses a digest that names no file" {
+	verify_env
+	printf '%064d\n' 0 >>"$ARTIFACTS_DIR/SHA256SUMS"
+	attest_mock 0
+
+	run bash "$VERIFY"
+	assert_failure
+	assert_output --partial "names no file"
+}
+
 @test "verify-recovery-artifacts: missing manifest entry is a failure, not a crash" {
 	verify_env
 	echo "stray" >"$ARTIFACTS_DIR/stray"
@@ -753,6 +801,20 @@ derived_env() {
 @test "download-artifacts: passes bash syntax check" {
 	run bash -n "$DOWNLOAD"
 	assert_success
+}
+
+@test "download-artifacts: the PyPI artifact alone gets its own directory" {
+	export SOURCE_RUN_ID=12345 PYPI_ARTIFACT=python-dist
+	export TARGET_DIR="${BATS_TEST_TMPDIR}/dl"
+	mock_command_multi "gh" '
+		*"--name python-dist"*) touch "${!#}/pkg.whl";;
+		*) exit 99;;
+	'
+
+	run bash "$DOWNLOAD"
+	assert_success
+	[[ -f "$TARGET_DIR/pypi/pkg.whl" ]]
+	[[ ! -e "$TARGET_DIR/release" ]]
 }
 
 @test "download-artifacts: downloads each configured artifact into its own directory" {

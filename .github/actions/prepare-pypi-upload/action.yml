@@ -25,9 +25,12 @@ inputs:
     default: ""
   only-files:
     description: >-
-      JSON array of distribution filenames to keep in dist/; every other file
-      is removed before validation. Empty, the default, keeps them all. An
-      empty array or a name the artifact lacks fails the action.
+      JSON array of `{"filename": ..., "sha256": ...}` objects, as the
+      pypi-missing-files output of the recovery plan lists them. Only these
+      files are copied to a new directory, which dist-path then names; dist/
+      is left alone. Empty, the default, uses all of dist/. An empty array, a
+      repeated or missing file, a symbolic link or another digest fails the
+      action.
     required: false
     default: ""
   working-directory:
@@ -80,7 +83,7 @@ inputs:
 outputs:
   dist-path:
     description: "Directory containing distribution files (for packages-dir)"
-    value: ${{ inputs.working-directory }}/dist
+    value: ${{ inputs.working-directory }}/${{ steps.select-dist.outputs.dist-dir || 'dist' }}
   validated:
     description: >-
       `true` when twine check passed, `skipped` when validate is disabled;
@@ -138,7 +141,8 @@ runs:
         OUTPUT_PREFIX: ${{ inputs.working-directory }}
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
-    - name: Keep only the requested files
+    - name: Stage only the requested files
+      id: select-dist
       if: inputs.only-files != ''
       shell: bash
       env:
@@ -164,6 +168,7 @@ runs:
         STEP: validate-dist
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         VALIDATE_STRICT: "true"
+        SELECTED_DIST_DIR: ${{ steps.select-dist.outputs.dist-dir }}
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Set validated output
@@ -186,6 +191,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         STEP: verify-attestations
         SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
+        SELECTED_DIST_DIR: ${{ steps.select-dist.outputs.dist-dir }}
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Extract package metadata
@@ -194,6 +200,7 @@ runs:
       env:
         STEP: extract-dist-metadata
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        SELECTED_DIST_DIR: ${{ steps.select-dist.outputs.dist-dir }}
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
 branding:

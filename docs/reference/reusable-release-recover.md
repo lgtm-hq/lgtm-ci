@@ -22,7 +22,9 @@
 - `source-workflow` (string, required) — Path of the publish workflow the source run must belong to (e.g. .github/workflows/publish-pypi-on-tag.yml). The run's repository, workflow path and head SHA are read from the API and must match this repository, this path, and the tag's commit.
 - `channels` (string, optional, default `"auto"`) — Restrict probing/resume to these channels (JSON array or comma list); default auto = every configured channel
 - `dry-run` (boolean, optional, default `true`) — Detect and summarize only; resume nothing
-- `pypi-package` (string, optional, default `""`) — PyPI project name(s), comma or space separated or a JSON array. With release-artifact-name set, missing files are reported as resumable; this workflow never uploads them (Trusted Publishing needs the caller-level resume-pypi job, see examples/release-recover.yml)
+- `pypi-package` (string, optional, default `""`) — PyPI project name(s), comma or space separated or a JSON array. With pypi-artifact-name set, missing files are reported as resumable; this workflow never uploads them (Trusted Publishing needs the caller-level resume-pypi job, see examples/release-recover.yml)
+- `pypi-artifact-name` (string, optional, default `""`) — Source-run artifact holding every file uploaded to PyPI and their checksums manifest. Opts in to the file-level PyPI comparison; release-artifact-name alone never does
+- `pypi-checksums-file` (string, optional, default `"SHA256SUMS"`) — SHA256SUMS manifest inside the PyPI artifact (written by reusable-build-python-dist.yml)
 - `npm-package` (string, optional, default `""`) — npm meta package name for the detection probe
 - `npm-artifact-name` (string, optional, default `""`) — Source-run artifact holding the staged npm package set (the artifact publish-npm-set uploaded from its packages directory)
 - `npm-packages-dir` (string, optional, default `"."`) — Directory INSIDE the artifact containing one subdirectory per package. "." when the artifact was uploaded from the packages directory itself (the examples/publish-npm-set.yml layout).

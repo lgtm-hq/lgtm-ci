@@ -91,8 +91,9 @@ Wrap `reusable-release-recover.yml` in a `workflow_dispatch` workflow (see
 ## Resuming PyPI
 
 PyPI never accepts a filename twice, but it does accept new files for an
-existing version. With `release-artifact-name` set, the plan stage compares
-every wheel and sdist in the verified checksums manifest with PyPI's JSON API:
+existing version. With `pypi-artifact-name` set, the plan stage compares every
+wheel and sdist in that artifact's verified checksums manifest
+(`pypi-checksums-file`) with PyPI's JSON API:
 
 | PyPI shows                                       | Result                  |
 | ------------------------------------------------ | ----------------------- |
@@ -102,24 +103,34 @@ every wheel and sdist in the verified checksums manifest with PyPI's JSON API:
 | no usable answer, or a manifest it cannot assign | open, nothing uploaded  |
 
 `pypi-package` takes several projects (`"my-package my-package-data"`). The
-release artifact must hold everything you upload to PyPI: every wheel must
-belong to a listed project at the release version, and every project needs a
-file, or the channel stays open. Without `release-artifact-name` only the
-version's presence is probed, and a missing version is not resumable. A
+PyPI artifact must hold everything you upload to PyPI: every wheel must belong
+to a listed project at the release version, every project needs a file, and no
+filename may be listed twice, or the channel stays open. Without
+`pypi-artifact-name` only the version's presence is probed, and a missing
+version is not resumable; `release-artifact-name` alone changes nothing here,
+because a GitHub Release may hold no Python file. A
 filename that was uploaded and then deleted stays burned: the upload fails,
 and that release is tier three.
 
 Trusted Publishing must run in a caller-level job (#269), so the upload lives
 in your entry workflow. [The example](../examples/release-recover.yml) runs:
 
-1. `pypi-plan` — the plan stage; outputs `pypi-missing-files`.
+1. `pypi-plan` — the plan stage, on a live run only; outputs
+   `pypi-missing-files`, each file with its attested sha256.
 2. `resume-pypi` — only on a live run with files missing, in the `pypi`
    environment: `prepare-pypi-upload` downloads the original run's artifact
-   (`run-id`), keeps those files (`only-files`) and verifies their
+   (`run-id`), copies those files (`only-files`) to a directory of their own,
+   refuses any whose sha256 is not the planned one, and verifies their
    attestations; `pypa/gh-action-pypi-publish` uploads with
    `skip-existing: true`.
-3. `recover` — the facade, which probes PyPI again. It closes the
-   release-failure issue only when nothing is missing.
+3. `recover` — the facade, which probes PyPI again (on a dry run it is the
+   only job, and lists the missing files). It closes the release-failure issue
+   only when nothing is missing.
+
+`signer-workflow` must name the workflow that attested the files, the same one
+in all three jobs: for `reusable-build-python-dist.yml` that is
+[the reusable itself](python-release-publish.md#signer-identity), not your
+publish workflow.
 
 Register the entry workflow (environment `pypi`) as a second trusted publisher
 of each PyPI project, as you do for npm.

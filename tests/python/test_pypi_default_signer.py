@@ -8,6 +8,7 @@ python-dist.sh, with a fake gh that applies gh's identity rules to recorded
 attestations. Nothing talks to GitHub, Sigstore or a package registry.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -84,6 +85,8 @@ def _verify_env(evaluator: Evaluator, inputs: dict[str, str]) -> dict[str, str] 
     env = action.step_field(VERIFY_STEP, "env")
     assert_that(env).is_instance_of(dict)
     context["github.token"] = "unused"
+    # No only-files: the selection step is skipped and its output is empty.
+    context["steps.select-dist.outputs.dist-dir"] = ""
     return {
         key: str(evaluator.render(str(value), context)) for key, value in env.items()
     }
@@ -398,3 +401,67 @@ def test_optional_attestation_skips_verification(evaluator: Evaluator) -> None:
         "${{ steps.verify-attestations.outputs.attestations-verified }}"
     )
     assert_that(Workflow(ACTION).step_field(VERIFY_STEP, "id")).is_not_equal_to(MISSING)
+
+
+RECOVER = PROJECT_ROOT / "examples/release-recover.yml"
+RECOVER_VERIFIER = (
+    PROJECT_ROOT / "scripts/ci/release/recover/verify-recovery-artifacts.sh"
+)
+
+
+@pytest.mark.parametrize("job", ["pypi-plan", "recover"])
+def test_recovery_example_plan_accepts_reusable_build(
+    job: str, workspace: Path
+) -> None:
+    """The plan verifies python-dist against the workflow that signed it (#1938)."""
+    with_map = yaml.safe_load(RECOVER.read_text(encoding="utf-8"))["jobs"][job]["with"]
+    build = Workflow(CALLERS["example"])
+    fake_env = _install(workspace, _ledger(_san(_build_signer(build))))
+    dist = workspace / "dist"
+    (dist / "SHA256SUMS").write_text(
+        "".join(
+            f"{hashlib.sha256((dist / name).read_bytes()).hexdigest()}  {name}\n"
+            for name in DIST_FILES
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["bash", str(RECOVER_VERIFIER)],
+        cwd=workspace,
+        env={
+            **os.environ,
+            **fake_env,
+            "ARTIFACTS_DIR": "dist",
+            "CHECKSUMS_FILE": "SHA256SUMS",
+            "SIGNER_REPO": with_map["signer-repo"].replace(
+                "<owner>/<repo>", CALLER_REPO
+            ),
+            "SIGNER_WORKFLOW": with_map["signer-workflow"],
+            "ATTEST_ATTEMPTS": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
+
+
+def test_recovery_example_upload_accepts_reusable_build(
+    evaluator: Evaluator, workspace: Path
+) -> None:
+    """resume-pypi verifies with the same signer as both plans (#1938)."""
+    jobs = yaml.safe_load(RECOVER.read_text(encoding="utf-8"))["jobs"]
+    with_map = Workflow(RECOVER).step_field(PREPARE_STEP, "with", job="resume-pypi")
+    assert_that(with_map).is_instance_of(dict)
+    signers = {
+        jobs["pypi-plan"]["with"]["signer-workflow"],
+        jobs["recover"]["with"]["signer-workflow"],
+        with_map.get("signer-workflow"),
+    }
+    assert_that(signers).is_equal_to({BUILD_SIGNER})
+    step_env = _running_env(evaluator, with_map)
+    result, _calls, output = _run_verify(
+        workspace, step_env, _ledger(_san(BUILD_SIGNER))
+    )
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
+    assert_that(output).contains("attestations-verified=2")

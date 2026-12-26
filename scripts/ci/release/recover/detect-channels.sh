@@ -22,11 +22,12 @@
 # attested artifact is MISMATCH — tier three, and this script exits 1.
 #
 # PyPI never accepts a filename twice, but takes new files for a version
-# (#1938). With a release manifest, pypi_files.py compares every attested
+# (#1938). With PYPI_MANIFEST, pypi_files.py compares every attested
 # distribution with PyPI: only missing files is resumable (by the caller's
 # resume-pypi job, never here: Trusted Publishing runs at caller level), a
-# differing digest is MISMATCH, an unreadable answer is UNKNOWN. Without a
-# manifest only the version's presence is probed and nothing is resumable.
+# differing digest is MISMATCH, an unreadable answer is UNKNOWN. Without it
+# only the version's presence is probed and nothing is resumable; the release
+# manifest is never used instead, since it may list no Python file at all.
 #
 # Environment:
 #   TAG            Release tag, e.g. v1.2.3 (required)
@@ -35,6 +36,8 @@
 #                  channels with configuration)
 #   PYPI_PACKAGE   PyPI project name(s), comma or space separated or a JSON
 #                  array; empty skips the PyPI probe
+#   PYPI_MANIFEST  SHA256SUMS manifest of the verified PyPI artifact; empty
+#                  probes only whether the version is present
 #   NPM_PACKAGE    npm package name (the meta package); empty skips npm
 #   RELEASE_MANIFEST  SHA256SUMS manifest of the verified release artifacts;
 #                  empty skips the GitHub Release probe (not applicable)
@@ -44,7 +47,8 @@
 #   GH_CMD / NPM_CMD / CRANE_CMD  binary overrides (gh/npm/crane)
 #   GITHUB_REPOSITORY, GH_TOKEN  for the GitHub Release probe
 #   GITHUB_OUTPUT  missing=<json>, unresumable=<json> and
-#                  pypi_missing_files=<json filenames> written when set
+#                  pypi_missing_files=<json {filename, sha256} objects>
+#                  written when set
 #   GITHUB_STEP_SUMMARY  table appended when set
 
 set -euo pipefail
@@ -57,6 +61,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
 VERSION="${VERSION:-${TAG#v}}"
 CHANNELS="${CHANNELS:-auto}"
 PYPI_PACKAGE="${PYPI_PACKAGE:-}"
+PYPI_MANIFEST="${PYPI_MANIFEST:-}"
 NPM_PACKAGE="${NPM_PACKAGE:-}"
 RELEASE_MANIFEST="${RELEASE_MANIFEST:-}"
 DOCKER_IMAGE="${DOCKER_IMAGE:-}"
@@ -123,21 +128,38 @@ record() {
 	esac
 }
 
-# Presence only, for a caller without a release manifest to compare against.
+# One project per line from PYPI_PACKAGE; fails when an entry is no project
+# name or there is none, so a value that names nothing is never complete.
+pypi_projects() {
+	jq -enrR --arg value "$PYPI_PACKAGE" '
+		($value | if test("\\A\\s*\\[") then fromjson else [splits("[\\s,]+") | select(. != "")] end)
+		| if length > 0 and all(.[]; type == "string"
+				and test("\\A[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?\\z"))
+			then .[] else error("invalid") end' 2>/dev/null
+}
+
+# Presence only, for a caller without a PyPI manifest to compare against.
 probe_pypi_version() {
-	local project code state="DONE" detail="version visible on PyPI (files not compared)"
+	local projects project version code
+	local state="DONE" detail="version visible on PyPI (files not compared)"
+	if ! projects="$(pypi_projects)"; then
+		record "pypi" "UNKNOWN" "pypi-package names no valid PyPI project"
+		return 0
+	fi
+	version="$(jq -rn --arg v "$VERSION" '$v | @uri')"
 	while IFS= read -r project; do
-		[[ -n "$project" ]] || continue
 		# -L: PyPI redirects a project name that is not in its normalised form.
-		code="$(curl -sL -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${project}/${VERSION}/json" 2>/dev/null || echo 000)"
+		code="$(curl -sL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 \
+			-o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${project}/${version}/json" 2>/dev/null)" ||
+			code=000
 		if [[ "$code" != "200" ]]; then
 			state="UNKNOWN"
 			# Absent, but nothing names the files a resume would upload.
 			[[ "$code" != "404" ]] || state="ABSENT"
-			detail="${project} not visible on PyPI (HTTP ${code}); configure release-artifact-name to compare files and resume"
+			detail="${project} not visible on PyPI (HTTP ${code}); configure pypi-artifact-name to compare files and resume"
 			break
 		fi
-	done < <(grep -oE '[A-Za-z0-9._-]+' <<<"$PYPI_PACKAGE")
+	done <<<"$projects"
 	record "pypi" "$state" "$detail"
 }
 
@@ -146,12 +168,12 @@ probe_pypi() {
 		record "pypi" "NOT-APPLICABLE" "no PYPI_PACKAGE configured"
 		return 0
 	}
-	[[ -n "$RELEASE_MANIFEST" ]] || {
+	[[ -n "$PYPI_MANIFEST" ]] || {
 		probe_pypi_version
 		return 0
 	}
 	local verdict state detail files
-	verdict="$(PYPI_PACKAGE="$PYPI_PACKAGE" VERSION="$VERSION" RELEASE_MANIFEST="$RELEASE_MANIFEST" \
+	verdict="$(PYPI_PACKAGE="$PYPI_PACKAGE" VERSION="$VERSION" PYPI_MANIFEST="$PYPI_MANIFEST" \
 		python3 -I "$(dirname "${BASH_SOURCE[0]}")/pypi_files.py")" || verdict=""
 	{
 		read -r state
@@ -160,7 +182,18 @@ probe_pypi() {
 	} <<<"$verdict" || true
 	case "${state:-}" in
 	DONE | MISMATCH | UNKNOWN) ;;
-	MISSING) pypi_missing_files="$files" ;;
+	MISSING)
+		# An empty or malformed list names nothing a resume could upload.
+		if jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
+			type == "object" and (.filename | type == "string" and length > 0)
+			and (.sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z"))))' \
+			<<<"${files:-}" >/dev/null 2>&1; then
+			pypi_missing_files="$files"
+		else
+			state="UNKNOWN"
+			detail="the PyPI comparison listed no usable files; see the log"
+		fi
+		;;
 	*)
 		state="UNKNOWN"
 		detail="the PyPI comparison failed; see the log"
@@ -199,7 +232,8 @@ probe_github_release() {
 	fi
 	local expected_total=0 present=0 absent=() different=()
 	local hash path name pub_digest
-	while IFS= read -r line; do
+	# || -n: the last entry counts without a trailing newline too.
+	while IFS= read -r line || [[ -n "$line" ]]; do
 		[[ -n "$line" ]] || continue
 		hash="${line%%[[:space:]]*}"
 		path="$(printf '%s\n' "$line" | awk '{ $1 = ""; sub(/^[[:space:]]+/, ""); print }')"

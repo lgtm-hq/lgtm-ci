@@ -70,9 +70,11 @@ defined in the **caller** repository workflow.
 ```
 
 For release recovery, `run-id` downloads the artifact from another run (the
-job needs `actions: read`) and `only-files`, a JSON array of filenames, keeps
-just those in `dist/` before validation and attestation checks
-([resuming PyPI](../release-recovery.md#resuming-pypi)).
+job needs `actions: read`) and `only-files`, a JSON array of
+`{"filename": …, "sha256": …}` objects, copies just those files to a new
+directory for validation, attestation checks and `dist-path`; `dist/` is left
+alone. A repeated or missing file, a symbolic link or another digest fails the
+action ([resuming PyPI](../release-recovery.md#resuming-pypi)).
 
 **Outputs:** `dist-path`, `validated`, `package-name`, `package-version`,
 `checksums-path` (the `SHA256SUMS` manifest, staged into

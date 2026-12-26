@@ -48,8 +48,15 @@ jobs:
   # resume-pypi uploads them here, at the caller level, because PyPI Trusted
   # Publishing does not work from a reusable workflow (#269). "recover" then
   # probes again, so it closes the failure issue only when nothing is missing.
+  # A dry run skips both jobs: "recover" then lists the missing files itself.
+  #
+  # signer-workflow is the workflow that attested the files: the build reusable
+  # here, as publish-python-release.yml builds python-dist through it. Keep it
+  # the same in all three jobs. It applies to every artifact of a job, so an
+  # npm set attested by another workflow needs a "recover" job of its own.
   pypi-plan:
     name: Plan PyPI resume
+    if: ${{ !inputs.dry-run }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-recover-plan.yml@<sha> # vX.Y.Z
     permissions:
       actions: read
@@ -61,10 +68,13 @@ jobs:
       channels: ${{ inputs.channels }}
       # Several projects: "my-package my-package-data".
       pypi-package: <pypi-project>
+      # Everything uploaded to PyPI; without it only presence is probed.
+      pypi-artifact-name: python-dist
+      pypi-checksums-file: SHA256SUMS
       release-artifact-name: python-dist
       release-checksums-file: SHA256SUMS
       signer-repo: <owner>/<repo>
-      signer-workflow: .github/workflows/publish-pypi-on-tag.yml
+      signer-workflow: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
       tooling-ref: "<sha>"
 
   # Register THIS workflow file (environment: pypi) as a second trusted
@@ -586,8 +596,8 @@ jobs:
           fi
           echo "harden-runner agent is active and initialized with egress-policy block"
           # lgtm-ci-inline:end verify-harden-runner-agent
-      # Downloads the ORIGINAL run's artifact, keeps only the missing files and
-      # verifies their attestations. Set signer-workflow as your publish job does.
+      # Downloads the ORIGINAL run's artifact, stages only the missing files,
+      # each with the planned sha256, and verifies their attestations.
       - name: Prepare PyPI upload
         id: prepare
         uses: lgtm-hq/lgtm-ci/.github/actions/prepare-pypi-upload@<sha> # vX.Y.Z
@@ -596,6 +606,7 @@ jobs:
           run-id: ${{ inputs.source-run-id }}
           only-files: ${{ needs.pypi-plan.outputs.pypi-missing-files }}
           require-attestation: "true"
+          signer-workflow: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
       - name: Recheck harden-runner agent before Upload missing files to PyPI
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: ${{ success() && steps.verify-harden-runner.outcome == 'success' }}
@@ -821,6 +832,8 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
       channels: ${{ inputs.channels }}
       pypi-package: <pypi-project>
+      pypi-artifact-name: python-dist
+      pypi-checksums-file: SHA256SUMS
       npm-package: "@scope/meta-package"
       # The artifact publish-npm-set.yml uploaded from its packages dir, so
       # the package subdirectories sit at the artifact root ("." below).
@@ -834,7 +847,7 @@ jobs:
       release-artifact-name: python-dist
       release-checksums-file: SHA256SUMS
       signer-repo: <owner>/<repo>
-      signer-workflow: .github/workflows/publish-pypi-on-tag.yml
+      signer-workflow: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
       recovery-issue-workflow-key: release-publish
       tooling-ref: "<sha>"
     # Only needed with homebrew-dispatch-repo: a token with actions: write on

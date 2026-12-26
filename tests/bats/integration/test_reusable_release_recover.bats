@@ -129,6 +129,20 @@ contents: read"
 	assert_line "          DRY_RUN: \${{ inputs.dry-run == true && '1' || '0' }}"
 }
 
+@test "reusable-release-recover: only pypi-artifact-name opts in to the file comparison (#1938)" {
+	run job_block resolve "$PLAN"
+	assert_line "          PYPI_MANIFEST: \${{ inputs.pypi-artifact-name != '' && format('recovery-artifacts/pypi/{0}', inputs.pypi-checksums-file) || '' }}"
+	assert_line "          PYPI_ARTIFACT: \${{ inputs.pypi-artifact-name }}"
+	run step_block_in_job resolve "Verify the original PyPI artifacts" "$PLAN"
+	assert_line "        if: inputs.pypi-artifact-name != ''"
+	assert_line "          ARTIFACTS_DIR: recovery-artifacts/pypi"
+	assert_line "          CHECKSUMS_FILE: \${{ inputs.pypi-checksums-file }}"
+	assert_line "          SIGNER_WORKFLOW: \${{ inputs.signer-workflow }}"
+	assert_output --partial "verify-recovery-artifacts.sh"
+	# The published-asset comparison belongs to the GitHub Release only.
+	refute_output --partial "RELEASE_TAG"
+}
+
 @test "reusable-release-recover: dry-run boundary stops before any resume job" {
 	run grep -F "Plan stage: detection only; this stage resumes nothing." "$PLAN"
 	assert_success
@@ -294,7 +308,11 @@ contents: read"
 	assert_line "          require-attestation: \"true\""
 	assert_line "          skip-existing: true"
 	assert_output --partial "!inputs.dry-run"
+	run job_block pypi-plan "$EXAMPLE"
+	assert_line "    if: \${{ !inputs.dry-run }}"
+	assert_line "      pypi-artifact-name: python-dist"
 	run job_block recover "$EXAMPLE"
+	assert_line "      pypi-artifact-name: python-dist"
 	assert_line "    needs: [pypi-plan, resume-pypi]"
 	assert_line "    if: \${{ !cancelled() }}"
 }
