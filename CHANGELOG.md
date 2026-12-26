@@ -19,6 +19,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.130.0] - 2026-12-26
+
+### Added
+
+- **release**: report a run left waiting for environment approval (#2023) (fc6d474)
+- **python**: support Poetry extras through the existing extras input (#2010) (ecfe0fc)
+- **catalog**: `reusable-pending-approval-reporter` added as `preview`
+
+### Changed
+
+- **deps**: update dependency lgtm-hq/lgtm-ci to 0.129.0 (minor) (#1950) (9872cd6)
+- **test-shell**: refresh the BATS duration snapshot (#2022) (3c84e32)
+- **canary**: classify the pytest-results negative fixture workflows (#2021) (34f2de4)
+- **deps**: update step-security/harden-runner (#1967) (09e5c73)
+- **deps**: override css-select to 7 to clear domutils advisories (#2016) (ef50d76)
+
+### Deprecated
+
+- **catalog**: input `tooling-ref` on
+  `reusable-pending-approval-reporter` (#995): Delete the input; the
+  tooling checkout follows the workflow pin (`job.workflow_sha`), and a
+  diverging value now fails unless `tooling-ref-allow-divergence` is
+  true (#1368)
+
+### Fixed
+
+- **ci**: repair the four failures keeping main red (#2031) (678af68)
+- **deps**: update dependency lintro to 0.193.0 (minor) (#2028) (31b94c1)
+- **deps**: update dependency @anthropic-ai/claude-code to 2.1.356 (patch) (#1514)
+  (e59554a)
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to 3e7b69f (#2017)
+  (da65172)
+- **security**: close cleanup PRs when the suppression file is deleted (#2024) (b385467)
+- **auto-rerun**: serialise per target run and check its live attempt before a rerun
+  (#2027) (b848455)
+- **npm**: retry the attestation check after publish (#2026) (66d3a08)
+- **release**: validate the tag input of the release failure notifier (#2025) (ea03133)
+- **security**: guard every App token mint against widened permissions (#2018) (5bbb4f4)
+- **sbom**: keep the lgtm-ci tooling checkout out of generated SBOMs (#2009) (5b088ac)
+- **canary**: retain branches for unseen runs and preserve results after PR closure
+  (#2020) (6293f2e)
+- **tests**: guard against assertpy multi-arg does_not_contain false passes on strings
+  (#2019) (e422a6b)
+- **deps**: update dependency @openai/codex to 0.179.0 (minor) (#1969) (2425161)
+- **sbom**: verify the pinned Syft archive for release assets (#2007) (6914082)
+
 ## [0.129.0] - 2026-12-22
 
 ### Added
@@ -4223,7 +4269,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...HEAD
+[0.130.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.130.0
 [0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
 [0.128.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...v0.128.0
 [0.127.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.126.0...v0.127.0
