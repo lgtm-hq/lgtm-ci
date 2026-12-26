@@ -3,7 +3,7 @@
 # Purpose: Generate SBOM (Software Bill of Materials) using Syft
 #
 # Required environment variables:
-#   STEP - Which step to run: install, check-output, generate, summary
+#   STEP - Which step to run: install, generate, summary
 #   TARGET - Target to scan (directory, image, file)
 #   TARGET_TYPE - Type of target (dir, image, file)
 #   FORMAT - SBOM output format (cyclonedx-json, spdx-json)
@@ -22,19 +22,6 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 case "$STEP" in
 install)
 	exec bash "$SCRIPT_DIR/prime-syft-tool-cache.sh" --direct
-	;;
-
-check-output)
-	# Fails when OUTPUT_FILE is a symbolic link, so writing it cannot replace
-	# another file. Trimmed as the GitHub Actions toolkit trims an input.
-	output_file="${OUTPUT_FILE:-}"
-	output_file="${output_file#"${output_file%%[![:space:]]*}"}"
-	output_file="${output_file%"${output_file##*[![:space:]]}"}"
-	if [[ -L "$output_file" ]]; then
-		echo "::error::The SBOM output file is a symbolic link." \
-			"Remove the link or set output-file to another path." >&2
-		exit 1
-	fi
 	;;
 
 generate)

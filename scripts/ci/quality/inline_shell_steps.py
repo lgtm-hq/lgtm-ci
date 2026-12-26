@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum, auto
 from pathlib import Path
 
@@ -34,12 +34,14 @@ import yaml
 from inline_shell_context import (
     COMPOSITE,
     STR_TAG,
+    Scope,
     mapping,
+    scalar,
     step_context,
     step_groups,
     step_label,
 )
-from inline_shell_rules import Rule, StepContext, script_lines
+from inline_shell_rules import EarlierStep, Rule, StepContext, script_lines
 
 GENERATED_RULE = "generated"
 
@@ -286,6 +288,44 @@ def _value_lines(node: yaml.Node) -> tuple[int, int]:
     return first, max(first, last)
 
 
+def _group_steps(
+    group: tuple[str, yaml.SequenceNode, list[tuple[str, Scope]]],
+    relative: str,
+    *,
+    called: bool,
+) -> Iterator[Step]:
+    """Yield the ``run:`` steps of one job, or of a composite action.
+
+    ``group`` is an item of :func:`step_groups` whose steps are a list, and
+    ``called`` tells whether only a calling workflow sets the file's inputs.
+    """
+    job_id, steps, scopes = group
+    action_dir = Path(relative).parent.as_posix() if job_id == COMPOSITE else None
+    caller = called or action_dir is not None
+    earlier: tuple[EarlierStep, ...] = ()
+    for index, node in enumerate(steps.value):
+        fields = mapping(node)
+        run = fields.get("run")
+        context = step_context(node, scopes, action_dir, caller=caller)
+        if run is not None:
+            step = Step(
+                relative,
+                run.start_mark.line + 1,
+                job_id,
+                step_label(fields, index),
+                "",
+                (node.start_mark.line + 1, node.end_mark.line + 1),
+                _value_lines(run),
+                replace(context, earlier=earlier),
+            )
+            if isinstance(run, yaml.ScalarNode) and run.tag == STR_TAG:
+                step.run = str(run.value)
+            else:
+                step.fail(Rule.ALLOW_LIST, "run: is not a plain string")
+            yield step
+        earlier += (EarlierStep(scalar(fields.get("id")), scalar(run), context),)
+
+
 def read_steps(text: str, relative: str) -> list[Step]:
     """Return the ``run:`` steps of one file.
 
@@ -304,32 +344,7 @@ def read_steps(text: str, relative: str) -> list[Step]:
     called = _triggers(mapping(root).get("on")) == {"workflow_call"}
     found: list[Step] = []
     for job_id, steps, scopes in step_groups(root):
-        if not isinstance(steps, yaml.SequenceNode):
-            continue
-        action_dir = Path(relative).parent.as_posix() if job_id == COMPOSITE else None
-        for index, node in enumerate(steps.value):
-            fields = mapping(node)
-            run = fields.get("run")
-            if run is None:
-                continue
-            step = Step(
-                relative,
-                run.start_mark.line + 1,
-                job_id,
-                step_label(fields, index),
-                "",
-                (node.start_mark.line + 1, node.end_mark.line + 1),
-                _value_lines(run),
-                step_context(
-                    node,
-                    scopes,
-                    action_dir,
-                    caller=called or action_dir is not None,
-                ),
-            )
-            if isinstance(run, yaml.ScalarNode) and run.tag == STR_TAG:
-                step.run = str(run.value)
-            else:
-                step.fail(Rule.ALLOW_LIST, "run: is not a plain string")
-            found.append(step)
+        if isinstance(steps, yaml.SequenceNode):
+            group = (job_id, steps, scopes)
+            found.extend(_group_steps(group, relative, called=called))
     return found

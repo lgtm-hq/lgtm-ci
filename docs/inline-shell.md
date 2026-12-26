@@ -267,9 +267,13 @@ second command or command substitution. Its shape is
     `checkout-and-harden` copies out of its bootstrap checkout before the
     tooling it judges is on disk, and
     `${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh`, which `generate-sbom` leaves in
-    a private, randomly named directory to restore the checkout it moved. The
-    step's `env:` must set that variable to the exact value in `STAGED_DIRS`,
-    the output of the step that made the directory.
+    a private, randomly named directory to restore the checkout it moved, with
+    `${SBOM_TOOLING_STAGE}/sbom_output.py`, which publishes the SBOM. Each entry
+    names the one composite action that may run the copy, and the earlier step
+    (its `id:` and the script it calls) that makes it; the check rejects the copy
+    in any other file or without that step. The step's own `env:` must set
+    `SBOM_TOOLING_STAGE` to exactly the output of that step, and must not set
+    `RUNNER_TEMP`.
 
 A named file must exist and be a regular file, and no part of its path may
 be a symbolic link: a link under `scripts/` could point anywhere. There are no

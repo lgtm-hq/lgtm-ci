@@ -66,22 +66,54 @@ SHELLS = frozenset({"bash", "sh"})
 PRINTF_CONVERSIONS = frozenset({"%s", "%%"})
 PRINTF_ESCAPES = frozenset({"\\n", "\\t", "\\\\"})
 TOOLING_CHECKOUTS = (".lgtm-ci-tooling/", ".lgtm-ci-readiness/")
-# A copy staged out of the checkout before it can change, keyed by how the
-# step names it: (variable, rest of the path) -> the tested source file.
-STAGED_COPIES: dict[tuple[str, str], str] = {
-    (
-        "RUNNER_TEMP",
-        "/check-tooling-ref-divergence.sh",
-    ): ".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
-    (
-        "SBOM_TOOLING_STAGE",
-        "/move-sbom-tooling.sh",
-    ): "scripts/ci/actions/move-sbom-tooling.sh",
-}
-# The one value a step's ``env:`` may give a staged copy's variable. A variable
-# not listed here is the runner's own, so the step must not set it.
-STAGED_DIRS: dict[str, str] = {
-    "SBOM_TOOLING_STAGE": "${{ steps.tooling.outputs.stage }}",
+
+
+@dataclass(frozen=True)
+class StagedCopy:
+    """A script copied out of the checkout before the checkout can change.
+
+    Attributes:
+        source: The tested source file.
+        action_dir: The one composite action that may run the copy.
+        producer_id: The ``id:`` of the earlier step that makes the copy.
+        producer: The script file that step must call.
+        value: The one value the step's ``env:`` may give the variable, or None
+            when the variable is the runner's own and the step must not set it.
+    """
+
+    source: str
+    action_dir: str
+    producer_id: str
+    producer: str
+    value: str | None = None
+
+
+_SBOM_ACTION = ".github/actions/generate-sbom"
+_SBOM_STAGER = "scripts/ci/actions/move-sbom-tooling.sh"
+_SBOM_STAGE = "${{ steps.tooling.outputs.stage }}"
+_HARDEN_ACTION = ".github/actions/checkout-and-harden"
+# Keyed by how the step names the copy: (variable, rest of the path).
+STAGED_COPIES: dict[tuple[str, str], StagedCopy] = {
+    ("RUNNER_TEMP", "/check-tooling-ref-divergence.sh"): StagedCopy(
+        source=f"{_HARDEN_ACTION}/check-tooling-ref-divergence.sh",
+        action_dir=_HARDEN_ACTION,
+        producer_id="stage-guard",
+        producer=f"{_HARDEN_ACTION}/stage-tooling-ref-guard.sh",
+    ),
+    ("SBOM_TOOLING_STAGE", "/move-sbom-tooling.sh"): StagedCopy(
+        source=_SBOM_STAGER,
+        action_dir=_SBOM_ACTION,
+        producer_id="tooling",
+        producer=_SBOM_STAGER,
+        value=_SBOM_STAGE,
+    ),
+    ("SBOM_TOOLING_STAGE", "/sbom_output.py"): StagedCopy(
+        source="scripts/ci/actions/sbom_output.py",
+        action_dir=_SBOM_ACTION,
+        producer_id="tooling",
+        producer=_SBOM_STAGER,
+        value=_SBOM_STAGE,
+    ),
 }
 PRINTABLE = re.compile(r"[\t\n\x20-\x7e]*")
 
@@ -119,7 +151,22 @@ class Problem:
 
 
 @dataclass(frozen=True)
-class StepContext:
+class EarlierStep:
+    """A step before the one judged, in the same job or action.
+
+    Attributes:
+        step_id: Its ``id:``, or None.
+        run: Its ``run:`` text, or None for a ``uses:`` step.
+        context: Its own context, without the steps before it.
+    """
+
+    step_id: str | None
+    run: str | None
+    context: StepContext
+
+
+@dataclass(frozen=True)
+class StepContext:  # pylint: disable=too-many-instance-attributes
     """What a step's YAML says about how its script runs.
 
     Attributes:
@@ -141,6 +188,7 @@ class StepContext:
         yaml_problems: What around the step the check refuses to read: an
             ``env:`` that is not a mapping of plain names, or a job
             ``container:`` (``inline_shell_context``).
+        earlier: The steps before this one, in order.
     """
 
     env: Mapping[str, str | None] = field(default_factory=dict)
@@ -150,6 +198,7 @@ class StepContext:
     run_shell: str | None = None
     caller_inputs: bool = False
     yaml_problems: tuple[str, ...] = ()
+    earlier: tuple[EarlierStep, ...] = ()
 
 
 def script_lines(script: str) -> list[str]:

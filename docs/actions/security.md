@@ -189,6 +189,11 @@ Generate an SBOM using [Syft](https://github.com/anchore/syft).
 
 **Outputs:** `sbom-file`, `sbom-format`.
 
+`output-file` (default `sbom.json`) must not go through a symbolic link, neither
+the file itself nor a directory in its path: the job fails instead of writing
+through it (#2048). Links above the workspace or `RUNNER_TEMP` do not count. The
+directory must exist.
+
 Before calling `anchore/sbom-action`, the action runs
 `scripts/ci/actions/prime-syft-tool-cache.sh`, which downloads Syft into the
 Actions tool cache with retries and verifies it against the published
