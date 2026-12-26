@@ -322,6 +322,52 @@ _lenient_payloads() {
 	done < <(_lenient_payloads)
 }
 
+@test "channels: a lone surrogate in a string value never reads as success (#2051)" {
+	local ok='"result":"success"'
+	local payload
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	for payload in \
+		"[{\"name\":\"\\udc00\",${ok}}]" \
+		"[{\"name\":\"\\ud800\",${ok}}]" \
+		"{\"npm\":{${ok},\"url\":\"a\\udfffb\"}}" \
+		"{\"npm\":{${ok},\"outputs\":{\"note\":\"\\udc00\"}}}" \
+		"[{\"name\":\"npm\",${ok},\"outputs\":{\"notes\":[\"a\",[\"\\udbff\"]]}}]" \
+		"{\"npm\":{${ok},\"outputs\":[{\"\\udc00\":1}]}}" \
+		"{\"npm\":{${ok},\"probe\":\"\\udc00\\ud800\"}}"; do
+		export CHANNELS_JSON="$payload"
+		: >"$GITHUB_OUTPUT"
+		rm -f "$BODY"
+
+		run bash "$SCRIPT" classify_release_failure
+		assert_success
+		assert_file_contains_literal "$GITHUB_OUTPUT" "verdict=failure"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "reason=channels-invalid"
+
+		run bash "$SCRIPT" notify_release_failure
+		assert_success
+		assert_file_contains_literal "$BODY" "unparseable channel payload"
+	done
+}
+
+@test "channels: a valid surrogate pair is still accepted (#2051)" {
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	export CHANNELS_JSON='[{"name":"\ud83d\ude00","result":"success","outputs":{"\ud83d\ude00":["\udbff\udfff"]}}]'
+
+	run bash "$SCRIPT" classify_release_failure
+	assert_success
+	assert_file_contains_literal "$GITHUB_OUTPUT" "verdict=success"
+}
+
+@test "channels: an escaped spelling of result is a repeated name (#2051)" {
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	export CHANNELS_JSON='{"npm":{"result":"failure","\u0072esult":"success"}}'
+
+	run bash "$SCRIPT" classify_release_failure
+	assert_success
+	assert_file_contains_literal "$GITHUB_OUTPUT" "verdict=failure"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "reason=channels-invalid"
+}
+
 @test "channels: a refused payload is filed without channel rows (#2051)" {
 	local payload
 	while IFS= read -r -d '' payload; do

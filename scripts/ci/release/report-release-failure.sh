@@ -600,8 +600,9 @@ CHANNELS_NORMALIZE_JQ='
 # Exits 0 only when stdin is one RFC 8259 document in which no object repeats
 # a name. jq alone is not enough: it reads NaN, Infinity and 01, and keeps the
 # last of two equal names, so a later "success" hid a "failure" (#2051). A
-# name with a lone surrogate is refused too: jq turns each one into U+FFFD, so
-# two different names become equal.
+# lone surrogate in any string, name or value, is refused too: it is not a
+# Unicode character, and jq turns each one into U+FFFD, so two different names
+# become equal.
 CHANNELS_STRICT_PY='
 import json
 import sys
@@ -612,19 +613,20 @@ def reject_constant(name):
 
 
 def unique_object(pairs):
-    for name, _ in pairs:
-        name.encode("utf-8")  # raises on a lone surrogate
     obj = dict(pairs)
     if len(obj) != len(pairs):
         raise ValueError("repeated object name")
     return obj
 
 
-json.loads(
+document = json.loads(
     sys.stdin.buffer.read().decode("utf-8"),
     parse_constant=reject_constant,
     object_pairs_hook=unique_object,
 )
+# Writes out every name and value at any depth, unescaped, so the strict
+# encode raises on a lone surrogate. A valid pair is already one character.
+json.dumps(document, ensure_ascii=False).encode("utf-8")
 '
 
 # True when CHANNELS_JSON passes the strict parse above.
