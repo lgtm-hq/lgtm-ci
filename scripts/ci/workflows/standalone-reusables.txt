@@ -57,6 +57,7 @@ reusable-publish-test-summary.yml
 reusable-quality-lint.yml
 reusable-registry-health-check.yml
 reusable-release-auto-tag.yml
+reusable-release-channel-check.yml
 reusable-release-failure-notifier.yml
 reusable-release-recover-plan.yml
 reusable-release-recover-resume.yml

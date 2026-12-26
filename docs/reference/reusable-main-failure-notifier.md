@@ -9,6 +9,7 @@
 ## Guides and examples
 
 - [Main failure notifier](../guides/notifications.md)
+- [Release channel check (`reusable-release-channel-check.yml`)](../guides/release-channels.md)
 - [Runner pinning](../guides/runners.md)
 
 ## Inputs
