@@ -91,6 +91,22 @@ PROPERTY_OR_INDEX = re.compile(
 )
 
 
+def log_safe(text: str) -> str:
+    """Return ``text`` as one log line that holds no runner command (#2049).
+
+    The runner reads ``::cmd::`` at the start of a line and the legacy
+    ``##[cmd]`` anywhere in one. A text that is already escaped is unchanged.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        str: The text with CR, LF and ``##[`` as ``%0D``, ``%0A`` and ``#%23[``.
+    """
+    shown = text.replace("\r", "%0D").replace("\n", "%0A")
+    return shown.replace("##[", "#%23[")
+
+
 @dataclass(frozen=True, order=True)
 class Finding:
     """One violation.
@@ -108,7 +124,11 @@ class Finding:
     message: str
 
     def render(self) -> str:
-        """Return the violation as ``file:line: [rule] message``."""
+        """Return the violation as ``file:line: [rule] message``.
+
+        It can quote a workflow (a step name, a ``uses:``) as written: print it
+        through :func:`log_safe`.
+        """
         return f"{self.file}:{self.line}: [{self.rule}] {self.message}"
 
 

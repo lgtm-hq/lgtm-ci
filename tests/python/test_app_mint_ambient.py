@@ -233,6 +233,11 @@ def used(action: str, **inputs: str) -> Workflow:
     return {"uses": uses.split()[1], "with": names}
 
 
+def governor_mint(**inputs: str) -> Workflow:
+    """Return a mint under the governor's step id, with its listed scope."""
+    return {"id": "token", **used(MINT, owner="lgtm-hq", **inputs)}
+
+
 @pytest.mark.parametrize(
     ("name", "step", "expected"),
     [
@@ -278,10 +283,14 @@ def used(action: str, **inputs: str) -> Workflow:
         (GOVERNOR, used("actions/checkout", repository="o/r"), "`repository`"),
         (GOVERNOR, used("actions/checkout", ref="main"), "`ref`"),
         (REUSABLE, used("actions/checkout", ref="main"), "`ref` is not exactly"),
-        (GOVERNOR, used(MINT, github_api_url="x"), "`github-api-url`"),
-        (GOVERNOR, used(MINT, permission_pull_requests="read"), ""),
+        (GOVERNOR, governor_mint(github_api_url="x"), "`github-api-url`"),
+        (GOVERNOR, governor_mint(permission_pull_requests="read"), ""),
         *(
-            (GOVERNOR, {**used(MINT), "with": {key: "write"}}, f"the input `{key}`")
+            (
+                GOVERNOR,
+                {**governor_mint(), "with": {"owner": "lgtm-hq", key: "write"}},
+                f"the input `{key}`",
+            )
             for key in (
                 "permission-${{ inputs.x }}",
                 "permission-Contents",
@@ -484,8 +493,7 @@ def test_steps_between_two_mints_are_held(check: Check) -> None:
     document = read(GOVERNOR)
     job, index = mint_of(GOVERNOR)
     steps = document["jobs"][job]["steps"]
-    second = {**steps[index], "id": "second"}
-    steps[index + 1 : index + 1] = [second]
+    steps.insert(index + 1, dict(steps[index]))
     assert_that(check(GOVERNOR, document)).is_empty()
 
     steps.insert(index + 1, {"name": "Early", "run": "./anything.sh"})
@@ -595,3 +603,173 @@ def test_one_problem_is_reported_once(
 VERSION_PR_MINT = next(
     index for file, job, index in MINTS if (file, job) == (VERSION_PR, "version-pr")
 )
+
+
+SCOPE_INPUTS = ("owner", "repositories")
+# What a mint may not give for either input, besides leaving a listed one out.
+OTHER_VALUES = [
+    "",
+    "*",
+    "other",
+    "lgtm-hq,other",
+    "lgtm-ci-consumer-fixture\nother",
+    "${{ inputs.scope }}",
+    "${{github.repository_owner}}",
+    "${{ github.repository_owner }} ",
+    "${{ github.event.repository.name }},other",
+    ["lgtm-hq"],
+    {"name": "lgtm-hq"},
+    None,
+]
+
+
+@pytest.mark.parametrize("place", MINTS, ids=str)
+@pytest.mark.parametrize("name", SCOPE_INPUTS)
+def test_other_repository_scope_is_refused(
+    check: Check,
+    place: tuple[str, str, int],
+    name: str,
+) -> None:
+    """Every mint is refused once ``owner`` or ``repositories`` changes (#2049)."""
+    file, job, index = place
+    document = read(file)
+    inputs = document["jobs"][job]["steps"][index]["with"]
+    listed = name in inputs
+
+    for value in OTHER_VALUES:
+        inputs[name] = value
+        expected = (
+            f"its input `{name}` is not" if listed else f"sets the input `{name}`"
+        )
+        assert_that(check(file, document)).described_as(repr(value)).contains(expected)
+
+    del inputs[name]
+    if listed:
+        assert_that(check(file, document)).contains(f"it does not set `{name}:`")
+    else:
+        assert_that(check(file, document)).is_empty()
+
+
+@pytest.mark.parametrize("name", ["Owner", "REPOSITORIES", "owner ", " repositories"])
+@pytest.mark.parametrize("workflow", ["reusable-ai-review.yml", GOVERNOR])
+def test_respelled_scope_input_is_refused(
+    check: Check,
+    workflow: str,
+    name: str,
+) -> None:
+    """The runner ignores the case of an input name, so no other spelling passes."""
+    document = read(workflow)
+    job, index = mint_of(workflow)
+    document["jobs"][job]["steps"][index]["with"][name] = "lgtm-hq"
+
+    assert_that(check(workflow, document)).contains(f"it sets the input `{name}`")
+
+
+@pytest.mark.parametrize("place", MINTS, ids=str)
+def test_unlisted_mint_is_refused(check: Check, place: tuple[str, str, int]) -> None:
+    """A scope is listed for one file, job and step id, and for no other."""
+    file, job, index = place
+    unlisted = "are not listed in MINT_SCOPES in"
+
+    assert_that(check(f"copy-{file}", read(file))).contains(unlisted)
+
+    document = read(file)
+    document["jobs"]["other"] = document["jobs"].pop(job)
+    assert_that(check(file, document)).contains(unlisted)
+
+    for step_id in ("other", "tooling-app-target", None):
+        document = read(file)
+        step = document["jobs"][job]["steps"][index]
+        step.pop("id")
+        if step_id is not None:
+            step["id"] = step_id
+        assert_that(check(file, document)).contains(unlisted)
+
+
+def test_tooling_scope_needs_a_generated_mint(check: Check) -> None:
+    """The tooling mint's scope is not open to a workflow that cannot be called."""
+    document = read(GOVERNOR)
+    job, index = mint_of(GOVERNOR)
+    document["jobs"][job]["steps"][index]["id"] = "tooling-app-token"
+
+    assert_that(check(GOVERNOR, document)).contains("are not listed in MINT_SCOPES in")
+
+
+@pytest.mark.parametrize("name", SCOPE_INPUTS)
+def test_tooling_mint_before_another_mint_keeps_its_scope(
+    check: Check,
+    name: str,
+) -> None:
+    """A generated tooling mint before an App mint is held to its own scope."""
+    document = read(REUSABLE)
+    steps = document["jobs"][mint_of(REUSABLE)[0]]["steps"]
+    tooling = next(step for step in steps if step.get("id") == "tooling-app-token")
+    tooling["with"][name] = "other"
+
+    assert_that(check(REUSABLE, document)).contains(
+        f"its input `{name}` is not exactly"
+    )
+
+
+def test_scopes_match_the_shipped_mints(validator: ModuleType) -> None:
+    """Each shipped mint has one entry, and no entry outlives its mint."""
+    shipped = {}
+    for file, job, index in MINTS:
+        step = read(file)["jobs"][job]["steps"][index]
+        scope = {key: step["with"][key] for key in SCOPE_INPUTS if key in step["with"]}
+        shipped[(file, job, step["id"])] = scope
+
+    assert_that(shipped).is_length(len(MINTS))
+    assert_that(validator.app_mints.MINT_SCOPES).is_equal_to(shipped)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x\n::error::forged",
+        "x\r::error::forged",
+        "x\r\n::stop-commands::t",
+        "##[error]forged",
+        "x ###[command]forged",
+    ],
+)
+@pytest.mark.parametrize("field", ["name", "uses", "input", "job", "env", "file"])
+def test_printed_diagnostics_hold_no_runner_command(  # pylint: disable=too-many-arguments
+    validator: ModuleType,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    text: str,
+    field: str,
+) -> None:
+    """Text a workflow chooses cannot start a line or a command in the log (#2049)."""
+    document = read(GOVERNOR)
+    job, index = mint_of(GOVERNOR)
+    file = f"{text}.yml" if field == "file" else GOVERNOR
+    step: Workflow = {"uses": "x/y@v1"}
+    if field == "input":
+        step = {**governor_mint(), "with": {"owner": "lgtm-hq", text: "x"}}
+    elif field == "job":
+        document["jobs"][text] = document["jobs"].pop(job)
+        document["jobs"][text]["defaults"] = {"run": {"shell": "bash"}}
+        job = text
+    elif field == "env":
+        document["env"][text] = "x"
+    elif field != "file":
+        step[field] = text
+    document["jobs"][job]["steps"].insert(index, step)
+    workflows = repository / ".github" / "workflows"
+    (workflows / file).write_text(yaml.safe_dump(document), encoding="utf-8")
+    actions = ROOT / ".github" / "actions"
+
+    status = validator.main(
+        ["--workflows-dir", str(workflows), "--actions-dir", str(actions)],
+    )
+
+    assert_that(status).is_equal_to(1)
+    printed = capsys.readouterr().err
+    assert_that(printed).contains("#%23[" if "##[" in text else "%0")
+    assert_that(printed).does_not_contain("##[")
+    assert_that(printed).does_not_contain("\r")
+    for line in printed.rstrip("\n").split("\n")[1:]:
+        assert_that(line).starts_with("  - ")

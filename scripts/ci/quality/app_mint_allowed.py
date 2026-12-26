@@ -3,7 +3,8 @@
 """What may run before an App token mint, exactly (#1630).
 
 The reviewed lists of ``app_mint_ambient.py``: the actions with their inputs,
-and the blocks, scripts and calls with their ``env:`` keys, besides those of
+the repositories each mint may name (#2049), and the blocks, scripts and calls
+with their ``env:`` keys, besides those of
 ``tooling_app_ambient.py``. A new entry is one reviewed edit: read the action
 at its pin, or the script and what it sources, and add it only when it cannot
 hand a later step a variable the mint, Node or bash reads.
@@ -36,8 +37,7 @@ ACTIONS: dict[str, Inputs | None] = {
         "app-id": None,
         "client-id": None,
         "private-key": None,
-        "owner": None,
-        "repositories": None,
+        # `owner` and `repositories` are held per mint by MINT_SCOPES.
     },
     "astral-sh/setup-uv": {},
     "actions/setup-node": {"node-version": None},
@@ -66,6 +66,52 @@ ACTIONS: dict[str, Inputs | None] = {
 REQUIRED = {
     "actions/download-artifact": frozenset({"path"}),
     COMPOSITE: frozenset(ACTIONS[COMPOSITE] or {}) - {"sparse-checkout-extra"},
+}
+# The repositories each App mint asks for, exactly, by workflow file, job and
+# step id: a mint sets the inputs named here with these values and no other
+# scope input, and a mint without an entry is refused (#2049). What the action
+# does with them: neither input means the workflow's own repository only;
+# `owner` alone means every repository of that owner's installation.
+OWN_REPOSITORY: Inputs = {}
+NAMED_OWN_REPOSITORY: Inputs = {
+    "owner": "${{ github.repository_owner }}",
+    "repositories": "${{ github.event.repository.name }}",
+}
+MINT_SCOPES: dict[tuple[str, str, str], Inputs] = {
+    # Installation-wide on purpose: the scan reads every repository of the
+    # organisation.
+    ("duplication-scan.yml", "duplication-scan", "read-token"): {"owner": "lgtm-hq"},
+    ("external-consumer-canary.yml", "canary", "fixture-token"): {
+        "owner": "TurboCoder13",
+        "repositories": "lgtm-ci-consumer-fixture",
+    },
+    ("release-auto-merge.yml", "release", "app-token"): NAMED_OWN_REPOSITORY,
+    ("reusable-ai-review.yml", "ai-review", "lintro-review-app"): OWN_REPOSITORY,
+    ("reusable-release-auto-tag.yml", "auto-tag", "app-token"): NAMED_OWN_REPOSITORY,
+    ("reusable-release-version-pr.yml", "prepare", "app-token"): NAMED_OWN_REPOSITORY,
+    (
+        "reusable-release-version-pr.yml",
+        "version-pr",
+        "app-token",
+    ): NAMED_OWN_REPOSITORY,
+    (
+        "reusable-release-version-pr.yml",
+        "hold-auto-merge",
+        "app-token",
+    ): NAMED_OWN_REPOSITORY,
+    ("reusable-trivyignore-check.yml", "check", "app-token"): OWN_REPOSITORY,
+    (
+        "reusable-vuln-suppression-check.yml",
+        "vuln-suppression-check",
+        "app-token",
+    ): OWN_REPOSITORY,
+    # Installation-wide on purpose: it writes an organisation variable.
+    ("runner-governor.yml", "governor", "token"): {"owner": "lgtm-hq"},
+}
+# The generated tooling mint, which any job may hold before its own mint.
+TOOLING_SCOPE: Inputs = {
+    "owner": "${{ steps." + app.TARGET_ID + ".outputs.owner }}",
+    "repositories": "${{ steps." + app.TARGET_ID + ".outputs.repository }}",
 }
 # What a callable workflow's checkout of its caller may also set. Nothing it
 # fetches is run before the mint.
