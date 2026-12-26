@@ -10,8 +10,8 @@ name: Self-test - Python with Pipenv
 # summary; the other runs two Python versions with cache-mode restore-only.
 # A push to main saves the Pipenv download cache, so later pull requests
 # restore it warm. A red suite, a plugin missing from the lockfile and
-# rejected inputs are covered by
-# tests/python/test_reusable_test_python_package_manager.py.
+# rejected inputs are covered by tests/python/test_reusable_test_python_pipenv.py
+# and tests/python/test_reusable_test_python_package_manager.py.
 
 'on':
   pull_request:
