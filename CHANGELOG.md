@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.130.2] - 2026-12-26
+
+### Fixed
+
+- **security**: keep a cleanup branch that moved before its delete (#2045) (c8769a6)
+- **release**: skip a tag already released on an ancestor commit (#2043) (55df83a)
+
 ## [0.130.1] - 2026-12-26
 
 ### Changed
@@ -4280,7 +4287,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.2...HEAD
+[0.130.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.130.2
 [0.130.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...v0.130.1
 [0.130.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.130.0
 [0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
