@@ -295,7 +295,8 @@ def test_version_with_surrounding_whitespace_is_no_version(
     version: str,
 ) -> None:
     """Surrounding whitespace is never stripped into a matching version."""
-    assert_that(pypi._canonical(version)).is_none()
+    with pytest.raises(ValueError, match="not a PEP 440 version"):
+        pypi.expected_files(MANIFEST, ["my-pkg"], version)
     verdict = pypi.compare(
         MANIFEST,
         ["my-pkg"],
