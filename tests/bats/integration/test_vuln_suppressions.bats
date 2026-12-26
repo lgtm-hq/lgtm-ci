@@ -1206,6 +1206,126 @@ setup_closable_cleanup_pr() {
 	done
 }
 
+write_active_only_toml() {
+	commit_toml <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+ignoreUntil = 2099-12-31
+reason = "still present"
+EOF
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+}
+
+@test "vuln-suppressions: a maintenance-branch PR on the cleanup branch is left untouched (#2050)" {
+	setup_closable_cleanup_pr
+	mock_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+
+	# First with the suppression file gone from the default branch, then with
+	# the file back and nothing in it stale.
+	local state
+	for state in deleted active; do
+		[[ "$state" == deleted ]] || write_active_only_toml
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "Left cleanup PR #8 (chore/vuln-suppression-cleanup) open"
+		run grep -E -- "^pr (close|edit) |updateRefs|-X (DELETE|PATCH) " "$MOCK_GH_LOG"
+		assert_failure
+		[ ! -s "$MOCK_DELETED_REFS" ]
+	done
+}
+
+@test "vuln-suppressions: the cleanup branch is kept while a maintenance-branch PR uses it (#2050)" {
+	setup_closable_cleanup_pr
+	mock_open_prs \
+		"8:chore/vuln-suppression-cleanup::release/1.x" \
+		"7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7"
+	run grep -E -- "^pr close 8 |updateRefs|-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
+@test "vuln-suppressions: the cleanup branch is kept when its open PRs cannot be listed (#2050)" {
+	setup_closable_cleanup_pr
+	export MOCK_HEAD_LIST_FAIL_AFTER_CLOSE=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7"
+	run grep -E -- "updateRefs|-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
+@test "vuln-suppressions: an unknown default branch closes and deletes nothing (#2050)" {
+	setup_closable_cleanup_pr
+	write_active_only_toml
+	export MOCK_DEFAULT_BRANCH_FAIL=true
+
+	run_check_script
+	assert_success
+	run grep -E -- "^pr close |updateRefs|-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
+@test "vuln-suppressions: the current PR is the one into the default branch (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	# The maintenance-branch PR is listed first.
+	mock_open_prs \
+		"8:chore/vuln-suppression-cleanup::release/1.x" \
+		"7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
+	run grep -E -- "^pr close |^pr edit [^ ]*/pull/8 |updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a maintenance-branch PR does not stand in for the cleanup PR (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR created on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/50"
+	run grep -E -- "^pr close |^pr edit [^ ]*/pull/8 |updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: PR creation failure keeps a branch a maintenance-branch PR uses (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	mock_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+	export MOCK_PR_CREATE_FAIL=true
+
+	run_check_script
+	assert_failure
+	assert_output --partial "another open PR uses branch chore/vuln-suppression-cleanup, so it was left in place"
+	run grep -E -- "^pr (close|edit) |updateRefs|-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
+	grep -qF "Another open PR uses the branch, so it was left in place." "$GITHUB_STEP_SUMMARY"
+}
+
 @test "vuln-suppressions: a legacy branch pushed to before the delete is kept (#2044)" {
 	setup_suppression_repo
 	delete_suppression_file

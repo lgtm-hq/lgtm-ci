@@ -12,9 +12,11 @@
 # cleanup PR from this check (on that branch, or on the timestamped
 # chore/remove-stale-vulns-* branches of earlier releases) is closed with a
 # link to the current one, and its branch deleted unless it gained a commit
-# after it was checked (#2044). When nothing on the default branch is stale
-# any more (removed by hand, the file deleted, or needed again), the open
-# cleanup PRs are closed instead. The title gives the count and the IDs; the
+# after it was checked (#2044) or another open PR uses it. A PR into any base
+# but the default branch is never edited, closed or taken for the current one
+# (#2050). When nothing on the default branch is stale any more (removed by
+# hand, the file deleted, or needed again), the open cleanup PRs are closed
+# instead. The title gives the count and the IDs; the
 # body has one row per advisory (link, package, locked versions, why it is
 # stale with evidence, the original reason), built by
 # describe_stale_suppressions.py from the OSV record and an osv-scanner
@@ -184,13 +186,14 @@ fi
 LEGACY_BRANCH_PATTERN='^chore/remove-stale-vulns-[A-Za-z0-9-]+$'
 
 # The open cleanup PRs of this check, as "number<TAB>branch<TAB>url<TAB>base"
-# lines in CLEANUP_PRS, and the one on CLEANUP_BRANCH in CURRENT_PR_URL. Every lookup
-# reads the REST pulls list and keeps only PRs whose head is in this
-# repository before anything else, so a fork's PR on a branch of the same
-# name never counts. The PR on the fixed branch is asked for by its head;
-# the legacy timestamped ones by reading every open PR, page by page. The
-# GitHub search the earlier releases used never matched their own title,
-# which is how duplicates piled up (#1940).
+# lines in CLEANUP_PRS, and the one to update in CURRENT_PR_URL (set once
+# DEFAULT_BRANCH is known, see current_pr_url). Every lookup reads the REST
+# pulls list and keeps only PRs whose head is in this repository before
+# anything else, so a fork's PR on a branch of the same name never counts.
+# The PR on the fixed branch is asked for by its head; the legacy
+# timestamped ones by reading every open PR, page by page. The GitHub search
+# the earlier releases used never matched their own title, which is how
+# duplicates piled up (#1940).
 CLEANUP_PRS=""
 CURRENT_PR_URL=""
 _PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)\t\(.base.ref)"'
@@ -209,15 +212,24 @@ current_cleanup_prs() {
 }
 
 list_cleanup_prs() {
-	local current legacy number head url base
+	local current legacy
 	current=$(current_cleanup_prs) || return 1
 	legacy=$(same_repo_prs "" "(.head.ref | test(\"${LEGACY_BRANCH_PATTERN}\"))") || return 1
 	CLEANUP_PRS="${current}${current:+${legacy:+$'\n'}}${legacy}"
-	while IFS=$'\t' read -r number head url base; do
-		if [[ -n "$url" && -z "$CURRENT_PR_URL" ]]; then
-			CURRENT_PR_URL="$url"
+}
+
+# Print the URL of the PR this check keeps up to date: the first of the PR
+# rows on stdin that is on CLEANUP_BRANCH and targets DEFAULT_BRANCH. One
+# opened from the same branch into another base (say a maintenance branch) is
+# never the current PR (#2050).
+current_pr_url() {
+	local _number head url base
+	while IFS=$'\t' read -r _number head url base; do
+		if [[ -n "${DEFAULT_BRANCH:-}" && "$head" == "$CLEANUP_BRANCH" && "$base" == "$DEFAULT_BRANCH" ]]; then
+			printf '%s\n' "$url"
+			return 0
 		fi
-	done <<<"$current"
+	done
 }
 
 # A person's work on a cleanup branch is never reset away, closed or deleted
@@ -277,13 +289,15 @@ superseded_comment() {
 }
 COMMIT_PATH_SHOWN="${OSV_TOML#./}"
 
-# Status 0 when legacy cleanup PR <number> with base <base> belongs to this
-# run's suppression file: it targets DEFAULT_BRANCH and its only changed file
-# is COMMIT_PATH_SHOWN. Another file's PR, another base, more files or a
-# lookup that fails gives status 1, so the PR is left alone (#1971).
-legacy_pr_is_ours() {
-	local number="$1" base="$2" files
+# Status 0 when cleanup PR <number> on <head> with base <base> belongs to this
+# run's suppression file: it targets DEFAULT_BRANCH (#2050) and, on a legacy
+# branch, its only changed file is COMMIT_PATH_SHOWN (CLEANUP_BRANCH is
+# already named after the file). Another file's PR, another base, more files
+# or a lookup that fails gives status 1, so the PR is left alone (#1971).
+cleanup_pr_is_ours() {
+	local number="$1" head="$2" base="$3" files
 	[[ -n "${DEFAULT_BRANCH:-}" && "$base" == "$DEFAULT_BRANCH" ]] || return 1
+	[[ "$head" != "$CLEANUP_BRANCH" ]] || return 0
 	files=$(gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
 		--jq '.[].filename' 2>/dev/null) || return 1
 	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
@@ -321,11 +335,11 @@ delete_branch_at() {
 }
 
 # Close every listed cleanup PR except <keep-url>, with <comment>, and delete
-# its branch if it is still at the head that was checked. A PR whose branch
-# holds a person's commits (compared with <base>) is left open. The cleanup
-# branch is never deleted while a PR on it is kept, and a legacy branch only
-# once no other open PR uses it. Failures only warn: the cleanup itself
-# already succeeded.
+# its branch if it is still at the head that was checked. A PR into another
+# base than DEFAULT_BRANCH, or whose branch holds a person's commits (compared
+# with <base>), is left open. The cleanup branch is never deleted while a PR
+# on it is kept, and any branch only once no other open PR uses it. Failures
+# only warn: the cleanup itself already succeeded.
 close_cleanup_prs() {
 	local comment="$1" base="$2" keep="${3:-}" number head url pr_base checked_sha now
 	[[ -n "$CLEANUP_PRS" ]] || return 0
@@ -335,7 +349,7 @@ close_cleanup_prs() {
 			! [[ "$head" == "$CLEANUP_BRANCH" || "$head" =~ $LEGACY_BRANCH_PATTERN ]]; then
 			continue
 		fi
-		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! legacy_pr_is_ours "$number" "$pr_base"; then
+		if ! cleanup_pr_is_ours "$number" "$head" "$pr_base"; then
 			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: it does not change only ${COMMIT_PATH_SHOWN} on the default branch"
 			continue
 		fi
@@ -353,7 +367,7 @@ close_cleanup_prs() {
 		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
 			continue
 		fi
-		if [[ "$head" != "$CLEANUP_BRANCH" ]] && ! branch_has_no_other_open_prs "$head" "$number"; then
+		if ! branch_has_no_other_open_prs "$head" "$number"; then
 			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: another open PR uses it, or the open PRs could not be listed"
 			continue
 		fi
@@ -834,6 +848,7 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 		log_plain "[ERROR] Could not resolve the default branch head of ${REPO}"
 		exit 1
 	fi
+	CURRENT_PR_URL=$(current_pr_url <<<"$CLEANUP_PRS")
 
 	# The commit uploads the whole edited file, so the edit must start from the
 	# version the base holds. If the default branch changed the file since
@@ -1012,9 +1027,16 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 				write_cleanup_failure_summary "$CREATE_CAUSE It could not be verified whether a PR exists, so the branch was left in place." "left in place"
 				exit 1
 			fi
-			PR_URL=$(printf '%s\n' "$PR_ROWS" | head -n 1 | cut -f 3)
+			PR_URL=$(current_pr_url <<<"$PR_ROWS")
 			if [[ -z "$PR_URL" ]]; then
 				github_annotation "::error::$CREATE_CAUSE" >&2
+				# Only PRs into other bases use the branch; deleting it would
+				# close them (#2050).
+				if [[ -n "$PR_ROWS" ]]; then
+					log_plain "[ERROR] Failed to create the cleanup PR; another open PR uses branch $BRANCH, so it was left in place: $COMPARE_URL"
+					write_cleanup_failure_summary "$CREATE_CAUSE Another open PR uses the branch, so it was left in place." "left in place"
+					exit 1
+				fi
 				log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
 				if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
 					log_plain "[INFO] Deleted branch $BRANCH"

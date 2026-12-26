@@ -99,7 +99,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     MOCK_PR_AFTER_FAIL (a PR that exists despite an error) instead, and
 #     fails when MOCK_PR_LIST_HEAD_FAIL=true
 #     A head= lookup of a legacy remove-stale-vulns-* branch fails when
-#     MOCK_LEGACY_HEAD_LIST_FAIL=true
+#     MOCK_LEGACY_HEAD_LIST_FAIL=true; any head= lookup made after a pr close
+#     fails when MOCK_HEAD_LIST_FAIL_AFTER_CLOSE=true
 #   - api --paginate .../pulls/<n>/files: applies the real --jq filter to
 #     MOCK_PR_FILES_<n> (default: .osv-scanner.toml only); "fail" fails
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
@@ -130,9 +131,11 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     (default: 40 times "9")
 #   - pr close with MOCK_PUSH_ON_CLOSE=<sha>: someone pushes <sha> right after,
 #     so later branch lookups and deletes see it
-#   - api graphql updateRefs (the branch delete): succeeds only when before= is
-#     the branch's head, appending the ref to MOCK_DELETED_REFS; fails with
-#     GitHub's generic error otherwise, or when MOCK_DELETE_FAIL=true
+#   - api graphql updateRefs (the branch delete): exits 2 unless the query binds
+#     each variable to its own field (beforeOid to $before) and after= is the
+#     zero ID. Succeeds only when before= is the branch's head, appending the
+#     ref to MOCK_DELETED_REFS; fails with GitHub's generic error otherwise, or
+#     when MOCK_DELETE_FAIL=true
 #   - api graphql (any other): saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
 #   - api -X DELETE: succeeds unless MOCK_DELETE_FAIL=true
 mock_gh_for_cleanup_pr() {
@@ -175,6 +178,11 @@ case "$args" in
 	;;
 *"/pulls?"*)
 	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="* && "${MOCK_HEAD_LIST_FAIL_AFTER_CLOSE:-false}" == "true" ]] &&
+		grep -q '^pr close ' "$MOCK_GH_LOG"; then
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	if [[ "$args" == *"head="*"remove-stale-vulns-"* && "${MOCK_LEGACY_HEAD_LIST_FAIL:-false}" == "true" ]]; then
 		echo "gh: Server Error (HTTP 502)" >&2
 		exit 1
@@ -187,7 +195,7 @@ case "$args" in
 		fi
 		json="[]"
 		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" ]]; then
-			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
+			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"base\":{\"ref\":\"main\"},\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
 		fi
 	fi
 	jq -r "$filter" <<<"$json"
@@ -243,6 +251,11 @@ case "$args" in
 	exit 0
 	;;
 *" graphql "*"updateRefs"*)
+	if [[ "$args" != *'updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, beforeOid: $before, afterOid: $after}]})'* ||
+		"$args" != *" after=0000000000000000000000000000000000000000 "* ]]; then
+		echo "updateRefs does not bind its variables as expected: $*" >&2
+		exit 2
+	fi
 	name="${args##* name=}"
 	name="${name%% *}"
 	before="${args##* before=}"
