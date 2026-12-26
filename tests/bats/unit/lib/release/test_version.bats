@@ -484,6 +484,26 @@ teardown() {
 	assert_output "1"
 }
 
+@test "compare_versions: numeric identifiers beyond 64 bits keep their order" {
+	run bash -c '
+		source "$LIB_DIR/release/version.sh"
+		check() {
+			local forward=0 backward=0
+			compare_versions "$1" "$2" || forward=$?
+			compare_versions "$2" "$1" || backward=$?
+			echo "$forward$backward"
+		}
+		check 1.3.0-rc.9223372036854775808 1.3.0-rc.1
+		check 1.3.0-rc.18446744073709551617 1.3.0-rc.2
+		check 1.3.0-rc.9223372036854775809 1.3.0-rc.9223372036854775808
+		check 9223372036854775808.0.0 1.0.0
+		check 1.18446744073709551617.0 1.2.0
+		check 1.0.18446744073709551617 1.0.2
+	'
+	assert_success
+	assert_output "$(printf '12\n%.0s' {1..6})"
+}
+
 @test "compare_versions: prerelease identifiers compare in ASCII order in any locale" {
 	run bash -c "export LC_ALL=en_US.UTF-8; source '$LIB_DIR/release/version.sh'; compare_versions 1.0.0-Beta 1.0.0-alpha"
 	assert_equal "$status" 2

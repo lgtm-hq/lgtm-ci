@@ -90,20 +90,42 @@ bump_version() {
 	echo "${MAJOR}.${MINOR}.${PATCH}"
 }
 
+# Compare two unsigned decimal strings of any size. SemVer does not bound
+# numeric identifiers, and Bash arithmetic wraps above 2^63-1.
+# Returns: 0 if equal, 1 if num1 > num2, 2 if num1 < num2
+_compare_numeric() {
+	local num1="${1:-}"
+	local num2="${2:-}"
+
+	# Without leading zeros, the longer number is the larger one
+	num1="${num1#"${num1%%[!0]*}"}"
+	num2="${num2#"${num2%%[!0]*}"}"
+	if ((${#num1} > ${#num2})); then
+		return 1
+	elif ((${#num1} < ${#num2})); then
+		return 2
+	fi
+
+	# Same length: digit order is numeric order
+	local LC_ALL=C
+	if [[ "$num1" > "$num2" ]]; then
+		return 1
+	elif [[ "$num1" < "$num2" ]]; then
+		return 2
+	fi
+	return 0
+}
+
 # Compare two prerelease identifiers according to SemVer
 # Returns: 0 if equal, 1 if id1 > id2, 2 if id1 < id2
 _compare_prerelease_id() {
 	local id1="${1:-}"
 	local id2="${2:-}"
 
-	# Both numeric - compare numerically (force base-10 to avoid octal parsing)
+	# Both numeric - compare numerically
 	if [[ "$id1" =~ ^[0-9]+$ ]] && [[ "$id2" =~ ^[0-9]+$ ]]; then
-		if ((10#$id1 > 10#$id2)); then
-			return 1
-		elif ((10#$id1 < 10#$id2)); then
-			return 2
-		fi
-		return 0
+		_compare_numeric "$id1" "$id2"
+		return
 	fi
 
 	# Numeric has lower precedence than non-numeric
@@ -214,12 +236,7 @@ compare_versions() {
 		local p1="${v1_parts[$i]:-0}"
 		local p2="${v2_parts[$i]:-0}"
 
-		# Force base-10 to avoid octal parsing of leading zeros
-		if ((10#$p1 > 10#$p2)); then
-			return 1
-		elif ((10#$p1 < 10#$p2)); then
-			return 2
-		fi
+		_compare_numeric "$p1" "$p2" || return
 	done
 
 	# Major.minor.patch are equal - compare prerelease

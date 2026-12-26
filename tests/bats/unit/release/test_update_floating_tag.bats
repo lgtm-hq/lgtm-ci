@@ -72,6 +72,27 @@ EOF
 	chmod +x "${BARE_REMOTE}/hooks/pre-receive"
 }
 
+# Make another writer push <refspec...> to the remote after the script has read
+# origin and before its own "git push" starts. A pre-push hook is too late: git
+# has already read the remote refs, so even a plain --force would be rejected.
+# Usage: race_before_push <refspec...>, then run with PATH="$RACE_PATH"
+race_before_push() {
+	local bin="${BATS_TEST_TMPDIR}/race-bin"
+	local real_git
+	real_git=$(command -v git)
+	mkdir -p "$bin"
+	cat >"${bin}/git" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "push" && ! -e "${BATS_TEST_TMPDIR}/raced" ]]; then
+	touch "${BATS_TEST_TMPDIR}/raced"
+	"$real_git" push -q "$BARE_REMOTE" $* || exit 99
+fi
+exec "$real_git" "\$@"
+EOF
+	chmod +x "${bin}/git"
+	RACE_PATH="${bin}:${PATH}"
+}
+
 @test "update-floating-tag: creates floating tag for release" {
 	create_release_tag "v1.2.3"
 
@@ -329,16 +350,9 @@ tag_commit() {
 	create_release_tag "v1.2.3"
 	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "release v1.3.0"
 	git -C "$MOCK_GIT_REPO" tag next
-	# The newer release lands between this run's read of origin and its push.
-	cat >"${MOCK_GIT_REPO}/.git/hooks/pre-push" <<HOOK
-#!/usr/bin/env bash
-[ -e "${BATS_TEST_TMPDIR}/raced" ] && exit 0
-touch "${BATS_TEST_TMPDIR}/raced"
-git push -q --no-verify "$BARE_REMOTE" next:refs/tags/v1.3.0 next:refs/tags/v1
-HOOK
-	chmod +x "${MOCK_GIT_REPO}/.git/hooks/pre-push"
+	race_before_push next:refs/tags/v1.3.0 next:refs/tags/v1
 
-	run run_update_floating_tag_push "v1.2.3"
+	run run_update_floating_tag_push "v1.2.3" PATH="$RACE_PATH"
 
 	assert_success
 	assert_output --partial "retrying"
@@ -393,20 +407,35 @@ HOOK
 	assert_equal "$(tag_commit "$BARE_REMOTE" v1.3.0-rc.2)" "$(tag_commit "$BARE_REMOTE" v1)"
 }
 
+@test "update-floating-tag: prerelease numbers beyond 64 bits do not wrap" {
+	setup_bare_remote
+	local older newer
+	# 2^63 wraps negative and 2^64+1 wraps to 1 in Bash arithmetic.
+	for pair in "1 9223372036854775808" "2 18446744073709551617"; do
+		read -r older newer <<<"$pair"
+		add_release "v1.3.0-rc.${older}"
+		add_release "v1.3.0-rc.${newer}"
+		run run_update_floating_tag_push "v1.3.0-rc.${newer}"
+		assert_success
+
+		run run_update_floating_tag_push "v1.3.0-rc.${older}"
+
+		assert_success
+		assert_output --partial "the newer release v1.3.0-rc.${newer} exists"
+		refute_output --partial "Pushed floating tag"
+		assert_equal "$(tag_commit "$MOCK_GIT_REPO" "v1.3.0-rc.${newer}")" \
+			"$(tag_commit "$BARE_REMOTE" v1)"
+	done
+}
+
 @test "update-floating-tag: a concurrent newer prerelease is not overwritten" {
 	setup_bare_remote
 	create_release_tag "v1.3.0-rc.1"
 	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "release v1.3.0-rc.2"
 	git -C "$MOCK_GIT_REPO" tag next
-	cat >"${MOCK_GIT_REPO}/.git/hooks/pre-push" <<HOOK
-#!/usr/bin/env bash
-[ -e "${BATS_TEST_TMPDIR}/raced" ] && exit 0
-touch "${BATS_TEST_TMPDIR}/raced"
-git push -q --no-verify "$BARE_REMOTE" next:refs/tags/v1.3.0-rc.2 next:refs/tags/v1
-HOOK
-	chmod +x "${MOCK_GIT_REPO}/.git/hooks/pre-push"
+	race_before_push next:refs/tags/v1.3.0-rc.2 next:refs/tags/v1
 
-	run run_update_floating_tag_push "v1.3.0-rc.1"
+	run run_update_floating_tag_push "v1.3.0-rc.1" PATH="$RACE_PATH"
 
 	assert_success
 	assert_output --partial "retrying"
@@ -468,16 +497,10 @@ HOOK
 	git -C "$MOCK_GIT_REPO" commit -q --allow-empty -m "unreleased"
 	git -C "$MOCK_GIT_REPO" tag -a other -m "other writer"
 	add_release "v1.3.0"
-	# Another writer re-annotates v1 between this run's read of origin and its push.
-	cat >"${MOCK_GIT_REPO}/.git/hooks/pre-push" <<HOOK
-#!/usr/bin/env bash
-[ -e "${BATS_TEST_TMPDIR}/raced" ] && exit 0
-touch "${BATS_TEST_TMPDIR}/raced"
-git push -q --no-verify "$BARE_REMOTE" +refs/tags/other:refs/tags/v1
-HOOK
-	chmod +x "${MOCK_GIT_REPO}/.git/hooks/pre-push"
+	# Another writer re-annotates v1.
+	race_before_push +refs/tags/other:refs/tags/v1
 
-	run run_update_floating_tag_push "v1.3.0"
+	run run_update_floating_tag_push "v1.3.0" PATH="$RACE_PATH"
 
 	assert_success
 	assert_output --partial "rejected"
