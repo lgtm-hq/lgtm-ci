@@ -117,13 +117,23 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
 #   - api .../compare/<base>...<head>: applies the real --jq filter to
 #     MOCK_COMPARE_JSON (default: one commit of the check's own: web-flow,
-#     verified, bot author, marker line)
+#     verified, bot author, marker line); the legacy head always gets that
+#     default
 #   - api .../contents/<path>?ref=<cleanup branch>: MOCK_BRANCH_BLOB, or
 #     HTTP 404 when unset
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout (HTTP
 #     404 when it has none), MOCK_CONTENTS_SHA when set, or a failure printing
 #     MOCK_CONTENTS_ERROR
-#   - api graphql: saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
+#   - api repos/<repo> --jq .node_id: a repository node ID, or MOCK_NODE_ID
+#     when set ("fail" fails)
+#   - api .../branches/chore/remove-stale-vulns-*: MOCK_LEGACY_BRANCH_HEAD
+#     (default: 40 times "9")
+#   - pr close with MOCK_PUSH_ON_CLOSE=<sha>: someone pushes <sha> right after,
+#     so later branch lookups and deletes see it
+#   - api graphql updateRefs (the branch delete): succeeds only when before= is
+#     the branch's head, appending the ref to MOCK_DELETED_REFS; fails with
+#     GitHub's generic error otherwise, or when MOCK_DELETE_FAIL=true
+#   - api graphql (any other): saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
 #   - api -X DELETE: succeeds unless MOCK_DELETE_FAIL=true
 mock_gh_for_cleanup_pr() {
 	local pr_url="${1:-https://github.com/test-org/test-repo/pull/1}"
@@ -137,7 +147,10 @@ mock_gh_for_cleanup_pr() {
 	export MOCK_PR_EDIT_BODY="${BATS_TEST_TMPDIR}/pr-edit-body"
 	export MOCK_PR_CREATE_BODY="${BATS_TEST_TMPDIR}/pr-create-body"
 	export MOCK_PR_CREATE_TITLE="${BATS_TEST_TMPDIR}/pr-create-title"
+	export MOCK_DELETED_REFS="${BATS_TEST_TMPDIR}/deleted-refs"
+	export MOCK_LEGACY_BRANCH_HEAD="9999999999999999999999999999999999999999"
 	: >"$MOCK_GH_LOG"
+	: >"$MOCK_DELETED_REFS"
 
 	cat >"${mock_bin}/gh" <<'MOCK'
 #!/usr/bin/env bash
@@ -182,12 +195,15 @@ case "$args" in
 	;;
 *"/compare/"*)
 	json="${MOCK_COMPARE_JSON:-}"
+	# MOCK_COMPARE_JSON describes the cleanup branch, not a legacy one.
+	[[ "$args" != *"...$MOCK_LEGACY_BRANCH_HEAD "* ]] || json=""
 	[[ -n "$json" ]] || json='{"total_commits":1,"commits":[{"sha":"b1","parents":[{"sha":"base"}],"committer":{"login":"web-flow"},"author":{"login":"github-actions[bot]","type":"Bot"},"commit":{"verification":{"verified":true},"message":"chore(security): x\n\nDetected by the weekly vuln-suppression-check workflow."}}]}'
 	jq -r "$filter" <<<"$json"
 	exit $?
 	;;
 *" pr close "*)
 	[[ "${MOCK_CLOSE_FAIL:-false}" == "true" ]] && exit 1
+	[[ -z "${MOCK_PUSH_ON_CLOSE:-}" ]] || echo "$MOCK_PUSH_ON_CLOSE" >"${BATS_TEST_TMPDIR}/pushed-head"
 	exit 0
 	;;
 *" pr edit "*" --title "*)
@@ -226,6 +242,22 @@ case "$args" in
 	fi
 	exit 0
 	;;
+*" graphql "*"updateRefs"*)
+	name="${args##* name=}"
+	name="${name%% *}"
+	before="${args##* before=}"
+	before="${before%% *}"
+	head="$MOCK_LEGACY_BRANCH_HEAD"
+	[[ "$name" != "refs/heads/chore/vuln-suppression-cleanup" ]] || head="${MOCK_CLEANUP_BRANCH_HEAD:-}"
+	[[ ! -f "${BATS_TEST_TMPDIR}/pushed-head" ]] || head=$(<"${BATS_TEST_TMPDIR}/pushed-head")
+	if [[ "${MOCK_DELETE_FAIL:-false}" == "true" || "$before" != "$head" ]]; then
+		echo "gh: Something went wrong while executing your query" >&2
+		exit 1
+	fi
+	echo "$name" >>"$MOCK_DELETED_REFS"
+	echo '{"data":{"updateRefs":{"clientMutationId":null}}}'
+	exit 0
+	;;
 *" graphql "*)
 	cat >"$MOCK_GH_GRAPHQL_PAYLOAD"
 	echo '{"data":{"createCommitOnBranch":{"commit":{"oid":"abc123abc123abc123abc123abc123abc123abc1","url":"https://github.com/test-org/test-repo/commit/abc123"}}}}'
@@ -244,7 +276,24 @@ case "$args" in
 	echo "$MOCK_BASE_SHA"
 	exit 0
 	;;
+*"--jq .node_id"*)
+	[[ "${MOCK_NODE_ID:-}" != "fail" ]] || exit 1
+	echo "${MOCK_NODE_ID:-R_test}"
+	exit 0
+	;;
+*"/branches/chore/remove-stale-vulns-"*)
+	if [[ -f "${BATS_TEST_TMPDIR}/pushed-head" ]]; then
+		cat "${BATS_TEST_TMPDIR}/pushed-head"
+		exit 0
+	fi
+	echo "$MOCK_LEGACY_BRANCH_HEAD"
+	exit 0
+	;;
 *"/branches/chore/vuln-suppression-cleanup "*)
+	if [[ -f "${BATS_TEST_TMPDIR}/pushed-head" ]]; then
+		cat "${BATS_TEST_TMPDIR}/pushed-head"
+		exit 0
+	fi
 	if [[ -n "${MOCK_CLEANUP_BRANCH_HEAD:-}" ]]; then
 		echo "$MOCK_CLEANUP_BRANCH_HEAD"
 		exit 0

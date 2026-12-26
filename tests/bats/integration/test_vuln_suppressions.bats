@@ -758,7 +758,8 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial "::warning::The cleanup branch chore/vuln-suppression-cleanup has commits besides the check's own"
-	run grep -E " graphql |^pr edit |^pr create |-X PATCH " "$MOCK_GH_LOG"
+	[ ! -e "$MOCK_GH_GRAPHQL_PAYLOAD" ]
+	run grep -E "^pr edit |^pr create |-X PATCH " "$MOCK_GH_LOG"
 	assert_failure
 	run grep -F "pr close 40 " "$MOCK_GH_LOG"
 	assert_success
@@ -901,7 +902,7 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial "::warning::Cleanup PR #7 has commits besides the check's own, so it was left open"
-	run grep -E "^pr close |-X DELETE " "$MOCK_GH_LOG"
+	run grep -E "^pr close |-X DELETE | name=refs/" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -932,7 +933,7 @@ EOF
 	assert_success
 	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
 	grep -qF "pr close 9 " "$MOCK_GH_LOG"
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	run grep -F -- "name=refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -958,8 +959,10 @@ EOF
 	assert_success
 	run grep -F "pr close 42 " "$MOCK_GH_LOG"
 	assert_success
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-20261123141240-45191667697-1-22370" "$MOCK_GH_LOG"
-	assert_success
+	grep -qxF "refs/heads/chore/remove-stale-vulns-20261123141240-45191667697-1-22370" "$MOCK_DELETED_REFS"
+	# Two branches deleted, the repository's node ID looked up once.
+	run grep -c -- "--jq .node_id" "$MOCK_GH_LOG"
+	assert_output "1"
 	# Neither an unrelated PR nor one from a fork is touched.
 	run grep -E "^pr close (43|44) " "$MOCK_GH_LOG"
 	assert_failure
@@ -987,7 +990,7 @@ EOF
 	assert_output --partial "Left cleanup PR #41 (chore/remove-stale-vulns-20261123141240-2-1-1) open"
 	run grep -E "^pr close (41|42|45|46) " "$MOCK_GH_LOG"
 	assert_failure
-	run grep -E -- "-X DELETE .*remove-stale-vulns-20261123141240-[2-5]-" "$MOCK_GH_LOG"
+	run grep -E -- "name=refs/heads/chore/remove-stale-vulns-20261123141240-[2-5]-" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1009,7 +1012,7 @@ EOF
 	assert_success
 	run grep -E "^pr close 41 " "$MOCK_GH_LOG"
 	assert_failure
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	run grep -F -- "name=refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1026,7 +1029,7 @@ EOF
 	assert_success
 	assert_output --partial "Closed cleanup PR #40"
 	assert_output --partial "Kept branch chore/remove-stale-vulns-20261123141240-1-1-1 of the closed PR #40"
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	run grep -F -- "name=refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1064,7 +1067,7 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial "::warning::Could not close the earlier cleanup PR #40"
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
+	run grep -F -- "name=refs/heads/chore/remove-stale-vulns-" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1093,7 +1096,8 @@ EOF
 	assert_output --partial "Closed cleanup PR #7"
 	run grep -F "pr close 1105 --repo test-org/test-repo --comment Closed: nothing in this PR is still stale on the default branch." "$MOCK_GH_LOG"
 	assert_success
-	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	[ ! -e "$MOCK_GH_GRAPHQL_PAYLOAD" ]
+	run grep -E "^pr create " "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1122,10 +1126,99 @@ delete_suppression_file() {
 	assert_output --partial "Closed cleanup PR #7"
 	run grep -F "pr close 7 --repo test-org/test-repo --comment Closed: .osv-scanner.toml no longer exists on the default branch" "$MOCK_GH_LOG"
 	assert_success
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
-	assert_success
-	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	grep -qxF "refs/heads/chore/vuln-suppression-cleanup" "$MOCK_DELETED_REFS"
+	[ ! -e "$MOCK_GH_GRAPHQL_PAYLOAD" ]
+	run grep -E "^pr create " "$MOCK_GH_LOG"
 	assert_failure
+}
+
+# One cleanup PR on the fixed branch, closed because its file is gone.
+setup_closable_cleanup_pr() {
+	setup_suppression_repo
+	delete_suppression_file
+	mock_gh_for_cleanup_pr
+	mock_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+}
+
+@test "vuln-suppressions: a closed PR's branch still at the checked head is deleted (#2044)" {
+	setup_closable_cleanup_pr
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	grep -qF -- "-f name=refs/heads/chore/vuln-suppression-cleanup -f before=${MOCK_CLEANUP_BRANCH_HEAD} -f after=0000000000000000000000000000000000000000" "$MOCK_GH_LOG"
+	grep -qxF "refs/heads/chore/vuln-suppression-cleanup" "$MOCK_DELETED_REFS"
+	refute_output --partial "it was kept"
+	refute_output --partial "Could not delete branch"
+}
+
+@test "vuln-suppressions: a branch pushed to between the check and the delete is kept (#2044)" {
+	setup_closable_cleanup_pr
+	export MOCK_PUSH_ON_CLOSE="3333333333333333333333333333333333333333"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "::warning::Branch chore/vuln-suppression-cleanup of the closed PR #7 moved after it was checked, so it was kept"
+	# The delete was asked for against the head that was checked, and refused.
+	grep -qF -- "-f before=${MOCK_CLEANUP_BRANCH_HEAD} " "$MOCK_GH_LOG"
+	[ ! -s "$MOCK_DELETED_REFS" ]
+	run grep -F -- "-X DELETE" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a refused delete of an unmoved branch only warns (#2044)" {
+	setup_closable_cleanup_pr
+	export MOCK_DELETE_FAIL=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "[WARN] Could not delete branch chore/vuln-suppression-cleanup of the closed PR #7"
+	refute_output --partial "it was kept"
+}
+
+@test "vuln-suppressions: a branch that did not exist when checked is not deleted (#2044)" {
+	setup_closable_cleanup_pr
+	unset MOCK_CLEANUP_BRANCH_HEAD
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	refute_output --partial "Could not delete branch"
+	run grep -E -- "updateRefs|--jq \.node_id|-X DELETE" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a failed or null node ID lookup deletes nothing (#2044)" {
+	setup_closable_cleanup_pr
+	local node_id
+	for node_id in fail null; do
+		export MOCK_NODE_ID="$node_id"
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "[WARN] Could not delete branch chore/vuln-suppression-cleanup of the closed PR #7"
+		grep -qF -- "--jq .node_id" "$MOCK_GH_LOG"
+		run grep -E -- "updateRefs|-X DELETE" "$MOCK_GH_LOG"
+		assert_failure
+	done
+}
+
+@test "vuln-suppressions: a legacy branch pushed to before the delete is kept (#2044)" {
+	setup_suppression_repo
+	delete_suppression_file
+	mock_gh_for_cleanup_pr
+	mock_open_prs "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_PUSH_ON_CLOSE="3333333333333333333333333333333333333333"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "::warning::Branch chore/remove-stale-vulns-20261123141240-1-1-1 of the closed PR #40 moved after it was checked, so it was kept"
+	grep -qF -- "-f before=${MOCK_LEGACY_BRANCH_HEAD} " "$MOCK_GH_LOG"
+	[ ! -s "$MOCK_DELETED_REFS" ]
 }
 
 @test "vuln-suppressions: a deleted file leaves a PR with a person's commits open (#1940)" {
@@ -1140,7 +1233,7 @@ delete_suppression_file() {
 	run_check_script
 	assert_success
 	assert_output --partial "::warning::Cleanup PR #7 has commits besides the check's own, so it was left open"
-	run grep -E "^pr close |-X DELETE " "$MOCK_GH_LOG"
+	run grep -E "^pr close |-X DELETE | name=refs/" "$MOCK_GH_LOG"
 	assert_failure
 }
 
@@ -1240,7 +1333,8 @@ delete_suppression_file() {
 	run_check_script
 	assert_failure
 	assert_output --partial "Could not list the open cleanup PRs of test-org/test-repo; nothing was changed"
-	run grep -E "^pr create | graphql " "$MOCK_GH_LOG"
+	[ ! -e "$MOCK_GH_GRAPHQL_PAYLOAD" ]
+	run grep -E "^pr create " "$MOCK_GH_LOG"
 	assert_failure
 	grep -q 'GHSA-stale-2222' "$MOCK_GIT_REPO/.osv-scanner.toml"
 }
