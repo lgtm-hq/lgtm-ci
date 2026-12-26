@@ -47,7 +47,13 @@ Create an annotated git tag for a release.
     push: "true" # push tag to origin
 ```
 
-**Outputs:** `tag-name`, `tag-sha`, `commit-sha`.
+**Outputs:** `tag-name`, `tag-sha`, `commit-sha`, `version`, `already-released`.
+
+`already-released` is `true` when the tag is already on an ancestor of `HEAD` and
+both that commit and `HEAD` have a `chore(release): version X.Y.Z` (or
+`prepare vX.Y.Z`) subject for the requested version. Nothing is tagged or pushed,
+and `commit-sha` is the tagged commit. Any other existing tag off `HEAD` fails the
+step. Check out with `fetch-depth: 0` so ancestry can be determined.
 
 ## create-github-release
 
