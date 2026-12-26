@@ -854,6 +854,17 @@ fetch_infra_signature_logs() {
 	done
 }
 
+# Best-effort, bounded read of the failed jobs of attempt $1, which a signature
+# is judged against (#1617). Non-zero when the listing cannot be read.
+fetch_failed_job_objects() {
+	local timeout_bin cmd_timeout
+	timeout_bin="$(_timeout_bin)" || return 1
+	cmd_timeout="$(_positive_int_or "$GH_CMD_TIMEOUT" 60 GH_CMD_TIMEOUT)"
+	"$timeout_bin" --kill-after=10s "$cmd_timeout" gh api \
+		"repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}/actions/runs/${GITHUB_RUN_ID:-}/attempts/${1}/jobs" \
+		--paginate --jq "$INFRA_FAILED_JOBS_JQ" 2>/dev/null </dev/null
+}
+
 # Why rerun_may_be_in_flight last returned false; read by
 # classify_release_failure and surfaced as the `reason` output so the filed
 # issue can say what actually happened instead of always claiming that the
@@ -885,7 +896,7 @@ rerun_event_compared() {
 rerun_may_be_in_flight() {
 	local attempt="$1"
 	local max_reruns="$2"
-	local logs
+	local logs jobs
 	RERUN_BLOCK_REASON=""
 	if [[ ! "$attempt" =~ ^[0-9]+$ ]]; then
 		RERUN_BLOCK_REASON="attempt-invalid"
@@ -905,7 +916,15 @@ rerun_may_be_in_flight() {
 		RERUN_BLOCK_REASON="logs-unavailable"
 		return 1
 	fi
-	if ! infra_match_signature "$logs" >/dev/null; then
+	if ! infra_mentioned_signature "$logs" >/dev/null; then
+		RERUN_BLOCK_REASON="no-infra-signature"
+		return 1
+	fi
+	if ! jobs="$(fetch_failed_job_objects "$attempt")"; then
+		RERUN_BLOCK_REASON="logs-unavailable"
+		return 1
+	fi
+	if ! infra_match_signature "$logs" "$jobs" >/dev/null; then
 		RERUN_BLOCK_REASON="no-infra-signature"
 		return 1
 	fi

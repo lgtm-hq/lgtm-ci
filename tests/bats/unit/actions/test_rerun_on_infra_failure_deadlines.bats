@@ -8,7 +8,7 @@ load "../../../helpers/rerun_on_infra_failure"
 
 @test "rerun-on-infra-failure: a missing timeout binary fails loudly instead of running unbounded" {
 	export TIMEOUT_BIN="lgtm-ci-no-such-timeout"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "TIMEOUT_BIN 'lgtm-ci-no-such-timeout' not found on PATH"
@@ -21,22 +21,22 @@ load "../../../helpers/rerun_on_infra_failure"
 	# the name would silently disable the safety net on any such runner.
 	export TIMEOUT_CALLS="${BATS_TEST_TMPDIR}/timeout_calls"
 	: >"$TIMEOUT_CALLS"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
 	mv "${mock_bin}/timeout" "${mock_bin}/gtimeout"
 	PATH="${mock_bin}:$(_minimal_path_dir)"
 	export PATH
 	run env -u BASH_ENV bash "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
-	# live state, rerun.
-	assert_equal "6" "$(_call_count "$TIMEOUT_CALLS")"
+	# Log fetch, #967 failed-jobs listing, #1617 job shapes, #1706 run head and
+	# ref tip, #1618 live state, rerun.
+	assert_equal "7" "$(_call_count "$TIMEOUT_CALLS")"
 	run grep -c -- "--failed" "$RERUN_CALLS"
 	assert_output "1"
 }
 
 @test "rerun-on-infra-failure: no timeout binary at all fails loudly" {
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
 	rm -f "${mock_bin}/timeout"
 	PATH="${mock_bin}:$(_minimal_path_dir)"
@@ -52,15 +52,15 @@ load "../../../helpers/rerun_on_infra_failure"
 	export TIMEOUT_CALLS="${BATS_TEST_TMPDIR}/timeout_calls"
 	export GH_CMD_TIMEOUT="42"
 	: >"$TIMEOUT_CALLS"
-	_mock_gh "Failed to resolve action download info"
+	_mock_gh "lost communication with the server"
 	run bash "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
-	# live state, rerun:
+	# Log fetch, #967 failed-jobs listing, #1617 job shapes, #1706 run head and
+	# ref tip, #1618 live state, rerun:
 	# every gh call is bounded, the head reads by HEAD_CMD_TIMEOUT (15s).
-	assert_equal "6" "$(_call_count "$TIMEOUT_CALLS")"
+	assert_equal "7" "$(_call_count "$TIMEOUT_CALLS")"
 	run grep -c -- "42 gh api" "$TIMEOUT_CALLS"
-	assert_output "1"
+	assert_output "2"
 	run grep -c -- " 15 gh api" "$TIMEOUT_CALLS"
 	assert_output "3"
 	run grep -c -- "42 gh run view" "$TIMEOUT_CALLS"
@@ -133,7 +133,7 @@ load "../../../helpers/rerun_on_infra_failure"
 
 @test "rerun-on-infra-failure: a rerun that hangs past GH_CMD_TIMEOUT fails loudly" {
 	export GH_CMD_TIMEOUT="1"
-	_mock_gh "Failed to resolve action download info" "30"
+	_mock_gh "lost communication with the server" "30"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "Timed out re-running failed jobs of run ${RUN_ID} after 1s"
@@ -177,8 +177,9 @@ fi
 case "\$*" in
 	run\ view\ *--log-failed*)
 		echo "\$*" >> '${FETCH_CALLS}'
-		echo "The runner has received a shutdown signal"
+		printf 'test\tUNKNOWN STEP\t%s\n' "The runner has received a shutdown signal"
 		;;
+	api\ *tojson*) printf '%s\n' '{"id":7,"name":"test","conclusion":"failure","steps":[]}' ;;
 	api\ *jobs*) printf '7\ttest\t3\n' ;;
 	api\ *run_attempt*) printf 'completed\\037failure\\0371' ;;
 	api\ *head_sha*) printf '%s\037pull_request\037main\037main\037lgtm-hq/Rustume' '${RUN_HEAD_SHA}' ;;
@@ -196,10 +197,10 @@ EOF
 	# block rather than see EOF — exactly the shape of the hang being excluded.
 	run bash -c 'exec 9<>"$1"; bash "$2" <&9' _ "$fifo" "$SCRIPT"
 	assert_success
-	# Log fetch, #967 failed-jobs listing, #1706 run head and ref tip, #1618
-	# live state, rerun.
+	# Log fetch, #967 failed-jobs listing, #1617 job shapes, #1706 run head and
+	# ref tip, #1618 live state, rerun.
 	run grep -c "^eof=1$" "$probe"
-	assert_output "6"
+	assert_output "7"
 	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
 }
 

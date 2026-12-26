@@ -77,8 +77,9 @@ name: Reusable - Release Failure Notifier
       signatures:
         description: >-
           Extra newline-separated failure-log signatures appended to the
-          built-in transient-infra defaults; pass the same value as the
-          auto-rerun reusable so the two classifiers cannot disagree
+          built-in transient-infra defaults, in the same "step name<TAB>text"
+          or plain-text forms; pass the same value as the auto-rerun reusable
+          so the two classifiers cannot disagree
         required: false
         type: string
         default: ""

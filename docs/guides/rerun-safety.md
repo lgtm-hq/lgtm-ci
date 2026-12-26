@@ -23,8 +23,11 @@ Signatures are matched as fixed strings, case-sensitively: every default is
 stored in the exact case its source emits, so case-insensitive matching would
 only widen what auto-rerun fires on.
 
-Extend the list via the multiline `signatures` input (newline-separated,
-appended to the defaults). When no signature matches, the job writes a step
+A string counts only in a failed job whose step shape agrees with it
+([job shapes](reruns.md#a-signature-needs-a-matching-job-shape)). Extend the
+list via the multiline `signatures` input (newline-separated, appended to the
+defaults; see [caller signatures](reruns.md#caller-signatures) for what a line
+can match). When no signature matches, the job writes a step
 summary and exits successfully without re-running — a real failure stays
 failed. `max-reruns` (default `1`) caps automation per run: attempts beyond
 the cap exit without re-running, so a persistent outage can never loop.

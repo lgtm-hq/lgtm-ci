@@ -35,6 +35,8 @@ setup() {
 	export GH_CMD_TIMEOUT=5
 	export LOG_FETCH_DEADLINE=1
 	export LOG_FETCH_RETRY_DELAY=0
+	# The attempt-jobs listing of a runner loss: no step concluded `failure`.
+	export RUNNER_LOSS_JOB='{"id":1,"name":"npm","conclusion":"failure","steps":[]}'
 }
 
 # `gh issue list --json number,title,body` answer with one issue.
@@ -699,7 +701,8 @@ _stateful_issue_gh() {
 #!/usr/bin/env bash
 echo "$*" >>"${ISSUES_DIR}/calls"
 case "$*" in
-*--log-failed*) echo "error: lost communication with the server" ;;
+*--log-failed*) printf 'npm\tUNKNOWN STEP\terror: lost communication with the server\n' ;;
+*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB" ;;
 *"issue list"*) [[ -f "${ISSUES_DIR}/open" ]] && cat "${ISSUES_DIR}/open" || echo "" ;;
 *"label list"*) printf 'bug\nci\nrelease\nautomation\ninfrastructure\n' ;;
 *"issue create"*)
@@ -880,7 +883,8 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=1
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -897,7 +901,8 @@ _release_attempt() {
 	local output_file="${BATS_TEST_TMPDIR}/github-output"
 	export GITHUB_OUTPUT="$output_file"
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -959,7 +964,8 @@ _release_attempt() {
 	export MAX_RERUNS=3
 	local output_file="${BATS_TEST_TMPDIR}/github-output"
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 	local case event ref_type
@@ -986,7 +992,8 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=3
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 	local case
@@ -1011,7 +1018,8 @@ _release_attempt() {
 	export GITHUB_OUTPUT="$output_file"
 	# A matching infra signature must still file: nothing will re-run this.
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 
@@ -1175,7 +1183,8 @@ _release_attempt() {
 	export LOG_FETCH_DEADLINE=0
 	export LOG_FETCH_RETRY_DELAY=0
 	mock_command_multi "gh" '
-		*--log-failed*) echo "error: lost communication with the server";;
+		*--log-failed*) printf "npm\tUNKNOWN STEP\t%s\n" "error: lost communication with the server";;
+		*"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB";;
 		*) exit 1;;
 	'
 

@@ -16,7 +16,9 @@
 #   RUN_ATTEMPT       - Attempt number of the failed run (required)
 #   MAX_RERUNS        - Maximum automatic re-runs per run (default: 1)
 #   SIGNATURES        - Extra newline-separated log signatures appended to the
-#                       built-in defaults (optional)
+#                       built-in defaults (optional). "<step name><TAB><text>"
+#                       counts when that step is a job's first failed step;
+#                       plain text only in a failed job with no failed step
 #   PROTECTED_WORKFLOWS - Newline- or comma-separated workflow files (basename
 #                       or .github/workflows path) or workflow names whose runs
 #                       are never re-run automatically, because their jobs have
@@ -695,12 +697,21 @@ fetch_failed_logs_with_retry() {
 	return 1
 }
 
-# Print the first signature found in the logs on stdin; return 1 when none
-# match. Delegates to the shared lib; see infra_match_signature for why
-# matching stays case-sensitive (#719).
-match_signature() {
-	local logs="$1"
-	infra_match_signature "$logs"
+# The failed jobs of this attempt as JSON objects, one per line, fetched once
+# and cached: a signature is judged against its job's shape (#1617), and the
+# harden-runner agent check reads the same listing.
+FAILED_JOB_OBJECTS=""
+FAILED_JOB_OBJECTS_STATUS=""
+
+fetch_failed_job_objects() {
+	local status=0
+	if [[ -z "$FAILED_JOB_OBJECTS_STATUS" ]]; then
+		FAILED_JOB_OBJECTS="$(gh_bounded api \
+			"repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
+			--paginate --jq "$INFRA_FAILED_JOBS_JQ")" || status=$?
+		FAILED_JOB_OBJECTS_STATUS=$status
+	fi
+	return "$FAILED_JOB_OBJECTS_STATUS"
 }
 
 # =============================================================================
@@ -913,16 +924,14 @@ check_runner_acquisition() {
 # Print a description naming the job, the step and the rule; return 1 when no
 # job qualifies.
 check_harden_runner_agent() {
-	local jobs job shape after matrix id name messages cause log evidence
+	local job shape after matrix id name messages cause log evidence
 	local examined=0 unexamined=0 status=0
 	((AGENT_CHECK_MAX_JOBS > 0)) || return 1
 	if [[ "$RUN_ATTEMPT" != 1 ]]; then
 		log_info "Run ${RUN_ID} is on attempt ${RUN_ATTEMPT}; the harden-runner agent start-up rule re-runs attempt 1 only"
 		return 1
 	fi
-	jobs="$(gh_bounded api \
-		"repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
-		--paginate --jq '.jobs[] | select(.conclusion == "failure") | tojson')" || status=$?
+	fetch_failed_job_objects || status=$?
 	if ((status != 0)); then
 		log_warn "Listing the failed jobs of run ${RUN_ID} for the harden-runner agent check exited ${status}"
 		return 1
@@ -964,7 +973,7 @@ check_harden_runner_agent() {
 				"$id" "$name" "$INFRA_HR_VERIFY_STEP" "$INFRA_HR_STARTUP_MESSAGE" "$evidence"
 		fi
 		return 0
-	done <<<"$jobs"
+	done <<<"$FAILED_JOB_OBJECTS"
 	if ((unexamined > 0)); then
 		log_warn "The harden-runner agent check of run ${RUN_ID} read ${examined} job(s) (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}) and left ${unexamined} more failed job(s) with the agent-failure shape unexamined; none of those was re-run"
 		github_annotation "::warning::harden-runner agent check: ${unexamined} failed job(s) with the agent-failure shape were not examined (AGENT_CHECK_MAX_JOBS=${AGENT_CHECK_MAX_JOBS}); a transient agent failure among them was not re-run" >&2
@@ -1342,27 +1351,43 @@ evaluate_and_rerun() {
 	fi
 
 	log_phase "Matching infra signatures against ${#FETCHED_LOGS} bytes of failed-job logs for run ${RUN_ID}"
-	if ! matched="$(match_signature "$FETCHED_LOGS")"; then
-		# The log may belong to a different failed job than the one that was
-		# never acquired: a matrix can lose one runner while another job fails
-		# for real. The acquisition check reads annotations, not logs, so it
-		# still applies here (#967).
-		if matched="$(check_runner_acquisition)"; then
+	# A signature string counts only in a failed job whose shape agrees (#1617).
+	local mentioned="" unlisted=0
+	if mentioned="$(infra_mentioned_signature "$FETCHED_LOGS")"; then
+		fetch_failed_job_objects || unlisted=$?
+		if ((unlisted == 0)) && matched="$(infra_match_signature "$FETCHED_LOGS" "$FAILED_JOB_OBJECTS")"; then
 			perform_rerun "$matched"
 			return 0
 		fi
-		if matched="$(check_harden_runner_agent)"; then
-			perform_rerun "$matched"
-			return 0
-		fi
-		log_info "No infra signature matched in failed-job logs of run ${RUN_ID}; not re-running"
-		add_github_summary "## Auto re-run on infra failure"
-		add_github_summary ""
-		add_github_summary "No infra signature matched in the failed-job logs of run ${RUN_ID}; not re-running. The failure looks real — investigate it."
-		return 0
 	fi
 
-	perform_rerun "$matched"
+	# The log may belong to a different failed job than the one that was
+	# never acquired: a matrix can lose one runner while another job fails
+	# for real. The acquisition check reads annotations, not logs, so it
+	# still applies here (#967).
+	if matched="$(check_runner_acquisition)"; then
+		perform_rerun "$matched"
+		return 0
+	fi
+	if matched="$(check_harden_runner_agent)"; then
+		perform_rerun "$matched"
+		return 0
+	fi
+	add_github_summary "## Auto re-run on infra failure"
+	add_github_summary ""
+	if ((unlisted != 0)); then
+		log_warn "Listing the failed jobs of run ${RUN_ID} exited ${unlisted}; inconclusive, not re-running"
+		github_annotation "::warning::Could not list the failed jobs of run ${RUN_ID} (gh exit ${unlisted}); no job's shape could be checked and the failed jobs were not re-run"
+		add_github_summary "Inconclusive: the signature $(md_code "$mentioned") appears in the failed-job logs of run ${RUN_ID}, but the failed jobs could not be listed (\`gh api\` exited ${unlisted}), so no job's shape could be checked. The failed jobs were **not** re-run — re-check the run manually."
+		return 0
+	fi
+	log_info "No infra signature matched in failed-job logs of run ${RUN_ID}; not re-running"
+	add_github_summary "No infra signature matched in the failed-job logs of run ${RUN_ID}; not re-running. The failure looks real — investigate it."
+	if [[ -n "$mentioned" ]]; then
+		log_info "Signature '${mentioned}' appears in the logs, but no failed job's shape agrees with it"
+		add_github_summary ""
+		add_github_summary "The signature $(md_code "$mentioned") appears in the logs, but no failed job's shape agrees with it, so it was not counted."
+	fi
 }
 
 # The verdict first, then the #794 evidence appended beneath it, so the summary
