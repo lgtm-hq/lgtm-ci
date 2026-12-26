@@ -732,6 +732,23 @@ entries:
       - "Create Release"
       - "Report release automation failure"
 
+  - id: reusable-release-channel-check
+    kind: reusable-workflow
+    tier: preview
+    reason: "New end-of-release gate and scheduled audit; no live consumer run recorded yet"
+    permissions:
+      actions: read
+      contents: read
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites:
+      - "In `release-gate` mode, pass `expected-version` and call it after every publish job"
+    limitations:
+      - "Reads public packages, taps and images only; a private one gives no verdict"
+      - "Expects release tags named `v<version>` and image tags named `<version>`"
+    check-names:
+      - "Check release channels"
+
   - id: reusable-release-failure-notifier
     kind: reusable-workflow
     tier: internal
@@ -2357,6 +2374,7 @@ deprecations:
       - reusable-quality-lint
       - reusable-registry-health-check
       - reusable-release-auto-tag
+      - reusable-release-channel-check
       - reusable-release-failure-notifier
       - reusable-release-version-pr
       - reusable-required-check

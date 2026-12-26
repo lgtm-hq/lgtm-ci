@@ -50,6 +50,7 @@ EXPECTED_EXPORTS = {
     ("reusable-coverage.yml", "passed"),
     ("reusable-quality-lint.yml", "exit-code"),
     ("reusable-quality-lint.yml", "status"),
+    ("reusable-release-channel-check.yml", "status"),
     ("reusable-rust-build.yml", "passed"),
     ("reusable-rust-test-run.yml", "passed"),
     ("reusable-rust-test.yml", "passed"),

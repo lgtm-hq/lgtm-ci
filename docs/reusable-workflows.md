@@ -49,6 +49,7 @@ its inputs, secrets, outputs and examples.
 - [`reusable-quality-lint`](reference/reusable-quality-lint.md)
 - [`reusable-registry-health-check`](reference/reusable-registry-health-check.md)
 - [`reusable-release-auto-tag`](reference/reusable-release-auto-tag.md)
+- [`reusable-release-channel-check`](reference/reusable-release-channel-check.md)
 - [`reusable-release-failure-notifier`](reference/reusable-release-failure-notifier.md)
 - [`reusable-release-recover-plan`](reference/reusable-release-recover-plan.md)
 - [`reusable-release-recover-resume`](reference/reusable-release-recover-resume.md)
@@ -187,6 +188,16 @@ its inputs, secrets, outputs and examples.
 ## [Release](guides/release.md)
 
 ## [Release caller examples](guides/release-examples.md)
+
+## [Release channel check (`reusable-release-channel-check.yml`)](guides/release-channels.md)
+
+### [End a release red when a channel is behind](guides/release-channels.md#end-a-release-red-when-a-channel-is-behind)
+
+### [Audit on a schedule](guides/release-channels.md#audit-on-a-schedule)
+
+### [Results](guides/release-channels.md#results)
+
+### [What each channel is compared with](guides/release-channels.md#what-each-channel-is-compared-with)
 
 ## [Release window and bump changes (#1870) {#release-window}](guides/release-window.md)
 
