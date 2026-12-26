@@ -14,9 +14,11 @@
 #
 # The issue is closed ONLY when the run was live, the resolve stage
 # succeeded, every channel detected as missing has a successful resume
-# result, and no missing channel is unresumable (PyPI by policy, Docker for
-# now). A dry run records the table and leaves the issue open; so does any
-# failed, cancelled, or unresumable channel.
+# result, and no missing channel is unresumable. PyPI has no resume job here
+# (#1938): the caller's resume-pypi job runs before this workflow, so files
+# still missing at this run's detection keep the issue open. A
+# dry run records the table and leaves the issue open; so does any failed,
+# cancelled, or unresumable channel.
 #
 # Environment:
 #   TAG               Recovered tag (required)
@@ -49,12 +51,13 @@ RELEASE_RESULT="${RELEASE_RESULT:-skipped}"
 HOMEBREW_RESULT="${HOMEBREW_RESULT:-skipped}"
 
 # The resume result for a detected-missing channel; a channel with no resume
-# job (anything not listed here) can never be marked done by this run.
+# job here (anything else, PyPI included) can never be marked done by this run.
 _result_for() {
 	case "$1" in
 	npm) echo "$NPM_RESULT" ;;
 	github-release) echo "$RELEASE_RESULT" ;;
 	homebrew) echo "$HOMEBREW_RESULT" ;;
+	pypi) echo "not uploaded by the caller's resume-pypi job" ;;
 	*) echo "no-resume-job" ;;
 	esac
 }
@@ -92,7 +95,7 @@ if [[ -z "${RECOVERY_STATUS:-}" ]]; then
 				reasons+=("${channel} still missing (resume result: ${r})")
 			fi
 		done < <(printf '%s' "$MISSING_SET" | jq -r '.[]?' 2>/dev/null || true)
-		# Unresumable missing channels (PyPI, Docker) keep the incident open.
+		# Unresumable missing channels keep the incident open.
 		while IFS= read -r channel; do
 			[[ -n "$channel" ]] || continue
 			RECOVERY_STATUS="failure"

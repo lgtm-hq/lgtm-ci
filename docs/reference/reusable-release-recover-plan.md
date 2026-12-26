@@ -16,7 +16,7 @@
 - `source-run-id` (string, required) — Original publish run whose artifacts are the recovery source
 - `source-workflow` (string, required) — Path of the publish workflow the source run must belong to (e.g. .github/workflows/publish-pypi-on-tag.yml). The run's repository, workflow path and head SHA are read from the API and must match this repository, this path, and the tag's commit.
 - `channels` (string, optional, default `"auto"`) — Restrict probing/resume to these channels (JSON array or comma list); default auto = every configured channel
-- `pypi-package` (string, optional, default `""`) — PyPI project name for the detection probe (detect only; PyPI cannot be resumed)
+- `pypi-package` (string, optional, default `""`) — PyPI project name(s), comma or space separated or a JSON array. With release-artifact-name set, each attested distribution is compared with PyPI and only missing files are reported as resumable (by the caller's resume-pypi job); without it only presence is probed
 - `npm-package` (string, optional, default `""`) — npm meta package name for the detection probe
 - `npm-artifact-name` (string, optional, default `""`) — Source-run artifact holding the staged npm package set (the artifact publish-npm-set uploaded from its packages directory)
 - `npm-packages-dir` (string, optional, default `"."`) — Directory INSIDE the artifact containing one subdirectory per package. "." when the artifact was uploaded from the packages directory itself (the examples/publish-npm-set.yml layout).
@@ -47,3 +47,4 @@
 - `missing` — JSON array of resumable channels detected as missing
 - `missing-count` — Number of channels detected as missing
 - `unresumable` — JSON array of missing channels no resume job can repair
+- `pypi-missing-files` — JSON array of attested distribution filenames PyPI lacks, for the caller's resume-pypi job; \[\] when there is nothing to upload

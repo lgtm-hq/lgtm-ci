@@ -159,6 +159,10 @@ published and whether the original artifacts are still available and verifiable.
 
 <!-- markdownlint-enable MD013 -->
 
+- A PyPI version that only lacks files is tier 2: the missing files MAY be
+  uploaded, from the original artifacts only. A published file whose digest
+  differs from the attested artifact, or that was never attested, is tier 3.
+  A filename once uploaded to PyPI is never reusable.
 - Tier 2 resume MUST use the retained build artifacts of the original run
   (section 6) and MUST re-verify every artifact's attestation before publishing
   it; an artifact that fails verification moves the release to tier 3.

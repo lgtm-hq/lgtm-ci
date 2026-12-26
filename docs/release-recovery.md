@@ -15,10 +15,9 @@ original tag and the original attested artifacts. Tiers come from the
   artifacts**, against the **original immutable tag**. Nothing is rebuilt —
   same version, same bytes.
 - **Tier 3 — new patch version:** required when any published bytes differ
-  from the attested artifacts, when a PyPI upload landed partially (a PyPI
-  version is burned on first upload and can never be resumed), or when the
-  tag moved. The recovery workflow refuses with this guidance; do not force
-  it.
+  from the attested artifacts, or when the tag moved. The recovery workflow
+  refuses with this guidance; do not force it. A PyPI upload that only lacks
+  files is tier 2 ([below](#resuming-pypi)).
 - **Prereleases are never recovered:** abandon the prerelease and cut a new
   one.
 
@@ -69,10 +68,10 @@ Wrap `reusable-release-recover.yml` in a `workflow_dispatch` workflow (see
   resumed (missing assets only).
 - If the dry run reports a mismatch between a published asset's digest and
   the attested artifact — stop. That is tier three: cut a new patch version.
-- PyPI and Docker cannot be resumed by this workflow: a missing PyPI version
-  is tier three, and a missing image tag must be promoted from the original
-  staging digests by hand for now. Either keeps the release-failure issue
-  open after the run.
+- This workflow uploads nothing to PyPI ([below](#resuming-pypi)) and cannot
+  resume Docker: a missing image tag must be promoted from the original
+  staging digests by hand for now. Either one, while missing, keeps the
+  release-failure issue open.
 - Otherwise re-run with `dry-run: false`. Only the missing channels run;
   complete channels are skipped, not re-run. npm and the GitHub Release
   resume through the same scripts the tag path uses (the #965 guard and
@@ -88,6 +87,42 @@ Wrap `reusable-release-recover.yml` in a `workflow_dispatch` workflow (see
   default-branch workflow code (your dispatch workflow, plus lgtm-ci tooling
   at the pinned `tooling-ref`; never the tag), which is how a workflow fix
   merged after the release applies to it.
+
+## Resuming PyPI
+
+PyPI never accepts a filename twice, but it does accept new files for an
+existing version. With `release-artifact-name` set, the plan stage compares
+every wheel and sdist in the verified checksums manifest with PyPI's JSON API:
+
+| PyPI shows                                       | Result                  |
+| ------------------------------------------------ | ----------------------- |
+| every attested file, same sha256                 | complete                |
+| some or none of them, nothing else               | resumable, files listed |
+| another digest, or a file the manifest lacks     | refused: tier three     |
+| no usable answer, or a manifest it cannot assign | open, nothing uploaded  |
+
+`pypi-package` takes several projects (`"my-package my-package-data"`). The
+release artifact must hold everything you upload to PyPI: every wheel must
+belong to a listed project at the release version, and every project needs a
+file, or the channel stays open. Without `release-artifact-name` only the
+version's presence is probed, and a missing version is not resumable. A
+filename that was uploaded and then deleted stays burned: the upload fails,
+and that release is tier three.
+
+Trusted Publishing must run in a caller-level job (#269), so the upload lives
+in your entry workflow. [The example](../examples/release-recover.yml) runs:
+
+1. `pypi-plan` — the plan stage; outputs `pypi-missing-files`.
+2. `resume-pypi` — only on a live run with files missing, in the `pypi`
+   environment: `prepare-pypi-upload` downloads the original run's artifact
+   (`run-id`), keeps those files (`only-files`) and verifies their
+   attestations; `pypa/gh-action-pypi-publish` uploads with
+   `skip-existing: true`.
+3. `recover` — the facade, which probes PyPI again. It closes the
+   release-failure issue only when nothing is missing.
+
+Register the entry workflow (environment `pypi`) as a second trusted publisher
+of each PyPI project, as you do for npm.
 
 On completion the recovery run updates the release-failure issue the notifier
 (#964) opened with the outcome table, and closes it only when the run was

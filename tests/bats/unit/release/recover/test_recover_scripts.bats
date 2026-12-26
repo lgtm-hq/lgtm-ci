@@ -202,7 +202,7 @@ release_manifest_env() {
 	assert_output 5
 }
 
-@test "detect-channels: npm missing lands in the missing set; pypi missing is terminal and unresumable" {
+@test "detect-channels: npm missing lands in the missing set; pypi without a manifest is unresumable" {
 	detect_env
 	export NPM_PACKAGE=@lgtm-hq/pkg
 	export PYPI_PACKAGE=pkg
@@ -215,7 +215,7 @@ release_manifest_env() {
 	assert_success
 	run grep -F 'unresumable=["pypi"]' "$GITHUB_OUTPUT"
 	assert_success
-	run grep -F "burned on first upload" "$GITHUB_STEP_SUMMARY"
+	run grep -F "configure release-artifact-name" "$GITHUB_STEP_SUMMARY"
 	assert_success
 }
 

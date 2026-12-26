@@ -16,6 +16,20 @@ inputs:
     description: "Workflow artifact containing dist/"
     required: false
     default: "python-dist"
+  run-id:
+    description: >-
+      Run to download the artifact from, for release recovery. Empty, the
+      default, means the current run. Another run needs actions: read on the
+      job.
+    required: false
+    default: ""
+  only-files:
+    description: >-
+      JSON array of distribution filenames to keep in dist/; every other file
+      is removed before validation. Empty, the default, keeps them all. An
+      empty array or a name the artifact lacks fails the action.
+    required: false
+    default: ""
   working-directory:
     description: "Directory where dist/ is downloaded"
     required: false
@@ -111,6 +125,9 @@ runs:
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ inputs.working-directory }}/dist
+        # Empty token: the current run, through the runtime token as before.
+        github-token: ${{ inputs.run-id != '' && github.token || '' }}
+        run-id: ${{ inputs.run-id || github.run_id }}
 
     - name: Stage sidecar files out of dist/
       id: stage-sidecars
@@ -119,6 +136,15 @@ runs:
       env:
         STEP: stage-sidecars
         OUTPUT_PREFIX: ${{ inputs.working-directory }}
+      run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
+
+    - name: Keep only the requested files
+      if: inputs.only-files != ''
+      shell: bash
+      env:
+        STEP: select-dist
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        ONLY_FILES: ${{ inputs.only-files }}
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Setup Python

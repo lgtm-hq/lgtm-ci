@@ -131,6 +131,7 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
     # dispatches there (external-canary.sh).
     ("external-consumer-canary.yml", "canary", "Run external consumer canary"),
     ("publish-python-release.yml", "pypi-upload", "Upload to PyPI"),
+    ("release-recover.yml", "resume-pypi", "Upload missing files to PyPI"),
 )
 
 # Steps the detector flags that run unguarded on purpose, with the reason: each

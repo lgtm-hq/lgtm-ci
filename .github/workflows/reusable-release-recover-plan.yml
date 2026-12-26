@@ -40,7 +40,11 @@ name: Reusable Release Recovery (plan)
         default: "auto"
       # --- channel configuration (a channel without config is not applicable)
       pypi-package:
-        description: PyPI project name for the detection probe (detect only; PyPI cannot be resumed)
+        description: >-
+          PyPI project name(s), comma or space separated or a JSON array. With
+          release-artifact-name set, each attested distribution is compared
+          with PyPI and only missing files are reported as resumable (by the
+          caller's resume-pypi job); without it only presence is probed
         required: false
         type: string
         default: ""
@@ -197,6 +201,11 @@ name: Reusable Release Recovery (plan)
       unresumable:
         description: JSON array of missing channels no resume job can repair
         value: ${{ jobs.resolve.outputs.unresumable }}
+      pypi-missing-files:
+        description: >-
+          JSON array of attested distribution filenames PyPI lacks, for the
+          caller's resume-pypi job; [] when there is nothing to upload
+        value: ${{ jobs.resolve.outputs.pypi-missing-files }}
 
 permissions:
   contents: read
@@ -307,6 +316,7 @@ jobs:
       missing: ${{ steps.detect.outputs.missing }}
       missing-count: ${{ steps.detect.outputs.missing_count }}
       unresumable: ${{ steps.detect.outputs.unresumable }}
+      pypi-missing-files: ${{ steps.detect.outputs.pypi_missing_files }}
     env:
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by

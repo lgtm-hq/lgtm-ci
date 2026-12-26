@@ -285,6 +285,20 @@ contents: read"
 	assert_success
 }
 
+@test "example release-recover: resumes PyPI at caller level, then probes again (#1938)" {
+	run job_block resume-pypi "$EXAMPLE"
+	assert_line "    needs: [pypi-plan]"
+	assert_line "    environment: pypi"
+	assert_line "          run-id: \${{ inputs.source-run-id }}"
+	assert_line "          only-files: \${{ needs.pypi-plan.outputs.pypi-missing-files }}"
+	assert_line "          require-attestation: \"true\""
+	assert_line "          skip-existing: true"
+	assert_output --partial "!inputs.dry-run"
+	run job_block recover "$EXAMPLE"
+	assert_line "    needs: [pypi-plan, resume-pypi]"
+	assert_line "    if: \${{ !cancelled() }}"
+}
+
 @test "reusable-release-recover: the Homebrew re-dispatch uses the declared cross-repo secret" {
 	run grep -F "      homebrew-dispatch-token:" "$WORKFLOW"
 	assert_success

@@ -3,8 +3,8 @@
 # Purpose: Build and upload Python packages to PyPI (STEP dispatch)
 #
 # Environment variables:
-#   STEP: preflight | validate | build | validate-dist | extract-dist-metadata |
-#         set-published | summary
+#   STEP: preflight | validate | build | select-dist | validate-dist |
+#         extract-dist-metadata | set-published | summary
 #   WORKING_DIRECTORY: Directory containing the package (default: .)
 #   VERIFY_TAG_VERSION: Verify git tag matches pyproject.toml version
 #   ENSURE_TAG_ON_DEFAULT_BRANCH: Verify tagged commit is on the default branch
@@ -16,6 +16,7 @@
 #   PUBLISHED: Whether the package was published
 #   VALIDATE_STRICT: When true, fail validate-dist if twine/uv cannot run twine check
 #   SIGNER_WORKFLOW: verify-attestations signer; empty means the build reusable
+#   ONLY_FILES: select-dist JSON array of the filenames to keep in dist/
 set -euo pipefail
 
 : "${STEP:?STEP is required}"
@@ -273,6 +274,30 @@ build)
 
 	set_github_output "version" "$version"
 	set_github_output "name" "$name"
+	;;
+
+select-dist)
+	# Release recovery uploads the files PyPI lacks and nothing else (#1938).
+	# Fails closed before anything is removed: a list that is empty, malformed
+	# or names a file the artifact lacks selects nothing.
+	if [[ ! -d "dist" ]]; then
+		die "dist/ directory not found"
+	fi
+	if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string"
+		and test("^[A-Za-z0-9][A-Za-z0-9._+-]*[.](whl|tar[.]gz|zip)$"))' \
+		<<<"${ONLY_FILES:-}" >/dev/null 2>&1; then
+		die "ONLY_FILES must be a non-empty JSON array of distribution filenames"
+	fi
+	mapfile -t wanted < <(jq -r '.[]' <<<"$ONLY_FILES")
+	for name in "${wanted[@]}"; do
+		[[ -f "dist/${name}" ]] || die "the artifact has no file '${name}'"
+	done
+	while IFS= read -r -d '' dist_file; do
+		if ! grep -qxF -- "${dist_file#dist/}" < <(printf '%s\n' "${wanted[@]}"); then
+			rm -rf -- "$dist_file"
+		fi
+	done < <(find dist -mindepth 1 -maxdepth 1 -print0)
+	log_success "Kept ${#wanted[@]} file(s) in dist/: ${wanted[*]}"
 	;;
 
 validate-dist)

@@ -69,6 +69,11 @@ defined in the **caller** repository workflow.
     packages-dir: ${{ steps.prepare.outputs.dist-path }}
 ```
 
+For release recovery, `run-id` downloads the artifact from another run (the
+job needs `actions: read`) and `only-files`, a JSON array of filenames, keeps
+just those in `dist/` before validation and attestation checks
+([resuming PyPI](../release-recovery.md#resuming-pypi)).
+
 **Outputs:** `dist-path`, `validated`, `package-name`, `package-version`,
 `checksums-path` (the `SHA256SUMS` manifest, staged into
 `<working-directory>/.lgtm-ci-sidecars/` and never inside `dist-path`),
