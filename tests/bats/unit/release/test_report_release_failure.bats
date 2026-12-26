@@ -42,7 +42,8 @@ setup() {
 # `gh issue list --json number,title,body` answer with one issue.
 _listing() {
 	jq -nc --argjson number "$1" --arg title "$2" --arg body "${3:-}" \
-		'[{number: $number, title: $title, body: $body}]'
+		'[{number: $number, title: $title, body: $body,
+			author: {is_bot: true, login: "app/github-actions"}}]'
 }
 
 teardown() {
@@ -106,7 +107,7 @@ case "\$*" in
 		echo "main"
 		;;
 	*issue*list*)
-		echo ""
+		echo "[]"
 		;;
 	*label*list*)
 		printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n'
@@ -160,7 +161,7 @@ case "\$*" in
 		echo "main"
 		;;
 	*issue*list*)
-		echo ""
+		echo "[]"
 		;;
 	*label*list*)
 		printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n'
@@ -258,7 +259,7 @@ EOF
 	export GITHUB_REF_NAME=develop
 
 	mock_command_multi "gh" '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n';;
 		*issue*create*) echo "https://github.com/lgtm-hq/lgtm-ci/issues/55";;
 		*run*view*) exit 0;;
@@ -272,7 +273,7 @@ EOF
 
 @test "report-release-failure: notify_failure skips missing labels" {
 	mock_gh_journaled '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf "bug\n";;
 		*issue*create*) echo "https://github.com/lgtm-hq/lgtm-ci/issues/88";;
 		*run*view*) exit 0;;
@@ -317,7 +318,7 @@ mock_gh_journaled() {
 
 @test "report-release-failure: notify_failure passes every existing label as --label" {
 	mock_gh_journaled '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf '"'"'bug\nci\nrelease\nautomation\ninfrastructure\n'"'"';;
 		*issue*create*) echo "https://github.com/lgtm-hq/lgtm-ci/issues/89";;
 		*run*view*) exit 0;;
@@ -335,7 +336,7 @@ mock_gh_journaled() {
 @test "report-release-failure: notify_failure matches labels case-insensitively and uses the repository spelling" {
 	export FAILURE_ISSUE_LABELS="Bug, CI ,release"
 	mock_gh_journaled '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf '"'"'bug\nci\nRelease\n'"'"';;
 		*issue*create*) echo "https://github.com/lgtm-hq/lgtm-ci/issues/90";;
 		*run*view*) exit 0;;
@@ -352,7 +353,7 @@ mock_gh_journaled() {
 
 @test "report-release-failure: notify_failure files without labels when the label listing fails" {
 	mock_gh_journaled '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) exit 1;;
 		*issue*create*) echo "https://github.com/lgtm-hq/lgtm-ci/issues/91";;
 		*run*view*) exit 0;;
@@ -482,7 +483,7 @@ case "\$*" in
 		echo "main"
 		;;
 	*issue*list*)
-		echo ""
+		echo "[]"
 		;;
 	*label*list*)
 		printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n'
@@ -524,7 +525,7 @@ case "\$*" in
 		echo "main"
 		;;
 	*issue*list*)
-		echo ""
+		echo "[]"
 		;;
 	*label*list*)
 		printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n'
@@ -576,7 +577,7 @@ EOF
 echo "\$@" >> '${BATS_TEST_TMPDIR}/mock_calls_gh'
 case "\$*" in
 	*issue*list*)
-		echo ""
+		echo "[]"
 		;;
 	*label*list*)
 		printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n'
@@ -626,7 +627,7 @@ EOF
 	export RELEASE_TAG=v1.2.3
 	export GITHUB_REF_NAME=v1.2.3
 	mock_command_multi "gh" '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n';;
 		*issue*create*)
 			while [[ $# -gt 0 ]]; do
@@ -703,7 +704,7 @@ echo "$*" >>"${ISSUES_DIR}/calls"
 case "$*" in
 *--log-failed*) printf 'npm\tUNKNOWN STEP\terror: lost communication with the server\n' ;;
 *"/attempts/"*"/jobs"*) echo "$RUNNER_LOSS_JOB" ;;
-*"issue list"*) [[ -f "${ISSUES_DIR}/open" ]] && cat "${ISSUES_DIR}/open" || echo "" ;;
+*"issue list"*) [[ -f "${ISSUES_DIR}/open" ]] && cat "${ISSUES_DIR}/open" || echo "[]" ;;
 *"label list"*) printf 'bug\nci\nrelease\nautomation\ninfrastructure\n' ;;
 *"issue create"*)
 	title=""
@@ -713,7 +714,8 @@ case "$*" in
 		shift
 	done
 	jq -nc --arg title "$title" --rawfile body "${ISSUES_DIR}/body.md" \
-		'[{number: 90, title: $title, body: $body}]' >"${ISSUES_DIR}/open"
+		'[{number: 90, title: $title, body: $body,
+			author: {is_bot: true, login: "app/github-actions"}}]' >"${ISSUES_DIR}/open"
 	echo created >>"${ISSUES_DIR}/events"
 	echo "https://github.com/lgtm-hq/lgtm-ci/issues/90"
 	;;
@@ -795,7 +797,7 @@ _release_attempt() {
 	export RELEASE_TAG=v1.2.3
 	export GITHUB_REF_NAME=v1.2.3
 	mock_command_multi "gh" '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*) exit 1;;
 	'
 
@@ -1187,7 +1189,7 @@ _release_attempt() {
 	export RUN_ATTEMPT=1
 	export MAX_RERUNS=3
 	mock_command_multi "gh" '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n';;
 		*issue*create*)
 			while [[ $# -gt 0 ]]; do
@@ -1221,7 +1223,7 @@ _release_attempt() {
 	LISTING="$(_listing 78 "renamed by hand" '**Tracking key:** `release-failure:publish-python-release:v1.2.3`')"
 	export LISTING
 	mock_command_multi "gh" '
-		*issue*list*in:title*) echo "";;
+		*issue*list*in:title*) echo "[]";;
 		*issue*list*release-failure:publish-python-release:v1.2.3*) echo "$LISTING";;
 		*issue*close*) echo "closed";;
 		*) exit 1;;
@@ -1237,7 +1239,7 @@ _release_attempt() {
 	export RELEASE_TAG=v1.2.3
 	export GITHUB_REF_NAME=v1.2.3
 	mock_command_multi "gh" '
-		*issue*list*) echo "";;
+		*issue*list*) echo "[]";;
 		*label*list*) printf 'bug\\nci\\nrelease\\nautomation\\ninfrastructure\\n';;
 		*issue*create*)
 			while [[ $# -gt 0 ]]; do

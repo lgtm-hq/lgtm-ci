@@ -33,10 +33,12 @@ marker is retained for backward compatibility. Recurring failures add comments
 to the same open issue.
 
 A search hit alone is never enough: an issue is commented on or closed only when
-its title or its tracking key line matches exactly. When neither search finds
-one, the newest 100 open issues are listed without the search index, so index
-lag does not hide an issue filed minutes earlier (#1712). Job and step names go
-through the shared [comment sanitiser](../comment-sanitize.md).
+`github-actions[bot]` opened it and its title or its tracking key line matches
+exactly (#2051). A listing that is not exactly one JSON array counts as a failed
+search. When neither search finds one, the newest 100 open issues are listed
+without the search index, so index lag does not hide an issue filed minutes
+earlier (#1712). Job and step names go through the shared
+[comment sanitiser](../comment-sanitize.md).
 
 ## Tag publish failure reporting (release mode)
 
@@ -69,6 +71,11 @@ issue title, the body and a search query. Tags such as `v1.2.3`,
 space does not, so a scoped package tag such as `@scope/name@1.0.0` is refused.
 A refused tag fails the notifier job before any API call and no issue is filed,
 updated or closed, so the failed run is the only report.
+
+A `channels` value that is not exactly one JSON document of an accepted shape is
+filed as a failure, never read as success (#2051). The parse is strict RFC 8259:
+`NaN`, `Infinity`, a number such as `01`, a repeated object name and a lone
+surrogate in any name or string value all count as invalid.
 
 Behavior: every channel `success`/`skipped` comments on and closes the tag's
 issue; a failed channel files or updates, at once, one issue titled
