@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.130.1] - 2026-12-26
+
+### Changed
+
+- **deps**: update dependency google/osv-scanner to v2.8.1 (patch) (#2030) (b7b4e8d)
+
+### Fixed
+
+- **deps**: update lintro to 0.194.0 (#2038) (be68c4f)
+- **deps**: update dependency astro to 7.5.3 (patch) (#2033) (ce43ca1)
+
 ## [0.130.0] - 2026-12-26
 
 ### Added
@@ -4269,7 +4280,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...HEAD
+[0.130.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...v0.130.1
 [0.130.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.130.0
 [0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
 [0.128.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.127.0...v0.128.0
