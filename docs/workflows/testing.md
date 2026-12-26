@@ -291,7 +291,7 @@ Shard TAP/coverage artifacts are named
 path uploads `<artifact-prefix>-test-results` and `<artifact-prefix>-coverage`,
 so two invocations in one run do not mix results: give each call its own
 `artifact-prefix` (default `shell`; the `comment-marker` keeps isolating the
-PR comments). This repo's `ci.yml` opts in with `coverage-shards: 8` and
+PR comments). This repo's `ci.yml` opts in with `coverage-shards: 12` and
 sets `coverage-include-path` to `scripts/ci/lib`, `scripts/ci/bootstrap` and
 `.github/actions/checkout-and-harden`, so the scripts extracted from workflow
 and action YAML (#1450) count toward its 84% floor.
@@ -405,7 +405,7 @@ Playwright browser cache (#1433).
 #### Choosing a coverage shard strategy
 
 `shard-strategy` accepts `hash` (default) or `duration`. It only affects sharded
-coverage. This repository sets `duration` for its eight shards. Each nonempty shard
+coverage. This repository sets `duration` for its twelve shards. Each nonempty shard
 still runs one serial kcov process with a 15-minute suite limit.
 
 With `duration`, the matrix setup job reads one reviewed

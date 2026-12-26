@@ -164,10 +164,10 @@ def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
     assert_that(_condition(gate)).contains("needs.test-sharded.result != 'success'")
 
 
-def test_ci_opts_into_duration_with_eight_shards() -> None:
-    """The repository retains its eight shards and coverage floor."""
+def test_ci_opts_into_duration_with_twelve_shards() -> None:
+    """The repository retains its twelve shards and coverage floor."""
     jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     inputs = jobs["shell-tests"]["with"]
-    assert_that(inputs["coverage-shards"]).is_equal_to(8)
+    assert_that(inputs["coverage-shards"]).is_equal_to(12)
     assert_that(inputs["shard-strategy"]).is_equal_to("duration")
     assert_that(inputs["coverage-threshold"]).is_equal_to(84)

@@ -75,7 +75,8 @@ jobs:
       # The shell library plus the scripts extracted from workflow and action
       # YAML (#1450), so they count toward the floor.
       coverage-include-path: scripts/ci/lib,scripts/ci/bootstrap,.github/actions/checkout-and-harden
-      coverage-shards: 8
+      # 12 keeps each shard well under the 15-minute kcov ceiling.
+      coverage-shards: 12
       shard-strategy: duration
       upload-coverage: true
       # Keep earlier runs of the test summary under the latest one (#1346).

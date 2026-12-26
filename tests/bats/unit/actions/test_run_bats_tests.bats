@@ -17,7 +17,7 @@ teardown_file() {
 setup() {
 	export SCRIPT="$PROJECT_ROOT/scripts/ci/actions/run-bats-tests.sh"
 	setup_temp_dir
-	# This file runs inside a sharded kcov job (ci.yml coverage-shards: 8)
+	# This file runs inside a sharded kcov job (ci.yml coverage-shards: 12)
 	# whose run-coverage step exports its real COVERAGE_DIR, SHARD_*,
 	# GITHUB_* and more. Drop all of them, then pin what the script needs.
 	# Tests that exercise sharding pass SHARD_* via env and override this.

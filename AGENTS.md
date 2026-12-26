@@ -77,7 +77,7 @@ uv sync --extra dev --extra test
   bats tests/bats/unit/actions/test_apply_build_env.bats
   ```
 
-  The bats suite is about 6,800 tests in about 390 files and CI shards it eight ways; a full local
+  The bats suite is about 6,800 tests in about 390 files and CI shards it twelve ways; a full local
   run takes a long time and loads the machine, so run the files your change touches and leave the
   full suite to CI.
 
