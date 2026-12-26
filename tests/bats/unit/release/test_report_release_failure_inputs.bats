@@ -54,10 +54,13 @@ _mock_gh() {
 	'
 }
 
-# One listed issue: number, title, body.
+readonly BOT_AUTHOR='{"is_bot":true,"login":"app/github-actions"}'
+
+# One listed issue: number, title, body, author (default: the notifiers' bot).
 _issue() {
 	jq -nc --argjson number "$1" --arg title "$2" --arg body "${3:-}" \
-		'{number: $number, title: $title, body: $body}'
+		--argjson author "${4:-$BOT_AUTHOR}" \
+		'{number: $number, title: $title, body: $body, author: $author}'
 }
 
 # Near matches of the v1.2.3 issue: a longer tag in the title and in the key.
@@ -183,4 +186,107 @@ _near_matches() {
 	run cat "$BODY"
 	assert_output --partial "Failed job and step details unavailable. See the run logs."
 	refute_output --partial "@someone"
+}
+
+# Issues carrying the exact title and tracking key that no notifier filed.
+_hijack_listing() {
+	local body="**Tracking key:** \`${KEY}\`"
+	printf '[%s,%s,%s,%s,%s]' \
+		"$(_issue 21 "$TITLE" "$body" '{"is_bot":false,"login":"someone"}')" \
+		"$(_issue 22 "$TITLE" "$body" '{"is_bot":false,"login":"app/github-actions"}')" \
+		"$(_issue 23 "$TITLE" "$body" '{"is_bot":true,"login":"app/another-bot"}')" \
+		"$(_issue 24 "$TITLE" "$body" '{"login":"app/github-actions"}')" \
+		"$(_issue 25 "renamed by hand" "$body" 'null')"
+}
+
+@test "issue author: another author's exact match is never commented on (#2051)" {
+	SEARCH_LISTING="$(_hijack_listing)"
+	export SEARCH_LISTING PLAIN_LISTING="$SEARCH_LISTING"
+
+	run bash "$SCRIPT" notify_release_failure
+	assert_success
+	assert_output --partial "Created release failure issue"
+	run grep -F "issue comment" "$CALLS"
+	assert_failure
+}
+
+@test "issue author: another author's exact match is never closed (#2051)" {
+	SEARCH_LISTING="$(_hijack_listing)"
+	export SEARCH_LISTING PLAIN_LISTING="$SEARCH_LISTING"
+
+	run bash "$SCRIPT" close_release_failure
+	assert_success
+	assert_output --partial "nothing to close"
+	run grep -F "issue close" "$CALLS"
+	assert_failure
+}
+
+@test "issue author: the bot's issue wins over copies listed before it (#2051)" {
+	SEARCH_LISTING="$(jq -c --argjson bot "$(_issue 26 "$TITLE")" '. + [$bot]' <<<"$(_hijack_listing)")"
+	export SEARCH_LISTING
+
+	run bash "$SCRIPT" close_release_failure
+	assert_success
+	assert_output --partial "Closed release failure issue #26"
+}
+
+@test "issue author: only the searches filter by app (#2051)" {
+	run bash "$SCRIPT" close_release_failure
+	assert_success
+	assert_equal "2" "$(grep -c -- "issue list .*--app github-actions --search" "$CALLS")"
+	assert_equal "1" "$(grep "issue list" "$CALLS" | grep -vc -- "--app")"
+}
+
+# Listings that are not exactly one JSON array, NUL separated. Where it can,
+# each holds an issue that would match if the documents were read one by one.
+_bad_listings() {
+	local match
+	match="[$(_issue 31 "$TITLE")]"
+	printf '%s\0' "[] ${match}" "${match}${match}" "${match} not-json" \
+		"{\"items\":${match}}" "{}" "" "[\"${TITLE}\"]"
+}
+
+@test "issue listing: a malformed or concatenated listing is never acted on (#2051)" {
+	local listing
+	while IFS= read -r -d '' listing; do
+		export SEARCH_LISTING="$listing" PLAIN_LISTING="$listing"
+		: >"$CALLS"
+
+		run bash "$SCRIPT" close_release_failure
+		assert_success
+		assert_output --partial "leaving it open"
+
+		run bash "$SCRIPT" notify_release_failure
+		assert_failure
+		assert_output --partial "Could not search for existing release failure issues"
+		run grep -E "issue (close|comment|create)" "$CALLS"
+		assert_failure
+	done < <(_bad_listings)
+}
+
+@test "channels: concatenated documents never read as success (#2051)" {
+	local failed='{"npm":{"result":"failure"}}'
+	local passed='{"npm":{"result":"success"}}'
+	local payload
+	export GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output"
+	for payload in "${failed} ${passed}" "${failed}${passed}" "${passed}"$'\n'"${passed}" \
+		'[{"name":"npm","result":"failure"}] [{"name":"npm","result":"success"}]' \
+		"${passed} not-json" ' '; do
+		export CHANNELS_JSON="$payload"
+		: >"$GITHUB_OUTPUT"
+		run bash "$SCRIPT" classify_release_failure
+		assert_success
+		assert_file_contains_literal "$GITHUB_OUTPUT" "verdict=failure"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "reason=channels-invalid"
+	done
+}
+
+@test "channels: a concatenated payload is not rendered as channel rows (#2051)" {
+	export CHANNELS_JSON='{"npm":{"result":"failure"}} {"npm":{"result":"success"}}'
+
+	run bash "$SCRIPT" notify_release_failure
+	assert_success
+	assert_file_contains_literal "$BODY" "unrecognized channel payload shape"
+	run grep -F "| npm |" "$BODY"
+	assert_failure
 }

@@ -289,10 +289,17 @@ Open the failed run, inspect the failed step logs, and either fix the release au
 EOF
 }
 
+# The author of every issue the notifiers file: all of them call gh with
+# github.token. `gh` prefixes an App's login with `app/`, which no user login
+# can contain.
+readonly FAILURE_ISSUE_AUTHOR="app/github-actions"
+
 # Print the number of the listed open issue whose title is exactly $1, else of
 # one carrying the exact tracking-key footer for $2 (a retitled issue); print
 # nothing otherwise. A search hit alone is never enough: a near match must not
-# be commented on or closed (#1712, #1768). The other arguments select the
+# be commented on or closed (#1712, #1768), and neither must an issue someone
+# else opened with the same title or key (#2051). Returns non-zero when the
+# listing fails or is not exactly one JSON array. The other arguments select the
 # listing.
 lookup_open_issue() {
 	local title="$1"
@@ -305,7 +312,7 @@ lookup_open_issue() {
 	if ! listing="$(gh issue list \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--state open \
-		--json number,title,body \
+		--json number,title,body,author \
 		"$@" 2>"$gh_stderr")"; then
 		log_info "Release failure issue search failed: $(cat "$gh_stderr")"
 		rm -f "$gh_stderr"
@@ -313,8 +320,14 @@ lookup_open_issue() {
 	fi
 	rm -f "$gh_stderr"
 
-	jq -r --arg title "$title" --arg footer "**Tracking key:** \`${key}\`" '
-		(map(select(.title == $title))
+	# --slurp: without it jq reads concatenated documents one by one.
+	jq -r --slurp --arg title "$title" --arg footer "**Tracking key:** \`${key}\`" \
+		--arg author "$FAILURE_ISSUE_AUTHOR" '
+		if length != 1 or (.[0] | type) != "array"
+		then error("issue listing is not exactly one JSON array")
+		else .[0] end
+		| map(select(.author.is_bot == true and .author.login == $author))
+		| (map(select(.title == $title))
 			+ map(select((.body // "") | split("\n") | any(rtrimstr("\r") == $footer))))
 		| .[0].number // empty' <<<"$listing"
 }
@@ -326,16 +339,22 @@ find_open_issue() {
 	local target="${1:?target is required}"
 	local title key number
 	local key_search_failed=0
+	# For the searches only, so that copies of the title cannot crowd the real
+	# issue out of the results. The plain listing returns nothing with it (gh 2.106);
+	# lookup_open_issue checks the author either way.
+	local -a by_author=(--app "${FAILURE_ISSUE_AUTHOR#app/}")
 
 	title="$(failure_issue_title "$target")"
 	key="$(marker_key "$target")"
-	if ! number="$(lookup_open_issue "$title" "$key" --limit 50 --search "\"${title}\" in:title")"; then
+	if ! number="$(lookup_open_issue "$title" "$key" --limit 50 \
+		"${by_author[@]}" --search "\"${title}\" in:title")"; then
 		log_info "Title search unavailable; falling back to tracking key"
 		number=""
 	fi
 	# Visible tracking keys are indexed; HTML comment markers may not be.
 	if [[ -z "$number" ]] &&
-		! number="$(lookup_open_issue "$title" "$key" --limit 50 --search "\"${key}\"")"; then
+		! number="$(lookup_open_issue "$title" "$key" --limit 50 \
+			"${by_author[@]}" --search "\"${key}\"")"; then
 		key_search_failed=1
 		number=""
 	fi
@@ -564,20 +583,23 @@ _require_issue_access() {
 
 # jq filter shared by the channel table and the verdict: normalizes the two
 # accepted CHANNELS_JSON shapes to an array of objects, or fails on any other
-# shape. Accepted:
+# shape. It reads slurped input (jq --slurp) and fails unless that is exactly
+# one document: `jq -e` judges only the last one, so a failure payload followed
+# by a success payload read as success (#2051). Accepted:
 #   [{"name":"pypi","result":"failure","url":"https://...","probe":"absent"}]
 #   {"pypi":{"result":"failure"},"npm":{"result":"success"}}   (toJson(needs))
 # Rejected (jq exits non-zero): null, scalars, arrays with non-object members,
 # objects with non-object values such as {"pypi":"failure"}.
 CHANNELS_NORMALIZE_JQ='
-	if type == "array" and all(.[]; type == "object") then .
+	(if length == 1 then .[0] else error("channel payload is not exactly one JSON document") end)
+	| if type == "array" and all(.[]; type == "object") then .
 	elif type == "object" and all(.[]; type == "object") then [to_entries[] | (.value + {name: .key})]
 	else error("unrecognized channel payload shape") end
 '
 
 # True when CHANNELS_JSON parses and has one of the accepted shapes.
 channels_shape_ok() {
-	printf '%s' "$1" | jq -e "$CHANNELS_NORMALIZE_JQ" >/dev/null 2>&1
+	printf '%s' "$1" | jq -e --slurp "$CHANNELS_NORMALIZE_JQ" >/dev/null 2>&1
 }
 
 # Rows of the publish-channel table from CHANNELS_JSON.
@@ -603,7 +625,7 @@ channel_table_rows() {
 	# number or object where a string is expected, and a jq type error here
 	# would abort the render and leave the release failure unfiled. A url
 	# that is not a string cannot be linked, so it falls back to the run link.
-	jq -r --arg run_url "$(run_url)" "${CHANNELS_NORMALIZE_JQ}"'
+	jq -r --slurp --arg run_url "$(run_url)" "${CHANNELS_NORMALIZE_JQ}"'
 		| .[]
 		| [((.name // "unknown") | tostring), ((.result // "unknown") | tostring),
 		   (.url | if type == "string" then . else "" end), ((.probe // "") | tostring)]
@@ -757,7 +779,7 @@ close_release_failure() {
 # this notifier exists to prevent.
 channels_all_succeeded() {
 	local channels="$1"
-	printf '%s' "$channels" | jq -e "${CHANNELS_NORMALIZE_JQ}"'
+	printf '%s' "$channels" | jq -e --slurp "${CHANNELS_NORMALIZE_JQ}"'
 		| length > 0
 		and all(.[]; (((.result // "unknown") | tostring) == "success"
 			or ((.result // "unknown") | tostring) == "skipped"))
