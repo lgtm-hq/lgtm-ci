@@ -100,7 +100,13 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     fails when MOCK_PR_LIST_HEAD_FAIL=true
 #     A head= lookup of a legacy remove-stale-vulns-* branch fails when
 #     MOCK_LEGACY_HEAD_LIST_FAIL=true; any head= lookup made after a pr close
-#     fails when MOCK_HEAD_LIST_FAIL_AFTER_CLOSE=true
+#     fails when MOCK_HEAD_LIST_FAIL_AFTER_CLOSE=true. A PR closed in the log
+#     is no longer listed, unless MOCK_REOPEN_ON_CLOSE=true (someone reopens it
+#     at once). MOCK_PR_AFTER_FAIL_BASE is the base of the MOCK_PR_AFTER_FAIL
+#     PR (default: main). A head= lookup after the first one answers
+#     MOCK_OPEN_PRS_JSON_LATER, when set
+#   - api .../pulls/<n>: that PR of MOCK_OPEN_PRS_JSON as it is now: its state,
+#     with the JSON object MOCK_PR_NOW_<n> merged in ("fail" fails)
 #   - api --paginate .../pulls/<n>/files: applies the real --jq filter to
 #     MOCK_PR_FILES_<n> (default: .osv-scanner.toml only); "fail" fails
 #   - pr close: logged; fails when MOCK_CLOSE_FAIL=true
@@ -110,11 +116,13 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #     printing the file MOCK_PR_CREATE_STDERR_FILE (when set) or a generic
 #     GraphQL error on stderr
 #   - pr edit --add-label: fails for labels listed in MOCK_MISSING_LABELS
-#   - api repos/<repo> --jq .default_branch: main, or, when
-#     MOCK_DEFAULT_BRANCH_FAIL=true, an error body on stdout and status 1
-#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA); .../branches/<cleanup
-#     branch>: MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other
-#     branch: HTTP 404
+#   - api repos/<repo> --jq .default_branch: MOCK_DEFAULT_BRANCH (main), or,
+#     when MOCK_DEFAULT_BRANCH_FAIL=true, an error body on stdout and status 1
+#   - api .../branches/main: MOCK_BASE_SHA (BASE_SHA), or, when
+#     MOCK_BASE_HEAD_FAIL=true, an error body on stdout and status 1;
+#     .../branches/<cleanup branch>: the commit this run moved it to, else
+#     MOCK_CLEANUP_BRANCH_HEAD, or HTTP 404 when unset; any other branch:
+#     HTTP 404
 #   - api -X PATCH .../git/refs/heads/<branch> (the reset force-move): succeeds
 #   - api .../compare/<base>...<head>: applies the real --jq filter to
 #     MOCK_COMPARE_JSON (default: one commit of the check's own: web-flow,
@@ -130,14 +138,16 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #   - api .../branches/chore/remove-stale-vulns-*: MOCK_LEGACY_BRANCH_HEAD
 #     (default: 40 times "9")
 #   - pr close with MOCK_PUSH_ON_CLOSE=<sha>: someone pushes <sha> right after,
-#     so later branch lookups and deletes see it
+#     so later branch lookups and deletes see it; MOCK_PUSH_ON_CREATE=<sha>
+#     does the same at the pr create call
 #   - api graphql updateRefs (the branch delete): exits 2 unless the query binds
 #     each variable to its own field (beforeOid to $before) and after= is the
 #     zero ID. Succeeds only when before= is the branch's head, appending the
 #     ref to MOCK_DELETED_REFS; fails with GitHub's generic error otherwise, or
 #     when MOCK_DELETE_FAIL=true
 #   - api graphql (any other): saves the payload to MOCK_GH_GRAPHQL_PAYLOAD
-#   - api -X DELETE: succeeds unless MOCK_DELETE_FAIL=true
+#   - api -X DELETE (create-signed-commit.sh's temporary branch): succeeds
+#     unless MOCK_DELETE_FAIL=true
 mock_gh_for_cleanup_pr() {
 	local pr_url="${1:-https://github.com/test-org/test-repo/pull/1}"
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
@@ -164,6 +174,30 @@ for ((i = 1; i < $#; i++)); do
 	next=$((i + 1))
 	[[ "${!i}" == "--jq" ]] && filter="${!next}"
 done
+# The numbers of the PRs this run closed, as a JSON array.
+closed_prs() {
+	if [[ "${MOCK_CLOSE_FAIL:-false}" == "true" || "${MOCK_REOPEN_ON_CLOSE:-false}" == "true" ]]; then
+		echo '[]'
+		return
+	fi
+	sed -n 's/^pr close \([0-9]*\) .*/\1/p' "$MOCK_GH_LOG" | jq -s .
+}
+# Print the head of the cleanup branch; empty when it does not exist.
+cleanup_head() {
+	if [[ -f "${BATS_TEST_TMPDIR}/pushed-head" ]]; then
+		cat "${BATS_TEST_TMPDIR}/pushed-head"
+	elif [[ -f "${BATS_TEST_TMPDIR}/cleanup-head" ]]; then
+		cat "${BATS_TEST_TMPDIR}/cleanup-head"
+	else
+		printf '%s' "${MOCK_CLEANUP_BRANCH_HEAD:-}"
+	fi
+}
+# The reset creates or moves the cleanup branch.
+if [[ "$args" == *" ref=refs/heads/chore/vuln-suppression-cleanup "* ||
+	"$args" == *" -X PATCH "*"/git/refs/heads/chore/vuln-suppression-cleanup "* ]]; then
+	sha="${args##* sha=}"
+	echo "${sha%% *}" >"${BATS_TEST_TMPDIR}/cleanup-head"
+fi
 case "$args" in
 *" pr list "*"--search"*) exit 0 ;;
 *"/pulls/"*"/files"*)
@@ -176,8 +210,28 @@ case "$args" in
 	jq -r "$filter" <<<"$json"
 	exit $?
 	;;
+*"/pulls/"*)
+	number="${args#*/pulls/}"
+	number="${number%% *}"
+	now_var="MOCK_PR_NOW_${number}"
+	now="${!now_var:-}"
+	[[ -n "$now" ]] || now='{}'
+	if [[ "$now" == "fail" ]]; then
+		echo '{"message":"Server Error"}'
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
+	jq -c --argjson n "$number" --argjson closed "$(closed_prs)" --argjson now "$now" \
+		'.[] | select(.number == $n) | .state = (if any($closed[]; . == $n) then "closed" else "open" end) | . * $now' \
+		<<<"${MOCK_OPEN_PRS_JSON:-[]}" | jq -r "$filter"
+	exit $?
+	;;
 *"/pulls?"*)
 	json="${MOCK_OPEN_PRS_JSON:-[]}"
+	if [[ "$args" == *"head="* && -n "${MOCK_OPEN_PRS_JSON_LATER:-}" ]] &&
+		[[ "$(grep -c 'pulls?.*head=' "$MOCK_GH_LOG")" -gt 1 ]]; then
+		json="$MOCK_OPEN_PRS_JSON_LATER"
+	fi
 	if [[ "$args" == *"head="* && "${MOCK_HEAD_LIST_FAIL_AFTER_CLOSE:-false}" == "true" ]] &&
 		grep -q '^pr close ' "$MOCK_GH_LOG"; then
 		echo "gh: Server Error (HTTP 502)" >&2
@@ -195,10 +249,13 @@ case "$args" in
 		fi
 		json="[]"
 		if [[ -n "${MOCK_PR_AFTER_FAIL:-}" ]]; then
-			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"base\":{\"ref\":\"main\"},\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
+			json="[{\"number\":99,\"html_url\":\"${MOCK_PR_AFTER_FAIL}\",\"base\":{\"ref\":\"${MOCK_PR_AFTER_FAIL_BASE:-main}\"},\"head\":{\"ref\":\"chore/vuln-suppression-cleanup\",\"repo\":{\"full_name\":\"test-org/test-repo\"}}}]"
 		fi
 	fi
-	jq -r "$filter" <<<"$json"
+	# Text that is not JSON reaches the filter as it is.
+	open=$(jq -c --argjson closed "$(closed_prs)" \
+		'map(select(.number as $n | any($closed[]; . == $n) | not))' <<<"$json" 2>/dev/null) || open="$json"
+	jq -r "$filter" <<<"$open"
 	exit $?
 	;;
 *"/compare/"*)
@@ -225,6 +282,7 @@ case "$args" in
 	;;
 *" pr create "*)
 	: >"${BATS_TEST_TMPDIR}/pr-create-attempted"
+	[[ -z "${MOCK_PUSH_ON_CREATE:-}" ]] || echo "$MOCK_PUSH_ON_CREATE" >"${BATS_TEST_TMPDIR}/pushed-head"
 	for ((i = 1; i < $#; i++)); do
 		next=$((i + 1))
 		[[ "${!i}" == "--title" ]] && printf '%s' "${!next}" >"$MOCK_PR_CREATE_TITLE"
@@ -261,8 +319,8 @@ case "$args" in
 	before="${args##* before=}"
 	before="${before%% *}"
 	head="$MOCK_LEGACY_BRANCH_HEAD"
-	[[ "$name" != "refs/heads/chore/vuln-suppression-cleanup" ]] || head="${MOCK_CLEANUP_BRANCH_HEAD:-}"
 	[[ ! -f "${BATS_TEST_TMPDIR}/pushed-head" ]] || head=$(<"${BATS_TEST_TMPDIR}/pushed-head")
+	[[ "$name" != "refs/heads/chore/vuln-suppression-cleanup" ]] || head=$(cleanup_head)
 	if [[ "${MOCK_DELETE_FAIL:-false}" == "true" || "$before" != "$head" ]]; then
 		echo "gh: Something went wrong while executing your query" >&2
 		exit 1
@@ -282,10 +340,15 @@ case "$args" in
 		echo "gh: Server Error (HTTP 502)" >&2
 		exit 1
 	fi
-	echo "main"
+	echo "${MOCK_DEFAULT_BRANCH:-main}"
 	exit 0
 	;;
 *"/branches/main "*)
+	if [[ "${MOCK_BASE_HEAD_FAIL:-false}" == "true" ]]; then
+		echo '{"message":"Server Error"}'
+		echo "gh: Server Error (HTTP 502)" >&2
+		exit 1
+	fi
 	echo "$MOCK_BASE_SHA"
 	exit 0
 	;;
@@ -303,12 +366,9 @@ case "$args" in
 	exit 0
 	;;
 *"/branches/chore/vuln-suppression-cleanup "*)
-	if [[ -f "${BATS_TEST_TMPDIR}/pushed-head" ]]; then
-		cat "${BATS_TEST_TMPDIR}/pushed-head"
-		exit 0
-	fi
-	if [[ -n "${MOCK_CLEANUP_BRANCH_HEAD:-}" ]]; then
-		echo "$MOCK_CLEANUP_BRANCH_HEAD"
+	head=$(cleanup_head)
+	if [[ -n "$head" ]]; then
+		echo "$head"
 		exit 0
 	fi
 	echo "gh: Branch not found (HTTP 404)" >&2

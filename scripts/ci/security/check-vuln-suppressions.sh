@@ -13,12 +13,12 @@
 # chore/remove-stale-vulns-* branches of earlier releases) is closed with a
 # link to the current one, and its branch deleted unless it gained a commit
 # after it was checked (#2044) or another open PR uses it. A PR into any base
-# but the default branch is never edited, closed or taken for the current one
-# (#2050). When nothing on the default branch is stale any more (removed by
-# hand, the file deleted, or needed again), the open cleanup PRs are closed
-# instead. The title gives the count and the IDs; the
-# body has one row per advisory (link, package, locked versions, why it is
-# stale with evidence, the original reason), built by
+# but the default branch is never edited, closed or taken for the current one,
+# and the fixed branch is not reset while one uses it (#2050). When nothing on
+# the default branch is stale any more (removed by hand, the file deleted, or
+# needed again), the open cleanup PRs are closed instead. The title gives the
+# count and the IDs; the body has one row per advisory (link, package, locked
+# versions, why it is stale with evidence, the original reason), built by
 # describe_stale_suppressions.py from the OSV record and an osv-scanner
 # --all-packages inventory.
 #
@@ -27,7 +27,8 @@
 # head), so GitHub signs it and it merges where required_signatures is
 # enforced. Nothing is committed or pushed with the git CLI. Labels are added
 # after the PR exists and failures only warn; if the PR cannot be created the
-# new branch is deleted and the script exits non-zero.
+# new branch is deleted, unless it moved or an open PR uses it, and the script
+# exits non-zero.
 #
 # Usage:
 #   check-vuln-suppressions.sh
@@ -206,6 +207,16 @@ same_repo_prs() {
 		--jq ".[] | select(.head.repo.full_name == \"${REPO}\") | select(${select}) | ${_PR_ROW}"
 }
 
+# Print the default branch of REPO. A failed call can print its error body on
+# stdout, and a missing field prints "null": neither is ever used as a ref, both
+# give status 1.
+read_default_branch() {
+	local name
+	name=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch') || return 1
+	[[ -n "$name" && "$name" != null ]] || return 1
+	printf '%s\n' "$name"
+}
+
 # Print the rows of the open same-repository PRs on CLEANUP_BRANCH.
 current_cleanup_prs() {
 	same_repo_prs "&head=${REPO%%/*}:${CLEANUP_BRANCH}" ".head.ref == \"${CLEANUP_BRANCH}\""
@@ -225,11 +236,34 @@ list_cleanup_prs() {
 current_pr_url() {
 	local _number head url base
 	while IFS=$'\t' read -r _number head url base; do
-		if [[ -n "${DEFAULT_BRANCH:-}" && "$head" == "$CLEANUP_BRANCH" && "$base" == "$DEFAULT_BRANCH" ]]; then
+		if [[ -n "${DEFAULT_BRANCH:-}" && -n "$url" && "$head" == "$CLEANUP_BRANCH" && "$base" == "$DEFAULT_BRANCH" ]]; then
 			printf '%s\n' "$url"
 			return 0
 		fi
 	done
+}
+
+# Print "#<number>" for each PR row on stdin that is on CLEANUP_BRANCH and
+# targets another base than DEFAULT_BRANCH, separated by ", ".
+other_base_prs() {
+	local number head _url base list=""
+	while IFS=$'\t' read -r number head _url base; do
+		[[ -n "$number" && "$head" == "$CLEANUP_BRANCH" && "$base" != "$DEFAULT_BRANCH" ]] || continue
+		list+="${list:+, }#${number}"
+	done
+	printf '%s' "$list"
+}
+
+# Status 0 when PR <number> is, right now, open from <head> in this repository
+# into DEFAULT_BRANCH. The PR lists are read early in the run, and a PR can be
+# closed or retargeted after that, so this is asked again just before each
+# edit or close (#2050). A lookup that fails gives status 1.
+pr_is_still_ours() {
+	local number="$1" head="$2" now
+	[[ "$number" =~ ^[0-9]+$ && -n "${DEFAULT_BRANCH:-}" ]] || return 1
+	now=$(run_guarded gh api "repos/${REPO}/pulls/${number}" \
+		--jq '"\(.state)\t\(.head.repo.full_name)\t\(.head.ref)\t\(.base.ref)"') || return 1
+	[[ "$now" == "open"$'\t'"${REPO}"$'\t'"${head}"$'\t'"${DEFAULT_BRANCH}" ]]
 }
 
 # A person's work on a cleanup branch is never reset away, closed or deleted
@@ -303,15 +337,15 @@ cleanup_pr_is_ours() {
 	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
 }
 
-# Status 0 when no open same-repository PR other than <closed> has head
-# <branch>, on any base. A lookup that fails gives status 1, so a branch
-# another PR still uses (say one targeting a maintenance branch) is kept
-# (#1971).
-branch_has_no_other_open_prs() {
-	local branch="$1" closed="$2" others
-	others=$(same_repo_prs "&head=${REPO%%/*}:${branch}" \
-		".head.ref == \"${branch}\" and .number != ${closed}") || return 1
-	[[ -z "$others" ]]
+# Status 0 when no open same-repository PR has head <branch>, on any base. The
+# PR just closed counts too: listed as open, it was reopened, and deleting its
+# branch would close it again (#2050). A lookup that fails gives status 1, so
+# a branch another PR still uses (say one targeting a maintenance branch) is
+# kept (#1971).
+branch_has_no_open_prs() {
+	local branch="$1" rows
+	rows=$(same_repo_prs "&head=${REPO%%/*}:${branch}" ".head.ref == \"${branch}\"") || return 1
+	[[ -z "$rows" ]]
 }
 
 # Delete <branch> only while it still points at <sha>. The REST ref delete is
@@ -334,14 +368,23 @@ delete_branch_at() {
 		-f after=0000000000000000000000000000000000000000 >/dev/null
 }
 
+# Status 0 when <branch> exists and points at another commit than <sha>. A
+# refused delete does not say why, so the head is read again.
+branch_moved_from() {
+	local branch="$1" sha="$2" now
+	now=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>/dev/null) || return 1
+	[[ "$now" =~ ^[0-9a-f]{40}$ && "$now" != "$sha" ]]
+}
+
 # Close every listed cleanup PR except <keep-url>, with <comment>, and delete
 # its branch if it is still at the head that was checked. A PR into another
 # base than DEFAULT_BRANCH, or whose branch holds a person's commits (compared
-# with <base>), is left open. The cleanup branch is never deleted while a PR
-# on it is kept, and any branch only once no other open PR uses it. Failures
-# only warn: the cleanup itself already succeeded.
+# with <base>), is left open, as is one that changed since it was listed. The
+# cleanup branch is never deleted while a PR on it is kept, and any branch only
+# once no open PR uses it. Failures only warn: the cleanup itself already
+# succeeded.
 close_cleanup_prs() {
-	local comment="$1" base="$2" keep="${3:-}" number head url pr_base checked_sha now
+	local comment="$1" base="$2" keep="${3:-}" number head url pr_base checked_sha reason
 	[[ -n "$CLEANUP_PRS" ]] || return 0
 	while IFS=$'\t' read -r number head url pr_base; do
 		[[ -n "$number" && "$url" != "$keep" ]] || continue
@@ -350,7 +393,11 @@ close_cleanup_prs() {
 			continue
 		fi
 		if ! cleanup_pr_is_ours "$number" "$head" "$pr_base"; then
-			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: it does not change only ${COMMIT_PATH_SHOWN} on the default branch"
+			reason="it does not target the default branch"
+			if [[ "$pr_base" == "$DEFAULT_BRANCH" ]]; then
+				reason="it does not change only ${COMMIT_PATH_SHOWN}, or its files could not be listed"
+			fi
+			log_plain "[INFO] Left cleanup PR #${number} (${head}) open: ${reason}"
 			continue
 		fi
 		if ! branch_is_rewritable "$base" "$head"; then
@@ -358,6 +405,10 @@ close_cleanup_prs() {
 			continue
 		fi
 		checked_sha="$BRANCH_HEAD_SEEN"
+		if ! pr_is_still_ours "$number" "$head"; then
+			log_plain "[INFO] Left cleanup PR #${number} (${head}) alone: it was closed or retargeted during this run, or could not be read again"
+			continue
+		fi
 		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
 			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
 		else
@@ -367,17 +418,15 @@ close_cleanup_prs() {
 		if [[ -n "$keep" && "$head" == "$CLEANUP_BRANCH" ]]; then
 			continue
 		fi
-		if ! branch_has_no_other_open_prs "$head" "$number"; then
-			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: another open PR uses it, or the open PRs could not be listed"
+		if ! branch_has_no_open_prs "$head"; then
+			log_plain "[INFO] Kept branch ${head} of the closed PR #${number}: an open PR uses it, or the open PRs could not be listed"
 			continue
 		fi
 		# "none": the branch did not exist when checked, so there is nothing
 		# of the check's to delete.
 		[[ "$checked_sha" != none ]] || continue
 		if ! delete_branch_at "$head" "$checked_sha"; then
-			# The refusal does not say why, so the head is read again.
-			now=$(gh api "repos/${REPO}/branches/${head}" --jq '.commit.sha' 2>/dev/null) || now=""
-			if [[ "$now" =~ ^[0-9a-f]{40}$ && "$now" != "$checked_sha" ]]; then
+			if branch_moved_from "$head" "$checked_sha"; then
 				github_annotation "::warning::Branch ${head} of the closed PR #${number} moved after it was checked, so it was kept; review its new commits"
 			else
 				log_plain "[WARN] Could not delete branch ${head} of the closed PR #${number}"
@@ -401,9 +450,7 @@ close_prs_of_deleted_file() {
 	fi
 	[[ -n "$CLEANUP_PRS" ]] || return 0
 	unchecked="::warning::Could not check $(safe_text "$COMMIT_PATH_SHOWN") on the default branch; open cleanup PRs are not closed"
-	# A failed call can print its error body on stdout: never use it as a ref.
-	if ! default_branch=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch') ||
-		[[ -z "$default_branch" ]]; then
+	if ! default_branch=$(read_default_branch); then
 		github_annotation "$unchecked"
 		return 0
 	fi
@@ -452,11 +499,12 @@ FIRST_PASS_FILE=""
 REMOVE_IDS_FILE=""
 REMOVER_LOG=""
 PR_CREATE_LOG=""
+COMMIT_OUTPUT=""
 CLASSIFICATION_FILE=""
 INVENTORY_FILE=""
 DESCRIBE_DIR=""
 PROBE_CONFIG=$(mktemp)
-trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"} ${CLASSIFICATION_FILE:+"$CLASSIFICATION_FILE"} ${INVENTORY_FILE:+"$INVENTORY_FILE"}; [[ -z "$DESCRIBE_DIR" ]] || rm -rf "$DESCRIBE_DIR"' EXIT
+trap 'rm -f "$PROBE_CONFIG" ${PROBE_STDERR:+"$PROBE_STDERR"} ${CLASSIFIER_LOG:+"$CLASSIFIER_LOG"} ${FIRST_PASS_FILE:+"$FIRST_PASS_FILE"} ${REMOVE_IDS_FILE:+"$REMOVE_IDS_FILE"} ${REMOVER_LOG:+"$REMOVER_LOG"} ${PR_CREATE_LOG:+"$PR_CREATE_LOG"} ${COMMIT_OUTPUT:+"$COMMIT_OUTPUT"} ${CLASSIFICATION_FILE:+"$CLASSIFICATION_FILE"} ${INVENTORY_FILE:+"$INVENTORY_FILE"}; [[ -z "$DESCRIBE_DIR" ]] || rm -rf "$DESCRIBE_DIR"' EXIT
 PROBE_STDERR=$(mktemp)
 printf 'ScanGoModVersion = true\n' >"$PROBE_CONFIG"
 
@@ -672,11 +720,11 @@ if [[ "$(<"$REMOVE_IDS_FILE")" == "[]" ]]; then
 	# it.
 	if [[ "$CLEANUP_MODE" == pull-request ]]; then
 		REPO="${GITHUB_REPOSITORY:-}"
-		_default_branch=""
-		[[ -z "$REPO" ]] || _default_branch=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch' || true)
 		if [[ -z "$REPO" ]]; then
 			log_plain "[WARN] GITHUB_REPOSITORY is not set; open cleanup PRs were not checked"
-		elif [[ -z "$_default_branch" ]] || ! list_cleanup_prs; then
+		elif ! _default_branch=$(read_default_branch); then
+			github_annotation "::warning::Could not read the default branch; open cleanup PRs are not closed"
+		elif ! list_cleanup_prs; then
 			github_annotation "::warning::Could not list the open cleanup PRs; any that are left are not closed"
 		else
 			DEFAULT_BRANCH="$_default_branch"
@@ -839,12 +887,9 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 
 	# Base the commit on the default branch head as GitHub sees it, not on the
 	# local checkout: a workflow_dispatch run may be checked out on another ref.
-	DEFAULT_BRANCH=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch' || true)
-	BASE_SHA=""
-	if [[ -n "$DEFAULT_BRANCH" ]]; then
-		BASE_SHA=$(run_guarded gh api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha' || true)
-	fi
-	if [[ -z "$DEFAULT_BRANCH" || -z "$BASE_SHA" ]]; then
+	if ! DEFAULT_BRANCH=$(read_default_branch) ||
+		! BASE_SHA=$(run_guarded gh api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha') ||
+		[[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
 		log_plain "[ERROR] Could not resolve the default branch head of ${REPO}"
 		exit 1
 	fi
@@ -886,15 +931,30 @@ Detected by the weekly vuln-suppression-check workflow."
 	# as they are (branch_is_rewritable; "Update branch" merges do not count).
 	# When the branch already has this edit nothing is reset, but a person's
 	# commits there mean the PR text may no longer describe it, so its title
-	# and body are kept (#1971).
+	# and body are kept (#1971). An open PR from the branch into another base
+	# would have its commits rewritten by a reset, so that stops it too (#2050).
+	# The PRs are listed again for this, last, so one opened or retargeted
+	# during the run counts.
 	KEEP_PR_TEXT=false
+	RESET_REFUSED=""
 	if [[ "$SAME_EDIT" == true ]]; then
 		if ! branch_is_rewritable "$BASE_SHA" "$BRANCH"; then
 			KEEP_PR_TEXT=true
 		fi
 	elif ! branch_is_rewritable "$BASE_SHA" "$BRANCH"; then
-		github_annotation "::warning::The cleanup branch ${BRANCH} has commits besides the check's own, so it was left unchanged. Merge or close its PR, or delete the branch, to let the check update it again."
-		log_plain "[WARN] ${BRANCH} has commits besides the cleanup commit; left unchanged"
+		RESET_REFUSED="has commits besides the check's own, so it was left unchanged. Merge or close its PR, or delete the branch, to let the check update it again."
+	elif ! PR_ROWS=$(current_cleanup_prs); then
+		log_plain "[ERROR] Could not list the open PRs on ${BRANCH}; it was not changed"
+		exit 1
+	else
+		CURRENT_PR_URL=$(current_pr_url <<<"$PR_ROWS")
+		OTHER_BASE_PRS=$(other_base_prs <<<"$PR_ROWS")
+		if [[ -n "$OTHER_BASE_PRS" ]]; then
+			RESET_REFUSED="is used by an open PR into another base than the default branch (${OTHER_BASE_PRS}), so it was left unchanged. Merge or close that PR to let the check update it again."
+		fi
+	fi
+	if [[ -n "$RESET_REFUSED" ]]; then
+		github_annotation "::warning::The cleanup branch ${BRANCH} ${RESET_REFUSED}"
 		if [[ -n "$CURRENT_PR_URL" ]]; then
 			close_cleanup_prs "$(superseded_comment "$CURRENT_PR_URL")" "$BASE_SHA" "$CURRENT_PR_URL"
 		fi
@@ -904,6 +964,7 @@ Detected by the weekly vuln-suppression-check workflow."
 		exit 0
 	fi
 
+	CREATED_SHA=""
 	if [[ "$SAME_EDIT" == true ]]; then
 		log_plain "[INFO] Cleanup PR ${CURRENT_PR_URL} already has this edit; no new commit"
 	else
@@ -926,10 +987,15 @@ Detected by the weekly vuln-suppression-check workflow."
 		# merges where required_signatures is enforced. Reset mode moves the
 		# branch only once the commit exists, so a failed commit never leaves a
 		# branch behind or changes an open PR.
-		if ! run_logged bash "$SCRIPTS_DIR/../git/create-signed-commit.sh" "${commit_args[@]}"; then
+		# Its outputs go to a file of their own: the SHA is what a delete after a
+		# failed PR creation is pinned to.
+		COMMIT_OUTPUT=$(mktemp)
+		if ! run_logged env GITHUB_OUTPUT="$COMMIT_OUTPUT" \
+			bash "$SCRIPTS_DIR/../git/create-signed-commit.sh" "${commit_args[@]}"; then
 			log_error "Failed to create the signed cleanup commit; ${BRANCH} was not changed"
 			exit 1
 		fi
+		CREATED_SHA=$(sed -n 's/^commit-sha=//p' "$COMMIT_OUTPUT")
 	fi
 
 	WF_URL="${SERVER_URL}/${REPO}/actions"
@@ -979,6 +1045,16 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 
 ---
 *Auto-created by [vuln-suppression-check](${WF_URL}).*"
+
+	# Closed or retargeted since it was listed: neither edited nor labelled, and
+	# no other PR is closed in its favour. The next run starts from a new list.
+	if [[ -n "$CURRENT_PR_URL" ]] && ! pr_is_still_ours "${CURRENT_PR_URL##*/}" "$BRANCH"; then
+		github_annotation "::warning::Cleanup PR ${CURRENT_PR_URL} was closed or retargeted during this run, or could not be read again, so it was not edited"
+		if [[ ${#EXPIRED_IDS[@]} -gt 0 ]]; then
+			exit 1
+		fi
+		exit 0
+	fi
 
 	if [[ "$KEEP_PR_TEXT" == true ]]; then
 		PR_URL="$CURRENT_PR_URL"
@@ -1038,9 +1114,14 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 					exit 1
 				fi
 				log_plain "[ERROR] Failed to create the cleanup PR for branch $BRANCH"
-				if run_guarded gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH}" >/dev/null; then
+				# Only while it is still at this run's commit: a commit pushed
+				# since is never dropped (#2050).
+				if [[ "$CREATED_SHA" =~ ^[0-9a-f]{40}$ ]] && delete_branch_at "$BRANCH" "$CREATED_SHA"; then
 					log_plain "[INFO] Deleted branch $BRANCH"
 					write_cleanup_failure_summary "$CREATE_CAUSE The branch was deleted." "deleted"
+				elif [[ -n "$CREATED_SHA" ]] && branch_moved_from "$BRANCH" "$CREATED_SHA"; then
+					log_plain "[ERROR] Branch $BRANCH moved after the cleanup commit, so it was left in place; review its new commits: $COMPARE_URL"
+					write_cleanup_failure_summary "$CREATE_CAUSE The branch moved after the cleanup commit, so it was left in place." "left in place"
 				else
 					log_plain "[ERROR] Could not delete branch $BRANCH; open the PR or delete it manually: $COMPARE_URL"
 					write_cleanup_failure_summary "$CREATE_CAUSE The branch could not be deleted." "left in place"
