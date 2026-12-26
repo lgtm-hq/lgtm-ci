@@ -23,7 +23,7 @@ _KEYWORD = re.compile(
     r"(?:^|=\s*)(?:if|unless|case|begin|while|until)\b|^(?:def|class|module|for)\b",
 )
 _BRANCH = re.compile(r"(?:else|elsif|when|in|rescue|ensure)\b")
-_CLOSE = re.compile(r"end\b")
+_CLOSE = re.compile(r"\bend\b")
 #: ``on_arm``, ``on_macos`` and the like, but not ``on_arch_conditional``.
 _PLATFORM = re.compile(r"on_(?!\w+_conditional\b)\w+")
 _URL = re.compile(r"\s*url(?:\s+(?!=)|\()")
@@ -75,11 +75,15 @@ def _scoped_lines(body: str) -> Iterator[tuple[tuple[int, ...], str]]:
 
     Raises:
         ValueError: When the nesting is unbalanced or the indentation says
-            otherwise, or a platform block is not a plain ``do`` block.
+            otherwise, a platform block is not a plain ``do`` block, or a line
+            holds a ``;`` or anything beside an ``end``.
     """
     #: One (column, line number, set aside) for each open block.
     blocks: list[tuple[int, int, bool]] = []
     for number, line, code in _code_lines(body):
+        # A second statement on a line would not be read, so none is allowed.
+        if code != "end" and (";" in code or _CLOSE.search(code)):
+            raise ValueError("a line holds more than one statement")
         column = len(line) - len(line.lstrip())
         opened = blocks[-1][0] if blocks else -1
         aside = bool(blocks) and blocks[-1][2]
@@ -97,9 +101,7 @@ def _scoped_lines(body: str) -> Iterator[tuple[tuple[int, ...], str]]:
         do_block = _DO.search(code)
         if _PLATFORM.match(code) and not do_block:
             raise ValueError("a platform block cannot be read")
-        # ``def x; end`` opens nothing.
-        keyword = not closes and not re.search(r"\bend$", code)
-        opens = do_block or (keyword and _KEYWORD.search(code))
+        opens = do_block or (not closes and _KEYWORD.search(code))
         if opens:
             aside = aside or bool(_ASIDE.match(code))
         if not closes and not aside:

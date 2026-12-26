@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from textwrap import indent
+from types import ModuleType
 
 import pytest
 import release_channels as stubs
@@ -220,7 +223,7 @@ def test_ambiguous_nesting_gives_no_version(parts: tuple[str, ...]) -> None:
         _block("def caveats", "<<~EOS", "  if you use do", "end", "EOS"),
         _block("test do", '(testpath/"a.py").write <<~PY', "  def f():", "PY"),
         _block('%w[bash zsh].each do |shell| # what "do" we do', "system shell"),
-        "def odie_unless_built; end",
+        _block("test do", 'system "true; end" # the end; really'),
     ],
 )
 def test_ordinary_ruby_is_read(part: str) -> None:
@@ -228,6 +231,37 @@ def test_ordinary_ruby_is_read(part: str) -> None:
     source = _formula(f'version "{NEW}"', part, _block("on_intel do", FOREIGN))
 
     assert_that(formula_versions(source, stubs.REPO)).is_equal_to((NEW,))
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "on_arm do\nend; end",
+        f"on_arm do\nend; on_intel do {_asset(OLD)} end",
+        f"if Hardware::CPU.intel?; {_asset(OLD)}; end",
+        f"if Hardware::CPU.intel? then {_asset(OLD)} end",
+        f"{_asset(NEW)}; {_asset(OLD)}",
+        "def odie_unless_built; end",
+    ],
+)
+def test_a_second_statement_on_a_line_gives_no_verdict(
+    load_script: Callable[[str], ModuleType],
+    tail: str,
+) -> None:
+    """What follows ``;`` or shares a line with ``end`` is never passed over."""
+    cli = load_script("scripts/ci/release/check-release-channels.py")
+    source = _formula(_asset(NEW), tail)
+    replies = {**stubs.registries(NEW), stubs.FORMULA_URL: Response(source, {})}
+
+    outcome = cli.audit(
+        stubs.config(EXPECTED_VERSION=NEW),
+        stubs.stub(replies),
+        datetime.now(UTC),
+    )
+
+    assert_that(outcome.exit_code).is_equal_to(2)
+    assert_that(outcome.message).contains("Homebrew")
+    assert_that(_state(source).error).contains("no readable version")
 
 
 def test_data_after_the_formula_is_not_read() -> None:
