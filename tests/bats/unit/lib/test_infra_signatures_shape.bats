@@ -140,6 +140,61 @@ FAILED=("Set up job=success" "Run tests=failure")
 	done
 }
 
+@test "infra signatures: text only in the job or step column never counts" {
+	export INFRA_SIGNATURES="connection reset"
+	local line
+	# The job name, then the step name, carries the signature; the message does not.
+	for line in $'connection reset\tUNKNOWN STEP\tok' \
+		$'Handle connection reset\tconnection reset\tok' \
+		$'build\tconnection reset\tok' \
+		$'build\tconnection reset'; do
+		run infra_match_signature "$line" "$(_job "${line%%$'\t'*}" "${LOSS[@]}")"
+		assert_failure
+		assert_output ""
+	done
+	# The same job and step names, with the text in the message.
+	run infra_match_signature $'Handle connection reset\tconnection reset\tconnection reset' \
+		"$(_job "Handle connection reset" "${LOSS[@]}")"
+	assert_success
+}
+
+@test "infra signatures: a same-name job without a steps array fails closed" {
+	local shapeless jobs
+	for shapeless in '{"id":8,"name":"build","conclusion":"failure"}' \
+		'{"id":8,"name":"build","conclusion":"failure","steps":null}' \
+		'{"id":8,"name":"build","conclusion":"failure","steps":"none"}'; do
+		jobs="$(printf '%s\n' "$(_job build "${LOSS[@]}")" "$shapeless")"
+		run infra_match_signature "$(_log build "lost communication with the server")" "$jobs"
+		assert_failure
+		assert_output ""
+	done
+}
+
+@test "infra signatures: a failed step with an empty name is still a failed step" {
+	local job
+	job="$(_job build "Set up job=success" "=failure")"
+	run infra_match_signature "$(_log build "lost communication with the server")" "$job"
+	assert_failure
+	assert_output ""
+	export INFRA_SIGNATURES="registry flake"
+	run infra_match_signature "$(_log build "a registry flake")" "$job"
+	assert_failure
+}
+
+@test "infra signatures: a whitespace-only caller signature is ignored" {
+	local signatures
+	for signatures in "   " $'Run tests\t   '; do
+		export INFRA_SIGNATURES="$signatures"
+		# Three spaces in the message, so a kept entry would match either shape.
+		run infra_mentioned_signature "$(_log build "a   gap")"
+		assert_failure
+		run infra_match_signature "$(_log build "a   gap")" "$(_job build "${LOSS[@]}")"
+		assert_failure
+		run infra_match_signature "$(_log build "a   gap")" "$(_job build "${FAILED[@]}")"
+		assert_failure
+	done
+}
+
 @test "infra signatures: every signing step name is one lgtm-ci uses" {
 	local name
 	while IFS= read -r name; do

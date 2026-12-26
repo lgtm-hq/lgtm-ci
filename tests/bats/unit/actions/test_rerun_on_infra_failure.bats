@@ -347,6 +347,32 @@ ${job}##[error]Process completed with exit code 1."
 	[ ! -s "$RERUN_CALLS" ]
 }
 
+@test "rerun-on-infra-failure: a tabbed SIGNATURES entry counts only in that failed step" {
+	export SIGNATURES=$'Run tests\tregistry flake'
+	_mock_gh "a registry flake"
+	_agent_jobs 0 "$(_job_json test "Set up job=success" "Lint=failure")"
+	run bash "$SCRIPT"
+	assert_success
+	[ ! -s "$RERUN_CALLS" ]
+
+	_agent_jobs 0 "$(_job_json test "Set up job=success" "Run tests=failure")"
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c -- "--failed" "$RERUN_CALLS"
+	assert_output "1"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'`registry flake (job 7 "test", step "Run tests", rule caller-step)`'
+}
+
+@test "rerun-on-infra-failure: a backtick in a job name cannot close the summary code span" {
+	_mock_gh $'te`st\tUNKNOWN STEP\tlost communication with the server'
+	_agent_jobs 0 "$(_job_json 'te`st' "Set up job=success" "Run tests=cancelled")"
+	run bash "$SCRIPT"
+	assert_success
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
+		'``lost communication with the server (job 7 "te`st", no failed step, interrupted step "Run tests", rule runner-loss)``'
+}
+
 # =============================================================================
 # Step summary on rerun
 # =============================================================================

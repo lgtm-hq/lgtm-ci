@@ -1121,7 +1121,7 @@ check_current_head() {
 		github_annotation "::notice::Run ${RUN_ID} is for superseded commit ${head_sha:0:12} (its ${kind} is now at ${tip:0:12}); not re-running"
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
-		add_github_summary "Superseded: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but the run is for commit \`${head_sha}\` and ${kind} $(md_code "$branch") (${head_repo}) is now at \`${tip}\`. A re-run would test a commit that is no longer the head and could cancel the current commit's run in the same concurrency group, so the failed jobs were **not** re-run."
+		add_github_summary "Superseded: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but the run is for commit \`${head_sha}\` and ${kind} $(md_code "$branch") (${head_repo}) is now at \`${tip}\`. A re-run would test a commit that is no longer the head and could cancel the current commit's run in the same concurrency group, so the failed jobs were **not** re-run."
 		return 1
 	fi
 	log_info "Run ${RUN_ID} is for the current commit of ${kind} ${branch} in ${head_repo} (${head_sha})"
@@ -1174,7 +1174,7 @@ head_unknown() {
 	github_annotation "::warning::Could not tell whether run ${RUN_ID} is for the current head (${reason}); the failed jobs were not re-run"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
+	add_github_summary "Inconclusive: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but could not tell whether the run is for the current head of its ref (${reason}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still the head."
 }
 
 # =============================================================================
@@ -1207,7 +1207,7 @@ skip_rerun() {
 	github_annotation "::notice::Run ${RUN_ID} ${note}; not re-running"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Skipped, the run ${note}: matched transient infra signature \`${matched}\` in run ${RUN_ID} attempt ${RUN_ATTEMPT}, but ${detail}. This job did **not** request a re-run."
+	add_github_summary "Skipped, the run ${note}: matched transient infra signature $(md_code "$matched") in run ${RUN_ID} attempt ${RUN_ATTEMPT}, but ${detail}. This job did **not** request a re-run."
 }
 
 # Return 0 when the run is still as the verdict found it; return 1, having
@@ -1223,7 +1223,7 @@ check_live_state() {
 		github_annotation "::warning::Could not read the live state of run ${RUN_ID} (gh exit ${status}); the failed jobs were not re-run"
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
-		add_github_summary "Inconclusive: matched transient infra signature \`${matched}\` in run ${RUN_ID}, but could not read its live state (\`gh api\` exited ${status}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still failed."
+		add_github_summary "Inconclusive: matched transient infra signature $(md_code "$matched") in run ${RUN_ID}, but could not read its live state (\`gh api\` exited ${status}). The failed jobs were **not** re-run — re-check the run and re-run it by hand if it is still failed."
 		return 1
 	fi
 	if ((attempt > MAX_RERUNS)); then
@@ -1266,16 +1266,16 @@ perform_rerun() {
 		add_github_summary "## Auto re-run on infra failure"
 		add_github_summary ""
 		if ((rerun_status == TIMEOUT_EXIT_STATUS)); then
-			add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exceeded \`GH_CMD_TIMEOUT=${GH_CMD_TIMEOUT}\`s and was killed. The failed jobs were **not** re-run — press re-run manually."
+			add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exceeded \`GH_CMD_TIMEOUT=${GH_CMD_TIMEOUT}\`s and was killed. The failed jobs were **not** re-run — press re-run manually."
 			die "Timed out re-running failed jobs of run ${RUN_ID} after ${GH_CMD_TIMEOUT}s"
 		fi
-		add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exited ${rerun_status}. The failed jobs were **not** re-run — press re-run manually."
+		add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID}, but \`gh run rerun\` exited ${rerun_status}. The failed jobs were **not** re-run — press re-run manually."
 		die "Failed to re-run failed jobs of run ${RUN_ID}: gh run rerun exited ${rerun_status}"
 	fi
 	github_annotation "::notice::Re-ran failed jobs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}): matched infra signature '${matched}'"
 	add_github_summary "## Auto re-run on infra failure"
 	add_github_summary ""
-	add_github_summary "Matched transient infra signature \`${matched}\` in the failed-job logs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}); re-ran the failed jobs."
+	add_github_summary "Matched transient infra signature $(md_code "$matched") in the failed-job logs of run ${RUN_ID} (attempt ${RUN_ATTEMPT}); re-ran the failed jobs."
 	log_success "Re-ran failed jobs of run ${RUN_ID}"
 }
 

@@ -27,7 +27,8 @@ So a test, a build script or a Dockerfile step that prints a signature and
 fails is not re-run. The step summary names the job, the step and the rule
 behind each re-run. When a signature is in the logs but no job agrees, it says
 so. Failed jobs that share a name must all agree, because a log line names its
-job only by name.
+job only by name; one listed without its steps never agrees. A signature is read
+from the log message, never from the job or step name beside it.
 
 `--failed` re-runs every failed job, so one job that qualifies also re-runs a
 job that failed for real beside it.

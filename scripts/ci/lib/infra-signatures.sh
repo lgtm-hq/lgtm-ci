@@ -474,8 +474,8 @@ readonly INFRA_RUNNER_ACQUISITION_MARKERS
 # "<rule>\x1f<step name>\x1f<fixed string>": the built-ins, then the caller's
 # INFRA_SIGNATURES lines. A caller line is either "<step name><TAB><text>"
 # (caller-step: the job's first failed step has exactly that name) or plain text
-# (caller-no-failed-step: the job has no failed step). Entries without text, and
-# tabbed entries without a step name, are dropped.
+# (caller-no-failed-step: the job has no failed step). Entries without text (or
+# with only whitespace), and tabbed entries without a step name, are dropped.
 #
 # The environment variable is named INFRA_SIGNATURES rather than reusing the
 # auto-rerun script's SIGNATURES so each consumer keeps its own extension
@@ -499,7 +499,7 @@ infra_signature_rules() {
 			text="$line"
 			rule=caller-no-failed-step
 		fi
-		[[ -n "$text" ]] || continue
+		[[ "$text" == *[![:space:]]* ]] || continue
 		printf '%s\x1f%s\x1f%s\n' "$rule" "$step" "$text"
 	done <<<"${INFRA_SIGNATURES:-}"
 }
@@ -518,7 +518,7 @@ infra_signature_rules() {
 infra_mentioned_signature() {
 	local logs="$1" rule step text
 	while IFS=$'\x1f' read -r rule step text; do
-		if grep -qF -- "$text" <<<"$logs"; then
+		if grep -aqF -- "$text" <<<"$logs"; then
 			printf '%s\n' "$text"
 			return 0
 		fi
@@ -527,14 +527,20 @@ infra_mentioned_signature() {
 }
 
 # Print one row per failed job of the job JSON objects on stdin, as
-# "<name>\x1f<id>\x1f<first failed step>\x1f<its number>\x1f<interrupted step>"
-# (empty fields when there is none). A job without a steps array is left out.
+# "<name>\x1f<id>\x1f<state>\x1f<first failed step>\x1f<its number>\x1f<interrupted step>"
+# (empty fields when there is none). The state is `failed` (a step concluded
+# `failure`, whatever its name), `clean` (none did) or `invalid` (no steps
+# array, so no shape to judge). An invalid job keeps its row: it must still
+# count against the other jobs of its name.
 infra_failed_job_table() {
-	jq -r 'select(.conclusion == "failure" and (.steps | type) == "array")
-		| (.steps | sort_by(.number)) as $s
-		| ([$s[] | select(.conclusion == "failure")][0]) as $f
-		| ([$s[] | select(.conclusion == "cancelled" or .conclusion == null)][0]) as $i
-		| [.name, .id, $f.name // "", $f.number // "", $i.name // ""]
+	jq -r 'select(.conclusion == "failure")
+		| if (.steps | type) == "array" then
+			(.steps | sort_by(.number)) as $s
+			| ([$s[] | select(.conclusion == "failure")][0]) as $f
+			| ([$s[] | select(.conclusion == "cancelled" or .conclusion == null)][0]) as $i
+			| [.name, .id, (if $f == null then "clean" else "failed" end),
+				$f.name // "", $f.number // "", $i.name // ""]
+		else [.name, .id, "invalid", "", "", ""] end
 		| map(tostring | gsub("[\u001f\r\n]"; " ")) | join("\u001f")' 2>/dev/null
 }
 
@@ -544,13 +550,14 @@ infra_failed_job_table() {
 # of that name must agree.
 infra_job_verdict() {
 	local rule="$1" anchor="$2" name="$3" table="$4"
-	local job id failed number interrupted step verdict=""
-	while IFS=$'\x1f' read -r job id failed number interrupted; do
+	local job id state failed number interrupted step verdict=""
+	while IFS=$'\x1f' read -r job id state failed number interrupted; do
 		[[ "$job" == "$name" ]] || continue
+		[[ "$state" != invalid ]] || return 1
 		step="step \"${failed}\""
 		case "$rule" in
 		runner-loss | caller-no-failed-step)
-			[[ -z "$failed" ]] || return 1
+			[[ "$state" == clean ]] || return 1
 			step="no failed step${interrupted:+, interrupted step \"${interrupted}\"}"
 			;;
 		set-up-job) [[ "$failed" == "Set up job" && "$number" == 1 ]] || return 1 ;;
@@ -565,17 +572,25 @@ infra_job_verdict() {
 
 # Print "<signature> (job <id> "<name>", <step>, rule <rule>)" for the first
 # signature that a failed job's log and shape both support; return 1 when none
-# does. $1 is `gh run view --log-failed` output, whose first tab-separated field
-# is the job name gh wrote; $2 the failed jobs of the same attempt, one JSON
-# object per line (INFRA_FAILED_JOBS_JQ).
+# does. $1 is `gh run view --log-failed` output, `<job>\t<step>\t<message>`
+# lines: the first field is the job name gh wrote, and a signature counts only
+# in the message, never in either name. $2 is the failed jobs of the same
+# attempt, one JSON object per line (INFRA_FAILED_JOBS_JQ).
 infra_match_signature() {
 	local logs="$1" table rule step text name names verdict marker job_logs
 	table="$(infra_failed_job_table <<<"$2")" || return 1
 	[[ -n "$table" ]] || return 1
 	while IFS=$'\x1f' read -r rule step text; do
-		# awk, not `sort -u`: distinct names can collate as equal in a UTF-8
-		# locale.
-		names="$(grep -aF -- "$text" <<<"$logs" | awk -F'\t' 'NF > 1 && !seen[$1]++ { print $1 }')" || continue
+		# grep only narrows the lines; awk decides. awk, not `sort -u`: distinct
+		# names can collate as equal in a UTF-8 locale.
+		names="$(grep -aF -- "$text" <<<"$logs" | INFRA_TEXT="$text" LC_ALL=C awk '
+			{
+				if ((t = index($0, "\t")) == 0) next
+				name = substr($0, 1, t - 1)
+				rest = substr($0, t + 1)
+				if ((t = index(rest, "\t")) == 0) next
+				if (index(substr(rest, t + 1), ENVIRON["INFRA_TEXT"]) > 0 && !seen[name]++) print name
+			}')" || continue
 		while IFS= read -r name; do
 			[[ -n "$name" ]] || continue
 			verdict="$(infra_job_verdict "$rule" "$step" "$name" "$table")" || continue
@@ -583,14 +598,14 @@ infra_match_signature() {
 			return 0
 		done <<<"$names"
 	done < <(infra_signature_rules)
-	# The cosign markers, read from the signing job's own lines.
-	while IFS=$'\x1f' read -r name _; do
+	# The cosign markers, read from the signing job's own lines, once per name.
+	while IFS= read -r name; do
 		verdict="$(infra_job_verdict signing-step "" "$name" "$table")" || continue
-		job_logs="$(INFRA_JOB="$name" awk -F'\t' '($1 "") == (ENVIRON["INFRA_JOB"] "")' <<<"$logs")"
+		job_logs="$(INFRA_JOB="$name" awk -F'\t' 'NF > 2 && ($1 "") == (ENVIRON["INFRA_JOB"] "")' <<<"$logs")"
 		marker="$(infra_match_cosign_exhausted "$job_logs")" || continue
 		printf '%s (%s)\n' "$marker" "$verdict"
 		return 0
-	done <<<"$table"
+	done < <(awk -F'\037' '!seen[$1]++ { print $1 }' <<<"$table")
 	return 1
 }
 
