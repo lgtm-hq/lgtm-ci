@@ -286,6 +286,10 @@ refuses that for every job here that mints an App token
   `scripts/ci/quality/app_mint_allowed.py`: an action at the repository's one
   commit with only the listed inputs, or a generated block, script or script
   call with exactly the listed `env:` keys. A new one is one reviewed edit;
+- each mint sets exactly the `owner` and `repositories` that `MINT_SCOPES` in
+  that file lists for its workflow file, job and step id (#2049). `owner`
+  without `repositories` covers every repository of the installation, so only
+  the two mints that need that list it. A mint that is not listed fails;
 - no composite action under `.github/actions/**` mints an App token (a local
   action elsewhere is not scanned);
 - a called script comes from a checkout earlier in the job, the tooling's in a

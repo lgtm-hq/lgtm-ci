@@ -111,9 +111,21 @@ def test_pilot_shapes_pass(tree: Tree) -> None:
     assert_that(tree.run()).is_empty()
 
 
-def test_release_mint_before_the_mint_passes(tree: Tree, ambient: ModuleType) -> None:
-    """The release App mint, at its listed pin, may come first."""
-    insert(tree, uses_step(ambient.mint_uses(), "        with:\n          app-id: x\n"))
+def test_release_mint_before_the_mint_passes(
+    tree: Tree,
+    ambient: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The release App mint may come first, once its scope is listed (#2049)."""
+    given = "        id: app-token\n        with:\n          app-id: x\n"
+    insert(tree, uses_step(ambient.mint_uses(), given))
+    found = tree.run()
+    assert_that(found).is_length(1)
+    assert_that(found[0]).contains("[app-mint]", "are not listed in MINT_SCOPES")
+
+    job = next(iter(yaml.safe_load(tree.pilot)["jobs"]))
+    scopes = tree.validator.app_mints.MINT_SCOPES
+    monkeypatch.setitem(scopes, (PILOT.name, job, "app-token"), {})
 
     assert_that(tree.run()).is_empty()
 

@@ -176,6 +176,7 @@ from tooling_token_check import (  # noqa: E402
     classify_path,
     declares,
     is_reusable,
+    log_safe,
     secret_declaration,
 )
 from tooling_token_yaml import (  # noqa: E402
@@ -974,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:
                 # file name is escaped like the other values it prints.
                 name = pin_sources.escape_data(finding.file)
                 shown = name + shown[len(finding.file) :]
-            print(f"  - {shown}", file=sys.stderr)
+            print(f"  - {log_safe(shown)}", file=sys.stderr)
         return 1
     print(f"OK: tooling token contract satisfied ({converted} converted)")
     return 0

@@ -18,7 +18,9 @@ lists of ``app_mint_allowed.py``:
 
 - A ``uses:`` is spelled exactly as listed in ``ACTIONS``, at the one commit
   the directory pins it at, with only the inputs listed there and no ``env:``.
-  The mint itself is held the same way.
+  The mint itself is held the same way, and its ``owner`` and
+  ``repositories`` are exactly those ``MINT_SCOPES`` lists for its file, job
+  and step id (#2049); a mint that is not listed is refused.
 - A ``run:`` is exactly a reviewed block or script (``PRE_MINT_BLOCKS`` and
   ``PRE_MINT_SCRIPTS`` of ``tooling_app_ambient.py``, ``MORE_BLOCKS``,
   ``MORE_SCRIPTS``) or one of ``PRE_MINT_CALLS``, with exactly the ``env:``
@@ -50,6 +52,7 @@ from app_mint_allowed import (
     CALLER_CHECKOUT,
     COMPOSITE,
     COMPOSITE_DIR,
+    MINT_SCOPES,
     MORE_BLOCKS,
     MORE_SCRIPTS,
     PRE_MINT_CALLS,
@@ -57,6 +60,7 @@ from app_mint_allowed import (
     THIS_FILE,
     TOOLING_CHECKOUT,
     TOOLING_REFS,
+    TOOLING_SCOPE,
     Inputs,
 )
 from tooling_token_check import Finding
@@ -173,10 +177,13 @@ class JobSteps:
     Args:
         check: The workflow check.
         pins: The commits in use per remote action of ``ACTIONS``.
+        job: The job's key.
     """
 
-    def __init__(self, check: Workflow, pins: ambient.Pins) -> None:
+    def __init__(self, check: Workflow, pins: ambient.Pins, job: str) -> None:
         self.called = check.called
+        self.generated = check.called and check.pair
+        self.place = (check.path.name, job)
         self.pins = pins
         # The validated repository, which a bare `scripts/ci` path is read from.
         self.own_root = check.path.resolve().parent.parent.parent
@@ -201,6 +208,13 @@ class JobSteps:
         self.own = always and not self.called
         return inputs_problem(inputs, allowed)
 
+    def mint_scope(self, step: Node) -> Inputs | None:
+        """Return the exact scope inputs of a mint, or None when not listed."""
+        step_id = app.step_id(step)
+        if self.generated and step_id == app.MINT_ID:
+            return TOOLING_SCOPE
+        return MINT_SCOPES.get((*self.place, step_id))
+
     def uses_problem(self, step: Node, uses: Node) -> str:
         """Tell why a ``uses:`` step up to a mint is refused."""
         text = uses.text.strip() if uses.kind == SCALAR else ""
@@ -222,10 +236,18 @@ class JobSteps:
         allowed = ACTIONS[name]
         if allowed is None:
             return problem
+        required = REQUIRED.get(name, frozenset())
         if name == pin_sources.MINT_NAME:
+            scope = self.mint_scope(step)
+            if scope is None:
+                return problem or (
+                    "its file, job and step `id` are not listed in MINT_SCOPES in "
+                    f"{THIS_FILE}"
+                )
             named = [key for key in inputs if PERMISSION.fullmatch(key)]
-            allowed = allowed | dict.fromkeys(named)
-        missing = REQUIRED.get(name, frozenset()) - set(inputs)
+            allowed = allowed | dict.fromkeys(named) | scope
+            required = frozenset(scope)
+        missing = required - set(inputs)
         if missing:
             problem = problem or f"it does not set `{min(missing)}:`"
         return problem or inputs_problem(inputs, allowed)
@@ -332,22 +354,25 @@ def check_app_mints(check: Workflow) -> None:
     Args:
         check: The workflow check.
     """
-    jobs = [job for _, job in fields(descend(check.root, "jobs")).values()]
-    held = [(job, steps) for job in jobs if (steps := held_steps(check, job))]
+    jobs = fields(descend(check.root, "jobs"))
+    held = [
+        (name, job, steps)
+        for name, (_, job) in jobs.items()
+        if (steps := held_steps(check, job))
+    ]
     if not held:
         return
     reported = {found.line for found in check.findings if found.rule == "app"}
-    minting = {id(job) for job, _ in held}
+    minting = {id(job) for _, job, _ in held}
     for where, env, owner in ambient.env_mappings(check.root):
         if owner is None or id(owner) in minting:
             ambient.check_env(check, where, env, listed=True)
     ambient.check_defaults(check, minting)
-    remote = [name for name in ACTIONS if name != COMPOSITE]
-    pins = ambient.accepted_pins(check.path.parent, remote)
-    for job, steps in held:
+    pins = ambient.accepted_pins(check.path.parent, set(ACTIONS) - {COMPOSITE})
+    for name, job, steps in held:
         for key in ("container", "services"):
             entry = fields(job).get(key)
             if entry is not None and entry[0].line not in reported:
                 message = f"a job that mints an App token may not set `{key}:`"
                 check.fail(entry[0].line, "app-mint", message)
-        check_steps(check, steps, JobSteps(check, pins), reported)
+        check_steps(check, steps, JobSteps(check, pins, name), reported)
