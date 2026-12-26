@@ -146,8 +146,8 @@ jobs:
 
 Release recovery is composed the same way:
 `reusable-release-recover.yml` calls the read-only
-`reusable-release-recover-plan.yml` (`actions: read`, `contents: read`),
-then the internal `reusable-release-recover-resume.yml`. A dry run without
+`reusable-release-recover-plan.yml` (`actions: read`, `attestations: read`,
+`contents: read`), then the internal `reusable-release-recover-resume.yml`. A dry run without
 write scopes calls the plan stage directly; see
 [release-recovery.md](../release-recovery.md#stages-and-permissions-1081).
 

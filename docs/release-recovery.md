@@ -122,7 +122,9 @@ in your entry workflow. [The example](../examples/release-recover.yml) runs:
    (`run-id`), copies those files (`only-files`) to a directory of their own,
    refuses any whose sha256 is not the planned one, and verifies their
    attestations; `pypa/gh-action-pypi-publish` uploads with
-   `skip-existing: true`.
+   `skip-existing: true`. Keep `|| '[]'` on `only-files`: GitHub can drop an
+   output it takes for a secret, and an empty value would select all of
+   `dist/`, while `[]` fails the step.
 3. `recover` — the facade, which probes PyPI again (on a dry run it is the
    only job, and lists the missing files). It closes the release-failure issue
    only when nothing is missing.
@@ -145,7 +147,8 @@ live and every detected-missing channel was resumed successfully.
 
 - `reusable-release-recover-plan.yml`, the read-only stage: tag gate,
   artifact download and verification, and channel detection. It needs
-  `actions: read` and `contents: read`. Its outputs `missing`,
+  `actions: read`, `attestations: read` (`gh attestation verify` in a private
+  repository) and `contents: read`. Its outputs `missing`,
   `missing-count` and `unresumable` carry the detected sets.
 - `reusable-release-recover-resume.yml`, the internal stage: the per-channel
   resume jobs and the record job, with every write scope and the Homebrew

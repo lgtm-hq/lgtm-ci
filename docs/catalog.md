@@ -233,7 +233,7 @@ Release Recovery
 
 **Prerequisites:**
 
-- Grant the caller job every scope listed under Permissions, also for `dry-run: true`: GitHub validates the union statically. A dry run that needs no write scope can call `reusable-release-recover-plan` with `actions: read` and `contents: read` (#1081)
+- Grant the caller job every scope listed under Permissions, also for `dry-run: true`: GitHub validates the union statically. A dry run that needs no write scope can call `reusable-release-recover-plan` with `actions: read`, `attestations: read` and `contents: read` (#1081)
 
 **Limitations:**
 
@@ -247,7 +247,7 @@ Release Recovery (plan)
 - **Path:** [`.github/workflows/reusable-release-recover-plan.yml`](../.github/workflows/reusable-release-recover-plan.yml)
 - **Tier:** stable
 - **Evidence:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37873426577) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `65f3fe15`
-- **Permissions:** `actions: read`, `contents: read`
+- **Permissions:** `actions: read`, `attestations: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Resolve tag, artifacts, and channels`

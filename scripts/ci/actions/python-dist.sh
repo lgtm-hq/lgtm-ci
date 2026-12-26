@@ -100,12 +100,13 @@ _resolve_signer_workflow() {
 
 # Print the ONLY_FILES entries of $1 as sha256<TAB>filename lines; fail unless
 # it is one non-empty array of {filename, sha256} with no filename twice. \z,
-# not $: jq's $ also matches before a trailing newline.
+# not $: jq's $ also matches before a trailing newline. "!" is the PEP 440
+# epoch (1!2.3.4), which the recovery planner lists too.
 _selected_dist_entries() {
 	jq -ers 'if length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
 			type == "object"
 			and (.filename | type == "string"
-				and test("\\A[A-Za-z0-9][A-Za-z0-9._+-]*[.](whl|tar[.]gz|zip)\\z"))
+				and test("\\A[A-Za-z0-9][A-Za-z0-9._+!-]*[.](whl|tar[.]gz|zip)\\z"))
 			and (.sha256 | type == "string" and test("\\A[0-9a-fA-F]{64}\\z")))
 			and (map(.filename) | length == (unique | length)))
 		then .[0][] | [(.sha256 | ascii_downcase), .filename] | @tsv

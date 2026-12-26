@@ -350,6 +350,7 @@ jobs:
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
       actions: read
+      attestations: read
       contents: read
     with:
       tag: ${{ inputs.tag }}

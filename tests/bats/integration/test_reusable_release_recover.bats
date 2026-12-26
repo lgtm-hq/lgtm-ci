@@ -114,7 +114,23 @@ sys.exit(1 if errors else 0)
 	run python3 "${PROJECT_ROOT}/scripts/ci/docs/validate-caller-permissions.py" \
 		--union reusable-release-recover-plan.yml
 	assert_output "actions: read
+attestations: read
 contents: read"
+}
+
+@test "reusable-release-recover: every job that verifies attestations may read them (#1938)" {
+	# A private repository refuses \`gh attestation verify\` without the scope;
+	# write includes read.
+	local spec
+	for spec in "resolve $PLAN" "plan $WORKFLOW" "resume-github-release $RESUME" \
+		"pypi-plan $EXAMPLE" "resume-pypi $EXAMPLE"; do
+		run job_block "${spec%% *}" "${spec#* }"
+		assert_line "      attestations: read"
+	done
+	for spec in "resume-npm $RESUME" "recover $EXAMPLE"; do
+		run job_block "${spec%% *}" "${spec#* }"
+		assert_line "      attestations: write"
+	done
 }
 
 @test "reusable-release-recover: detection gets the verified release manifest and the record stage the closure inputs" {
@@ -304,7 +320,11 @@ contents: read"
 	assert_line "    needs: [pypi-plan]"
 	assert_line "    environment: pypi"
 	assert_line "          run-id: \${{ inputs.source-run-id }}"
-	assert_line "          only-files: \${{ needs.pypi-plan.outputs.pypi-missing-files }}"
+	assert_line "          only-files: \${{ needs.pypi-plan.outputs.pypi-missing-files || '[]' }}"
+	# The reusable's own output is never empty either, for a caller without it.
+	run grep -F "value: \${{ jobs.resolve.outputs.pypi-missing-files || '[]' }}" "$PLAN"
+	assert_success
+	run job_block resume-pypi "$EXAMPLE"
 	assert_line "          require-attestation: \"true\""
 	assert_line "          skip-existing: true"
 	assert_output --partial "!inputs.dry-run"

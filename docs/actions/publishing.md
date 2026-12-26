@@ -80,7 +80,8 @@ action ([resuming PyPI](../release-recovery.md#resuming-pypi)).
 `checksums-path` (the `SHA256SUMS` manifest, staged into
 `<working-directory>/.lgtm-ci-sidecars/` and never inside `dist-path`),
 `attestations-verified`. Requires `contents: read`,
-`id-token: write`; `environment: pypi`. With `require-attestation: "true"`
+`id-token: write` (and, in a private repository, `attestations: read` or
+`write` to verify); `environment: pypi`. With `require-attestation: "true"`
 (default) the action runs `gh attestation verify --repo <caller>
 --signer-workflow <signer>` for every distribution file and fails closed before
 `dist-path` is exposed. An empty `signer-workflow` (the default) means the

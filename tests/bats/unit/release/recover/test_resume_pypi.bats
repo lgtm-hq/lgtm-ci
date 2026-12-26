@@ -283,6 +283,52 @@ assert_nothing_selected() {
 	done
 }
 
+@test "select-dist: a suppressed plan output selects nothing, not all of dist/" {
+	select_env
+	local before fallback
+	before="$(find dist | sort)"
+	# What the example passes as only-files when the output arrives empty. The
+	# action skips selection for "", so the value must be non-empty and refused.
+	fallback="$(sed -n "s/^ *only-files: .*pypi-missing-files || '\(.*\)' }}\$/\1/p" \
+		"${PROJECT_ROOT}/examples/release-recover.yml")"
+	[[ -n "$fallback" ]]
+	run grep -F "if: inputs.only-files != ''" \
+		"${PROJECT_ROOT}/.github/actions/prepare-pypi-upload/action.yml"
+	assert_success
+	ONLY_FILES="$fallback" run bash "$DIST"
+	assert_output --partial "ONLY_FILES must be a non-empty JSON array"
+	assert_nothing_selected "$before"
+}
+
+@test "select-dist: stages the PEP 440 epoch files the planner lists" {
+	select_env
+	rm -r dist
+	mkdir dist
+	local name planned
+	for name in 'pkg-1!2.3.4-py3-none-any.whl' 'pkg-1!2.3.4.tar.gz'; do
+		echo "bytes of $name" >"dist/$name"
+		echo "$(sha_of "dist/$name")  $name" >>SHA256SUMS
+	done
+	planned="$(python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import pypi_files
+
+def absent(url, headers=None):
+    raise pypi_files.NotFound(url)
+
+verdict = pypi_files.compare(open("SHA256SUMS").read(), ["pkg"], "1!2.3.4", absent)
+print(json.dumps(verdict.files))
+' "${PROJECT_ROOT}/scripts/ci/release/recover")"
+	[[ "$(jq length <<<"$planned")" -eq 2 ]]
+
+	ONLY_FILES="$planned" run bash "$DIST"
+	assert_success
+	run ls -A "$(staged_dir)"
+	assert_line 'pkg-1!2.3.4-py3-none-any.whl'
+	assert_line 'pkg-1!2.3.4.tar.gz'
+}
+
 @test "select-dist: a zip-only selection validates, verifies and names the package" {
 	select_env
 	unset WORKING_DIRECTORY

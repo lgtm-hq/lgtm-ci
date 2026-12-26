@@ -2,7 +2,8 @@
 # source run, download and verify the original artifacts (checksums,
 # provenance attestations, equality with already-published assets) and
 # detect which channels are missing. Nothing is published and no issue is
-# written, so the caller grants actions: read and contents: read only.
+# written, so the caller grants only actions: read, attestations: read and
+# contents: read.
 #
 # reusable-release-recover.yml calls this file as its first stage (formerly
 # its `resolve` job) and then the internal reusable-release-recover-resume.yml
@@ -221,7 +222,7 @@ name: Reusable Release Recovery (plan)
           JSON array of the attested distributions PyPI lacks, as
           {filename, sha256} objects, for the caller's resume-pypi job; [] when
           there is nothing to upload
-        value: ${{ jobs.resolve.outputs.pypi-missing-files }}
+        value: ${{ jobs.resolve.outputs.pypi-missing-files || '[]' }}
 
 permissions:
   contents: read
@@ -325,9 +326,11 @@ jobs:
     permissions:
       # Read the source run and download its artifacts
       actions: read
-      # Read repo context and release assets; `gh attestation verify` reads
-      # the attestations API with this token (no OIDC token is minted)
+      # Read repo context and release assets
       contents: read
+      # `gh attestation verify` reads the attestations API with this token
+      # (no OIDC token is minted); a private repository needs the scope
+      attestations: read
     outputs:
       missing: ${{ steps.detect.outputs.missing }}
       missing-count: ${{ steps.detect.outputs.missing_count }}

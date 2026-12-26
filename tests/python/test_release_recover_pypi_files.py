@@ -274,6 +274,65 @@ def test_versions_are_compared_in_canonical_form(
     assert_that(verdict.state).is_equal_to("MISSING" if matches else "UNKNOWN")
 
 
+def test_epoch_files_are_planned(pypi: ModuleType) -> None:
+    """A PEP 440 epoch is part of the version in both filename shapes."""
+    names = ("my_pkg-1!2.3.4-py3-none-any.whl", "my_pkg-1!2.3.4.tar.gz")
+    manifest = "".join(f"{'a' * 64}  {name}\n" for name in names)
+    fetcher = _fetcher(pypi, {"my-pkg": "NotFound"})
+
+    verdict = pypi.compare(manifest, ["my-pkg"], "1!2.3.4", fetcher)
+
+    assert_that(verdict.state).is_equal_to("MISSING")
+    assert_that([file["filename"] for file in verdict.files]).contains_only(*names)
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["1.2.3 ", "1.2.3\t", "1.2.3\n", "1.2.3+local ", "1.2.3\u00a0", " 1.2.3"],
+)
+def test_version_with_surrounding_whitespace_is_no_version(
+    pypi: ModuleType,
+    version: str,
+) -> None:
+    """Surrounding whitespace is never stripped into a matching version."""
+    assert_that(pypi._canonical(version)).is_none()
+    verdict = pypi.compare(
+        MANIFEST,
+        ["my-pkg"],
+        version,
+        _fetcher(pypi, {"my-pkg": "NotFound"}),
+    )
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "my_pkg-1.2.3 .tar.gz",
+        "my_pkg-1.2.3\t.zip",
+        "my_pkg -1.2.3.tar.gz",
+        "my_pkg-1.2.3\u00a0.tar.gz",
+        "my_pkg-1.2.3\x00.tar.gz",
+    ],
+)
+def test_unsafe_distribution_name_is_never_skipped(
+    pypi: ModuleType,
+    filename: str,
+) -> None:
+    """A name the upload would refuse stops the plan, even beside good files.
+
+    Leaving it out instead would report the release complete without it.
+    """
+    manifest = f"{MANIFEST}{'c' * 64}  {filename}\n"
+    published = {SDIST: "a" * 64, WHEEL: "b" * 64}
+
+    verdict = _compare(pypi, {"my-pkg": published}, manifest=manifest)
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.detail).contains("unsafe filename")
+
+
 def test_url_segments_are_quoted(pypi: ModuleType) -> None:
     """A version cannot leave its path segment."""
     urls: list[str] = []

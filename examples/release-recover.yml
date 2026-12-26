@@ -61,6 +61,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+      # `gh attestation verify` in a private repository
+      attestations: read
     with:
       tag: ${{ inputs.tag }}
       source-run-id: ${{ inputs.source-run-id }}
@@ -91,6 +93,8 @@ jobs:
       # Download the original run's artifact
       actions: read
       contents: read
+      # `gh attestation verify` in a private repository
+      attestations: read
       # Trusted Publishing
       id-token: write
     steps:
@@ -604,7 +608,9 @@ jobs:
         with:
           artifact-name: python-dist
           run-id: ${{ inputs.source-run-id }}
-          only-files: ${{ needs.pypi-plan.outputs.pypi-missing-files }}
+          # GitHub can drop an output it takes for a secret. An empty
+          # only-files would expose all of dist/; '[]' fails the step instead.
+          only-files: ${{ needs.pypi-plan.outputs.pypi-missing-files || '[]' }}
           require-attestation: "true"
           signer-workflow: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-python-dist.yml
       - name: Recheck harden-runner agent before Upload missing files to PyPI
