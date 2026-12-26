@@ -353,8 +353,7 @@ EOF
 	# The other labels are still applied and the branch is kept.
 	grep -qF -- "--add-label security" "$MOCK_GH_LOG"
 	grep -qF -- "--add-label dependencies" "$MOCK_GH_LOG"
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
-	assert_failure
+	assert_no_branch_delete
 }
 
 @test "vuln-suppressions: creates unlabeled cleanup PR when labels are empty" {
@@ -381,6 +380,22 @@ EOF
 	assert_failure
 }
 
+# The cleanup branch was deleted only if still at this run's own commit
+# (the OID the createCommitOnBranch mock returns), never unconditionally.
+assert_branch_deleted_at_created_commit() {
+	grep -qF -- "-f name=refs/heads/chore/vuln-suppression-cleanup -f before=abc123abc123abc123abc123abc123abc123abc1 " "$MOCK_GH_LOG"
+	grep -qxF "refs/heads/chore/vuln-suppression-cleanup" "$MOCK_DELETED_REFS"
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+# No delete of a cleanup branch was even asked for.
+assert_no_branch_delete() {
+	run grep -E -- "updateRefs|-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
 @test "vuln-suppressions: PR creation failure deletes the branch and exits non-zero" {
 	setup_suppression_repo
 	write_stale_only_toml
@@ -394,8 +409,7 @@ EOF
 	assert_output --partial "Failed to create the cleanup PR"
 	refute_output --partial "Cleanup PR created"
 
-	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup$" "$MOCK_GH_LOG"
-	assert_success
+	assert_branch_deleted_at_created_commit
 	run grep -F "pr edit" "$MOCK_GH_LOG"
 	assert_failure
 
@@ -439,6 +453,7 @@ EOF
 	run_check_script
 	assert_failure
 	assert_output --partial "Could not delete branch"
+	refute_output --partial "moved after the cleanup commit"
 
 	grep -qE 'chore/vuln-suppression-cleanup` \(left in place\)' "$GITHUB_STEP_SUMMARY"
 	grep -qE 'https://github.com/test-org/test-repo/compare/main\.\.\.chore/vuln-suppression-cleanup\?expand=1' "$GITHUB_STEP_SUMMARY"
@@ -459,8 +474,7 @@ EOF
 	assert_failure
 	assert_output --partial "also failed; leaving the branch in place"
 
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
-	assert_failure
+	assert_no_branch_delete
 	grep -qE 'chore/vuln-suppression-cleanup` \(left in place\)' "$GITHUB_STEP_SUMMARY"
 	grep -qF "It could not be verified whether a PR exists" "$GITHUB_STEP_SUMMARY"
 	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
@@ -496,8 +510,7 @@ EOF
 	assert_output --partial "Cleanup PR created"
 	refute_output --partial "::error::"
 
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
-	assert_failure
+	assert_no_branch_delete
 	grep -qF "pr edit https://github.com/test-org/test-repo/pull/58" "$MOCK_GH_LOG"
 	run grep -qF "cleanup failed" "$GITHUB_STEP_SUMMARY"
 	assert_failure
@@ -526,8 +539,7 @@ write_refused_create_stderr() {
 	assert_output --partial '`cleanup-app-token: true`'
 	refute_output --partial "Fix the cause it names"
 
-	run grep -E -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup$" "$MOCK_GH_LOG"
-	assert_success
+	assert_branch_deleted_at_created_commit
 
 	grep -qF "does not allow GitHub Actions to create pull requests" "$GITHUB_STEP_SUMMARY"
 	grep -qF '"Allow GitHub Actions to create and approve pull requests"' "$GITHUB_STEP_SUMMARY"
@@ -553,8 +565,7 @@ write_refused_create_stderr() {
 	assert_failure
 	assert_line --partial "::error::GitHub refused to create the cleanup PR"
 
-	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
-	assert_failure
+	assert_no_branch_delete
 	grep -qF "does not allow GitHub Actions to create pull requests" "$GITHUB_STEP_SUMMARY"
 	grep -qF "the branch was left in place" "$GITHUB_STEP_SUMMARY"
 	grep -qF -- '- `GHSA-stale-2222` (stale' "$GITHUB_STEP_SUMMARY"
@@ -987,7 +998,8 @@ EOF
 	run_check_script
 	assert_success
 	assert_output --partial "Closed cleanup PR #40"
-	assert_output --partial "Left cleanup PR #41 (chore/remove-stale-vulns-20261123141240-2-1-1) open"
+	assert_output --partial "Left cleanup PR #41 (chore/remove-stale-vulns-20261123141240-2-1-1) open: it does not change only .osv-scanner.toml"
+	assert_output --partial "Left cleanup PR #42 (chore/remove-stale-vulns-20261123141240-3-1-1) open: it does not target the default branch"
 	run grep -E "^pr close (41|42|45|46) " "$MOCK_GH_LOG"
 	assert_failure
 	run grep -E -- "name=refs/heads/chore/remove-stale-vulns-20261123141240-[2-5]-" "$MOCK_GH_LOG"
@@ -1204,6 +1216,397 @@ setup_closable_cleanup_pr() {
 		run grep -E -- "updateRefs|-X DELETE" "$MOCK_GH_LOG"
 		assert_failure
 	done
+}
+
+write_active_only_toml() {
+	commit_toml <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-active-1111"
+ignoreUntil = 2099-12-31
+reason = "still present"
+EOF
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+}
+
+@test "vuln-suppressions: a maintenance-branch PR on the cleanup branch is left untouched (#2050)" {
+	setup_closable_cleanup_pr
+	mock_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+
+	# First with the suppression file gone from the default branch, then with
+	# the file back and nothing in it stale.
+	local state
+	for state in deleted active; do
+		[[ "$state" == deleted ]] || write_active_only_toml
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "Left cleanup PR #8 (chore/vuln-suppression-cleanup) open: it does not target the default branch"
+		run grep -E -- "^pr (close|edit) |updateRefs|-X (DELETE|PATCH) " "$MOCK_GH_LOG"
+		assert_failure
+		[ ! -s "$MOCK_DELETED_REFS" ]
+	done
+}
+
+@test "vuln-suppressions: the cleanup branch is kept while a maintenance-branch PR uses it (#2050)" {
+	setup_closable_cleanup_pr
+	mock_open_prs \
+		"8:chore/vuln-suppression-cleanup::release/1.x" \
+		"7:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7"
+	run grep -E -- "^pr close 8 |updateRefs|-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
+@test "vuln-suppressions: the cleanup branch is kept when its open PRs cannot be listed (#2050)" {
+	setup_closable_cleanup_pr
+	export MOCK_HEAD_LIST_FAIL_AFTER_CLOSE=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7"
+	run grep -E -- "updateRefs|-X DELETE " "$MOCK_GH_LOG"
+	assert_failure
+	[ ! -s "$MOCK_DELETED_REFS" ]
+}
+
+@test "vuln-suppressions: an unknown default branch closes and deletes nothing (#2050)" {
+	setup_closable_cleanup_pr
+	write_active_only_toml
+
+	# A failed call with an error body on stdout, then a "null" answer.
+	local answer
+	for answer in fail null; do
+		export MOCK_DEFAULT_BRANCH_FAIL=false MOCK_DEFAULT_BRANCH=null
+		[[ "$answer" == null ]] || export MOCK_DEFAULT_BRANCH_FAIL=true
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "::warning::Could not read the default branch; open cleanup PRs are not closed"
+		grep -qF -- "--jq .default_branch" "$MOCK_GH_LOG"
+		run grep -E -- "/pulls\?|^pr close |updateRefs|-X DELETE " "$MOCK_GH_LOG"
+		assert_failure
+		[ ! -s "$MOCK_DELETED_REFS" ]
+	done
+}
+
+@test "vuln-suppressions: an unknown default branch or head stops a cleanup before any write (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+
+	local answer
+	for answer in fail null head; do
+		export MOCK_DEFAULT_BRANCH_FAIL=false MOCK_DEFAULT_BRANCH=main MOCK_BASE_HEAD_FAIL=false
+		case "$answer" in
+		fail) export MOCK_DEFAULT_BRANCH_FAIL=true ;;
+		null) export MOCK_DEFAULT_BRANCH=null ;;
+		head) export MOCK_BASE_HEAD_FAIL=true ;;
+		esac
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_failure
+		assert_output --partial "[ERROR] Could not resolve the default branch head of test-org/test-repo"
+		# The error body or "null" is never used as a branch name or a commit.
+		run grep -E -- "/branches/(\{|null)|/contents/| graphql |^pr (create|edit|close) |-X " "$MOCK_GH_LOG"
+		assert_failure
+		# The lookup comes first, so the checkout's file was not edited.
+		git -C "$MOCK_GIT_REPO" diff --quiet
+	done
+}
+
+@test "vuln-suppressions: the current PR is the one into the default branch (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	# The maintenance-branch PR is listed first. The branch already has the
+	# edit, so no reset is needed and the PR text is still kept up to date.
+	mock_open_prs \
+		"8:chore/vuln-suppression-cleanup::release/1.x" \
+		"7:chore/vuln-suppression-cleanup"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+	export MOCK_BRANCH_BLOB
+	MOCK_BRANCH_BLOB=$(printf '%s\n' '[[IgnoredVulns]]' 'id = "GHSA-active-1111"' 'ignoreUntil = 2099-12-31' 'reason = "still present"' | git hash-object --stdin)
+
+	run_check_script
+	assert_success
+	assert_output --partial "Cleanup PR updated in place on branch chore/vuln-suppression-cleanup: https://github.com/test-org/test-repo/pull/7"
+	run grep -E -- "^pr close |^pr edit [^ ]*/pull/8 |updateRefs|-X PATCH | graphql " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+# The cleanup branch exists, holds only the check's own commit and needs a new
+# edit, but the PRs given (see mock_open_prs) are open.
+setup_reset_with_open_prs() {
+	setup_suppression_repo
+	write_stale_and_active_toml
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr "https://github.com/test-org/test-repo/pull/50"
+	mock_open_prs "$@"
+	export MOCK_CLEANUP_BRANCH_HEAD="1111111111111111111111111111111111111111"
+}
+
+assert_reset_refused_for_pr_8() {
+	assert_output --partial "::warning::The cleanup branch chore/vuln-suppression-cleanup is used by an open PR into another base than the default branch (#8), so it was left unchanged."
+	run grep -E -- "^pr (create|edit|close) |updateRefs| graphql |-X (PATCH|DELETE) |/git/refs " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a maintenance-branch PR stops the reset of the cleanup branch (#2050)" {
+	setup_reset_with_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+
+	run_check_script
+	assert_success
+	assert_reset_refused_for_pr_8
+}
+
+@test "vuln-suppressions: a maintenance-branch PR next to the cleanup PR stops the reset (#2050)" {
+	setup_reset_with_open_prs \
+		"7:chore/vuln-suppression-cleanup" \
+		"8:chore/vuln-suppression-cleanup::release/1.x"
+
+	run_check_script
+	assert_success
+	assert_reset_refused_for_pr_8
+}
+
+@test "vuln-suppressions: a PR retargeted after the first list still stops the reset (#2050)" {
+	setup_reset_with_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+	export MOCK_OPEN_PRS_JSON_LATER="$MOCK_OPEN_PRS_JSON"
+	mock_open_prs "8:chore/vuln-suppression-cleanup"
+
+	run_check_script
+	assert_success
+	assert_reset_refused_for_pr_8
+}
+
+@test "vuln-suppressions: the reset stops when the open PRs cannot be listed again (#2050)" {
+	setup_reset_with_open_prs "7:chore/vuln-suppression-cleanup"
+	export MOCK_OPEN_PRS_JSON_LATER='not json'
+
+	run_check_script
+	assert_failure
+	assert_output --partial "[ERROR] Could not list the open PRs on chore/vuln-suppression-cleanup; it was not changed"
+	run grep -E -- "^pr (create|edit|close) | graphql |-X (PATCH|DELETE) |/git/refs " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a refused reset still fails the job for expired entries (#2050)" {
+	setup_reset_with_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+	printf '\n[[IgnoredVulns]]\nid = "GHSA-expired-3333"\nignoreUntil = 2020-01-01\n' >>"$MOCK_GIT_REPO/.osv-scanner.toml"
+	git -C "$MOCK_GIT_REPO" commit -q --amend --no-edit -a
+
+	run_check_script
+	assert_failure 1
+	assert_reset_refused_for_pr_8
+}
+
+@test "vuln-suppressions: a PR retargeted while the commit is made stops the forced update (#2050)" {
+	setup_reset_with_open_prs "7:chore/vuln-suppression-cleanup"
+	local listed="$MOCK_OPEN_PRS_JSON"
+	mock_open_prs "7:chore/vuln-suppression-cleanup::release/1.x"
+	export MOCK_OPEN_PRS_ON_COMMIT="$MOCK_OPEN_PRS_JSON"
+	export MOCK_OPEN_PRS_JSON="$listed"
+
+	run_check_script
+	assert_failure 1
+	assert_output --partial "chore/vuln-suppression-cleanup is used by an open pull request into another base than main (#7); it was not moved"
+	assert_output --partial "Failed to create the signed cleanup commit; chore/vuln-suppression-cleanup was not changed"
+	# The commit was made, on the temporary branch only, which is removed.
+	[ -s "$MOCK_GH_GRAPHQL_PAYLOAD" ]
+	grep -qF -- "api -X DELETE repos/test-org/test-repo/git/refs/heads/signed-commit-tmp/" "$MOCK_GH_LOG"
+	run grep -E -- "-X PATCH |^pr (create|edit|close) |updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a PR retargeted after its title edit gets no labels (#2050)" {
+	setup_reset_with_open_prs \
+		"7:chore/vuln-suppression-cleanup" \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	local listed="$MOCK_OPEN_PRS_JSON"
+	mock_open_prs \
+		"7:chore/vuln-suppression-cleanup::release/1.x" \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_OPEN_PRS_ON_EDIT="$MOCK_OPEN_PRS_JSON"
+	export MOCK_OPEN_PRS_JSON="$listed"
+
+	run_check_script
+	assert_success
+	grep -qE -- "^pr edit [^ ]*/pull/7 .*--title " "$MOCK_GH_LOG"
+	assert_output --partial "::warning::Cleanup PR https://github.com/test-org/test-repo/pull/7 was closed or retargeted during this run, or could not be read again, so no more labels were added and no other PR was closed"
+	run grep -E -- "--add-label|^pr close |updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a PR retargeted after its title edit closes no other PR without labels (#2050)" {
+	export CLEANUP_PR_LABELS=""
+	setup_reset_with_open_prs \
+		"7:chore/vuln-suppression-cleanup" \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	local listed="$MOCK_OPEN_PRS_JSON"
+	mock_open_prs \
+		"7:chore/vuln-suppression-cleanup::release/1.x" \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_OPEN_PRS_ON_EDIT="$MOCK_OPEN_PRS_JSON"
+	export MOCK_OPEN_PRS_JSON="$listed"
+
+	run_check_script
+	assert_success
+	assert_output --partial "so no other PR was closed in its favour"
+	run grep -E -- "^pr close |updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a PR found after a create error is read again before its labels (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	export MOCK_PR_AFTER_FAIL="https://github.com/test-org/test-repo/pull/99"
+	export MOCK_PR_NOW_99='{"base":{"ref":"release/1.x"}}'
+
+	run_check_script
+	assert_success
+	assert_output --partial "PR creation reported an error, but https://github.com/test-org/test-repo/pull/99 exists"
+	assert_output --partial "so no more labels were added"
+	run grep -E -- "--add-label|^pr close " "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a closed PR's branch is kept when it is reopened during the node ID lookup (#2050)" {
+	setup_closable_cleanup_pr
+	export MOCK_OPEN_PRS_ON_NODE_ID="$MOCK_OPEN_PRS_JSON"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7: an open PR uses it"
+	# The node ID was asked for before the last list of the branch's PRs.
+	local id_line list_line
+	id_line=$(grep -n -- "--jq .node_id" "$MOCK_GH_LOG" | cut -d: -f1)
+	list_line=$(grep -n -- "pulls?.*head=" "$MOCK_GH_LOG" | tail -n 1 | cut -d: -f1)
+	[ "$id_line" -lt "$list_line" ]
+	assert_no_branch_delete
+}
+
+@test "vuln-suppressions: PR creation failure keeps a branch a PR takes during the node ID lookup (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	mock_open_prs "8:chore/vuln-suppression-cleanup::release/1.x"
+	export MOCK_OPEN_PRS_ON_NODE_ID="$MOCK_OPEN_PRS_JSON"
+	unset MOCK_OPEN_PRS_JSON
+
+	run_check_script
+	assert_failure
+	assert_output --partial "another open PR uses branch chore/vuln-suppression-cleanup, so it was left in place"
+	run grep -F -- "updateRefs" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+# A PR can be closed or retargeted between the list and the edit or close.
+@test "vuln-suppressions: a cleanup PR retargeted or closed during the run is not edited (#2050)" {
+	setup_reset_with_open_prs \
+		"7:chore/vuln-suppression-cleanup" \
+		"40:chore/remove-stale-vulns-20261123141240-1-1-1"
+
+	local now
+	for now in '{"base":{"ref":"release/1.x"}}' '{"state":"closed"}' '{"head":{"ref":"other"}}' fail; do
+		export MOCK_PR_NOW_7="$now"
+		git -C "$MOCK_GIT_REPO" checkout -q -- .osv-scanner.toml
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "::warning::Cleanup PR https://github.com/test-org/test-repo/pull/7 was closed or retargeted during this run, or could not be read again, so it was not edited"
+		grep -qF "api repos/test-org/test-repo/pulls/7 " "$MOCK_GH_LOG"
+		# Nor is another PR closed in favour of it.
+		run grep -E -- "^pr (create|edit|close) |updateRefs" "$MOCK_GH_LOG"
+		assert_failure
+	done
+}
+
+@test "vuln-suppressions: a cleanup PR retargeted or closed during the run is not closed (#2050)" {
+	setup_closable_cleanup_pr
+
+	local now
+	for now in '{"base":{"ref":"release/1.x"}}' '{"state":"closed"}' '{"head":{"ref":"other"}}' fail; do
+		export MOCK_PR_NOW_7="$now"
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "Left cleanup PR #7 (chore/vuln-suppression-cleanup) alone: it was closed or retargeted during this run"
+		run grep -E -- "^pr close |updateRefs|-X DELETE " "$MOCK_GH_LOG"
+		assert_failure
+	done
+}
+
+@test "vuln-suppressions: the branch of a PR reopened right after its close is kept (#2050)" {
+	setup_closable_cleanup_pr
+	export MOCK_REOPEN_ON_CLOSE=true
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	assert_output --partial "Kept branch chore/vuln-suppression-cleanup of the closed PR #7: an open PR uses it"
+	assert_no_branch_delete
+}
+
+@test "vuln-suppressions: PR creation failure keeps a branch pushed to after the commit (#2050)" {
+	setup_suppression_repo
+	write_stale_only_toml
+
+	mock_osv_probe '{"results":[]}'
+	mock_gh_for_cleanup_pr
+	export MOCK_PR_CREATE_FAIL=true
+	export MOCK_PUSH_ON_CREATE="3333333333333333333333333333333333333333"
+
+	run_check_script
+	assert_failure
+	assert_output --partial "Branch chore/vuln-suppression-cleanup moved after the cleanup commit, so it was left in place"
+	# The delete was asked for against this run's own commit, and refused.
+	grep -qF -- "-f before=abc123abc123abc123abc123abc123abc123abc1 " "$MOCK_GH_LOG"
+	[ ! -s "$MOCK_DELETED_REFS" ]
+	run grep -F -- "-X DELETE repos/test-org/test-repo/git/refs/heads/chore/" "$MOCK_GH_LOG"
+	assert_failure
+	grep -qF "The branch moved after the cleanup commit, so it was left in place." "$GITHUB_STEP_SUMMARY"
+	grep -qE 'chore/vuln-suppression-cleanup` \(left in place\)' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "vuln-suppressions: PR creation failure keeps a branch a maintenance-branch PR uses (#2050)" {
+	setup_suppression_repo
+	write_stale_and_active_toml
+
+	mock_osv_probe "$(probe_json GHSA-active-1111)"
+	mock_gh_for_cleanup_pr
+	# Opened from the branch after the reset.
+	export MOCK_PR_AFTER_FAIL="https://github.com/test-org/test-repo/pull/99"
+	export MOCK_PR_AFTER_FAIL_BASE="release/1.x"
+	export MOCK_PR_CREATE_FAIL=true
+
+	run_check_script
+	assert_failure
+	assert_output --partial "another open PR uses branch chore/vuln-suppression-cleanup, so it was left in place"
+	run grep -E -- "^pr (close|edit) |updateRefs|-X DELETE repos/test-org/test-repo/git/refs/heads/chore/vuln-suppression-cleanup" "$MOCK_GH_LOG"
+	assert_failure
+	grep -qF "Another open PR uses the branch, so it was left in place." "$GITHUB_STEP_SUMMARY"
 }
 
 @test "vuln-suppressions: a legacy branch pushed to before the delete is kept (#2044)" {

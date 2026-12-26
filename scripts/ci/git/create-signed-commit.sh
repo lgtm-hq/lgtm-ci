@@ -11,7 +11,7 @@
 # Usage:
 #   create-signed-commit.sh --branch <name> --message <headline>
 #     [--mode append|reset] [--expected-head <sha>] [--base <sha>]
-#     [--body <text>] [--repository <owner/repo>]
+#     [--body <text>] [--repository <owner/repo>] [--require-pr-base <name>]
 #     [--file <path>]... [--delete <path>]...
 #
 # Modes:
@@ -31,7 +31,11 @@
 #                      a branch elsewhere is refused before any write. Right
 #                      before the move, the head is read again and must still
 #                      be the one read at the start, so a push in between is
-#                      never overwritten.
+#                      never overwritten. Optional --require-pr-base <name>
+#                      (flag only) also lists the open pull requests from
+#                      <branch> at that point, after the commit exists, and
+#                      refuses the move while one targets another base than
+#                      <name>, or when they cannot be listed.
 #
 # Environment variables:
 #   GH_TOKEN             - Token with contents:write (a GitHub App token for
@@ -65,7 +69,7 @@ usage() {
 	cat >&2 <<'USAGE'
 Usage: create-signed-commit.sh --branch <name> --message <headline>
          [--mode append|reset] [--expected-head <sha>] [--base <sha>]
-         [--body <text>] [--repository <owner/repo>]
+         [--body <text>] [--repository <owner/repo>] [--require-pr-base <name>]
          [--file <path>]... [--delete <path>]...
 
   --branch         Branch to commit on
@@ -79,6 +83,9 @@ Usage: create-signed-commit.sh --branch <name> --message <headline>
   --message        Commit message headline (single line)
   --body           Optional commit message body
   --repository     Target repository (default: $GITHUB_REPOSITORY)
+  --require-pr-base
+                   reset (optional): do not move the branch while an open pull
+                   request from it targets another base than this one
   --file           Repo-relative path to add or update (repeatable);
                    contents are read from the current working directory
   --delete         Repo-relative path to delete (repeatable)
@@ -234,6 +241,31 @@ delete_temp_branch() {
 	fi
 }
 
+# reset mode: status 0 when every open pull request from <branch> targets
+# <base>. The head= query is scoped to the repository's owner. A list that
+# cannot be read gives status 1.
+require_pr_base() {
+	local repo="$1"
+	local branch="$2"
+	local base="$3"
+	local err_file="$4"
+	local head_query rows number head_ref base_ref others=""
+	head_query="$(jq -rn --arg head "${repo%%/*}:${branch}" '$head | @uri')" || return 1
+	if ! rows="$(gh api --paginate "repos/${repo}/pulls?state=open&head=${head_query}&per_page=100" \
+		--jq '.[] | "\(.number)\t\(.head.ref)\t\(.base.ref)"' 2>"$err_file")"; then
+		log_error "Failed to list the open pull requests from ${branch} in ${repo}; it was not moved: $(cat "$err_file")"
+		return 1
+	fi
+	while IFS=$'\t' read -r number head_ref base_ref; do
+		[[ "$head_ref" == "$branch" && "$base_ref" != "$base" ]] || continue
+		others+="${others:+, }#${number}"
+	done <<<"$rows"
+	if [[ -n "$others" ]]; then
+		log_error "${branch} is used by an open pull request into another base than ${base} (${others}); it was not moved"
+		return 1
+	fi
+}
+
 # reset mode: point the target branch at the new commit in one move, creating
 # it if it does not exist yet. The branch is never parked at base, so an open
 # pull request on it never sees an empty diff.
@@ -242,11 +274,18 @@ point_branch_at() {
 	local branch="$2"
 	local oid="$3"
 	local previous="$4"
+	local pr_base="$5"
 	if [[ -z "$previous" ]]; then
 		gh api "repos/${repo}/git/refs" \
 			-f ref="refs/heads/${branch}" -f sha="$oid" >/dev/null || return 1
 		log_info "Created branch ${branch} at ${oid}"
 		return 0
+	fi
+	# Asked here, after the commit exists, so a pull request opened or
+	# retargeted while it was made still stops the move. It comes before the
+	# head read, which stays the last call ahead of the forced update.
+	if [[ -n "$pr_base" ]]; then
+		require_pr_base "$repo" "$branch" "$pr_base" "$WORK_DIR/pulls.err" || return 1
 	fi
 	# Compare and swap: the forced move happens only while the branch is still
 	# at the head read at the start, so a push in between is kept.
@@ -338,6 +377,7 @@ main() {
 	local base="${COMMIT_BASE:-}"
 	local message="${COMMIT_MESSAGE:-}"
 	local body="${COMMIT_BODY:-}"
+	local pr_base=""
 	local files=()
 	local deletes=()
 	local line
@@ -354,7 +394,7 @@ main() {
 			usage
 			return 0
 			;;
-		--repository | --branch | --mode | --expected-head | --base | --message | --body | --file | --delete)
+		--repository | --branch | --mode | --expected-head | --base | --message | --body | --require-pr-base | --file | --delete)
 			if [[ $# -lt 2 ]]; then
 				log_error "$1 requires a value"
 				return 1
@@ -367,6 +407,14 @@ main() {
 			--base) base="$2" ;;
 			--message) message="$2" ;;
 			--body) body="$2" ;;
+			--require-pr-base)
+				# An empty name would silently turn the guard off.
+				if [[ -z "$2" ]]; then
+					log_error "--require-pr-base requires a branch name"
+					return 1
+				fi
+				pr_base="$2"
+				;;
 			--file) files+=("$2") ;;
 			--delete) deletes+=("$2") ;;
 			esac
@@ -406,6 +454,10 @@ main() {
 		fi
 		if [[ -n "$base" ]]; then
 			log_error "--base is only valid with --mode reset"
+			return 1
+		fi
+		if [[ -n "$pr_base" ]]; then
+			log_error "--require-pr-base is only valid with --mode reset"
 			return 1
 		fi
 		validate_oid "--expected-head" "$expected_head" || return 1
@@ -504,7 +556,7 @@ main() {
 	fi
 
 	if [[ "$mode" == "reset" ]]; then
-		if ! point_branch_at "$repo" "$branch" "$commit_oid" "$previous_head"; then
+		if ! point_branch_at "$repo" "$branch" "$commit_oid" "$previous_head" "$pr_base"; then
 			# The move may have landed even though the call failed (for example a
 			# lost response). Re-read the branch before deciding.
 			local after_head=""

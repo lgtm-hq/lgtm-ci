@@ -24,6 +24,8 @@ NEW_OID="abc123abc123abc123abc123abc123abc123abc1"
 #   - branches lookup: from the second lookup on, prints
 #     MOCK_BRANCH_SHA_LATER when that is set (a push in between)
 #   - -X DELETE: succeeds (reset cleanup of the temporary branch)
+#   - pulls list: applies the --jq filter to MOCK_PRS_JSON (REST shape,
+#     default none); HTTP 500 when MOCK_PRS_FAIL=true
 #   - repo lookup (--jq .default_branch): prints MOCK_DEFAULT_BRANCH (main),
 #     or HTTP 500 when MOCK_DEFAULT_BRANCH_FAIL=true
 _mock_gh() {
@@ -45,6 +47,18 @@ if [[ "$args" == *"--jq .default_branch"* ]]; then
 	fi
 	echo "${MOCK_DEFAULT_BRANCH:-main}"
 	exit 0
+fi
+if [[ "$args" == *"/pulls?"* ]]; then
+	if [[ "${MOCK_PRS_FAIL:-false}" == "true" ]]; then
+		echo "gh: Server Error (HTTP 500)" >&2
+		exit 1
+	fi
+	for ((i = 1; i < $#; i++)); do
+		next=$((i + 1))
+		[[ "${!i}" == "--jq" ]] && filter="${!next}"
+	done
+	jq -r "$filter" <<<"${MOCK_PRS_JSON:-[]}"
+	exit $?
 fi
 if [[ "$args" == *"/branches/"* ]]; then
 	if [[ "${MOCK_BRANCH_LOOKUP_FAIL:-false}" == "true" ]]; then
@@ -267,6 +281,77 @@ _input() {
 	assert_failure
 	run grep -qE "api -X DELETE repos/lgtm-hq/example/git/refs/heads/signed-commit-tmp/" "$MOCK_GH_LOG"
 	assert_success
+}
+
+_reset_with_pr_base() {
+	run bash "$SCRIPT" \
+		--mode reset \
+		--branch "homebrew/lintro-1.2.3" \
+		--base "$BASE_SHA" \
+		--require-pr-base main \
+		--message "msg" \
+		--file "Formula/lintro.rb"
+}
+
+_pr_into() {
+	printf '{"number":%s,"base":{"ref":"%s"},"head":{"ref":"homebrew/lintro-1.2.3"}}' "$1" "$2"
+}
+
+@test "create-signed-commit: --require-pr-base moves the branch when its PRs target that base" {
+	export MOCK_PRS_JSON="[$(_pr_into 7 main)]"
+
+	_reset_with_pr_base
+
+	assert_success
+	assert_output --partial "Moved branch homebrew/lintro-1.2.3 from ${HEAD_SHA} to ${NEW_OID}"
+	# Asked after the commit was made, and before the head is read for the move.
+	local commit_line list_line head_line move_line
+	commit_line=$(grep -n -- "graphql" "$MOCK_GH_LOG" | cut -d: -f1)
+	list_line=$(grep -n -- "/pulls?state=open&head=lgtm-hq%3Ahomebrew%2Flintro-1.2.3&" "$MOCK_GH_LOG" | cut -d: -f1)
+	head_line=$(grep -n -- "/branches/" "$MOCK_GH_LOG" | tail -n 1 | cut -d: -f1)
+	move_line=$(grep -n -- "-X PATCH" "$MOCK_GH_LOG" | cut -d: -f1)
+	[ "$commit_line" -lt "$list_line" ]
+	[ "$list_line" -lt "$head_line" ]
+	[ "$head_line" -lt "$move_line" ]
+}
+
+@test "create-signed-commit: --require-pr-base keeps a branch a PR into another base uses" {
+	export MOCK_PRS_JSON="[$(_pr_into 7 main),$(_pr_into 8 release/1.x)]"
+
+	_reset_with_pr_base
+
+	assert_failure
+	assert_output --partial "used by an open pull request into another base than main (#8); it was not moved"
+	run grep -F -- "-X PATCH" "$MOCK_GH_LOG"
+	assert_failure
+	run grep -qE "api -X DELETE repos/lgtm-hq/example/git/refs/heads/signed-commit-tmp/" "$MOCK_GH_LOG"
+	assert_success
+}
+
+@test "create-signed-commit: --require-pr-base keeps the branch when the PRs cannot be listed" {
+	export MOCK_PRS_FAIL=true
+
+	_reset_with_pr_base
+
+	assert_failure
+	assert_output --partial "Failed to list the open pull requests from homebrew/lintro-1.2.3"
+	run grep -F -- "-X PATCH" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "create-signed-commit: --require-pr-base is refused in append mode or without a name" {
+	run bash "$SCRIPT" --branch "b" --expected-head "$HEAD_SHA" --require-pr-base main \
+		--message "msg" --file "Formula/lintro.rb"
+
+	assert_failure
+	assert_output --partial "--require-pr-base is only valid with --mode reset"
+
+	run bash "$SCRIPT" --mode reset --branch "b" --base "$BASE_SHA" --require-pr-base "" \
+		--message "msg" --file "Formula/lintro.rb"
+
+	assert_failure
+	assert_output --partial "--require-pr-base requires a branch name"
+	[ ! -s "$MOCK_GH_LOG" ]
 }
 
 @test "create-signed-commit: reset refuses a branch that is not at --expected-head" {
