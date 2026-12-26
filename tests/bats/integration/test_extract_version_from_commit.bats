@@ -182,3 +182,33 @@ run_extract_from_git() {
 	assert_line "found=false"
 	assert_file_not_exists "$marker"
 }
+
+# =============================================================================
+# Tests: version boundary (#2052)
+# =============================================================================
+
+@test "extract-version: never truncates a suffixed version to stable semver" {
+	local suffix
+	for suffix in "-rc.1" "-rc.1 (#12)" "+build" "+build.1" "-rc.1+build" ".1" "rc1" "a1" \
+		"extra" "-" "(#12)"; do
+		: >"$GITHUB_OUTPUT"
+		run_extract "chore(release): version 1.2.3${suffix}"
+		assert_failure 1
+		assert_line "version="
+		assert_line "found=false"
+		assert_equal $'version=\nfound=false' "$(cat "$GITHUB_OUTPUT")"
+	done
+}
+
+@test "extract-version: accepts a version followed by the end or whitespace" {
+	local subject
+	for subject in \
+		"chore(release): version 1.2.3" \
+		"chore(release): version 1.2.3 (#12)" \
+		"chore(release): version 1.2.3 [skip ci]"; do
+		run_extract "$subject"
+		assert_success
+		assert_line "version=1.2.3"
+		assert_line "found=true"
+	done
+}
