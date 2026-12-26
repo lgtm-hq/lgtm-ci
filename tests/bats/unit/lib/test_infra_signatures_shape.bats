@@ -267,6 +267,26 @@ FAILED=("Set up job=success" "Run tests=failure")
 	done
 }
 
+@test "infra signatures: one malformed job makes the whole listing inconclusive" {
+	local valid bad jobs
+	valid="$(_job build)"
+	for bad in '{"id":8,"name":"build","conclusion":"failure","steps":[1]}' \
+		'{"id":8,"name":"build","conclusion":"failure","steps":[null]}' \
+		'{"id":8,"name":"other","conclusion":"failure","steps":["Run tests"]}' \
+		'{"id":8,"conclusion":"failure","steps":[]}' \
+		'1'; do
+		# Either order: the valid job's row must never be read on its own.
+		for jobs in "${bad}"$'\n'"${valid}" "${valid}"$'\n'"${bad}"; do
+			run infra_match_signature "$(_log build "lost communication with the server")" "$jobs"
+			assert_failure 2
+			assert_output ""
+		done
+	done
+	# The valid job alone does match, so the sibling is what decided above.
+	run infra_match_signature "$(_log build "lost communication with the server")" "$valid"
+	assert_success
+}
+
 @test "infra signatures: a failed step with an empty name is still a failed step" {
 	local job
 	job="$(_job build "Set up job=success" "=failure")"

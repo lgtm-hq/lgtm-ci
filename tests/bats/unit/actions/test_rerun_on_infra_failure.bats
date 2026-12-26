@@ -623,7 +623,18 @@ ${job}##[error]Process completed with exit code 1."
 	_mock_gh "irrelevant"
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "rerun-on-infra-failure: starting (run=${RUN_ID} attempt=not-a-number)"
+	assert_output --partial "rerun-on-infra-failure: starting (run=${RUN_ID} attempt=<invalid>)"
+}
+
+@test "rerun-on-infra-failure: the startup line never echoes a non-numeric input" {
+	export RUN_ID=$'1\n::warning::from-run-id'
+	export RUN_ATTEMPT=$'1\n::warning::from-attempt'
+	_mock_gh "irrelevant"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_line "[INFO] rerun-on-infra-failure: starting (run=<invalid> attempt=<invalid>)"
+	# No injected value may start a line of its own.
+	refute_output --partial $'\n::warning::'
 }
 
 @test "rerun-on-infra-failure: logs the phase and payload size it is working on" {

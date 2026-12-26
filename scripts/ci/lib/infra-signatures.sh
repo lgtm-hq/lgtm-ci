@@ -542,9 +542,16 @@ infra_mentioned_signature() {
 # `failure`, whatever its name), `clean` (none did) or `invalid` (the job did
 # not conclude `failure`, or has no steps array, so no shape to judge). An
 # invalid job keeps its row: it must still count against the other jobs of its
-# name. Returns non-zero when stdin is not JSON objects.
+# name. Returns non-zero, with no rows, when stdin is not JSON objects with a
+# string name, or a failed job's steps array holds a non-object. The listing is
+# slurped and checked whole first: on a stream jq carries on past an object
+# that raised, so the order of the jobs would decide the verdict.
 infra_failed_job_table() {
-	jq -r "select(.conclusion | ${INFRA_LOGGED_JOB_JQ})"'
+	jq -rs 'if all(.[]; type == "object" and (.name | type) == "string"
+			and (if .conclusion == "failure" and (.steps | type) == "array"
+				then all(.steps[]; type == "object") else true end))
+		then .[] else error("malformed job listing") end
+		| select(.conclusion | '"${INFRA_LOGGED_JOB_JQ}"')
 		| if .conclusion == "failure" and (.steps | type) == "array" then
 			(.steps | sort_by(.number)) as $s
 			| ([$s[] | select(.conclusion == "failure")][0]) as $f

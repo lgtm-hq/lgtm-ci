@@ -86,9 +86,14 @@ exec </dev/null
 # unlocalisable from the log alone; this line makes "the script never started"
 # distinguishable from "the script started and stopped somewhere". Written with
 # a raw printf because log.sh is not sourced yet, and to stderr because bash
-# writes builtin output straight through without buffering it.
+# writes builtin output straight through without buffering it. Only digits are
+# echoed: any other value could carry a runner command into the log.
+startup_run="${RUN_ID:-<unset>}"
+startup_attempt="${RUN_ATTEMPT:-<unset>}"
+[[ -z "${RUN_ID:-}" || "$RUN_ID" =~ ^[0-9]+$ ]] || startup_run="<invalid>"
+[[ -z "${RUN_ATTEMPT:-}" || "$RUN_ATTEMPT" =~ ^[0-9]+$ ]] || startup_attempt="<invalid>"
 printf '[INFO] rerun-on-infra-failure: starting (run=%s attempt=%s)\n' \
-	"${RUN_ID:-<unset>}" "${RUN_ATTEMPT:-<unset>}" >&2
+	"$startup_run" "$startup_attempt" >&2
 
 : "${RUN_ID:?RUN_ID is required}"
 : "${RUN_ATTEMPT:?RUN_ATTEMPT is required}"
