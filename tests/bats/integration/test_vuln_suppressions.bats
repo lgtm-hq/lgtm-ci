@@ -960,6 +960,9 @@ EOF
 	run grep -F "pr close 42 " "$MOCK_GH_LOG"
 	assert_success
 	grep -qxF "refs/heads/chore/remove-stale-vulns-20261123141240-45191667697-1-22370" "$MOCK_DELETED_REFS"
+	# Two branches deleted, the repository's node ID looked up once.
+	run grep -c -- "--jq .node_id" "$MOCK_GH_LOG"
+	assert_output "1"
 	# Neither an unrelated PR nor one from a fork is touched.
 	run grep -E "^pr close (43|44) " "$MOCK_GH_LOG"
 	assert_failure
@@ -1173,6 +1176,49 @@ setup_closable_cleanup_pr() {
 	assert_success
 	assert_output --partial "[WARN] Could not delete branch chore/vuln-suppression-cleanup of the closed PR #7"
 	refute_output --partial "it was kept"
+}
+
+@test "vuln-suppressions: a branch that did not exist when checked is not deleted (#2044)" {
+	setup_closable_cleanup_pr
+	unset MOCK_CLEANUP_BRANCH_HEAD
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #7"
+	refute_output --partial "Could not delete branch"
+	run grep -E -- "updateRefs|--jq \.node_id|-X DELETE" "$MOCK_GH_LOG"
+	assert_failure
+}
+
+@test "vuln-suppressions: a failed or null node ID lookup deletes nothing (#2044)" {
+	setup_closable_cleanup_pr
+	local node_id
+	for node_id in fail null; do
+		export MOCK_NODE_ID="$node_id"
+		: >"$MOCK_GH_LOG"
+
+		run_check_script
+		assert_success
+		assert_output --partial "[WARN] Could not delete branch chore/vuln-suppression-cleanup of the closed PR #7"
+		grep -qF -- "--jq .node_id" "$MOCK_GH_LOG"
+		run grep -E -- "updateRefs|-X DELETE" "$MOCK_GH_LOG"
+		assert_failure
+	done
+}
+
+@test "vuln-suppressions: a legacy branch pushed to before the delete is kept (#2044)" {
+	setup_suppression_repo
+	delete_suppression_file
+	mock_gh_for_cleanup_pr
+	mock_open_prs "40:chore/remove-stale-vulns-20261123141240-1-1-1"
+	export MOCK_PUSH_ON_CLOSE="3333333333333333333333333333333333333333"
+
+	run_check_script
+	assert_success
+	assert_output --partial "Closed cleanup PR #40"
+	assert_output --partial "::warning::Branch chore/remove-stale-vulns-20261123141240-1-1-1 of the closed PR #40 moved after it was checked, so it was kept"
+	grep -qF -- "-f before=${MOCK_LEGACY_BRANCH_HEAD} " "$MOCK_GH_LOG"
+	[ ! -s "$MOCK_DELETED_REFS" ]
 }
 
 @test "vuln-suppressions: a deleted file leaves a PR with a person's commits open (#1940)" {

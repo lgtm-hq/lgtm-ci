@@ -124,7 +124,8 @@ BASE_SHA="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 #   - api .../contents/<path>: blob SHA of HEAD:<path> in the checkout (HTTP
 #     404 when it has none), MOCK_CONTENTS_SHA when set, or a failure printing
 #     MOCK_CONTENTS_ERROR
-#   - api repos/<repo> --jq .node_id: a repository node ID
+#   - api repos/<repo> --jq .node_id: a repository node ID, or MOCK_NODE_ID
+#     when set ("fail" fails)
 #   - api .../branches/chore/remove-stale-vulns-*: MOCK_LEGACY_BRANCH_HEAD
 #     (default: 40 times "9")
 #   - pr close with MOCK_PUSH_ON_CLOSE=<sha>: someone pushes <sha> right after,
@@ -276,7 +277,8 @@ case "$args" in
 	exit 0
 	;;
 *"--jq .node_id"*)
-	echo "R_test"
+	[[ "${MOCK_NODE_ID:-}" != "fail" ]] || exit 1
+	echo "${MOCK_NODE_ID:-R_test}"
 	exit 0
 	;;
 *"/branches/chore/remove-stale-vulns-"*)

@@ -14,8 +14,9 @@
 # link to the current one, and its branch deleted unless it gained a commit
 # after it was checked (#2044). When nothing on the default branch is stale
 # any more (removed by hand, the file deleted, or needed again), the open
-# cleanup PRs are closed instead. The title gives the count and the IDs; the body has one row per advisory (link, package, locked
-# versions, why it is stale with evidence, the original reason), built by
+# cleanup PRs are closed instead. The title gives the count and the IDs; the
+# body has one row per advisory (link, package, locked versions, why it is
+# stale with evidence, the original reason), built by
 # describe_stale_suppressions.py from the OSV record and an osv-scanner
 # --all-packages inventory.
 #
@@ -225,7 +226,8 @@ list_cleanup_prs() {
 # and its message carries this line.
 BOT_COMMIT_MARKER="Detected by the weekly vuln-suppression-check workflow."
 # The head branch_is_rewritable saw, or "none" for a branch that does not
-# exist; the reset is refused if the branch has moved away from it since.
+# exist; the reset, or the delete of a closed PR's branch, is refused if the
+# branch has moved away from it since.
 BRANCH_HEAD_SEEN=""
 
 # Status 0 when <branch> may be rewritten or deleted: it does not exist, or
@@ -236,7 +238,7 @@ BRANCH_HEAD_SEEN=""
 # so it may carry edits or a conflict resolution), a merge that brings in
 # branch-only work, a second bot commit, a comparison too long to list, or a
 # lookup that fails gives status 1. The comparison is pinned to the head
-# read first, which BRANCH_HEAD_SEEN keeps for the reset.
+# read first, which BRANCH_HEAD_SEEN keeps for the reset or the delete.
 branch_is_rewritable() {
 	local base="$1" branch="$2" err head others
 	BRANCH_HEAD_SEEN=""
@@ -301,14 +303,20 @@ branch_has_no_other_open_prs() {
 # Delete <branch> only while it still points at <sha>. The REST ref delete is
 # unconditional; updateRefs compares beforeOid and deletes in one step, so a
 # commit pushed after the check is never dropped (#2044). It goes through gh
-# with GH_TOKEN: the checkout keeps no git credentials.
+# with GH_TOKEN: the checkout keeps no git credentials. The repository's node
+# ID is looked up by the run's first delete and kept in REPO_NODE_ID.
+REPO_NODE_ID=""
 delete_branch_at() {
 	local branch="$1" sha="$2" repo_id
-	repo_id=$(run_guarded gh api "repos/${REPO}" --jq '.node_id') || return 1
+	if [[ -z "$REPO_NODE_ID" ]]; then
+		repo_id=$(run_guarded gh api "repos/${REPO}" --jq '.node_id') || return 1
+		[[ -n "$repo_id" && "$repo_id" != null ]] || return 1
+		REPO_NODE_ID="$repo_id"
+	fi
 	# shellcheck disable=SC2016 # GraphQL variables, not shell
 	run_guarded gh api graphql \
 		-f query='mutation($repo: ID!, $name: GitRefname!, $before: GitObjectID!, $after: GitObjectID!) { updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, beforeOid: $before, afterOid: $after}]}) { clientMutationId } }' \
-		-f repo="$repo_id" -f name="refs/heads/${branch}" -f before="$sha" \
+		-f repo="$REPO_NODE_ID" -f name="refs/heads/${branch}" -f before="$sha" \
 		-f after=0000000000000000000000000000000000000000 >/dev/null
 }
 
@@ -355,7 +363,7 @@ close_cleanup_prs() {
 		if ! delete_branch_at "$head" "$checked_sha"; then
 			# The refusal does not say why, so the head is read again.
 			now=$(gh api "repos/${REPO}/branches/${head}" --jq '.commit.sha' 2>/dev/null) || now=""
-			if [[ -n "$now" && "$now" != "$checked_sha" ]]; then
+			if [[ "$now" =~ ^[0-9a-f]{40}$ && "$now" != "$checked_sha" ]]; then
 				github_annotation "::warning::Branch ${head} of the closed PR #${number} moved after it was checked, so it was kept; review its new commits"
 			else
 				log_plain "[WARN] Could not delete branch ${head} of the closed PR #${number}"
