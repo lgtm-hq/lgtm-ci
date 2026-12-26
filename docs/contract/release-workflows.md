@@ -16,6 +16,27 @@ tag outside the commit's history, or either commit resolving to another or no
 version, fails the job. With `skip-if-unchanged: true`, an existing tag still
 skips the tagging step before any of these checks.
 
+**Version in the subject.** With `version-source: commit` (and for the `version`
+input), `X.Y.Z` must end the subject or be followed by whitespace. A suffixed
+version such as `1.2.3-rc.1` or `1.2.3+build` fails the job; it is never
+truncated to `1.2.3`.
+
+**Floating tag.** Release precedence is SemVer 2.0.0
+(`1.3.0-rc.1` < `1.3.0-rc.2` < `1.3.0`), judged against the release tags of the
+same prefix and major:
+
+| Release being tagged | The floating major tag stays where it is when         |
+| -------------------- | ----------------------------------------------------- |
+| stable               | a newer stable release exists                         |
+| prerelease           | any stable release exists, or a newer prerelease does |
+
+The job then adds a notice and still succeeds, as on a re-run of an older tagged
+commit. Prereleases never hold back a stable release: a stable release moves the
+floating tag off a prerelease even when that prerelease has the higher version.
+Apart from that case, the floating tag does not move backwards between release
+tags. A re-run uses the scripts its original run was pinned to, so runs from
+before this check are not covered.
+
 `reusable-release-auto-tag` uses **two** lgtm-ci checkouts:
 
 1. **Bootstrap tooling** (before the GitHub App token) — sparse-checkout

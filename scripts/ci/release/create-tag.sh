@@ -53,7 +53,7 @@ TAG_NAME="${TAG_PREFIX}${CLEAN_VERSION}"
 
 # Print the version VERSION_SOURCE resolves at a commit, or fail.
 version_at_commit() {
-	local commit="$1" subject manifest resolved rest status=0
+	local commit="$1" subject manifest resolved status=0
 	case "$VERSION_SOURCE" in
 	cargo)
 		manifest=$(mktemp)
@@ -68,12 +68,6 @@ version_at_commit() {
 		[[ -n "$subject" ]] || return 1
 		resolved=$(env -u GITHUB_OUTPUT COMMIT_MESSAGE="$subject" \
 			"$RELEASE_SCRIPT_DIR/extract-version-from-commit.sh" | sed -n 's/^version=//p') || return 1
-		# The resolver truncates a longer version (1.2.3-rc.1, 1.2.3.1, 1.2.3rc1),
-		# so the match must end the subject or be followed by whitespace.
-		rest="${subject#"chore(release): version ${resolved}"}"
-		[[ "$rest" != "$subject" ]] ||
-			rest="${subject#"chore(release): prepare v${resolved}"}"
-		[[ -z "$rest" || "$rest" == [[:space:]]* ]] || return 1
 		;;
 	*) return 1 ;;
 	esac
