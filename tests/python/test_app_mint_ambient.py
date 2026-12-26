@@ -769,6 +769,7 @@ def test_printed_diagnostics_hold_no_runner_command(  # pylint: disable=too-many
     assert_that(status).is_equal_to(1)
     printed = capsys.readouterr().err
     assert_that(printed).contains("#%23[" if "##[" in text else "%0")
-    assert_that(printed).does_not_contain("##[", "\r")
+    assert_that(printed).does_not_contain("##[")
+    assert_that(printed).does_not_contain("\r")
     for line in printed.rstrip("\n").split("\n")[1:]:
         assert_that(line).starts_with("  - ")
