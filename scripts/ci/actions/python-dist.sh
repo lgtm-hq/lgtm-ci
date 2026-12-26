@@ -3,8 +3,8 @@
 # Purpose: Build and upload Python packages to PyPI (STEP dispatch)
 #
 # Environment variables:
-#   STEP: preflight | validate | build | validate-dist | extract-dist-metadata |
-#         set-published | summary
+#   STEP: preflight | validate | build | select-dist | validate-dist |
+#         extract-dist-metadata | set-published | summary
 #   WORKING_DIRECTORY: Directory containing the package (default: .)
 #   VERIFY_TAG_VERSION: Verify git tag matches pyproject.toml version
 #   ENSURE_TAG_ON_DEFAULT_BRANCH: Verify tagged commit is on the default branch
@@ -16,6 +16,9 @@
 #   PUBLISHED: Whether the package was published
 #   VALIDATE_STRICT: When true, fail validate-dist if twine/uv cannot run twine check
 #   SIGNER_WORKFLOW: verify-attestations signer; empty means the build reusable
+#   ONLY_FILES: select-dist JSON array of {filename, sha256} objects to stage
+#   SELECTED_DIST_DIR: validate-dist, verify-attestations and
+#     extract-dist-metadata read this directory (default: dist)
 set -euo pipefail
 
 : "${STEP:?STEP is required}"
@@ -95,8 +98,24 @@ _resolve_signer_workflow() {
 	printf '%s\n' "$signer"
 }
 
+# Print the ONLY_FILES entries of $1 as sha256<TAB>filename lines; fail unless
+# it is one non-empty array of {filename, sha256} with no filename twice. \z,
+# not $: jq's $ also matches before a trailing newline. "!" is the PEP 440
+# epoch (1!2.3.4), which the recovery planner lists too.
+_selected_dist_entries() {
+	jq -ers 'if length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
+			type == "object"
+			and (.filename | type == "string"
+				and test("\\A[A-Za-z0-9][A-Za-z0-9._+!-]*[.](whl|tar[.]gz|zip)\\z"))
+			and (.sha256 | type == "string" and test("\\A[0-9a-fA-F]{64}\\z")))
+			and (map(.filename) | length == (unique | length)))
+		then .[0][] | [(.sha256 | ascii_downcase), .filename] | @tsv
+		else error("invalid") end' <<<"$1" 2>/dev/null
+}
+
 _validate_working_directory "$WORKING_DIRECTORY"
 cd "$WORKING_DIRECTORY"
+DIST_DIR="${SELECTED_DIST_DIR:-dist}"
 
 # Prefix a path relative to the current working directory with OUTPUT_PREFIX
 # (the caller's working-directory input, which the step already cd'ed into)
@@ -275,16 +294,51 @@ build)
 	set_github_output "name" "$name"
 	;;
 
+select-dist)
+	# Release recovery uploads the files PyPI lacks and nothing else (#1938).
+	# They are copied into a new directory, so dist/ keeps every file and
+	# nothing already in the workspace can join the upload. The digest is
+	# checked on the copy, the bytes that are uploaded. dist-dir is set last:
+	# any failure above it selects nothing.
+	if [[ -L "dist" || ! -d "dist" ]]; then
+		die "dist/ directory not found"
+	fi
+	entries="$(_selected_dist_entries "${ONLY_FILES:-}")" ||
+		die "ONLY_FILES must be a non-empty JSON array of {filename, sha256} objects, each distribution filename once"
+	staged_dir="$(mktemp -d ".lgtm-ci-selected-dist.XXXXXX")" || die "cannot create the staging directory"
+	# The upload action's container may run as another user.
+	chmod 755 "$staged_dir"
+	count=0
+	while IFS=$'\t' read -r expected name; do
+		if [[ -L "dist/${name}" ]]; then
+			die "'${name}' is a symbolic link; refusing to upload it"
+		fi
+		[[ -f "dist/${name}" ]] || die "the artifact has no regular file '${name}'"
+		# -P copies a link swapped in since the check as a link, caught below.
+		cp -P "dist/${name}" "${staged_dir}/${name}" || die "cannot stage '${name}'"
+		if [[ -L "${staged_dir}/${name}" || ! -f "${staged_dir}/${name}" ]]; then
+			die "the staged '${name}' is not a regular file"
+		fi
+		actual="$(file_sha256 "${staged_dir}/${name}")" || die "cannot hash '${name}'"
+		if [[ "$actual" != "$expected" ]]; then
+			die "sha256 mismatch for '${name}': planned ${expected}, artifact ${actual}"
+		fi
+		count=$((count + 1))
+	done <<<"$entries"
+	log_success "Staged ${count} file(s) with the planned digests in ${staged_dir}/"
+	set_github_output "dist-dir" "$staged_dir"
+	;;
+
 validate-dist)
 	log_info "Validating distribution files..."
 
-	if [[ ! -d "dist" ]]; then
-		die "dist/ directory not found"
+	if [[ ! -d "$DIST_DIR" ]]; then
+		die "${DIST_DIR}/ directory not found"
 	fi
 
 	# validate_pypi_package runs twine when available, or provisions it via
 	# `uv run --with twine twine check` (no `uv pip install --system` — PEP 668).
-	if validate_pypi_package "dist"; then
+	if validate_pypi_package "$DIST_DIR"; then
 		log_success "Distribution validation passed"
 	else
 		die "Distribution validation failed"
@@ -340,15 +394,15 @@ verify-attestations)
 	# (release-security policy, section 2). Fails closed: a missing gh, a
 	# missing attestation or a signer mismatch all stop the job.
 	: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-	if [[ ! -d "dist" ]]; then
-		die "dist/ directory not found"
+	if [[ ! -d "$DIST_DIR" ]]; then
+		die "${DIST_DIR}/ directory not found"
 	fi
 	if ! command -v gh >/dev/null 2>&1; then
 		die "gh is required to verify attestations"
 	fi
-	mapfile -t dist_files < <(find dist -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' -o -name '*.zip' \) | sort)
+	mapfile -t dist_files < <(find "$DIST_DIR" -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' -o -name '*.zip' \) | sort)
 	if ((${#dist_files[@]} == 0)); then
-		die "No distribution files in dist/ to verify"
+		die "No distribution files in ${DIST_DIR}/ to verify"
 	fi
 	signer_workflow="$(_resolve_signer_workflow "${SIGNER_WORKFLOW:-}" "$GITHUB_REPOSITORY")" || exit 1
 	# --repo binds the attestation to the caller (its source repository);
@@ -385,8 +439,8 @@ extract-dist-metadata)
 		name=$(extract_pypi_name ".") || true
 	fi
 
-	if [[ (-z "$name" || -z "$version") && -d "dist" ]]; then
-		wheel_file=$(find dist -name "*.whl" -print -quit 2>/dev/null || true)
+	if [[ (-z "$name" || -z "$version") && -d "$DIST_DIR" ]]; then
+		wheel_file=$(find "$DIST_DIR" -name "*.whl" -print -quit 2>/dev/null || true)
 		if [[ -n "$wheel_file" ]]; then
 			wheel_basename=$(basename "$wheel_file")
 			wheel_name="${wheel_basename%%-*}"
@@ -395,7 +449,7 @@ extract-dist-metadata)
 			name="${name:-${wheel_name//_/-}}"
 			version="${version:-$wheel_version}"
 		else
-			sdist_file=$(find dist \( -name "*.tar.gz" -o -name "*.zip" \) -print -quit 2>/dev/null || true)
+			sdist_file=$(find "$DIST_DIR" \( -name "*.tar.gz" -o -name "*.zip" \) -print -quit 2>/dev/null || true)
 			if [[ -n "$sdist_file" ]]; then
 				sdist_basename=$(basename "$sdist_file")
 				sdist_basename="${sdist_basename%.tar.gz}"

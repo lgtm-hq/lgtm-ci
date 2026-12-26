@@ -1082,6 +1082,8 @@ jobs:
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 15
     permissions:
+      # `gh attestation verify` in a private repository
+      attestations: read
       contents: write
     env:
       # lgtm-ci-inline:begin tooling-app-flags

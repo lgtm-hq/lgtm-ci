@@ -109,8 +109,13 @@ verify_file() {
 	}
 	local expected
 	# Exact string match on the path (no regex): the hash is $1, the rest of
-	# the line is the path. Last entry wins on duplicates.
-	expected="$(awk -v p="$rel" '{ h = $1; $1 = ""; sub(/^[[:space:]]+/, ""); if ($0 == p) print h }' "$manifest" | tail -1)"
+	# the line is the path.
+	expected="$(awk -v p="$rel" '{ h = $1; $1 = ""; sub(/^[[:space:]]+/, ""); if ($0 == p) print h }' "$manifest")"
+	if [[ "$expected" == *$'\n'* ]]; then
+		echo "ERROR: the manifest lists '$rel' more than once" >&2
+		failures=$((failures + 1))
+		return 0
+	fi
 	if [[ -z "$expected" ]]; then
 		echo "ERROR: no manifest entry for '$rel'" >&2
 		failures=$((failures + 1))
@@ -160,10 +165,16 @@ verify_file() {
 
 if [[ "$FILES" == "[]" ]]; then
 	# Verify every manifest entry: the conservative default for a recovery.
-	while IFS= read -r line; do
-		[[ -n "$line" ]] || continue
+	# || -n: the last entry counts without a trailing newline too.
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		[[ -n "${line//[[:space:]]/}" ]] || continue
 		rel="$(printf '%s\n' "$line" | awk '{ $1 = ""; sub(/^[[:space:]]+/, ""); print }')"
-		[[ -n "$rel" ]] && verify_file "$rel"
+		if [[ -z "$rel" ]]; then
+			echo "ERROR: the manifest has a line that names no file" >&2
+			failures=$((failures + 1))
+			continue
+		fi
+		verify_file "$rel"
 	done <"$manifest"
 else
 	while IFS= read -r pattern; do

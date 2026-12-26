@@ -39,7 +39,9 @@ name: Reusable Release Recovery
 #   record   — always(): records the outcome on the release-failure issue the
 #              notifier (#964) opened; closes it only when the run was live
 #              and every detected-missing channel was resumed (a dry run or
-#              an unresumable channel — PyPI, Docker — keeps it open).
+#              an unresumable channel keeps it open).
+#   PyPI     — never uploaded here: the caller runs the plan stage, then its
+#              own resume-pypi job, then this workflow (#1938, #269).
 #
 # Consumers wrap this in a `workflow_dispatch` entry workflow (see
 # examples/release-recover.yml); the entry file is what npm trusted
@@ -79,10 +81,29 @@ name: Reusable Release Recovery
         default: true
       # --- channel configuration (a channel without config is not applicable)
       pypi-package:
-        description: PyPI project name for the detection probe (detect only; PyPI cannot be resumed)
+        description: >-
+          PyPI project name(s), comma or space separated or a JSON array. With
+          pypi-artifact-name set, missing files are reported as resumable;
+          this workflow never uploads them (Trusted Publishing needs the
+          caller-level resume-pypi job, see examples/release-recover.yml)
         required: false
         type: string
         default: ""
+      pypi-artifact-name:
+        description: >-
+          Source-run artifact holding every file uploaded to PyPI and their
+          checksums manifest. Opts in to the file-level PyPI comparison;
+          release-artifact-name alone never does
+        required: false
+        type: string
+        default: ""
+      pypi-checksums-file:
+        description: >-
+          SHA256SUMS manifest inside the PyPI artifact (written by
+          reusable-build-python-dist.yml)
+        required: false
+        type: string
+        default: SHA256SUMS
       npm-package:
         description: npm meta package name for the detection probe
         required: false
@@ -329,6 +350,7 @@ jobs:
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
       actions: read
+      attestations: read
       contents: read
     with:
       tag: ${{ inputs.tag }}
@@ -336,6 +358,8 @@ jobs:
       source-workflow: ${{ inputs.source-workflow }}
       channels: ${{ inputs.channels }}
       pypi-package: ${{ inputs.pypi-package }}
+      pypi-artifact-name: ${{ inputs.pypi-artifact-name }}
+      pypi-checksums-file: ${{ inputs.pypi-checksums-file }}
       npm-package: ${{ inputs.npm-package }}
       npm-artifact-name: ${{ inputs.npm-artifact-name }}
       npm-packages-dir: ${{ inputs.npm-packages-dir }}

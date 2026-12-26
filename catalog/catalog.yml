@@ -782,7 +782,8 @@ entries:
     prerequisites:
       - "Grant the caller job every scope listed under Permissions, also for `dry-run: true`:
           GitHub validates the union statically. A dry run that needs no write scope can call
-          `reusable-release-recover-plan` with `actions: read` and `contents: read` (#1081)"
+          `reusable-release-recover-plan` with `actions: read`, `attestations: read` and
+          `contents: read` (#1081)"
     limitations:
       - "Since #1081 the checks are nested one level deeper (`Plan / …`, `Resume / …`); required-check
           contexts naming the old paths must be updated (migration notes)"
@@ -804,6 +805,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37873426577
     permissions:
       actions: read
+      attestations: read
       contents: read
     runners: [ubuntu-26.04]
     package-managers: []

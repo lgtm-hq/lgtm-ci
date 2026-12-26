@@ -114,7 +114,23 @@ sys.exit(1 if errors else 0)
 	run python3 "${PROJECT_ROOT}/scripts/ci/docs/validate-caller-permissions.py" \
 		--union reusable-release-recover-plan.yml
 	assert_output "actions: read
+attestations: read
 contents: read"
+}
+
+@test "reusable-release-recover: every job that verifies attestations may read them (#1938)" {
+	# A private repository refuses \`gh attestation verify\` without the scope;
+	# write includes read.
+	local spec
+	for spec in "resolve $PLAN" "plan $WORKFLOW" "resume-github-release $RESUME" \
+		"pypi-plan $EXAMPLE" "resume-pypi $EXAMPLE"; do
+		run job_block "${spec%% *}" "${spec#* }"
+		assert_line "      attestations: read"
+	done
+	for spec in "resume-npm $RESUME" "recover $EXAMPLE"; do
+		run job_block "${spec%% *}" "${spec#* }"
+		assert_line "      attestations: write"
+	done
 }
 
 @test "reusable-release-recover: detection gets the verified release manifest and the record stage the closure inputs" {
@@ -127,6 +143,20 @@ contents: read"
 	assert_line "          UNRESUMABLE_SET: \${{ inputs.unresumable }}"
 	assert_line "          RESOLVE_RESULT: \${{ inputs.resolve-result }}"
 	assert_line "          DRY_RUN: \${{ inputs.dry-run == true && '1' || '0' }}"
+}
+
+@test "reusable-release-recover: only pypi-artifact-name opts in to the file comparison (#1938)" {
+	run job_block resolve "$PLAN"
+	assert_line "          PYPI_MANIFEST: \${{ inputs.pypi-artifact-name != '' && format('recovery-artifacts/pypi/{0}', inputs.pypi-checksums-file) || '' }}"
+	assert_line "          PYPI_ARTIFACT: \${{ inputs.pypi-artifact-name }}"
+	run step_block_in_job resolve "Verify the original PyPI artifacts" "$PLAN"
+	assert_line "        if: inputs.pypi-artifact-name != ''"
+	assert_line "          ARTIFACTS_DIR: recovery-artifacts/pypi"
+	assert_line "          CHECKSUMS_FILE: \${{ inputs.pypi-checksums-file }}"
+	assert_line "          SIGNER_WORKFLOW: \${{ inputs.signer-workflow }}"
+	assert_output --partial "verify-recovery-artifacts.sh"
+	# The published-asset comparison belongs to the GitHub Release only.
+	refute_output --partial "RELEASE_TAG"
 }
 
 @test "reusable-release-recover: dry-run boundary stops before any resume job" {
@@ -283,6 +313,28 @@ contents: read"
 	assert_success
 	run grep -F "homebrew-dispatch-token: \${{ secrets.HOMEBREW_DISPATCH_TOKEN }}" "$EXAMPLE"
 	assert_success
+}
+
+@test "example release-recover: resumes PyPI at caller level, then probes again (#1938)" {
+	run job_block resume-pypi "$EXAMPLE"
+	assert_line "    needs: [pypi-plan]"
+	assert_line "    environment: pypi"
+	assert_line "          run-id: \${{ inputs.source-run-id }}"
+	assert_line "          only-files: \${{ needs.pypi-plan.outputs.pypi-missing-files || '[]' }}"
+	# The reusable's own output is never empty either, for a caller without it.
+	run grep -F "value: \${{ jobs.resolve.outputs.pypi-missing-files || '[]' }}" "$PLAN"
+	assert_success
+	run job_block resume-pypi "$EXAMPLE"
+	assert_line "          require-attestation: \"true\""
+	assert_line "          skip-existing: true"
+	assert_output --partial "!inputs.dry-run"
+	run job_block pypi-plan "$EXAMPLE"
+	assert_line "    if: \${{ !inputs.dry-run }}"
+	assert_line "      pypi-artifact-name: python-dist"
+	run job_block recover "$EXAMPLE"
+	assert_line "      pypi-artifact-name: python-dist"
+	assert_line "    needs: [pypi-plan, resume-pypi]"
+	assert_line "    if: \${{ !cancelled() }}"
 }
 
 @test "reusable-release-recover: the Homebrew re-dispatch uses the declared cross-repo secret" {

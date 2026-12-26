@@ -2,7 +2,8 @@
 # source run, download and verify the original artifacts (checksums,
 # provenance attestations, equality with already-published assets) and
 # detect which channels are missing. Nothing is published and no issue is
-# written, so the caller grants actions: read and contents: read only.
+# written, so the caller grants only actions: read, attestations: read and
+# contents: read.
 #
 # reusable-release-recover.yml calls this file as its first stage (formerly
 # its `resolve` job) and then the internal reusable-release-recover-resume.yml
@@ -40,10 +41,29 @@ name: Reusable Release Recovery (plan)
         default: "auto"
       # --- channel configuration (a channel without config is not applicable)
       pypi-package:
-        description: PyPI project name for the detection probe (detect only; PyPI cannot be resumed)
+        description: >-
+          PyPI project name(s), comma or space separated or a JSON array. With
+          pypi-artifact-name set, each attested distribution is compared
+          with PyPI and only missing files are reported as resumable (by the
+          caller's resume-pypi job); without it only presence is probed
         required: false
         type: string
         default: ""
+      pypi-artifact-name:
+        description: >-
+          Source-run artifact holding every file uploaded to PyPI and their
+          checksums manifest. Opts in to the file-level PyPI comparison;
+          release-artifact-name alone never does
+        required: false
+        type: string
+        default: ""
+      pypi-checksums-file:
+        description: >-
+          SHA256SUMS manifest inside the PyPI artifact (written by
+          reusable-build-python-dist.yml)
+        required: false
+        type: string
+        default: SHA256SUMS
       npm-package:
         description: npm meta package name for the detection probe
         required: false
@@ -197,6 +217,12 @@ name: Reusable Release Recovery (plan)
       unresumable:
         description: JSON array of missing channels no resume job can repair
         value: ${{ jobs.resolve.outputs.unresumable }}
+      pypi-missing-files:
+        description: >-
+          JSON array of the attested distributions PyPI lacks, as
+          {filename, sha256} objects, for the caller's resume-pypi job; [] when
+          there is nothing to upload
+        value: ${{ jobs.resolve.outputs.pypi-missing-files || '[]' }}
 
 permissions:
   contents: read
@@ -300,13 +326,16 @@ jobs:
     permissions:
       # Read the source run and download its artifacts
       actions: read
-      # Read repo context and release assets; `gh attestation verify` reads
-      # the attestations API with this token (no OIDC token is minted)
+      # Read repo context and release assets
       contents: read
+      # `gh attestation verify` reads the attestations API with this token
+      # (no OIDC token is minted); a private repository needs the scope
+      attestations: read
     outputs:
       missing: ${{ steps.detect.outputs.missing }}
       missing-count: ${{ steps.detect.outputs.missing_count }}
       unresumable: ${{ steps.detect.outputs.unresumable }}
+      pypi-missing-files: ${{ steps.detect.outputs.pypi_missing_files }}
     env:
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
@@ -768,7 +797,9 @@ jobs:
       # The original artifacts ARE the recovery source; download them here so
       # every later stage verifies the same bytes.
       - name: Download original run artifacts
-        if: inputs.npm-artifact-name != '' || inputs.release-artifact-name != ''
+        if: >-
+          inputs.npm-artifact-name != '' || inputs.release-artifact-name != ''
+          || inputs.pypi-artifact-name != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -776,6 +807,7 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.source-run-id }}
           NPM_ARTIFACT: ${{ inputs.npm-artifact-name }}
           RELEASE_ARTIFACT: ${{ inputs.release-artifact-name }}
+          PYPI_ARTIFACT: ${{ inputs.pypi-artifact-name }}
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/recover/download-artifacts.sh
       # Gate 2: downloaded artifacts must match their manifest and their
@@ -787,6 +819,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS_DIR: recovery-artifacts/npm/${{ inputs.npm-packages-dir }}
           CHECKSUMS_FILE: ${{ inputs.npm-checksums-file }}
+          SIGNER_REPO: ${{ inputs.signer-repo }}
+          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
+        run: >-
+          .lgtm-ci-tooling/scripts/ci/release/recover/verify-recovery-artifacts.sh
+      - name: Verify the original PyPI artifacts
+        if: inputs.pypi-artifact-name != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACTS_DIR: recovery-artifacts/pypi
+          CHECKSUMS_FILE: ${{ inputs.pypi-checksums-file }}
           SIGNER_REPO: ${{ inputs.signer-repo }}
           SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
         run: >-
@@ -818,6 +861,8 @@ jobs:
           TAG: ${{ inputs.tag }}
           CHANNELS: ${{ inputs.channels }}
           PYPI_PACKAGE: ${{ inputs.pypi-package }}
+          # yamllint disable-line rule:line-length
+          PYPI_MANIFEST: ${{ inputs.pypi-artifact-name != '' && format('recovery-artifacts/pypi/{0}', inputs.pypi-checksums-file) || '' }}
           NPM_PACKAGE: ${{ inputs.npm-package }}
           # yamllint disable-line rule:line-length
           RELEASE_MANIFEST: ${{ inputs.release-artifact-name != '' && format('recovery-artifacts/release/{0}', inputs.release-checksums-file) || '' }}

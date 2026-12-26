@@ -7,9 +7,10 @@
 #      and stdout, and
 #   2. the missing set as a JSON array (to $GITHUB_OUTPUT when set), which
 #      gates the per-channel resume jobs, plus the unresumable set (missing
-#      channels no resume job can repair: PyPI by policy, Docker for now) so
-#      the record stage never closes an incident that still has work left.
-#      A dry run stops here by design: detection changes nothing.
+#      channels no resume can repair: Docker for now, PyPI when its files
+#      cannot be compared) so the record stage never closes an incident that
+#      still has work left. A dry run stops here by design: detection changes
+#      nothing.
 #
 # A channel is probed only when its configuration inputs are present; a
 # channel without configuration is NOT-APPLICABLE, never "missing" — a
@@ -20,15 +21,23 @@
 # partial (resumed), and a published asset whose digest differs from the
 # attested artifact is MISMATCH — tier three, and this script exits 1.
 #
-# PyPI is special by policy: a version is burned on the first upload, so
-# PyPI is reported DONE or MISSING (tier three); it is never a resume target.
+# PyPI never accepts a filename twice, but takes new files for a version
+# (#1938). With PYPI_MANIFEST, pypi_files.py compares every attested
+# distribution with PyPI: only missing files is resumable (by the caller's
+# resume-pypi job, never here: Trusted Publishing runs at caller level), a
+# differing digest is MISMATCH, an unreadable answer is UNKNOWN. Without it
+# only the version's presence is probed and nothing is resumable; the release
+# manifest is never used instead, since it may list no Python file at all.
 #
 # Environment:
 #   TAG            Release tag, e.g. v1.2.3 (required)
 #   VERSION        Version without the leading v (default: TAG stripped of v)
 #   CHANNELS       Comma/JSON list to restrict probing (default: auto = all
 #                  channels with configuration)
-#   PYPI_PACKAGE   PyPI project name; empty skips the PyPI probe
+#   PYPI_PACKAGE   PyPI project name(s), comma or space separated or a JSON
+#                  array; empty skips the PyPI probe
+#   PYPI_MANIFEST  SHA256SUMS manifest of the verified PyPI artifact; empty
+#                  probes only whether the version is present
 #   NPM_PACKAGE    npm package name (the meta package); empty skips npm
 #   RELEASE_MANIFEST  SHA256SUMS manifest of the verified release artifacts;
 #                  empty skips the GitHub Release probe (not applicable)
@@ -37,7 +46,9 @@
 #   TAP_FORMULA    Formula name in the tap
 #   GH_CMD / NPM_CMD / CRANE_CMD  binary overrides (gh/npm/crane)
 #   GITHUB_REPOSITORY, GH_TOKEN  for the GitHub Release probe
-#   GITHUB_OUTPUT  missing=<json>, unresumable=<json> written when set
+#   GITHUB_OUTPUT  missing=<json>, unresumable=<json> and
+#                  pypi_missing_files=<json {filename, sha256} objects>
+#                  written when set
 #   GITHUB_STEP_SUMMARY  table appended when set
 
 set -euo pipefail
@@ -50,6 +61,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
 VERSION="${VERSION:-${TAG#v}}"
 CHANNELS="${CHANNELS:-auto}"
 PYPI_PACKAGE="${PYPI_PACKAGE:-}"
+PYPI_MANIFEST="${PYPI_MANIFEST:-}"
 NPM_PACKAGE="${NPM_PACKAGE:-}"
 RELEASE_MANIFEST="${RELEASE_MANIFEST:-}"
 DOCKER_IMAGE="${DOCKER_IMAGE:-}"
@@ -84,15 +96,17 @@ declare -a ROWS=()
 declare -a MISSING=()
 declare -a UNRESUMABLE=()
 mismatch=0
+pypi_missing_files="[]"
 
-# Channels a resume job exists for; a MISSING channel outside this set is
-# unresumable and keeps the incident open.
-RESUMABLE_RE='^(npm|github-release|homebrew)$'
+# Channels a resume job exists for (pypi: in the caller's workflow); a MISSING
+# channel outside this set is unresumable and keeps the incident open.
+RESUMABLE_RE='^(pypi|npm|github-release|homebrew)$'
 
 # A probe is "<channel>|<state>|<detail>" where state is
-# DONE | MISSING | MISMATCH | NOT-APPLICABLE. MISSING rows feed the resume
-# set when a resume job exists, the unresumable set otherwise; MISMATCH is
-# tier three and fails the run after the table is printed.
+# DONE | MISSING | MISMATCH | ABSENT | UNKNOWN | NOT-APPLICABLE. MISSING rows
+# feed the resume set when a resume job exists, the unresumable set otherwise;
+# ABSENT and UNKNOWN are unresumable; MISMATCH is tier three and fails the run
+# after the table is printed.
 record() {
 	local channel="$1" state="$2" detail="$3"
 	ROWS+=("| $channel | $state | $detail |")
@@ -108,7 +122,45 @@ record() {
 		UNRESUMABLE+=("\"$channel\"")
 		mismatch=1
 		;;
+	ABSENT | UNKNOWN)
+		UNRESUMABLE+=("\"$channel\"")
+		;;
 	esac
+}
+
+# One project per line from PYPI_PACKAGE; fails when an entry is no project
+# name or there is none, so a value that names nothing is never complete.
+pypi_projects() {
+	jq -enrR --arg value "$PYPI_PACKAGE" '
+		($value | if test("\\A\\s*\\[") then fromjson else [splits("[\\s,]+") | select(. != "")] end)
+		| if length > 0 and all(.[]; type == "string"
+				and test("\\A[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?\\z"))
+			then .[] else error("invalid") end' 2>/dev/null
+}
+
+# Presence only, for a caller without a PyPI manifest to compare against.
+probe_pypi_version() {
+	local projects project version code
+	local state="DONE" detail="version visible on PyPI (files not compared)"
+	if ! projects="$(pypi_projects)"; then
+		record "pypi" "UNKNOWN" "pypi-package names no valid PyPI project"
+		return 0
+	fi
+	version="$(jq -rn --arg v "$VERSION" '$v | @uri')"
+	while IFS= read -r project; do
+		# -L: PyPI redirects a project name that is not in its normalised form.
+		code="$(curl -sL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 \
+			-o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${project}/${version}/json" 2>/dev/null)" ||
+			code=000
+		if [[ "$code" != "200" ]]; then
+			state="UNKNOWN"
+			# Absent, but nothing names the files a resume would upload.
+			[[ "$code" != "404" ]] || state="ABSENT"
+			detail="${project} not visible on PyPI (HTTP ${code}); configure pypi-artifact-name to compare files and resume"
+			break
+		fi
+	done <<<"$projects"
+	record "pypi" "$state" "$detail"
 }
 
 probe_pypi() {
@@ -116,14 +168,38 @@ probe_pypi() {
 		record "pypi" "NOT-APPLICABLE" "no PYPI_PACKAGE configured"
 		return 0
 	}
-	local code
-	code="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${PYPI_PACKAGE}/${VERSION}/json" 2>/dev/null || echo 000)"
-	if [[ "$code" == "200" ]]; then
-		record "pypi" "DONE" "version visible on PyPI"
-	else
-		# Terminal by policy: a burned version cannot be resumed.
-		record "pypi" "MISSING" "not on PyPI (HTTP ${code}); a PyPI version is burned on first upload — tier three: new patch version"
-	fi
+	[[ -n "$PYPI_MANIFEST" ]] || {
+		probe_pypi_version
+		return 0
+	}
+	local verdict state detail files
+	verdict="$(PYPI_PACKAGE="$PYPI_PACKAGE" VERSION="$VERSION" PYPI_MANIFEST="$PYPI_MANIFEST" \
+		python3 -I "$(dirname "${BASH_SOURCE[0]}")/pypi_files.py")" || verdict=""
+	{
+		read -r state
+		read -r detail
+		read -r files
+	} <<<"$verdict" || true
+	case "${state:-}" in
+	DONE | MISMATCH | UNKNOWN) ;;
+	MISSING)
+		# An empty or malformed list names nothing a resume could upload.
+		if jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
+			type == "object" and (.filename | type == "string" and length > 0)
+			and (.sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z"))))' \
+			<<<"${files:-}" >/dev/null 2>&1; then
+			pypi_missing_files="$files"
+		else
+			state="UNKNOWN"
+			detail="the PyPI comparison listed no usable files; see the log"
+		fi
+		;;
+	*)
+		state="UNKNOWN"
+		detail="the PyPI comparison failed; see the log"
+		;;
+	esac
+	record "pypi" "$state" "$detail"
 }
 
 probe_npm() {
@@ -156,7 +232,8 @@ probe_github_release() {
 	fi
 	local expected_total=0 present=0 absent=() different=()
 	local hash path name pub_digest
-	while IFS= read -r line; do
+	# || -n: the last entry counts without a trailing newline too.
+	while IFS= read -r line || [[ -n "$line" ]]; do
 		[[ -n "$line" ]] || continue
 		hash="${line%%[[:space:]]*}"
 		path="$(printf '%s\n' "$line" | awk '{ $1 = ""; sub(/^[[:space:]]+/, ""); print }')"
@@ -255,6 +332,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 	set_github_output missing "${missing_json}"
 	set_github_output missing_count "$((${#MISSING[@]}))"
 	set_github_output unresumable "${unresumable_json}"
+	set_github_output pypi_missing_files "${pypi_missing_files}"
 fi
 echo "Missing channels: ${missing_json}"
 echo "Unresumable channels: ${unresumable_json}"

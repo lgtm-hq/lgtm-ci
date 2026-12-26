@@ -237,3 +237,19 @@ YAML
 	run grep -F 'SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}' "$action"
 	assert_success
 }
+
+@test "prepare-pypi-upload: every step after a selection reads the staged directory (#1938)" {
+	local action="${PROJECT_ROOT}/.github/actions/prepare-pypi-upload/action.yml"
+	run grep -F "value: \${{ inputs.working-directory }}/\${{ steps.select-dist.outputs.dist-dir || 'dist' }}" "$action"
+	assert_success
+	run grep -cF 'SELECTED_DIST_DIR: ${{ steps.select-dist.outputs.dist-dir }}' "$action"
+	assert_output 3
+	run awk '
+		/^    - name:/ { step = "" }
+		/STEP: (select-dist|validate-dist|verify-attestations|extract-dist-metadata)/ { step = $2 }
+		/SELECTED_DIST_DIR:/ { print step }
+	' "$action"
+	assert_output "validate-dist
+verify-attestations
+extract-dist-metadata"
+}

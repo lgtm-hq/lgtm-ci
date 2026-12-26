@@ -29,13 +29,14 @@ stages are fixed:
    `create-github-release.sh` with `IMMUTABLE_ASSETS: true` (already-published
    assets are skipped, never overwritten); the Homebrew dispatch is re-sent
    only when the tap lacks the version. Complete channels are skipped, not
-   re-run; PyPI is never resumed (a version is burned on first upload — its
-   missing state is tier three).
+   re-run. No job here uploads to PyPI: the caller's `resume-pypi` job uploads
+   the `pypi-missing-files` the plan stage lists, before this workflow runs
+   ([runbook](../release-recovery.md#resuming-pypi), #1938).
 3. `record` — `if: always()`: posts the outcome table to the release-failure
    issue the notifier (#964) opened, closing it only when the run was live,
    the resolve stage succeeded, every detected-missing channel has a
-   successful resume, and nothing unresumable (PyPI, Docker) is missing; a
-   dry run leaves it open.
+   successful resume, and nothing unresumable is missing; PyPI files still
+   missing at detection keep it open, as does a dry run.
 
 The recovery runs the default-branch workflow code: the consumer dispatches
 its entry workflow from the default branch, and every tooling checkout in
