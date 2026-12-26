@@ -19,6 +19,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.131.0] - 2026-12-26
+
+### Added
+
+- **release**: check that every release channel shows the new version (#2055) (f16e790)
+- **catalog**: `reusable-release-channel-check` added as `preview`
+
+### Changed
+
+- **release**: resume the missing files of a partially uploaded PyPI release (#2065)
+  (e9207a9)
+- **auto-rerun**: match a signature only when the failed job's shape agrees (#2042)
+  (6319f55)
+
+### Deprecated
+
+- **catalog**: input `tooling-ref` on `reusable-release-channel-check`
+  (#995): Delete the input; the tooling checkout follows the workflow
+  pin (`job.workflow_sha`), and a diverging value now fails unless
+  `tooling-ref-allow-divergence` is true (#1368)
+
+### Fixed
+
+- **canary**: abort dispatch on journal append failure and deduplicate run IDs in
+  visibility checks (#2063) (7dc8cd6)
+- **security**: guard the fixed cleanup branch like legacy ones (#2058) (0eb07a8)
+- **release**: enforce version boundary and keep floating tags forward (#2060) (cce5a4c)
+- **release**: match only bot-authored failure issues and one JSON document (#2061)
+  (9caad1e)
+- **security**: pin the repository scope of each App token mint (#2057) (aa83676)
+- **auto-rerun**: read rerun budgets as base 10 so 08 cannot fail open (#2059) (9bd3a3c)
+- **security**: harden SBOM report-mode staging against symlinks (#2056) (a13dd75)
+- **security**: keep a cleanup branch that moved before its delete (#2045) (c8769a6)
+- **release**: skip a tag already released on an ancestor commit (#2043) (55df83a)
+
 ## [0.130.1] - 2026-12-26
 
 ### Changed
@@ -4280,7 +4315,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...HEAD
+[0.131.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.131.0
 [0.130.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...v0.130.1
 [0.130.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.130.0
 [0.129.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.128.0...v0.129.0
