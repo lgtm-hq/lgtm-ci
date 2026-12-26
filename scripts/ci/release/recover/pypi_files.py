@@ -47,7 +47,8 @@ from release_channel_text import plain  # noqa: E402
 from release_channel_versions import version_order  # noqa: E402
 
 _ARCHIVES = (".tar.gz", ".zip")
-_LINE = re.compile(r"([0-9a-fA-F]{64})[ \t]+\*?(\S.*?)\s*")
+#: Group 2 is the whole rest of the line: nothing of a name is trimmed away.
+_LINE = re.compile(r"([0-9a-fA-F]{64})[ \t]+\*?(.+)")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 #: A project name as PEP 508 defines it.
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -103,25 +104,27 @@ def _manifest_files(manifest: str) -> dict[str, str]:
     """Return ``{filename: sha256}`` of the distributions a manifest lists.
 
     Raises:
-        ValueError: When a line is no checksum entry, a distribution name has
-            whitespace or a non-printable character (the upload refuses it, and
-            skipping it here would call the release complete without it), or
-            two entries name the same distribution: only one of them could be
-            uploaded.
+        ValueError: When a line is no checksum entry; any entry's path has
+            whitespace, a non-printable or non-ASCII character, or no filename
+            (checked before the suffix, which such a character would hide,
+            calling the release complete without that file); or two entries
+            name the same distribution: only one of them could be uploaded.
     """
     files: dict[str, str] = {}
     # Not splitlines(): the shell verifier ends a line at a newline only.
     for line in manifest.split("\n"):
-        if not line.strip():
+        if not line:
             continue
         match = _LINE.fullmatch(line)
         if not match:
             raise ValueError("the manifest has a line that is no checksum entry")
-        filename = match.group(2).rsplit("/", 1)[-1]
+        path = match.group(2)
+        filename = path.rsplit("/", 1)[-1]
+        # isascii: some invisible characters, such as U+FE0F, are "printable".
+        if not (filename and path.isascii() and path.isprintable()) or " " in path:
+            raise ValueError(f"the manifest lists an unsafe filename {path!r}")
         if not filename.endswith((".whl", *_ARCHIVES)):
             continue
-        if not filename.isprintable() or any(char.isspace() for char in filename):
-            raise ValueError(f"the manifest lists an unsafe filename {filename!r}")
         if filename in files:
             raise ValueError(f"the manifest lists {filename} more than once")
         files[filename] = match.group(1).lower()

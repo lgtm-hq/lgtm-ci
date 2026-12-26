@@ -246,7 +246,8 @@ def test_unicode_line_separators_do_not_split_an_entry(pypi: ModuleType) -> None
 
     verdict = _compare(pypi, {"my-pkg": "NotFound"}, manifest=manifest)
 
-    assert_that([file["filename"] for file in verdict.files]).does_not_contain(WHEEL)
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.files).is_empty()
 
 
 @pytest.mark.parametrize(
@@ -332,6 +333,51 @@ def test_unsafe_distribution_name_is_never_skipped(
 
     assert_that(verdict.state).is_equal_to("UNKNOWN")
     assert_that(verdict.detail).contains("unsafe filename")
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "\u200b",
+        "\ufeff",
+        "\ufe0f",
+        "\u034f",
+        "\u3164",
+        " ",
+        "\t",
+        "\r",
+        "\u00a0",
+        "\x00",
+        "\x7f",
+        "/",
+    ],
+    ids=ascii,
+)
+@pytest.mark.parametrize("name", [WHEEL, "notes.txt"])
+def test_suffixed_entry_is_never_skipped_or_trimmed(
+    pypi: ModuleType,
+    name: str,
+    suffix: str,
+) -> None:
+    """A suffix never hides a missing wheel behind a published sdist.
+
+    Every entry is checked, whether or not it names a distribution.
+    """
+    manifest = f"{'a' * 64}  {SDIST}\n{'b' * 64}  {name}{suffix}\n"
+
+    verdict = _compare(pypi, {"my-pkg": {SDIST: "a" * 64}}, manifest=manifest)
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
+    assert_that(verdict.detail).contains("unsafe filename")
+    assert_that(verdict.files).is_empty()
+
+
+@pytest.mark.parametrize("line", [" ", "\t", "\r"], ids=ascii)
+def test_whitespace_only_line_is_no_entry(pypi: ModuleType, line: str) -> None:
+    """Only an empty line is skipped."""
+    verdict = _compare(pypi, {"my-pkg": "NotFound"}, manifest=f"{MANIFEST}{line}\n")
+
+    assert_that(verdict.state).is_equal_to("UNKNOWN")
 
 
 def test_url_segments_are_quoted(pypi: ModuleType) -> None:
