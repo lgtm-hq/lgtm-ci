@@ -187,6 +187,15 @@ _recheck_case() {
 	[ ! -s "$AGENT_CALLS" ]
 }
 
+@test "rerun-on-infra-failure: AGENT_CHECK_MAX_JOBS=08 keeps the agent check on" {
+	_startup_case
+	export AGENT_CHECK_MAX_JOBS=08
+	run bash "$SCRIPT"
+	assert_success
+	assert_equal "1" "$(_call_count "$RERUN_CALLS")"
+	assert_output --partial "harden-runner agent start-up DNS failure"
+}
+
 @test "rerun-on-infra-failure: AGENT_CHECK_MAX_JOBS must be a non-negative integer" {
 	_startup_case
 	export AGENT_CHECK_MAX_JOBS=many
