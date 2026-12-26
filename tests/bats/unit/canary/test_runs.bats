@@ -925,7 +925,7 @@ NEVER_STARTED_NOW=200000
 	printf 'canary/test\n' >"$CANARY_STATE_DIR/branch"
 	printf 'one.yml\n' >"$CANARY_STATE_DIR/attempted"
 	local id row
-	for id in null '"11"' 11.5 0 -1 missing; do
+	for id in null '"11"' 11.5 0 -1 true false missing; do
 		rm -f "$MOCK_DIR/pages.json"
 		if [[ "$id" == missing ]]; then
 			row="$(json_run one.yml completed success 11 | jq -c 'del(.id)')"
@@ -949,7 +949,7 @@ NEVER_STARTED_NOW=200000
 	json_page "$(json_run one.yml queued '' 11)"
 	json_page "$(json_run one.yml in_progress '' 11 '"https://example.com/elsewhere"')" \
 		"$(json_run two.yml completed success 12)"
-	json_page "$(json_run one.yml completed failure 11)"
+	json_page "$(json_run one.yml completed success 11)"
 	run call_fn 'list_canary_runs canary/test'
 	assert_success
 	assert_output "$(printf '%s\t%s\t\t%s\t%s\t%s\n' \
@@ -966,6 +966,54 @@ NEVER_STARTED_NOW=200000
 		assert_failure
 		assert_output --partial 'untrusted fixture run list'
 	done
+}
+
+@test "runs: conflicting conclusions around an unfinished copy are untrusted in either order" {
+	local first second
+	for first in success failure; do
+		second=failure
+		[[ "$first" == success ]] || second=success
+		rm -f "$MOCK_DIR/pages.json"
+		json_page "$(json_run one.yml completed "$first" 11)"
+		json_page "$(json_run one.yml queued '' 11 null)"
+		json_page "$(json_run one.yml completed "$second" 11)"
+		run call_fn 'list_canary_runs canary/test'
+		assert_failure
+		assert_output --partial 'untrusted fixture run list'
+	done
+}
+
+@test "runs: polling looks up and cancels the listed run id, not the number in its URL" {
+	printf '90\n80\n' >"$MOCK_DIR/jobs"
+	json_page "$(json_run one.yml completed success 11 '"https://github.com/owner/fixture/actions/runs/99"')"
+	json_page "$(json_run one.yml in_progress '' 11 null)"
+	run call_fn 'poll_runs canary/test since one.yml'
+	assert_success
+	assert_output --partial "$(printf 'one.yml\ttimeout\t')"
+	run grep -F 'actions/runs/11/jobs' "$MOCK_DIR/calls"
+	assert_success
+	run grep -F 'actions/runs/11/cancel' "$MOCK_DIR/calls"
+	assert_success
+	run grep -F 'actions/runs/99' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: a retry keeps the first run's id when its listed URL is wrong or changes" {
+	export CANARY_DISPATCH=true INFRA_HR_CANARY_LABEL=agent-startup INFRA_HR_EBPF_CANARY_LABEL=agent-ebpf
+	local url='https://example/runs'
+	printf '{"jobs":[{"conclusion":"failure","steps":[{"name":"Harden runner","conclusion":"failure"}]}]}\n' >"$MOCK_DIR/jobs"
+	printf 'one.yml\tcompleted\tfailure\t%s/99\tone.yml\t11\n' "$url" >"$MOCK_DIR/runs.1"
+	{
+		run_row one.yml completed failure 11
+		run_row one.yml completed success 12
+	} >"$MOCK_DIR/runs.2"
+	run call_fn 'is_gate() { return 0; }; poll_runs canary/test since one.yml'
+	assert_success
+	assert_output --partial "$(printf 'one.yml\tsuccess\t%s/12\t' "$url")"
+	run grep -F 'actions/runs/11/jobs' "$MOCK_DIR/calls"
+	assert_success
+	run grep -F 'actions/runs/99' "$MOCK_DIR/calls"
+	assert_failure
 }
 
 @test "runs: a never-started run repeated across pages is read and deleted once" {

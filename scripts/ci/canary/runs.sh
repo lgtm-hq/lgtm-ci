@@ -32,6 +32,10 @@ merge_listed_runs() {
 	awk -F'\t' -v OFS='\t' '
 		NF == 0 { next }
 		NF != 6 || $6 !~ /^[1-9][0-9]*$/ { bad = 1; exit }
+		$2 == "completed" {
+			if (($6 in completed) && completed[$6] != $3) { bad = 1; exit }
+			completed[$6] = $3
+		}
 		!($6 in file) {
 			order[++total] = $6
 			file[$6] = $1; status[$6] = $2; conclusion[$6] = $3; url[$6] = $4; name[$6] = $5
@@ -42,7 +46,6 @@ merge_listed_runs() {
 			if (status[$6] == "completed" || status[$6] == "queued") status[$6] = $2
 			conclusion[$6] = ""
 		}
-		$2 == "completed" && status[$6] == "completed" && conclusion[$6] != $3 { bad = 1; exit }
 		$4 != "" && (url[$6] == "" || $4 ~ ("/actions/runs/" $6 "$")) { url[$6] = $4 }
 		name[$6] == "" { name[$6] = $5 }
 		END {
@@ -58,7 +61,8 @@ merge_listed_runs() {
 # complete owned-branch listing, at most ten pages / 1,000 runs. Never use a
 # cached or partial snapshot for this decision, or choose between duplicates.
 # The immutable fixture commit comes from branch creation, not the mutable ref.
-# A retry passes its first run URL, which is the only run allowed besides it.
+# A retry passes its first run id, which is the only run allowed besides it.
+# Prints a list_canary_runs row.
 observed_dispatch_run() {
 	local branch="$1" file="$2" head="$3" dispatched="$4" exclude="${5:-}" now
 	local page response total="" count runs='[]'
@@ -85,7 +89,7 @@ observed_dispatch_run() {
 	jq -er --arg branch "$branch" --arg path ".github/workflows/$file" \
 		--arg head "$head" --arg repo "$FIXTURE_REPO" \
 		--argjson dispatched "$dispatched" --argjson now "$now" --arg exclude "$exclude" '
-		map(select($exclude == "" or .html_url != $exclude))
+		map(select($exclude == "" or (.id | tostring) != $exclude))
 		| select(length == 1) | .[0]
 		| select(.head_branch == $branch and .head_sha == $head
 			and .path == $path and .event == "workflow_dispatch"
@@ -101,7 +105,7 @@ observed_dispatch_run() {
 		else (.status as $s | ["queued", "in_progress", "requested", "waiting", "pending"] | index($s)) != null
 			and .conclusion == null end)
 		| [(.path | sub("^\\.github/workflows/"; "")), .status,
-			(.conclusion // ""), .html_url, .name] | @tsv' <<<"$runs"
+			(.conclusion // ""), .html_url, .name, (.id | tostring)] | @tsv' <<<"$runs"
 }
 
 # run_started_at includes queue time. Only a job that has actually left queued
@@ -152,13 +156,13 @@ api_text() {
 #     (a fixture concurrency group can cancel it): the row carries evidence,
 #     which makes a gate inconclusive instead of failed.
 # Arguments: file, row, first run's conclusion (empty unless seen completed),
-# non-empty when the first run was seen to start.
+# non-empty when the first run was seen to start, the first run's id.
 late_first_run_row() {
-	local file="${1:?}" row="${2:?}" first="${3:-}" started="${4:-}" expected second reason=""
+	local file="${1:?}" row="${2:?}" first="${3:-}" started="${4:-}" first_id="${5:-}" expected second reason=""
 	expected="$(workflow_expected "$file")"
 	second="$(cut -f2 <<<"$row")"
 	if [[ -n "$first" && "$first" != cancelled && "$first" != "$expected" && "$second" == "$expected" ]]; then
-		reason="$(retry_eligible "$file" "$first" "$(cut -f9 <<<"$row")")" || reason=""
+		reason="$(retry_eligible "$file" "$first" "$first_id")" || reason=""
 		awk -F'\t' -v OFS='\t' -v c="$first" -v e="$reason" '{ u = $3; $2 = c; $3 = $9; $9 = u; $6 = e; $8 = "late-first"; print }' <<<"$row"
 	elif [[ -n "$started" && "$second" == cancelled && "$expected" != cancelled ]]; then
 		awk -F'\t' -v OFS='\t' '{ $6 = "first-run-started-late"; print }' <<<"$row"
@@ -456,10 +460,11 @@ apt_install_timeout_repeated() {
 # page before deciding: an API error, missing failed-step evidence, or any
 # later executed step fails closed.
 retry_eligible() {
-	local file="${1:?}" conclusion="${2:?}" url="${3:-}" id jobs
+	# $3 is the run id; a run URL ending in it is accepted too.
+	local file="${1:?}" conclusion="${2:?}" run="${3:-}" id jobs
 	[[ "$conclusion" == startup_failure || "$conclusion" == failure ]] || return 1
 	[[ "$file" != *-probe.yml ]] && is_gate "$file" || return 1
-	id="${url##*/}"
+	id="${run##*/}"
 	[[ "$id" =~ ^[0-9]+$ ]] || return 1
 	if [[ "$conclusion" == startup_failure ]]; then
 		printf 'startup_failure\n'
@@ -513,11 +518,11 @@ poll_runs() {
 	shift 2
 	local files=("$@") file row status conclusion url name id start fresh runs=""
 	local queue_deadline errf error
-	local -A ambiguous=() dispatched=() matched_url=() matched_name=()
+	local -A ambiguous=() dispatched=() matched_id=() matched_url=() matched_name=()
 	queue_deadline=$(($(date +%s) + CANARY_QUEUE_TIMEOUT_SECONDS))
 	local active=0 done_count=0 list_ok=0 now reason row_list_ok retried
 	local -A sent=() results=() started=() retry_reason=() retry_since=() retry_runs=()
-	local -A first_conclusion=() first_urls=() first_name=()
+	local -A first_conclusion=() first_ids=() first_urls=() first_name=()
 	# Never-started re-dispatch (#1601): runs known to have jobs, files whose
 	# re-dispatch the cap refused, and stuck first runs not yet seen to start.
 	# The host sets CANARY_REDISPATCH_AFTER_SECONDS and CANARY_MAX_REDISPATCHES;
@@ -545,7 +550,7 @@ poll_runs() {
 				sent[$file]=1
 				if [[ -n "${retry_reason[$file]:-}" ]]; then
 					# No slack: the old run must not satisfy the retry's poll. The
-					# old URL is also excluded for dispatches in the same second.
+					# old id is also excluded for dispatches in the same second.
 					retry_since[$file]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 				fi
 				# Journal before the write: cancellation can interrupt the response.
@@ -584,7 +589,7 @@ poll_runs() {
 				# keep watching until it completes, because a conclusion it reaches
 				# anyway still counts (late_first_run_row). The main snapshot costs
 				# no extra call.
-				late="$(awk -F'\t' -v u="${first_urls[$file]}" '$4 == u { print $2 "\t" $3; exit }' <<<"$runs")"
+				late="$(awk -F'\t' -v id="${first_ids[$file]}" '$6 == id { print $2 "\t" $3; exit }' <<<"$runs")"
 				if [[ "${late%%$'\t'*}" == completed ]]; then
 					late_first[$file]="${late#*$'\t'}"
 					late_started[$file]=1
@@ -607,19 +612,20 @@ poll_runs() {
 					row_list_ok=0
 					log_warn "retry run list fetch failed for ${file}; keeping the previous snapshot"
 				fi
-				row="$(awk -F'\t' -v f="$file" -v old="${first_urls[$file]}" '$1 == f && $4 != old { print; exit }' <<<"${retry_runs[$file]:-}")"
+				row="$(awk -F'\t' -v f="$file" -v old="${first_ids[$file]}" '$1 == f && $6 != old { print; exit }' <<<"${retry_runs[$file]:-}")"
 			else
 				row="$(awk -F'\t' -v f="$file" '$1 == f { print; exit }' <<<"$runs")"
 			fi
 			if [[ -n "${ambiguous[$file]:-}" && -z "${results[$file]:-}" ]]; then
 				# A loose run-list row cannot release this slot or prove execution.
-				row="$(observed_dispatch_run "$branch" "$file" "${CANARY_FIXTURE_HEAD:-}" "${dispatched[$file]}" "${first_urls[$file]:-}")" || row=""
+				row="$(observed_dispatch_run "$branch" "$file" "${CANARY_FIXTURE_HEAD:-}" "${dispatched[$file]}" "${first_ids[$file]:-}")" || row=""
 				if [[ -n "$row" ]]; then
-					url="$(cut -f4 <<<"$row")"
-					if [[ -n "${matched_url[$file]:-}" && "${matched_url[$file]}" != "$url" ]]; then
+					id="$(cut -f6 <<<"$row")"
+					if [[ -n "${matched_id[$file]:-}" && "${matched_id[$file]}" != "$id" ]]; then
 						row=""
 					else
-						matched_url[$file]="$url"
+						matched_id[$file]="$id"
+						matched_url[$file]="$(cut -f4 <<<"$row")"
 						matched_name[$file]="$(cut -f5 <<<"$row")"
 					fi
 				fi
@@ -631,12 +637,13 @@ poll_runs() {
 			[[ -z "${results[$file]:-}" ]] || continue
 			url="$(cut -f4 <<<"$row")"
 			name="$(cut -f5 <<<"$row")"
-			conclusion="" id=""
+			id="$(cut -f6 <<<"$row")"
+			conclusion=""
 			if [[ -n "${ambiguous[$file]:-}" && -z "$row" ]]; then
 				# Retain ownership for diagnostics/cancellation, never a cached verdict.
 				url="${matched_url[$file]:-}"
 				name="${matched_name[$file]:-}"
-				id="${url##*/}"
+				id="${matched_id[$file]:-}"
 				if [[ -n "${started[$file]:-}" ]]; then
 					((now - started[$file] < CANARY_TIMEOUT_SECONDS)) || conclusion=monitoring_failed
 				else
@@ -645,7 +652,6 @@ poll_runs() {
 			elif [[ "$status" == completed ]]; then
 				conclusion="$(cut -f3 <<<"$row")"
 			else
-				id="${url##*/}"
 				if [[ -n "$id" && -z "${started[$file]:-}" ]]; then
 					if start="$(first_job_start "$id")"; then
 						[[ -z "$start" ]] || started[$file]="$start"
@@ -679,13 +685,14 @@ poll_runs() {
 						log_warn "re-dispatching ${file}: run ${url} is still queued with no jobs $((now - dispatched[$file]))s after dispatch (extra dispatch ${redispatches} of ${CANARY_MAX_REDISPATCHES}); the new run decides"
 						cancel_never_started_run "$id" "$file"
 						first_conclusion[$file]=queued-timeout
+						first_ids[$file]="$id"
 						first_urls[$file]="$url"
 						first_name[$file]="$name"
 						retry_reason[$file]=never-started
 						stuck_id[$file]="$id"
 						# A run that never started holds no runner: free its slot.
 						active=$((active - 1))
-						unset 'sent[$file]' 'ambiguous[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
 						continue
 					fi
 				fi
@@ -701,13 +708,14 @@ poll_runs() {
 						"$error" "${retry_reason[$file]}" "${retry_reason[$file]}" failed "${first_urls[$file]}")"
 				else
 					reason=""
-					reason="$(retry_eligible "$file" "$conclusion" "$url")" || true
+					reason="$(retry_eligible "$file" "$conclusion" "$id")" || true
 					if ((now < queue_deadline)) && [[ "${CANARY_DISPATCH:-false}" == true && "${CANARY_RETRY_INFRA:-true}" == true && -z "${retry_reason[$file]:-}" && -n "$reason" ]]; then
 						first_conclusion[$file]="$conclusion"
+						first_ids[$file]="$id"
 						first_urls[$file]="$url"
 						first_name[$file]="$name"
 						retry_reason[$file]="$reason"
-						unset 'sent[$file]' 'started[$file]' 'ambiguous[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]' 'started[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
 						continue
 					fi
 					if [[ -n "${retry_reason[$file]:-}" ]]; then
@@ -738,7 +746,7 @@ poll_runs() {
 	for file in "${files[@]}"; do
 		row="${results[$file]}"
 		if [[ "${retry_reason[$file]:-}" == never-started && "$(cut -f8 <<<"$row")" == dispatched ]]; then
-			row="$(late_first_run_row "$file" "$row" "${late_first[$file]:-}" "${late_started[$file]:-}")"
+			row="$(late_first_run_row "$file" "$row" "${late_first[$file]:-}" "${late_started[$file]:-}" "${first_ids[$file]:-}")"
 		fi
 		printf '%s\n' "$row"
 	done
