@@ -100,6 +100,11 @@ case "$*" in
 		echo 'HTTP 403: Could not delete the workflow run' >&2
 		exit 1
 	fi
+	if grep -qx "$id" "$MOCK_DIR/deleted-runs" 2>/dev/null; then
+		echo 'HTTP 404: Not Found' >&2
+		exit 1
+	fi
+	printf '%s\n' "$id" >>"$MOCK_DIR/deleted-runs"
 	# A deleted run disappears from its branch listing.
 	for listing in "$MOCK_DIR"/stale-runs/canary/*; do
 		{ grep -vF "/runs/${id}"$'\t' "$listing" || true; } >"$listing.tmp"
@@ -158,6 +163,10 @@ case "$*" in
 	;;
 *'/actions/runs?branch='*)
 	[[ "${MOCK_LIST_FAIL:-false}" != true ]] || exit 1
+	if [[ -f "$MOCK_DIR/pages.json" ]]; then
+		jq -r "${@: -1}" "$MOCK_DIR/pages.json"
+		exit 0
+	fi
 	branch="${args##*branch=}"
 	branch="${branch%%&*}"
 	# Stale refs of any SHA that has a listing file (the sweep, #1652).
@@ -220,7 +229,23 @@ call_fn() {
 }
 
 run_row() {
-	printf '%s\t%s\t%s\thttps://example/runs/%s\t%s\n' "$1" "$2" "$3" "$4" "$1"
+	printf '%s\t%s\t%s\thttps://example/runs/%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$1" "$4"
+}
+
+# One run of the listing API: workflow file, status, conclusion, then the raw
+# JSON of its id and html_url (default: the URL ending in the id).
+json_run() {
+	jq -cn --arg file "$1" --arg status "$2" --arg conclusion "$3" --argjson id "$4" \
+		--argjson url "${5:-\"https://github.com/owner/fixture/actions/runs/$4\"}" \
+		'{id: $id, path: ".github/workflows/\($file)", status: $status,
+			conclusion: (if $conclusion == "" then null else $conclusion end), html_url: $url, name: $file}'
+}
+
+# One page of the listing; each argument is a run. The stub runs the real --jq
+# filter over every page, as --paginate does.
+json_page() {
+	local IFS=,
+	printf '{"workflow_runs":[%s]}\n' "$*" >>"$MOCK_DIR/pages.json"
 }
 
 @test "runs: queued and invisible dispatches occupy slots until completion" {
@@ -877,6 +902,90 @@ NEVER_STARTED_NOW=200000
 	assert_output --partial "kept owner/fixture@${branch}: its owning attempt dispatched more fixture runs than GitHub lists"
 	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
 	assert_failure
+}
+
+@test "runs: one run id listed with a null or different URL still counts once, so cleanup keeps the ref" {
+	printf 'canary/test\n' >"$CANARY_STATE_DIR/branch"
+	printf 'one.yml\none.yml\n' >"$CANARY_STATE_DIR/attempted"
+	local url
+	for url in null '"https://example.com/elsewhere"'; do
+		rm -f "$MOCK_DIR/pages.json"
+		json_page "$(json_run one.yml completed success 11)"
+		json_page "$(json_run one.yml completed success 11 "$url")"
+		run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+		assert_success
+		assert_output --partial 'retained owner/fixture@canary/test'
+		[[ -f "$CANARY_STATE_DIR/branch" ]]
+	done
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: a listed run without a positive integer id is untrusted and keeps the ref" {
+	printf 'canary/test\n' >"$CANARY_STATE_DIR/branch"
+	printf 'one.yml\n' >"$CANARY_STATE_DIR/attempted"
+	local id row
+	for id in null '"11"' 11.5 0 -1 missing; do
+		rm -f "$MOCK_DIR/pages.json"
+		if [[ "$id" == missing ]]; then
+			row="$(json_run one.yml completed success 11 | jq -c 'del(.id)')"
+		else
+			row="$(json_run one.yml completed success "$id" '"https://github.com/owner/fixture/actions/runs/11"')"
+		fi
+		json_page "$row"
+		run call_fn 'run_stale_ref_sweep() { :; }; cleanup_fixture_runs'
+		assert_success
+		assert_output --partial 'untrusted fixture run list for canary/test'
+		assert_output --partial 'retained owner/fixture@canary/test: cannot verify fixture runs'
+		[[ -f "$CANARY_STATE_DIR/branch" ]]
+	done
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_failure
+}
+
+@test "runs: copies of one run id merge towards the unfinished state and canonical URL" {
+	local url='https://github.com/owner/fixture/actions/runs'
+	json_page "$(json_run one.yml completed success 11 null)" "$(json_run two.yml queued '' 12)"
+	json_page "$(json_run one.yml queued '' 11)"
+	json_page "$(json_run one.yml in_progress '' 11 '"https://example.com/elsewhere"')" \
+		"$(json_run two.yml completed success 12)"
+	json_page "$(json_run one.yml completed failure 11)"
+	run call_fn 'list_canary_runs canary/test'
+	assert_success
+	assert_output "$(printf '%s\t%s\t\t%s\t%s\t%s\n' \
+		one.yml in_progress "$url/11" one.yml 11 two.yml queued "$url/12" two.yml 12)"
+}
+
+@test "runs: one run id with conflicting conclusions or workflows is untrusted" {
+	local second
+	for second in "$(json_run one.yml completed failure 11)" "$(json_run two.yml completed success 11)"; do
+		rm -f "$MOCK_DIR/pages.json"
+		json_page "$(json_run one.yml completed success 11)"
+		json_page "$second"
+		run call_fn 'list_canary_runs canary/test'
+		assert_failure
+		assert_output --partial 'untrusted fixture run list'
+	done
+}
+
+@test "runs: a never-started run repeated across pages is read and deleted once" {
+	local branch="canary/${STALE_SHA}-100-1"
+	printf '%s\n' "$NEVER_STARTED_NOW" >"$MOCK_DIR/clock"
+	stale_ref 100 completed
+	queued_run 100 12 100000
+	dispatch_record 100 1 "$branch 2 one.yml=1 stuck.yml=1"
+	json_page "$(json_run one.yml completed success 11)" "$(json_run stuck.yml queued '' 12)"
+	json_page "$(json_run stuck.yml queued '' 12)"
+	run call_fn 'cleanup_stale_canary_branches "$OWNED_BRANCH"'
+	assert_success
+	refute_output --partial 'could not delete'
+	refute_output --partial 'stay queued'
+	run grep -F -- '-X DELETE' "$MOCK_DIR/calls"
+	assert_output "$(printf '%s\n' "api -X DELETE repos/owner/fixture/git/refs/heads/${branch}" \
+		'api -X DELETE repos/owner/fixture/actions/runs/12')"
+	# One read by the check and one by the recheck.
+	run grep -c -- '-X GET repos/owner/fixture/actions/runs/12 --jq' "$MOCK_DIR/calls"
+	assert_output 2
 }
 
 # --- cross-SHA sweep (#1652) ----------------------------------------------

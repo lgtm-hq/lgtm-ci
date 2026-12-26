@@ -6,14 +6,52 @@
 # infra_canary_signatures (../lib/infra-signatures.sh) and github_annotation
 # (../lib/annotation.sh), both sourced by the host.
 
-# TSV: workflow file, status, conclusion, URL, name. Paginate so probe children
-# and retried runs beyond the first page also participate in cleanup.
+# TSV: workflow file, status, conclusion, URL, name, run id; one row per run
+# id (merge_listed_runs). Paginate so probe children and retried runs beyond the
+# first page also participate in cleanup. An id that is not a positive integer
+# is emitted empty, which rejects the whole listing.
 list_canary_runs() {
-	local filter=""
+	local filter="" rows
 	[[ -z "${2:-}" ]] || filter="&created=%3E%3D${2}"
-	fixture_api -X GET \
+	rows="$(fixture_api -X GET \
 		"repos/${FIXTURE_REPO}/actions/runs?branch=${1:?}&event=workflow_dispatch${filter}&per_page=100" \
-		--paginate --jq '.workflow_runs[] | [(.path | sub("^\\.github/workflows/"; "")), .status, (.conclusion // ""), .html_url, .name] | @tsv'
+		--paginate --jq '.workflow_runs[] | [(.path | sub("^\\.github/workflows/"; "")), .status, (.conclusion // ""), .html_url, .name, (.id | if type == "number" and . > 0 and . == floor then . else "" end)] | @tsv')" || return 1
+	if ! merge_listed_runs <<<"$rows"; then
+		log_warn "untrusted fixture run list for ${1}: a run without a positive integer id, or one id with conflicting workflows or conclusions" >&2
+		return 1
+	fi
+}
+
+# Collapse list_canary_runs rows on stdin to one per run id, in first-seen
+# order: a paginated listing can repeat a run. Copies that disagree are merged
+# towards caution: the run is unfinished if any copy is, a status past `queued`
+# wins over `queued`, and the URL ending in the run id wins over another or an
+# empty one. Fail on an invalid id, or on one id with two workflow files or two
+# conclusions of completed copies.
+merge_listed_runs() {
+	awk -F'\t' -v OFS='\t' '
+		NF == 0 { next }
+		NF != 6 || $6 !~ /^[1-9][0-9]*$/ { bad = 1; exit }
+		!($6 in file) {
+			order[++total] = $6
+			file[$6] = $1; status[$6] = $2; conclusion[$6] = $3; url[$6] = $4; name[$6] = $5
+			next
+		}
+		file[$6] != $1 { bad = 1; exit }
+		$2 != "completed" {
+			if (status[$6] == "completed" || status[$6] == "queued") status[$6] = $2
+			conclusion[$6] = ""
+		}
+		$2 == "completed" && status[$6] == "completed" && conclusion[$6] != $3 { bad = 1; exit }
+		$4 != "" && (url[$6] == "" || $4 ~ ("/actions/runs/" $6 "$")) { url[$6] = $4 }
+		name[$6] == "" { name[$6] = $5 }
+		END {
+			if (bad) exit 1
+			for (i = 1; i <= total; i++) {
+				id = order[i]
+				print file[id], status[id], conclusion[id], url[id], name[id], id
+			}
+		}'
 }
 
 # A nonzero dispatch response does not prove rejection. Read the workflow's
@@ -784,16 +822,15 @@ never_started_run_age() {
 # otherwise (the ref is kept). Fills the caller's NEVER_STARTED_ATTEMPT (run id
 # to attempt).
 check_never_started_runs() {
-	local branch="${1:?}" runs="${2:?}" file status url id info min young=0
+	local branch="${1:?}" runs="${2:?}" file status id info min young=0
 	NEVER_STARTED_ATTEMPT=()
 	if ! min="$(never_started_threshold_seconds)"; then
 		log_warn "kept ${FIXTURE_REPO}@${branch}: CANARY_NEVER_STARTED_PRUNE_HOURS threshold unset, malformed or below 24h ('${CANARY_NEVER_STARTED_PRUNE_HOURS:-}')"
 		return 1
 	fi
-	while IFS=$'\x1f' read -r file status _ url _; do
+	while IFS=$'\x1f' read -r file status _ _ _ id; do
 		[[ -n "$file" && "$status" != completed ]] || continue
 		[[ "$status" == queued ]] || return 1
-		id="${url##*/}"
 		info="$(never_started_run_age "$id" "$branch")" || return 1
 		NEVER_STARTED_ATTEMPT[$id]="${info%%$'\t'*}"
 		((${info#*$'\t'} >= min)) || young=1
@@ -811,13 +848,12 @@ check_never_started_runs() {
 # attempt, with no job and past the threshold. Print the ids of those runs.
 # Fail on any difference or error.
 recheck_never_started_runs() {
-	local branch="${1:?}" counts="${2?}" runs file status url id info min
+	local branch="${1:?}" counts="${2?}" runs file status id info min
 	min="$(never_started_threshold_seconds)" || return 1
 	runs="$(list_canary_runs "$branch")" || return 1
 	dispatches_visible "$runs" "$counts" || return 1
-	while IFS=$'\x1f' read -r file status _ url _; do
+	while IFS=$'\x1f' read -r file status _ _ _ id; do
 		[[ -n "$file" && "$status" != completed ]] || continue
-		id="${url##*/}"
 		[[ "$status" == queued && "$id" =~ ^[0-9]+$ && -n "${NEVER_STARTED_ATTEMPT[$id]:-}" ]] || return 1
 		info="$(never_started_run_age "$id" "$branch")" || return 1
 		[[ "${info%%$'\t'*}" == "${NEVER_STARTED_ATTEMPT[$id]}" ]] && ((${info#*$'\t'} >= min)) || return 1
@@ -856,13 +892,13 @@ journaled_dispatches() {
 }
 
 # True when run listing $1 shows every dispatch counted in $2 ("count file").
-# Each run counts once, keyed by its URL (which ends in the run id): a
-# paginated listing can repeat a run, which must not stand in for a missing one.
+# Each row is one distinct run (merge_listed_runs), so a run that a paginated
+# listing repeats cannot stand in for a missing one.
 dispatches_visible() {
 	local count file
 	while read -r count file; do
 		[[ -n "$file" ]] || continue
-		awk -F'\t' -v f="$file" -v expected="$count" '$1 == f && !seen[$4]++ { found++ } END { exit found < expected }' <<<"$1" || return 1
+		awk -F'\t' -v f="$file" -v expected="$count" '$1 == f { found++ } END { exit found < expected }' <<<"$1" || return 1
 	done <<<"$2"
 }
 
@@ -1409,7 +1445,7 @@ cleanup_fixture_runs() {
 # Cancel every unfinished run on this run's own ref ($1) and delete it once
 # every attempted dispatch is visible and settled.
 cleanup_owned_canary_branch() {
-	local branch="${1:?}" runs file status url id name conclusion attempt missing counts
+	local branch="${1:?}" runs file status id attempt missing counts
 	for attempt in 1 2 3; do
 		if ! runs="$(list_canary_runs "$branch")"; then
 			log_warn "retained ${FIXTURE_REPO}@${branch}: cannot verify fixture runs"
@@ -1417,10 +1453,9 @@ cleanup_owned_canary_branch() {
 		fi
 		missing=0
 		if ! counts="$(journaled_dispatches)" || ! dispatches_visible "$runs" "$counts"; then missing=1; fi
-		while IFS=$'\x1f' read -r file status conclusion url name; do
+		while IFS=$'\x1f' read -r file status _ _ _ id; do
 			[[ -n "$file" && "$status" != completed ]] || continue
 			missing=1
-			id="${url##*/}"
 			[[ "$id" =~ ^[0-9]+$ ]] && cancel_canary_run "$id"
 		done < <(tr '\t' '\037' <<<"$runs")
 		if ((missing == 0)); then

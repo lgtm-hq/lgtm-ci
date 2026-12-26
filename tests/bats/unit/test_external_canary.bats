@@ -370,7 +370,7 @@ EOF
 
 # One TSV row of a run-list snapshot.
 run_row() {
-	printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "https://github.com/owner/fixture/actions/runs/${4:-1}" "fixture-${1%.yml}"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "https://github.com/owner/fixture/actions/runs/${4:-1}" "fixture-${1%.yml}" "${4:-1}"
 }
 
 # Gate green, informational negative red as expected.
