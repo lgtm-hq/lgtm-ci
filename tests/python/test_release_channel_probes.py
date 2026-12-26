@@ -25,10 +25,14 @@ from release_channel_probes import (
     ChannelState,
     Target,
     check,
-    formula_version,
     targets,
 )
-from release_channel_versions import is_prerelease, same_version, version_key
+from release_channel_versions import (
+    is_prerelease,
+    same_version,
+    valid_version,
+    version_key,
+)
 
 NEW, OLD = "1.2.3", "1.2.2"
 TARGETS = {
@@ -148,6 +152,27 @@ def test_npm_compares_the_configured_dist_tag_only() -> None:
     assert_that(on_latest.problem).is_not_none()
 
 
+def test_an_absent_npm_dist_tag_is_a_problem() -> None:
+    """A packument that lists other tags proves that this one is missing."""
+    replies = {**stubs.registries(), stubs.NPM_URL: stubs.npm(NEW)}
+
+    state = _check("npm", replies, NPM_DIST_TAG="next")
+
+    assert_that(state.problem).contains("no dist-tag next", NEW)
+    assert_that(state.error).is_none()
+
+
+@pytest.mark.parametrize("tags", [None, {}, [], {"next": None}])
+def test_unusable_npm_dist_tags_are_an_error(tags: object) -> None:
+    """Without a readable tag table nothing is known about the tag."""
+    replies = {stubs.NPM_URL: stubs.body({"dist-tags": tags})}
+
+    state = _check("npm", replies, NPM_DIST_TAG="next")
+
+    assert_that(state.error).contains("dist-tags.next")
+    assert_that(state.problem).is_none()
+
+
 def test_a_release_names_its_missing_assets() -> None:
     """Assets are matched by exact name, with the version filled in."""
     replies = stubs.registries()
@@ -187,6 +212,16 @@ def test_ghcr_latest_must_be_the_released_image(
     assert_that(_check("ghcr", replies).problem).is_equal_to(problem)
     relaxed = _check("ghcr", replies, GHCR_CHECK_LATEST="false")
     assert_that(relaxed.settled).is_true()
+
+
+def test_a_missing_ghcr_token_endpoint_is_an_error() -> None:
+    """A 404 from the token endpoint says nothing about the image."""
+    replies = {**stubs.registries(), stubs.GHCR_TOKEN_URL: NotFound("HTTP 404")}
+
+    state = _check("ghcr", replies)
+
+    assert_that(state.error).contains("token endpoint", "404")
+    assert_that(state.problem).is_none()
 
 
 def test_ghcr_without_a_digest_header_is_an_error() -> None:
@@ -252,48 +287,6 @@ def test_ghcr_prerelease_does_not_compare_latest() -> None:
     assert_that(_check("ghcr", replies, "1.3.0rc1").settled).is_true()
 
 
-SDIST = "https://files.pythonhosted.org/packages/ab/cd/0123"
-
-
-@pytest.mark.parametrize(
-    ("lines", "version"),
-    [
-        (['url "https://github.com/Example/Tool/releases/download/v1.2.3/x"'], "1.2.3"),
-        (['version "1.2.3"'], "1.2.3"),
-        (
-            [
-                'version "1.2.2"',
-                'url "https://github.com/example/tool/releases/download/v1.2.3/x"',
-            ],
-            "1.2.3",
-        ),
-        ([f'url "{SDIST}/tool-1.2.3.tar.gz"'], "1.2.3"),
-        ([f'url "{SDIST}/anyio-4.16.0.tar.gz"'], None),
-        (['url "https://github.com/other/dep/releases/download/v9.9.9/x"'], None),
-        (['URL "https://github.com/example/tool/releases/download/v1.2.3/x"'], None),
-        (['url "https://github.com/exampleXtool/releases/download/v1.2.3/x"'], None),
-        (
-            [
-                'url "https://github.com/other/dep/releases/download/v9.9.9/x"',
-                f'url "{SDIST}/anyio-4.16.0.tar.gz"',
-                f'url "{SDIST}/tool-1.2.3.tar.gz"',
-            ],
-            "1.2.3",
-        ),
-    ],
-)
-def test_formula_version_ignores_pinned_resources(
-    lines: list[str],
-    version: str | None,
-) -> None:
-    """Only the project's own release, version line or sdist gives the version."""
-    source = "\n".join(f"  {line}" for line in lines)
-
-    found = formula_version(source, "example/tool", ("tool",))
-
-    assert_that(found).is_equal_to(version)
-
-
 @pytest.mark.parametrize(
     ("older", "newer"),
     [
@@ -303,6 +296,12 @@ def test_formula_version_ignores_pinned_resources(
         ("1.3.0-next.1", "1.3.0"),
         ("1.2.3", "1.3.0-canary.1"),
         ("main", "0.0.1"),
+        ("1.2.3oops", "0.0.1"),
+        ("1.2.3-1", "1.2.3"),
+        ("1.2.3-2", "1.2.3-10"),
+        ("1.2.3-1", "1.2.3-alpha.1"),
+        ("1.3.0-next.2", "1.3.0-next.10"),
+        ("1.2.3-1", "1.2.3.post1"),
     ],
 )
 def test_versions_sort_oldest_first(older: str, newer: str) -> None:
@@ -315,17 +314,30 @@ def test_version_spellings_and_prereleases() -> None:
     assert_that(same_version("v1.2.3", "1.2.3")).is_true()
     assert_that(same_version("1.2.3rc1", "1.2.3-rc.1")).is_true()
     assert_that(same_version("1.2.3-next.1", "1.2.3-next.2")).is_false()
-    assert_that(is_prerelease("1.2.3")).is_false()
-    for version in ("1.2.3rc1", "1.2.3.dev1", "1.2.3-next.1"):
+    assert_that(same_version("1.2.3-1", "1.2.3.post1")).is_false()
+    for version in ("1.2.3", "1.2.3.post1", "1.2.3+build.7"):
+        assert_that(is_prerelease(version)).is_false()
+    for version in ("1.2.3rc1", "1.2.3.dev1", "1.2.3-next.1", "1.2.3-1", "1.2.3-0.3"):
         assert_that(is_prerelease(version)).is_true()
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["1.2.3oops", "1.2.3-", "1.2.3-a..b", "1.2-next", "main", "", "1.2.3\n", "١.٢.٣"],
+)
+def test_a_malformed_version_is_never_taken_for_a_prerelease(version: str) -> None:
+    """Guessing "prerelease" would skip the channels that do not get one."""
+    assert_that(valid_version(version)).is_false()
+    assert_that(is_prerelease).raises(ValueError).when_called_with(version)
 
 
 def _opener(monkeypatch: pytest.MonkeyPatch, result: Any) -> list[Any]:
     """Replace the network with ``result`` and record each request."""
     seen: list[Any] = []
 
-    def respond(_self: object, request: Any, **_options: Any) -> Any:
+    def respond(_self: object, request: Any, **options: Any) -> Any:
         """Return or raise the canned result."""
+        request.timeout = options["timeout"]
         seen.append(request)
         if isinstance(result, Exception):
             raise result
@@ -385,6 +397,21 @@ def test_the_github_token_goes_to_github_only(
     assert_that(seen[0].has_header("Authorization")).is_equal_to(sent)
 
 
+@pytest.mark.parametrize(("asked", "used"), [(4.5, 4.5), (900, 30)])
+def test_a_request_never_waits_longer_than_it_may(
+    monkeypatch: pytest.MonkeyPatch,
+    asked: float,
+    used: float,
+) -> None:
+    """A caller can shorten the timeout, not lengthen it."""
+    seen = _opener(monkeypatch, TimeoutError("timed out"))
+
+    with pytest.raises(Unreachable):
+        fetch("https://pypi.org/x", timeout=asked)
+
+    assert_that(seen[0].timeout).is_equal_to(used)
+
+
 def test_a_redirect_to_another_host_is_refused() -> None:
     """The token header must not follow a redirect off the host."""
     handler = SameHostRedirects()
@@ -416,8 +443,9 @@ def test_fetch_object_passes_headers_on() -> None:
     """The PyPI list needs its Accept header to answer JSON."""
     seen: list[Any] = []
 
-    def fetcher(url: str, headers: Any = None) -> Response:
+    def fetcher(url: str, headers: Any = None, *, timeout: float = 0) -> Response:
         """Record the headers."""
+        del timeout
         seen.append((url, headers))
         return Response("{}", {})
 

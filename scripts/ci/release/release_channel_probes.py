@@ -3,12 +3,11 @@
 
 ``observe`` answers what a channel shows now, ``check`` whether it shows the
 expected version. Ported from the version-skew script this check replaces;
-its rules for reading a Homebrew formula and ordering versions are kept.
+its rules for ordering versions are kept.
 """
 
 from __future__ import annotations
 
-import re
 import sys
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -28,9 +27,9 @@ from release_channel_config import (  # noqa: E402
     NPM,
     PYPI,
     RELEASE_ASSETS,
-    VERSION,
     Config,
 )
+from release_channel_formula import formula_versions, pypi_name  # noqa: E402
 from release_channel_http import (  # noqa: E402
     GITHUB_API,
     Fetcher,
@@ -43,6 +42,7 @@ from release_channel_http import (  # noqa: E402
 from release_channel_versions import (  # noqa: E402
     is_prerelease,
     same_version,
+    valid_version,
     version_key,
 )
 
@@ -53,12 +53,6 @@ _MANIFEST_TYPES = ", ".join(
         "application/vnd.oci.image.manifest.v1+json",
         "application/vnd.docker.distribution.manifest.v2+json",
     ),
-)
-_FORMULA_VERSION = re.compile(r'^\s*version\s+"([^"]+)"', re.MULTILINE)
-_FORMULA_SDIST = re.compile(
-    r'^\s*url\s+"https://files\.pythonhosted\.org/packages/[0-9a-f/]+/'
-    r'([A-Za-z0-9._-]+)-(\d[^-/"]*)\.tar\.gz"',
-    re.MULTILINE,
 )
 
 
@@ -78,10 +72,17 @@ class Target(NamedTuple):
 
 
 class Observation(NamedTuple):
-    """The version a channel shows, and when it appeared if known."""
+    """What a channel shows.
+
+    Attributes:
+        version: The version, the newest one if its platforms differ.
+        published_at: When it appeared, when known.
+        split: Every version shown, oldest first, if its platforms differ.
+    """
 
     version: str
     published_at: datetime | None = None
+    split: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,7 @@ def _timestamp(value: object) -> datetime | None:
 def _readable(value: object, source: str) -> str:
     """Return a version read from a registry; anything else is no answer."""
     text = value.strip().lstrip("vV") if isinstance(value, str) else ""
-    if not VERSION.fullmatch(text):
+    if not valid_version(text):
         raise Unreachable(f"no readable version in {source}")
     return text
 
@@ -132,7 +133,7 @@ def _readable(value: object, source: str) -> str:
 def _pypi(config: Config, name: str, fetcher: Fetcher) -> Observation:
     """Read the version PyPI shows for a project."""
     del config
-    payload = fetch_object(fetcher, f"https://pypi.org/pypi/{_pypi_name(name)}/json")
+    payload = fetch_object(fetcher, f"https://pypi.org/pypi/{pypi_name(name)}/json")
     version = _readable(table(payload, "info").get("version"), "info.version")
     files = payload.get("urls")
     stamps = [
@@ -144,17 +145,12 @@ def _pypi(config: Config, name: str, fetcher: Fetcher) -> Observation:
     return Observation(version, min(stamps, default=None))
 
 
-def _pypi_name(name: str) -> str:
-    """Return the normalised project name, which PyPI serves without redirect."""
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def _pypi_prerelease(name: str, expected: str, fetcher: Fetcher) -> ChannelState:
     """Look a prerelease up in the full list: ``info.version`` never shows it."""
     target = Target(PYPI, name)
     payload = fetch_object(
         fetcher,
-        f"https://pypi.org/simple/{_pypi_name(name)}/",
+        f"https://pypi.org/simple/{pypi_name(name)}/",
         {"Accept": "application/vnd.pypi.simple.v1+json"},
     )
     versions = payload.get("versions")
@@ -166,53 +162,22 @@ def _pypi_prerelease(name: str, expected: str, fetcher: Fetcher) -> ChannelState
 
 
 def _npm(config: Config, name: str, fetcher: Fetcher) -> Observation:
-    """Read the version an npm dist-tag points at."""
+    """Read the version an npm dist-tag points at.
+
+    Raises:
+        NotFound: When the package has dist-tags, but not this one.
+    """
     url = f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}"
     payload = fetch_object(fetcher, url)
-    tag = config.npm_dist_tag
-    version = _readable(table(payload, "dist-tags").get(tag), f"dist-tags.{tag}")
+    tag, tags = config.npm_dist_tag, table(payload, "dist-tags")
+    if tags and tag not in tags:
+        raise NotFound(f"no dist-tag {tag}")
+    version = _readable(tags.get(tag), f"dist-tags.{tag}")
     return Observation(version, _timestamp(table(payload, "time").get(version)))
 
 
-def formula_version(
-    body: str,
-    source_repository: str,
-    pypi_packages: tuple[str, ...] = (),
-) -> str | None:
-    """Read the version a Homebrew formula installs.
-
-    The tag in the first release-asset ``url`` of ``source_repository`` wins.
-    An explicit ``version`` line comes next (``brew audit --strict`` rejects
-    it beside such a url), then the sdist ``url`` of one of ``pypi_packages``.
-    Release and sdist urls of anything else are pinned resources and never
-    count.
-
-    Args:
-        body: The formula source.
-        source_repository: Repository whose release the formula installs.
-        pypi_packages: PyPI projects the same release publishes.
-
-    Returns:
-        The version, or None when the formula shows none of these.
-    """
-    # Only owner/name compares case-insensitively, as on GitHub.
-    release_url = re.compile(
-        rf'^\s*url\s+"https://github\.com/(?i:{re.escape(source_repository)})/'
-        r'releases/download/v?([^/"]+)/[^"]+"',
-        re.MULTILINE,
-    )
-    match = release_url.search(body) or _FORMULA_VERSION.search(body)
-    if match:
-        return match[1].strip()
-    own = {_pypi_name(name) for name in pypi_packages}
-    for name, version in _FORMULA_SDIST.findall(body):
-        if _pypi_name(name) in own:
-            return str(version)
-    return None
-
-
 def _homebrew(config: Config, name: str, fetcher: Fetcher) -> Observation:
-    """Read the version of a formula on the tap's default branch."""
+    """Read the versions of a formula on the tap's default branch."""
     repo_url = f"{GITHUB_API}/repos/{config.tap_repository}"
     path = f"Formula/{urllib.parse.quote(name)}.rb"
     try:
@@ -227,12 +192,13 @@ def _homebrew(config: Config, name: str, fetcher: Fetcher) -> Observation:
         except NotFound as exc:
             raise Unreachable("the tap does not exist or is not readable") from exc
         raise
-    return Observation(
-        _readable(
-            formula_version(body, config.repository, config.pypi_packages),
-            f"{name}.rb",
-        ),
+    shown = formula_versions(body, config.repository, config.pypi_packages)
+    versions = sorted(
+        (_readable(version, f"{name}.rb") for version in shown or (None,)),
+        key=version_key,
     )
+    differ = not same_version(versions[0], versions[-1])
+    return Observation(versions[-1], split=tuple(versions) if differ else ())
 
 
 def _latest_release(config: Config, name: str, fetcher: Fetcher) -> Observation:
@@ -287,7 +253,10 @@ def _check_image(
     target = Target(GHCR, image)
     scope = f"service=ghcr.io&scope=repository:{image}:pull"
     # Anonymous: GHCR answers 403 for an image that is private or absent.
-    token = fetch_object(fetcher, f"https://ghcr.io/token?{scope}").get("token")
+    try:
+        token = fetch_object(fetcher, f"https://ghcr.io/token?{scope}").get("token")
+    except NotFound as exc:
+        raise Unreachable(f"the GHCR token endpoint answered {exc}") from exc
     if not isinstance(token, str) or not token:
         raise Unreachable("GHCR issued no pull token")
 
@@ -332,8 +301,8 @@ def observe(target: Target, config: Config, fetcher: Fetcher) -> ChannelState | 
         return None
     try:
         seen = _OBSERVERS[target.kind](config, target.name, fetcher)
-    except NotFound:
-        return ChannelState(target, problem="not found")
+    except NotFound as exc:
+        return ChannelState(target, problem=f"not found ({exc})")
     except Unreachable as exc:
         return ChannelState(target, error=str(exc))
     return ChannelState(target, version=seen.version, published_at=seen.published_at)
@@ -354,7 +323,9 @@ def _look_up(
         return _pypi_prerelease(target.name, expected, fetcher)
     seen = _OBSERVERS[target.kind](config, target.name, fetcher)
     problem = None
-    if not same_version(seen.version, expected):
+    if seen.split:
+        problem = f"platforms differ: {', '.join(seen.split)}; expected {expected}"
+    elif not same_version(seen.version, expected):
         older = version_key(seen.version) < version_key(expected)
         problem = f"{'behind' if older else 'ahead'}, expected {expected}"
     return ChannelState(
@@ -363,6 +334,11 @@ def _look_up(
         published_at=seen.published_at,
         problem=problem,
     )
+
+
+def skips(target: Target, config: Config, version: str) -> bool:
+    """Return whether ``version`` is a prerelease this channel does not get."""
+    return target.kind not in config.prerelease_channels and is_prerelease(version)
 
 
 def check(
@@ -382,11 +358,11 @@ def check(
     Returns:
         The channel's state.
     """
-    if is_prerelease(expected) and target.kind not in config.prerelease_channels:
+    if skips(target, config, expected):
         return ChannelState(target, skipped=True)
     try:
         return _look_up(target, config, expected, fetcher)
-    except NotFound:
-        return ChannelState(target, problem=f"not found, expected {expected}")
+    except NotFound as exc:
+        return ChannelState(target, problem=f"not found ({exc}), expected {expected}")
     except Unreachable as exc:
         return ChannelState(target, error=str(exc))

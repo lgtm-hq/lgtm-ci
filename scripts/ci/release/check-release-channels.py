@@ -49,18 +49,23 @@ from release_channel_config import (  # noqa: E402
     load_config,
 )
 from release_channel_http import (  # noqa: E402
+    TIMEOUT_SECONDS,
     Fetcher,
     NotFound,
     Unreachable,
     fetch,
+    reading_once,
+    reading_until,
 )
 from release_channel_probes import (  # noqa: E402
     ChannelState,
     check,
     observe,
+    skips,
     targets,
 )
 from release_channel_runs import in_flight  # noqa: E402
+from release_channel_text import log_lines  # noqa: E402
 from release_channel_versions import same_version, version_key  # noqa: E402
 
 escape_command_data = importlib.import_module(
@@ -130,16 +135,19 @@ def _newest(config: Config, fetcher: Fetcher) -> Outcome | str:
         for target in targets(config)
         if (state := observe(target, config, fetcher)) is not None
     ]
-    unanswered = ", ".join(state.target.label for state in seen if state.error)
+    versions = [state.version for state in seen if state.version]
+    newest: str | None = max(versions, key=version_key, default=None)
+    unanswered = ", ".join(
+        state.target.label
+        for state in seen
+        if state.error and not (newest and skips(state.target, config, newest))
+    )
     if unanswered:
         message = f"No verdict: could not read {unanswered}."
         return Outcome("degraded", message, None, seen)
-    versions = [state.version for state in seen if state.version]
-    if not versions:
-        return Outcome(
-            "degraded", "No verdict: no channel shows a version.", None, seen
-        )
-    newest: str = max(versions, key=version_key)
+    if newest is None:
+        message = "No verdict: no channel shows a version."
+        return Outcome("degraded", message, None, seen)
     return newest
 
 
@@ -174,6 +182,7 @@ def audit(config: Config, fetcher: Fetcher, now: datetime) -> Outcome:
     Returns:
         The verdict.
     """
+    fetcher = reading_once(fetcher)
     newest = config.expected or _newest(config, fetcher)
     if isinstance(newest, Outcome):
         return newest
@@ -220,7 +229,8 @@ def gate(
 ) -> Outcome:
     """Ask until every channel shows ``expected`` or the time limit passes.
 
-    A channel that has shown the version is not asked again.
+    A channel that has shown the version is not asked again. The last round
+    starts one request timeout before the limit, and no request starts after it.
 
     Args:
         config: The run's configuration.
@@ -230,19 +240,24 @@ def gate(
         sleep: Pause function.
 
     Returns:
-        The verdict of the last round.
+        The verdict on the last answer of each channel.
     """
     deadline = clock() + config.poll_timeout_seconds
+    fetcher = reading_until(deadline, fetcher, clock)
     states = {t: check(t, config, expected, fetcher) for t in targets(config)}
     while waiting := [t for t, state in states.items() if not state.settled]:
         left = deadline - clock()
-        if left <= 0:
+        if left <= TIMEOUT_SECONDS:
             break
         names = ", ".join(target.label for target in waiting)
         print(f"Waiting for {names} ({left / 60:.0f} minutes left)", flush=True)
-        sleep(min(left, config.poll_interval_seconds))
+        sleep(min(left - TIMEOUT_SECONDS, config.poll_interval_seconds))
         for target in waiting:
-            states[target] = check(target, config, expected, fetcher)
+            state = check(target, config, expected, fetcher)
+            if state.error and clock() >= deadline:
+                # Cut short by the limit: the previous answer says more.
+                break
+            states[target] = state
     return _judge(expected, list(states.values()))
 
 
@@ -265,16 +280,8 @@ def render(outcome: Outcome) -> str:
     return "\n".join(lines)
 
 
-def publish(outcome: Outcome, env: Mapping[str, str]) -> None:
-    """Write the log, the step summary and the step outputs."""
-    report = render(outcome)
-    print(report)
-    if outcome.exit_code:
-        text = escape_command_data(outcome.message)
-        print(f"::error title=Release channels {outcome.status}::{text}")
-    if path := env.get("GITHUB_STEP_SUMMARY"):
-        with Path(path).open("a", encoding="utf-8") as handle:
-            handle.write(f"{report}\n")
+def _write_outputs(outcome: Outcome, report: str, env: Mapping[str, str]) -> None:
+    """Write the step outputs; a later value replaces an earlier one."""
     if path := env.get("GITHUB_OUTPUT"):
         # A random delimiter: no registry can end the value early.
         mark = f"summary-{secrets.token_hex(16)}"
@@ -285,6 +292,24 @@ def publish(outcome: Outcome, env: Mapping[str, str]) -> None:
                 f"expected-version={outcome.expected or ''}\n"
                 f"summary<<{mark}\n{report}\n{mark}\n",
             )
+
+
+def _log(outcome: Outcome, report: str) -> None:
+    """Print the report, and an annotation when the run fails."""
+    print(report)
+    if outcome.exit_code:
+        text = escape_command_data(outcome.message)
+        print(f"::error title=Release channels {outcome.status}::{text}")
+
+
+def publish(outcome: Outcome, env: Mapping[str, str]) -> None:
+    """Write the log, the step outputs and the step summary."""
+    report = render(outcome)
+    _log(outcome, report)
+    _write_outputs(outcome, report, env)
+    if path := env.get("GITHUB_STEP_SUMMARY"):
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(f"{report}\n")
 
 
 def run(env: Mapping[str, str], fetcher: Fetcher) -> Outcome:
@@ -298,15 +323,31 @@ def run(env: Mapping[str, str], fetcher: Fetcher) -> Outcome:
     return audit(config, fetcher, datetime.now(tz=UTC))
 
 
+def _internal_error(exc: Exception, message: str) -> Outcome:
+    """Log an unexpected error and return it as no verdict."""
+    print(log_lines("".join(traceback.format_exception(exc))), file=sys.stderr)
+    return Outcome("degraded", f"No verdict: internal {type(exc).__name__}{message}")
+
+
 def main(fetcher: Fetcher = fetch) -> int:
     """Run the check and return its exit code."""
+    # Python exits 1 on an uncaught error, which would read as skew.
+    # pylint: disable=broad-exception-caught
     try:
         outcome = run(os.environ, fetcher)
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        # Python exits 1 on an uncaught error, which would read as skew.
-        traceback.print_exc()
-        outcome = Outcome("degraded", f"No verdict: internal {type(exc).__name__}.")
-    publish(outcome, os.environ)
+    except Exception as exc:
+        outcome = _internal_error(exc, ".")
+    try:
+        publish(outcome, os.environ)
+    except Exception as exc:
+        message = f" while reporting. {outcome.message}"
+        outcome = _internal_error(exc, message)
+        try:
+            report = render(outcome)
+            _log(outcome, report)
+            _write_outputs(outcome, report, os.environ)
+        except Exception as again:
+            _internal_error(again, message)
     return outcome.exit_code
 
 

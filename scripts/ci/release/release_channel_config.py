@@ -13,6 +13,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from release_channel_text import quoted
+from release_channel_versions import valid_version
+
 RELEASE_GATE = "release-gate"
 AUDIT = "audit"
 
@@ -23,10 +26,7 @@ HOMEBREW = "homebrew"
 GHCR = "ghcr"
 CHANNEL_KINDS = (PYPI, NPM, RELEASE_ASSETS, HOMEBREW, GHCR)
 
-#: A version as any of the registries may report it.
-VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.!+_-]{0,127}")
-
-_EXPECTED = re.compile(r"[vV]?\d+(?:\.\d+)+(?:[-.+]?[0-9A-Za-z])*")
+_DOTTED = re.compile(r"[vV]?[0-9]+\.[0-9].*")
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?$)[A-Za-z0-9._-]+")
 _PYPI_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 _NPM_NAME = re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*")
@@ -93,7 +93,7 @@ def _text(env: Mapping[str, str], name: str, pattern: re.Pattern[str]) -> str:
     """Return one optional value, or fail unless ``pattern`` matches all of it."""
     value = env.get(name, "").strip()
     if value and not pattern.fullmatch(value):
-        raise ConfigError(f"{name}: {value[:80]!r} is not allowed")
+        raise ConfigError(f"{name}: {quoted(value)} is not allowed")
     return value
 
 
@@ -106,7 +106,7 @@ def _names(
     entries = tuple(dict.fromkeys(env.get(name, "").split()))
     for entry in entries:
         if len(entry) > _MAX_NAME or not pattern.fullmatch(entry):
-            raise ConfigError(f"{name}: {entry[:80]!r} is not allowed")
+            raise ConfigError(f"{name}: {quoted(entry)} is not allowed")
     return entries
 
 
@@ -121,7 +121,9 @@ def _number(
     """Return a whole number between ``low`` and ``high``."""
     text = env.get(name, "").strip() or str(default)
     if not re.fullmatch(r"[0-9]{1,6}", text) or not low <= int(text) <= high:
-        raise ConfigError(f"{name}: {text[:80]!r} is not a number from {low} to {high}")
+        raise ConfigError(
+            f"{name}: {quoted(text)} is not a number from {low} to {high}",
+        )
     return int(text)
 
 
@@ -129,13 +131,18 @@ def _flag(env: Mapping[str, str], name: str) -> bool:
     """Return a boolean workflow input."""
     text = env.get(name, "").strip() or "false"
     if text not in ("true", "false"):
-        raise ConfigError(f"{name}: {text[:80]!r} is not true or false")
+        raise ConfigError(f"{name}: {quoted(text)} is not true or false")
     return text == "true"
 
 
 def _expected(env: Mapping[str, str]) -> str | None:
     """Return the expected version without a leading ``v``, or None."""
-    value = _text(env, "EXPECTED_VERSION", _EXPECTED)
+    value = _text(env, "EXPECTED_VERSION", _DOTTED)
+    if value and not valid_version(value):
+        # Guessing here would read it as a prerelease and skip channels.
+        raise ConfigError(
+            f"EXPECTED_VERSION: {quoted(value)} is not a SemVer or PEP 440 version",
+        )
     return value.lstrip("vV") or None
 
 
@@ -180,14 +187,16 @@ def load_config(env: Mapping[str, str]) -> Config:
     """
     mode = env.get("CHECK_MODE", "").strip()
     if mode not in (RELEASE_GATE, AUDIT):
-        raise ConfigError(f"CHECK_MODE: {mode[:80]!r} is not {RELEASE_GATE} or {AUDIT}")
+        raise ConfigError(
+            f"CHECK_MODE: {quoted(mode)} is not {RELEASE_GATE} or {AUDIT}",
+        )
     repository = _text(env, "GITHUB_REPOSITORY", _REPOSITORY)
     if not repository:
         raise ConfigError("GITHUB_REPOSITORY is required")
     prerelease = frozenset(env.get("PRERELEASE_CHANNELS", "").split())
     if unknown := sorted(prerelease.difference(CHANNEL_KINDS)):
         raise ConfigError(
-            f"PRERELEASE_CHANNELS: {unknown[0][:80]!r} is not one of "
+            f"PRERELEASE_CHANNELS: {quoted(unknown[0])} is not one of "
             + ", ".join(CHANNEL_KINDS),
         )
     images = _names(env, "GHCR_IMAGES", _IMAGE)

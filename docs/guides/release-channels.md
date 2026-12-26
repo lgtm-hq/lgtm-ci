@@ -51,11 +51,12 @@ release-failure-notifier:
     channels: ${{ toJson(needs) }}
 ```
 
-A channel that has shown the version is not asked again. `expected-version` is
-required here: without it, a release that reached no channel at all would pass,
-because every channel still agrees on the previous version. Keep
-`timeout-minutes` at least 5 above `poll-timeout-minutes`, so the table is
-written before the job is stopped.
+A channel that has shown the version is not asked again. The last round starts
+30 seconds before `poll-timeout-minutes` ends, and no request starts after it.
+`expected-version` is required here: without it, a release that reached no
+channel at all would pass, because every channel still agrees on the previous
+version. Keep `timeout-minutes` at least 5 above `poll-timeout-minutes`, so the
+table is written before the job is stopped.
 
 ## Audit on a schedule
 
@@ -98,7 +99,8 @@ green in two cases:
 - **Release in flight:** a run of `release-workflow` for that version's tag is
   unfinished, for example waiting for an approval. A run for another version
   excuses nothing. With `npm-job-prefix`, an npm publish job still unfinished
-  after the settle window fails the audit and links the run to approve.
+  after the settle window fails the audit and links the run to approve. The
+  newest 1,000 runs are searched.
 
 ## Results
 
@@ -111,6 +113,9 @@ The verdict and a table with every channel go to the step summary and to the
 | `1`         | `skew`                              | A channel is behind, ahead or missing the version                                                    |
 | `2`         | `degraded`, `invalid` or `failed`   | No verdict: a channel gave no usable answer, an input is invalid, or the job failed around the check |
 
+`exit-code` and `status` are empty when the job was skipped or ended before the
+check ran. Treat an empty value as no verdict.
+
 If one channel is wrong and another cannot be read, the result is `2`, and the
 message names both.
 
@@ -118,18 +123,25 @@ message names both.
 
 - **PyPI:** the project's current version; for a prerelease, the list of
   published versions.
-- **npm:** the version `npm-dist-tag` points at. Other dist-tags are ignored.
+- **npm:** the version `npm-dist-tag` points at. Other dist-tags are ignored; a
+  package without this one counts as missing the version.
 - **GitHub release:** the published release `v<version>` of the calling
   repository holds every name in `release-assets`.
-- **Homebrew:** the version in `Formula/<name>.rb` on the tap's default branch.
+- **Homebrew:** every version `Formula/<name>.rb` installs on the tap's default
+  branch. If its platforms (`on_arm`, `on_intel` and so on) differ, the formula
+  is wrong. `resource`, `head`, `livecheck` and `patch` blocks do not count. A
+  url whose version cannot be read gives no verdict; a formula that installs a
+  PyPI sdist needs that project in `pypi-packages`.
 - **GHCR:** the image has a tag equal to the version and, with
   `ghcr-check-latest`, `latest` has the same digest. Images are read without
   credentials, so a private image gives no verdict.
 
-Spellings of one version are equal: `1.2.3rc1` on PyPI matches `1.2.3-rc.1` on
-npm. For a prerelease, only the channels in `prerelease-channels` are compared
-(by default PyPI, the GitHub release and GHCR); the table shows the others as
-skipped. Add `npm` when prereleases move the dist-tag in `npm-dist-tag`.
+A version must be SemVer or PEP 440; `1.2.3oops` is invalid input, or no verdict
+when a channel shows it. Spellings of one version are equal: `1.2.3rc1` on PyPI
+matches `1.2.3-rc.1` on npm. `1.2.3-1` is a prerelease, as in SemVer. For a
+prerelease, only the channels in `prerelease-channels` are compared (by default
+PyPI, the GitHub release and GHCR); the table shows the others as skipped. Add
+`npm` when prereleases move the dist-tag in `npm-dist-tag`.
 
 **Egress.** On top of the `github-minimal` preset, `pypi.org`,
 `registry.npmjs.org` and `ghcr.io` are allowed only when the matching input is

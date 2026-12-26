@@ -11,15 +11,16 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import IO, Any, NamedTuple, Protocol
 
+from release_channel_text import plain
+
 GITHUB_API = "https://api.github.com"
-_TIMEOUT_SECONDS = 30
+TIMEOUT_SECONDS = 30.0
 
 
 class Unreachable(Exception):
@@ -40,7 +41,13 @@ class Response(NamedTuple):
 class Fetcher(Protocol):  # pylint: disable=too-few-public-methods
     """Callable that reads one URL."""
 
-    def __call__(self, url: str, headers: Mapping[str, str] | None = None) -> Response:
+    def __call__(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        timeout: float = TIMEOUT_SECONDS,
+    ) -> Response:
         """Return the response to a GET of ``url``."""
 
 
@@ -66,15 +73,22 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
 
 def _reason(exc: Exception, detail: object) -> str:
     """Describe a transport error in characters safe for Markdown and logs."""
-    return f"{type(exc).__name__}: " + re.sub(r"[^\w .,:()/-]", "?", f"{detail}")[:200]
+    return f"{type(exc).__name__}: {plain(detail)[:200]}"
 
 
-def fetch(url: str, headers: Mapping[str, str] | None = None) -> Response:
+def fetch(
+    url: str,
+    headers: Mapping[str, str] | None = None,
+    *,
+    timeout: float = TIMEOUT_SECONDS,
+) -> Response:
     """GET ``url`` and return its body and headers.
 
     Args:
         url: Absolute ``https://`` URL.
         headers: Extra request headers.
+        timeout: Seconds the server may stay silent, capped at
+            ``TIMEOUT_SECONDS``.
 
     Returns:
         The decoded body and the response headers.
@@ -96,7 +110,7 @@ def fetch(url: str, headers: Mapping[str, str] | None = None) -> Response:
     opener = urllib.request.build_opener(SameHostRedirects)
     try:
         # nosemgrep: dynamic-urllib-use-detected
-        with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
+        with opener.open(request, timeout=min(timeout, TIMEOUT_SECONDS)) as response:
             return Response(response.read().decode("utf-8"), response.headers)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -106,6 +120,53 @@ def fetch(url: str, headers: Mapping[str, str] | None = None) -> Response:
         raise Unreachable(_reason(exc, exc.reason)) from exc
     except (OSError, http.client.HTTPException, UnicodeDecodeError) as exc:
         raise Unreachable(_reason(exc, exc)) from exc
+
+
+def reading_once(fetcher: Fetcher) -> Fetcher:
+    """Return ``fetcher`` with every answer, failures included, kept for reuse."""
+    answers: dict[object, Response | NotFound | Unreachable] = {}
+
+    def remembering(
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        timeout: float = TIMEOUT_SECONDS,
+    ) -> Response:
+        """Answer from memory, or read ``url`` for the first time."""
+        request = (url, frozenset((headers or {}).items()))
+        if request not in answers:
+            try:
+                answers[request] = fetcher(url, headers, timeout=timeout)
+            except (NotFound, Unreachable) as exc:
+                answers[request] = exc
+        answer = answers[request]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return remembering
+
+
+def reading_until(
+    deadline: float,
+    fetcher: Fetcher,
+    clock: Callable[[], float],
+) -> Fetcher:
+    """Return ``fetcher`` with each request limited to the time left."""
+
+    def bounded(
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        timeout: float = TIMEOUT_SECONDS,
+    ) -> Response:
+        """Read ``url``, unless the time limit has passed."""
+        left = deadline - clock()
+        if left <= 0:
+            raise Unreachable("the time limit passed first")
+        return fetcher(url, headers, timeout=min(timeout, left))
+
+    return bounded
 
 
 def fetch_object(

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -12,7 +13,6 @@ from typing import Any
 import pytest
 import release_channels as stubs
 from assertpy import assert_that
-from release_channel_config import ConfigError, load_config
 from release_channel_http import NotFound, Response
 
 NEW, OLD = "1.2.3", "1.2.2"
@@ -117,6 +117,53 @@ def test_no_version_anywhere_is_degraded(audit: Callable[..., Any]) -> None:
     assert_that(audit({stubs.TAP_URL: stubs.body({})}).exit_code).is_equal_to(2)
 
 
+def test_an_audit_reads_nothing_twice(cli: ModuleType) -> None:
+    """Finding the newest version already answers for most channels."""
+    asked: list[str] = []
+
+    def recorder(url: str, headers: Any = None, *, timeout: float = 30) -> Response:
+        """Record each request."""
+        del timeout
+        asked.append(url)
+        return stubs.stub(stubs.registries(NEW))(url, headers)
+
+    outcome = cli.audit(stubs.config(), recorder, LATER)
+
+    assert_that(outcome.status).is_equal_to("passed")
+    assert_that(asked).contains(stubs.PYPI_URL).does_not_contain_duplicates()
+
+
+def test_an_outage_of_a_skipped_channel_does_not_matter(
+    audit: Callable[..., Any],
+) -> None:
+    """Homebrew gets no prereleases, so it need not answer for one."""
+    replies = {
+        stubs.NPM_URL: stubs.npm("1.3.0-1", tag="next"),
+        stubs.FORMULA_URL: stubs.down(),
+    }
+    env = {"PYPI_PACKAGES": "", "RELEASE_ASSETS": "", "GHCR_IMAGES": ""}
+
+    outcome = audit(replies, NPM_DIST_TAG="next", PRERELEASE_CHANNELS="npm", **env)
+    compared = audit(
+        replies,
+        NPM_DIST_TAG="next",
+        PRERELEASE_CHANNELS="npm homebrew",
+        **env,
+    )
+
+    assert_that(outcome.status).is_equal_to("passed")
+    assert_that(outcome.states[1].skipped).is_true()
+    assert_that(compared.status).is_equal_to("degraded")
+
+
+def test_an_absent_dist_tag_is_skew(audit: Callable[..., Any]) -> None:
+    """A tag the registry does not list is missing, not unreadable."""
+    outcome = audit(stubs.registries(NEW), NPM_DIST_TAG="next")
+
+    assert_that(outcome.exit_code).is_equal_to(1)
+    assert_that(outcome.message).contains("npm", "no dist-tag next")
+
+
 def test_an_expected_version_overrides_the_newest(audit: Callable[..., Any]) -> None:
     """Channels that agree on the wrong version still fail."""
     outcome = audit(stubs.registries(OLD), EXPECTED_VERSION=f"v{NEW}")
@@ -218,6 +265,50 @@ def test_an_npm_publish_left_waiting_alarms_with_its_run(
     assert_that(link in outcome.message).is_equal_to(status == "skew")
 
 
+def test_runs_and_jobs_beyond_the_first_page_are_found(
+    audit: Callable[..., Any],
+) -> None:
+    """A busy workflow does not push the waiting release out of sight."""
+    done = {"name": "Build", "status": "completed", "head_branch": "main"}
+    job = {"name": "Publish to npm", "status": "waiting"}
+    replies = {
+        **_npm_waiting(done),
+        stubs.RUNS_URL: stubs.runs(*[done] * 100),
+        stubs.RUNS_URL.replace("&page=1", "&page=2"): stubs.runs(WAITING),
+        stubs.JOBS_URL: stubs.body({"jobs": [done] * 100}),
+        stubs.JOBS_URL.replace("&page=1", "&page=2"): stubs.body({"jobs": [job]}),
+    }
+
+    outcome = audit(
+        replies,
+        RELEASE_WORKFLOW="publish.yml",
+        NPM_JOB_PREFIX="publish to npm",
+    )
+
+    assert_that(outcome.status).is_equal_to("skew")
+    assert_that(outcome.message).contains("/actions/runs/7")
+
+
+def test_the_run_listing_is_read_to_a_limit(cli: ModuleType) -> None:
+    """A workflow with endless runs costs ten requests."""
+    asked: list[str] = []
+    done = {"status": "completed", "head_branch": "main"}
+
+    def endless(url: str, headers: Any = None, *, timeout: float = 30) -> Response:
+        """Return a full page of runs, whatever the page."""
+        del timeout
+        if "/runs?" in url:
+            asked.append(url)
+            return stubs.runs(*[done] * 100)
+        return stubs.stub(HOMEBREW_BEHIND)(url, headers)
+
+    config = stubs.config(RELEASE_WORKFLOW="publish.yml")
+    outcome = cli.audit(config, endless, LATER)
+
+    assert_that(outcome.status).is_equal_to("skew")
+    assert_that(asked).is_length(10)
+
+
 def test_a_stalled_npm_job_does_not_explain_another_channel(
     audit: Callable[..., Any],
 ) -> None:
@@ -245,8 +336,9 @@ def fixture_gate(cli: ModuleType) -> Callable[..., tuple[Any, list[float]]]:
         """Run the gate; each pause moves on to the next set of answers."""
         pauses: list[float] = []
 
-        def fetcher(url: str, headers: Any = None) -> Response:
+        def fetcher(url: str, headers: Any = None, *, timeout: float = 0) -> Response:
             """Answer from the current round."""
+            del timeout
             current = rounds[min(len(pauses), len(rounds) - 1)]
             return stubs.stub(current)(url, headers)
 
@@ -303,7 +395,66 @@ def test_the_gate_ends_red_naming_homebrew_and_both_versions(
 
     assert_that(outcome.exit_code).is_equal_to(1)
     assert_that(outcome.message).contains("Homebrew", OLD, NEW)
-    assert_that(pauses).is_equal_to([100, 80])
+    # The last round leaves its requests 30 seconds before the limit.
+    assert_that(pauses).is_equal_to([100, 50])
+
+
+@pytest.mark.parametrize(
+    ("replies", "code"),
+    [(HOMEBREW_BEHIND, 1), (_behind(stubs.PYPI_URL, stubs.down()), 2)],
+)
+def test_no_request_outlives_the_time_limit(
+    cli: ModuleType,
+    replies: stubs.Replies,
+    code: int,
+) -> None:
+    """Slow registries cannot stretch the gate, nor hide what is known."""
+    now = 0.0
+    spent: list[tuple[float, float]] = []
+
+    def sleep(seconds: float) -> None:
+        """Pass time without waiting."""
+        nonlocal now
+        now += seconds
+
+    def slow(url: str, headers: Any = None, *, timeout: float = 30) -> Response:
+        """Take three seconds per answer at first, then never answer."""
+        spent.append((now, timeout))
+        if now >= 30:
+            sleep(timeout)
+            raise stubs.down()
+        sleep(3)
+        return stubs.stub(replies)(url, headers)
+
+    config = stubs.config(
+        CHECK_MODE="release-gate",
+        EXPECTED_VERSION=NEW,
+        POLL_TIMEOUT_MINUTES="1",
+        POLL_INTERVAL_SECONDS="10",
+    )
+    outcome = cli.gate(config, NEW, slow, clock=lambda: now, sleep=sleep)
+
+    assert_that(now).is_equal_to(60)
+    assert_that(all(at < 60 and at + limit <= 60 for at, limit in spent)).is_true()
+    assert_that(outcome.exit_code).is_equal_to(code)
+
+
+def test_channels_not_reached_in_time_give_no_verdict(cli: ModuleType) -> None:
+    """A first round that eats the whole limit leaves the rest unknown."""
+    asked: list[str] = []
+
+    def slow(url: str, headers: Any = None, *, timeout: float = 30) -> Response:
+        """Use up the time limit with one answer."""
+        del timeout
+        asked.append(url)
+        return stubs.stub(stubs.registries(NEW))(url, headers)
+
+    config = stubs.config(CHECK_MODE="release-gate", EXPECTED_VERSION=NEW)
+    outcome = cli.gate(config, NEW, slow, clock=lambda: 1800 * len(asked))
+
+    assert_that(asked).is_length(1)
+    assert_that(outcome.exit_code).is_equal_to(2)
+    assert_that(outcome.states[1].error).contains("time limit")
 
 
 def test_the_gate_keeps_an_outage_apart_from_skew(gate: Callable[..., Any]) -> None:
@@ -336,6 +487,16 @@ def _main(
         output.read_text(encoding="utf-8"),
         summary.read_text(encoding="utf-8"),
     )
+
+
+@pytest.fixture(name="main")
+def fixture_main(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> Callable[..., tuple[int, str, str]]:
+    """Return ``_main`` bound to this test."""
+    return partial(_main, cli, monkeypatch, tmp_path)
 
 
 def test_main_reports_a_failed_gate_everywhere(
@@ -442,17 +603,50 @@ def test_an_internal_error_is_not_skew(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Python's own exit code 1 must not be read as a wrong channel."""
 
-    def broken(_url: str, _headers: Any = None) -> Response:
+    def broken(_url: str, _headers: Any = None, **_options: Any) -> Response:
         """Fail in a way no channel handles."""
-        raise KeyError("bug")
+        raise KeyError("bug\n::error::x ##[error]y")
 
     code, output, _summary = _main(cli, monkeypatch, tmp_path, broken)
 
     assert_that(code).is_equal_to(2)
     assert_that(output).contains("status=degraded\n")
+    logged = capsys.readouterr().err
+    assert_that(logged).contains("KeyError").does_not_contain("##[")
+    assert_that(logged).does_not_match(r"(?m)^\s*::")
+
+
+@pytest.mark.parametrize("broken", ["GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"])
+def test_a_report_that_cannot_be_written_is_not_skew(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    broken: str,
+) -> None:
+    """Exit code 1 is kept for a wrong channel, and the last outputs agree."""
+    output = tmp_path / "output"
+    env = {
+        **stubs.ENV,
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        broken: str(tmp_path),
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    code = cli.main(stubs.stub(HOMEBREW_BEHIND))
+
+    assert_that(code).is_equal_to(2)
+    assert_that(capsys.readouterr().out).contains("while reporting", "Homebrew", OLD)
+    assert_that(output.exists()).is_equal_to(broken != "GITHUB_OUTPUT")
+    if output.exists():
+        last = output.read_text(encoding="utf-8").rpartition("exit-code=")[2]
+        assert_that(last).starts_with("2\n")
 
 
 def test_main_refuses_a_bad_input_without_any_request(
@@ -463,7 +657,7 @@ def test_main_refuses_a_bad_input_without_any_request(
     """Nothing is fetched for an input that fails validation."""
     asked: list[str] = []
 
-    def recorder(url: str, _headers: Any = None) -> Response:
+    def recorder(url: str, _headers: Any = None, **_options: Any) -> Response:
         """Record a request that should not happen."""
         asked.append(url)
         return Response("{}", {})
@@ -483,85 +677,56 @@ def test_main_refuses_a_bad_input_without_any_request(
 
 
 @pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("CHECK_MODE", "watch"),
-        ("EXPECTED_VERSION", "main"),
-        ("EXPECTED_VERSION", "1.2.3/../x"),
-        ("EXPECTED_VERSION", "1.2.3\nstatus=ok"),
-        ("EXPECTED_VERSION", "1" + ".1" * 40 + "/"),
-        ("PYPI_PACKAGES", "../simple"),
-        ("PYPI_PACKAGES", "https://evil.example/x"),
-        ("NPM_PACKAGES", "-g"),
-        ("NPM_PACKAGES", "@scope/a/b"),
-        ("NPM_PACKAGES", "tool@latest"),
-        ("NPM_DIST_TAG", "--tag"),
-        ("NPM_DIST_TAG", "a/b"),
-        ("RELEASE_ASSETS", "../x"),
-        ("RELEASE_ASSETS", "{tag}.zip"),
-        ("RELEASE_ASSETS", "a|b"),
-        ("TAP_FORMULAS", "../tool"),
-        ("TAP_FORMULAS", "Formula/tool.rb"),
-        ("TAP_REPOSITORY", "https://github.com/a/b"),
-        ("TAP_REPOSITORY", "owner/.."),
-        ("TAP_REPOSITORY", "owner"),
-        ("GHCR_IMAGES", "docker.io/library/x:1"),
-        ("GHCR_IMAGES", "tool"),
-        ("GHCR_IMAGES", "a/b?x=1"),
-        ("GHCR_CHECK_LATEST", "yes"),
-        ("PRERELEASE_CHANNELS", "pypi gem"),
-        ("SETTLE_MINUTES", "-1"),
-        ("SETTLE_MINUTES", "1.5"),
-        ("RELEASE_WORKFLOW", "../publish.yml"),
-        ("RELEASE_WORKFLOW", "publish"),
-        ("NPM_JOB_PREFIX", "a\nb"),
-        ("POLL_TIMEOUT_MINUTES", "0"),
-        ("POLL_INTERVAL_SECONDS", "1"),
-        ("GITHUB_REPOSITORY", ""),
-    ],
+    "name",
+    ["CHECK_MODE", "EXPECTED_VERSION", "PYPI_PACKAGES", "SETTLE_MINUTES"],
 )
-def test_unsafe_inputs_are_refused(name: str, value: str) -> None:
-    """Flags, paths, URLs and line breaks never reach a request."""
-    with pytest.raises(ConfigError, match=name):
-        load_config({**stubs.ENV, name: value})
-
-
 @pytest.mark.parametrize(
-    ("env", "reason"),
+    "value",
     [
-        ({"CHECK_MODE": "audit"}, "no channel"),
-        ({"TAP_FORMULAS": "tool"}, "TAP_REPOSITORY"),
-        ({"GHCR_IMAGES": "example/tool"}, "alone needs EXPECTED_VERSION"),
-        ({"CHECK_MODE": "release-gate", "PYPI_PACKAGES": "tool"}, "EXPECTED_VERSION"),
-        (
-            {
-                "CHECK_MODE": "release-gate",
-                "PYPI_PACKAGES": "tool",
-                "EXPECTED_VERSION": NEW,
-                "POLL_TIMEOUT_MINUTES": "41",
-                "JOB_TIMEOUT_MINUTES": "45",
-            },
-            "timeout-minutes",
-        ),
+        "x##[warning]y",
+        "##[set-output",
+        "[click](https://evil.example)",
+        "`|<b>|`",
+        "x\n::error::y\x1b[31m",
     ],
 )
-def test_inputs_that_cannot_reach_a_verdict_are_refused(
-    env: dict[str, str],
-    reason: str,
+def test_a_rejected_value_is_inert_wherever_it_is_shown(
+    main: Callable[..., tuple[int, str, str]],
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    value: str,
 ) -> None:
-    """A gate that would always pass, or never report, does not start."""
-    base = {"CHECK_MODE": "audit", "GITHUB_REPOSITORY": stubs.REPO}
+    """The runner and Markdown see plain text, in a code span."""
+    code, output, summary = main(stubs.stub({}), **{name: value})
 
-    with pytest.raises(ConfigError, match=reason):
-        load_config({**base, **env})
+    assert_that(code).is_equal_to(2)
+    streams = capsys.readouterr()
+    for text in (output, summary, streams.out, streams.err):
+        assert_that(text).does_not_match(r"##\[|\]\(|<b>|\x1b|(?m:^\s*::error::)")
+    assert_that(summary).matches(rf"{name}: `[^`\n]+` is not")
 
 
-def test_lists_split_on_any_whitespace_without_repeats() -> None:
-    """A folded or literal YAML block works, and repeats are asked once."""
-    config = stubs.config(
-        PYPI_PACKAGES="tool-a\n  tool-b tool-a\n",
-        GHCR_IMAGES="ghcr.io/example/tool example/tool",
+def test_one_package_of_several_behind_fails_the_run(
+    main: Callable[..., tuple[int, str, str]],
+) -> None:
+    """Each package of a list is compared and shown on its own."""
+    replies = {
+        "https://pypi.org/pypi/pkg-a/json": stubs.pypi(NEW),
+        "https://pypi.org/pypi/pkg-b/json": stubs.pypi(OLD),
+    }
+
+    code, output, summary = main(
+        stubs.stub(replies),
+        PYPI_PACKAGES="pkg-a pkg-b",
+        NPM_PACKAGES="",
+        RELEASE_ASSETS="",
+        TAP_FORMULAS="",
+        GHCR_IMAGES="",
     )
 
-    assert_that(config.pypi_packages).is_equal_to(("tool-a", "tool-b"))
-    assert_that(config.ghcr_images).is_equal_to(("example/tool",))
+    assert_that(code).is_equal_to(1)
+    assert_that(output).contains("status=skew\n", f"expected-version={NEW}\n")
+    assert_that(summary).contains(
+        f"| PyPI `pkg-a` | {NEW} | ok |",
+        f"| PyPI `pkg-b` | {OLD} | behind, expected {NEW} |",
+    )

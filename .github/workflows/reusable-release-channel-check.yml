@@ -40,9 +40,9 @@ name: Reusable - Release Channel Check
         type: string
       expected-version:
         description: >-
-          Version every channel must show, with or without a leading v.
-          Required in release-gate mode; empty in audit mode means the newest
-          version any channel shows
+          Version every channel must show, with or without a leading v (SemVer
+          or PEP 440). Required in release-gate mode; empty in audit mode means
+          the newest version any channel shows
         required: false
         type: string
         default: ""
@@ -73,9 +73,9 @@ name: Reusable - Release Channel Check
       homebrew-formulas:
         description: >-
           Whitespace-separated formula names, read from Formula/<name>.rb on
-          the default branch of tap-repository. The version comes from a
-          release-asset url of the calling repository, a version line or the
-          sdist url of a project in pypi-packages
+          the default branch of tap-repository. Every platform's url must show
+          the version: a release asset of the calling repository, the sdist of
+          a project in pypi-packages, or any url beside a version line
         required: false
         type: string
         default: ""
@@ -189,7 +189,8 @@ name: Reusable - Release Channel Check
         description: >-
           0 agree or excused, 1 a channel is behind, ahead or missing the
           version, 2 no verdict (unreachable channel, invalid input or a job
-          that failed around the check)
+          that failed around the check); empty when the job was skipped or
+          ended before the check ran
         value: >-
           ${{ jobs.check.result != 'success' && jobs.check.outputs.exit-code == '0' && '2'
           || jobs.check.outputs.exit-code }}

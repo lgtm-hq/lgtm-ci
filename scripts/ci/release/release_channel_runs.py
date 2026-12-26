@@ -10,6 +10,7 @@ stays ``waiting`` and would otherwise silence every later audit.
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -30,6 +31,9 @@ from release_channel_versions import same_version  # noqa: E402
 _UNFINISHED = frozenset(
     {"queued", "in_progress", "waiting", "pending", "requested", "action_required"},
 )
+_PAGE_SIZE = 100
+#: Newest entries read of one listing: GitHub itself ends some at 1,000.
+_MAX_PAGES = 10
 
 
 class InFlight(NamedTuple):
@@ -42,6 +46,18 @@ class InFlight(NamedTuple):
 def _unfinished(row: dict[str, Any]) -> bool:
     """Return whether a run or job has not completed."""
     return row.get("status") in _UNFINISHED
+
+
+def _listing(fetcher: Fetcher, url: str, key: str) -> Iterator[dict[str, Any]]:
+    """Yield the entries of a paged GitHub listing, newest pages first."""
+    for page in range(1, _MAX_PAGES + 1):
+        payload = fetch_object(
+            fetcher,
+            f"{url}?per_page={_PAGE_SIZE}&page={page}",
+        )
+        yield from rows(payload, key)
+        if len(payload[key]) < _PAGE_SIZE:
+            return
 
 
 def in_flight(
@@ -70,13 +86,10 @@ def in_flight(
     if not config.release_workflow:
         return InFlight(running=False)
     actions = f"{GITHUB_API}/repos/{config.repository}/actions"
-    listing = fetch_object(
-        fetcher,
-        f"{actions}/workflows/{config.release_workflow}/runs?per_page=100",
-    )
+    workflow_runs = f"{actions}/workflows/{config.release_workflow}/runs"
     runs = [
         run
-        for run in rows(listing, "workflow_runs")
+        for run in _listing(fetcher, workflow_runs, "workflow_runs")
         if _unfinished(run) and same_version(str(run.get("head_branch")), expected)
     ]
     npm_runs: list[str] = []
@@ -85,14 +98,13 @@ def in_flight(
             run_id = run.get("id")
             if not isinstance(run_id, int):
                 continue
-            jobs = fetch_object(fetcher, f"{actions}/runs/{run_id}/jobs?per_page=100")
             if any(
                 _unfinished(job)
                 and str(job.get("name"))
                 .strip()
                 .lower()
                 .startswith(config.npm_job_prefix)
-                for job in rows(jobs, "jobs")
+                for job in _listing(fetcher, f"{actions}/runs/{run_id}/jobs", "jobs")
             ):
                 npm_runs.append(
                     f"https://github.com/{config.repository}/actions/runs/{run_id}",

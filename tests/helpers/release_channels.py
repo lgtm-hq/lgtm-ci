@@ -27,8 +27,8 @@ NPM_URL = "https://registry.npmjs.org/@example%2Ftool"
 FORMULA_URL = f"https://api.github.com/repos/{TAP}/contents/Formula/tool.rb"
 TAP_URL = f"https://api.github.com/repos/{TAP}"
 LATEST_RELEASE_URL = f"{API}/releases/latest"
-RUNS_URL = f"{API}/actions/workflows/publish.yml/runs?per_page=100"
-JOBS_URL = f"{API}/actions/runs/7/jobs?per_page=100"
+RUNS_URL = f"{API}/actions/workflows/publish.yml/runs?per_page=100&page=1"
+JOBS_URL = f"{API}/actions/runs/7/jobs?per_page=100&page=1"
 GHCR_TOKEN_URL = (
     "https://ghcr.io/token?service=ghcr.io&scope=repository:example/tool:pull"
 )
@@ -123,9 +123,14 @@ def registries(version: str = "1.2.3") -> Replies:
 def stub(replies: Mapping[str, Reply]) -> Callable[..., Response]:
     """Return a fetcher over ``replies``; any other URL is not found."""
 
-    def fetcher(url: str, headers: Mapping[str, str] | None = None) -> Response:
+    def fetcher(
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        timeout: float = 0,
+    ) -> Response:
         """Answer one read."""
-        del headers
+        del headers, timeout
         reply = replies.get(url, NotFound("HTTP 404"))
         if isinstance(reply, Exception):
             raise reply

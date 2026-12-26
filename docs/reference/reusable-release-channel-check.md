@@ -13,12 +13,12 @@
 ## Inputs
 
 - `mode` (string, required) — release-gate (poll until every channel shows expected-version, fail after poll-timeout-minutes) or audit (check once, excuse expected lag)
-- `expected-version` (string, optional, default `""`) — Version every channel must show, with or without a leading v. Required in release-gate mode; empty in audit mode means the newest version any channel shows
+- `expected-version` (string, optional, default `""`) — Version every channel must show, with or without a leading v (SemVer or PEP 440). Required in release-gate mode; empty in audit mode means the newest version any channel shows
 - `pypi-packages` (string, optional, default `""`) — Whitespace-separated PyPI projects
 - `npm-packages` (string, optional, default `""`) — Whitespace-separated npm packages
 - `npm-dist-tag` (string, optional, default `"latest"`) — Dist-tag compared for every npm package, for example next while latest stays on an older major
 - `release-assets` (string, optional, default `""`) — Whitespace-separated asset names the GitHub release v&lt;version&gt; of the calling repository must hold; {version} stands for the version
-- `homebrew-formulas` (string, optional, default `""`) — Whitespace-separated formula names, read from Formula/&lt;name&gt;.rb on the default branch of tap-repository. The version comes from a release-asset url of the calling repository, a version line or the sdist url of a project in pypi-packages
+- `homebrew-formulas` (string, optional, default `""`) — Whitespace-separated formula names, read from Formula/&lt;name&gt;.rb on the default branch of tap-repository. Every platform's url must show the version: a release asset of the calling repository, the sdist of a project in pypi-packages, or any url beside a version line
 - `tap-repository` (string, optional, default `""`) — Public Homebrew tap (owner/name); required with homebrew-formulas
 - `ghcr-images` (string, optional, default `""`) — Whitespace-separated public GHCR images (ghcr.io/owner/name or owner/name) that must have a tag equal to the version, without a leading v
 - `ghcr-check-latest` (boolean, optional, default `false`) — Also require each image's latest tag to have the same digest as the version tag (not for prereleases)
@@ -43,6 +43,6 @@
 ## Outputs
 
 - `status` — passed, settling, in-flight, skew, degraded or invalid; failed when the check passed but the job did not; empty when the check did not run
-- `exit-code` — 0 agree or excused, 1 a channel is behind, ahead or missing the version, 2 no verdict (unreachable channel, invalid input or a job that failed around the check)
+- `exit-code` — 0 agree or excused, 1 a channel is behind, ahead or missing the version, 2 no verdict (unreachable channel, invalid input or a job that failed around the check); empty when the job was skipped or ended before the check ran
 - `expected-version` — Version the channels were compared with; empty when unknown
 - `summary` — Markdown verdict and per-channel table
