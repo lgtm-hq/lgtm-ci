@@ -173,3 +173,65 @@ def test_a_block_that_seems_to_go_on_hides_nothing(resource: str) -> None:
     source = _formula(_asset(NEW), resource, _block("on_intel do", _asset(OLD)))
 
     assert_that(formula_versions(source, stubs.REPO)).is_empty()
+
+
+def test_a_version_in_its_openers_column_does_not_cover_a_sibling() -> None:
+    """Ruby keeps the version inside ``on_arm``, however it is indented."""
+    source = _formula(
+        f'on_arm do\nversion "{NEW}"\n  {FOREIGN}\nend',
+        _block("on_intel do", FOREIGN),
+    )
+
+    state = _state(source)
+
+    assert_that(state.settled).is_false()
+    assert_that(state.error).contains("no readable version")
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (f"on_arm do\n{_asset(NEW)}\nend",),
+        (f"on_arm do\n  {_asset(NEW)}",),
+        (_asset(NEW), "end"),
+        (f"on_arm {{\n  {_asset(NEW)}\n}}",),
+        (f"on_arm do {_asset(OLD)} end", _asset(NEW)),
+        (f'if Hardware::CPU.arm?\n  version "{NEW}"\n  else\n  {FOREIGN}\nend',),
+        ("def caveats\n  <<~EOS\n    text\nend", _asset(NEW)),
+    ],
+)
+def test_ambiguous_nesting_gives_no_version(parts: tuple[str, ...]) -> None:
+    """A layout whose blocks cannot be told apart is not guessed at."""
+    assert_that(formula_versions(_formula(*parts), stubs.REPO)).is_empty()
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        _block("def install", 'bin.install "tool" if build.stable?'),
+        _block(
+            "def install",
+            "args = if OS.mac?",
+            '  ["a"]',
+            "else",
+            '  ["b"]',
+            "end",
+        ),
+        _block("def caveats", "<<~EOS", "  if you use do", "end", "EOS"),
+        _block("test do", '(testpath/"a.py").write <<~PY', "  def f():", "PY"),
+        _block('%w[bash zsh].each do |shell| # what "do" we do', "system shell"),
+        "def odie_unless_built; end",
+    ],
+)
+def test_ordinary_ruby_is_read(part: str) -> None:
+    """Methods, conditions and heredocs do not hide the version."""
+    source = _formula(f'version "{NEW}"', part, _block("on_intel do", FOREIGN))
+
+    assert_that(formula_versions(source, stubs.REPO)).is_equal_to((NEW,))
+
+
+def test_data_after_the_formula_is_not_read() -> None:
+    """A ``patch :DATA`` diff is not Ruby."""
+    source = _formula(_asset(NEW), "patch :DATA") + "\n__END__\nend\nif do\n"
+
+    assert_that(formula_versions(source, stubs.REPO)).is_equal_to((NEW,))

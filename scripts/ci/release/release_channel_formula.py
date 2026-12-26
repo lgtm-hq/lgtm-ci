@@ -13,9 +13,19 @@ import re
 from collections.abc import Iterator
 
 #: Blocks whose urls and versions are not the formula's own.
-_ASIDE = re.compile(
-    r"(\s*)(?:resource|head|livecheck|patch)\b.*\bdo\s*(?:\|[^|]*\|\s*)?(?:#.*)?$",
+_ASIDE = re.compile(r"(?:resource|head|livecheck|patch)\b")
+#: Heredocs, strings and comments, none of which open or close a block.
+_QUOTED = re.compile(
+    r"""<<[~-]?(["']?)([A-Za-z_]\w*)\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#.*""",
 )
+_DO = re.compile(r"\bdo(?:\s*\|[^|]*\|)?$")
+_KEYWORD = re.compile(
+    r"(?:^|=\s*)(?:if|unless|case|begin|while|until)\b|^(?:def|class|module|for)\b",
+)
+_BRANCH = re.compile(r"(?:else|elsif|when|in|rescue|ensure)\b")
+_CLOSE = re.compile(r"end\b")
+#: ``on_arm``, ``on_macos`` and the like, but not ``on_arch_conditional``.
+_PLATFORM = re.compile(r"on_(?!\w+_conditional\b)\w+")
 _URL = re.compile(r"\s*url(?:\s+(?!=)|\()")
 #: A conditional line (``version "1" if ...``) does not speak for its block.
 _VERSION = re.compile(r'\s*version\s+"([^"]+)"\s*(?:#.*)?$')
@@ -30,51 +40,74 @@ def pypi_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _own_lines(body: str) -> Iterator[str]:
-    """Yield the lines outside ``resource``, ``head`` and similar blocks.
+def _code_lines(body: str) -> Iterator[tuple[int, str, str]]:
+    """Yield each line of code, also without its strings and comment.
 
-    A block ends at the ``end`` in its own column, the layout ``brew style``
-    enforces.
+    Heredoc text and whatever follows ``__END__`` are data, not code.
 
     Raises:
-        ValueError: When another line comes first there, so that no url is
-            hidden by a block that seems to go on.
+        ValueError: When a heredoc is not closed.
     """
-    column: int | None = None
-    for line in body.splitlines():
-        if column is None:
-            if aside := _ASIDE.match(line):
-                column = len(aside[1])
-            else:
-                yield line
-        elif line.strip() and len(line) - len(line.lstrip()) <= column:
-            if not re.fullmatch(rf"\s{{{column}}}end\s*(?:#.*)?", line):
-                raise ValueError("a block is not closed in its own column")
-            column = None
-    if column is not None:
-        raise ValueError("a block is not closed")
+    heredocs: list[str] = []
+    for number, line in enumerate(body.splitlines()):
+        if heredocs:
+            if line.strip() == heredocs[0]:
+                heredocs.pop(0)
+            continue
+        if line == "__END__":
+            break
+        heredocs += [match[2] for match in _QUOTED.finditer(line) if match[2]]
+        bare = _QUOTED.sub(lambda m: "" if m[0].startswith("#") else '""', line)
+        if bare.strip():
+            yield number, line, bare.strip()
+    if heredocs:
+        raise ValueError("a heredoc is not closed")
 
 
 def _scoped_lines(body: str) -> Iterator[tuple[tuple[int, ...], str]]:
-    """Yield each own line of code with the blocks around it, outermost first.
+    """Yield the formula's own lines with the blocks around each, outermost first.
 
-    A block is what is indented below a line, so ``on_arm``, ``on_intel`` and
-    each side of an ``if`` or ``else`` are blocks of their own.
+    A block runs from its ``do``, ``if``, ``def`` or similar to its ``end``,
+    and each side of an ``else`` is a block of its own. Lines in ``resource``,
+    ``head`` and similar blocks are not the formula's own. Indentation never
+    decides a scope; it only has to agree with the keywords, as ``brew style``
+    enforces.
 
     Raises:
-        ValueError: As for :func:`_own_lines`.
+        ValueError: When the nesting is unbalanced or the indentation says
+            otherwise, or a platform block is not a plain ``do`` block.
     """
-    openers: list[tuple[int, int]] = []
-    for number, line in enumerate(_own_lines(body)):
-        code = line.lstrip()
-        # A comment may stand in any column and opens nothing.
-        if not code or code.startswith("#"):
-            continue
-        column = len(line) - len(code)
-        while openers and openers[-1][0] >= column:
-            openers.pop()
-        yield tuple(opener for _column, opener in openers), line
-        openers.append((column, number))
+    #: One (column, line number, set aside) for each open block.
+    blocks: list[tuple[int, int, bool]] = []
+    for number, line, code in _code_lines(body):
+        column = len(line) - len(line.lstrip())
+        opened = blocks[-1][0] if blocks else -1
+        aside = bool(blocks) and blocks[-1][2]
+        closes = _CLOSE.match(code)
+        if closes or _BRANCH.match(code):
+            if column != opened:
+                raise ValueError("a block keyword is not in its opener's column")
+            _column, _number, aside = blocks.pop()
+            if not closes:
+                blocks.append((column, number, aside))
+                continue
+            aside = bool(blocks) and blocks[-1][2]
+        elif column <= opened:
+            raise ValueError("a line is not indented inside its block")
+        do_block = _DO.search(code)
+        if _PLATFORM.match(code) and not do_block:
+            raise ValueError("a platform block cannot be read")
+        # ``def x; end`` opens nothing.
+        keyword = not closes and not re.search(r"\bend$", code)
+        opens = do_block or (keyword and _KEYWORD.search(code))
+        if opens:
+            aside = aside or bool(_ASIDE.match(code))
+        if not closes and not aside:
+            yield tuple(block[1] for block in blocks), line
+        if opens:
+            blocks.append((column, number, aside))
+    if blocks:
+        raise ValueError("a block is not closed")
 
 
 def _stated_for(
