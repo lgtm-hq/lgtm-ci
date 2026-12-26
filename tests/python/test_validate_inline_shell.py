@@ -401,6 +401,11 @@ def test_a_long_allowed_conditional_fails_only_the_line_limit(
             None,
             id="staged",
         ),
+        pytest.param(
+            'bash "${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh"',
+            {"SBOM_TOOLING_STAGE": "${{ steps.tooling.outputs.stage }}"},
+            id="staged-private-dir",
+        ),
         pytest.param(f"bash {SCRIPT}\n# trailing comment\n", None, id="comment"),
     ],
 )
@@ -440,6 +445,21 @@ def test_script_calls_pass(
         pytest.param('bash "$HOME/x.sh"', None, id="other-root"),
         pytest.param('bash "docs/${NAME}"', {"NAME": "x"}, id="env-outside-scripts"),
         pytest.param('bash "${RUNNER_TEMP}/other.sh"', None, id="unlisted-staged"),
+        pytest.param(
+            'bash "${RUNNER_TEMP}/move-sbom-tooling.sh"',
+            None,
+            id="staged-predictable-path",
+        ),
+        pytest.param(
+            'bash "${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh"',
+            {"SBOM_TOOLING_STAGE": "/tmp"},
+            id="staged-dir-other-value",
+        ),
+        pytest.param(
+            'bash "${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh"',
+            None,
+            id="staged-dir-not-set",
+        ),
     ],
 )
 def test_non_calls_fail(

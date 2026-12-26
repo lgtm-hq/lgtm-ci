@@ -23,7 +23,8 @@ is, in order of preference:
   trigger is ``workflow_call``, after an interpreter and alone or right after
   ``$GITHUB_WORKSPACE/``; ``${{ COND && 'a' || 'b' }}`` is accepted when
   each of ``a`` and ``b`` names a file. Anything else is rejected;
-- a staged copy listed in ``STAGED_COPIES``, with its source.
+- a staged copy listed in ``STAGED_COPIES``, with its source; the step's ``env:``
+  gives its variable the value in ``STAGED_DIRS``, or does not set it.
 
 A named file must exist, be a regular file, and no part of its path may be a
 symbolic link. A relative path is read from ``working-directory`` when one is
@@ -41,6 +42,7 @@ from inline_shell_lexer import Kind, ShellSyntaxError, Word, tokenize
 from inline_shell_rules import (
     INTERPRETERS,
     STAGED_COPIES,
+    STAGED_DIRS,
     TOOLING_CHECKOUTS,
     StepContext,
 )
@@ -191,8 +193,9 @@ def script_path(
     if word.defaulted:
         return _reject("the path has a default word, so it may be any file")
     if len(parts) == 2 and parts[0][0] == "var" and parts[1][0] == "lit":
-        staged = STAGED_COPIES.get((parts[0][1], parts[1][1]))
-        if staged is not None:
+        name = parts[0][1]
+        staged = STAGED_COPIES.get((name, parts[1][1]))
+        if staged is not None and context.env.get(name) == STAGED_DIRS.get(name):
             return CallVerdict(ok=True, reason=f"staged copy of {staged}")
     split = _split(parts, context)
     if isinstance(split, CallVerdict):

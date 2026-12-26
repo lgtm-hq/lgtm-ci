@@ -64,6 +64,15 @@ runs:
       shell: bash
       run: $SCRIPTS_DIR/ci/actions/prime-syft-tool-cache.sh
 
+    # sbom-action writes output-file with Node's writeFileSync, which follows a
+    # symbolic link the caller's repository may hold (#2048).
+    - name: Check SBOM output file
+      shell: bash
+      env:
+        STEP: check-output
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: $SCRIPTS_DIR/ci/actions/generate-sbom.sh
+
     # lgtm-ci's own checkout is not part of the caller's software (#1999).
     - name: Move lgtm-ci tooling out of the scan target
       id: tooling
@@ -92,14 +101,15 @@ runs:
         upload-release-assets: ${{ inputs.upload-release-assets }}
 
     # Before any step that uses the tooling again. The script is the copy the
-    # move step left outside the checkout.
+    # move step left in a private, randomly named directory.
     - name: Restore lgtm-ci tooling
       if: always() && steps.tooling.outputs.aside != ''
       shell: bash
       env:
         STEP: restore
         TOOLING_ASIDE: ${{ steps.tooling.outputs.aside }}
-      run: bash "${RUNNER_TEMP}/move-sbom-tooling.sh"
+        SBOM_TOOLING_STAGE: ${{ steps.tooling.outputs.stage }}
+      run: bash "${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh"
 
     - name: Generate summary
       if: inputs.output-file != ''

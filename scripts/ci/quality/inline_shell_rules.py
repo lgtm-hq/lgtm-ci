@@ -74,9 +74,14 @@ STAGED_COPIES: dict[tuple[str, str], str] = {
         "/check-tooling-ref-divergence.sh",
     ): ".github/actions/checkout-and-harden/check-tooling-ref-divergence.sh",
     (
-        "RUNNER_TEMP",
+        "SBOM_TOOLING_STAGE",
         "/move-sbom-tooling.sh",
     ): "scripts/ci/actions/move-sbom-tooling.sh",
+}
+# The one value a step's ``env:`` may give a staged copy's variable. A variable
+# not listed here is the runner's own, so the step must not set it.
+STAGED_DIRS: dict[str, str] = {
+    "SBOM_TOOLING_STAGE": "${{ steps.tooling.outputs.stage }}",
 }
 PRINTABLE = re.compile(r"[\t\n\x20-\x7e]*")
 

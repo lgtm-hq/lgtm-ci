@@ -265,8 +265,11 @@ second command or command substitution. Its shape is
     `scripts/ci/quality/inline_shell_rules.py`, with its tested source. Today
     those are `${RUNNER_TEMP}/check-tooling-ref-divergence.sh`, which
     `checkout-and-harden` copies out of its bootstrap checkout before the
-    tooling it judges is on disk, and `${RUNNER_TEMP}/move-sbom-tooling.sh`,
-    which `generate-sbom` leaves there to restore the checkout it moved.
+    tooling it judges is on disk, and
+    `${SBOM_TOOLING_STAGE}/move-sbom-tooling.sh`, which `generate-sbom` leaves in
+    a private, randomly named directory to restore the checkout it moved. The
+    step's `env:` must set that variable to the exact value in `STAGED_DIRS`,
+    the output of the step that made the directory.
 
 A named file must exist and be a regular file, and no part of its path may
 be a symbolic link: a link under `scripts/` could point anywhere. There are no

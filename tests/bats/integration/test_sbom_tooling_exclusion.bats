@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 # Bats isolates each test environment, including exported variables.
 # shellcheck disable=SC2030,SC2031
-# Purpose: The lgtm-ci tooling checkout never reaches a caller's SBOM (#1999).
+# Purpose: The lgtm-ci tooling checkout never reaches a caller's SBOM (#1999),
+#          and a caller's symbolic link cannot redirect the SBOM write (#2048).
 #          The real-Syft cases skip when syft is not on PATH.
 
 load "../../helpers/common"
 
 RELEASE="${PROJECT_ROOT}/scripts/ci/actions/generate-sbom-release-assets.sh"
 MOVE="${PROJECT_ROOT}/scripts/ci/actions/move-sbom-tooling.sh"
+GENERATE="${PROJECT_ROOT}/scripts/ci/actions/generate-sbom.sh"
 ACTION="${PROJECT_ROOT}/.github/actions/generate-sbom/action.yml"
 
 # A caller's workspace with the tooling checkout inside it, as in the workflow.
@@ -31,6 +33,14 @@ setup() {
 teardown() {
 	cd "$PROJECT_ROOT" || return 1
 	teardown_temp_dir
+}
+
+step_output() {
+	sed -n "s/^$1=//p" "$GITHUB_OUTPUT"
+}
+
+mode_of() {
+	stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
 }
 
 lockfile() {
@@ -109,7 +119,13 @@ assert_clean_sboms() {
 @test "sbom tooling: a target inside the checkout fails and nothing moves" {
 	fake_syft
 	local case
-	for case in ".lgtm-ci-tooling dir" ".lgtm-ci-tooling/package-lock.json file"; do
+	# Links into the checkout: to a file, through a second link, to a directory.
+	ln -s .lgtm-ci-tooling/package-lock.json file-link
+	ln -s ../file-link sub/chained-link
+	ln -s .lgtm-ci-tooling dir-link
+	for case in ".lgtm-ci-tooling dir" ".lgtm-ci-tooling/package-lock.json file" \
+		"file-link file" "sub/chained-link file" "dir-link dir" \
+		"dir-link/package-lock.json file"; do
 		# shellcheck disable=SC2086 # two words: target and type
 		release $case
 		assert_failure
@@ -117,6 +133,15 @@ assert_clean_sboms() {
 		assert_file_exists .lgtm-ci-tooling/package-lock.json
 		assert_file_not_exists "$SEEN"
 	done
+}
+
+@test "sbom tooling: a file link to the caller's own file is still scanned" {
+	fake_syft
+	ln -s sub/package-lock.json own-link
+	release own-link file
+	assert_success
+	run sort -u "$SEEN"
+	assert_output "file:own-link present"
 }
 
 @test "sbom tooling: restored when Syft fails" {
@@ -144,19 +169,66 @@ assert_clean_sboms() {
 	run env STEP=hide TARGET=. TARGET_TYPE=dir bash .lgtm-ci-tooling/scripts/move-sbom-tooling.sh
 	assert_success
 	[[ ! -e .lgtm-ci-tooling ]]
-	local aside
-	aside="$(sed -n 's/^aside=//p' "$GITHUB_OUTPUT")"
-	run env STEP=restore TOOLING_ASIDE="$aside" bash "${RUNNER_TEMP}/move-sbom-tooling.sh"
+	run env STEP=restore TOOLING_ASIDE="$(step_output aside)" \
+		bash "$(step_output stage)/move-sbom-tooling.sh"
 	assert_success
 	assert_file_exists .lgtm-ci-tooling/package-lock.json
+	assert_file_exists .lgtm-ci-tooling/scripts/move-sbom-tooling.sh
+}
+
+@test "sbom tooling: the restore script is staged in a new private directory" {
+	local stage first=""
+	# A link planted at the old fixed path is neither followed nor run.
+	echo untouched >"${BATS_TEST_TMPDIR}/victim"
+	ln -s "${BATS_TEST_TMPDIR}/victim" "${RUNNER_TEMP}/move-sbom-tooling.sh"
+	for _ in 1 2; do
+		: >"$GITHUB_OUTPUT"
+		STEP=hide TARGET=. TARGET_TYPE=dir bash "$MOVE"
+		stage="$(step_output stage)"
+		[[ "$stage" == "$RUNNER_TEMP"/lgtm-ci-tooling.???????? ]]
+		assert_equal "$(mode_of "$stage")" 700
+		assert_equal "$(mode_of "$(dirname "$(step_output aside)")")" 700
+		run cmp "$MOVE" "$stage/move-sbom-tooling.sh"
+		assert_success
+		[[ "$stage" != "$first" ]]
+		first="$stage"
+		STEP=restore TOOLING_ASIDE="$(step_output aside)" bash "$stage/move-sbom-tooling.sh"
+	done
+	assert_equal "$(cat "${BATS_TEST_TMPDIR}/victim")" untouched
+}
+
+@test "sbom output: a symbolic link is rejected and its target kept" {
+	echo untouched >victim
+	ln -s victim sbom.json
+	ln -s missing dangling.json
+	local file
+	# The toolkit trims the input before sbom-action writes it.
+	for file in sbom.json ./sbom.json "$PWD/sbom.json" dangling.json $' sbom.json\n'; do
+		run env STEP=check-output OUTPUT_FILE="$file" bash "$GENERATE"
+		assert_failure
+		assert_output --partial "::error::The SBOM output file is a symbolic link."
+	done
+	assert_equal "$(cat victim)" untouched
+	[[ ! -e missing ]]
+}
+
+@test "sbom output: a new, an existing regular and an empty output file pass" {
+	echo '{}' >existing.json
+	local file
+	for file in sbom.json existing.json ""; do
+		run env STEP=check-output OUTPUT_FILE="$file" bash "$GENERATE"
+		assert_success
+	done
 }
 
 @test "sbom tooling: generate-sbom moves before sbom-action and always restores" {
-	run grep -E -o 'id: (tooling|generate)$|name: (Restore lgtm-ci tooling|Generate summary)' "$ACTION"
-	assert_output "$(printf '%s\n' 'id: tooling' 'id: generate' \
+	run grep -E -o 'STEP: check-output$|id: (tooling|generate)$|name: (Restore lgtm-ci tooling|Generate summary)' "$ACTION"
+	assert_output "$(printf '%s\n' 'STEP: check-output' 'id: tooling' 'id: generate' \
 		'name: Restore lgtm-ci tooling' 'name: Generate summary')"
 	run grep -F "if: always() && steps.tooling.outputs.aside != ''" "$ACTION"
 	assert_success
+	run grep -F 'RUNNER_TEMP' "$ACTION"
+	assert_failure
 }
 
 @test "sbom tooling (real syft): release-assets SBOMs hold only the caller's packages" {
