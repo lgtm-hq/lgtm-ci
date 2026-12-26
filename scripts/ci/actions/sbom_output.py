@@ -150,13 +150,15 @@ class Folder:
         flags = os.O_WRONLY | os.O_CREAT | NO_FOLLOW
         # Without O_NONBLOCK, opening a FIFO that replaced the file would hang.
         flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        handle = os.open(self._name(name), flags, 0o644, dir_fd=self.handle)
-        with os.fdopen(handle, "wb") as output, source.open("rb") as sbom:
-            # Emptied only now, once the open file is known to be a regular one.
-            if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
-                raise OutputError("The SBOM output file is not a regular file.")
-            output.truncate(0)
-            shutil.copyfileobj(sbom, output)
+        # The source first: without it, no empty output file is left behind.
+        with source.open("rb") as sbom:
+            handle = os.open(self._name(name), flags, 0o644, dir_fd=self.handle)
+            with os.fdopen(handle, "wb") as output:
+                # Emptied only now, once it is known to be a regular file.
+                if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
+                    raise OutputError("The SBOM output file is not a regular file.")
+                output.truncate(0)
+                shutil.copyfileobj(sbom, output)
 
 
 def split(output_file: str) -> tuple[str, list[str]]:
@@ -175,8 +177,9 @@ def split(output_file: str) -> tuple[str, list[str]]:
         OutputError: When the path ends in a directory.
     """
     workspace = os.environ.get("GITHUB_WORKSPACE") or os.getcwd()
-    separators = (os.sep, os.altsep or os.sep)
-    if output_file.endswith(separators):
+    # Judged on the text: Path drops a trailing separator or "." and would name
+    # the file before it.
+    if output_file == "." or output_file.endswith(("/", "\\", "/.", "\\.")):
         raise OutputError(f"The SBOM output file is a directory: {output_file}")
     path = Path(output_file)
     start, below = Path(workspace), path

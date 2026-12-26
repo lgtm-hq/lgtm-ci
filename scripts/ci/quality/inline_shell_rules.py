@@ -79,6 +79,8 @@ class StagedCopy:
         producer: The script file that step must call.
         value: The one value the step's ``env:`` may give the variable, or None
             when the variable is the runner's own and the step must not set it.
+        producer_mode: The ``STEP`` that step's own ``env:`` must set to make
+            the copy, or None when the script has no modes.
     """
 
     source: str
@@ -86,6 +88,7 @@ class StagedCopy:
     producer_id: str
     producer: str
     value: str | None = None
+    producer_mode: str | None = None
 
 
 _SBOM_ACTION = ".github/actions/generate-sbom"
@@ -106,6 +109,7 @@ STAGED_COPIES: dict[tuple[str, str], StagedCopy] = {
         producer_id="tooling",
         producer=_SBOM_STAGER,
         value=_SBOM_STAGE,
+        producer_mode="hide",
     ),
     ("SBOM_TOOLING_STAGE", "/sbom_output.py"): StagedCopy(
         source="scripts/ci/actions/sbom_output.py",
@@ -113,6 +117,7 @@ STAGED_COPIES: dict[tuple[str, str], StagedCopy] = {
         producer_id="tooling",
         producer=_SBOM_STAGER,
         value=_SBOM_STAGE,
+        producer_mode="hide",
     ),
 }
 PRINTABLE = re.compile(r"[\t\n\x20-\x7e]*")

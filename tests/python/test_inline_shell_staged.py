@@ -39,6 +39,7 @@ WRONG_PRODUCER = (
     "step tooling does not call scripts/ci/actions/move-sbom-tooling.sh alone"
 )
 WRONG_VALUE = f"must set SBOM_TOOLING_STAGE to {STAGE}"
+WRONG_MODE = "step tooling must set STEP to hide"
 
 
 @pytest.fixture(name="check")
@@ -70,9 +71,14 @@ def write_steps(repo: Path, action: str, *steps: str) -> None:
     path.write_text(head + "".join(steps), encoding="utf-8")
 
 
-def producer(run: str = MOVE, step_id: str = "tooling") -> str:
-    """Return the step that makes the staged copy."""
-    text: str = step(run, name="Stage", extra=f"id: {step_id}")
+def producer(
+    run: str = MOVE,
+    step_id: str = "tooling",
+    mode: str | None = "hide",
+) -> str:
+    """Return the step that makes the staged copy, with ``STEP`` set to ``mode``."""
+    env = None if mode is None else {"STEP": mode}
+    text: str = step(run, name="Stage", env=env, extra=f"id: {step_id}")
     return text
 
 
@@ -153,6 +159,18 @@ def test_staged_copy_passes_in_its_own_action(
             (producer("bash scripts/ci/actions/example.sh"), consumer()),
             WRONG_PRODUCER,
             id="other-script-producer",
+        ),
+        pytest.param(
+            SBOM,
+            (producer(mode="restore"), consumer()),
+            WRONG_MODE,
+            id="producer-restores",
+        ),
+        pytest.param(
+            SBOM,
+            (producer(mode=None), consumer(run=PUBLISH)),
+            WRONG_MODE,
+            id="producer-without-mode",
         ),
         pytest.param(
             SBOM,

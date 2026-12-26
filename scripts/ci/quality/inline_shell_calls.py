@@ -172,6 +172,21 @@ def _split(parts: list[tuple[str, str]], context: StepContext) -> _Split | CallV
     return _Split(root, base, name, prefix, suffix)
 
 
+def _producer_problem(copy: StagedCopy, context: StepContext, repo: Path) -> str:
+    """Say why no earlier step makes the staged copy, else return ""."""
+    made = [step for step in context.earlier if step.step_id == copy.producer_id]
+    if len(made) != 1 or made[0].run is None:
+        return f"no single earlier run: step has the id {copy.producer_id}"
+    # The reason of an accepted call to a repository file is the file's path.
+    producer = script_call(made[0].run, made[0].context, repo)
+    if not producer.ok or producer.reason != copy.producer:
+        return f"step {copy.producer_id} does not call {copy.producer} alone"
+    mode = copy.producer_mode
+    if mode is not None and made[0].context.env.get("STEP") != mode:
+        return f"step {copy.producer_id} must set STEP to {mode}"
+    return ""
+
+
 def _staged_copy(
     name: str,
     copy: StagedCopy,
@@ -185,14 +200,9 @@ def _staged_copy(
         return _reject(f"env: sets {name}, which is the runner's own")
     if copy.value is not None and context.env.get(name) != copy.value:
         return _reject(f"the step's env: must set {name} to {copy.value}")
-    made = [step for step in context.earlier if step.step_id == copy.producer_id]
-    if len(made) != 1 or made[0].run is None:
-        message = f"no single earlier run: step has the id {copy.producer_id}"
-        return _reject(message)
-    # The reason of an accepted call to a repository file is the file's path.
-    producer = script_call(made[0].run, made[0].context, repo)
-    if not producer.ok or producer.reason != copy.producer:
-        return _reject(f"step {copy.producer_id} does not call {copy.producer} alone")
+    problem = _producer_problem(copy, context, repo)
+    if problem:
+        return _reject(problem)
     return CallVerdict(ok=True, reason=f"staged copy of {copy.source}")
 
 

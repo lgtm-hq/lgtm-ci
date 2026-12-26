@@ -194,6 +194,54 @@ def test_refuses_what_is_not_a_file(
     assert_that(script.main(["publish"])).is_equal_to(1)
 
 
+@pytest.mark.usefixtures("relative_open")
+@pytest.mark.parametrize(
+    "output_file",
+    [
+        ".",
+        "report.json/",
+        "report.json/.",
+        "report.json/./",
+        "report.json\\",
+        "report.json\\.",
+        "report.json/. ",
+        "missing/.",
+        "{workspace}/report.json/.",
+    ],
+)
+def test_refuses_a_directory_style_path(
+    script: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    output_file: str,
+) -> None:
+    """A trailing separator or "." never names the file before it."""
+    report = workspace / "report.json"
+    report.write_text("untouched", encoding="utf-8")
+    monkeypatch.setenv("OUTPUT_FILE", output_file.format(workspace=workspace))
+
+    for command in ("check", "publish"):
+        assert_that(script.main([command])).is_equal_to(1)
+        assert_that(capsys.readouterr().err).contains("is a directory")
+    assert_that(report.read_text(encoding="utf-8")).is_equal_to("untouched")
+    assert_that(os.listdir(workspace)).is_equal_to(["report.json"])
+
+
+@pytest.mark.usefixtures("relative_open")
+def test_a_missing_staged_sbom_creates_no_file(
+    script: ModuleType,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publishing without a staged SBOM fails and leaves no empty output."""
+    (workspace.parent / "temp/stage/sbom.out").unlink()
+    monkeypatch.setenv("OUTPUT_FILE", "sbom.json")
+
+    assert_that(script.main(["publish"])).is_equal_to(1)
+    assert_that((workspace / "sbom.json").exists()).is_false()
+
+
 @pytest.mark.parametrize("pad", [" ", "\t\r\n", "\v\f", "\u00a0", "\u2003", "\ufeff"])
 def test_outputs_are_trimmed_as_the_toolkit_trims(
     script: ModuleType,

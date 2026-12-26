@@ -271,7 +271,9 @@ second command or command substitution. Its shape is
     `${SBOM_TOOLING_STAGE}/sbom_output.py`, which publishes the SBOM. Each entry
     names the one composite action that may run the copy, and the earlier step
     (its `id:` and the script it calls) that makes it; the check rejects the copy
-    in any other file or without that step. The step's own `env:` must set
+    in any other file or without that step. For `generate-sbom`, that earlier
+    step's own `env:` must also set `STEP: hide`, the mode that makes the copies.
+    The step that runs a copy must have an `env:` that sets
     `SBOM_TOOLING_STAGE` to exactly the output of that step, and must not set
     `RUNNER_TEMP`.
 
