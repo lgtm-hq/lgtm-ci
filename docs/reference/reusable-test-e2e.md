@@ -28,7 +28,7 @@
 - `extra-args` (string, optional, default `""`) — Additional arguments to pass to Playwright
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `package-manager` (string, optional, default `"npm"`) — Package manager for dependency install: npm, bun, pnpm
-- `bun-version` (string, optional, default `"1.5.0"`) — Bun version installed when package-manager is bun. Exact pin, Renovate-managed; never a floating tag (#1077).
+- `bun-version` (string, optional, default `"1.4.5"`) — Bun version installed when package-manager is bun. Exact pin, Renovate-managed; never a floating tag (#1077).
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `job-name` (string, optional, default `"E2E Tests"`) — GitHub check name for the E2E test job
