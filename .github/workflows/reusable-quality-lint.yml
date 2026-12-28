@@ -113,7 +113,7 @@ on:
         required: false
         type: string
         # yamllint disable-line rule:line-length
-        default: "ghcr.io/lgtm-hq/py-lintro@sha256:ff451cd547386295b2f2fc3b33ceafbfb8cf9532874d1e81223afb3027c02ed6"
+        default: "ghcr.io/lgtm-hq/py-lintro@sha256:d3f7bf015a08204b20a78984e50c4781bab7668fa3bfcdb60f897d4fd9169fa9"
       runner-image:
         description: >-
           Runner label override. Empty (default) resolves to the org variable
@@ -734,7 +734,7 @@ jobs:
         id: tooling-app-token
         # Tooling repository only, asks for contents: read only (#1622).
         if: steps.tooling-app-target.outputs.repository != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
           private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
@@ -813,7 +813,7 @@ jobs:
         env:
           # Keep this Renovate-managed copy aligned with the lintro-image default.
           # yamllint disable-line rule:line-length
-          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:ff451cd547386295b2f2fc3b33ceafbfb8cf9532874d1e81223afb3027c02ed6"
+          LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:d3f7bf015a08204b20a78984e50c4781bab7668fa3bfcdb60f897d4fd9169fa9"
           STEP: check
           TOOLS: ${{ inputs.tools }}
           TOOL_OPTIONS: ${{ inputs.lintro-tool-options }}

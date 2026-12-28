@@ -123,7 +123,7 @@ jobs:
           python-version: "3.12"
           require-attestation: "true"
       - name: Upload to PyPI # last step of the job: nothing that can fail follows
-        uses: pypa/gh-action-pypi-publish@<pin> # v1.14.0
+        uses: pypa/gh-action-pypi-publish@<pin> # v1.14.3
         with:
           repository-url: https://upload.pypi.org/legacy/
           packages-dir: ${{ steps.prepare.outputs.dist-path }}
