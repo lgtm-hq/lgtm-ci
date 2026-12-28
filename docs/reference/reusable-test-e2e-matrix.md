@@ -22,7 +22,7 @@
 
 - `node-version` (string, optional, default `"22"`) — Node.js version to use
 - `package-manager` (string, optional, default `"npm"`) — Package manager for dependency install: npm, bun, pnpm
-- `bun-version` (string, optional, default `"1.4.5"`) — Bun version installed when package-manager is bun. Exact pin, Renovate-managed; never a floating tag (#1077).
+- `bun-version` (string, optional, default `"1.5.0"`) — Bun version installed when package-manager is bun. Exact pin, Renovate-managed; never a floating tag (#1077).
 - `test-suites` (string, optional, default `"smoke"`) — Comma-separated test suites to run (e.g., "smoke,visual,a11y")
 - `browsers` (string, optional, default `"chromium"`) — Comma-separated browsers to test (e.g., "chromium,firefox")
 - `system-deps` (string, optional, default `"always"`) — When to install the browsers' Linux system packages: if-missing (only when ldd reports a missing shared library of the installed browsers, or cannot tell) or always (every run, the default). ldd checks shared libraries only (not fonts or xvfb) and never vouches for WebKit; pick always when tests need Playwright's font packages.

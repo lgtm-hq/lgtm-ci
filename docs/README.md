@@ -119,7 +119,7 @@ Mirror CI locally:
 
 ```bash
 export STEP=check
-export LINTRO_IMAGE='ghcr.io/lgtm-hq/py-lintro@sha256:ff451cd547386295b2f2fc3b33ceafbfb8cf9532874d1e81223afb3027c02ed6'
+export LINTRO_IMAGE='ghcr.io/lgtm-hq/py-lintro@sha256:d3f7bf015a08204b20a78984e50c4781bab7668fa3bfcdb60f897d4fd9169fa9'
 bash scripts/ci/quality/run-lintro-docker.sh
 ```
 
