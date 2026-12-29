@@ -14,16 +14,17 @@
 #   python  (fakepython) answers pm.sh's probes: its version is
 #           FAKE_PY_VERSION (FAKE_VENV_VERSION inside a project venv), it is
 #           older than 3.11 when FAKE_PY_OLD=1, and it finds the modules
-#           listed in FAKE_MODULES. scripts/ci/lib/python/poetry_options.py
-#           runs on the real python3 found before the stubs went on PATH
-#           (PYTHON_PM_REAL_PYTHON), so the poetry.toml check is the real one.
+#           listed in FAKE_MODULES. The poetry.toml and Pipenv redirect
+#           checks run on the real python3 found before the stubs went
+#           on PATH (PYTHON_PM_REAL_PYTHON).
 #   pipenv  records "$*" and the environment pm.sh fixes to
 #           mock_calls_pipenv, and its own path to mock_calls_pipenv_exe;
 #           `verify` exits MOCK_VERIFY_EXIT; `sync` and `--venv` make the
 #           project venv WORKON_HOME/<project dir name>-abc with python and
 #           a pytest that records its arguments to mock_calls_venv_pytest
 #           and exits MOCK_PYTEST_EXIT; `--venv` prints it, or
-#           MOCK_PIPENV_VENV when set.
+#           MOCK_PIPENV_VENV when set. MOCK_REDIRECT simulates a .venv
+#           left by sync, including failures and unexpected replacements.
 #   poetry  records "$*", the POETRY_* environment pm.sh fixes and every
 #           VIRTUALENV_* variable it sees to mock_calls_poetry, and each
 #           argument as <arg> on the call's line of mock_calls_poetry_argv,
@@ -57,7 +58,9 @@ python_pm_stubs() {
 
 	cat >"$PYTHON_PM_FAKEPY" <<'PY'
 #!/usr/bin/env bash
-[[ "${2:-}" != */poetry_options.py ]] || exec "${PYTHON_PM_REAL_PYTHON:?}" "$@"
+case "${2:-}" in
+*/poetry_options.py | */pipenv_redirect.py) exec "${PYTHON_PM_REAL_PYTHON:?}" "$@" ;;
+esac
 version="${FAKE_PY_VERSION:-3.12.9}"
 [[ "$0" != */venvs/* ]] || version="${FAKE_VENV_VERSION:-$version}"
 case "${3:-}" in
@@ -74,6 +77,9 @@ PY
 	echo "  env DONT_LOAD_ENV=${PIPENV_DONT_LOAD_ENV:-} IGNORE_VIRTUALENVS=${PIPENV_IGNORE_VIRTUALENVS:-} NOSPIN=${PIPENV_NOSPIN:-} VENV_IN_PROJECT=${PIPENV_VENV_IN_PROJECT:-} SYSTEM=${PIPENV_SYSTEM:-} VIRTUAL_ENV=${VIRTUAL_ENV:-}"
 	echo "  env PIPFILE=${PIPENV_PIPFILE:-} WORKON_HOME=${WORKON_HOME:-}"
 	echo "  env PIP_CACHE_DIR=${PIP_CACHE_DIR:-} PIPENV_CACHE_DIR=${PIPENV_CACHE_DIR:-}"
+	printf '  env'
+	env | grep '^VIRTUALENV_' | LC_ALL=C sort | sed 's/^/ /' | tr -d '\n'
+	printf '\n'
 } >>"${PYTHON_PM_CALLS}_pipenv"
 echo "$0" >>"${PYTHON_PM_CALLS}_pipenv_exe"
 project="${PIPENV_PIPFILE%/Pipfile}"
@@ -86,8 +92,34 @@ make_venv() {
 }
 case "${1:-}" in
 verify) exit "${MOCK_VERIFY_EXIT:-0}" ;;
-sync) make_venv ;;
+sync)
+	make_venv
+	[[ -n "${MOCK_REDIRECT:-}" ]] || exit 0
+	if [[ "$MOCK_REDIRECT" == directory ]]; then
+		mkdir .venv && touch .venv/keep
+		exit $?
+	fi
+	if [[ "$MOCK_REDIRECT" == symlink ]]; then
+		ln -s "$MOCK_OUTSIDE" .venv
+		exit $?
+	fi
+	target="$venv"
+	[[ "$MOCK_REDIRECT" != outside ]] || target="$MOCK_OUTSIDE"
+	[[ "$MOCK_REDIRECT" != other ]] || project="$project/other"
+	printf '%s' "$project" >"$venv/.project"
+	printf '%s\n' "$target" >.venv
+	[[ "$MOCK_REDIRECT" != extra ]] || printf '\n' >>.venv
+	cp .venv "${PYTHON_PM_CALLS}_redirect"
+	rm -f "$venv/.pipenv-redirect"
+	[[ "$MOCK_REDIRECT" != unrecorded ]] || exit 0
+	"$PYTHON_PM_REAL_PYTHON" -I -c 'import os; s = os.lstat(".venv"); print(f"{s.st_dev}:{s.st_ino}:{s.st_mtime_ns}", end="")' >"$venv/.pipenv-redirect"
+	[[ "$MOCK_REDIRECT" != failed ]] || exit 1
+	;;
 --venv)
+	if [[ "${MOCK_REDIRECT:-}" == replaced ]]; then
+		mv .venv .venv.old
+		cp .venv.old .venv
+	fi
 	make_venv
 	echo "${MOCK_PIPENV_VENV:-$venv}"
 	;;

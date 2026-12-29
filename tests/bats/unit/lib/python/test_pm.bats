@@ -29,7 +29,7 @@ setup() {
 	export RUNNER_TEMP PROJECT_DIR
 	unset PYTHON_PACKAGE_MANAGER PACKAGE_MANAGER PYTHON_VERSION VIRTUAL_ENV LGTM_CI_PYTHON_PM_HOME
 	unset FAKE_PY_VERSION FAKE_VENV_VERSION FAKE_PY_OLD FAKE_MODULES MOCK_VERIFY_EXIT
-	unset FAKE_WINDOWS MOCK_PIPENV_VENV MOCK_PYTEST_EXIT
+	unset FAKE_WINDOWS MOCK_PIPENV_VENV MOCK_PYTEST_EXIT MOCK_REDIRECT
 }
 
 teardown() {
@@ -217,6 +217,7 @@ _sha256() {
 
 @test "py_pm_install: every pipenv call runs with the fixed environment" {
 	_lock
+	export VIRTUALENV_TRY_FIRST_WITH=/elsewhere/python VIRTUALENV_CONFIG_FILE=/elsewhere/config
 	export VIRTUAL_ENV=/elsewhere PIPENV_SYSTEM=1 PIPENV_VENV_IN_PROJECT=1 PIPENV_DONT_LOAD_ENV=0
 	run _pm py_pm_install pipenv
 	assert_success
@@ -225,6 +226,25 @@ _sha256() {
 	assert_output "3"
 	run grep -c "^  env PIPFILE=${PROJECT_DIR}/Pipfile WORKON_HOME=${LGTM_CI_PYTHON_PM_HOME}/venvs$" "${PYTHON_PM_CALLS}_pipenv"
 	assert_output "3"
+	local dir="${LGTM_CI_PYTHON_PM_HOME}/pipenv"
+	run grep -Fxc "  env VIRTUALENV_APP_DATA=${dir}/virtualenv VIRTUALENV_CONFIG_FILE=${dir}/virtualenv.ini" "${PYTHON_PM_CALLS}_pipenv"
+	assert_output "3"
+}
+
+@test "py_pm_install: a symlink in Pipenv virtualenv state fails before verify" {
+	_installed
+	local dir="${LGTM_CI_PYTHON_PM_HOME}/pipenv" target
+	: >"${PYTHON_PM_CALLS}_pipenv"
+	for target in "$dir/virtualenv.ini" "$dir/virtualenv" "$dir"; do
+		rm -rf "$target"
+		ln -s "$PROJECT_DIR" "$target"
+		run _pm py_pm_install pipenv
+		assert_failure
+		assert_output --partial "Untrusted Pipenv state"
+		rm "$target"
+	done
+	run python_pm_calls pipenv
+	assert_output ""
 }
 
 @test "py_pm_install: the interpreter is the uv-managed one for PYTHON_VERSION, never a venv" {
@@ -389,11 +409,97 @@ _sha256() {
 	[[ ! -e "${PROJECT_DIR}/local" ]]
 }
 
+@test "py_pm_install: a pointer added between installs is refused even for a job environment" {
+	_installed
+	local other="${BATS_TEST_TMPDIR}/other"
+	mkdir "$other"
+	_installed "$other"
+	: >"${PYTHON_PM_CALLS}_pipenv"
+	local target
+	for target in "$LGTM_CI_PYTHON_PM_HOME/venvs/"*; do
+		printf '%s\n' "$target" >"$PROJECT_DIR/.venv"
+		run _pm py_pm_install pipenv
+		assert_failure 2
+		run cat "$PROJECT_DIR/.venv"
+		assert_output "$target"
+	done
+	run python_pm_calls pipenv
+	assert_output ""
+}
+
+@test "py_pm_install: untrusted redirects left by sync stop the install before --venv" {
+	_installed
+	local outside="${BATS_TEST_TMPDIR}/outside" pointer="$PROJECT_DIR/.venv" kind
+	mkdir "$outside"
+	for kind in outside symlink extra unrecorded other; do
+		: >"${PYTHON_PM_CALLS}_pipenv"
+		MOCK_REDIRECT="$kind" MOCK_OUTSIDE="$outside" run _pm py_pm_install pipenv
+		assert_failure 1
+		assert_output --partial "Untrusted Pipenv redirect"
+		run grep -v '^  env' "${PYTHON_PM_CALLS}_pipenv"
+		assert_output "$(printf '%s\n' verify "sync --dev --python ${PYTHON_PM_FAKEPY}")"
+		if [[ "$kind" == symlink ]]; then
+			[[ -L "$pointer" && "$(readlink "$pointer")" == "$outside" ]]
+		else
+			[[ -f "$pointer" ]]
+			cmp "$pointer" "${PYTHON_PM_CALLS}_redirect"
+		fi
+		rm "$pointer"
+	done
+	run ls -A "$outside"
+	assert_output ""
+}
+
+@test "py_pm_install: a redirect disagreeing with the reported environment is left untouched" {
+	_installed
+	local other="$LGTM_CI_PYTHON_PM_HOME/venvs/other"
+	mkdir -p "$other/bin"
+	MOCK_REDIRECT=owned MOCK_PIPENV_VENV="$other" run _pm py_pm_install pipenv
+	assert_failure 1
+	assert_output --partial "Untrusted Pipenv redirect"
+	cmp "$PROJECT_DIR/.venv" "${PYTHON_PM_CALLS}_redirect"
+}
+
+@test "py_pm_install: replacing the redirect with identical content prevents cleanup" {
+	_lock
+	MOCK_REDIRECT=replaced run _pm py_pm_install pipenv
+	assert_failure 1
+	assert_output --partial "Untrusted Pipenv redirect"
+	cmp "$PROJECT_DIR/.venv" "${PYTHON_PM_CALLS}_redirect"
+}
+
+@test "py_pm_install: a failed sync cleans up its own redirect without recording a success" {
+	_lock
+	MOCK_REDIRECT=failed run _pm py_pm_install pipenv
+	assert_failure 1
+	[[ ! -e "$PROJECT_DIR/.venv" ]]
+	run find "$RUNNER_TEMP" -path '*/projects/*' -type f
+	assert_output ""
+}
+
 @test "py_pm_install: a .venv directory is left alone (PIPENV_VENV_IN_PROJECT=0)" {
 	_lock
 	mkdir "${PROJECT_DIR}/.venv"
+	touch "${PROJECT_DIR}/.venv/keep"
 	run _pm py_pm_install pipenv
 	assert_success
+	[[ -f "${PROJECT_DIR}/.venv/keep" ]]
+}
+
+@test "py_pm_install: a .venv directory made during sync is left alone" {
+	_lock
+	MOCK_REDIRECT=directory run _pm py_pm_install pipenv
+	assert_success
+	[[ -f "${PROJECT_DIR}/.venv/keep" ]]
+}
+
+@test "py_pm_install: a project reached through a symlink still gets its redirect removed" {
+	_lock
+	local link="${BATS_TEST_TMPDIR}/linked"
+	ln -s "$PROJECT_DIR" "$link"
+	PROJECT_DIR="$link" MOCK_REDIRECT=owned run _pm py_pm_install pipenv
+	assert_success
+	[[ ! -e "${PROJECT_DIR}/.venv" ]]
 }
 
 @test "py_pm_install: an environment Pipenv reports outside the job directory is refused" {
