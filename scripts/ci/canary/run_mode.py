@@ -150,8 +150,7 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     head = found["head"]["sha"]
     if found["state"] == "closed":
         skip = f"pull request #{number} is closed or merged"
-    # A newer run proves that the pull request moved on. Without one the answer
-    # may be out of date, so this commit is still tested.
+    # A newer run proves that the pull request moved on.
     elif head != env["HEAD_SHA"] and any(
         run["id"] > int(env["GITHUB_RUN_ID"])
         for run in verdict.runs_on(api, repo, head)
@@ -159,7 +158,11 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
         skip = "a newer commit replaced this one"
     if skip:
         return "skip", skip
-    reason = work(api, pull, found, env)
+    if head == env["HEAD_SHA"]:
+        reason = work(api, pull, found, env)
+    else:
+        # The answer may be out of date, and so may its labels and files.
+        reason = "GitHub names another commit that has no newer run"
     if reason is None:
         return "skip", "no adoption-relevant changes"
     if at_work is not None:

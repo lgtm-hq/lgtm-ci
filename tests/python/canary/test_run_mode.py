@@ -198,8 +198,11 @@ def test_closed_pull_request_has_nothing_to_do(mode: ModuleType, attempt: str) -
 def test_replaced_commit_leaves_the_new_one_alone(
     mode: ModuleType, attempt: str, runs: dict[int, str], expected: str
 ) -> None:
-    """Its canary would be wasted; an answer without a newer run proves nothing."""
-    github = GitHub(labels=(FORCE,), head=NEWER, runs={NEWER: runs})
+    """Its canary would be wasted; an answer without a newer run proves nothing.
+
+    The labels and files of that answer ask for no canary, and do not count.
+    """
+    github = GitHub(files=[{"filename": "README.md"}], head=NEWER, runs={NEWER: runs})
 
     found = mode.decide(github, env(GITHUB_RUN_ATTEMPT=attempt))
 
