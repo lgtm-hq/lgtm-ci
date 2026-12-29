@@ -269,7 +269,7 @@ def assert_clean_failure(
         ('["A", 1]', "REMOVE_IDS_JSON must be a JSON array of strings"),
         ("[null]", "REMOVE_IDS_JSON must be a JSON array of strings"),
         ("9" * 5000, "REMOVE_IDS_JSON is not valid JSON (Exceeds the limit"),
-        ("[" * 100_000, "REMOVE_IDS_JSON is nested too deeply to read"),
+        ("[" * 5_000_000, "REMOVE_IDS_JSON is nested too deeply to read"),
     ],
     ids=["unset", "bad", "empty", "object", "string", "int", "null", "huge", "deep"],
 )

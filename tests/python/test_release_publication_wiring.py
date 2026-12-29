@@ -405,6 +405,61 @@ def test_the_summary_names_a_failed_baseline_or_publication_step() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("context", "early"),
+    [
+        ({"job.status": "failure", "steps.version.outcome": "failure"}, "true"),
+        # A failed updater or tooling guard has no step ID to name.
+        ({"job.status": "failure", "steps.revalidate.outcome": "skipped"}, "true"),
+        ({"job.status": "failure", "steps.revalidate.outcome": "failure"}, "false"),
+        ({"job.status": "failure", "steps.revalidate.outcome": "success"}, "false"),
+        ({"job.status": "success", "steps.revalidate.outcome": "skipped"}, "false"),
+    ],
+)
+def test_a_failure_before_publishing_reaches_the_summary(
+    context: dict[str, Any],
+    early: str,
+) -> None:
+    """A step that fails before the revalidation is never a skip (#2064).
+
+    Args:
+        context: Job status and step outcomes when the summary is written.
+        early: The rendered ``EARLY_FAILURE``.
+    """
+    env = _step("version-pr", SUMMARY)["env"]
+    assert_that(_render(env["EARLY_FAILURE"], context).lower()).is_equal_to(early)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [("failure", "version-calculation-failed"), ("success", ""), ("skipped", "")],
+)
+def test_a_failed_calculation_is_named_in_the_summary(
+    outcome: str,
+    reason: str,
+) -> None:
+    """The version step writes no reason of its own (#2064).
+
+    Args:
+        outcome: Outcome of the version step.
+        reason: The rendered ``FAILURE_REASON``.
+    """
+    env = _step("version-pr", SUMMARY)["env"]
+    rendered = _render(env["FAILURE_REASON"], {"steps.version.outcome": outcome})
+    assert_that(rendered).is_equal_to(reason)
+
+
+def test_untagged_releases_reach_the_summary() -> None:
+    """What the guard and the revalidation found is written down (#2064)."""
+    env = _step("version-pr", SUMMARY)["env"]
+    assert_that(env["UNTAGGED_RELEASES"]).is_equal_to(
+        "${{ steps.revalidate.outputs.untagged-releases }}",
+    )
+    assert_that(env["RELEASE_REASON"]).is_equal_to(
+        "${{ steps.guard.outputs.release-reason }}",
+    )
+
+
 # --- a denied urgent dispatch and the hold job --------------------------------
 
 

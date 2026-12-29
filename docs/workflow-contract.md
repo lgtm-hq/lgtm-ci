@@ -122,6 +122,8 @@ steps:
 
 ### [Version pr live state](contract/release-state.md)
 
+### [Release commit without a tag](contract/release-state.md#release-commit-without-a-tag)
+
 ## [Low-noise Rust and Node checks](contract/rust-and-node.md)
 
 ## [Merge queue (`merge_group`)](contract/merge-queue.md)

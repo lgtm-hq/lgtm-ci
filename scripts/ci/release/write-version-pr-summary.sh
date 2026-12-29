@@ -8,7 +8,8 @@
 # Environment variables:
 #   IS_RELEASE     - Whether the last commit was a release commit
 #   PR_EXISTS      - Whether an open version PR already exists
-#   RELEASE_NEEDED - Whether releasable commits were found
+#   RELEASE_NEEDED - Whether releasable commits were found (empty: no version
+#                    was calculated)
 #   NEXT_VERSION   - The computed next version
 #   BUMP_TYPE      - The bump type (major, minor, patch)
 #   PR_URL         - URL of the created/updated PR
@@ -22,10 +23,12 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 
 # shellcheck source=../lib/github.sh
 source "$LIB_DIR/github.sh"
+# shellcheck source=../lib/release_state.sh
+source "$LIB_DIR/release_state.sh"
 
 : "${IS_RELEASE:=false}"
 : "${PR_EXISTS:=false}"
-: "${RELEASE_NEEDED:=false}"
+: "${RELEASE_NEEDED:=}"
 : "${NEXT_VERSION:=}"
 : "${BUMP_TYPE:=}"
 : "${PR_URL:=}"
@@ -44,6 +47,13 @@ source "$LIB_DIR/github.sh"
 #                     checkout, guard, PR check, prepared tree, merge queue)
 #   FAILURE_REASON  - machine-readable reason of the failed step, if any
 #   QUEUED          - true when the unchanged own PR is in the merge queue
+#   JOB_STATUS        - job.status when the summary is written
+#   RELEASE_REASON    - release-reason output of the release-commit guard
+#   UNTAGGED_RELEASES - release commits without a tag the check step found
+: "${HANDOVER_RUN:=}"
+: "${JOB_STATUS:=}"
+: "${RELEASE_REASON:=}"
+: "${UNTAGGED_RELEASES:=}"
 : "${REVALIDATE_STEP:=}"
 : "${PUBLISH_OUTCOME:=}"
 : "${PR_NUMBER:=}"
@@ -81,19 +91,28 @@ elif [[ "$EARLY_FAILURE" == "true" ]]; then
 	# A red run never reads as a skip.
 	add_github_summary "FAILED before publishing: ${FAILURE_REASON:-see the failed step}. Nothing was published; the step's error says what to re-run."
 elif [[ "$PUBLISH_OUTCOME" == handover || "$VERIFY_RESULT" == handover ]]; then
-	url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${HANDOVER_RUN}"
-	add_github_summary "The default branch moved, so a newer run takes over. Follow [run $HANDOVER_RUN]($url)."
+	follow="Find it in the Actions tab."
+	if [[ -n "$HANDOVER_RUN" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+		follow="Follow [run $HANDOVER_RUN](${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${HANDOVER_RUN})."
+	fi
+	add_github_summary "The default branch moved, so a newer run takes over. $follow"
 	add_github_summary "Auto-merge is off. If that run fails or is cancelled, look for a later run that refreshed the version PR before you re-run all jobs."
 elif [[ "$IS_RELEASE" == "true" ]]; then
 	# Before the window: the push that lands a release commit is also
 	# outside the window, and loop prevention is why it did nothing.
 	add_github_summary "Skipped: last commit is a release commit (loop prevention)"
+	if [[ "$RELEASE_REASON" == "release-pending" ]]; then
+		add_github_summary "That commit has no tag yet. If the tag does not follow, see [how to recover]($RS_UNTAGGED_DOC)."
+	fi
 elif [[ "$WINDOW_PROCEED" == "false" ]]; then
 	add_github_summary "Skipped: outside the release window and no version PR is open. The next scheduled window, or an authorized urgent dispatch, creates it."
 elif [[ "$PR_EXISTS" == "true" ]]; then
 	add_github_summary "Skipped: version PR already exists"
-elif [[ "$RELEASE_NEEDED" != "true" ]]; then
+elif [[ "$RELEASE_NEEDED" == "false" ]]; then
 	add_github_summary "Skipped: no releasable commits found"
+elif [[ "$RELEASE_NEEDED" != "true" ]]; then
+	# Cancelled, or failed before the calculation: never a skip (#2064).
+	add_github_summary "No version was calculated: see the failed or cancelled step. Nothing was published. Re-run all jobs."
 elif [[ "$PUBLISH_OUTCOME" == "already-tagged" ]]; then
 	add_github_summary "Skipped: version $NEXT_VERSION was tagged on a commit that contains this run's base (checked before publishing)"
 elif [[ "$PUBLISH_OUTCOME" == "already-released" ]]; then
@@ -106,12 +125,19 @@ else
 	if [[ "$VERIFY_STEP" == "failure" ]]; then
 		PR_OP="${PR_OP:-unknown}, then the post-publication check FAILED: not handed to review or auto-merge"
 	fi
+	if [[ "$JOB_STATUS" == "cancelled" ]]; then
+		PR_URL="${PR_URL:-not known}"
+		PR_OP="${PR_OP:-unknown}, then the run was CANCELLED: re-run all jobs"
+	fi
 	add_github_summary "- **Version:** $NEXT_VERSION"
 	add_github_summary "- **Bump type:** $BUMP_TYPE"
 	add_github_summary "- **PR:** ${PR_URL:-not created}"
 	add_github_summary "- **Operation:** ${PR_OP:-unknown}"
 	if [[ -n "$ECOSYSTEMS" ]]; then
 		add_github_summary "- **Ecosystems:** $ECOSYSTEMS"
+	fi
+	if [[ -n "$UNTAGGED_RELEASES" ]]; then
+		add_github_summary "- **Release without a tag:** ${UNTAGGED_RELEASES}. See [how to recover]($RS_UNTAGGED_DOC)."
 	fi
 	case "$WINDOW_REASON" in
 	scheduled) add_github_summary "- **Release window:** scheduled window" ;;
@@ -127,6 +153,8 @@ else
 		add_github_summary "- **Publication:** FAILED (${FAILURE_REASON:-see the error of the step}): a release branch that changed after the check was left as it is"
 	elif [[ "$VERIFY_STEP" == "failure" && -n "$FAILURE_REASON" ]]; then
 		add_github_summary "- **Failure reason:** ${FAILURE_REASON}"
+	elif [[ "$JOB_STATUS" == "failure" && "$VERIFY_STEP" != "failure" ]]; then
+		add_github_summary "- **Run:** FAILED after the version was calculated: see the failed step"
 	fi
 	if [[ "$QUEUED" == "true" ]]; then
 		add_github_summary "- **Merge queue:** the PR is queued and already holds these changes; nothing to do"

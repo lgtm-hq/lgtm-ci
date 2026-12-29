@@ -3,11 +3,10 @@
 ---
 # Merge a version PR that only releases managed tool-pin bumps (#1946).
 #
-# Version PRs carry the needs-external-canary label (release-version-pr.yml),
-# so the External Consumer Canary runs the full fixture set on them, and the
-# All Checks Gate waits for it. When either completes for a release/ branch,
+# The External Consumer Canary runs the full fixture set on every release/ branch,
+# and the All Checks Gate waits for it. When either completes for a release/ branch,
 # scripts/ci/release/tool-pin-release-gate.py verifies, read-only:
-# GitHub reports the PR clean; the latest canary run for the head recorded a
+# GitHub reports the PR clean; the latest unskipped canary run for the head recorded a
 # full pass ("external canary verdict"); the PR is exactly one verified
 # release-bot commit on the default branch's current tip; and every commit
 # released since the last tag is a merged, verified Renovate PR that only

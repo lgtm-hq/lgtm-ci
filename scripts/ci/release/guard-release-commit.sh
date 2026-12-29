@@ -71,7 +71,7 @@ if [[ "$IS_RELEASE_COMMIT" == "true" && "${RELEASE_TIP_CHECK:-false}" == "true" 
 		;;
 	"pending "*)
 		RELEASE_REASON="release-pending"
-		github_annotation "::notice title=release pending::this commit is the only release commit for ${CLASS#* }; its tag will include every change before it"
+		github_annotation "::notice title=release pending::this commit is the only release commit for ${CLASS#* }; its tag will include every change before it. If ${TAG_PREFIX-v}${CLASS#* } does not follow, see ${RS_UNTAGGED_DOC}"
 		;;
 	"late-duplicate "*)
 		RELEASE_REASON="late-duplicate"

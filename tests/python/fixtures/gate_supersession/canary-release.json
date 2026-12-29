@@ -1,0 +1,113 @@
+{
+  "workflow_runs": [
+    {
+      "id": 52446798029,
+      "name": "External Consumer Canary",
+      "path": ".github/workflows/external-consumer-canary.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "run_attempt": 1,
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "check_suite_id": 141823825521,
+      "workflow_id": 378281481,
+      "created_at": "2026-12-29T04:11:40Z",
+      "updated_at": "2026-12-29T04:11:42Z"
+    },
+    {
+      "id": 52446798044,
+      "name": "External Consumer Canary",
+      "path": ".github/workflows/external-consumer-canary.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "run_attempt": 1,
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "check_suite_id": 141823825599,
+      "workflow_id": 378281481,
+      "created_at": "2026-12-29T04:11:40Z",
+      "updated_at": "2026-12-29T04:11:42Z"
+    },
+    {
+      "id": 52446798601,
+      "name": "External Consumer Canary",
+      "path": ".github/workflows/external-consumer-canary.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "check_suite_id": 141823826991,
+      "workflow_id": 378281481,
+      "created_at": "2026-12-29T04:11:40Z",
+      "updated_at": "2026-12-29T04:12:04Z"
+    },
+    {
+      "id": 52446798716,
+      "name": "External Consumer Canary",
+      "path": ".github/workflows/external-consumer-canary.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "check_suite_id": 141823827318,
+      "workflow_id": 378281481,
+      "created_at": "2026-12-29T04:11:40Z",
+      "updated_at": "2026-12-29T04:37:17Z"
+    }
+  ],
+  "check_runs": [
+    {
+      "id": 162242890190,
+      "name": "🐤 External Consumer Canary",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "app": {
+        "slug": "github-actions"
+      },
+      "check_suite": {
+        "id": 141823825599
+      },
+      "output": {
+        "annotations_count": 1
+      },
+      "html_url": "https://github.com/lgtm-hq/lgtm-ci/actions/runs/52446798044/job/162242890190"
+    },
+    {
+      "id": 162242892066,
+      "name": "🐤 External Consumer Canary",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "app": {
+        "slug": "github-actions"
+      },
+      "check_suite": {
+        "id": 141823826991
+      },
+      "output": {
+        "annotations_count": 3
+      },
+      "html_url": "https://github.com/lgtm-hq/lgtm-ci/actions/runs/52446798601/job/162242892066"
+    },
+    {
+      "id": 162242899482,
+      "name": "🐤 External Consumer Canary",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "ab355fca9e04467780177f34f3757c8475d2f582",
+      "app": {
+        "slug": "github-actions"
+      },
+      "check_suite": {
+        "id": 141823827318
+      },
+      "output": {
+        "annotations_count": 5
+      },
+      "html_url": "https://github.com/lgtm-hq/lgtm-ci/actions/runs/52446798716/job/162242899482"
+    }
+  ]
+}

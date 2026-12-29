@@ -25,8 +25,6 @@ set -euo pipefail
 # Source libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
-# The sourced libraries reassign SCRIPT_DIR.
-RELEASE_SCRIPT_DIR="$SCRIPT_DIR"
 
 # shellcheck source=../lib/log.sh
 source "$LIB_DIR/log.sh"
@@ -36,8 +34,8 @@ source "$LIB_DIR/github.sh"
 source "$LIB_DIR/release.sh"
 # shellcheck source=../lib/annotation.sh
 source "$LIB_DIR/annotation.sh"
-# shellcheck source=../lib/cargo/version.sh
-source "$LIB_DIR/cargo/version.sh"
+# shellcheck source=../lib/release/existing_tag.sh
+source "$LIB_DIR/release/existing_tag.sh"
 
 : "${VERSION:?VERSION is required}"
 : "${TAG_PREFIX:=v}"
@@ -50,29 +48,6 @@ source "$LIB_DIR/cargo/version.sh"
 # Clean version (remove v prefix if present, we'll add TAG_PREFIX)
 CLEAN_VERSION="${VERSION#v}"
 TAG_NAME="${TAG_PREFIX}${CLEAN_VERSION}"
-
-# Print the version VERSION_SOURCE resolves at a commit, or fail.
-version_at_commit() {
-	local commit="$1" subject manifest resolved status=0
-	case "$VERSION_SOURCE" in
-	cargo)
-		manifest=$(mktemp)
-		git show "${commit}:${VERSION_FILE}" >"$manifest" &&
-			resolved=$(parse_cargo_version "$manifest") || status=1
-		rm -f "$manifest"
-		((status == 0)) || return 1
-		;;
-	commit)
-		subject=$(git log -1 --format='%s' "$commit") || return 1
-		# The resolver reads HEAD when the message is empty.
-		[[ -n "$subject" ]] || return 1
-		resolved=$(env -u GITHUB_OUTPUT COMMIT_MESSAGE="$subject" \
-			"$RELEASE_SCRIPT_DIR/extract-version-from-commit.sh" | sed -n 's/^version=//p') || return 1
-		;;
-	*) return 1 ;;
-	esac
-	[[ -n "$resolved" ]] && printf '%s\n' "$resolved"
-}
 
 set_tag_outputs() {
 	local tag_sha="$1" commit_sha="$2" already_released="$3"
@@ -88,26 +63,14 @@ set_tag_outputs() {
 	echo "already-released=$already_released"
 }
 
-# Exit 0 when the existing tag is an ancestor release of VERSION, else exit 1.
+# Report an ancestor's tag as already released, or exit 1 when either commit
+# is not proven to release VERSION.
 skip_if_already_released() {
-	local tag_commit="$1" head_commit="$2" tag_version head_version message status=0
-	local exists="Tag $TAG_NAME already exists at $tag_commit but HEAD is $head_commit"
-
-	git merge-base --is-ancestor "$tag_commit" "$head_commit" || status=$?
-	if ((status != 0)); then
-		# A shallow clone answers 1 for a real ancestor beyond its boundary.
-		if ((status == 1)) && [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
-			log_error "$exists, and the tag commit is not an ancestor of HEAD"
-		else
-			log_error "$exists, and ancestry cannot be determined (git merge-base" \
-				"exit $status; shallow clone or missing history, use fetch-depth: 0)"
-		fi
-		exit 1
-	fi
+	local tag_commit="$1" head_commit="$2" tag_version head_version message
 	tag_version=$(version_at_commit "$tag_commit") || tag_version="unresolved"
 	head_version=$(version_at_commit "$head_commit") || head_version="unresolved"
 	if [[ "$tag_version" != "$CLEAN_VERSION" || "$head_version" != "$CLEAN_VERSION" ]]; then
-		log_error "$exists, and the versions differ:" \
+		log_error "Tag $TAG_NAME already exists at $tag_commit but HEAD is $head_commit, and the versions differ:" \
 			"$tag_version at the tag commit, $head_version at HEAD, $CLEAN_VERSION requested"
 		exit 1
 	fi
@@ -119,7 +82,6 @@ skip_if_already_released() {
 	add_github_summary "Skipped: already released. $message."
 	add_github_summary "If its GitHub release or floating tag is missing, re-run the workflow run of the tagged commit."
 	set_tag_outputs "$(git rev-parse "refs/tags/$TAG_NAME")" "$tag_commit" "true"
-	exit 0
 }
 
 log_info "Creating tag: $TAG_NAME"
@@ -127,19 +89,17 @@ log_info "Creating tag: $TAG_NAME"
 # A tag that already exists at HEAD is a rerun of a partially failed release
 # job, not a collision — skip creation so the job can converge (idempotent).
 TAG_EXISTS=false
-if git rev-parse --verify --quiet "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
-	if ! EXISTING_COMMIT=$(git rev-parse --verify --quiet "refs/tags/${TAG_NAME}^{commit}"); then
-		log_error "Tag $TAG_NAME already exists but does not point to a commit"
-		exit 1
-	fi
-	HEAD_COMMIT=$(git rev-parse HEAD)
-	if [[ "$EXISTING_COMMIT" == "$HEAD_COMMIT" ]]; then
-		log_info "Tag $TAG_NAME already exists at $EXISTING_COMMIT; skipping creation"
-		TAG_EXISTS=true
-	else
-		skip_if_already_released "$EXISTING_COMMIT" "$HEAD_COMMIT"
-	fi
-fi
+classify_existing_tag "$TAG_NAME" || exit 1
+case "$EXISTING_TAG_STATE" in
+at-head)
+	log_info "Tag $TAG_NAME already exists at $EXISTING_TAG_COMMIT; skipping creation"
+	TAG_EXISTS=true
+	;;
+ancestor)
+	skip_if_already_released "$EXISTING_TAG_COMMIT" "$EXISTING_TAG_HEAD"
+	exit 0
+	;;
+esac
 
 if [[ "$TAG_EXISTS" != "true" ]]; then
 	# Get from_ref if not specified: the latest STABLE tag, not the nearest.

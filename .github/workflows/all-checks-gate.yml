@@ -26,6 +26,8 @@ jobs:
     uses: ./.github/workflows/reusable-all-checks-gate.yml
     with:
       allow-empty: false
+      # A run cancelled before its jobs started proves nothing (#1339).
+      cancelled-without-jobs: fail
       fail-on-draft: true
       egress-policy: block
       egress-preset: github-results

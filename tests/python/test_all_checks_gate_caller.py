@@ -44,6 +44,7 @@ def test_gate_is_dedicated_read_only_and_fail_closed(
     assert_that(gate.job_field("gate", "with")).is_equal_to(
         {
             "allow-empty": False,
+            "cancelled-without-jobs": "fail",
             "fail-on-draft": True,
             "egress-policy": "block",
             "egress-preset": "github-results",
