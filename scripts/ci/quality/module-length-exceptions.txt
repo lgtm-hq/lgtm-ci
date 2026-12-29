@@ -32,7 +32,6 @@ scripts/ci/maintenance/duplication_model.py split planned in #1626
 scripts/ci/actions/ai_review_auth.py split planned in #1626; runs as python3 -I, so split modules load through a sys.path fallback as apt_helper.py does
 scripts/ci/security/remove_stale_suppressions.py split planned in #1626; runs as python3 -I, so split modules load through a sys.path fallback as apt_helper.py does; stdlib-only
 scripts/ci/quality/tooling_app_credential.py split planned in #1626
-scripts/ci/runners/runner_governor.py split planned in #1626
 scripts/ci/release/ecosystems/read-cargo-manifest.py split planned in #1626; runs as python3 -I, so split modules load through a sys.path fallback as apt_helper.py does; stdlib-only
 scripts/ci/catalog/deprecations.py split planned in #1626
 scripts/ci/bootstrap/render-egress-profile.py split planned in #1626
