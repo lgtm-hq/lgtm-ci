@@ -38,6 +38,7 @@ from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-po
     MEMBERS_END,
     MIN_SCRIPT_STATEMENTS,
     NEAR_MISS_COUNT,
+    AllowlistError,
     Unit,
     catalog_subsequences,
     clusters,
@@ -46,6 +47,7 @@ from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-po
     load_exceptions,
     near_matches,
     near_misses,
+    private_files,
     render,
     render_subsequences,
     safe_text,
@@ -59,6 +61,21 @@ from duplication_sources import (  # noqa: E402  # pylint: disable=wrong-import-
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = "lgtm-hq/lgtm-ci"
 MAX_BLOB = 256 * 1024
+REPOSITORY_NAME = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+(?![\w./-])")
+MEMBER_ROW = re.compile(
+    r"`([\w.-]+/[\w.-]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
+)
+PRIVATE_COUNT = re.compile(r"^- (\d+) files? in private repositories\r?$", re.MULTILINE)
+GENERATED_TITLE = re.compile(
+    r"refactor\(adoption\): (?:move (.+) into|adopt (.+) from) "
+    r"lgtm-ci (\(\d+ repos?\))"
+)
+INPUT_NAMES = re.compile(r"^Action input names: [^\r\n]*(?:\r?\n|\Z)", re.MULTILINE)
+CATALOG_BLOCK = re.compile(
+    r"^Existing catalog implementation\(s\):\r?\n\r?\n- `[^`\r\n]*`"
+    r"(?:\r?\n- `[^`\r\n]*`)*(?=\r?\n\r?\n|\r?\n?\Z)",
+    re.MULTILINE,
+)
 PUBLIC_EXAMPLE = re.compile(
     r"^Public example from `(?P<repository>[^`\r\n]+)`:\r?\n\r?\n"
     r"(?P<fence>`{3,})\r?\n[\s\S]*?^(?P=fence)\r?$",
@@ -275,7 +292,7 @@ class GitHub:
                 current = self.api(f"repos/{repository['full_name']}")
                 if repository_identity(current) == identity:
                     public.add(repository["full_name"].casefold())
-            except (RuntimeError, ValueError, KeyError, TypeError):
+            except (RuntimeError, ValueError, KeyError, TypeError, OSError):
                 # Neither transport errors nor malformed metadata can establish
                 # public visibility. Never expose their response content.
                 continue
@@ -465,33 +482,50 @@ def member_section(body: str) -> str:
     end = body.find(MEMBERS_END, start)
     if start >= 0 and end >= 0:
         return body[start : end + len(MEMBERS_END)]
-    match = re.search(r"(?m)^Members:\n\n(?:- [^\n]*\n)+", body)
-    return match.group().rstrip() if match else ""
+    match = re.search(r"(?m)^Members:\r?\n\r?\n[^\r\n]+(?:\r?\n[^\r\n]+)*", body)
+    return match.group() if match else ""
 
 
 def membership(body: str) -> tuple[str, ...]:
     """Canonical visible member rows exclude snippets and human triage notes."""
     section = member_section(body.replace("\r\n", "\n"))
-    return tuple(sorted(re.findall(r"(?m)^- `[^\n]+", section)))
-
-
-def refreshed_title(existing: str, generated: str) -> str:
-    """Refresh only generated counts, preserving maintainer title edits."""
-    pattern = "".join(
-        (
-            r"^refactor\(adoption\): (?:move .+ into|adopt .+ from) ",
-            r"lgtm-ci (\(\d+ repos?\))$",
-        )
+    rows = (
+        line
+        for line in section.split("\n")
+        if line.startswith("- `") or PRIVATE_COUNT.fullmatch(line)
     )
-    if not existing:
+    return tuple(sorted(rows))
+
+
+def refreshed_title(existing: str, generated: str, body: str = "") -> str:
+    """Keep edited subjects, except when restoring a redacted placeholder."""
+    old = GENERATED_TITLE.fullmatch(existing)
+    current = GENERATED_TITLE.fullmatch(generated)
+    if not existing or (old and (old[1] or old[2]) in title_subjects(body)):
         return generated
-    old, new = re.fullmatch(pattern, existing), re.fullmatch(pattern, generated)
-    return existing[: old.start(1)] + new[1] if old and new else existing
+    if old and (old[1] or old[2]) == "shared CI logic" and body:
+        hidden_catalog = old[2] and not catalog_block(body)
+        if PRIVATE_COUNT.search(member_section(body)) or hidden_catalog:
+            return generated
+    return existing[: old.start(3)] + current[3] if old and current else existing
+
+
+def catalog_block(body: str) -> re.Match[str] | None:
+    """Recognize the generated list between members and the first fenced example."""
+    section = member_section(body)
+    if not section:
+        return None
+    start = body.index(section) + len(section)
+    example = PUBLIC_EXAMPLE.search(body, start)
+    return CATALOG_BLOCK.search(body, start, example.start() if example else len(body))
 
 
 def refresh_members(existing: str, generated: str) -> str:
-    """Replace just the member block, preserving all other issue text."""
+    """Refresh members and restore a verified catalog block after redaction."""
     old, new = member_section(existing), member_section(generated)
+    catalog = catalog_block(generated)
+    if catalog and not catalog_block(existing):
+        new += "\n\n" + catalog.group()
     if old:
         return existing.replace(old, new, 1)
     return existing.rstrip() + "\n\n" + new + "\n"
@@ -514,20 +548,23 @@ def refresh_public_source(
         )
     }
     # Input names came from the same public example and need the same recheck.
-    inputs = re.compile(r"^Action input names: [^\r\n]*\r?\n", re.MULTILINE)
-    current_inputs = inputs.search(generated[: new.start()] if new else "")
+    current_inputs = INPUT_NAMES.search(generated[: new.start()] if new else "")
     replacement_inputs = current_inputs.group() if current_inputs else ""
     pieces: list[str] = []
     cursor = 0
+    verified = False
     for old in PUBLIC_EXAMPLE.finditer(existing):
         prefix = existing[cursor : old.start()]
-        if old["repository"].casefold() in public:
+        verified = old["repository"].casefold() in public
+        if verified:
             pieces.extend((prefix, old.group()))
         else:
-            pieces.append(inputs.sub(lambda _: replacement_inputs, prefix))
+            pieces.append(INPUT_NAMES.sub(lambda _: replacement_inputs, prefix))
             pieces.append(new.group() if new else "")
         cursor = old.end()
-    pieces.append(existing[cursor:])
+    # An input note after a verified example can be a maintainer's own text.
+    tail = existing[cursor:]
+    pieces.append(tail if verified else INPUT_NAMES.sub("", tail))
     return "".join(pieces)
 
 
@@ -692,32 +729,106 @@ def reconcile_pending_explanations(
     return counts
 
 
+def redact_members(section: str, public: set[str]) -> str:
+    """Fold previously named files into the existing count without losing history."""
+    hidden = set()
+    previous = 0
+    kept = []
+    newline = "\r\n" if "\r\n" in section else "\n"
+    owners = {name.partition("/")[0] for name in public | {TARGET}}
+    owners.update(
+        row[1].casefold().partition("/")[0] for row in MEMBER_ROW.finditer(section)
+    )
+    for line in section.replace("\r\n", "\n").split("\n"):
+        row = MEMBER_ROW.search(line)
+        count = PRIVATE_COUNT.fullmatch(line)
+        if row and row[1].casefold() not in public:
+            hidden.add((row[1].casefold(), row[2]))
+        elif any(
+            name.partition("/")[0] in owners and name not in public
+            for name in REPOSITORY_NAME.findall(line.casefold())
+        ):
+            # A handwritten row may have no usable file path for deduplication.
+            hidden.add((line, ""))
+        elif count:
+            previous += int(count[1])
+        else:
+            kept.append(line)
+    if not hidden:
+        return section
+    position = -1 if section.endswith(MEMBERS_END) else len(kept)
+    kept.insert(position, private_files(previous + len(hidden)))
+    return newline.join(kept)
+
+
 def redact_historical_body(
     existing: str,
     public_repositories: set[str],
     generated: str,
 ) -> str:
-    """Keep source and job details only for verifiably public repositories."""
-
-    def redact_job(match: re.Match[str]) -> str:
-        """Keep a job reference to a public repository; redact any other."""
-        if match[2].casefold() in public_repositories:
-            return match.group()
-        return match[1]
-
+    """Retain only verified public examples, catalog references and member rows."""
+    catalog = catalog_block(existing)
+    if catalog and TARGET not in public_repositories:
+        existing = existing[: catalog.start()] + existing[catalog.end() :]
     refreshed = refresh_public_source(existing, generated, public_repositories)
-    if not PUBLIC_EXAMPLE.search(existing):
-        inputs = r"(?m)^Action input names: [^\r\n]*\r?\n"
-        refreshed = re.sub(inputs, "", refreshed)
-    # Retain historical membership even when source coverage is partial.
-    # Remove only job names whose repository is no longer provably public.
     section = member_section(refreshed)
-    redacted = re.sub(
-        r"(?m)^(- `([^`\r\n]+)`: `[^`\r\n]+`) \(job `[^`\r\n]+`\)",
-        redact_job,
-        section,
-    )
-    return refreshed.replace(section, redacted, 1) if section else refreshed
+    if section:
+        refreshed = refreshed.replace(
+            section, redact_members(section, public_repositories), 1
+        )
+    return refreshed
+
+
+def title_subjects(body: str) -> set[str]:
+    """Recognize generated subjects before their backing rows are replaced."""
+    subjects = set()
+    for row in MEMBER_ROW.finditer(member_section(body)):
+        subjects.add(Path(row[2]).stem)
+        if row[3]:
+            subjects.add(row[3])
+    catalog = catalog_block(body)
+    if catalog:
+        subjects.update(re.findall(r"^- `([^`\r\n]*)`", catalog.group(), re.MULTILINE))
+    return subjects
+
+
+def redact_historical_title(title: str, body: str) -> str:
+    """Keep generated subjects only when backed by the sanitized public rows."""
+    match = GENERATED_TITLE.fullmatch(title)
+    if not match:
+        return title
+    if (match[1] or match[2]) in title_subjects(body):
+        return title
+    start, end = match.span(1 if match[1] else 2)
+    return title[:start] + "shared CI logic" + title[end:]
+
+
+def privacy_changes(
+    issue: dict[str, Any], public: set[str], generated: dict[str, str]
+) -> dict[str, str]:
+    """Prepare a single safe update for a scanner-owned issue, even if closed."""
+    existing = issue.get("body") or ""
+    markers = re.findall(r"<!-- lgtm-ci:dup-scan:[a-f0-9]{24} -->", existing)
+    marker = next((item for item in markers if has_marker(existing, item)), "")
+    if not marker:
+        return {}
+    refreshed = redact_historical_body(existing, public, generated.get(marker, ""))
+    title = issue.get("title") or ""
+    changes = {}
+    if refreshed != existing:
+        changes["body"] = refreshed
+    if (
+        PRIVATE_COUNT.search(member_section(refreshed))
+        or (TARGET not in public and catalog_block(existing))
+        or any(
+            example["repository"].casefold() not in public
+            for example in PUBLIC_EXAMPLE.finditer(existing)
+        )
+    ):
+        safe_title = redact_historical_title(title, refreshed)
+        if title != safe_title:
+            changes["title"] = safe_title
+    return changes
 
 
 def read_historical_issues(api: GitHub) -> list[dict[str, Any]]:
@@ -749,23 +860,18 @@ def historical_issues(
     for fingerprint, _, body in findings:
         generated[f"<!-- lgtm-ci:dup-scan:{fingerprint} -->"] = body
     for issue in issues:
-        existing = issue.get("body") or ""
-        markers = re.findall(r"<!-- lgtm-ci:dup-scan:[a-f0-9]{24} -->", existing)
-        marker = next((item for item in markers if has_marker(existing, item)), "")
-        if not marker:
-            continue
-        refreshed = redact_historical_body(existing, public, generated.get(marker, ""))
-        if refreshed == existing:
+        changes = privacy_changes(issue, public, generated)
+        if not changes:
             continue
         counts["redacted"] += 1
         if not dry_run:
             api.api(
                 f"repos/{TARGET}/issues/{issue['number']}",
                 read=False,
-                payload={"_method": "PATCH", "body": refreshed},
+                payload={"_method": "PATCH", **changes},
             )
-        # Reconciliation should reason from the sanitized body in both modes.
-        issue["body"] = refreshed
+        # Reconciliation should reason from the sanitized text in both modes.
+        issue.update(changes)
     return issues, counts
 
 
@@ -789,7 +895,11 @@ def cleanup_failed_scan(
 def publication_units(items: list[Unit], public: set[str]) -> list[Unit]:
     """Apply a fresh visibility snapshot without changing matching identities."""
     return [
-        replace(unit, private=unit.private or unit.repository.casefold() not in public)
+        replace(
+            unit,
+            private=unit.private is not False
+            or unit.repository.casefold() not in public,
+        )
         for unit in items
     ]
 
@@ -874,7 +984,8 @@ def reconcile(  # pylint: disable=too-many-statements
             )
             if (
                 membership(existing_body) != membership(body)
-                or refreshed_title(existing_title, title) != existing_title
+                or refreshed_title(existing_title, title, existing_body)
+                != existing_title
                 or refreshed_source != existing_body
             ):
                 action = "updated"
@@ -920,7 +1031,7 @@ def reconcile(  # pylint: disable=too-many-statements
             )
             payload = {
                 "_method": "PATCH",
-                "title": refreshed_title(issue.get("title", ""), title),
+                "title": refreshed_title(issue.get("title", ""), title, public_body),
                 "body": refresh_members(public_body, body),
             }
             if action == "reopened":
@@ -995,6 +1106,10 @@ def app_api(
         raise RuntimeError("invalid source App response") from None
 
 
+class AppConfigurationError(RuntimeError):
+    """A fixed diagnostic about required App settings, safe to print."""
+
+
 def verify_installation(app_id: str, private_key: str) -> dict[str, Any]:
     """Verify the organization's all-repository, read-only App installation."""
     installation = app_api("orgs/lgtm-hq/installation", app_id, private_key)
@@ -1004,9 +1119,9 @@ def verify_installation(app_id: str, private_key: str) -> dict[str, Any]:
         or not organization_account(installation.get("account"))
         or installation.get("suspended_at") is not None
     ):
-        raise RuntimeError("invalid source App installation response")
+        raise AppConfigurationError("invalid source App installation response")
     if installation.get("repository_selection") != "all":
-        raise RuntimeError(
+        raise AppConfigurationError(
             "source App must be installed on all organization repositories",
         )
     require_read_only_contents(installation.get("permissions"))
@@ -1019,9 +1134,11 @@ def require_read_only_contents(permissions: Any) -> None:
         not isinstance(name, str) or not name or level != "read"
         for name, level in permissions.items()
     ):
-        raise RuntimeError("source App permissions must be a read-only mapping")
+        raise AppConfigurationError(
+            "source App permissions must be a read-only mapping"
+        )
     if permissions.get("contents") != "read":
-        raise RuntimeError("source App must have Contents: read")
+        raise AppConfigurationError("source App must have Contents: read")
 
 
 def check_readiness() -> int:
@@ -1125,7 +1242,7 @@ def main() -> int:
         raise
     try:
         api.verify_source_coverage(repos)
-    except (RuntimeError, ValueError, KeyError, TypeError):
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError):
         cleanup_failed_scan(api, repos, dry_run=dry_run)
         raise
     consumers: list[Unit] = []
@@ -1135,14 +1252,14 @@ def main() -> int:
             continue
         try:
             files = api.files(repo)
-        except (RuntimeError, ValueError, KeyError, TypeError):
+        except (RuntimeError, ValueError, KeyError, TypeError, OSError):
             # Source inventory errors block reconciliation. Recheck visibility
             # independently, sanitize historical issues, then fail the scan.
             cleanup_failed_scan(api, repos, dry_run=dry_run)
             raise
         found = units(
             repo["full_name"],
-            bool(repo["private"]),
+            repo.get("private") is not False,
             files,
             skipped=api.skipped,
         )
@@ -1205,8 +1322,8 @@ def main() -> int:
         "Public repositories: "
         + ", ".join(f"`{safe_text(repo)}`" for repo in public_scanned)
         + ".",
-        f"Private repositories: {private_count} (repo/path may appear in qualifying "
-        "members and manual candidates; private jobs and source are hidden).",
+        f"Private repositories: {private_count} (includes unverified visibility). "
+        "Only file counts are shown for these repositories.",
         "",
         "Issue actions"
         + (" (would perform)" if dry_run else "")
@@ -1275,28 +1392,25 @@ def main() -> int:
     return 1 if api.partial and not dry_run else 0
 
 
-if __name__ == "__main__":
+def cli() -> int:
+    """Never include raw transport errors, file paths or parser input in logs."""
     try:
-        raise SystemExit(main())
-    except (
-        ValueError,
-        RuntimeError,
-        OSError,
-        yaml.YAMLError,
-        TypeError,
-        KeyError,
-    ) as error:
-        # YAML parser errors contain source snippets, which could be private.
+        return main()
+    except (GitHubError, AllowlistError, AppConfigurationError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    except Exception as error:
         print(
-            (
-                "ERROR: invalid YAML in scanned source"
-                if isinstance(error, yaml.YAMLError)
-                else (
-                    "ERROR: invalid GitHub response or source structure"
-                    if isinstance(error, (TypeError, KeyError))
-                    else f"ERROR: {error}"
-                )
-            ),
+            "ERROR: duplication scan failed. Check inputs and GitHub access.",
             file=sys.stderr,
         )
+        if isinstance(
+            error,
+            (ValueError, RuntimeError, OSError, yaml.YAMLError, TypeError, KeyError),
+        ):
+            return 1
         raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

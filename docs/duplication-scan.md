@@ -240,20 +240,31 @@ error aborts reporting. Open issues refresh when membership changes or retained
 generated source needs redaction. The marked member section is replaced, and
 historical examples and input names are retained only while their source repository
 remains the current public example; otherwise they are regenerated or removed.
-Human notes remain intact. Web-edited CRLF bodies compare identically. Updates and
-reopens refresh the count only on generated titles, preserving human titles.
+Web-edited CRLF bodies compare identically. Updates and reopens replace a
+scanner-style title when its subject matches an old member's job, file stem or
+catalog entry. This clears the old name before the member leaves the issue.
+When all members are public, other edited subjects keep their wording and only
+the repository count changes.
 Catalog matches use "adopt … from lgtm-ci" and singular "1 repo" wording.
 Privacy cleanup also applies to every matched closed or rejected issue and any
-duplicate matches, preserving their state, rejection decision and human notes.
+duplicate matches, preserving their state and rejection decision.
 An independent pass checks all scanner-owned issues against current repository
 visibility, including historical clusters that no longer qualify. It removes
-generated examples, their input names, and member job names when their repository
-is private or cannot be verified public. Repository/path membership remains intact,
-and human titles and notes remain unchanged. This pass also runs with partial
+generated examples and input names when their repository is private or cannot
+be verified public. It folds those member rows into the private file count.
+The entire hidden row disappears, including any inline notes that could repeat
+private details. Keep notes outside the member section.
+When a member or catalog entry is hidden, the scanner replaces an unverifiable
+subject in a scanner-style title with “shared CI logic”, even if someone edited
+it. A verified subject can replace that placeholder. Other title formats remain
+unchanged. This pass also runs with partial
 source coverage and failed or malformed tree/blob responses; source-read errors
 still fail the scan and block ordinary reconciliation. Failed or malformed initial
 repository enumeration runs this pass with an empty verified-public set, then
-propagates the original scan failure even if cleanup also fails. Dry runs never write.
+propagates the original scan failure even if cleanup also fails. In live mode,
+that folds even public files into counts. A later complete scan can restore names
+for active matches. Closed issues that stay closed permanently retain only the
+count because the scanner keeps no separate copy of the old rows. Dry runs never write.
 After clustering and all historical issue pages have been read, the scanner refreshes
 validated repository identities and public visibility before issue mutations, including
 privacy cleanup. It refreshes visibility again after reconciliation and rebuilds exact
@@ -263,11 +274,12 @@ a run is not restored. These checks minimize the request gap; visibility checks 
 publication cannot be atomic.
 After successful enumeration, source-credential coverage failures also run this
 privacy pass using only public visibility reverified after historical issue reads;
-unseen repositories remain unverifiable. These failures preserve all historical
-membership and adoption decisions and then fail the scan.
-Suppressed matches receive only a body patch when cleanup is needed, counted as
-`redacted`; dry-runs count these without writing. Not-planned closures otherwise
-stay silent; completed closures reopen with a comment when the copy is found again.
+unseen repositories remain unverifiable. These failures preserve historical file
+counts and adoption decisions and then fail the scan.
+Suppressed matches receive only privacy edits to their bodies and generated
+titles. Dry runs count these as `redacted` without writing. Not-planned closures
+otherwise stay silent. Completed closures reopen with a comment when the copy
+is found again.
 Closed issues with an absent or unrecognized `state_reason` remain suppressed.
 Reopening also stores one bounded transaction receipt in the scanner-owned body.
 Subsequent complete scans reconcile pending explanations even for unchanged open
@@ -298,8 +310,11 @@ candidates remain in the summary. Untrusted identifiers and snippets cannot
 inject scanner markers. Removing an issue's identity marker makes it unseen;
 retain the marker when editing to avoid a duplicate candidate.
 
-Private members contribute only repository and path to findings, never job
-names, input names/values, snippets or suggested names derived from their code.
+Each group shows one count of distinct files in private repositories, including
+repositories whose visibility cannot be verified. Multiple jobs in the same file
+count once. The log, report file, step summary and issues omit their repository
+names, paths, jobs, inputs and source. Public files and catalog entries keep
+their usual detail.
 Markers are stable, unsalted logic digests, not a confidentiality boundary: a
 person guessing a private implementation could confirm its normalized digest
 offline. This is an accepted tradeoff for stable deduplication; private source
@@ -310,9 +325,10 @@ partial-scan notice; no private names or parser source are logged. Partial
 coverage blocks cluster reconciliation, including membership updates,
 reopening and creation. Independent privacy redactions remain permitted and are
 counted separately, with zero writes in dry-run mode. Dry-runs emit the partial
-report; live runs emit it and fail. Existing membership is preserved until a
-complete scan. Empty repos are skipped only when a tree request returns 409 and
-repository metadata reports zero size. Authentication errors, inaccessible
+report and live runs emit it and fail. Only a complete scan can replace the
+historical membership with new findings. Empty repos are skipped only when a
+tree request returns 409 and repository metadata reports zero size.
+Authentication errors, inaccessible
 repositories, GraphQL errors and truncated trees abort the scan rather than
 presenting an incomplete inventory.
 
@@ -322,8 +338,8 @@ The report has a separate **Catalog subsequence candidates** heading for manual
 review. These candidates never enter issue reconciliation, including with
 `--dry-run=false`, which exercises the CLI's live mode. The separate workflow
 guard `DUPLICATION_SCAN_LIVE_ENABLED` controls workflow activation; the CLI does
-not read it. Private repository names and paths may appear in qualifying members
-and manual candidates; private job names and source remain hidden. Exact normalized
+not read it. Manual candidates show a single count of distinct files from private
+or unverified repositories alongside the matching public catalog entries. Exact normalized
 matches retain their existing issue policy and fingerprints. Jaccard similarity
 is not a gate or an alternative inclusion clause for this category.
 
