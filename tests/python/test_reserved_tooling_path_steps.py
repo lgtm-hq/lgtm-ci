@@ -266,6 +266,9 @@ def _repo(tmp_path: Path, kind: str) -> Path:
     elif kind == "link-to-root":
         tooling.symlink_to(".")
     _git(repo.parent, "init", "-q", str(repo))
+    # Or `commit` starts it in the background, and its files come and go
+    # between two snapshots.
+    _git(repo, "config", "maintenance.auto", "false")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "one")
     return repo
