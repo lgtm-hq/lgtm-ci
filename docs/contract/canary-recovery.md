@@ -263,17 +263,34 @@ When it runs:
 - **Without work the canary job shows as skipped**, never as green (#1339), and
   the run's summary says why. The all-checks gate could otherwise take a green
   run that did nothing for the replacement of a cancelled canary.
-- **One commit gets one canary.** Runs on a commit decide in the order they were
-  created. Each waits up to five minutes for the older ones to decide, and skips
-  when one of them is running the canary, or recorded a full pass meanwhile. So
-  labels and `ready_for_review` neither cancel nor repeat a canary at work. If
-  that canary fails or is cancelled, the gate stays red until it is re-run. A
-  `reopened` PR, a re-run, and a label added after the pass run the full set.
-- **A new commit** cancels the canary of the older one as soon as its own canary
-  starts. When the new commit needs none, the older canary runs to its end.
+- **One commit gets one canary.** A label or `ready_for_review` leaves the
+  commit in place, so its run waits up to five minutes for the older runs on the
+  commit to decide. It skips when one of them has its canary queued or running,
+  or recorded a full pass meanwhile. If that canary fails or is cancelled, the
+  gate stays red until it is re-run, also when GitHub's job list lagged behind
+  the failure. A `reopened` PR, a re-run, and a label added after the pass run
+  the full set.
+- **A push cancels only the canary of the commit it replaced**, as soon as it
+  arrives and whether or not the new commit needs a canary. The new run starts
+  once that canary has cleaned up. No canary can cancel another one: an old
+  commit that wakes up late finds the PR moved on or closed and skips. In the
+  seconds after that check it can still start; it then runs beside the new
+  commit's canary and stops nothing.
+- **How the all-checks gate reads the lanes.** Each PR and commit has a lane with
+  one running and at most one waiting canary; when a third arrives, GitHub
+  cancels the waiting one. A re-run has a lane of its own, so it runs beside the
+  others and is never the third.
+  - A cancelled canary of an older commit does not count: the gate reads the
+    current commit only. If that commit becomes the head again, its new full run
+    replaces the cancelled one.
+  - A waiting canary that a newer run of the commit replaced is cleared when the
+    newer one passes.
 - **Other labels** skip both jobs.
 - **Fork PRs skip**: they cannot read the App secrets. Re-run from a same-repo
-  branch with the force label when a fork PR needs the evidence.
+  branch with the force label when a fork PR needs the evidence. A copy of this
+  repository that is itself a GitHub fork skips the canary on all its PRs, as
+  before #1339. Any other copy, private ones included, runs it, and a full run
+  there still fails without the fixture App secrets.
 - **Dispatch it** from the Actions tab with `ref` set to any commit, branch or
   tag (empty means the commit the workflow was dispatched on, e.g. `main`).
   Dispatch always runs the full set.

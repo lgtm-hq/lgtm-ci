@@ -198,7 +198,7 @@ def test_closed_pull_request_has_nothing_to_do(mode: ModuleType, attempt: str) -
 def test_replaced_commit_leaves_the_new_one_alone(
     mode: ModuleType, attempt: str, runs: dict[int, str], expected: str
 ) -> None:
-    """Its canary would cancel the new commit's; an old answer proves nothing."""
+    """Its canary would be wasted; an answer without a newer run proves nothing."""
     github = GitHub(labels=(FORCE,), head=NEWER, runs={NEWER: runs})
 
     found = mode.decide(github, env(GITHUB_RUN_ATTEMPT=attempt))
@@ -241,6 +241,7 @@ def test_a_pass_recorded_meanwhile_is_not_repeated(mode: ModuleType) -> None:
         (OLD, canary(check=OTHER)),
         (OLD, []),
         (OLD, [RUNNING[0] | {"name": "Decide canary run (43)"}, RUNNING[1]]),
+        (OLD, [RUNNING[0] | {"name": "Decide canary run (43)"}, canary()[1]]),
         (OWN + 1, RUNNING),
     ],
     ids=[
@@ -251,7 +252,8 @@ def test_a_pass_recorded_meanwhile_is_not_repeated(mode: ModuleType) -> None:
         "no-verdict",
         "other-commit",
         "cancelled-while-deciding",
-        "other-pull-request",
+        "other-pull-request-running",
+        "other-pull-request-passed",
         "newer-run",
     ],
 )
@@ -266,14 +268,18 @@ def test_anything_less_runs_in_full(
 
 @pytest.mark.parametrize(
     "changes",
-    [LABELED | {"GITHUB_RUN_ATTEMPT": "2"}, {"EVENT_ACTION": "reopened"}],
-    ids=["re-run", "reopened"],
+    [
+        LABELED | {"GITHUB_RUN_ATTEMPT": "2"},
+        {"EVENT_ACTION": "reopened"},
+        {"EVENT_ACTION": "synchronize"},
+    ],
+    ids=["re-run", "reopened", "head-again"],
 )
 @pytest.mark.parametrize("jobs", [canary(), RUNNING], ids=["passed", "running"])
-def test_a_rerun_and_a_reopened_pull_request_do_the_work(
+def test_a_rerun_and_a_returning_commit_do_the_work(
     mode: ModuleType, changes: dict[str, str], jobs: list[dict[str, Any]]
 ) -> None:
-    """The gate keeps a failed attempt red when the next one is skipped."""
+    """An older canary may have failed, seen the PR closed, or be cancelled now."""
     github = GitHub(labels=(FORCE,), runs={HEAD: {OLD: "completed"}}, jobs={OLD: jobs})
 
     assert_that(mode.decide(github, env(**changes))[0]).is_equal_to("full")
@@ -312,6 +318,32 @@ def test_runs_on_one_commit_decide_in_order(
 
     assert_that(mode.decide(github, env(**LABELED))[0]).is_equal_to(expected)
     assert_that(waits).is_length(3)
+
+
+@pytest.mark.parametrize("change", ["moved", "closed"])
+@pytest.mark.parametrize("then", [DECIDING, canary(conclusion="skipped")])
+def test_the_pull_request_is_read_after_the_wait(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    then: list[dict[str, Any]],
+) -> None:
+    """An old commit that wakes up late, or a closed pull request, is skipped."""
+    github = GitHub(
+        labels=(FORCE,), runs={HEAD: {OLD: "in_progress"}}, jobs={OLD: DECIDING}
+    )
+
+    def sleep(_seconds: float) -> None:
+        github.jobs[OLD] = then
+        if change == "closed":
+            github.state = "closed"
+        else:
+            github.head = NEWER
+            github.runs[NEWER] = {OWN + 1: "in_progress"}
+
+    monkeypatch.setattr("time.sleep", sleep)
+
+    assert_that(mode.decide(github, env(**LABELED))[0]).is_equal_to("skip")
 
 
 def test_the_wait_ends_inside_the_job_and_then_runs_in_full(

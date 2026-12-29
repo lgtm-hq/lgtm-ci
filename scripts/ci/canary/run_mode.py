@@ -7,10 +7,9 @@ never as a green check that did nothing. Unrelated labels and forks never get
 here: the ``if:`` of the workflow's decide job filters them.
 
 Labels, branch and files are read from the pull request as it is now, not from
-the event. Runs on one commit decide in the order they were created: each waits,
-for a bounded time, until the older ones have decided, and skips when one of
-them is already doing the same work. So one commit gets one full canary, and no
-run has to cancel another one on the same commit.
+the event. An event that leaves the commit in place waits, for a bounded time,
+until the older runs on it have decided, and skips when one of them is already
+doing the same work. The pull request is read after that wait.
 
 An API error or an unknown answer fails the job, and an older run that does not
 decide in time means ``full``; neither reads as "nothing to do".
@@ -50,6 +49,9 @@ FORCE_LABEL = "needs-external-canary"
 RELEVANT_PATHS = ".github/workflows/ .github/actions/ scripts/ci/ schemas/ examples/"
 # The decide job's name in external-consumer-canary.yml (contract-tested).
 DECIDE_JOB = "Decide canary run ({})"
+# Events that do not bring a commit: its canary may be at work already. A pull
+# request that was closed or had another head in between starts a new one.
+SAME_COMMIT = ("labeled", "ready_for_review")
 PAGE = 100
 # GitHub lists at most 3,000 files of a pull request.
 MAX_FILE_PAGES = 30
@@ -94,12 +96,13 @@ def work(
 def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
     """Return the older run that does this run's work, once all have decided.
 
-    That is a run of this pull request whose canary is queued or running, or a
-    run that recorded a full pass after this run was created. If the first one
-    then fails or is cancelled, the all-checks gate stays red on it: a skipped
-    canary replaces nothing. A pass from before this run does not count, so a
-    label added later still asks for a new run.
+    That is a run of this pull request whose canary is queued or running, or
+    recorded a full pass after this run was created. A pass from before it does
+    not count, so a label added later still asks for a new run. If that canary
+    fails or is cancelled, also when GitHub's job list still shows it running,
+    the all-checks gate stays red on it: a skipped canary replaces nothing.
     """
+    decided = DECIDE_JOB.format(env["PR_NUMBER"])
     repo, head, own = env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["GITHUB_RUN_ID"]
     created = api(f"repos/{repo}/actions/runs/{own}")["created_at"]
     for poll in range(POLLS):
@@ -110,13 +113,14 @@ def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
             if run["id"] >= int(own):
                 continue
             jobs = verdict.jobs_of(api, repo, run["id"])
+            if jobs and decided not in jobs:
+                continue  # Another pull request on this commit, or an ignored label.
             canary = jobs.get(verdict.CANARY_JOB)
             if canary is None:
                 # GitHub lists the canary job only once the decide job is done.
                 undecided = undecided or run["status"] != "completed"
             elif canary["status"] != "completed":
-                if DECIDE_JOB.format(env["PR_NUMBER"]) in jobs:
-                    return int(run["id"])
+                return int(run["id"])
             elif canary["conclusion"] == "success" and canary["completed_at"] > created:
                 try:
                     verdict.require_full_pass(api, repo, canary, head)
@@ -135,6 +139,9 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     number, repo = env["PR_NUMBER"], env["GITHUB_REPOSITORY"]
     if not number.isdecimal():
         raise ValueError("PR_NUMBER is required for pull_request events")
+    at_work = None
+    if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] in SAME_COMMIT:
+        at_work = run_at_work(api, env)
     pull = f"repos/{repo}/pulls/{number}"
     found = api(pull)
     if found["state"] not in ("open", "closed"):
@@ -155,12 +162,8 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     reason = work(api, pull, found, env)
     if reason is None:
         return "skip", "no adoption-relevant changes"
-    # A canary that saw the pull request closed ends without a verdict, so a
-    # reopened one does not rely on it.
-    if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] != "reopened":
-        run = run_at_work(api, env)
-        if run is not None:
-            return "skip", f"run {run} does this work on the same commit"
+    if at_work is not None:
+        return "skip", f"run {at_work} does this work on the same commit"
     return "full", reason
 
 

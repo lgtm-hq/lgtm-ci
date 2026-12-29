@@ -7,7 +7,9 @@ pull request for v0.131.1 started on one commit, trimmed to what the gate reads.
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -44,7 +46,13 @@ def replay(
         jobs = (reshaped or {}).get(run["id"])
         if jobs is not None:
             own = [
-                own[0] | {"id": own[0]["id"] + offset, "name": name, "conclusion": end}
+                data["check_runs"][0]
+                | {
+                    "id": run["id"] * 10 + offset,
+                    "name": name,
+                    "conclusion": end,
+                    "html_url": f"https://github.com/{REPO}/actions/runs/{run['id']}/job/1",
+                }
                 for offset, (name, end) in enumerate(jobs.items())
             ]
             ends = set(jobs.values())
@@ -117,17 +125,74 @@ def test_a_skipped_canary_never_replaces_a_cancelled_one(
     )
 
 
-def test_strict_gate_accepts_the_new_release_shape(tmp_path: Path) -> None:
-    """One full run on open and skipped label runs: green, nothing to re-run."""
+def test_strict_gate_clears_a_waiting_canary_that_was_replaced(tmp_path: Path) -> None:
+    """A third canary on a commit cancels the waiting one, then passes."""
     result = replay(
         tmp_path,
-        (NAMED_JOB, NO_OP, FULL),
-        reshaped={
-            NAMED_JOB: {DECIDE: "success", CANARY: "success"},
-            NO_OP: {DECIDE: "skipped", CANARY: "skipped"},
-            FULL: {DECIDE: "success", CANARY: "skipped"},
-        },
+        (NAMED_JOB, FULL),
+        reshaped={FULL: {DECIDE: "success", CANARY: "success"}},
     )
 
+    assert_that(result.returncode).described_as(result.stdout).is_equal_to(0)
+
+
+def test_the_real_release_order_gets_one_canary_and_a_green_gate(
+    tmp_path: Path, load_script: Callable[[str], ModuleType]
+) -> None:
+    """Replay v0.131.1: opened, needs-external-canary, release-bump, and again.
+
+    The decision script answers for each run in turn, and the strict gate then
+    reads the jobs those answers lead to.
+    """
+    mode = load_script("scripts/ci/canary/run_mode.py")
+    label = "needs-external-canary"
+    jobs: dict[int, dict[str, str]] = {}
+
+    def api(url: str) -> Any:
+        """Version pull request 2073 with the runs so far; the canary still runs."""
+        path = url.split("?", maxsplit=1)[0].removeprefix(f"repos/{REPO}/")
+        if path.endswith("/runs"):
+            return {"workflow_runs": [{"id": r, "status": "in_progress"} for r in jobs]}
+        if path.endswith("/jobs"):
+            ends = jobs[int(path.split("/")[-2])]
+            return {
+                "jobs": [
+                    {"name": DECIDE, "status": "completed", "conclusion": ends[DECIDE]},
+                    {
+                        "name": CANARY,
+                        "status": (
+                            "completed" if ends[CANARY] == "skipped" else "queued"
+                        ),
+                        "conclusion": "skipped" if ends[CANARY] == "skipped" else None,
+                    },
+                ]
+            }
+        if path.startswith("actions/runs/"):
+            return {"created_at": "2026-12-29T04:11:40Z"}
+        head = {"sha": SHA, "ref": "release/v0.131.1"}
+        return {"state": "open", "head": head, "labels": [{"name": label}]}
+
+    for run, action in ((NO_JOBS, "opened"), (NAMED_JOB, "labeled"), (FULL, "labeled")):
+        if run == FULL:
+            # release-bump came in between; the decide job's `if:` drops it.
+            jobs[NO_OP] = {DECIDE: "skipped", CANARY: "skipped"}
+        answer = mode.decide(
+            api,
+            {
+                "GITHUB_REPOSITORY": REPO,
+                "GITHUB_RUN_ID": str(run),
+                "GITHUB_RUN_ATTEMPT": "1",
+                "EVENT_NAME": "pull_request",
+                "EVENT_ACTION": action,
+                "HEAD_SHA": SHA,
+                "PR_NUMBER": "2073",
+            },
+        )[0]
+        end = "success" if answer == "full" else "skipped"
+        jobs[run] = {DECIDE: "success", CANARY: end}
+
+    ran = [run for run, ends in jobs.items() if ends[CANARY] == "success"]
+    assert_that(ran).is_equal_to([NO_JOBS])
+    result = replay(tmp_path, tuple(jobs), reshaped=jobs)
     assert_that(result.returncode).described_as(result.stdout).is_equal_to(0)
     assert_that(result.stdout).does_not_contain("cancelled")

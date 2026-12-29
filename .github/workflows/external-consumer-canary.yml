@@ -39,7 +39,8 @@
 # job as skipped, never as green (#1339): the all-checks gate could otherwise
 # read a green run that did nothing as proof that a cancelled one was replaced.
 #   1. The `if:` of the decide job drops forks (they cannot read the App
-#      secrets) and labels other than the two below.
+#      secrets), copies of this repository that are GitHub forks, and labels
+#      other than the two below.
 #   2. The decide job (scripts/ci/canary/run_mode.py) starts the canary for
 #      release/ branches, PRs with `needs-external-canary`, and PRs that touch
 #      .github/workflows/**, .github/actions/**, scripts/ci/**, schemas/** or
@@ -112,7 +113,7 @@ name: External Consumer Canary
 permissions: {}
 
 # No workflow-level concurrency: it can cancel a run before it has a job, which
-# the strict all-checks gate keeps red (#1339). The canary job has its own.
+# the strict all-checks gate keeps red (#1339). The jobs have their own.
 env:
   # lgtm-ci-egress-accepts: external-canary
   # lgtm-ci-egress-presets:begin
@@ -127,12 +128,20 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.repository.fork &&
       (github.event.action != 'labeled' ||
       github.event.label.name == 'needs-external-canary' ||
       github.event.label.name == 'canary-informational'))
     runs-on: ubuntu-26.04
     # Includes up to five minutes for older runs on the commit to decide.
     timeout-minutes: 10
+    # A push enters the lane of the commit it replaced and cancels that canary,
+    # and no other one. A re-run replaces nothing.
+    concurrency:
+      group: >-
+        external-canary-${{ github.event.pull_request.number }}-${{
+        github.run_attempt == 1 && github.event.before || github.run_id }}
+      cancel-in-progress: true
     permissions:
       # Read the decision script.
       contents: read
@@ -624,15 +633,17 @@ jobs:
     runs-on: ubuntu-26.04
     # The script's CANARY_JOB_TIMEOUT_MINUTES default must match (contract-tested).
     timeout-minutes: 55
-    # A new commit's canary cancels the older one of the PR. Two dispatches on one
-    # ref both finish (#1123, #1352); only release dispatches share a queue,
-    # before the one-hour token is minted. Without work the job joins neither.
+    # One lane per PR and commit, in which no canary cancels another. GitHub
+    # keeps one waiting job per lane, so a re-run, which can come on top, has a
+    # lane of its own, and so has a dispatch (#1123, #1352). Release dispatches
+    # share a queue, before the one-hour token is minted.
     concurrency:
       group: >-
-        external-canary-job-${{ github.event_name }}-${{
-        needs.decide.outputs.mode == 'full' && (github.event.pull_request.number ||
+        external-canary-${{ github.event.pull_request.number }}-${{
+        needs.decide.outputs.mode == 'full' &&
+        (github.run_attempt == 1 && github.event.pull_request.head.sha ||
         inputs.include-manual && 'release') || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      cancel-in-progress: false
     # Stale-ref cleanup settings, read by the canary step (and its EXIT trap)
     # and by the always-run cleanup step alike (#1652, #1656).
     env:
