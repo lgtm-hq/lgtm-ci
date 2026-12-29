@@ -18,6 +18,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 from assertpy import assert_that
 from governance_helpers import PROJECT_ROOT  # pylint: disable=import-error
 
@@ -374,6 +375,16 @@ def test_every_entry_that_runs_gh_attestation_is_named_in_the_list(
     assert_that(scripts).contains("/verify-attestation.sh", "/python-dist.sh")
     assert_that(sorted(callers - covered)).is_empty()
     assert_that(sorted(covered - callers)).is_empty()
+
+
+def test_the_list_names_only_entries_of_the_catalog(platforms: ModuleType) -> None:
+    """A typing error in the list would silently drop what it states."""
+    catalog = yaml.safe_load((PROJECT_ROOT / "catalog/catalog.yml").read_text("utf-8"))
+    known = {item["id"] for item in catalog["entries"]}
+    for row in platforms.load_gaps(repo_root=PROJECT_ROOT)["gaps"]:
+        named = [*row["entries"], *row["some-runs"]]
+        assert_that(sorted(set(named) - known)).is_empty()
+        assert_that(named).described_as(row["id"]).does_not_contain_duplicates()
 
 
 def test_job_workflow_in_an_action_output_is_a_gap(

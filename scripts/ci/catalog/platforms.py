@@ -281,7 +281,11 @@ def entry_notes(facts: Facts, gap_list: Entry, server: dict[str, str]) -> list[s
     for row in gap_list["gaps"]:
         if row["id"] in facts[0]:
             verb = "needs" if row["effect"] == "fails" else "uses"
-            some = "" if facts[0][row["id"]] else " in steps that do not always run"
+            some = (
+                ""
+                if facts[0][row["id"]]
+                else " in steps that a run can skip or that may fail"
+            )
             notes.append(f"{verb} {row['name']}{some} ([source]({row['source']}))")
     for callee, sure in sorted(facts[1].items()):
         if server.get(callee) == NO:
