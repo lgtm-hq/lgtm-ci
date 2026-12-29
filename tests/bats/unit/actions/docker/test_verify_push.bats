@@ -261,8 +261,14 @@ EOF
 }
 
 @test "registry_log: very long registry output does not fail the step" {
-	run bash -euo pipefail -c 'source "$1"; awk "BEGIN { for (i = 0; i < 60000; i++) print \"layer line\" }" >"$2"; registry_log "$2"' _ \
-		"${SCRIPT%/*}/push-lib.sh" "$BATS_TEST_TMPDIR/err"
+	# A runner file also works under kcov, where bash -c loses BASH_SOURCE.
+	cat >"$BATS_TEST_TMPDIR/runner.sh" <<'EOF'
+set -euo pipefail
+source "$1"
+awk 'BEGIN { for (i = 0; i < 60000; i++) print "layer line" }' >"$2"
+registry_log "$2"
+EOF
+	run bash "$BATS_TEST_TMPDIR/runner.sh" "${SCRIPT%/*}/push-lib.sh" "$BATS_TEST_TMPDIR/err"
 	assert_success
 	assert_equal "${#lines[@]}" 12
 }
