@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Read the External Consumer Canary's recorded full pass (#1946, #1339).
+"""Read the External Consumer Canary's jobs and recorded full pass (#1946, #1339).
 
 A green run is not proof that the fixture set ran. Only the notice that a full
 run without a gate failure leaves on the canary job's check run is.
@@ -13,6 +13,7 @@ from typing import Any
 CANARY_WORKFLOW = "external-consumer-canary.yml"
 CANARY_JOB = "🐤 External Consumer Canary"
 VERDICT_TITLE = "external canary verdict"
+RUNS_PAGE = 100
 # Check-run annotations come at most 50 per page whatever per_page asks for;
 # read every page (#1971), up to a bound that refuses an endless listing.
 ANNOTATION_PAGE = 50
@@ -22,16 +23,27 @@ Api = Callable[[str], Any]
 
 
 class Unproven(Exception):
-    """The run does not prove a full pass; the message says why."""
+    """The canary job does not prove a full pass; the message says why."""
 
 
-def full_pass(api: Api, repo: str, run_id: int, head: str) -> dict[str, Any]:
-    """Return the canary job of ``run_id`` that recorded a full pass for ``head``."""
-    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest").get("jobs", [])
-    job: dict[str, Any] | None = next(
-        (item for item in jobs if item.get("name") == CANARY_JOB), None
-    )
-    if job is None or job.get("conclusion") != "success":
+def runs_on(api: Api, repo: str, head: str) -> list[dict[str, Any]]:
+    """Return the pull request canary runs on ``head``, newest first."""
+    runs: list[dict[str, Any]] = api(
+        f"repos/{repo}/actions/workflows/{CANARY_WORKFLOW}/runs"
+        f"?head_sha={head}&event=pull_request&per_page={RUNS_PAGE}"
+    )["workflow_runs"]
+    return runs
+
+
+def jobs_of(api: Api, repo: str, run_id: int) -> dict[str, dict[str, Any]]:
+    """Return the jobs of a run's latest attempt by name."""
+    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest")["jobs"]
+    return {job["name"]: job for job in jobs}
+
+
+def require_full_pass(api: Api, repo: str, job: dict[str, Any], head: str) -> None:
+    """Raise Unproven unless the canary ``job`` recorded a full pass for ``head``."""
+    if job.get("conclusion") != "success":
         raise Unproven("the canary job did not succeed")
     check_run = str(job.get("check_run_url", "")).rsplit("/", 1)[-1]
     notes = check_run_annotations(
@@ -45,9 +57,8 @@ def full_pass(api: Api, repo: str, run_id: int, head: str) -> dict[str, Any]:
     ):
         raise Unproven(
             f"the canary did not record a full pass for {head}"
-            " (skipped, waived or nothing applicable)"
+            " (waived or nothing applicable)"
         )
-    return job
 
 
 def check_run_annotations(api: Api, path: str) -> list[Any]:

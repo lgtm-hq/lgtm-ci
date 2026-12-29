@@ -6,20 +6,24 @@ The canary job runs only on ``mode=full``. Any other run shows it as skipped,
 never as a green check that did nothing. Unrelated labels and forks never get
 here: the ``if:`` of the workflow's decide job filters them.
 
-An API error or an unknown answer fails the job; it never reads as "nothing to
-do".
+Labels, branch and files are read from the pull request as it is now, not from
+the event. Runs on one commit decide in the order they were created: each waits,
+for a bounded time, until the older ones have decided, and skips when one of
+them is already doing the same work. So one commit gets one full canary, and no
+run has to cancel another one on the same commit.
+
+An API error or an unknown answer fails the job, and an older run that does not
+decide in time means ``full``; neither reads as "nothing to do".
 
 Environment variables:
     GITHUB_REPOSITORY      lgtm-ci repository
-    GITHUB_RUN_ID          this run; its creation time is when a label was added
+    GITHUB_RUN_ID          this run
+    GITHUB_RUN_ATTEMPT     attempt; a re-run always does the work
     GH_TOKEN               token with actions, checks and pull-requests read
     EVENT_NAME             github.event_name
     EVENT_ACTION           github.event.action (pull_request)
-    EVENT_LABEL            github.event.label.name (labeled)
-    HEAD_SHA               pull request head
+    HEAD_SHA               pull request head of the event
     PR_NUMBER              pull request number
-    PR_LABELS              comma-separated label names of the pull request
-    VERSION_PR             "true" for a version pull request of the release App
     CANARY_FORCE_LABEL     label forcing a full run (default needs-external-canary)
     CANARY_RELEVANT_PATHS  space-separated path prefixes that need the canary
     GITHUB_OUTPUT          receives mode=full|skip
@@ -32,6 +36,7 @@ import importlib
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -43,9 +48,14 @@ gh_api = importlib.import_module("tool_pin_api").gh_api
 
 FORCE_LABEL = "needs-external-canary"
 RELEVANT_PATHS = ".github/workflows/ .github/actions/ scripts/ci/ schemas/ examples/"
+# The decide job's name in external-consumer-canary.yml (contract-tested).
+DECIDE_JOB = "Decide canary run ({})"
 PAGE = 100
 # GitHub lists at most 3,000 files of a pull request.
 MAX_FILE_PAGES = 30
+# Five minutes for older runs to decide; the job's timeout leaves room for it.
+POLLS = 20
+POLL_SECONDS = 15.0
 
 Api = Callable[[str], Any]
 
@@ -54,35 +64,67 @@ def relevant_file(api: Api, pull: str, prefixes: tuple[str, ...]) -> str | None:
     """Return why the changed files need the canary, or None when none does."""
     for page in range(1, MAX_FILE_PAGES + 1):
         files = api(f"{pull}/files?per_page={PAGE}&page={page}")
+        if not isinstance(files, list):
+            raise TypeError("the changed files are not a list")
         for item in files:
-            if item["filename"].startswith(prefixes):
-                return f"pull request touches {item['filename']!r}"
+            # A file moved out of a watched folder counts under its old name.
+            for name in (item["filename"], item.get("previous_filename") or ""):
+                if name.startswith(prefixes):
+                    return f"pull request touches {name!r}"
         if len(files) < PAGE:
             return None
     return "pull request changes more files than GitHub lists"
 
 
-def passed_while_waiting(api: Api, env: Mapping[str, str]) -> int | None:
-    """Return the run that recorded a full pass after this label was added.
+def work(
+    api: Api, pull: str, found: dict[str, Any], env: Mapping[str, str]
+) -> str | None:
+    """Return why the pull request needs the canary, or None when it does not."""
+    if int(env["GITHUB_RUN_ATTEMPT"]) > 1:
+        return "a re-run always runs the full fixture set"
+    if found["head"]["ref"].startswith("release/"):
+        return "release branches always run the full fixture set"
+    force = env.get("CANARY_FORCE_LABEL") or FORCE_LABEL
+    if force in [label["name"] for label in found["labels"]]:
+        return f"label {force} forces a full run"
+    paths = env.get("CANARY_RELEVANT_PATHS") or RELEVANT_PATHS
+    return relevant_file(api, pull, tuple(paths.split()))
 
-    A pass from before the label does not count: adding the label then asks for
-    a new run.
+
+def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
+    """Return the older run that does this run's work, once all have decided.
+
+    That is a run of this pull request whose canary is queued or running, or a
+    run that recorded a full pass after this run was created. If the first one
+    then fails or is cancelled, the all-checks gate stays red on it: a skipped
+    canary replaces nothing. A pass from before this run does not count, so a
+    label added later still asks for a new run.
     """
-    repo, head = env["GITHUB_REPOSITORY"], env["HEAD_SHA"]
-    own = api(f"repos/{repo}/actions/runs/{env['GITHUB_RUN_ID']}")
-    runs = api(
-        f"repos/{repo}/actions/workflows/{verdict.CANARY_WORKFLOW}/runs"
-        f"?head_sha={head}&event=pull_request&status=success&per_page={PAGE}"
-    )["workflow_runs"]
-    for run in runs:
-        if run["id"] == own["id"] or run["updated_at"] <= own["created_at"]:
-            continue
-        try:
-            job = verdict.full_pass(api, repo, run["id"], head)
-        except verdict.Unproven:
-            continue
-        if job["completed_at"] > own["created_at"]:
-            return int(run["id"])
+    repo, head, own = env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["GITHUB_RUN_ID"]
+    created = api(f"repos/{repo}/actions/runs/{own}")["created_at"]
+    for poll in range(POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        undecided = False
+        for run in verdict.runs_on(api, repo, head):
+            if run["id"] >= int(own):
+                continue
+            jobs = verdict.jobs_of(api, repo, run["id"])
+            canary = jobs.get(verdict.CANARY_JOB)
+            if canary is None:
+                # GitHub lists the canary job only once the decide job is done.
+                undecided = undecided or run["status"] != "completed"
+            elif canary["status"] != "completed":
+                if DECIDE_JOB.format(env["PR_NUMBER"]) in jobs:
+                    return int(run["id"])
+            elif canary["conclusion"] == "success" and canary["completed_at"] > created:
+                try:
+                    verdict.require_full_pass(api, repo, canary, head)
+                except verdict.Unproven:
+                    continue
+                return int(run["id"])
+        if not undecided:
+            return None
     return None
 
 
@@ -90,28 +132,36 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     """Return the mode, ``full`` or ``skip``, and the reason."""
     if env["EVENT_NAME"] != "pull_request":
         return "full", f"{env['EVENT_NAME']} always runs the full fixture set"
-    number = env["PR_NUMBER"]
+    number, repo = env["PR_NUMBER"], env["GITHUB_REPOSITORY"]
     if not number.isdecimal():
         raise ValueError("PR_NUMBER is required for pull_request events")
-    pull = f"repos/{env['GITHUB_REPOSITORY']}/pulls/{number}"
-    state = api(pull)["state"]
-    if state == "closed":
-        return "skip", f"pull request #{number} is closed or merged"
-    if state != "open":
-        raise ValueError(f"unknown state of pull request #{number}: {state!r}")
-    if env.get("VERSION_PR") == "true":
-        return "full", "version pull requests always run the full fixture set"
-    force = env.get("CANARY_FORCE_LABEL") or FORCE_LABEL
-    if force in (label.strip() for label in env.get("PR_LABELS", "").split(",")):
-        if env.get("EVENT_ACTION") == "labeled" and env.get("EVENT_LABEL") == force:
-            run = passed_while_waiting(api, env)
-            if run is not None:
-                return "skip", f"run {run} passed in full on this commit meanwhile"
-        return "full", f"label {force} forces a full run"
-    paths = env.get("CANARY_RELEVANT_PATHS") or RELEVANT_PATHS
-    reason = relevant_file(api, pull, tuple(paths.split()))
-    nothing = f"no adoption-relevant changes (none of: {paths})"
-    return ("full", reason) if reason else ("skip", nothing)
+    pull = f"repos/{repo}/pulls/{number}"
+    found = api(pull)
+    if found["state"] not in ("open", "closed"):
+        raise ValueError(f"unknown state of pull request #{number}")
+    skip = None
+    head = found["head"]["sha"]
+    if found["state"] == "closed":
+        skip = f"pull request #{number} is closed or merged"
+    # A newer run proves that the pull request moved on. Without one the answer
+    # may be out of date, so this commit is still tested.
+    elif head != env["HEAD_SHA"] and any(
+        run["id"] > int(env["GITHUB_RUN_ID"])
+        for run in verdict.runs_on(api, repo, head)
+    ):
+        skip = "a newer commit replaced this one"
+    if skip:
+        return "skip", skip
+    reason = work(api, pull, found, env)
+    if reason is None:
+        return "skip", "no adoption-relevant changes"
+    # A canary that saw the pull request closed ends without a verdict, so a
+    # reopened one does not rely on it.
+    if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] != "reopened":
+        run = run_at_work(api, env)
+        if run is not None:
+            return "skip", f"run {run} does this work on the same commit"
+    return "full", reason
 
 
 def main(api: Api = gh_api) -> int:

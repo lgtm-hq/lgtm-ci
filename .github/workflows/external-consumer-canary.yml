@@ -39,19 +39,16 @@
 # job as skipped, never as green (#1339): the all-checks gate could otherwise
 # read a green run that did nothing as proof that a cancelled one was replaced.
 #   1. The `if:` of the decide job drops forks (they cannot read the App
-#      secrets), labels other than the two below, and `needs-external-canary` on
-#      a version PR.
+#      secrets) and labels other than the two below.
 #   2. The decide job (scripts/ci/canary/run_mode.py) starts the canary for
-#      version PRs (release/ branch of this repository, opened by the release
-#      App), PRs with `needs-external-canary`, and PRs that touch
+#      release/ branches, PRs with `needs-external-canary`, and PRs that touch
 #      .github/workflows/**, .github/actions/**, scripts/ci/**, schemas/** or
-#      examples/**, read from the PR's file list rather than a `paths:` filter.
+#      examples/**, read from the PR as it is now rather than a `paths:` filter.
+#      It skips when an older run is already doing this work on the same commit.
 #
-# Labels: `needs-external-canary` forces the full set on any PR. It waits for a
-# canary already running on the PR instead of cancelling it, and runs nothing
-# when that one recorded a full pass on the same commit meanwhile.
-# `canary-informational` (owner-only by convention) starts a new run that
-# reports gate failures as warnings. Unresolved dispatch and monitoring
+# Labels: `needs-external-canary` forces the full set on any PR.
+# `canary-informational` (owner-only by convention) reports gate failures as
+# warnings; the canary reads it when it ends. Unresolved dispatch and monitoring
 # failures still block gates.
 #
 # Not a required check yet: promotion follows an observation period (#1123).
@@ -114,26 +111,8 @@ name: External Consumer Canary
 
 permissions: {}
 
-concurrency:
-  # A new PR head supersedes the older one; every manual dispatch keys on its
-  # own run ID, so two dispatches on one ref both finish and keep their
-  # observation evidence (#1123, #1352). A run that the decide job's `if:` drops
-  # gets its own lane, so it never cancels or replaces a canary: the condition
-  # below is that `if:` (contract-tested).
-  group: >-
-    external-consumer-canary-${{ github.event_name }}-${{
-    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
-    (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork != true &&
-    (github.event.action != 'labeled' || github.event.label.name == 'canary-informational' ||
-    (github.event.label.name == 'needs-external-canary' &&
-    !(startsWith(github.event.pull_request.head.ref, 'release/') &&
-    github.event.pull_request.head.repo.full_name == github.repository &&
-    github.event.pull_request.user.login == 'lgtm-release-bot[bot]'))))) && 'active' || github.run_id }}
-  # needs-external-canary would only repeat a canary already running on the same
-  # commit, so it waits for that run. A push still cancels both.
-  cancel-in-progress: >-
-    ${{ github.event.action != 'labeled' || github.event.label.name != 'needs-external-canary' }}
-
+# No workflow-level concurrency: it can cancel a run before it has a job, which
+# the strict all-checks gate keeps red (#1339). The canary job has its own.
 env:
   # lgtm-ci-egress-accepts: external-canary
   # lgtm-ci-egress-presets:begin
@@ -143,24 +122,25 @@ env:
 
 jobs:
   decide:
-    name: Decide canary run
+    # The number keeps two PRs on one commit apart (run_mode.py, the gate).
+    name: Decide canary run (${{ github.event.pull_request.number || 'dispatch' }})
     if: >-
-      github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork != true &&
-      (github.event.action != 'labeled' || github.event.label.name == 'canary-informational' ||
-      (github.event.label.name == 'needs-external-canary' &&
-      !(startsWith(github.event.pull_request.head.ref, 'release/') &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'lgtm-release-bot[bot]'))))
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' ||
+      github.event.label.name == 'needs-external-canary' ||
+      github.event.label.name == 'canary-informational'))
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # Includes up to five minutes for older runs on the commit to decide.
+    timeout-minutes: 10
     permissions:
       # Read the decision script.
       contents: read
-      # Read the pull request's state and changed files.
+      # Read the pull request's state, labels and changed files.
       pull-requests: read
-      # Find a canary that passed on this commit while a label waited for it.
+      # Find an older run that is doing this work on the same commit.
       actions: read
-      # Read that canary's recorded verdict from its check-run annotations.
+      # Read that run's recorded verdict from its check-run annotations.
       checks: read
     outputs:
       mode: ${{ steps.decide.outputs.mode }}
@@ -534,14 +514,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
-          EVENT_LABEL: ${{ github.event.label.name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          VERSION_PR: >-
-            ${{ startsWith(github.event.pull_request.head.ref, 'release/') &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login == 'lgtm-release-bot[bot]' }}
         run: python3 -I scripts/ci/canary/run_mode.py
 
       - name: Recheck harden-runner agent
@@ -650,13 +624,15 @@ jobs:
     runs-on: ubuntu-26.04
     # The script's CANARY_JOB_TIMEOUT_MINUTES default must match (contract-tested).
     timeout-minutes: 55
-    # Keep workflow-level PR supersession. Only release jobs share a queue,
-    # before the one-hour token is minted.
+    # A new commit's canary cancels the older one of the PR. Two dispatches on one
+    # ref both finish (#1123, #1352); only release dispatches share a queue,
+    # before the one-hour token is minted. Without work the job joins neither.
     concurrency:
       group: >-
-        external-canary-job-${{ github.event_name == 'workflow_dispatch' &&
-        inputs.include-manual && 'release' || github.run_id }}
-      cancel-in-progress: false
+        external-canary-job-${{ github.event_name }}-${{
+        needs.decide.outputs.mode == 'full' && (github.event.pull_request.number ||
+        inputs.include-manual && 'release') || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # Stale-ref cleanup settings, read by the canary step (and its EXIT trap)
     # and by the always-run cleanup step alike (#1652, #1656).
     env:
@@ -666,7 +642,7 @@ jobs:
     permissions:
       # Resolve the candidate ref to a SHA and read the canary script.
       contents: read
-      # Read whether the pull request is still open.
+      # Read whether the pull request is still open, and its labels.
       pull-requests: read
       # Verify stale refs belong to completed canaries before pruning them.
       actions: read
@@ -1165,7 +1141,6 @@ jobs:
           CANARY_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: bash scripts/ci/actions/external-canary.sh "$CANDIDATE_REF"
 
       - name: Cancel unfinished fixture runs and clean up ref

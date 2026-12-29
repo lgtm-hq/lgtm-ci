@@ -461,13 +461,16 @@ def test_canary_red_or_unproven_is_refused(
 def test_a_later_ignored_label_does_not_hide_the_full_pass(
     gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Labels leave newer canary runs with every job skipped (#1339)."""
-    skipped = [{"id": 79, "conclusion": "skipped"}, {"id": 78, "conclusion": "skipped"}]
+    """Labels leave newer canary runs whose canary job was skipped (#1339)."""
+    skipped = [{"id": 79, "conclusion": "skipped"}, {"id": 78, "conclusion": "success"}]
     replies = edit(
         world(TOOL_PINS),
         CANARY_RUNS_PATH.removeprefix(f"repos/{REPO}/"),
         lambda r: r["workflow_runs"].__setitem__(slice(0, 0), skipped),
     )
+    replies[f"repos/{REPO}/actions/runs/78/jobs?filter=latest"] = {
+        "jobs": [{"name": "🐤 External Consumer Canary", "conclusion": "skipped"}]
+    }
 
     out = run_gate(gate, replies, monkeypatch, tmp_path)
 

@@ -177,21 +177,15 @@ _header_list() {
 	refute_output
 }
 
-@test "external-canary workflow: passes the decision inputs (event, PR number, labels) to the scripts" {
+@test "external-canary workflow: passes the event and PR number to the scripts, which read the rest live" {
 	run grep -F "EVENT_NAME: \${{ github.event_name }}" "$WORKFLOW"
 	assert_success
 	run grep -F "PR_NUMBER: \${{ github.event.pull_request.number }}" "$WORKFLOW"
 	assert_success
-	run grep -F "PR_LABELS: \${{ join(github.event.pull_request.labels.*.name, ',') }}" "$WORKFLOW"
-	assert_success
 	run grep -F "EVENT_ACTION: \${{ github.event.action }}" "$WORKFLOW"
 	assert_success
-	run grep -F "EVENT_LABEL: \${{ github.event.label.name }}" "$WORKFLOW"
-	assert_success
-	# Supersede older PR heads; every manual dispatch keys on its run ID (#1352).
-	run grep -F "github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}" "$WORKFLOW"
-	assert_success
-	run grep -F "inputs.ref || github.ref }}" "$WORKFLOW"
+	# The event's labels can be out of date (#1339).
+	run grep -F "pull_request.labels" "$WORKFLOW"
 	assert_failure
 	# The two labels the script honours are named in the header.
 	run grep -F "needs-external-canary" "$WORKFLOW"
@@ -235,8 +229,8 @@ _header_list() {
 }
 
 @test "external-canary workflow: cancels superseded PR heads with always-run fixture cleanup" {
-	# Every event but needs-external-canary, which waits (test_workflow.py).
-	run grep -F "\${{ github.event.action != 'labeled' || github.event.label.name != 'needs-external-canary' }}" "$WORKFLOW"
+	# The lanes themselves: tests/python/canary/test_workflow.py.
+	run grep -F "      cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$WORKFLOW"
 	assert_success
 	run grep -F "if: always() && steps.fixture-token.outputs.token != ''" "$WORKFLOW"
 	assert_success

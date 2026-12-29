@@ -36,8 +36,9 @@ concluded `success`, `skipped` or `neutral`:
   can stand in for a cancelled job of the same name in an older run, and the
   gate passes although the work never ran. Decide in the job's `if:`, or in an
   earlier job it `needs`, so that a job without work shows as skipped. A skipped
-  job never replaces a cancelled one. Give runs without work their own
-  `concurrency` group too, so they do not cancel a real run.
+  job never replaces a cancelled one. Put `concurrency` on the job that does the
+  work, not on the workflow: a workflow-level group can cancel a run before it
+  has any job, and `fail` keeps that run red.
 
   To clear a run that failed only on infrastructure, re-run that run
   (`gh run rerun <run-id> --failed`): the re-run keeps the run ID and its

@@ -200,9 +200,9 @@ case "$args" in
 *"repos/lgtm-hq/lgtm-ci/pulls/"*" --jq "*)
 	if [[ "${MOCK_PR_STATE_FAIL:-}" == 1 ]] || [[ -f "$MOCK_RUNS_DIR/.count" && "${MOCK_PR_FINAL_FAIL:-}" == 1 ]]; then exit 1; fi
 	if [[ -f "$MOCK_RUNS_DIR/.count" && -n "${MOCK_PR_FINAL_STATE:-}" ]]; then
-		echo "$MOCK_PR_FINAL_STATE"
+		printf '%s\t%s\n' "$MOCK_PR_FINAL_STATE" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
 	else
-		echo "${MOCK_PR_STATE:-open}"
+		printf '%s\t%s\n' "${MOCK_PR_STATE:-open}" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
 	fi
 	;;
 *"git/ref/heads/main --jq .object.sha")
@@ -1123,6 +1123,23 @@ EOF
 	# #1946: a waived failure is green but never a pass verdict.
 	run grep -F "external canary verdict" <<<"$output"
 	refute_output
+}
+
+@test "external-canary: the override label counts as the pull request carries it at the end (#1339)" {
+	{
+		run_row python.yml completed failure 11
+		run_row verify-negative.yml completed failure 12
+	} >"$MOCK_RUNS_DIR/runs.1"
+	# Added after the run started.
+	run env EVENT_NAME=pull_request PR_NUMBER=42 PR_LABELS= MOCK_PR_LABELS="docs,canary-informational" \
+		bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	assert_output --partial "(reported as success: label canary-informational)"
+	# Removed since.
+	run env EVENT_NAME=pull_request PR_NUMBER=42 PR_LABELS=canary-informational MOCK_PR_LABELS= \
+		bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	refute_output --partial "reported as success"
 }
 
 @test "external-canary: the override label does nothing when every gate passes" {
@@ -5163,55 +5180,4 @@ EOF
 		assert_failure
 		assert_output --partial 'unclassified scripts/ci/actions/external-canary.sh: '
 	done
-}
-
-# Render the workflow's concurrency group for one event context (#1352).
-# Arguments are KEY=VALUE pairs of flat GitHub bindings.
-_canary_group() {
-	require_python_yaml
-	run "$PY" - "${PROJECT_ROOT}" "$@" <<'PY'
-import sys
-from pathlib import Path
-
-import yaml
-
-root = Path(sys.argv[1])
-sys.path.insert(0, str(root / "tests/helpers"))
-from gha_expr import render
-
-workflow = yaml.safe_load((root / ".github/workflows/external-consumer-canary.yml").read_text())
-context = dict(pair.split("=", 1) for pair in sys.argv[2:])
-print(render(workflow["concurrency"]["group"], context))
-PY
-}
-
-@test "external-canary workflow: same-ref dispatches get distinct groups, PR heads share one" {
-	local first second pr_old pr_new
-	_canary_group github.event_name=workflow_dispatch github.ref=refs/heads/main \
-		inputs.ref=refs/heads/main github.run_id=900
-	assert_success
-	first="$output"
-	_canary_group github.event_name=workflow_dispatch github.ref=refs/heads/main \
-		inputs.ref=refs/heads/main github.run_id=901
-	assert_success
-	second="$output"
-	[[ "$first" != "$second" ]]
-	refute_output --partial 'refs/heads/main'
-
-	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
-		github.event.action=synchronize github.run_id=900
-	assert_success
-	pr_old="$output"
-	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
-		github.event.action=synchronize github.run_id=901
-	assert_success
-	pr_new="$output"
-	assert_equal "$pr_old" "$pr_new"
-	[[ "$pr_old" != "$first" ]]
-
-	# The labeled carve-out survives: an unrelated label gets its own group.
-	_canary_group github.event_name=pull_request github.event.pull_request.number=42 \
-		github.event.action=labeled github.event.label.name=unrelated github.run_id=902
-	assert_success
-	[[ "$output" != "$pr_old" ]]
 }

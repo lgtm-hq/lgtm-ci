@@ -253,23 +253,25 @@ When it runs:
 
 - **Every pull request** starts the workflow (`opened`, `synchronize`,
   `reopened`, `ready_for_review`, `labeled`) so the check always reports. A
-  small job, `Decide canary run`, lists the PR's changed files through the API
-  (not an `on.pull_request.paths` filter, which would leave the check
-  unreported and deadlock a required check) and starts the canary job only when
-  the PR touches `.github/workflows/**`, `.github/actions/**`, `scripts/ci/**`,
-  `schemas/**` or `examples/**`.
+  small job, `Decide canary run (<PR number>)`, reads the PR as it is now
+  through the API (an `on.pull_request.paths` filter would leave the check
+  unreported and deadlock a required check). It starts the canary job when:
+  - the branch starts with `release/`, whoever opened the PR;
+  - the PR carries the label `needs-external-canary`; or
+  - the PR touches, or moves a file out of, `.github/workflows/**`,
+    `.github/actions/**`, `scripts/ci/**`, `schemas/**` or `examples/**`.
 - **Without work the canary job shows as skipped**, never as green (#1339), and
   the run's summary says why. The all-checks gate could otherwise take a green
   run that did nothing for the replacement of a cancelled canary.
-- **Version PRs** (a `release/` branch of this repository, opened by the release
-  App) run the full set when they open and on every new commit, whatever they
-  touch. Adding `needs-external-canary` to one starts nothing more.
-- **Label `needs-external-canary`** forces the full set on any other PR,
-  whatever it touches; every later push to the labelled PR re-runs it at the new
-  head. A canary already running on the PR is not cancelled: the labelled run
-  waits for it, and is skipped if that run recorded a full pass on the same
-  commit meanwhile. A `labeled` event for any label but this one and
-  `canary-informational` is skipped in a lane of its own.
+- **One commit gets one canary.** Runs on a commit decide in the order they were
+  created. Each waits up to five minutes for the older ones to decide, and skips
+  when one of them is running the canary, or recorded a full pass meanwhile. So
+  labels and `ready_for_review` neither cancel nor repeat a canary at work. If
+  that canary fails or is cancelled, the gate stays red until it is re-run. A
+  `reopened` PR, a re-run, and a label added after the pass run the full set.
+- **A new commit** cancels the canary of the older one as soon as its own canary
+  starts. When the new commit needs none, the older canary runs to its end.
+- **Other labels** skip both jobs.
 - **Fork PRs skip**: they cannot read the App secrets. Re-run from a same-repo
   branch with the force label when a fork PR needs the evidence.
 - **Dispatch it** from the Actions tab with `ref` set to any commit, branch or
@@ -282,8 +284,10 @@ makes a run whose gate failed report success: each failed gate becomes a
 for the observation period, when a fixture defect or a GitHub incident must
 not block unrelated work. GitHub lets anyone with triage access apply a
 label, so "owner only" is a convention, not an enforced rule; the table
-still shows the red rows so the failure stays visible. Remove the label once
-the cause is fixed. Blocking `inconclusive` results cannot be overridden.
+still shows the red rows so the failure stays visible. The canary reads the
+label when it ends, so adding it while the canary runs is enough; after a red
+run, add it and re-run that run. Remove the label once the cause is fixed.
+Blocking `inconclusive` results cannot be overridden.
 
 **Status.** The canary is **not** a required check yet and the ruleset is
 untouched. It is promoted to required after an observation period on real

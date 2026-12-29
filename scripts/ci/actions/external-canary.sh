@@ -87,7 +87,8 @@
 #   GITHUB_REPOSITORY        lgtm-ci repository (default lgtm-hq/lgtm-ci)
 #   EVENT_NAME               github.event_name (default workflow_dispatch)
 #   PR_NUMBER                pull request number (pull_request events)
-#   PR_LABELS                comma-separated label names of the pull request
+#   PR_LABELS                comma-separated label names; pull_request events
+#                            read the current ones from the pull request
 #   CANARY_OVERRIDE_LABEL    owner-only label turning gate failures into warnings
 #                            (default canary-informational)
 #   CANARY_EXPECTED_GATES    space-separated gate workflow names (no .yml) that
@@ -302,15 +303,17 @@ lgtm_ci_api() {
 	GH_TOKEN="${LGTM_CI_TOKEN:-${GH_TOKEN:-}}" gh api "$@"
 }
 
-# Look up the candidate PR afresh; errors/unknown states must never mean closed.
+# Look up the candidate PR and its labels afresh; errors/unknown states must
+# never mean closed.
 check_candidate_pr() {
 	CANDIDATE_PR_INACTIVE=false
 	[[ "$EVENT_NAME" == pull_request ]] || return 0
 	[[ -n "$PR_NUMBER" ]] || die "PR_NUMBER is required for pull_request events"
 	[[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || return 1
-	local state
-	state="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
-		--jq 'if .merged == true then "merged" else .state end')" || return 1
+	local answer state
+	answer="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+		--jq '"\(if .merged == true then "merged" else .state end)\t\([.labels[].name] | join(","))"')" || return 1
+	IFS=$'\t' read -r state PR_LABELS <<<"$answer"
 	case "$state" in
 	open) ;;
 	closed | merged) CANDIDATE_PR_INACTIVE=true ;;

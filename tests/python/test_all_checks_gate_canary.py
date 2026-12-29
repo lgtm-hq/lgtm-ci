@@ -18,7 +18,7 @@ FIXTURE = Path(__file__).parent / "fixtures/gate_supersession/canary-release.jso
 REPO = "lgtm-hq/lgtm-ci"
 SHA = "ab355fca9e04467780177f34f3757c8475d2f582"
 CANARY = "🐤 External Consumer Canary"
-DECIDE = "Decide canary run"
+DECIDE = "Decide canary run (2073)"
 # Cancelled before it had a job, and cancelled with its canary job recorded.
 NO_JOBS, NAMED_JOB = 52446798029, 52446798044
 # Green in 24 seconds without work (label release-bump), and the full run.
@@ -47,8 +47,8 @@ def replay(
                 own[0] | {"id": own[0]["id"] + offset, "name": name, "conclusion": end}
                 for offset, (name, end) in enumerate(jobs.items())
             ]
-            if set(jobs.values()) == {"skipped"}:
-                run["conclusion"] = "skipped"
+            ends = set(jobs.values())
+            run["conclusion"] = "skipped" if ends == {"skipped"} else "success"
         checks += own
     prefix = f"repos/{REPO}/"
     result: subprocess.CompletedProcess[str] = gate(
@@ -119,11 +119,14 @@ def test_a_skipped_canary_never_replaces_a_cancelled_one(
 
 def test_strict_gate_accepts_the_new_release_shape(tmp_path: Path) -> None:
     """One full run on open and skipped label runs: green, nothing to re-run."""
-    skipped = {DECIDE: "skipped", CANARY: "skipped"}
     result = replay(
         tmp_path,
-        (NO_OP, FULL),
-        reshaped={NO_OP: skipped, FULL: {DECIDE: "success", CANARY: "success"}},
+        (NAMED_JOB, NO_OP, FULL),
+        reshaped={
+            NAMED_JOB: {DECIDE: "success", CANARY: "success"},
+            NO_OP: {DECIDE: "skipped", CANARY: "skipped"},
+            FULL: {DECIDE: "success", CANARY: "skipped"},
+        },
     )
 
     assert_that(result.returncode).described_as(result.stdout).is_equal_to(0)

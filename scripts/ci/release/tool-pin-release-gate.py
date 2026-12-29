@@ -106,20 +106,25 @@ def version_pr(api: Api, env: dict[str, str], head: str) -> dict[str, Any]:
 def check_canary(api: Api, repo: str, head: str) -> None:
     """Require a full pass from the latest canary run that had work to do.
 
-    A label the canary ignores leaves a newer run with every job skipped. It
-    proves nothing, so it neither passes nor hides the run before it.
+    A run whose canary job was skipped proves nothing, so it neither passes nor
+    hides the run before it.
     """
-    runs = api(
-        f"repos/{repo}/actions/workflows/{verdict.CANARY_WORKFLOW}/runs"
-        f"?head_sha={head}&event=pull_request&per_page={PAGE}",
-    ).get("workflow_runs", [])
-    run = next((r for r in runs if r.get("conclusion") != "skipped"), None)
-    if run is None or run.get("conclusion") != "success":
-        raise Refused("the latest canary run for this head did not succeed")
-    try:
-        verdict.full_pass(api, repo, run["id"], head)
-    except verdict.Unproven as err:
-        raise Refused(str(err)) from err
+    for run in verdict.runs_on(api, repo, head):
+        if run.get("conclusion") == "skipped":
+            continue
+        require(
+            run.get("conclusion") == "success",
+            "the latest canary run for this head did not succeed",
+        )
+        job = verdict.jobs_of(api, repo, run["id"]).get(verdict.CANARY_JOB, {})
+        if job.get("conclusion") == "skipped":
+            continue
+        try:
+            verdict.require_full_pass(api, repo, job, head)
+        except verdict.Unproven as err:
+            raise Refused(str(err)) from err
+        return
+    raise Refused("no canary run for this head had work to do")
 
 
 def check_version_commit(api: Api, env: dict[str, str], head: str, tip: str) -> None:
