@@ -89,7 +89,10 @@
 # Pipenv still follows a .venv file (a path or name inside it), so a .venv
 # file or symlink fails the install before Pipenv runs, and the environment
 # Pipenv reports must be a directory directly under venvs/ before it is
-# used or exported.
+# used or exported. Pipenv inherits no VIRTUALENV_* settings. Its virtualenv
+# app data and config stay under pipenv/ in the job directory. Pipenv
+# 2026.19 writes a .venv redirect on creation. Check it against Pipenv's
+# ownership records before --venv and the verified environment afterwards.
 #
 # Every poetry call runs with --no-plugins and --project at the install
 # root, and with a fixed environment that outranks the project's
@@ -119,6 +122,7 @@ readonly _LGTM_CI_PYTHON_PM_LOADED=1
 _PY_PM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PY_PM_PIPENV_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/pipenv/requirements.txt"
 readonly PY_PM_POETRY_REQUIREMENTS="${_PY_PM_DIR}/../../python-tools/poetry/requirements.txt"
+readonly PY_PM_PIPENV_REDIRECT="${_PY_PM_DIR}/pipenv_redirect.py"
 readonly PY_PM_POETRY_OPTIONS="${_PY_PM_DIR}/poetry_options.py"
 # The name error titles use for the manager at work (py_pm_install and
 # py_pm_venv set it).
@@ -523,10 +527,29 @@ _py_pm_tool() {
 # Internal: run pipenv for the project at $PWD with the fixed environment
 # described at the top of this file.
 _py_pm_pipenv() {
+	local dir="${LGTM_CI_PYTHON_PM_HOME:?}/pipenv" sub name unset=()
+	for sub in "$dir" "$dir/virtualenv"; do
+		[[ -L "$sub" || -e "$sub" ]] || mkdir "$sub" || return 1
+		if ! _py_pm_real_dir "$sub"; then
+			printf '::error title=Untrusted Pipenv state::%q is not a real directory inside the job directory\n' "$sub" >&2
+			return 1
+		fi
+	done
+	# virtualenv needs no config. Never read a planted file or link.
+	if [[ -L "$dir/virtualenv.ini" || -e "$dir/virtualenv.ini" ]]; then
+		echo "::error title=Untrusted Pipenv state::Unexpected virtualenv.ini in the job directory" >&2
+		return 1
+	fi
+	for name in $(compgen -e); do
+		if [[ "$name" == VIRTUALENV_* ]]; then
+			unset+=(-u "$name")
+		fi
+	done
 	env -u VIRTUAL_ENV -u PIPENV_SYSTEM -u PIPENV_ACTIVE -u PIPENV_PYTHON \
-		-u PIPENV_CUSTOM_VENV_NAME \
+		-u PIPENV_CUSTOM_VENV_NAME ${unset[@]+"${unset[@]}"} \
 		PIPENV_DONT_LOAD_ENV=1 PIPENV_IGNORE_VIRTUALENVS=1 PIPENV_NOSPIN=1 \
 		PIPENV_YES=1 PIPENV_VENV_IN_PROJECT=0 PIPENV_PIPFILE="${PWD}/Pipfile" \
+		VIRTUALENV_APP_DATA="$dir/virtualenv" VIRTUALENV_CONFIG_FILE="$dir/virtualenv.ini" \
 		WORKON_HOME="${LGTM_CI_PYTHON_PM_HOME:?}/venvs" \
 		PIP_CACHE_DIR="${PY_PM_CACHE:?}/pip" PIPENV_CACHE_DIR="${PY_PM_CACHE:?}/pipenv" \
 		"$PY_PM_TOOL" "$@"
@@ -617,6 +640,19 @@ _py_pm_reject_venv_pointer() {
 	fi
 }
 
+# Internal: before --venv can follow a new .venv, verify Pipenv's
+# ownership records and print the redirect identity. With that identity
+# and the checked environment, remove only the same file.
+_py_pm_pipenv_redirect() {
+	local py
+	_py_pm_state_ok || return 1
+	py="$(_py_pm_venv_exe "${PY_PM_TOOL%/*/*}" python)"
+	if ! "$py" -I "$PY_PM_PIPENV_REDIRECT" "$LGTM_CI_PYTHON_PM_HOME/venvs" "$@" </dev/null; then
+		echo "::error title=Untrusted Pipenv redirect::Cannot verify or remove the .venv file created during pipenv sync; refusing to use it" >&2
+		return 1
+	fi
+}
+
 # Internal: print VENV's physical path when it is a real directory
 # directly under the job's venvs/ (no symlink on the way, venvs/ itself
 # included) whose bin/ (Scripts/) is a real directory inside it, else fail
@@ -658,23 +694,36 @@ _py_pm_record() {
 # Usage: py_pm_install MANAGER [EXTRA...]
 py_pm_install() {
 	local manager="${1:?py_pm_install: manager required}" py want got venv record tmp extra
-	local label="poetry sync"
+	local label="poetry sync" had_dir=false redirect="" sync_failed=false
 	local -a extras=("${@:2}") sync_args=()
 	case "$manager" in
 	pipenv | poetry)
 		_PY_PM_NAME="$(_py_pm_display "$manager")"
 		_py_pm_extras_ok "$manager" ${extras[@]+"${extras[@]}"} || return $?
 		py_pm_require "$manager" || return $?
-		[[ "$manager" != pipenv ]] || _py_pm_reject_venv_pointer || return $?
+		if [[ "$manager" == pipenv ]]; then
+			_py_pm_reject_venv_pointer || return $?
+			[[ ! -d .venv ]] || had_dir=true
+		fi
 		_py_pm_home || return 1
 		_py_pm_cache "$manager" || return 1
 		py="$(py_pm_python "$manager")" || return 1
 		_py_pm_tool "$manager" "$py" || return 1
 		if [[ "$manager" == pipenv ]]; then
 			echo "Checking Pipfile.lock against Pipfile with pipenv verify..."
+			_py_pm_reject_venv_pointer || return $?
 			_py_pm_pipenv verify || return 1
+			_py_pm_reject_venv_pointer || return $?
 			echo "Installing dependencies with pipenv sync --dev..."
-			_py_pm_pipenv sync --dev --python "$py" || return 1
+			_py_pm_pipenv sync --dev --python "$py" || sync_failed=true
+			# Pipenv 2026.19 can create the redirect even if a later
+			# dependency fails. Never let --venv follow an unknown file.
+			if [[ "$had_dir" == true ]]; then
+				_py_pm_reject_venv_pointer || return $?
+			elif [[ -L .venv || -e .venv ]]; then
+				redirect="$(_py_pm_pipenv_redirect)" || return 1
+			fi
+			[[ "$sync_failed" == false || -n "$redirect" ]] || return 1
 			venv="$(_py_pm_pipenv --venv)" || return 1
 		else
 			_py_pm_poetry_options || return $?
@@ -692,7 +741,14 @@ py_pm_install() {
 			_py_pm_poetry sync ${sync_args[@]+"${sync_args[@]}"} || return 1
 			venv="$(_py_pm_poetry env info --path)" || return 1
 		fi
-		PY_PM_VENV="$(_py_pm_owned_venv "$venv")" || return 1
+		venv="$(_py_pm_owned_venv "$venv")" || return 1
+		if [[ -n "$redirect" ]]; then
+			_py_pm_pipenv_redirect "$redirect" "$venv" || return 1
+			[[ "$sync_failed" == false ]] || return 1
+		elif [[ "$manager" == pipenv ]]; then
+			_py_pm_reject_venv_pointer || return $?
+		fi
+		PY_PM_VENV="$venv"
 		want="$(_py_pm_python_version "$py")" || return 1
 		got="$(_py_pm_python_version "$(_py_pm_venv_exe "$PY_PM_VENV" python)")" || return 1
 		if [[ "$want" != "$got" ]]; then
