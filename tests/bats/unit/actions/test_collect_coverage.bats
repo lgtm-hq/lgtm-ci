@@ -835,7 +835,7 @@ forbid_nyc() {
 	assert_output ""
 }
 
-@test "collect-coverage summary: Cobertura and coverage.py JSON render as before (#1776)" {
+@test "collect-coverage summary: Cobertura and coverage.py JSON report measured branches (#1719)" {
 	install_fixture coverage/sample_cobertura.xml "$WORK/coverage.xml"
 	run_step summary COVERAGE_FILE=coverage.xml COVERAGE_FORMAT=cobertura
 	assert_success
@@ -855,11 +855,29 @@ forbid_nyc() {
 	assert_success
 	run grep -E '^lines-coverage=80(\.0)?$' "$GITHUB_OUTPUT"
 	assert_success
-	assert_github_output "branches-coverage" "0"
+	assert_github_output "branches-coverage" "100"
 	run cat "$GITHUB_STEP_SUMMARY"
 	assert_line --regexp '^\| Lines \| 80(\.0)?% \|$'
-	refute_output --partial "Branches"
+	assert_line "| Branches | 100% |"
 	refute_output --partial "Statements"
+}
+
+@test "collect-coverage summary: coverage.py shows a measured zero and marks absent branches n/a (#1719)" {
+	install_fixture pytest/coverage-0.json "$WORK/coverage.json"
+	run_step summary COVERAGE_FILE=coverage.json
+	assert_success
+	assert_github_output "branches-coverage" "0"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_line "| Branches | 0% |"
+
+	: >"$GITHUB_OUTPUT"
+	: >"$GITHUB_STEP_SUMMARY"
+	install_fixture pytest/coverage-no-branches.json "$WORK/coverage.json"
+	run_step summary COVERAGE_FILE=coverage.json
+	assert_success
+	assert_github_output "branches-coverage" "n/a"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_line "| Branches | n/a |"
 }
 
 @test "collect-coverage: a summary merges to istanbul and the summary step reads it through merged-format (#1776)" {

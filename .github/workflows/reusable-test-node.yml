@@ -3165,10 +3165,9 @@ jobs:
           MATRIX_KEY: node-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
-          # A leg that was cancelled or crashed before uploading never shows
-          # up; the aggregate still fails closed, so do not spend the full
-          # budget waiting for it.
-          WAIT_BUDGET_SECONDS: ${{ needs.test-vitest.result == 'success' && '90' || '10' }}
+          # Only a listed download returning 404 can use the full 300s.
+          # Listings and 5xx stop at 90s, and a failed producer gets 10s.
+          WAIT_BUDGET_SECONDS: ${{ needs.test-vitest.result == 'success' && '300' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "${ARTIFACT_PREFIX}-results-*"

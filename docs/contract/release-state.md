@@ -19,6 +19,29 @@ exactly that commit, and to `version-pr`, which checks it out too
 the tags and the open PRs again and publishes only when the default branch is
 still the base.
 
+**When the default branch moves.** Before or after publication, the run can
+hand over to a higher-numbered instance of the same workflow on that branch
+that is running, queued, or pending behind this run in a concurrency group. It
+checks that the new head is the live tip and contains the move, that the
+release path is unchanged, and that any open version PR has auto-merge off and
+is outside the merge queue. It requests no review and publishes nothing
+further. A delayed PR head gets three more reads, over 14 seconds, only for the exact
+pre-update commit while Git shows the new commit.
+
+The summary links the run that took over. This confirms a handover only.
+If the linked run later fails or is cancelled, the original stays green.
+Check Actions for a later run that refreshed the version PR. If none exists,
+re-run all jobs of the release workflow before merging. A cancellation alone may
+produce no failure issue.
+
+Only an unchanged, single unconditional call with static inputs and the
+default skip pattern qualifies. A caller whose release job has an `if:`, or
+that has other jobs beside it, keeps the red result. A re-run could repeat
+only failed jobs, so only a first attempt can take over. Pushes without a
+release window can hand over to pushes, and scheduled runs to scheduled runs.
+Other cases, including an unreadable queue or an unconfirmed successor, keep
+the red result below.
+
 **Release commits are recognised by subject only**: `chore(release): version
 X.Y.Z`, optionally followed by the PR number in parentheses, `(#n)`. Squash
 merges (either squash-title setting: the version PR's title and its single

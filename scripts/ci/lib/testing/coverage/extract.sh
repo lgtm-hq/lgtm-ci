@@ -178,9 +178,12 @@ _cobertura_rates() {
 #   coverage_py_branches_ok   (input: coverage.py .totals) every branch key
 #             the report holds is readable and they agree: counts are
 #             counts, percentages are percentages, num_branches and
-#             covered_branches come together with covered <= num, and a
-#             branch percentage is within 0.5 of covered / num * 100 (room
-#             for a rounded display value). A report without branch keys
+#             covered_branches come together with covered <= num, and the
+#             missing and partial counts only with them. Covered and
+#             missing_branches add up to num, partial is at most the
+#             branches not covered, and a branch percentage is
+#             within 0.5 of covered / num * 100 (room for a rounded display
+#             value; 100 when the code has no branch). A report without branch keys
 #             passes: it did not measure branches.
 # shellcheck disable=SC2016,SC2089 # a jq program: its quotes are jq's, not shell's
 _COVERAGE_JQ_DEFS='
@@ -205,13 +208,14 @@ def coverage_py_branches_ok:
 		| all(count_ok))
 	and (present(["percent_covered_branches", "percent_branches_covered"]) | all(pct_ok))
 	and (has("num_branches") == has("covered_branches"))
+	and (has("num_branches") or ((has("missing_branches") or has("num_partial_branches")) | not))
 	and (if has("num_branches") and (.num_branches | count_ok) and (.covered_branches | count_ok)
 		then .covered_branches <= .num_branches
-			and (if .num_branches > 0
-				then (.covered_branches / .num_branches * 100) as $derived
-					| present(["percent_covered_branches", "percent_branches_covered"])
-					| all((. - $derived) | (if . < 0 then -. else . end) <= 0.5)
-				else true end)
+			and ((has("missing_branches") | not) or .covered_branches + .missing_branches == .num_branches)
+			and ((has("num_partial_branches") | not) or .num_partial_branches <= .num_branches - .covered_branches)
+			and ((if .num_branches > 0 then .covered_branches / .num_branches * 100 else 100 end) as $derived
+				| present(["percent_covered_branches", "percent_branches_covered"])
+				| all((. - $derived) | (if . < 0 then -. else . end) <= 0.5))
 		else true end);
 '
 
@@ -251,13 +255,20 @@ _summary_percent() {
 		"$1" --arg m "$2"
 }
 
-# Internal: the branch percentage extract_coverage_details gives a coverage.py
-# JSON report: COVERAGE_INVALID when any branch key is unreadable or they
-# disagree, else percent_covered_branches, else 0 (not measured, as before).
+# Internal: validate all branch fields before choosing a percentage (#1719).
+# Older coverage.py versions write only counts. Code without any branch is
+# 100%, which is what coverage.py 7.18 writes for it. Other branch data
+# without a rate is unreadable. Only absent data is n/a.
 # Usage: _coverage_py_branches "coverage.json"
 _coverage_py_branches() {
-	_json_percent "$1" '.totals | if coverage_py_branches_ok | not then "invalid"
-		elif has("percent_covered_branches") then .percent_covered_branches else 0 end'
+	_json_one_value "${_COVERAGE_JQ_DEFS}"' .totals
+		| if coverage_py_branches_ok | not then "invalid"
+		elif has("percent_branches_covered") then .percent_branches_covered
+		elif has("percent_covered_branches") then .percent_covered_branches
+		elif .num_branches == 0 then 100
+		elif has("num_branches") then 100 * .covered_branches / .num_branches
+		elif has("missing_branches") or has("num_partial_branches") then "invalid"
+		else "n/a" end' "$1"
 }
 
 # jq: the weighted percentage of a per-file istanbul metric (lines, branches,
@@ -439,11 +450,11 @@ coverage_report_readable() {
 # Usage: extract_coverage_details "coverage.json" [FORMAT]
 #        FORMAT as for coverage_report_readable; detected when omitted.
 # Sets: COVERAGE_LINES, COVERAGE_BRANCHES, COVERAGE_FUNCTIONS, COVERAGE_STATEMENTS
-#       each a percentage, COVERAGE_NOT_MEASURED (LCOV), COVERAGE_UNKNOWN
+#       each a percentage, COVERAGE_NOT_MEASURED (LCOV or coverage.py branches), COVERAGE_UNKNOWN
 #       (istanbul's blank metric, an empty coverage map) or COVERAGE_INVALID
 #       (a value the report holds but not as a number, #1692). A metric the
-#       coverage.py, per-file Istanbul, generic JSON and Cobertura readers
-#       leave out keeps its old initial 0.
+#       per-file Istanbul, generic JSON and Cobertura readers leave out
+#       keeps its initial 0, as do coverage.py functions and statements.
 #       COVERAGE_READER, the reader that read the report: coverage-py,
 #       istanbul-summary, istanbul-map, cobertura, lcov or json; empty when
 #       no reader knows the format, and every value is then the initial 0,

@@ -258,6 +258,17 @@ _convert() {
 	done
 }
 
+@test "conformance: pytest records the real coverage.py branch rate separately from the overall percentage (#1719)" {
+	local version
+	for version in 7.18 7.4.0 7.10.0 7.11.0 7.18.1; do
+		run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/standard-report.json" \
+			"$FIXTURES_DIR/coverage/coverage-py-branches-${version}.json"
+		assert_success
+		run jq -e '.coverage == {"lines":71.42857142857143,"branches":50}' "${BATS_TEST_TMPDIR}/doc.json"
+		assert_success
+	done
+}
+
 @test "conformance: pytest coverage formats - coverage.py branches, cobertura, line-only lcov" {
 	run _convert pytest_results_v1 "$FIXTURES_DIR/pytest/standard-report.json" "$FIXTURES_DIR/pytest/coverage-no-branches.json"
 	assert_success

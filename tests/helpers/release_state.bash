@@ -89,6 +89,18 @@ rs_setup_world() {
 	(
 		cd "$RS_OTHER" || exit 1
 		echo one >file.txt
+		if [[ "${1:-}" == release ]]; then
+			mkdir -p .github/workflows
+			cat >.github/workflows/version.yml <<'CALLER'
+on: [push]
+jobs:
+  release:
+    uses: example/tools/.github/workflows/reusable-release-version-pr.yml@1111111111111111111111111111111111111111
+    with:
+      max-bump: minor
+CALLER
+			git add .github/workflows/version.yml
+		fi
 		git add file.txt
 		git commit -q -m "feat: first"
 		git tag v1.0.0
@@ -134,6 +146,15 @@ rs_stub_gh() {
 	cat >"${BATS_TEST_TMPDIR}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$RS_GH/calls.log"
+if [[ -f "$RS_GH/runs.json" ]]; then
+	[[ -z "${RUN_LOOKUP_TOKEN:-}" ]] || touch "$RS_GH/token-leaked"
+	case "$*" in
+	"api repos/$RS_REPO/actions/"*)
+		[[ "$GH_TOKEN" == job-read ]] || exit 97
+		;;
+	*) [[ "$GH_TOKEN" == release-app ]] || exit 96 ;;
+	esac
+fi
 # A gh warning on stderr must never reach the parsed JSON.
 [[ -f "$RS_GH/stderr-noise" ]] && echo "A new release of gh is available" >&2
 # Failures by call: each "<substring>|<times>[|<stderr>]" line of flaky
@@ -169,6 +190,9 @@ detail_file() {
 		>"$RS_GH/pr-$1.json" 2>/dev/null || { rm -f "$RS_GH/pr-$1.json"; return 1; }
 }
 case "$*" in
+"api repos/$RS_REPO/actions/runs/12345") cat "$RS_GH/current.json" ;;
+"api repos/$RS_REPO/actions/workflows/88/runs?"*) cat "$RS_GH/runs.json" ;;
+"api repos/$RS_REPO/actions/runs/12346") cat "$RS_GH/newer.json" ;;
 "api --paginate repos/"*"/pulls?state=open"*)
 	cat "$RS_GH/pulls.json"
 	exit "$(cat "$RS_GH/pulls.rc")"
@@ -533,4 +557,19 @@ rs_land_crlf_attributes() {
 rs_sync_work() {
 	git -C "$RS_WORK" fetch -q --prune origin "+refs/heads/main:refs/remotes/origin/main" "+refs/tags/*:refs/tags/*"
 	git -C "$RS_WORK" checkout -q --detach origin/main
+}
+
+# Two pushes to the same caller, with separate job and App credentials. The
+# newer one is "pending", as GitHub reports a run that waits in the caller's
+# concurrency group behind the older one.
+rs_newer_push() {
+	export GITHUB_SHA="$1" GH_TOKEN=release-app RUN_LOOKUP_TOKEN=job-read RS_RETRY_DELAY=0
+	jq -n --arg repo "$RS_REPO" --arg sha "$1" '{
+		id: 12345, run_number: 1, run_attempt: 1, workflow_id: 88, path: ".github/workflows/version.yml",
+		head_branch: "main", head_sha: $sha, event: "push", status: "in_progress",
+		conclusion: null, head_repository: {full_name: $repo}
+	}' >"$RS_GH/current.json"
+	jq --arg sha "$(rs_remote_tip)" '.id += 1 | .run_number += 1 | .head_sha = $sha | .status = "pending"' \
+		"$RS_GH/current.json" >"$RS_GH/newer.json"
+	jq -s '{workflow_runs: .}' "$RS_GH/newer.json" "$RS_GH/current.json" >"$RS_GH/runs.json"
 }

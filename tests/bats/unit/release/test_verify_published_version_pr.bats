@@ -14,7 +14,7 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/release/verify-published-version-pr.sh"
 setup() {
 	setup_temp_dir
 	setup_github_env
-	rs_setup_world
+	rs_setup_world release
 	BASE="$(rs_remote_tip)"
 	HEAD_SHA="$(rs_push_release_branch 1.1.0 "$BASE")"
 	rs_pr_json 42 release/v1.1.0 "$HEAD_SHA" >"$RS_GH/pr-42.json"
@@ -520,4 +520,75 @@ auto_merge_on() {
 	run_verify REQUIRE_SIGNED=true
 	assert_success
 	assert_line "outcome=closed-tagged"
+}
+
+@test "#2064 runs 51944202904 and 52360033545: after publication hand over with no review or auto-merge" {
+	rs_land "feat: merged after publication"
+	local n
+	for n in 2062 587; do
+		rs_pr_json "$n" release/v1.1.0 "$HEAD_SHA" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-$n.json"
+		run_verify PR_NUMBER="$n"
+		assert_failure
+		assert_output --partial "main moved from $BASE to $(rs_remote_tip) after version PR #$n was published. Auto-merge is off and no review was requested. Re-run all jobs of this run (not only the failed jobs) to refresh it on the current main tip."
+	done
+	rs_newer_push "$BASE"
+	auto_on
+	rs_set_pulls "$(cat "$RS_GH/pr-42.json")"
+	run_verify
+	assert_success
+	assert_line "ready=false"
+	assert_line "outcome=handover"
+	assert_output --partial "/actions/runs/12346"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" null
+	assert_equal "$(grep -c 'api graphql' "$RS_GH/calls.log")" 2
+}
+
+@test "#2064 auto-merge on, unknown queue or entering the queue during the hold prevents handover" {
+	rs_land "fix: concurrent change"
+	rs_newer_push "$BASE"
+	auto_on
+	rs_set_pulls "$(cat "$RS_GH/pr-42.json")"
+	touch "$RS_GH/sticky-auto"
+	run_verify
+	assert_failure
+	rm "$RS_GH/sticky-auto"
+	echo '{}' >"$RS_GH/queue-42.json"
+	run_verify
+	assert_failure
+	rm "$RS_GH/queue-42.json"
+	auto_on
+	echo '{"data":{"repository":{"pullRequest":{"number":42,"mergeQueueEntry":{}}}}}' >"$RS_GH/queue-42.next.json"
+	run_verify
+	assert_failure
+	assert_output --partial "version PR queued"
+	refute_output --partial "ready=true"
+}
+
+@test "#2064 run 51859046543: previous PR head catches up only when origin already has the published commit" {
+	local old=718bb3dfbf3cad905159db3fbaffdfe6527ea19b new=38387f23204370eb006a88d27751cb0d81d63ea2
+	rs_pr_json 2029 release/v1.1.0 "$old" >"$RS_GH/pr-2029.json"
+	EXPECTED="$new" run_verify PR_NUMBER=2029 PREVIOUS_HEAD="$old"
+	assert_failure
+	assert_output --partial "version PR #2029 is at $old, not the commit this run published ($new). Auto-merge is off and no review was requested. Re-run all jobs of this run (not only the failed jobs) to refresh it on the current main tip."
+	assert_equal "$(cat "$RS_GH/pr-2029.reads")" 2
+	mv "$RS_GH/pr-42.json" "$RS_GH/pr-42.next.json"
+	rs_pr_json 42 release/v1.1.0 "$old" >"$RS_GH/pr-42.json"
+	echo 2 >"$RS_GH/pr-42.swap-after"
+	run_verify PREVIOUS_HEAD="$old" RS_RETRY_DELAY=0
+	assert_success
+	assert_line "ready=true"
+	assert_equal "$(cat "$RS_GH/pr-42.reads")" 3
+}
+
+@test "#2064 stale reads are bounded and any other commit stops retries immediately" {
+	rs_pr_json 42 release/v1.1.0 "$BASE" >"$RS_GH/pr-42.json"
+	run_verify PREVIOUS_HEAD="$BASE" RS_RETRY_DELAY=0
+	assert_failure
+	assert_output --partial "release branch moved"
+	# Initial read, three retries, one failure hold.
+	assert_equal "$(cat "$RS_GH/pr-42.reads")" 5
+	rm "$RS_GH/pr-42.reads"
+	run_verify PREVIOUS_HEAD="$(git -C "$RS_WORK" rev-parse v1.0.0)" RS_RETRY_DELAY=0
+	assert_failure
+	assert_equal "$(cat "$RS_GH/pr-42.reads")" 2
 }

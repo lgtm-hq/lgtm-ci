@@ -66,8 +66,11 @@
 #       publish-version-pr.sh writes its branch from that head only and
 #       never opens a pull request in its place.
 #
+#   outcome=handover - no publication or review from here; handover-run
+#       names the newer run after the PR hold and live run checks
+#
 # Everything else fails red with its own reason (failure-reason output). A
-# default branch that moved by an ordinary commit is red: the files were
+# default branch move without a proven successor is red: the files were
 # built on BASE_SHA and are never published onto a newer main, and this job
 # does not rebuild. "Re-run all jobs" recomputes from prepare on the new tip.
 #
@@ -81,6 +84,9 @@
 #   RELEASE_AUTHOR - Login of the release App's bot
 #
 # Optional environment variables:
+#   RUN_LOOKUP_TOKEN - job token for Actions run metadata only
+#   KNOWN_PR         - own PR identified by the earlier PR check
+#   SKIP_PATTERNS    - caller's release guard patterns
 #   TAG_PREFIX        - Tag prefix (default: v)
 #   REPO              - owner/name (default: GITHUB_REPOSITORY)
 #   GH_TOKEN          - Token for git fetch and gh
@@ -99,6 +105,9 @@
 # BUMP_CHANGE=supersede superseded-pr, superseded-version
 
 set -euo pipefail
+
+# Never pass the job token to git or App-authenticated commands.
+export -n RUN_LOOKUP_TOKEN
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
@@ -263,6 +272,11 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 	if ((rc == 0)); then
 		log_info "Release commit ${RELEASE} for ${NEXT_VERSION} landed after ${BASE_SHA} and contains it"
 		emit "false" "already-released" "" ""
+		exit 0
+	fi
+	if [[ -z "${KNOWN_PR:-}" || "$OWN" == "${KNOWN_PR:-} "* ]] &&
+		rs_handover "$REPO" "$DEFAULT_BRANCH" "$TIP" "$RELEASE_AUTHOR" "$BRANCH_PREFIX" "$OWN"; then
+		emit "false" "handover" "" ""
 		exit 0
 	fi
 	rs_fail "default branch moved" "${DEFAULT_BRANCH} moved from ${BASE_SHA} to ${TIP} after version ${NEXT_VERSION} was computed. ${RERUN}"

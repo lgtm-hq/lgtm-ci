@@ -2527,10 +2527,9 @@ jobs:
           RESULTS_PATTERN: >-
             ${{ inputs.python-versions != '' && format('{0}-results-*', inputs.artifact-prefix)
             || format('{0}-results-{1}', inputs.artifact-prefix, inputs.python-version || '3.12') }}
-          # A leg that was cancelled or crashed before uploading never shows
-          # up; the aggregate still fails closed, so do not spend the full
-          # budget waiting for it.
-          WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '90' || '10' }}
+          # Only a listed download returning 404 can use the full 300s.
+          # Listings and 5xx stop at 90s, and a failed producer gets 10s.
+          WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '300' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"

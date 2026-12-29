@@ -438,27 +438,42 @@ fi
 # =============================================================================
 # Helpers: kcov include paths and the empty-coverage policy (#1373)
 # =============================================================================
-# Print lines-valid of the first Cobertura report under $1, or nothing.
-cobertura_lines_valid() {
-	local dir="$1" xml=""
-	if [[ -f "$dir/cov.xml" ]]; then
-		xml="$dir/cov.xml"
-	elif [[ -f "$dir/cobertura.xml" ]]; then
-		xml="$dir/cobertura.xml"
-	elif [[ -d "$dir" ]]; then
-		xml="$(find "$dir" -type f \( -name 'cov.xml' -o -name 'cobertura.xml' \) | LC_ALL=C sort | head -n 1 || true)"
-	fi
-	if [[ -n "$xml" ]]; then
-		sed -n 's/.*lines-valid="\([0-9]*\)".*/\1/p' "$xml" 2>/dev/null | head -n 1
-	fi
-	return 0
+# Print both rates and line counts from one validated root, "invalid" for
+# an unreadable report, or nothing when there is no XML (#1720). Without a
+# top-level report every nested one is read: one unreadable report makes the
+# answer invalid, and they count as empty only when all of them are.
+kcov_report() {
+	local dir="$1" xml="" fields="" next line _branch valid _covered
+	for xml in "$dir/cov.xml" "$dir/cobertura.xml"; do
+		if [[ -f "$xml" ]]; then
+			kcov_fields "$xml"
+			return 0
+		fi
+	done
+	[[ -d "$dir" ]] || return 0
+	while IFS= read -r xml; do
+		next="$(kcov_fields "$xml")"
+		read -r line _branch valid _covered <<<"$next"
+		if [[ "$line" == invalid ]]; then
+			fields="$next"
+			break
+		fi
+		[[ -n "$fields" && "$valid" == "0" ]] || fields="$next"
+	done < <(find "$dir" -type f \( -name 'cov.xml' -o -name 'cobertura.xml' \) | LC_ALL=C sort)
+	[[ -z "$fields" ]] || printf '%s\n' "$fields"
 }
 
-# Succeed when the report exists, has zero instrumented lines, and the
-# COVERAGE_ON_EMPTY policy is "not-applicable".
+kcov_fields() {
+	python3 -I "$SCRIPT_DIR/../lib/testing/cobertura_rates.py" --kcov "$1" 2>/dev/null || echo invalid
+}
+
+# The run step only needs the empty notice. The parse step reads its own
+# snapshot once for both the empty policy and the percentage.
 coverage_not_applicable() {
+	local _line _branch valid _covered
 	[[ "${COVERAGE_ON_EMPTY:-fail}" == "not-applicable" ]] || return 1
-	[[ "$(cobertura_lines_valid "$1")" == "0" ]]
+	read -r _line _branch valid _covered <<<"$(kcov_report "$1")"
+	[[ "$valid" == "0" ]]
 }
 
 # kcov-recipe:begin
@@ -954,57 +969,42 @@ fi
 # Step: parse-coverage - Parse coverage results from kcov
 # =============================================================================
 
-# kcov's line rate from its Cobertura XML as a whole percent, read through the
-# validated reader (#1692): only the document root's line-rate, refused when
-# malformed. Prints the percent, "invalid", or nothing (no line-rate, so the
-# next file is tried); the rounding is the one this step always used.
-# Usage: kcov_xml_percent "coverage-report/cov.xml"
-kcov_xml_percent() {
-	local line_rate _branch_rate
-	read -r line_rate _branch_rate < <(
-		python3 -I "$SCRIPT_DIR/../lib/testing/cobertura_rates.py" --raw "$1" 2>/dev/null ||
-			echo "invalid invalid"
-	)
-	case "$line_rate" in
-	absent | "") ;;
-	invalid) echo "invalid" ;;
-	*) awk -v r="$line_rate" 'BEGIN { printf "%.0f", r * 100 }' ;;
-	esac
-}
 if [[ "$STEP" == "parse-coverage" ]]; then
 	COVERAGE_DIR="${COVERAGE_DIR:-coverage-report}"
 	COVERAGE_PERCENT=""
+	read -r line_rate _branch_rate lines_valid _lines_covered <<<"$(kcov_report "$COVERAGE_DIR")"
 
-	# Try to extract coverage from kcov output
-	if [[ -d "$COVERAGE_DIR" ]]; then
-		# Prefer index.html (legacy/default kcov output) when available.
-		# Use POSIX-compatible sed (gawk's match with third arg is not portable)
-		if [[ -f "$COVERAGE_DIR/index.html" ]]; then
-			COVERAGE_PERCENT=$(sed -n 's/.*covered">\([0-9.]*\).*/\1/p' \
-				"$COVERAGE_DIR/index.html" 2>/dev/null | head -n1)
-			# What the page shows must be a percentage (#1692): 1..0 or 150
-			# is unreadable, never a pass.
-			if [[ -n "$COVERAGE_PERCENT" ]] && ! { [[ "$COVERAGE_PERCENT" =~ ^[0-9]{1,3}(\.[0-9]{1,6})?$ ]] &&
-				awk -v p="$COVERAGE_PERCENT" 'BEGIN { exit !(p <= 100) }'; }; then
-				COVERAGE_PERCENT="invalid"
-			fi
-		fi
+	# A nested report covers one part of the run at most. It can show that
+	# nothing was instrumented or that a report is broken, never a percentage.
+	if [[ ! -f "$COVERAGE_DIR/cov.xml" && ! -f "$COVERAGE_DIR/cobertura.xml" &&
+		"$line_rate" != invalid && "$lines_valid" != "0" ]]; then
+		line_rate=""
+	fi
 
-		# Fall back to Cobertura-style XML: kcov's cov.xml, then cobertura.xml
-		if [[ -z "$COVERAGE_PERCENT" ]] && [[ -f "$COVERAGE_DIR/cov.xml" ]]; then
-			COVERAGE_PERCENT=$(kcov_xml_percent "$COVERAGE_DIR/cov.xml")
+	# A legacy page can supply the displayed percentage, but cannot hide an
+	# unreadable report or decide whether any lines were instrumented.
+	if [[ "$line_rate" == invalid ]]; then
+		COVERAGE_PERCENT="invalid"
+	elif [[ "$lines_valid" == "0" ]]; then
+		COVERAGE_PERCENT="0"
+		if [[ "${COVERAGE_ON_EMPTY:-fail}" == "not-applicable" ]]; then
+			COVERAGE_PERCENT="n/a"
 		fi
-		if [[ -z "$COVERAGE_PERCENT" ]] && [[ -f "$COVERAGE_DIR/cobertura.xml" ]]; then
-			COVERAGE_PERCENT=$(kcov_xml_percent "$COVERAGE_DIR/cobertura.xml")
+	elif [[ -f "$COVERAGE_DIR/index.html" ]]; then
+		COVERAGE_PERCENT=$(sed -n 's/.*covered">\([0-9.]*\).*/\1/p' \
+			"$COVERAGE_DIR/index.html" 2>/dev/null | head -n1)
+		# What the page shows must be a percentage (#1692).
+		if [[ -n "$COVERAGE_PERCENT" ]] && ! { [[ "$COVERAGE_PERCENT" =~ ^[0-9]{1,3}(\.[0-9]{1,6})?$ ]] &&
+			awk -v p="$COVERAGE_PERCENT" 'BEGIN { exit !(p <= 100) }'; }; then
+			COVERAGE_PERCENT="invalid"
 		fi
+	fi
+	if [[ -z "$COVERAGE_PERCENT" && -n "$line_rate" ]]; then
+		# Keep kcov's original rate and the existing whole-percent rounding.
+		COVERAGE_PERCENT=$(awk -v r="$line_rate" 'BEGIN { printf "%.0f", r * 100 }')
 	fi
 	if [[ "$COVERAGE_PERCENT" == invalid ]]; then
-		echo "::warning::The kcov coverage report's line rate is not a number; the threshold check fails"
-	fi
-
-	# #1373: zero instrumented lines under coverage-on-empty=not-applicable
-	if coverage_not_applicable "$COVERAGE_DIR"; then
-		COVERAGE_PERCENT="n/a"
+		github_annotation "::warning::The kcov coverage report is unreadable: the line rate is not a number in range, or the XML, branch rate or counts are invalid. The threshold check fails."
 	fi
 
 	# Mark as N/A if no coverage data found (avoid false 0%)

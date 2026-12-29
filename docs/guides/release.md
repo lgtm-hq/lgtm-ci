@@ -32,7 +32,9 @@ tags read from origin when it starts, not on the commit that triggered it, so
 a re-run of an old run recomputes on the newest tip. Before publishing it
 reads the branch, tags and open PRs again and opens no duplicate: an already
 tagged or released version, or the workflow's own unchanged PR, is a green
-no-op; a moved branch is a red run that says to **re-run all jobs**. Only the
+no-op. If the branch moves, the summary links the newer run taking over
+when the workflow can prove a safe handover. Otherwise it fails and asks
+you to **re-run all jobs**. Only the
 release App's own PR counts as the version PR (author `<app-slug>[bot]`, head
 `<release-branch-prefix><tag-prefix><version>` in this repository, base the
 default branch): a PR from anyone else with the same title no longer

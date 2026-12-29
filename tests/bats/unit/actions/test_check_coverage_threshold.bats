@@ -138,6 +138,57 @@ SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct
 	done
 }
 
+@test "check-coverage-threshold: real coverage.py branches meet 50% and miss 70% (#1719)" {
+	local version file
+	for version in 7.18 7.4.0 7.10.0 7.11.0 7.18.1; do
+		file="${FIXTURES_DIR}/coverage/coverage-py-branches-${version}.json"
+		gate THRESHOLD=0 THRESHOLD_BRANCHES=50 COVERAGE_FILE="$file"
+		assert_success
+		assert_gate_output passed true
+		gate THRESHOLD=0 THRESHOLD_BRANCHES=70 COVERAGE_FILE="$file"
+		assert_failure 1
+		assert_gate_output passed false
+		assert_file_contains "${BATS_TEST_TMPDIR}/github-output" 'branches 50(\.0)?% < 70%'
+	done
+}
+
+@test "check-coverage-threshold: missing coverage.py branch data is unavailable even at zero (#1719)" {
+	gate THRESHOLD=0 THRESHOLD_BRANCHES=0 COVERAGE_FILE="${FIXTURES_DIR}/pytest/coverage-no-branches.json"
+	assert_failure 1
+	assert_gate_output passed false
+	assert_gate_output message "Coverage does not meet its thresholds: branches not measured (threshold 0%)"
+}
+
+@test "check-coverage-threshold: code without branches is 100% in every coverage.py version (#1719)" {
+	local version
+	for version in 7.4.0 7.18.1; do
+		gate THRESHOLD=100 THRESHOLD_BRANCHES=100 \
+			COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage-py-no-branches-in-code-${version}.json"
+		assert_success
+		assert_gate_output passed true
+	done
+}
+
+@test "check-coverage-threshold: unreadable coverage.py branches cannot fall back to another metric or key (#1719)" {
+	local file="${BATS_TEST_TMPDIR}/coverage.json" fields
+	for fields in '"num_branches":0,"covered_branches":1' '"num_branches":0' '"missing_branches":2' \
+		'"num_branches":0,"covered_branches":0,"percent_branches_covered":40' \
+		'"num_branches":0,"covered_branches":0,"missing_branches":2' \
+		'"num_branches":10,"covered_branches":9,"missing_branches":9' \
+		'"num_branches":10,"covered_branches":10,"missing_branches":0,"num_partial_branches":3' \
+		'"missing_branches":2,"percent_branches_covered":100' \
+		'"num_partial_branches":2,"percent_covered_branches":100' \
+		'"num_branches":2,"covered_branches":1,"percent_branches_covered":null,"percent_covered_branches":50' \
+		'"num_branches":2,"covered_branches":1,"percent_branches_covered":90' \
+		'"num_branches":2,"covered_branches":1,"percent_branches_covered":50,"percent_covered_branches":90'; do
+		printf '{"totals":{"percent_covered":95,%s}}' "$fields" >"$file"
+		gate THRESHOLD=0 THRESHOLD_BRANCHES=0 COVERAGE_FILE="$file" FAIL_ON_ERROR=false
+		assert_failure 1
+		assert_gate_output passed false
+		assert_gate_output message "Unreadable coverage values (not numbers from 0 to 100): branches"
+	done
+}
+
 @test "check-coverage-threshold: a branch threshold without a report is not met and says what is missing" {
 	gate COVERAGE=95 THRESHOLD=80 THRESHOLD_BRANCHES=70
 	assert_failure 1

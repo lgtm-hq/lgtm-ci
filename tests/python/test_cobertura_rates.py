@@ -42,10 +42,10 @@ def fixture_reader(load_script: Callable[[str], ModuleType]) -> ModuleType:
     return load_script(READER_PATH)
 
 
-def _run(path: Path) -> subprocess.CompletedProcess[str]:
+def _run(path: Path, *options: str) -> subprocess.CompletedProcess[str]:
     """Run the reader the way extract.sh does: python3 -I."""
     return subprocess.run(
-        [sys.executable, "-I", str(PROJECT_ROOT / READER_PATH), str(path)],
+        [sys.executable, "-I", str(PROJECT_ROOT / READER_PATH), *options, str(path)],
         capture_output=True,
         text=True,
         check=False,
@@ -304,12 +304,7 @@ def test_raw_mode_prints_readable_rates_as_written(tmp_path: Path) -> None:
         (f"{HEAD}<report/>", "invalid invalid"),
     ):
         path.write_text(document, encoding="utf-8")
-        result = subprocess.run(
-            [sys.executable, "-I", str(PROJECT_ROOT / READER_PATH), "--raw", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = _run(path, "--raw")
         assert_that(result.returncode).is_equal_to(0)
         assert_that(result.stdout.strip()).is_equal_to(expected)
 
@@ -323,3 +318,79 @@ def test_the_accepted_doctype_may_use_any_xml_whitespace(tmp_path: Path) -> None
     root = '<coverage line-rate="0.950" branch-rate="1.0"/>'
     line, _ = _rates(tmp_path, f"{HEAD}{doctype}{root}")
     assert_that(line).is_equal_to("95.00 100.00")
+
+
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        pytest.param(KCOV_V44_DOC, "0.950 1.0 20 19", id="v44-zero-branches"),
+        pytest.param(
+            f"{HEAD}{KCOV_DOCTYPE}"
+            '<coverage line-rate="0.000" lines-valid="0" lines-covered="0" '
+            'branch-rate="1.0" branches-covered="1.0" branches-rate="1.0"/>',
+            "0.000 1.0 0 0",
+            id="v43-empty",
+        ),
+        pytest.param(
+            '<coverage line-rate="0.8924" branch-rate="0" lines-covered="7117" '
+            'lines-valid="7975"/>',
+            "0.8924 0 7975 7117",
+            id="merged-four-places",
+        ),
+        pytest.param(
+            '<coverage line-rate="0.552" branch-rate="0" lines-covered="37925" '
+            'lines-valid="68767"/>',
+            "0.552 0 68767 37925",
+            id="kcov-float-rounding",
+        ),
+        pytest.param(
+            '<coverage line-rate="0.000" branch-rate="0" lines-covered="1" '
+            'lines-valid="3000"/>',
+            "0.000 0 3000 1",
+            id="nonempty-rounded-to-zero",
+        ),
+    ],
+)
+def test_kcov_reads_rates_and_counts(tmp_path: Path, root: str, expected: str) -> None:
+    """The shell gate gets the original rates and both whole line counts."""
+    path = tmp_path / "cov.xml"
+    path.write_text(root, encoding="utf-8")
+    result = _run(path, "--kcov")
+    assert_that(result.returncode).is_equal_to(0)
+    assert_that(result.stdout.strip()).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("name", "replacement"),
+    [
+        ("line-rate", None),
+        ("branch-rate", None),
+        ("lines-valid", None),
+        ("lines-covered", None),
+        ("lines-valid", "-1"),
+        ("lines-covered", "0.0"),
+        ("lines-valid", "9" * 5000),
+        ("lines-covered", "21"),
+        ("line-rate", "0.951"),
+        ("line-rate", "1"),
+        ("branch-rate", "1.00000000000000001"),
+        ("branch-rate", "nan"),
+        ("branches-covered", "1"),
+        ("branches-valid", "2"),
+    ],
+)
+def test_kcov_rejects_bad_root_data(
+    tmp_path: Path,
+    name: str,
+    replacement: str | None,
+) -> None:
+    """Missing, malformed and contradictory values invalidate the whole result."""
+    path = tmp_path / "cov.xml"
+    before, _, tail = KCOV_V44_DOC.partition(f' {name}="')
+    after = tail.split('"', 1)[1]
+    field = "" if replacement is None else f' {name}="{replacement}"'
+    path.write_text(before + field + after, encoding="utf-8")
+    result = _run(path, "--kcov")
+    assert_that(result.returncode).is_equal_to(0)
+    assert_that(result.stdout.strip()).is_equal_to("invalid")
+    assert_that(result.stderr).contains("Cobertura report unreadable")

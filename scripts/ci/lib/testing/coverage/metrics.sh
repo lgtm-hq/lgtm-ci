@@ -57,9 +57,7 @@ _coverage_metrics_map_has() {
 #   istanbul-summary  all four; istanbul's blank metric ("Unknown", an empty
 #                     coverage map) is not measured
 #   istanbul-map      each metric some file entry holds
-#   coverage-py       lines, and branches when the report has
-#                     percent_covered_branches (the key extract.sh reads;
-#                     #1719 tracks coverage.py's other branch keys)
+#   coverage-py       lines, and branches from a percentage or counts
 #   cobertura         lines, and branches when the root has a branch-rate
 #   lcov              lines, and the branches and functions it has totals for
 #   json              lines ({"coverage": n})
@@ -102,10 +100,7 @@ coverage_metrics_read() {
 		done
 		;;
 	coverage-py)
-		if [[ "$COVERAGE_BRANCHES" == "$COVERAGE_INVALID" ]] ||
-			jq -e '.totals | has("percent_covered_branches")' "$file" >/dev/null 2>&1; then
-			COVERAGE_METRIC_BRANCHES="$COVERAGE_BRANCHES"
-		fi
+		COVERAGE_METRIC_BRANCHES="$COVERAGE_BRANCHES"
 		;;
 	cobertura)
 		local _line_rate branch_rate

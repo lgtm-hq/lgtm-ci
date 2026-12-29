@@ -16,9 +16,11 @@
 # variables, with its stderr discarded.
 # tests/fixtures/entrypoint-golden/well-formed.main.txt holds what main's
 # scripts printed; well-formed reports must render byte for byte the same.
-# The collect-coverage summary rows are the reviewed exception (#1776): a JSON
+# The collect-coverage summary rows are a reviewed exception (#1776): a JSON
 # summary shows its real percentages where main showed 0, an empty coverage
 # map shows n/a, and LCOV shows n/a for statements where main copied lines.
+# The coverage.py summaries and pytest results also show measured branch
+# percentages where main gave 0 or omitted them (#1719).
 #
 # Usage: load "../../../helpers/entrypoint_golden"
 #        entrypoint_golden_render WORK_DIR   (prints the rendering)
