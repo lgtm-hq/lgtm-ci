@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.131.1] - 2026-12-29
+
+### Changed
+
+- **security**: describe private consumers by count in tracked files (#2078) (ca0bb18)
+- **deps**: update all major dependencies to 6.0.0 (major) (#2070) (61c7c86)
+- **deps**: update dependency poetry to 2.5.4 (patch) (#2067) (0828cbf)
+- **deps**: catch up on all Renovate updates (#2066) (2a5bb20)
+
+### Fixed
+
+- **maintenance**: report private duplication sources as counts only (#2077) (1cb41c0)
+- **deps**: update dependency lintro to 0.195.1 (patch) (#2074) (783b1f6)
+- **deps**: update lintro (#2039) (f6c3ade)
+- **npm**: wait for platform downloads before publishing the launcher (#2072) (c60f6df)
+
 ## [0.131.0] - 2026-12-26
 
 ### Added
@@ -4315,7 +4331,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...HEAD
+[0.131.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...v0.131.1
 [0.131.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.131.0
 [0.130.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...v0.130.1
 [0.130.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.129.0...v0.130.0
