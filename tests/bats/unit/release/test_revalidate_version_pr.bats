@@ -692,6 +692,22 @@ refuse_callers() {
 	refuse_callers "${callers[@]}"
 }
 
+@test "#2110 an input that is a YAML alias is not a static release path" {
+	# shellcheck disable=SC2016 # a literal workflow expression
+	local caller value anchor='env:\n  BUMP: &bump ${{ github.actor }}\njobs:'
+	local -a callers=()
+	caller="$(guide_caller release.md 1)"
+	caller="${caller/jobs:/$(printf '%b' "$anchor")}"
+	for value in '*bump' $'\t*bump' $'\n        *bump' $'# note\n        *bump'; do
+		callers+=("${caller/prerelease-tag: rc.1/prerelease-tag: $value}")
+	done
+	refuse_callers "${callers[@]}"
+	# The same file without the alias is still a static path.
+	revalidate_with_caller <<<"$caller"
+	assert_success
+	assert_line "outcome=handover"
+}
+
 @test "#2064 a waiting, queued or running newer push can take over" {
 	rs_land "fix: concurrent push"
 	local state

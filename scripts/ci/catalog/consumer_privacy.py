@@ -23,6 +23,9 @@ HOME_PATH = re.compile(
     rf"(?<![\w.-])/(?:Users|home)/(?!(?:{SHARED_HOMES})(?![\w.-]))[\w.-]{{2,}}"
 )
 
+# Any other character in the server's host, such as a space, makes it unreadable.
+SERVER_HOST = re.compile(r"[a-z0-9.:-]+")
+
 
 def is_private_copy() -> bool:
     """Tell whether CI runs where a registry entry does not become public (#2110).
@@ -38,7 +41,7 @@ def is_private_copy() -> bool:
     try:
         server = urlsplit(os.environ["GITHUB_SERVER_URL"])
         host = (server.hostname or "").rstrip(".")
-        if server.scheme not in ("http", "https") or not host:
+        if server.scheme not in ("http", "https") or not SERVER_HOST.fullmatch(host):
             return False
         if host != "github.com" and not host.endswith(".github.com"):
             return True

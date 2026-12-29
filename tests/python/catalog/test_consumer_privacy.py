@@ -405,6 +405,7 @@ def test_public_or_unclear_repository_keeps_the_check(
         ("GITHUB_SERVER_URL", ""),
         ("GITHUB_SERVER_URL", "example.com"),
         ("GITHUB_SERVER_URL", "https://[broken"),
+        ("GITHUB_SERVER_URL", "https://github.com "),
         ("GITHUB_REPOSITORY", None),
         ("GITHUB_EVENT_PATH", None),
         ("GITHUB_EVENT_PATH", "missing.json"),
