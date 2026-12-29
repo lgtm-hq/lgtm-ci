@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from duplication_scan_coverage_checks import HISTORICAL_ISSUE_STATES, Transport
 from duplication_scan_coverage_checks import Cases as CoverageCases
@@ -66,18 +66,19 @@ class PublicationTransport(Transport):
         args: list[str],
         **kwargs: Any,
     ) -> subprocess.CompletedProcess[Any]:
-        response: subprocess.CompletedProcess[Any]
         if args[0] == "openssl":
-            response = super().__call__(args, **kwargs)
-            return response
+            return cast(
+                subprocess.CompletedProcess[Any], super().__call__(args, **kwargs)
+            )
         endpoint = args[2]
         self.events.append(endpoint)
         writer_token = kwargs["env"].get("GH_TOKEN")
         writer_query = endpoint == "graphql" and writer_token == "write-canary"
         if "git/trees" in endpoint or (endpoint == "graphql" and not writer_query):
             if self.unreadable and endpoint.startswith(self.unreadable):
-                response = super().__call__(args, **kwargs)
-                return response
+                return cast(
+                    subprocess.CompletedProcess[Any], super().__call__(args, **kwargs)
+                )
             self.check_credentials(args, kwargs["env"])
             result: dict[str, Any]
             if endpoint == "graphql":
@@ -101,7 +102,9 @@ class PublicationTransport(Transport):
                     ]
                 }
             return subprocess.CompletedProcess(args, 0, json.dumps(result), "")
-        response = super().__call__(args, **kwargs)
+        response = cast(
+            subprocess.CompletedProcess[Any], super().__call__(args, **kwargs)
+        )
         if endpoint.startswith("repos/lgtm-hq/lgtm-ci/issues?"):
             # gh --paginate returns consecutive JSON pages. Flip while reading
             # the final page, after any earlier publication metadata requests.
@@ -131,7 +134,6 @@ class Cases(CoverageCases):
         with tempfile.TemporaryDirectory(prefix=".publication-", dir=ROOT) as temp:
             report = Path(temp) / "report.md"
             summary = Path(temp) / "summary.md"
-            output: str
             status, output, error = self.invoke(
                 transport,
                 dry_run,
@@ -142,7 +144,7 @@ class Cases(CoverageCases):
             self.assertEqual(status, 0)
             self.assertEqual(report.read_text(), output)
             self.assertEqual(summary.read_text(), output)
-        return output
+        return cast(str, output)
 
     def assert_redacted(self, text: str, mixed: bool = False) -> None:
         """Private source, job names and input names cannot cross publication."""
