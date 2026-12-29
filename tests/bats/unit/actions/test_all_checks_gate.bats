@@ -507,7 +507,55 @@ assert_cancellation_policy() {
 	assert_output --partial "All 1 other check(s) passed"
 }
 
+@test "all-checks-gate: cancelled-without-jobs ignores jobs an older attempt left unfinished" {
+	local shape jobs
+	# Attempt 2 was cancelled after setup passed, or before any job started.
+	for shape in setup-passed no-jobs; do
+		rm -rf "${FIXTURES:?}/1"
+		echo 0 >"$POLL_FILE"
+		jobs="$(job_ 11 setup 1 cancelled)"
+		poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled pull_request 2)" \
+			"$(run_ 2 CI .github/workflows/ci.yml completed success)"
+		poll 1 checks "$(check 11 'setup' completed cancelled github-actions 1)" \
+			"$(check 12 'setup' completed success github-actions 2)" \
+			"$(check 13 'test' completed skipped github-actions 2)"
+		if [[ "$shape" == setup-passed ]]; then
+			poll 1 checks "$(check 21 'setup' completed success github-actions 1)"
+			jobs+=$'\n'"$(job_ 21 setup 2 success)"
+		fi
+		poll 1 jobs "$(jq -cs '{total_count: length, jobs: .}' <<<"$jobs")"
+
+		run env CANCELLED_WITHOUT_JOBS=supersede bash "$SCRIPT"
+		assert_success
+
+		echo 0 >"$POLL_FILE"
+		run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "workflow run CI: cancelled (no unfinished job recorded). Re-run with gh run rerun 1"
+	done
+}
+
+@test "all-checks-gate: cancelled-without-jobs does not count an ignored unfinished job" {
+	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled)" \
+		"$(run_ 2 CI .github/workflows/ci.yml completed success)"
+	poll 1 checks "$(check 11 'advisory' completed cancelled github-actions 1)" \
+		"$(check 12 'advisory' completed success github-actions 2)" \
+		"$(check 13 'label-sync' completed success github-actions 2)"
+	export IGNORE_PATTERN='^advisory$'
+
+	run bash "$SCRIPT"
+	assert_success
+
+	run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "gh run rerun 1"
+}
+
 @test "all-checks-gate: rejects invalid cancelled-without-jobs before polling" {
+	run env CANCELLED_WITHOUT_JOBS="" bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "CANCELLED_WITHOUT_JOBS must be supersede or fail"
+
 	run env CANCELLED_WITHOUT_JOBS=$'typo\n::error::injected' bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "CANCELLED_WITHOUT_JOBS must be supersede or fail"

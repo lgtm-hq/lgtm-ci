@@ -25,7 +25,8 @@
 #     Known gap: skipped or absent jobs are not compared. If a cancelled
 #     run recorded no unfinished job (even if setup passed), the default
 #     can pass when a newer run only synced labels. CANCELLED_WITHOUT_JOBS=fail
-#     keeps that cancellation gated until the same run is re-run.
+#     keeps that cancellation gated until the same run is re-run. It looks at
+#     the current attempt only and does not count jobs in IGNORE_PATTERN.
 #     Any remaining run that concluded failure, cancelled, timed_out,
 #     startup_failure or action_required fails the gate even when it left no
 #     failed check run. Runs of the gate's own workflow file
@@ -275,6 +276,15 @@ readonly JQ_RUNS='
 	def unfinished_jobs($byrun):
 		[($byrun[.id | tostring] // [])[]
 			| select((.conclusion // "none") | ok | not) | .name] | unique;
+	# The strict policy needs evidence from the current attempt: a job that an
+	# older attempt left unfinished, or one that is ignored, says nothing about
+	# the work this attempt never started. Only retried runs carry .attempt.
+	def no_current_unfinished_job($byrun):
+		(.run_attempt // 1) as $current
+		| [($byrun[.id | tostring] // [])[]
+			| select((.attempt // $current) == $current)
+			| select(.name | ignored | not)
+			| select((.conclusion // "none") | ok | not)] == [];
 	def superseded_runs($byrun; $policy):
 		[candidate_runs | group_by(.path)[] as $group
 			| $group[] | select(.conclusion == "cancelled") as $old
@@ -284,8 +294,9 @@ readonly JQ_RUNS='
 			| ([$newer[] | ($byrun[.id | tostring] // [])[]
 				| select(.conclusion != "skipped") | .name] | unique) as $done
 			| select($done | length > 0)
+			| select($policy == "supersede"
+				or ($old | no_current_unfinished_job($byrun) | not))
 			| ($old | unfinished_jobs($byrun)) as $need
-			| select($policy == "supersede" or ($need | length) > 0)
 			| select(all($need[]; in_set($done)))
 			| $old.id | tostring];
 	def run_lists($runs; hint):
@@ -322,7 +333,7 @@ evaluate_snapshot() {
 		--arg pat "$IGNORE_PATTERN" "${JQ_CLEAN}${JQ_RUNS}"'
 		def is_self: . == $self or endswith(" / " + $self);
 		def cancellation_hint($byrun):
-			if $policy == "fail" and .conclusion == "cancelled" and unfinished_jobs($byrun) == []
+			if $policy == "fail" and .conclusion == "cancelled" and no_current_unfinished_job($byrun)
 			then " (no unfinished job recorded). Re-run with gh run rerun \(.id)"
 			else "" end;
 		($checks[0]

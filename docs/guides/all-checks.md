@@ -25,9 +25,11 @@ concluded `success`, `skipped` or `neutral`:
   only a successful setup job.
 
   Set `cancelled-without-jobs: fail` to keep those cancellations red, even
-  for a cancelled duplicate of a healthy run. Re-run the cancelled run
-  itself with `gh run rerun <run-id>` using the ID in the gate log or
-  summary. If the gate already finished, refresh it as described below.
+  for a cancelled duplicate of a healthy run. Only the latest attempt of the
+  cancelled run counts, and jobs matched by `ignore-checks` do not. Re-run
+  the cancelled run itself with `gh run rerun <run-id>` using the ID in the
+  gate log or summary. If the gate already finished, refresh it as described
+  below.
 
   To clear a run that failed only on infrastructure, re-run that run
   (`gh run rerun <run-id> --failed`): the re-run keeps the run ID and its
