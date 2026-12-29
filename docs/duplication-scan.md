@@ -240,9 +240,11 @@ error aborts reporting. Open issues refresh when membership changes or retained
 generated source needs redaction. The marked member section is replaced, and
 historical examples and input names are retained only while their source repository
 remains the current public example; otherwise they are regenerated or removed.
-Web-edited CRLF bodies compare identically. When all members are public,
-updates and reopens refresh only the repository count in scanner-style titles.
-They preserve edits to the subject.
+Web-edited CRLF bodies compare identically. Updates and reopens replace a
+scanner-style title when its subject matches an old member's job, file stem or
+catalog entry. This clears the old name before the member leaves the issue.
+When all members are public, other edited subjects keep their wording and only
+the repository count changes.
 Catalog matches use "adopt … from lgtm-ci" and singular "1 repo" wording.
 Privacy cleanup also applies to every matched closed or rejected issue and any
 duplicate matches, preserving their state and rejection decision.

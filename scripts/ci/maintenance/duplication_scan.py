@@ -61,8 +61,9 @@ from duplication_sources import (  # noqa: E402  # pylint: disable=wrong-import-
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = "lgtm-hq/lgtm-ci"
 MAX_BLOB = 256 * 1024
+REPOSITORY_NAME = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+(?![\w./-])")
 MEMBER_ROW = re.compile(
-    r"`([^`\r\n]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
+    r"`([\w.-]+/[\w.-]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
 )
 PRIVATE_COUNT = re.compile(r"^- (\d+) files? in private repositories\r?$", re.MULTILINE)
 GENERATED_TITLE = re.compile(
@@ -500,7 +501,7 @@ def refreshed_title(existing: str, generated: str, body: str = "") -> str:
     """Keep edited subjects, except when restoring a redacted placeholder."""
     old = GENERATED_TITLE.fullmatch(existing)
     current = GENERATED_TITLE.fullmatch(generated)
-    if not existing:
+    if not existing or (old and (old[1] or old[2]) in title_subjects(body)):
         return generated
     if old and (old[1] or old[2]) == "shared CI logic" and body:
         hidden_catalog = old[2] and not catalog_block(body)
@@ -514,9 +515,9 @@ def catalog_block(body: str) -> re.Match[str] | None:
     section = member_section(body)
     if not section:
         return None
-    example = PUBLIC_EXAMPLE.search(body)
-    end = example.start() if example else len(body)
-    return CATALOG_BLOCK.search(body, body.index(section) + len(section), end)
+    start = body.index(section) + len(section)
+    example = PUBLIC_EXAMPLE.search(body, start)
+    return CATALOG_BLOCK.search(body, start, example.start() if example else len(body))
 
 
 def refresh_members(existing: str, generated: str) -> str:
@@ -551,16 +552,19 @@ def refresh_public_source(
     replacement_inputs = current_inputs.group() if current_inputs else ""
     pieces: list[str] = []
     cursor = 0
+    verified = False
     for old in PUBLIC_EXAMPLE.finditer(existing):
         prefix = existing[cursor : old.start()]
-        if old["repository"].casefold() in public:
+        verified = old["repository"].casefold() in public
+        if verified:
             pieces.extend((prefix, old.group()))
         else:
             pieces.append(INPUT_NAMES.sub(lambda _: replacement_inputs, prefix))
             pieces.append(new.group() if new else "")
         cursor = old.end()
-    # A trailing input line without a following example has no verified origin.
-    pieces.append(INPUT_NAMES.sub("", existing[cursor:]))
+    # An input note after a verified example can be a maintainer's own text.
+    tail = existing[cursor:]
+    pieces.append(tail if verified else INPUT_NAMES.sub("", tail))
     return "".join(pieces)
 
 
@@ -731,15 +735,21 @@ def redact_members(section: str, public: set[str]) -> str:
     previous = 0
     kept = []
     newline = "\r\n" if "\r\n" in section else "\n"
+    owners = {name.partition("/")[0] for name in public | {TARGET}}
+    owners.update(
+        row[1].casefold().partition("/")[0] for row in MEMBER_ROW.finditer(section)
+    )
     for line in section.replace("\r\n", "\n").split("\n"):
-        unverified = {
-            (row[1].casefold(), row[2])
-            for row in MEMBER_ROW.finditer(line)
-            if row[1].casefold() not in public
-        }
+        row = MEMBER_ROW.search(line)
         count = PRIVATE_COUNT.fullmatch(line)
-        if unverified:
-            hidden.update(unverified)
+        if row and row[1].casefold() not in public:
+            hidden.add((row[1].casefold(), row[2]))
+        elif any(
+            name.partition("/")[0] in owners and name not in public
+            for name in REPOSITORY_NAME.findall(line.casefold())
+        ):
+            # A handwritten row may have no usable file path for deduplication.
+            hidden.add((line, ""))
         elif count:
             previous += int(count[1])
         else:
@@ -769,18 +779,25 @@ def redact_historical_body(
     return refreshed
 
 
+def title_subjects(body: str) -> set[str]:
+    """Recognize generated subjects before their backing rows are replaced."""
+    subjects = set()
+    for row in MEMBER_ROW.finditer(member_section(body)):
+        subjects.add(Path(row[2]).stem)
+        if row[3]:
+            subjects.add(row[3])
+    catalog = catalog_block(body)
+    if catalog:
+        subjects.update(re.findall(r"^- `([^`\r\n]*)`", catalog.group(), re.MULTILINE))
+    return subjects
+
+
 def redact_historical_title(title: str, body: str) -> str:
     """Keep generated subjects only when backed by the sanitized public rows."""
     match = GENERATED_TITLE.fullmatch(title)
     if not match:
         return title
-    subjects = {
-        row[3] or Path(row[2]).stem for row in MEMBER_ROW.finditer(member_section(body))
-    }
-    catalog = catalog_block(body)
-    if catalog:
-        subjects.update(re.findall(r"^- `([^`\r\n]*)`", catalog.group(), re.MULTILINE))
-    if (match[1] or match[2]) in subjects:
+    if (match[1] or match[2]) in title_subjects(body):
         return title
     start, end = match.span(1 if match[1] else 2)
     return title[:start] + "shared CI logic" + title[end:]

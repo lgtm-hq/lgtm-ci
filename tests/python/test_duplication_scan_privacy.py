@@ -327,3 +327,74 @@ def test_readiness_permission_message(capsys: pytest.CaptureFixture[str]) -> Non
         assert_that(scan.cli()).is_equal_to(1)
     error = capsys.readouterr().err
     assert_that(error).contains("permissions must be a read-only mapping")
+
+
+def test_generated_title_tracks_departing_member() -> None:
+    """A former member can turn private after its last row has disappeared."""
+    alpha, beta, gamma = (workflow(name, False) for name in ("alpha", "beta", "gamma"))
+    public = {alpha.repository, beta.repository, gamma.repository}
+    api = FakeGitHub()
+    for members, verified in (
+        ([HIDDEN, workflow("another", True)], public),
+        ([HIDDEN, alpha], public),
+        ([beta, gamma], public),
+        ([beta, gamma], public - {alpha.repository}),
+    ):
+        groups = model.clusters(members, [], 0.8)
+        findings = scan.publication_findings(groups, verified, 0.8)
+        scan.reconcile(
+            api, findings, dry_run=False, cap=5, public_repositories=verified
+        )
+        assert_that(api.issues).is_length(1)
+        if alpha in members:
+            assert_that(api.issues[0]["title"]).contains(alpha.job)
+            assert_that(api.issues[0]["body"]).does_not_contain("Public example from")
+    assert_that(json.dumps(api.issues)).does_not_contain("alpha")
+    assert_that(api.issues[0]["title"]).contains(beta.job)
+
+
+def test_public_member_annotation() -> None:
+    """A note with a key and value is not a second repository."""
+    _, body = model.render(([VISIBLE], [], 1.0), 0.8)
+    body = body.replace("visible-job`)", "visible-job`) sets `shell`: `bash`")
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).is_equal_to(body)
+
+
+def test_input_note_after_public_example() -> None:
+    """Keep a trailing note while its example is verified public."""
+    _, body = model.render(([VISIBLE], [], 1.0), 0.8)
+    body += "\nAction input names: owner note"
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).is_equal_to(body)
+    hidden = scan.redact_historical_body(body, set(), "")
+    assert_that(hidden).does_not_contain("owner note")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "**org/hidden-repo**",
+        "~~org/hidden-repo~~",
+        "[org/hidden-repo](#note)",
+        "org/hidden-repo",
+        "`org/hidden-repo`",
+    ],
+)
+def test_rewritten_member(name: str) -> None:
+    """A rewritten repository name still counts even without the original markup."""
+    _, body = model.render(([VISIBLE], [], 1.0), 0.8)
+    row = f"- {name} → hidden-path\n"
+    body = body.replace(model.MEMBERS_END, row + model.MEMBERS_END)
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain("hidden-")
+    assert_that(cleaned).contains(COUNT, VISIBLE.repository)
+
+
+def test_catalog_after_earlier_example() -> None:
+    """Only an example below the members can end the generated catalog search."""
+    _, body = model.render(([VISIBLE], [CATALOG], 1.0), 0.8)
+    example = f"Public example from `{VISIBLE.repository}`:\n\n```\nfirst\n```\n"
+    cleaned = scan.redact_historical_body(example + body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain(CATALOG.reference)
+    assert_that(cleaned).contains(example, VISIBLE.source)
