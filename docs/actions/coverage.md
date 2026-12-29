@@ -76,8 +76,8 @@ key is read from its rows: `{"a.js": {"lines": {"total": 10, "covered": 8}}}`
 is 80%.
 
 LCOV has no statement data, so the statements row is `n/a` for LCOV input
-(it used to repeat the line percentage). The other formats are unchanged:
-Cobertura and coverage.py JSON show the rows they showed before.
+(it used to repeat the line percentage). For coverage.py JSON, the summary
+shows the branch percentage when measured and `n/a` otherwise.
 
 Unreadable reports (#1692): every input, and the merged report, is judged
 whole by the same check as the coverage comment (`coverage_report_readable`
@@ -194,21 +194,38 @@ Precedence and rules:
 
 What each report format measures:
 
-| Report                           | Lines                | Branches                                    | Functions               | Statements           |
-| -------------------------------- | -------------------- | ------------------------------------------- | ----------------------- | -------------------- |
-| Istanbul `coverage-summary.json` | Yes                  | Yes                                         | Yes                     | Yes                  |
-| Istanbul per-file report         | If an entry holds it | If an entry holds it                        | If an entry holds it    | If an entry holds it |
-| coverage.py JSON                 | Yes                  | Only with `totals.percent_covered_branches` | No                      | No                   |
-| Cobertura XML                    | Yes                  | When the root has a `branch-rate`           | No                      | No                   |
-| LCOV                             | Yes                  | When it has `BRF`/`BRH` totals              | When it has `FNF`/`FNH` | No                   |
-| `{"coverage": n}`                | Yes                  | No                                          | No                      | No                   |
+| Report                           | Lines                | Branches                           | Functions               | Statements           |
+| -------------------------------- | -------------------- | ---------------------------------- | ----------------------- | -------------------- |
+| Istanbul `coverage-summary.json` | Yes                  | Yes                                | Yes                     | Yes                  |
+| Istanbul per-file report         | If an entry holds it | If an entry holds it               | If an entry holds it    | If an entry holds it |
+| coverage.py JSON                 | Yes                  | With a branch percentage or counts | No                      | No                   |
+| Cobertura XML                    | Yes                  | When the root has a `branch-rate`  | No                      | No                   |
+| LCOV                             | Yes                  | When it has `BRF`/`BRH` totals     | When it has `FNF`/`FNH` | No                   |
+| `{"coverage": n}`                | Yes                  | No                                 | No                      | No                   |
 
 Istanbul's blank metric (`"pct": "Unknown"`, an empty coverage map) is not
-measured. Which branch key coverage.py 7.x writes is tracked in #1719: until
-that is settled, a branch threshold on a coverage.py JSON report without
-`percent_covered_branches` is unavailable, so gate Python branch coverage
-through `coverage-format: xml` or `lcov`, or leave it to coverage.py's own
-`fail_under`.
+measured.
+
+### Release note for Python branch coverage (#1719)
+
+The **Branches** cell in the coverage comment now shows the branch rate.
+In the example with 14 of 20 branches covered, it changes from 87% to 70%.
+Without branch data it changes from 87% to `n/a`, and pytest results omit
+`coverage.branches`. The badge and combined coverage floor still use
+`totals.percent_covered`.
+
+Callers that set `coverage-threshold-branches` in the Python test workflow
+or `threshold-branches` in the coverage workflow or action can now meet a
+threshold previously reported as unavailable. The standalone comment also
+checks its branch target (70% by default) against the branch rate, so a
+previous pass can become a failure or vice versa. A report without branch
+data still fails an explicitly enforced branch threshold.
+
+The readers use `totals.percent_branches_covered`, then the legacy
+`totals.percent_covered_branches`. If neither is present, they calculate
+`100 * covered_branches / num_branches`. Code without any branch counts as
+100%, as in coverage.py 7.18. Unreadable percentages, percentages that contradict the counts, and counts without
+a usable rate make the report unreadable.
 
 ## generate-coverage-badge
 

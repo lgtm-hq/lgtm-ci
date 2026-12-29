@@ -10,9 +10,10 @@ its ``<!-- lgtm-ci:validation -->`` line, which the poster writes (#1680).
 A passing case shows the migration kept the default output byte for byte.
 The ``coverage-*`` format cases and ``playwright-suites`` were rendered by
 the renderers as they were before #1692 tightened the report parsers; the
-two LCOV cases alone have since changed their statements row to ``n/a``,
+two LCOV cases have since changed their statements row to ``n/a``,
 because LCOV holds no statement data and the row used to repeat the line
-percentage (#1776).
+percentage (#1776). The coverage.py branch cells now show the branch rate
+or ``n/a`` where they used to repeat the overall percentage (#1719).
 The ``coverage-enforced-*`` and ``test-summary-*threshold*`` cases are new
 with #1775: the thresholds the run's coverage gate enforced (omitted, an
 explicit zero, the single line threshold, the Python lane's 80%, all four,
@@ -89,8 +90,7 @@ _PLAYWRIGHT_MIXED = json.loads(
 PLAYWRIGHT_SUITES = json.dumps(
     {key: value for key, value in _PLAYWRIGHT_MIXED.items() if key != "stats"},
 )
-#: coverage.py 7.x JSON totals, with and without branch measurement. Neither
-#: writes percent_covered_branches: the branch row shows percent_covered.
+#: coverage.py JSON totals with and without a measured branch percentage.
 COVERAGE_PY_TOTALS = (
     '"covered_lines":90,"num_statements":100,"percent_covered":86.66666666666667,'
     '"percent_covered_display":"87","missing_lines":10,"excluded_lines":0'
@@ -510,6 +510,16 @@ def test_renderer_output_unchanged_for_normal_input(case: Case, tmp_path: Path) 
     """The renderer writes the same comment as before the sanitiser, byte for byte."""
     expected = (GOLDEN_DIR / f"{case.name}.txt").read_text(encoding="utf-8")
     assert_that(render(case, PROJECT_ROOT, tmp_path)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("name", "cell"),
+    [("coverage-py-branches", "🟢 70%"), ("coverage-py-lines", "n/a")],
+)
+def test_python_branch_cell(name: str, cell: str) -> None:
+    """The branch row never repeats the overall 87% (#1719)."""
+    body = (GOLDEN_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    assert_that(body.splitlines()).contains(f"| **Branches** | {cell} | 70% |")
 
 
 STATEMENTS_ROW = re.compile(

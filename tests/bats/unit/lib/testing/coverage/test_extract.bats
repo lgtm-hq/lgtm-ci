@@ -735,7 +735,7 @@ json_details() {
 @test "extract: coverage.py JSON percentages must be numbers from 0 to 100 (#1692)" {
 	local meta='"meta":{"version":"7.6.1"}'
 	json_details "{${meta},\"totals\":{\"percent_covered\":null}}"
-	assert_line "lines=invalid branches=0 functions=0 statements=0"
+	assert_line "lines=invalid branches=n/a functions=0 statements=0"
 	assert_line "invalid"
 	assert_line "rc=1"
 	json_details "{${meta},\"totals\":{\"percent_covered\":80,\"percent_covered_branches\":null}}"
@@ -937,6 +937,15 @@ fixture_details() {
 	assert_success
 }
 
+@test "extract_coverage_details: real coverage.py reports measure 50% branches and keep the overall percentage (#1719)" {
+	local version
+	for version in 7.18 7.4.0 7.10.0 7.11.0 7.18.1; do
+		fixture_details "coverage/coverage-py-branches-${version}.json"
+		assert_line --regexp '^lines=71\.42857142857143 branches=50(\.0)? functions=0 statements=0$'
+		assert_line "percent=71.42857142857143 rc=0"
+	done
+}
+
 @test "extract_coverage_details: a Vitest coverage-summary.json yields its four real percentages (#1776)" {
 	# Detected (no format given), and under each label a caller can declare.
 	local format
@@ -1026,18 +1035,18 @@ fixture_details() {
 	# plain json to detection, and the details read 0.
 	fixture_details pytest/coverage-standard.json
 	assert_line "reader=coverage-py"
-	assert_line "lines=85.5 branches=0 functions=0 statements=0"
+	assert_line "lines=85.5 branches=84 functions=0 statements=0"
 	assert_line "percent=85.5 rc=0"
 	fixture_details coverage/coverage-py-pretty.json
 	assert_line "reader=coverage-py"
-	assert_line --regexp '^lines=75(\.0)? branches=0 functions=0 statements=0$'
+	assert_line --regexp '^lines=75(\.0)? branches=n/a functions=0 statements=0$'
 	fixture_details pytest/coverage-standard.json json
 	assert_line "reader=coverage-py"
-	assert_line "lines=85.5 branches=0 functions=0 statements=0"
-	# coverage.py with its meta object reads as before.
+	assert_line "lines=85.5 branches=84 functions=0 statements=0"
+	# The report with a meta object covers both branches.
 	fixture_details coverage/coverage.json
 	assert_line "reader=coverage-py"
-	assert_line --regexp '^lines=80(\.0)? branches=0 functions=0 statements=0$'
+	assert_line --regexp '^lines=80(\.0)? branches=100 functions=0 statements=0$'
 	# A real 0% is a percentage.
 	fixture_details pytest/coverage-0.json
 	assert_line --regexp '^percent=0(\.0)? rc=0$'
