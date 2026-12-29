@@ -740,7 +740,7 @@ egress_preset_own_endpoints() {
 			index.crates.io:443
 		;;
 	runner-governor)
-		# Installer + CLI backend from v0.5.3; audit dispatch still required.
+		# CLI download, and the one host its login and usage commands call.
 		egress_preset_own_endpoints github-minimal
 		printf '%s\n' \
 			clireleases.blacksmith.sh:443 \

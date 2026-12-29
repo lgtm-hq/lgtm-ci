@@ -48,6 +48,13 @@ fi
 
 log_info "Current version: $CURRENT_VERSION"
 
+# The analysis reads a range it cannot list as "none" (#2064).
+if ! git rev-list --count "${FROM_REF:+${FROM_REF}..}${TO_REF}" >/dev/null; then
+	log_error "Could not read the commits from '${FROM_REF:-beginning}' to '$TO_REF'; no version was calculated." \
+		"Check that the checkout has the full history (fetch-depth: 0), then re-run all jobs"
+	exit 1
+fi
+
 # Analyze commits
 BUMP_TYPE=$(analyze_commits_for_bump "$FROM_REF" "$TO_REF")
 log_info "Detected bump type: $BUMP_TYPE"

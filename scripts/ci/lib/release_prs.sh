@@ -471,8 +471,9 @@ rs_same_release_path() {
 	caller="$(rs_local_git cat-file blob "$head:$path")" || return 1
 	target="$(awk '
 		# An escaped or commented expression is refused too: inside a block
-		# scalar a comment is text, and YAML decodes escapes.
-		jobs && (/\\[uUx]/ || /#.*\$\{\{/) { bad=1 }
+		# scalar a comment is text, and YAML decodes escapes. An escaped line
+		# break (a backslash at the end) can split one over two lines.
+		jobs && (/\\[uUx]/ || /\\[[:space:]]*$/ || /#.*\$\{\{/) { bad=1 }
 		/^[[:space:]]*(#|$)/ { next }
 		/^jobs: *$/ { jobs++; next }
 		!jobs { next }

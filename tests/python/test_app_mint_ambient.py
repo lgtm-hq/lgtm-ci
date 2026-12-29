@@ -18,6 +18,7 @@ import pytest
 import yaml
 from assertpy import assert_that
 from tooling_app_tree import ROOT, VALIDATOR, is_mint, pinned, workflow_files
+from workflow_fixtures import workflow_document
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 MINT = "actions/create-github-app-token"
@@ -28,7 +29,7 @@ Workflow = dict[str, Any]
 
 def read(name: str) -> Workflow:
     """Parse one real workflow, with its ``on`` key as text."""
-    loaded = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    loaded = workflow_document((WORKFLOWS / name).read_text(encoding="utf-8"))
     # PyYAML reads the bare `on` key as the boolean True.
     return {"on" if key is True else key: value for key, value in loaded.items()}
 
@@ -73,7 +74,10 @@ def fixture_check(validator: ModuleType, repository: Path) -> Check:
 
     def run(name: str, document: Workflow) -> str:
         path = repository / ".github" / "workflows" / name
-        path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        dumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+        path.write_text(
+            yaml.dump(document, Dumper=dumper, sort_keys=False), encoding="utf-8"
+        )
         checked = validator.WorkflowCheck(path)
         validator.app_mints.check_app_mints(checked)
         return "\n".join(finding.render() for finding in checked.findings)

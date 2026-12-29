@@ -102,6 +102,11 @@ jobs:
       job-name: "🐍 Python Tests"
       test-path: tests/python
       extras: test
+      # 3.14, not the reusable's default 3.12: coverage traces the pure Python
+      # JSON encoder of older versions step by step, which made some tests over
+      # 40 times slower (#2089). Four workers come from `addopts` in
+      # pyproject.toml. python-tests-oldest covers the oldest supported version.
+      python-version: "3.14"
       # Floor over scripts/ci ([tool.coverage] in pyproject.toml): combined
       # line and branch coverage of every Python file under scripts/ci except
       # the `omit` list there (8 files, not measured yet; the list only
@@ -114,6 +119,22 @@ jobs:
       coverage: true
       coverage-threshold: 80
       upload-coverage: true
+      publish-test-summary: false
+
+  # The oldest version in `requires-python`, without coverage: python-tests
+  # above measures on a newer one (#2089).
+  python-tests-oldest:
+    uses: ./.github/workflows/reusable-test-python.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      job-name: "🐍 Python 3.11 Tests"
+      test-path: tests/python
+      extras: test
+      python-version: "3.11"
+      artifact-prefix: python_oldest
       publish-test-summary: false
 
   caller-permissions:
@@ -251,7 +272,7 @@ jobs:
 
   notify-failure:
     # yamllint disable-line rule:line-length
-    needs: [quality, shell-tests, python-tests, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, inline-shell, test-standard, source-standard]
+    needs: [quality, shell-tests, python-tests, python-tests-oldest, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, inline-shell, test-standard, source-standard]
     if: failure() && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/reusable-main-failure-notifier.yml
     with:

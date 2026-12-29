@@ -839,6 +839,10 @@ jobs:
           CURRENT_VERSION: ${{ steps.version.outputs.version }}
           PREVIOUS_VERSION: ${{ steps.previous-version.outputs.version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
+          # An existing tag on a commit that releases another version fails
+          # (#2064). No commit can confirm or refute the version input.
+          VERSION_SOURCE: ${{ inputs.version != '' && 'input' || inputs.version-source }}
+          VERSION_FILE: ${{ inputs.version-file }}
         run: .lgtm-ci-tooling/scripts/ci/release/check-version-unchanged.sh
       - name: Configure git with app token
         # yamllint disable-line rule:line-length

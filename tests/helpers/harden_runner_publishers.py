@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from workflow_fixtures import workflow_document
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -377,7 +377,7 @@ def _text(value: Any) -> str:
 
 def load(path: Path) -> dict[str, Any]:
     """Parse one YAML file; an empty file is an empty mapping."""
-    return yaml.safe_load(_read(path)) or {}
+    return workflow_document(_read(path)) or {}
 
 
 @functools.cache

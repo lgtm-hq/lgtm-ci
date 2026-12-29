@@ -1,7 +1,6 @@
 {
-  "verified": false,
-  "blacksmith_total_path": null,
-  "blacksmith_minutes_per_unit": null,
-  "github_sku_multipliers": null,
-  "evidence": null
+  "verified": true,
+  "blacksmith_total_path": ["summary", "billing_minutes"],
+  "blacksmith_units_per_free_minute": 2,
+  "evidence": "Checked 2026-12-29 with CLI 0.7.248. 'blacksmith usage --help': a 2-vCPU Linux job running one minute records 2 billable minutes; billing_minutes is that after the platform rate (macOS 6.67, Windows 2, ARM 0.625, x64 Linux 1). https://docs.blacksmith.sh/blacksmith-runners/overview.md: 3000 free x64 2 vCPU minutes a month; 10 minutes on 4 vCPU use 20 of them. So 3000 free minutes are 6000 billing_minutes. The ARM, Windows and macOS examples on that page give the same factor 2. Derived from documentation, not from a dashboard reading."
 }
