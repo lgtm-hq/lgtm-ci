@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Offline tests of the runner governor; every reading here is made up."""
 
+import io
 import json
 import os
 import subprocess
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -19,6 +20,11 @@ BLACKSMITH = "blacksmith-2vcpu-ubuntu-2604"
 GITHUB = "ubuntu-26.04"
 NOW = datetime(2026, 12, 29, 10, 17, 3, tzinfo=timezone.utc)
 TOKEN = "synthetic-id|synthetic-secret"
+PERIOD = {
+    "start": "2026-12-01T00:00:00+00:00",
+    "resets_at": "2027-01-01T00:00:00+00:00",
+}
+WINDOW = ("2026-12-01T00:00:00Z", "2026-12-29T10:17:03Z")
 
 
 def limits(**changes: Any) -> dict[str, Any]:
@@ -32,14 +38,15 @@ def limits(**changes: Any) -> dict[str, Any]:
         # The words of the real answer do not contain "block".
         "on_limit": "Fails new GitHub Actions jobs on Blacksmith runners.",
         "usage": [{"spent_usd": 0, "blocked": False}],
+        "period": PERIOD,
     }
     return {"limits": [{**limit, **changes}]}
 
 
-def usage(units: Any, jobs: Any = 5, start: str = "2026-12-01") -> dict[str, Any]:
-    """Return a month's usage in the CLI's shape."""
+def usage(units: Any, jobs: Any = 5, **window: str) -> dict[str, Any]:
+    """Return a period's usage in the CLI's shape."""
     return {
-        "window": {"start": f"{start}T00:00:00Z"},
+        "window": {"start": WINDOW[0], "end": WINDOW[1], **window},
         "summary": {"jobs": jobs, "billing_minutes": units},
     }
 
@@ -121,7 +128,7 @@ def test_contract_matches_every_documented_free_minute_example(
     contract = json.loads(governor.CONTRACT.read_text())
     answer = usage(minutes * vcpus * platform_rate)
 
-    used = governor.free_minutes_used(answer, contract, "2026-12-01")
+    used = governor.free_minutes_used(answer, contract, WINDOW)
 
     assert_that(used).is_close_to(documented, 0.001)
 
@@ -152,17 +159,44 @@ def test_runner_follows_the_free_minutes(
     runner, _ = governor.decide(world.blacksmith, env, NOW)
 
     assert_that(runner).is_equal_to(expected)
+    assert_that(world.asked).is_equal_to(
+        [
+            ("limits", "--group", "runners"),
+            ("--start-time", WINDOW[0], "--end-time", WINDOW[1]),
+        ],
+    )
+
+
+def test_usage_is_asked_for_blacksmiths_own_period_in_utc(
+    governor: ModuleType,
+    world: World,
+) -> None:
+    """The period comes from the limits answer, whatever zone each time names."""
+    world.limits = limits(
+        period={
+            "start": "2026-12-15T02:00:00+02:00",
+            "resets_at": "2027-01-15T00:00:00Z",
+        },
+    )
+    world.usage = usage(2, start="2026-12-15T00:00:00Z")
+    local = NOW.astimezone(timezone(timedelta(hours=-5)))
+
+    runner, _ = governor.decide(world.blacksmith, {}, local)
+
+    assert_that(runner).is_equal_to(BLACKSMITH)
     assert_that(world.asked[1]).is_equal_to(
-        ("--start-time", "2026-12-01T00:00:00Z", "--end-time", "2026-12-29T10:17:03Z"),
+        ("--start-time", "2026-12-15T00:00:00Z", "--end-time", WINDOW[1]),
     )
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        {"set": False, "limit_usd": None},
+        {"set": False},
+        {"set": "a private value"},
         {"limit_usd": 5},
         {"limit_usd": None},
+        {"limit_usd": False},
         {"enforced": False},
         {"enforced": None},
         {"action": "notify"},
@@ -174,15 +208,20 @@ def test_runner_follows_the_free_minutes(
 def test_possible_cost_leaves_blacksmith_even_without_usage(
     governor: ModuleType,
     world: World,
+    capsys: pytest.CaptureFixture[str],
     change: dict[str, Any],
 ) -> None:
-    """Without a $0 blocking limit, or with it reached, GitHub is chosen."""
-    world.variable["value"] = BLACKSMITH
+    """Without a $0 blocking limit, or with it reached, GitHub is chosen.
+
+    Also when somebody opened the variable to every repository.
+    """
+    world.variable = {"value": BLACKSMITH, "visibility": "all"}
     world.limits = limits(**change)
     world.usage = governor.GovernorError("usage unavailable")
 
     assert_that(governor.main(["--dry-run", "false"])).is_equal_to(0)
     assert_that(world.writes).is_equal_to([("PATCH", {"value": GITHUB})])
+    assert_that(capsys.readouterr().out).does_not_contain("private value")
 
 
 @pytest.mark.parametrize(
@@ -195,6 +234,13 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("limits", {"limits": [{"group": "proof"}]}),
         ("limits", limits(usage=[None])),
         ("limits", limits(usage=[{"blocked": False}])),
+        ("limits", limits(usage=[{"spent_usd": 0}])),
+        ("limits", limits(usage=[])),
+        ("limits", limits(usage=None)),
+        ("limits", limits(usage=5)),
+        ("limits", limits(period=None)),
+        ("limits", limits(period={**PERIOD, "start": "soon"})),
+        ("limits", limits(period={**PERIOD, "resets_at": "2026-12-02T00:00:00Z"})),
         ("usage", None),
         ("usage", {}),
         ("usage", usage(None)),
@@ -204,9 +250,11 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("usage", usage(float("inf"))),
         ("usage", usage("12")),
         # What the CLI prints when its backend leaves the fields out.
-        ("usage", {"window": {"start": ""}, "summary": usage(0, 0)["summary"]}),
+        ("usage", usage(0, 0, start="", end="")),
         ("usage", usage(0, jobs=3)),
-        ("usage", usage(10, start="2026-11-01")),
+        ("usage", usage(10, start="2026-11-01T00:00:00Z")),
+        ("usage", usage(10, start="2026-12-01T23:59:59Z")),
+        ("usage", usage(10, end="2026-12-02T00:00:00Z")),
     ],
 )
 def test_implausible_reading_changes_nothing(
@@ -254,7 +302,7 @@ def test_dry_run_only_prints(
 
     assert_that(governor.main(arguments)).is_equal_to(0)
     assert_that(world.writes).is_empty()
-    assert_that(summary.read_text()).contains(f"Would switch {GITHUB} to {BLACKSMITH}")
+    assert_that(summary.read_text()).contains(f"Would switch to {BLACKSMITH}")
 
 
 def test_live_switch_sends_only_the_value_and_a_repeat_writes_nothing(
@@ -276,7 +324,7 @@ def test_variable_open_to_every_repository_is_refused(
     world: World,
     variable: Any,
 ) -> None:
-    """Only a variable with selected repositories is ever written."""
+    """Blacksmith is chosen only for selected repositories."""
     world.variable = variable
 
     assert_that(governor.main(["--dry-run", "false"])).is_equal_to(1)
@@ -337,7 +385,9 @@ def test_cli_gets_the_token_on_stdin_only(
     assert_that(query).is_equal_to(
         ["blacksmith", "usage", "limits", "--format", "json"]
     )
+    assert_that(login[-2:]).is_equal_to(["--organization", governor.ORG])
     for command, options in calls:
+        assert_that(options["capture_output"]).is_true()
         assert_that(" ".join(command)).does_not_contain(TOKEN)
         assert_that(options["env"]).does_not_contain_key("BLACKSMITH_ORG_TOKEN")
         assert_that(options["env"]).does_not_contain_key("GH_TOKEN")
@@ -384,6 +434,7 @@ def test_github_errors_are_redacted_and_redirects_refused(
         raise error(b"synthetic-secret")
 
     opener = SimpleNamespace(open=fail)
+    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
     monkeypatch.setattr(governor.urllib.request, "build_opener", lambda _: opener)
     with pytest.raises(governor.GovernorError) as caught:
         governor.github("PATCH", {"value": GITHUB})
@@ -391,6 +442,40 @@ def test_github_errors_are_redacted_and_redirects_refused(
     assert_that(str(caught.value)).does_not_contain("synthetic-secret")
     redirect = governor.NoRedirect().redirect_request(None, None, 302, "", {}, "x")
     assert_that(redirect).is_none()
+
+
+def test_the_write_is_a_json_request_without_redirects(
+    governor: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One PATCH of the value, sent as JSON through the opener that refuses them."""
+    sent: list[Any] = []
+
+    def build(handler: Any) -> Any:
+        """Record the handler and stand in for the opener."""
+        sent.append(handler)
+
+        def open_url(request: Any, timeout: int) -> Any:
+            """Record the request and answer like GitHub does: empty."""
+            sent.extend((request, timeout))
+            return io.BytesIO(b"")
+
+        return SimpleNamespace(open=open_url)
+
+    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
+    monkeypatch.setattr(governor.urllib.request, "build_opener", build)
+
+    assert_that(governor.github("PATCH", {"value": GITHUB})).is_none()
+
+    handler, request = sent[0], sent[1]
+    assert_that(handler).is_instance_of(governor.NoRedirect)
+    assert_that(request.get_method()).is_equal_to("PATCH")
+    assert_that(json.loads(request.data)).is_equal_to({"value": GITHUB})
+    assert_that(request.get_header("Content-type")).is_equal_to("application/json")
+
+    monkeypatch.delenv("GH_TOKEN")
+    with pytest.raises(governor.GovernorError, match="GH_TOKEN"):
+        governor.github()
 
 
 def test_workflow_contract() -> None:

@@ -7,18 +7,18 @@ hour `runner-governor.yml` sets one value, the organisation variable
 
 1. Blacksmith has no $0 spend limit that blocks new jobs, or that limit is
    reached: `ubuntu-26.04`.
-2. Fewer than 2,700 of the 3,000 free Blacksmith minutes are used this calendar
-   month (UTC): `blacksmith-2vcpu-ubuntu-2604`.
+2. Fewer than 2,700 of the 3,000 free Blacksmith minutes are used in the billing
+   period that Blacksmith's limit names: `blacksmith-2vcpu-ubuntu-2604`.
 3. Otherwise: `ubuntu-26.04`.
 
-A new month starts at zero, so the first run of the month switches back. The
+A new period starts at zero, so its first run switches back. The
 governor itself always runs on GitHub's runner. It does not read GitHub's
 usage: GitHub is the last choice either way.
 
-## Why it cannot cost money
+## What keeps it free
 
 Two limits outside this code do that; the governor only avoids running into
-them.
+them. It checks the Blacksmith limit on every run and never the GitHub budget.
 
 - **Blacksmith:** with a $0 GitHub Actions limit set to **Block new work**,
   "you're never charged for runner minutes"
@@ -52,9 +52,12 @@ GitHub can delay scheduled runs, so lower the budget if jobs hit the limit.
 ## Failed or implausible readings
 
 These fail the run and write nothing: a failed command, a missing spend limit
-entry, a number that is negative or not a number, usage for another month, or
+entry, a number that is negative or not a number, usage for another period, or
 jobs without minutes. The last two matter because the Blacksmith CLI prints `0`
 for a field its server leaves out.
+
+The way back to GitHub needs less: it also works when somebody made the variable
+visible to all repositories, which stops a switch to Blacksmith.
 
 If the governor stays broken while Blacksmith is selected, the $0 limit still
 prevents charges; the cost is failed jobs. A limit that somebody removes is
@@ -97,8 +100,9 @@ In GitHub Actions:
 | Optional, on lgtm-ci  | `LGTM_CI_RUNNER_BLACKSMITH_LABEL` | Another Blacksmith label; larger ones use more |
 
 The App needs one permission, organisation **Variables: read and write**, and an
-installation on lgtm-ci. It no longer needs Administration or access to other
-repositories.
+installation on lgtm-ci. Remove Administration and access to other repositories
+from an App made for an older version. `LGTM_CI_RUNNER_MODE` and other settings
+that are not in the table have no effect any more: delete them.
 
 The selected repositories of `LGTM_CI_RUNNER` are the opt-in list. An
 administrator owns it; the governor sends only the value and refuses a variable
@@ -113,13 +117,15 @@ credentials, so opt in only repositories whose secrets Blacksmith may handle.
 2. Run **Maintenance - Runner Governor** by hand. Until the variable is `true`,
    every run is a dry run: it prints the minutes, the reason and the switch it
    would make, and changes nothing.
-3. Compare the minutes with the Blacksmith usage page for this month. If the
+3. Compare the minutes with the Blacksmith usage page for this period, once some
+   jobs have run there: 0 against 0 proves nothing about the unit. If the
    run says there is no $0 limit although you set one, stop: compare
    `blacksmith usage limits --group runners` with what `paid_use_risk` reads.
 4. Set `LGTM_CI_RUNNER_GOVERNOR_ENABLED` to `true`.
 
 lgtm-ci is public, so everybody can read the used minutes in the run's log and
-summary. No repository names, amounts or raw answers are printed.
+summary. No repository names, amounts or raw answers are printed, nor the value
+the variable had.
 
 ## Switch off
 

@@ -60,37 +60,67 @@ def settings(env: Any) -> tuple[str, int]:
     return label, int(budget)
 
 
-def paid_use_risk(answer: Any) -> str:
-    """Say why Blacksmith could cost money or refuse jobs; empty when neither."""
+def runner_limits(answer: Any) -> list[dict[str, Any]]:
+    """Return the spend limits that cover GitHub Actions runners."""
     limits = answer.get("limits") if isinstance(answer, dict) else None
     if not isinstance(limits, list) or not all(isinstance(x, dict) for x in limits):
         raise GovernorError("Unreadable Blacksmith spend limits")
     runners = [x for x in limits if x.get("group") == "runners"]
     if not runners:
         raise GovernorError("No GitHub Actions entry in the Blacksmith spend limits")
-    for limit in runners:
-        if (
-            limit.get("set") is not True
-            or limit.get("limit_usd") != 0
-            or limit.get("enforced") is not True
-            or limit.get("action") != "block"
+    return runners
+
+
+def paid_use_risk(limits: list[dict[str, Any]]) -> str:
+    """Say why Blacksmith could cost money or refuse jobs; empty when neither."""
+    for limit in limits:
+        # Name the condition only: the log is public.
+        for name, held in (
+            ("set", limit.get("set") is True),
+            ("enforced", limit.get("enforced") is True),
+            ("blocking", limit.get("action") == "block"),
+            ("$0", held_at_zero(limit.get("limit_usd"))),
         ):
-            # Not the amount: the summary may be public.
-            shown = {key: limit.get(key) for key in ("set", "enforced", "action")}
-            return f"no $0 Blacksmith spend limit that blocks new jobs: {shown}"
-        for usage in limit.get("usage") or []:
-            if not isinstance(usage, dict):
+            if not held:
+                return f"the Blacksmith spend limit is not {name}"
+        spending = limit.get("usage")
+        if not isinstance(spending, list) or not spending:
+            raise GovernorError("Unreadable Blacksmith spend")
+        for usage in spending:
+            blocked = usage.get("blocked") if isinstance(usage, dict) else None
+            if not isinstance(blocked, bool):
                 raise GovernorError("Unreadable Blacksmith spend")
-            if usage.get("blocked") or number(usage.get("spent_usd"), "spend"):
+            if blocked or number(usage.get("spent_usd"), "spend"):
                 return "the Blacksmith spend limit is reached"
     return ""
 
 
-def free_minutes_used(answer: Any, contract: Any, start: str) -> float:
-    """Convert the month's usage to free (x64, 2 vCPU) minutes.
+def held_at_zero(value: Any) -> bool:
+    """Return whether a limit is the number 0, not a missing or false value."""
+    return not isinstance(value, bool) and value == 0
+
+
+def billing_period(limits: list[dict[str, Any]], now: datetime) -> tuple[str, str]:
+    """Return the start of the billing period and now, as the CLI takes them."""
+    try:
+        period = limits[0]["period"]
+        start, end = (
+            datetime.fromisoformat(period[key]).astimezone(timezone.utc)
+            for key in ("start", "resets_at")
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GovernorError("Unreadable Blacksmith billing period") from exc
+    if not start < now < end:
+        raise GovernorError("Blacksmith names another billing period")
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    return start.strftime(stamp), now.astimezone(timezone.utc).strftime(stamp)
+
+
+def free_minutes_used(answer: Any, contract: Any, period: tuple[str, str]) -> float:
+    """Convert the period's usage to free (x64, 2 vCPU) minutes.
 
     The CLI prints 0 for every field its backend leaves out, so a zero counts
-    only when the answer names the requested month and no job ran.
+    only when the answer names the requested period and no job ran.
     """
     try:
         if contract["verified"] is not True:
@@ -100,7 +130,7 @@ def free_minutes_used(answer: Any, contract: Any, start: str) -> float:
             total = total[part]
         units: float = contract["blacksmith_units_per_free_minute"]
         used = number(total, "usage") / units
-        if answer["window"]["start"][:10] != start[:10]:
+        if (answer["window"]["start"], answer["window"]["end"]) != period:
             raise GovernorError("Blacksmith usage is for another period")
         if used == 0 and number(answer["summary"]["jobs"], "job count"):
             raise GovernorError("Blacksmith reports jobs but no minutes")
@@ -112,13 +142,13 @@ def free_minutes_used(answer: Any, contract: Any, start: str) -> float:
 def decide(blacksmith: Blacksmith, env: Any, now: datetime) -> tuple[str, str]:
     """Return the runner label to use now and the reason."""
     label, budget = settings(env)
-    if risk := paid_use_risk(blacksmith("limits", "--group", "runners")):
+    limits = runner_limits(blacksmith("limits", "--group", "runners"))
+    if risk := paid_use_risk(limits):
         return GITHUB_RUNNER, risk
-    stamp = "%Y-%m-%dT%H:%M:%SZ"
-    start = now.replace(day=1, hour=0, minute=0, second=0).strftime(stamp)
-    period = ("--start-time", start, "--end-time", now.strftime(stamp))
+    start, end = billing_period(limits, now)
+    answer = blacksmith("--start-time", start, "--end-time", end)
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
-    used = free_minutes_used(blacksmith(*period), contract, start)
+    used = free_minutes_used(answer, contract, (start, end))
     reason = f"{used:.0f} free Blacksmith minutes used, switching at {budget}"
     return (label if used < budget else GITHUB_RUNNER), reason
 
@@ -165,12 +195,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def github(method: str = "GET", body: Any = None) -> Any:
     """Read or change the runner variable; errors name no response content."""
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        raise GovernorError("Missing GH_TOKEN")
     request = urllib.request.Request(
         f"https://api.github.com/{VARIABLE}",
         data=json.dumps(body).encode() if body else None,
         method=method,
         headers={
-            "Authorization": f"Bearer {os.environ.get('GH_TOKEN', '')}",
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         },
@@ -187,11 +221,14 @@ def govern(*, dry_run: bool) -> str:
     """Set the variable to the chosen runner and say what happened."""
     runner, reason = decide(run_blacksmith, os.environ, datetime.now(timezone.utc))
     current = github()
-    if not isinstance(current, dict) or current.get("visibility") != "selected":
-        raise GovernorError("LGTM_CI_RUNNER must exist with selected visibility")
-    if current.get("value") == runner:
+    if not isinstance(current, dict) or "value" not in current:
+        raise GovernorError("LGTM_CI_RUNNER does not exist")
+    # The way back to GitHub is always open.
+    if runner != GITHUB_RUNNER and current.get("visibility") != "selected":
+        raise GovernorError("LGTM_CI_RUNNER must be visible to selected repositories")
+    if current["value"] == runner:
         return f"Unchanged: {runner} ({reason})"
-    change = f"{current.get('value')} to {runner} ({reason})"
+    change = f"to {runner} ({reason})"
     if dry_run:
         return f"Dry run, nothing changed. Would switch {change}"
     # Only the value: the repository list and visibility belong to a person.
