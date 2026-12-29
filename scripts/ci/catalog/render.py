@@ -27,6 +27,7 @@ from typing import Any
 # catalog_lib lives next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog_lib  # noqa: E402  # pylint: disable=wrong-import-position
+import platforms  # noqa: E402  # pylint: disable=wrong-import-position
 from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     Kind,
     Tier,
@@ -264,7 +265,8 @@ def fact_lines(
     """Return the bulleted facts of one entry.
 
     Args:
-        entry: Catalog entry.
+        entry: Catalog entry, with the ``platform-facts`` bullets that
+            ``render_doc`` adds.
         fixture_repository: ``owner/name`` of the external fixture.
         deprecations: Deprecation records naming this entry.
 
@@ -285,6 +287,7 @@ def fact_lines(
             f"`{fixture_repository}`, green at lgtm-ci `{commit}`",
         )
     facts += [
+        *entry["platform-facts"],
         f"- **Permissions:** {permission_list(entry['permissions'])}",
         f"- **Runners:** {code_list(entry['runners'])}",
         f"- **Package managers:** {code_list(entry['package-managers'])}",
@@ -498,7 +501,13 @@ def render_doc(
     Returns:
         File content.
     """
-    entries: list[dict[str, Any]] = catalog["entries"]
+    facts, platform_section = platforms.page_parts(
+        repo_root=repo_root,
+        entries=catalog["entries"],
+    )
+    entries: list[dict[str, Any]] = [
+        entry | {"platform-facts": facts[entry["id"]]} for entry in catalog["entries"]
+    ]
     records: list[dict[str, Any]] = catalog.get("deprecations", [])
     fixture = catalog["fixture-repository"]
     fixture_link = f"[`{fixture}`](https://github.com/{fixture})"
@@ -524,6 +533,7 @@ def render_doc(
         "## Summary",
         "",
         *summary_table(entries=entries),
+        *platform_section,
     ]
     for kind in Kind:
         lines += kind_section(

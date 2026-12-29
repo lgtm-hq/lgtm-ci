@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+# What GitHub Enterprise Server lacks that a workflow or action could use (#2102).
+#
+# scripts/ci/catalog/platforms.py finds each gap in the entry files and holds an
+# entry's `platforms.enterprise-server` value to it; docs/catalog.md shows the
+# list. Nothing here was tried on a server: every row is read from its source.
+#
+#   checked         the day the sources were last read
+#   server-version  the newest released server version on that day
+#
+# Each gap has, all as quoted or plain strings:
+#   id       how platforms.py finds it is in ACTIONS and KEYS there; a new row
+#            needs a line there too
+#   name     shown on the catalog page
+#   effect   fails     the source shows that a run which reaches it stops, so an
+#                      entry may say "no", and must when every run reaches it
+#            unproven  the server lacks it, but no source read so far says what
+#                      happens then: an entry that uses it cannot say "yes"
+#   since    the first server version that has it, or none
+#   source   where the row is read from
+#   entries  optional: entries that use it in a script, which the scan cannot read
+---
+checked: "2026-12-29"
+server-version: "3.23"
+
+gaps:
+  # The artifact client stops with GHESNotSupportedError on a server.
+  - id: artifact-v4
+    name: "`actions/upload-artifact` and `actions/download-artifact` v4 and later"
+    effect: fails
+    since: none
+    source: https://github.com/actions/upload-artifact#ghes-support
+
+  # upload-pages-artifact v3 and later always runs upload-artifact v4 or later
+  # (its action.yml); deploy-pages v4 and later always lists artifacts through
+  # the same client (README table for v4; src/internal at v5.0.1).
+  - id: pages-artifact
+    name: "`actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later"
+    effect: fails
+    since: none
+    source: https://github.com/actions/deploy-pages#compatibility
+
+  # `gh attestation` refuses a server host (pkg/cmd/attestation/auth/host.go in
+  # cli/cli), and verify-attestation ends with that command's exit code.
+  - id: attestations
+    name: "artifact attestations"
+    effect: fails
+    since: none
+    source: https://github.com/actions/attest#readme
+    entries: [verify-attestation]
+
+  - id: self-reference
+    name: "`$/` references to the workflow's own repository"
+    effect: fails
+    since: none
+    source: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses
+
+  # The three rows below are keys the 3.23 page does not list. A server most
+  # likely refuses the workflow file (3.5 to 3.7 answered an unknown `run-name`
+  # with "Unexpected value"), but the 3.23 documentation does not say so.
+  - id: attestations-permission
+    name: "the `attestations` permission"
+    effect: unproven
+    since: none
+    source: >-
+      https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions
+
+  - id: concurrency-queue
+    name: "`concurrency.queue`"
+    effect: unproven
+    since: none
+    source: >-
+      https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#concurrency
+
+  - id: cache-mode
+    name: "`cache-mode` on a workflow or a job"
+    effect: unproven
+    since: none
+    source: https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax
+
+  # Empty on a server; lgtm-ci falls back to a fixed name and `tooling-ref`.
+  - id: job-workflow-context
+    name: "`job.workflow_*` contexts"
+    effect: unproven
+    since: none
+    source: https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context
