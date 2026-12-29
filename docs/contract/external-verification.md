@@ -189,8 +189,8 @@ expressions in `uses:`, the fixture cannot take the candidate as an input;
    `CANARY_KEEP_BRANCH=true` disables deletion of both owned and stale refs.
    The fixture uses the full ref for dispatch, probe children, and concurrency;
    no exact `canary/<sha>` name is assumed.
-   New pushes cancel the previous canary for the same PR; different PRs keep
-   separate concurrency groups. The canary fails when any **gate** workflow
+   No run cancels another one, also not on a new push
+   ([when it runs](canary-recovery.md)). The canary fails when any **gate** workflow
    did not succeed (a `not_applicable` gate does not block; an
    `inconclusive` gate does)
    or any workflow is `removed_by_candidate`. Informational rows are

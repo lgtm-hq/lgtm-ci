@@ -266,25 +266,16 @@ When it runs:
 - **One commit gets one canary.** A label or `ready_for_review` leaves the
   commit in place, so its run waits up to five minutes for the older runs on the
   commit to decide. It skips when one of them has its canary queued or running,
-  or recorded a full pass meanwhile. If that canary fails or is cancelled, the
-  gate stays red until it is re-run, also when GitHub's job list lagged behind
-  the failure. A `reopened` PR, a re-run, and a label added after the pass run
-  the full set.
-- **A push cancels only the canary of the commit it replaced**, as soon as it
-  arrives and whether or not the new commit needs a canary. The new run starts
-  once that canary has cleaned up. No canary can cancel another one: an old
-  commit that wakes up late finds the PR moved on or closed and skips. In the
-  seconds after that check it can still start; it then runs beside the new
-  commit's canary and stops nothing.
-- **How the all-checks gate reads the lanes.** Each PR and commit has a lane with
-  one running and at most one waiting canary; when a third arrives, GitHub
-  cancels the waiting one. A re-run has a lane of its own, so it runs beside the
-  others and is never the third.
-  - A cancelled canary of an older commit does not count: the gate reads the
-    current commit only. If that commit becomes the head again, its new full run
-    replaces the cancelled one.
-  - A waiting canary that a newer run of the commit replaced is cleared when the
-    newer one passes.
+  or recorded a full pass meanwhile. If that canary fails or is cancelled by
+  hand, the gate stays red until it is re-run, also when GitHub's job list lagged
+  behind the failure. A `reopened` PR, a re-run, and a label added after the pass
+  run the full set.
+- **No run cancels another one.** Pull request runs share no `concurrency` group,
+  because in one GitHub can cancel or push out a job of the current commit. The
+  canary of a commit that a push replaced runs to its end. It is not stopped
+  early: a red end would keep that commit red if it became the head again, since
+  the gate never lets a newer pass replace an older failure, and a green end
+  would claim a pass.
 - **Other labels** skip both jobs.
 - **Fork PRs skip**: they cannot read the App secrets. Re-run from a same-repo
   branch with the force label when a fork PR needs the evidence. A copy of this
@@ -301,9 +292,10 @@ makes a run whose gate failed report success: each failed gate becomes a
 for the observation period, when a fixture defect or a GitHub incident must
 not block unrelated work. GitHub lets anyone with triage access apply a
 label, so "owner only" is a convention, not an enforced rule; the table
-still shows the red rows so the failure stays visible. The canary reads the
-label when it ends, so adding it while the canary runs is enough; after a red
-run, add it and re-run that run. Remove the label once the cause is fixed.
+still shows the red rows so the failure stays visible. Adding the label starts
+no run. The canary reads it when it ends, so adding it while the canary runs is
+enough. After a red run, add it and re-run that run: a new run could not clear
+the failure. Remove the label once the cause is fixed.
 Blocking `inconclusive` results cannot be overridden.
 
 **Status.** The canary is **not** a required check yet and the ruleset is

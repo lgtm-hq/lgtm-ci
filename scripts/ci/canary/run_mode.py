@@ -3,7 +3,7 @@
 """Decide whether the external consumer canary has work to do (#1339).
 
 The canary job runs only on ``mode=full``. Any other run shows it as skipped,
-never as a green check that did nothing. Unrelated labels and forks never get
+never as a green check that did nothing. Other labels and forks never get
 here: the ``if:`` of the workflow's decide job filters them.
 
 Labels, branch and files are read from the pull request as it is now, not from

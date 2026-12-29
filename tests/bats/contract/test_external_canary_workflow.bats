@@ -228,10 +228,9 @@ _header_list() {
 	assert_output ""
 }
 
-@test "external-canary workflow: cancels superseded PR heads with always-run fixture cleanup" {
-	# The lanes themselves: tests/python/canary/test_workflow.py.
+@test "external-canary workflow: cancels no canary and always runs the fixture cleanup" {
 	run grep -E '^ +cancel-in-progress:' "$WORKFLOW"
-	assert_output "$(printf '      cancel-in-progress: true\n      cancel-in-progress: false')"
+	assert_output '      cancel-in-progress: false'
 	run grep -F "if: always() && steps.fixture-token.outputs.token != ''" "$WORKFLOW"
 	assert_success
 	run grep -F 'run: bash scripts/ci/actions/external-canary.sh --cleanup' "$WORKFLOW"

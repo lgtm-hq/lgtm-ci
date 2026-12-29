@@ -174,7 +174,7 @@ def test_current_branch_and_labels_decide(
 
 def test_informational_label_alone_does_not_force(mode: ModuleType) -> None:
     """It changes how failures are reported, not what is tested."""
-    found = mode.decide(GitHub(labels=(WAIVE,)), env(EVENT_ACTION="labeled"))
+    found = mode.decide(GitHub(labels=(WAIVE,)), env())
 
     assert_that(found[0]).is_equal_to("skip")
 
