@@ -126,3 +126,31 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-docker-build.yml"
 	' "$WORKFLOW"
 	assert_success
 }
+
+@test "reusable-docker-build: deferred push and composite verify their own push receipts" {
+	local action="$PROJECT_ROOT/.github/actions/build-docker/action.yml"
+	run grep -A1 'name: Push image after health check' "$WORKFLOW"
+	assert_output --partial 'id: push'
+	run grep -A9 'id: metadata' "$WORKFLOW"
+	assert_output --partial "&& 'verify-push' || 'set-output-digest'"
+	assert_output --partial 'PUSH_DIGEST: ${{ steps.push.outputs.push-digest }}'
+	run grep -A9 'id: metadata' "$action"
+	assert_output --partial 'STEP: verify-push'
+	assert_output --partial 'PUSH_DIGEST: ${{ steps.build.outputs.push-digest }}'
+}
+
+@test "reusable-docker-build: attestations and signing consume only verified metadata" {
+	local name
+	for name in 'Generate artifact attestation' 'Generate SBOM attestation' 'Sign image'; do
+		run grep -A9 "name: $name$" "$WORKFLOW"
+		assert_output --partial 'if: inputs.push'
+		assert_output --partial '${{ steps.metadata.outputs.digest }}'
+		refute_output --partial 'always()'
+	done
+}
+
+@test "reusable-docker-build: summary cannot claim a registry scan after failed verification" {
+	run grep -A16 'name: Build summary' "$WORKFLOW"
+	assert_output --partial 'if: always()'
+	assert_output --partial "SCAN_ENABLED: \${{ inputs.scan && (!inputs.push || steps.metadata.outcome == 'success') }}"
+}

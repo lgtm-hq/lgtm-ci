@@ -13,6 +13,8 @@ setup() {
 	save_path
 	setup_github_env
 	export SCRIPT
+	export MANIFEST="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	export BUILDX_METADATA="{\"containerimage.digest\":\"$MANIFEST\",\"containerimage.config.digest\":\"${MANIFEST%?}b\"}"
 	export IMAGE_NAME="org/repo"
 	export REGISTRY="ghcr.io"
 	export CONTEXT="."
@@ -40,6 +42,13 @@ _mock_docker_buildx() {
 	cat >"${mock_bin}/docker" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> '${calls_file}'
+while (( \$# )); do
+	if [[ "\$1" == --metadata-file ]]; then
+		printf '%s\\n' "\$BUILDX_METADATA" >"\$2"
+		break
+	fi
+	shift
+done
 echo "mock-docker-build-output"
 exit ${exit_code}
 EOF
@@ -93,6 +102,7 @@ EOF
 
 	run bash "$SCRIPT"
 	assert_success
+	assert_github_output push-digest "$MANIFEST"
 	run grep -F -- "--push" "${BATS_TEST_TMPDIR}/mock_calls_docker"
 	assert_success
 	run grep -F -- "--load" "${BATS_TEST_TMPDIR}/mock_calls_docker"
@@ -192,4 +202,26 @@ EOF
 	assert_success
 	run grep -F -- "--cache-to type=gha,mode=max" "${BATS_TEST_TMPDIR}/mock_calls_docker"
 	assert_success
+}
+
+@test "build.sh: refuses config-only or malformed buildx receipts after push" {
+	export PUSH=true
+	_mock_docker_buildx
+	for BUILDX_METADATA in "{\"containerimage.config.digest\":\"$MANIFEST\"}" '{"containerimage.digest":"sha256:bad"}' "invalid"; do
+		run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "tier 3"
+		run grep -F "push-digest=" "$GITHUB_OUTPUT"
+		assert_failure
+	done
+}
+
+@test "build.sh: failed build cannot supply a push receipt" {
+	export PUSH=true
+	_mock_docker_buildx 7
+	run bash "$SCRIPT"
+	assert_failure
+	assert_equal "$status" 7
+	run grep -F "push-digest=" "$GITHUB_OUTPUT"
+	assert_failure
 }

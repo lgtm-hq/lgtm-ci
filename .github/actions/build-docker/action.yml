@@ -137,7 +137,8 @@ runs:
       if: inputs.push == 'true'
       shell: bash
       env:
-        STEP: metadata
+        STEP: verify-push
+        PUSH_DIGEST: ${{ steps.build.outputs.push-digest }}
         REGISTRY: ${{ inputs.registry }}
         IMAGE_NAME: ${{ inputs.image-name }}
         BUILT_TAGS: ${{ steps.build.outputs.tags }}
