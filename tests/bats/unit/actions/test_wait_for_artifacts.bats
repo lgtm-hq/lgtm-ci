@@ -311,6 +311,20 @@ run_wait() {
 	done
 }
 
+@test "wait-for-artifacts: says so when a longer wait budget is limited to 300 seconds" {
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.12)"
+	local budget
+	for budget in 301 99999999999999999999; do
+		WAIT_BUDGET_SECONDS="$budget" run_wait 1 'python-results-*'
+		assert_success
+		assert_output --partial "::notice::WAIT_BUDGET_SECONDS is limited to 300"
+	done
+	WAIT_BUDGET_SECONDS=300 run_wait 1 'python-results-*'
+	assert_success
+	refute_output --partial "is limited to 300"
+}
+
 @test "wait-for-artifacts: rejects a whitespace-only BACKOFF_SCHEDULE" {
 	_mock_gh
 	BACKOFF_SCHEDULE="   " run_wait 2 'python-results-*'

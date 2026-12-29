@@ -97,6 +97,7 @@ if [[ ! "$WAIT_BUDGET_SECONDS" =~ ^(0|[1-9][0-9]*)$ ]]; then
 fi
 # Check the length first so an oversized input cannot overflow arithmetic.
 if ((${#WAIT_BUDGET_SECONDS} > 3 || WAIT_BUDGET_SECONDS > 300)); then
+	github_annotation "::notice::WAIT_BUDGET_SECONDS is limited to 300 so the aggregate job can finish (got '${WAIT_BUDGET_SECONDS}'); listing and server errors stop at 90"
 	WAIT_BUDGET_SECONDS=300
 fi
 short_budget=$WAIT_BUDGET_SECONDS
