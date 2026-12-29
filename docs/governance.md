@@ -113,6 +113,37 @@ permissions and limitations in [catalog.md](catalog.md) (#1079).
 Promotion to `stable` needs the fixture evidence the catalog validator checks.
 A tier change is caller-visible and appears in the release notes.
 
+### Platforms
+
+Every entry also says on which GitHub setups it runs (#2102): a `platforms`
+line with `github.com`, `enterprise-cloud` and `enterprise-server`, each
+`"yes"`, `"untested"` or `"no"`. [catalog.md](catalog.md#platforms) explains
+the values and lists them per entry.
+
+People state the values. The validator holds the `enterprise-server` value to
+the entry's own file and to
+[`catalog/enterprise-server-gaps.yml`](../catalog/enterprise-server-gaps.yml),
+the one dated list of what a server lacks, with a source for each row:
+
+- an entry that uses any gap, or calls an entry that is not `"yes"`, cannot
+  say `"yes"`;
+- `"no"` needs a gap marked `fails`, or a called entry marked `"no"`, so the
+  reason and its source come from the list. For a need the list does not
+  know, add the row with its source first;
+- an entry whose every run reaches one of those must say `"no"`. A step
+  counts as "every run" when neither it nor its job has `continue-on-error`
+  or an `if:` other than `always()` or `!cancelled()`.
+
+A row is `fails` only when its source shows that the run stops; a feature the
+server merely lacks is `unproven` and keeps an entry at `"untested"`. Scripts
+that a step runs are not read: a row names such entries under `entries`
+(every run) or `some-runs`. `"no"` means that the entry does not do its work
+on a server: a run fails, or ends green without it.
+A copy with entries of its own adds the line to each; the validator and the
+renderer print the expected line with the entry's name. When a new server
+version appears, re-read the sources and update `checked`, `server-version`
+and each row's `since`.
+
 ## Pinning
 
 Pin every `uses:` of lgtm-ci, workflows and composite actions alike, to the

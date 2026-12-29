@@ -106,6 +106,7 @@ entries:
       last-green: ${base}
       run: https://github.com/example/consumer-fixture/actions/runs/123
     permissions: { contents: read, pull-requests: write }
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-24.04]
     package-managers: [uv]
     prerequisites: ["Commit a uv.lock"]
@@ -116,6 +117,7 @@ entries:
     tier: preview
     reason: "No external-fixture run yet"
     permissions: { contents: read }
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -125,6 +127,7 @@ entries:
     tier: internal
     reason: "Used by the demo only"
     permissions: { contents: read, pull-requests: read }
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -134,6 +137,8 @@ YAML
 	printf -- '---\nschema-version: 1\nconsumers: []\n' >"${root}/catalog/consumers.yml"
 	printf -- '---\nschema-version: 1\nexceptions: []\n' >"${root}/catalog/deprecation-exceptions.yml"
 	printf -- '---\nschema-version: 1\nexceptions: []\n' >"${root}/catalog/local-exceptions.yml"
+	# The validator reads the list of what Enterprise Server lacks (#2102).
+	cp "${PROJECT_ROOT}/catalog/enterprise-server-gaps.yml" "${root}/catalog/"
 	mkdir -p "${root}/schemas"
 	cp "${PROJECT_ROOT}/schemas/local-exceptions.schema.json" "${root}/schemas/"
 	cat >"${root}/README.md" <<'MD'
@@ -536,6 +541,7 @@ YAML
 data['entries'].insert(1, {
     'id': 'reusable-demo-wrapper', 'kind': 'reusable-workflow', 'tier': 'preview',
     'reason': 'Wrapper', 'permissions': {'contents': 'read', 'pull-requests': 'write'},
+    'platforms': dict(data['entries'][0]['platforms']),
     'runners': ${runners}, 'package-managers': [], 'prerequisites': [],
     'limitations': [], 'check-names': ['Fallback Gate', 'Call / Wrapped'],
 })"
@@ -637,6 +643,7 @@ YAML
 data['entries'].insert(1, {
     'id': 'reusable-flags', 'kind': 'reusable-workflow', 'tier': 'preview',
     'reason': 'Flags', 'permissions': {}, 'runners': ['ubuntu-24.04'],
+    'platforms': dict(data['entries'][0]['platforms']),
     'package-managers': [], 'prerequisites': [], 'limitations': [],
     'check-names': ['Lenient', 'Check matrix.md for 1', 'Leg \${{ matrix.leg }}/\${{ inputs.shards }}'],
 })"

@@ -14,7 +14,15 @@
 #                scripts/ci/docs/validate-caller-permissions.py --union <file>;
 #                actions: the calling job's GITHUB_TOKEN scopes (a superset of any
 #                requirement that validator derives, e.g. detect-changes)
-#   runners      workflows: includes every default runner the jobs resolve to
+#   platforms    where the entry runs (#2102): github.com, enterprise-cloud and
+#                enterprise-server, each "yes", "untested" or "no", quoted (bare
+#                yes and no are YAML booleans). The validator holds the server
+#                value to catalog/enterprise-server-gaps.yml and the entry's
+#                file: not "yes" while the file uses a gap or calls an entry
+#                that is not "yes"; "no" only with a gap marked fails or a
+#                called "no", and always when every run reaches one
+#                (docs/governance.md#platforms)
+#   runners     workflows: includes every default runner the jobs resolve to
 #   check-names  workflows: callee job names with input defaults applied, in job
 #                order; GitHub prefixes the caller job name and appends matrix values
 #   replacement  deprecated only: id of the entry to migrate to
@@ -46,6 +54,7 @@ entries:
       actions: read
       contents: read
       pull-requests: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [uv]
     prerequisites: []
@@ -65,6 +74,7 @@ entries:
       checks: read
       contents: read
       statuses: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -83,6 +93,7 @@ entries:
     permissions:
       actions: write
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -101,6 +112,7 @@ entries:
       actions: write
       checks: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -114,6 +126,7 @@ entries:
     reason: "No external-fixture run yet; generic multi-toolchain build matrix"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -131,6 +144,7 @@ entries:
       attestations: write
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [uv]
     prerequisites: []
@@ -151,6 +165,7 @@ entries:
       attestations: write
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [cargo]
     prerequisites: []
@@ -166,6 +181,7 @@ entries:
       actions: read
       contents: read
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-latest]
     package-managers: []
     prerequisites: []
@@ -186,6 +202,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -211,6 +228,7 @@ entries:
     permissions:
       contents: read
       pull-requests: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -226,6 +244,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -242,6 +261,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites: []
@@ -261,6 +281,7 @@ entries:
       id-token: write
       packages: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -290,6 +311,7 @@ entries:
       id-token: write
       packages: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -313,6 +335,7 @@ entries:
       id-token: write
       packages: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -345,6 +368,7 @@ entries:
       id-token: write
       packages: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -366,6 +390,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37869051739
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -397,6 +422,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -411,6 +437,7 @@ entries:
     permissions:
       contents: read
       packages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -425,6 +452,7 @@ entries:
               awaiting its fixture run"
     permissions:
       contents: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -439,6 +467,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -455,6 +484,7 @@ entries:
       actions: read
       contents: read
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -470,6 +500,7 @@ entries:
       actions: read
       contents: read
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -487,6 +518,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -501,6 +533,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -515,6 +548,7 @@ entries:
     permissions:
       contents: read
       packages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -529,6 +563,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -544,6 +579,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -558,6 +594,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -572,6 +609,7 @@ entries:
     permissions:
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-latest]
     package-managers: []
     prerequisites: []
@@ -588,6 +626,7 @@ entries:
       attestations: write
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -602,6 +641,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -618,6 +658,7 @@ entries:
       attestations: write
       contents: write
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -635,6 +676,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -651,6 +693,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -666,6 +709,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -690,6 +734,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -705,6 +750,7 @@ entries:
       contents: read
       issues: write
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -721,6 +767,7 @@ entries:
       actions: read
       contents: write
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -739,6 +786,7 @@ entries:
     permissions:
       actions: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -757,6 +805,7 @@ entries:
       actions: read
       contents: read
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -777,6 +826,7 @@ entries:
       contents: write
       id-token: write
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -807,6 +857,7 @@ entries:
       actions: read
       attestations: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -827,6 +878,7 @@ entries:
       contents: write
       id-token: write
       issues: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -849,6 +901,7 @@ entries:
       contents: write
       issues: write
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -905,6 +958,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/42608219355
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -919,6 +973,7 @@ entries:
               job name"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -939,6 +994,7 @@ entries:
       actions: read
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [cargo]
     prerequisites:
@@ -983,6 +1039,7 @@ entries:
     permissions:
       actions: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [cargo]
     prerequisites:
@@ -1021,6 +1078,7 @@ entries:
       contents: read
       id-token: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1038,6 +1096,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37756163922
     permissions:
       contents: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -1072,6 +1131,7 @@ entries:
       contents: read
       id-token: write
       security-events: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-latest]
     package-managers: []
     prerequisites: []
@@ -1090,6 +1150,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1104,6 +1165,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1118,6 +1180,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites: []
@@ -1134,6 +1197,7 @@ entries:
               `reusable-test-e2e-playwright.yml` is the proven path"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites:
@@ -1153,6 +1217,7 @@ entries:
               append an endpoint until #1467 is fixed"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites:
@@ -1178,6 +1243,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [bun]
     prerequisites:
@@ -1216,6 +1282,7 @@ entries:
       actions: read
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites:
@@ -1254,6 +1321,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites: []
@@ -1274,6 +1342,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1293,6 +1362,7 @@ entries:
     permissions:
       actions: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [bun, npm, pnpm]
     prerequisites:
@@ -1329,6 +1399,7 @@ entries:
       actions: read
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: [uv, pipenv, poetry]
     prerequisites:
@@ -1378,6 +1449,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1396,6 +1468,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061949
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: [cargo]
     prerequisites: []
@@ -1415,6 +1488,7 @@ entries:
       actions: read
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -1445,6 +1519,7 @@ entries:
     permissions:
       actions: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -1477,6 +1552,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -1495,6 +1571,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1509,6 +1586,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1523,6 +1601,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1542,6 +1621,7 @@ entries:
     permissions:
       contents: write
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1557,6 +1637,7 @@ entries:
       attestations: write
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1569,6 +1650,7 @@ entries:
     permissions:
       contents: read
       packages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1585,6 +1667,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061099
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [uv]
     prerequisites: []
@@ -1597,6 +1680,7 @@ entries:
     permissions:
       actions: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1608,6 +1692,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1619,6 +1704,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1630,6 +1716,7 @@ entries:
     reason: "Preamble of every reusable; not an egress boundary and not for direct use"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1641,6 +1728,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1652,6 +1740,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1663,6 +1752,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1674,6 +1764,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1686,6 +1777,7 @@ entries:
     permissions:
       actions: write
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1698,6 +1790,7 @@ entries:
     permissions:
       contents: read
       pull-requests: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1710,6 +1803,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1722,6 +1816,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1733,6 +1828,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1744,6 +1840,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1755,6 +1852,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1766,6 +1864,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1777,6 +1876,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1788,6 +1888,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1799,6 +1900,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1811,6 +1913,7 @@ entries:
               playwright-python-self-test workflow on ubuntu-24.04 and ubuntu-26.04 (#1800)"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-24.04, ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -1830,6 +1933,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1841,6 +1945,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1852,6 +1957,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1864,6 +1970,7 @@ entries:
     permissions:
       contents: read
       pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1876,6 +1983,7 @@ entries:
     permissions:
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1899,6 +2007,7 @@ entries:
     permissions:
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [bundler]
     prerequisites: []
@@ -1913,6 +2022,7 @@ entries:
       contents: read
       id-token: write
       pages: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -1924,6 +2034,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites:
@@ -1962,6 +2073,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: [ubuntu-24.04]
     package-managers: [npm, bun, pnpm]
     prerequisites:
@@ -1983,6 +2095,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-24.04]
     package-managers: [npm, bun, pnpm]
     prerequisites:
@@ -2004,6 +2117,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-24.04]
     package-managers: [uv, pipenv, poetry]
     prerequisites:
@@ -2028,6 +2142,7 @@ entries:
     permissions:
       contents: read
       packages: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2039,6 +2154,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2053,6 +2169,7 @@ entries:
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-24.04]
     package-managers: [npm, bun, pnpm]
     prerequisites:
@@ -2071,6 +2188,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2082,6 +2200,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2093,6 +2212,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2104,6 +2224,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [bun, npm, pnpm]
     prerequisites: []
@@ -2115,6 +2236,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [uv, pipenv, poetry]
     prerequisites: []
@@ -2126,6 +2248,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [bundler]
     prerequisites: []
@@ -2137,6 +2260,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: [cargo]
     prerequisites: []
@@ -2149,6 +2273,7 @@ entries:
     permissions:
       contents: read
       id-token: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2160,6 +2285,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2171,6 +2297,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2182,6 +2309,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2193,6 +2321,7 @@ entries:
     reason: "Runner/egress tier gate used by the Rust release reusables"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2205,6 +2334,7 @@ entries:
     permissions:
       attestations: read
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2216,6 +2346,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []
@@ -2227,6 +2358,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions:
       contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: []
     package-managers: []
     prerequisites: []

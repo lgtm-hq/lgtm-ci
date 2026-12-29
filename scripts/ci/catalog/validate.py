@@ -36,7 +36,10 @@ Checks, each reported with the entry it concerns:
    ref, get a NOTICE; ``check-deprecations.sh scan --write`` refreshes them.
    ``catalog/local-exceptions.yml`` follows its schema in ``schemas/`` and
    lists each repository/path/job scope once, in sorted order (#1236).
-8. Generated docs: ``docs/catalog.md`` and the README index match
+8. Platforms (#2102): every entry has a ``platforms`` line, and its
+   ``enterprise-server`` value agrees with what the entry's file uses from
+   ``catalog/enterprise-server-gaps.yml`` (``platforms.py``).
+9. Generated docs: ``docs/catalog.md`` and the README index match
    ``scripts/ci/catalog/render.py`` output.
 
 Usage:
@@ -58,6 +61,7 @@ from typing import Any
 # catalog_lib and render live next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog_lib  # noqa: E402  # pylint: disable=wrong-import-position
+import platforms  # noqa: E402  # pylint: disable=wrong-import-position
 import render  # noqa: E402  # pylint: disable=wrong-import-position
 from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     CATALOG,
@@ -93,7 +97,10 @@ REQUIRED_KEYS = frozenset(
         "limitations",
     },
 )
-OPTIONAL_KEYS = frozenset({"reason", "replacement", "evidence", "results"})
+# `platforms` is required; platforms.py reports a missing line with its shape.
+OPTIONAL_KEYS = frozenset(
+    {"reason", "replacement", "evidence", "results", "platforms"},
+)
 WORKFLOW_ONLY_KEYS = frozenset({"check-names"})
 LIST_KEYS = (
     "runners",
@@ -670,6 +677,7 @@ def validate(
     )
     check_exceptions(report=report, repo_root=repo_root)
     check_local_exceptions(report=report, repo_root=repo_root)
+    platforms.check_platforms(report=report, entries=entries, repo_root=repo_root)
     if report.errors:
         report.notices.append("generated docs not compared: fix the catalog first")
         return report

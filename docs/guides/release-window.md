@@ -25,7 +25,7 @@ name: Release Version PR
 
 "on":
   schedule:
-    # The daily window: 06:00 UTC. GitHub evaluates cron in UTC only.
+    # The daily window: 06:00 UTC. Without a `timezone` key, cron runs in UTC.
     - cron: "0 6 * * *"
   # Keeps an open version PR current between windows (refreshes it, or
   # retires and replaces it when the bump grew); opens none when none is open.
@@ -112,12 +112,19 @@ PR at once. Without the trigger the PR stays stale until the next window, and
 only a rule on the caller's side ("Require branches to be up to date before
 merging", or a merge queue) keeps it from merging.
 
-**Time zone.** GitHub evaluates `cron` in UTC and does not follow daylight
-saving time: write the window in UTC and accept that its local time moves by
-an hour twice a year. GitHub may start a scheduled run late, or drop it under
-load. A late run still counts, because the event decides, not the clock. A
-dropped run opens nothing: the commits wait for the next window, or a listed
-actor dispatches the workflow with `urgent`.
+**Time zone.** A schedule runs in UTC unless its entry names a zone: add
+`timezone: "Europe/Berlin"` (any IANA name) under the `cron` line, and the
+window keeps its local time through daylight saving changes. A time in the
+hour that spring skips starts at the next valid time
+([workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)).
+Without the key, write the window in UTC and accept that its local time moves
+by an hour twice a year. GitHub Enterprise Server documents `timezone` in
+3.23; older server versions were not checked.
+
+GitHub may start a scheduled run late, or drop it under load. A late run
+still counts, because the event decides, not the clock. A dropped run opens
+nothing: the commits wait for the next window, or a listed actor dispatches
+the workflow with `urgent`.
 
 **Urgent override.** `urgent-release` bypasses the timing only. The run still
 resolves the live base, computes the version from the last published tag,

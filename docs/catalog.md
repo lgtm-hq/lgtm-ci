@@ -48,6 +48,42 @@ the deprecation and removal rules are in [docs/governance.md](governance.md).
 | Reusable workflows | 16 | 47 | 9 | 0 | 72 |
 | Composite actions | 4 | 45 | 3 | 0 | 52 |
 
+## Platforms
+
+Each entry says on which GitHub setups it runs. Enterprise Cloud means an
+Enterprise Cloud account on github.com or a tenant with data residency
+(`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
+says how well it is proven. `untested`: no run there is recorded; an entry
+also stays here when it uses something Enterprise Server lacks only in some
+runs, or when the effect on a server is not proven. `no`: it does not do
+its work there: a run fails, or ends green without it. The **On Enterprise
+Server** line of an entry names what it needs, with the source.
+
+| Platform | `yes` | `untested` | `no` |
+| -------- | ----- | ---------- | ---- |
+| github.com | 124 | 0 | 0 |
+| Enterprise Cloud | 0 | 124 | 0 |
+| Enterprise Server | 0 | 92 | 32 |
+
+### What GitHub Enterprise Server lacks
+
+Read on 2026-12-29 from the linked sources, when GitHub Enterprise Server
+3.23 was the newest version. Nothing here was tried on a server. The
+list is [`catalog/enterprise-server-gaps.yml`](../catalog/enterprise-server-gaps.yml); the catalog validator holds every entry's
+Enterprise Server value to it.
+
+| A server lacks | A run that reaches it | First server version | Source |
+| -------------- | --------------------- | -------------------- | ------ |
+| `actions/upload-artifact` and `actions/download-artifact` v4 and later | stops | none yet | [source](https://github.com/actions/upload-artifact#ghes-support) |
+| `actions/upload-pages-artifact` v3 and later | stops | none yet | [source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml) |
+| `actions/deploy-pages` v4 and later | stops | none yet | [source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js) |
+| artifact attestations | stops | none yet | [source](https://github.com/actions/attest#readme) |
+| `$/` references to the workflow's own repository | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses) |
+| the `attestations` permission | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions) |
+| `concurrency.queue` | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#concurrency) |
+| `cache-mode` on a workflow or a job | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax) |
+| `job.workflow_*` contexts | is not proven to work | none yet | [source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) |
+
 ## Reusable workflows
 
 | Entry | Tier | Summary |
@@ -134,6 +170,8 @@ All Checks Gate
 - **Path:** [`.github/workflows/reusable-all-checks-gate.yml`](../.github/workflows/reusable-all-checks-gate.yml)
 - **Tier:** stable
 - **Evidence:** [`gate.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/42608219332) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `8f0fd933`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `checks: read`, `contents: read`, `statuses: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -154,6 +192,8 @@ Coverage Workflow
 - **Path:** [`.github/workflows/reusable-coverage.yml`](../.github/workflows/reusable-coverage.yml)
 - **Tier:** stable
 - **Evidence:** [`coverage-lcov.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062463) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -179,6 +219,8 @@ Docker Build (multi-platform)
 - **Path:** [`.github/workflows/reusable-docker-multiplatform.yml`](../.github/workflows/reusable-docker-multiplatform.yml)
 - **Tier:** stable
 - **Evidence:** [`docker-publish.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37869052424) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5479e741`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-docker-multiplatform-publish`](#reusable-docker-multiplatform-publish), which is `no` there
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `packages: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -201,6 +243,8 @@ Docker Build (multi-platform, validate)
 - **Path:** [`.github/workflows/reusable-docker-multiplatform-validate.yml`](../.github/workflows/reusable-docker-multiplatform-validate.yml)
 - **Tier:** stable
 - **Evidence:** [`readonly-docker.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37869051739) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5479e741`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -226,6 +270,8 @@ Release Recovery
 - **Path:** [`.github/workflows/reusable-release-recover.yml`](../.github/workflows/reusable-release-recover.yml)
 - **Tier:** stable
 - **Evidence:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37873426577) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `65f3fe15`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: write`, `id-token: write`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -247,6 +293,8 @@ Release Recovery (plan)
 - **Path:** [`.github/workflows/reusable-release-recover-plan.yml`](../.github/workflows/reusable-release-recover-plan.yml)
 - **Tier:** stable
 - **Evidence:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37873426577) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `65f3fe15`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -263,6 +311,8 @@ Release Version PR
 - **Path:** [`.github/workflows/reusable-release-version-pr.yml`](../.github/workflows/reusable-release-version-pr.yml)
 - **Tier:** stable
 - **Evidence:** [`release-version-pr.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37756143865) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `ea934b16`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: write`, `issues: write`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -295,6 +345,8 @@ Required Check Gate
 - **Path:** [`.github/workflows/reusable-required-check.yml`](../.github/workflows/reusable-required-check.yml)
 - **Tier:** stable
 - **Evidence:** [`readonly-shell.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/42608219355) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `2097a900`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -308,6 +360,8 @@ Rust Test Workflow
 - **Path:** [`.github/workflows/reusable-rust-test.yml`](../.github/workflows/reusable-rust-test.yml)
 - **Tier:** stable
 - **Evidence:** [`rust.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062859) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
@@ -339,6 +393,8 @@ Rust Test Workflow (read-only)
 - **Path:** [`.github/workflows/reusable-rust-test-run.yml`](../.github/workflows/reusable-rust-test-run.yml)
 - **Tier:** stable
 - **Evidence:** [`readonly-rust.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37857465432) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `00a4db8b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
@@ -367,6 +423,8 @@ SBOM Release Upload
 - **Path:** [`.github/workflows/reusable-sbom-release-upload.yml`](../.github/workflows/reusable-sbom-release-upload.yml)
 - **Tier:** stable
 - **Evidence:** [`sbom-release-upload.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37756163922) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `ea934b16`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -394,6 +452,8 @@ Playwright E2E Test Workflow
 - **Path:** [`.github/workflows/reusable-test-e2e-playwright.yml`](../.github/workflows/reusable-test-e2e-playwright.yml)
 - **Tier:** stable
 - **Evidence:** [`playwright.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062637) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`
@@ -421,6 +481,8 @@ Node.js Vitest Test Workflow
 - **Path:** [`.github/workflows/reusable-test-node.yml`](../.github/workflows/reusable-test-node.yml)
 - **Tier:** stable
 - **Evidence:** [`node-bun.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062303) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -451,6 +513,8 @@ Node.js Vitest Test Workflow (read-only)
 - **Path:** [`.github/workflows/reusable-test-node-run.yml`](../.github/workflows/reusable-test-node-run.yml)
 - **Tier:** stable
 - **Evidence:** [`readonly-node.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37852212819) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `16aa956b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -477,6 +541,8 @@ Python Test Workflow
 - **Path:** [`.github/workflows/reusable-test-python.yml`](../.github/workflows/reusable-test-python.yml)
 - **Tier:** stable
 - **Evidence:** [`python.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`, `pipenv`, `poetry`
@@ -509,6 +575,8 @@ Shell Test Workflow (read-only)
 - **Path:** [`.github/workflows/reusable-test-shell-run.yml`](../.github/workflows/reusable-test-shell-run.yml)
 - **Tier:** stable
 - **Evidence:** [`readonly-shell.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37854613092) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `52423571`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -539,6 +607,8 @@ All Checks Gate Re-run
 
 - **Path:** [`.github/workflows/reusable-all-checks-gate-rerun.yml`](../.github/workflows/reusable-all-checks-gate-rerun.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: write`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -560,6 +630,8 @@ Auto Re-run on Infra Failure
 
 - **Path:** [`.github/workflows/reusable-auto-rerun-on-infra-failure.yml`](../.github/workflows/reusable-auto-rerun-on-infra-failure.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `concurrency.queue` ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#concurrency)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: write`, `checks: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -575,6 +647,8 @@ Build Artifact Workflow
 
 - **Path:** [`.github/workflows/reusable-build-artifact.yml`](../.github/workflows/reusable-build-artifact.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -590,6 +664,8 @@ Python Distribution Build Workflow
 
 - **Path:** [`.github/workflows/reusable-build-python-dist.yml`](../.github/workflows/reusable-build-python-dist.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which is `no` there
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`
@@ -606,6 +682,8 @@ Rust Binary Build Workflow
 - **Path:** [`.github/workflows/reusable-build-rust-binaries.yml`](../.github/workflows/reusable-build-rust-binaries.yml)
 - **Tier:** preview
 - **Evidence:** [`rust-release-build.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37756155710) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `ea934b16`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
@@ -621,6 +699,8 @@ CodeQL
 
 - **Path:** [`.github/workflows/reusable-codeql.yml`](../.github/workflows/reusable-codeql.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `security-events: write`
 - **Runners:** `ubuntu-latest`
 - **Package managers:** —
@@ -636,6 +716,8 @@ Dependency Review
 
 - **Path:** [`.github/workflows/reusable-dependency-review.yml`](../.github/workflows/reusable-dependency-review.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -650,6 +732,8 @@ Deploy to GitHub Pages
 
 - **Path:** [`.github/workflows/reusable-deploy-pages.yml`](../.github/workflows/reusable-deploy-pages.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -665,6 +749,8 @@ Deploy Site With Reports Workflow
 
 - **Path:** [`.github/workflows/reusable-deploy-site-with-reports.yml`](../.github/workflows/reusable-deploy-site-with-reports.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`deploy-pages`](#deploy-pages), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -680,6 +766,8 @@ Docker Build and Push
 
 - **Path:** [`.github/workflows/reusable-docker.yml`](../.github/workflows/reusable-docker.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `packages: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -699,6 +787,8 @@ Docker Build (single-platform)
 
 - **Path:** [`.github/workflows/reusable-docker-build.yml`](../.github/workflows/reusable-docker-build.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `packages: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -718,6 +808,8 @@ Docker Smoke Test
 
 - **Path:** [`.github/workflows/reusable-docker-smoke-test.yml`](../.github/workflows/reusable-docker-smoke-test.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -733,6 +825,8 @@ GitHub Release Workflow
 
 - **Path:** [`.github/workflows/reusable-github-release.yml`](../.github/workflows/reusable-github-release.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -748,6 +842,8 @@ Link Check
 
 - **Path:** [`.github/workflows/reusable-link-check.yml`](../.github/workflows/reusable-link-check.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), which is `no` there
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -763,6 +859,8 @@ Pending Approval Reporter
 
 - **Path:** [`.github/workflows/reusable-pending-approval-reporter.yml`](../.github/workflows/reusable-pending-approval-reporter.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -787,6 +885,8 @@ PR Auto Assign
 
 - **Path:** [`.github/workflows/reusable-pr-auto-assign.yml`](../.github/workflows/reusable-pr-auto-assign.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -802,6 +902,8 @@ PR Auto Label
 
 - **Path:** [`.github/workflows/reusable-pr-labeler.yml`](../.github/workflows/reusable-pr-labeler.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -816,6 +918,8 @@ Publish Artifact Preview Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-artifact-preview.yml`](../.github/workflows/reusable-publish-artifact-preview.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -831,6 +935,8 @@ Publish Artifact Report Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-artifact-report.yml`](../.github/workflows/reusable-publish-artifact-report.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -846,6 +952,8 @@ Publish File Breakdown Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-file-breakdown.yml`](../.github/workflows/reusable-publish-file-breakdown.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -861,6 +969,8 @@ RubyGems Publishing Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-gem.yml`](../.github/workflows/reusable-publish-gem.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-latest`
 - **Package managers:** —
@@ -876,6 +986,8 @@ npm Package-Set Publishing
 
 - **Path:** [`.github/workflows/reusable-publish-npm-set.yml`](../.github/workflows/reusable-publish-npm-set.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -891,6 +1003,8 @@ Publish Quality Summary Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-quality-summary.yml`](../.github/workflows/reusable-publish-quality-summary.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -906,6 +1020,8 @@ Rust Release Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-rust-release.yml`](../.github/workflows/reusable-publish-rust-release.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`reusable-build-rust-binaries`](#reusable-build-rust-binaries), which is `no` there
 - **Permissions:** `attestations: write`, `contents: write`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -921,6 +1037,8 @@ Publish Security Audit Comment Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-security-audit-comment.yml`](../.github/workflows/reusable-publish-security-audit-comment.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -936,6 +1054,8 @@ Publish Test Results To Pages
 
 - **Path:** [`.github/workflows/reusable-publish-test-results-pages.yml`](../.github/workflows/reusable-publish-test-results-pages.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -951,6 +1071,8 @@ Publish Test Summary Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-test-summary.yml`](../.github/workflows/reusable-publish-test-summary.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -972,6 +1094,8 @@ Quality Lint Workflow
 - **Path:** [`.github/workflows/reusable-quality-lint.yml`](../.github/workflows/reusable-quality-lint.yml)
 - **Tier:** preview
 - **Evidence:** [`starter-python.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770063208) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -987,6 +1111,8 @@ Release Auto Tag
 
 - **Path:** [`.github/workflows/reusable-release-auto-tag.yml`](../.github/workflows/reusable-release-auto-tag.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: write`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1006,6 +1132,8 @@ Release Channel Check
 
 - **Path:** [`.github/workflows/reusable-release-channel-check.yml`](../.github/workflows/reusable-release-channel-check.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1030,6 +1158,7 @@ Rust Build Workflow
 
 - **Path:** [`.github/workflows/reusable-rust-build.yml`](../.github/workflows/reusable-rust-build.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1045,6 +1174,8 @@ SBOM Workflow
 
 - **Path:** [`.github/workflows/reusable-sbom.yml`](../.github/workflows/reusable-sbom.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which is `no` there
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1060,6 +1191,7 @@ OpenSSF Scorecard
 
 - **Path:** [`.github/workflows/reusable-scorecards.yml`](../.github/workflows/reusable-scorecards.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `actions: read`, `contents: read`, `id-token: write`, `security-events: write`
 - **Runners:** `ubuntu-latest`
 - **Package managers:** —
@@ -1074,6 +1206,8 @@ Security Audit Workflow
 
 - **Path:** [`.github/workflows/reusable-security-audit.yml`](../.github/workflows/reusable-security-audit.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1090,6 +1224,8 @@ Semantic PR Title
 
 - **Path:** [`.github/workflows/reusable-semantic-pr-title.yml`](../.github/workflows/reusable-semantic-pr-title.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1104,6 +1240,8 @@ Documentation Site Quality Workflow
 
 - **Path:** [`.github/workflows/reusable-site-quality.yml`](../.github/workflows/reusable-site-quality.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -1119,6 +1257,8 @@ E2E Test Workflow
 
 - **Path:** [`.github/workflows/reusable-test-e2e.yml`](../.github/workflows/reusable-test-e2e.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -1138,6 +1278,8 @@ E2E Matrix Test Workflow
 
 - **Path:** [`.github/workflows/reusable-test-e2e-matrix.yml`](../.github/workflows/reusable-test-e2e-matrix.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -1157,6 +1299,8 @@ Node.js Custom Test Workflow
 
 - **Path:** [`.github/workflows/reusable-test-node-custom.yml`](../.github/workflows/reusable-test-node-custom.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -1172,6 +1316,8 @@ Node.js Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-node-publish.yml`](../.github/workflows/reusable-test-node-publish.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1187,6 +1333,8 @@ Python Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-python-publish.yml`](../.github/workflows/reusable-test-python-publish.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1203,6 +1351,8 @@ Rust Build Only Workflow
 - **Path:** [`.github/workflows/reusable-test-rust-build.yml`](../.github/workflows/reusable-test-rust-build.yml)
 - **Tier:** preview
 - **Evidence:** [`rust-build-siblings.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061949) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
@@ -1218,6 +1368,8 @@ Shell Test Workflow
 
 - **Path:** [`.github/workflows/reusable-test-shell.yml`](../.github/workflows/reusable-test-shell.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1243,6 +1395,8 @@ Trivy Suppression Check Workflow
 
 - **Path:** [`.github/workflows/reusable-trivyignore-check.yml`](../.github/workflows/reusable-trivyignore-check.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1266,6 +1420,8 @@ Validation Script
 
 - **Path:** [`.github/workflows/reusable-validate.yml`](../.github/workflows/reusable-validate.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), which is `no` there
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1281,6 +1437,8 @@ Validate Action Pinning
 
 - **Path:** [`.github/workflows/reusable-validate-action-pinning.yml`](../.github/workflows/reusable-validate-action-pinning.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1297,6 +1455,8 @@ Vulnerability Suppression Check Workflow
 - **Path:** [`.github/workflows/reusable-vuln-suppression-check.yml`](../.github/workflows/reusable-vuln-suppression-check.yml)
 - **Tier:** preview
 - **Evidence:** [`vuln-suppression.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061794) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: write`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1314,6 +1474,8 @@ AI Review
 
 - **Path:** [`.github/workflows/reusable-ai-review.yml`](../.github/workflows/reusable-ai-review.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`
@@ -1329,6 +1491,8 @@ Docker Build (multi-platform, publish)
 
 - **Path:** [`.github/workflows/reusable-docker-multiplatform-publish.yml`](../.github/workflows/reusable-docker-multiplatform-publish.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `packages: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1348,6 +1512,8 @@ GHCR Cleanup
 
 - **Path:** [`.github/workflows/reusable-ghcr-cleanup.yml`](../.github/workflows/reusable-ghcr-cleanup.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1363,6 +1529,8 @@ Main Failure Notifier
 
 - **Path:** [`.github/workflows/reusable-main-failure-notifier.yml`](../.github/workflows/reusable-main-failure-notifier.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1378,6 +1546,8 @@ Prune Build Staging Tags
 
 - **Path:** [`.github/workflows/reusable-prune-build-staging-tags.yml`](../.github/workflows/reusable-prune-build-staging-tags.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1393,6 +1563,8 @@ Registry Health Check
 
 - **Path:** [`.github/workflows/reusable-registry-health-check.yml`](../.github/workflows/reusable-registry-health-check.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `issues: write`, `packages: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1408,6 +1580,8 @@ Release Failure Notifier
 
 - **Path:** [`.github/workflows/reusable-release-failure-notifier.yml`](../.github/workflows/reusable-release-failure-notifier.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `contents: read`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1423,6 +1597,8 @@ Release Recovery (resume)
 
 - **Path:** [`.github/workflows/reusable-release-recover-resume.yml`](../.github/workflows/reusable-release-recover-resume.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: write`, `id-token: write`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1437,6 +1613,8 @@ Validate Lintro Version
 
 - **Path:** [`.github/workflows/reusable-validate-lintro-version.yml`](../.github/workflows/reusable-validate-lintro-version.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1508,6 +1686,8 @@ Run Lighthouse CI audits with configurable thresholds
 - **Path:** [`.github/actions/run-lighthouse/action.yml`](../.github/actions/run-lighthouse/action.yml)
 - **Tier:** stable
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
 - **Package managers:** `npm`, `bun`, `pnpm`
@@ -1530,6 +1710,8 @@ Run E2E tests using Playwright
 - **Path:** [`.github/actions/run-playwright/action.yml`](../.github/actions/run-playwright/action.yml)
 - **Tier:** stable
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support))
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
 - **Package managers:** `npm`, `bun`, `pnpm`
@@ -1552,6 +1734,7 @@ Run Python tests using pytest with coverage support
 - **Path:** [`.github/actions/run-pytest/action.yml`](../.github/actions/run-pytest/action.yml)
 - **Tier:** stable
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
 - **Package managers:** `uv`, `pipenv`, `poetry`
@@ -1576,6 +1759,7 @@ Run JavaScript/TypeScript tests using vitest with coverage support
 - **Path:** [`.github/actions/run-vitest/action.yml`](../.github/actions/run-vitest/action.yml)
 - **Tier:** stable
 - **Evidence:** [`actions-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061230) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`
 - **Package managers:** `npm`, `bun`, `pnpm`
@@ -1602,6 +1786,8 @@ Create build attestations using GitHub attestations
 
 - **Path:** [`.github/actions/attest-build/action.yml`](../.github/actions/attest-build/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs artifact attestations ([source](https://github.com/actions/attest#readme))
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1615,6 +1801,7 @@ Build and optionally push Docker images with multi-platform support
 
 - **Path:** [`.github/actions/build-docker/action.yml`](../.github/actions/build-docker/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `packages: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1629,6 +1816,7 @@ Preflight tag checks, validate metadata, build sdist/wheel, and twine-check dist
 - **Path:** [`.github/actions/build-python-package/action.yml`](../.github/actions/build-python-package/action.yml)
 - **Tier:** preview
 - **Evidence:** [`build-python-direct.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770061099) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `uv`
@@ -1642,6 +1830,7 @@ Download CI workflow artifacts into a GitHub Pages site tree via manifest
 
 - **Path:** [`.github/actions/bundle-workflow-artifacts/action.yml`](../.github/actions/bundle-workflow-artifacts/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1655,6 +1844,7 @@ Calculate the next semantic version based on conventional commits
 
 - **Path:** [`.github/actions/calculate-version/action.yml`](../.github/actions/calculate-version/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1668,6 +1858,7 @@ Check if coverage meets its minimum thresholds, per metric
 
 - **Path:** [`.github/actions/check-coverage-threshold/action.yml`](../.github/actions/check-coverage-threshold/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1681,6 +1872,7 @@ Aggregate coverage from multiple sources and formats
 
 - **Path:** [`.github/actions/collect-coverage/action.yml`](../.github/actions/collect-coverage/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1694,6 +1886,7 @@ Create a GitHub release with changelog and optional assets
 
 - **Path:** [`.github/actions/create-github-release/action.yml`](../.github/actions/create-github-release/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1707,6 +1900,7 @@ Create an annotated git tag for release
 
 - **Path:** [`.github/actions/create-release-tag/action.yml`](../.github/actions/create-release-tag/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1720,6 +1914,7 @@ Create a GitHub-signed commit from working-tree files via the GraphQL createComm
 
 - **Path:** [`.github/actions/create-signed-commit/action.yml`](../.github/actions/create-signed-commit/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1733,6 +1928,8 @@ Prepare and upload content for GitHub Pages deployment
 
 - **Path:** [`.github/actions/deploy-pages/action.yml`](../.github/actions/deploy-pages/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml))
 - **Permissions:** `actions: write`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1746,6 +1943,7 @@ Map changed paths to named filters so conditional jobs always run and early-exit
 
 - **Path:** [`.github/actions/detect-changes/action.yml`](../.github/actions/detect-changes/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `pull-requests: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1759,6 +1957,7 @@ Login to GHCR or Docker Hub based on registry input
 
 - **Path:** [`.github/actions/docker-login/action.yml`](../.github/actions/docker-login/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1772,6 +1971,7 @@ Audit and restrict network egress from workflows
 
 - **Path:** [`.github/actions/egress-audit/action.yml`](../.github/actions/egress-audit/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1785,6 +1985,7 @@ Generate changelog from conventional commits
 
 - **Path:** [`.github/actions/generate-changelog/action.yml`](../.github/actions/generate-changelog/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1798,6 +1999,7 @@ Generate coverage badge SVG/JSON for README display
 
 - **Path:** [`.github/actions/generate-coverage-badge/action.yml`](../.github/actions/generate-coverage-badge/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1811,6 +2013,7 @@ Generate coverage test summary markdown from coverage results
 
 - **Path:** [`.github/actions/generate-coverage-comment/action.yml`](../.github/actions/generate-coverage-comment/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1824,6 +2027,7 @@ Generate Lighthouse audit summary markdown from CI results
 
 - **Path:** [`.github/actions/generate-lighthouse-comment/action.yml`](../.github/actions/generate-lighthouse-comment/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1837,6 +2041,7 @@ Generate Playwright test summary markdown from test results
 
 - **Path:** [`.github/actions/generate-playwright-comment/action.yml`](../.github/actions/generate-playwright-comment/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1850,6 +2055,7 @@ Generate Software Bill of Materials (SBOM) using Syft
 
 - **Path:** [`.github/actions/generate-sbom/action.yml`](../.github/actions/generate-sbom/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1863,6 +2069,7 @@ Install Playwright browsers and their Linux system packages through any launcher
 
 - **Path:** [`.github/actions/install-playwright-browsers/action.yml`](../.github/actions/install-playwright-browsers/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`, `ubuntu-26.04`
 - **Package managers:** —
@@ -1888,6 +2095,7 @@ Merge multiple Playwright reports from sharded or matrix test runs
 
 - **Path:** [`.github/actions/merge-playwright-reports/action.yml`](../.github/actions/merge-playwright-reports/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1901,6 +2109,7 @@ Send a Discord notification via webhook
 
 - **Path:** [`.github/actions/notify-discord/action.yml`](../.github/actions/notify-discord/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1914,6 +2123,7 @@ Send a Slack notification via incoming webhook
 
 - **Path:** [`.github/actions/notify-slack/action.yml`](../.github/actions/notify-slack/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1927,6 +2137,7 @@ Post or update a comment on a pull request with marker-based identification
 
 - **Path:** [`.github/actions/post-pr-comment/action.yml`](../.github/actions/post-pr-comment/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1940,6 +2151,8 @@ Download a workflow artifact, optionally validate with twine, and expose dist me
 
 - **Path:** [`.github/actions/prepare-pypi-upload/action.yml`](../.github/actions/prepare-pypi-upload/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme))
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1960,6 +2173,7 @@ Build and publish Ruby gem to RubyGems using OIDC trusted publishing
 
 - **Path:** [`.github/actions/publish-gem/action.yml`](../.github/actions/publish-gem/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** `bundler`
@@ -1973,6 +2187,8 @@ Publish test results and coverage to GitHub Pages
 
 - **Path:** [`.github/actions/publish-test-results/action.yml`](../.github/actions/publish-test-results/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml)); needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js))
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1986,6 +2202,7 @@ Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into 
 
 - **Path:** [`.github/actions/pytest-results/action.yml`](../.github/actions/pytest-results/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2014,6 +2231,7 @@ Run lintro via full ghcr.io/lgtm-hq/py-lintro image (all bundled tools)
 
 - **Path:** [`.github/actions/run-quality/action.yml`](../.github/actions/run-quality/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2027,6 +2245,7 @@ Generic test runner that delegates to language-specific runners
 
 - **Path:** [`.github/actions/run-tests/action.yml`](../.github/actions/run-tests/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2040,6 +2259,7 @@ Scan for vulnerabilities using Grype
 
 - **Path:** [`.github/actions/scan-vulnerabilities/action.yml`](../.github/actions/scan-vulnerabilities/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2053,6 +2273,7 @@ Checkout repository with security-hardened defaults
 
 - **Path:** [`.github/actions/secure-checkout/action.yml`](../.github/actions/secure-checkout/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2066,6 +2287,7 @@ Configure common CI environment variables and PATH
 
 - **Path:** [`.github/actions/setup-env/action.yml`](../.github/actions/setup-env/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2079,6 +2301,7 @@ Setup Node.js with bun, npm or pnpm and dependency caching
 
 - **Path:** [`.github/actions/setup-node/action.yml`](../.github/actions/setup-node/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -2092,6 +2315,7 @@ Setup Python with uv, Pipenv or Poetry and dependency caching
 
 - **Path:** [`.github/actions/setup-python/action.yml`](../.github/actions/setup-python/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `uv`, `pipenv`, `poetry`
@@ -2105,6 +2329,7 @@ Setup Ruby with bundler and gem caching
 
 - **Path:** [`.github/actions/setup-ruby/action.yml`](../.github/actions/setup-ruby/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `bundler`
@@ -2118,6 +2343,7 @@ Setup Rust toolchain with cargo caching
 
 - **Path:** [`.github/actions/setup-rust/action.yml`](../.github/actions/setup-rust/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `cargo`
@@ -2131,6 +2357,8 @@ Sign release artifacts with Sigstore/Cosign keyless signing
 
 - **Path:** [`.github/actions/sign-artifact/action.yml`](../.github/actions/sign-artifact/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support))
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -2144,6 +2372,7 @@ Dispatch an update-formula event to lgtm-hq/homebrew-tap (or another tap reposit
 
 - **Path:** [`.github/actions/trigger-homebrew-update/action.yml`](../.github/actions/trigger-homebrew-update/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2157,6 +2386,7 @@ Ensure GitHub Actions references use SHA pins with Renovate version comments
 
 - **Path:** [`.github/actions/validate-action-pinning/action.yml`](../.github/actions/validate-action-pinning/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2170,6 +2400,7 @@ Validate package before publishing to PyPI, npm, or RubyGems
 
 - **Path:** [`.github/actions/validate-package/action.yml`](../.github/actions/validate-package/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2183,6 +2414,8 @@ Verify build attestations using gh attestation verify
 
 - **Path:** [`.github/actions/verify-attestation/action.yml`](../.github/actions/verify-attestation/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs artifact attestations ([source](https://github.com/actions/attest#readme))
 - **Permissions:** `attestations: read`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2196,6 +2429,7 @@ Verify Sigstore/Cosign signatures on artifacts
 
 - **Path:** [`.github/actions/verify-signature/action.yml`](../.github/actions/verify-signature/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2209,6 +2443,7 @@ Wait for a package to be available on a registry
 
 - **Path:** [`.github/actions/wait-for-package/action.yml`](../.github/actions/wait-for-package/action.yml)
 - **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2224,6 +2459,7 @@ Shared reusable-workflow preamble: sparse-checkout lgtm-ci tooling into .lgtm-ci
 
 - **Path:** [`.github/actions/checkout-and-harden/action.yml`](../.github/actions/checkout-and-harden/action.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2237,6 +2473,7 @@ Validate the target registry and log in to GHCR or a secondary registry (Docker 
 
 - **Path:** [`.github/actions/docker-auth/action.yml`](../.github/actions/docker-auth/action.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2250,6 +2487,7 @@ Enforce tiered egress policy before harden-runner; audit needs the LGTM_CI_EGRES
 
 - **Path:** [`.github/actions/validate-runner-policy/action.yml`](../.github/actions/validate-runner-policy/action.yml)
 - **Tier:** internal
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
