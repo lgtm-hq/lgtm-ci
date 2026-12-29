@@ -218,8 +218,14 @@ Callers that set `coverage-threshold-branches` in the Python test workflow
 or `threshold-branches` in the coverage workflow or action can now meet a
 threshold previously reported as unavailable. The standalone comment also
 checks its branch target (70% by default) against the branch rate, so a
-previous pass can become a failure or vice versa. A report without branch
-data still fails an explicitly enforced branch threshold.
+previous pass can become a failure or vice versa. Without branch data it no
+longer checks that target; it used to compare the overall percentage with it.
+A report without branch data still fails an explicitly enforced branch
+threshold.
+
+The `branches-coverage` output of the coverage action, and with it the branch
+value in `results.v1`, was always `0` for coverage.py JSON. It is now the
+branch rate, or `n/a` without branch data.
 
 The readers use `totals.percent_branches_covered`, then the legacy
 `totals.percent_covered_branches`. If neither is present, they calculate

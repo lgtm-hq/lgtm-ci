@@ -178,9 +178,10 @@ _cobertura_rates() {
 #   coverage_py_branches_ok   (input: coverage.py .totals) every branch key
 #             the report holds is readable and they agree: counts are
 #             counts, percentages are percentages, num_branches and
-#             covered_branches come together with covered <= num, and a
-#             branch percentage is within 0.5 of covered / num * 100 (room
-#             for a rounded display value). A report without branch keys
+#             covered_branches come together with covered <= num, covered
+#             and missing_branches add up to num, and a branch percentage is
+#             within 0.5 of covered / num * 100 (room for a rounded display
+#             value; 100 when the code has no branch). A report without branch keys
 #             passes: it did not measure branches.
 # shellcheck disable=SC2016,SC2089 # a jq program: its quotes are jq's, not shell's
 _COVERAGE_JQ_DEFS='
@@ -207,11 +208,10 @@ def coverage_py_branches_ok:
 	and (has("num_branches") == has("covered_branches"))
 	and (if has("num_branches") and (.num_branches | count_ok) and (.covered_branches | count_ok)
 		then .covered_branches <= .num_branches
-			and (if .num_branches > 0
-				then (.covered_branches / .num_branches * 100) as $derived
-					| present(["percent_covered_branches", "percent_branches_covered"])
-					| all((. - $derived) | (if . < 0 then -. else . end) <= 0.5)
-				else true end)
+			and ((has("missing_branches") | not) or .covered_branches + .missing_branches == .num_branches)
+			and ((if .num_branches > 0 then .covered_branches / .num_branches * 100 else 100 end) as $derived
+				| present(["percent_covered_branches", "percent_branches_covered"])
+				| all((. - $derived) | (if . < 0 then -. else . end) <= 0.5))
 		else true end);
 '
 

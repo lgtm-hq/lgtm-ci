@@ -172,6 +172,9 @@ SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct
 @test "check-coverage-threshold: unreadable coverage.py branches cannot fall back to another metric or key (#1719)" {
 	local file="${BATS_TEST_TMPDIR}/coverage.json" fields
 	for fields in '"num_branches":0,"covered_branches":1' '"num_branches":0' '"missing_branches":2' \
+		'"num_branches":0,"covered_branches":0,"percent_branches_covered":40' \
+		'"num_branches":0,"covered_branches":0,"missing_branches":2' \
+		'"num_branches":10,"covered_branches":9,"missing_branches":9' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":null,"percent_covered_branches":50' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":90' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":50,"percent_covered_branches":90'; do
