@@ -263,6 +263,17 @@ case "$args" in
 	count_file="$MOCK_RUNS_DIR/.reconcile-$file"
 	n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
 	echo "$n" >"$count_file"
+	if [[ -f "$MOCK_RUNS_DIR/$file.run" ]]; then
+		stamp=$(cat "$MOCK_RUNS_DIR/dispatch-$file.at")
+		if [[ "${MOCK_RELEASE_LOST:-}" == "$n" ]]; then
+			echo '{"total_count":0,"workflow_runs":[]}'
+			exit 0
+		fi
+		if [[ $n -gt 1 ]]; then rm -f "$MOCK_RUNS_DIR/active-$file"; fi
+		jq --arg stamp "$stamp" --argjson n "$n" '.workflow_runs[] |= (.created_at=$stamp |
+			if $n==1 then .status="in_progress" | .conclusion=null else . end)' "$MOCK_RUNS_DIR/$file.run"
+		exit 0
+	fi
 	[[ "${MOCK_RECONCILE_FAIL:-}" != 1 && "${MOCK_RECONCILE_FAIL_AT:-}" != "$n" ]] || exit 1
 	page="${args##*page=}"; page="${page%% *}"
 	if [[ -f "$MOCK_RUNS_DIR/page.$page.json" ]]; then
@@ -279,11 +290,20 @@ case "$args" in
 	;;
 *"/actions/workflows/"*"/dispatches -f ref="*)
 	file="${args#*/actions/workflows/}"; file="${file%%/dispatches*}"
+	if [[ -f "$MOCK_RUNS_DIR/$file.run" ]]; then
+		if compgen -G "$MOCK_RUNS_DIR/active-*" >/dev/null; then touch "$MOCK_RUNS_DIR/overlap"; fi
+		touch "$MOCK_RUNS_DIR/active-$file"
+	fi
 	date -u +%Y-%m-%dT%H:%M:%SZ >"$MOCK_RUNS_DIR/dispatch-$file.at"
 	if [[ -n "${MOCK_DISPATCH_FAIL:-}" && "$args" == *"/actions/workflows/${MOCK_DISPATCH_FAIL}/dispatches"* ]]; then
 		echo "gh: HTTP 422" >&2
 		exit 1
 	fi
+	;;
+*"repos/owner/fixture/pulls?"*)
+	[[ "${MOCK_PULLS_FAIL:-}" != true ]] || exit 1
+	echo '[{"number":42,"user":{"type":"Bot","login":"fixture-release[bot]"},"head":{"ref":"release/v1.0.0","repo":{"full_name":"owner/fixture"}},"base":{"ref":"main"}},
+		{"number":43,"user":{"type":"User","login":"human"},"head":{"ref":"release/v1.0.0","repo":{"full_name":"owner/fixture"}},"base":{"ref":"main"}}]'
 	;;
 *"git/matching-refs/heads/canary/ "*)
 	# The cross-SHA sweep's listing (#1652): $MOCK_RUNS_DIR/sweep-refs.
@@ -649,18 +669,165 @@ call_fn() {
 	refute_output --partial "could not delete"
 }
 
-@test "external-canary: CANARY_INCLUDE_MANUAL=true also dispatches the manual release workflows" {
-	{
-		run_row python.yml completed success 11
-		run_row verify-negative.yml completed failure 12
-		run_row release-version-pr.yml completed success 13
-	} >"$MOCK_RUNS_DIR/runs.1"
-	run env CANARY_INCLUDE_MANUAL=true bash "$SCRIPT" "$CANDIDATE"
+# Release runs appear as in progress on the first read. The mock records
+# overlapping dispatches even if the eventual conclusions are all expected.
+release_fixture() {
+	export CANARY_INCLUDE_MANUAL=true MOCK_JOBS_DIR="$MOCK_RUNS_DIR" MOCK_ANNOTATIONS="$MOCK_RUNS_DIR"
+	local file id caller conclusion hook publish
+	rm -f "$MOCK_RUNS_DIR"/.reconcile-* "$MOCK_RUNS_DIR"/active-*
+	all_green_snapshot
+	for file in release-version-pr.yml release-benign-hook.yml release-tamper-hook.yml; do
+		conclusion=success hook=success publish=success
+		case "$file" in
+		release-version-pr.yml) id=13 caller=version-pr hook=skipped ;;
+		release-benign-hook.yml) id=14 caller=version-pr-hooked ;;
+		release-tamper-hook.yml) id=15 caller=version-pr-tampered conclusion=failure hook=failure publish=skipped ;;
+		esac
+		[[ $id == 13 ]] || cp "$MOCK_FIXTURE_DIR/release-version-pr.yml" "$MOCK_FIXTURE_DIR/$file"
+		run_row "$file" completed "$conclusion" "$id" >>"$MOCK_RUNS_DIR/runs.1"
+		jq -n --arg file "$file" --argjson id "$id" --arg conclusion "$conclusion" --arg caller "$caller" \
+			--arg hook "$hook" --arg publish "$publish" '
+			"cafecafecafecafecafecafecafecafecafecafe" as $head |
+			{total_count:1, workflow_runs:[{
+				id:$id, run_attempt:1, name:$file, head_sha:$head, head_branch:env.CANARY_TEST_BRANCH,
+				path:(".github/workflows/"+$file), event:"workflow_dispatch", status:"completed", conclusion:$conclusion,
+				html_url:("https://github.com/owner/fixture/actions/runs/"+($id|tostring)),
+				repository:{full_name:env.FIXTURE_REPO}, head_repository:{full_name:env.FIXTURE_REPO},
+				referenced_workflows:[{path:(env.GITHUB_REPOSITORY+"/.github/workflows/reusable-release-version-pr.yml@"+env.CANDIDATE),
+					sha:env.CANDIDATE}]}]},
+			{total_count:3, jobs:([
+				{id:50,name:"Prepare version update hook",conclusion:(if $id==13 then "skipped" else "success" end),steps:[]},
+				{id:51,name:"Run version update hook",conclusion:$hook,
+					steps:[{name:"Run repo-specific version update script",conclusion:$hook}]},
+				{id:52,name:"Create Version PR",conclusion:$publish,
+					steps:[{name:"Verify published version PR",conclusion:$publish}]}]
+				|map(.name=($caller+" / "+.name)|.status="completed"|.run_id=$id|.run_attempt=1|.head_sha=$head))}
+			' -c >"$MOCK_RUNS_DIR/pair"
+		head -1 "$MOCK_RUNS_DIR/pair" >"$MOCK_RUNS_DIR/$file.run"
+		tail -1 "$MOCK_RUNS_DIR/pair" >"$MOCK_RUNS_DIR/$id.json"
+	done
+	echo '[{"annotation_level":"failure","message":"Version hook denied write to read-only release tooling."},
+		{"annotation_level":"failure","message":"Process completed with exit code 4."}]' >"$MOCK_RUNS_DIR/51.json"
+}
+
+@test "external-canary: CANARY_INCLUDE_MANUAL=true serializes and proves all three manual release workflows" {
+	release_fixture
+	run bash "$SCRIPT" "$CANDIDATE"
 	assert_success
+	[[ ! -e "$MOCK_RUNS_DIR/overlap" ]]
+	assert_output --partial "external canary verdict::pass $CANDIDATE"
 	run grep -c -- "/dispatches -f ref=${CANARY_TEST_BRANCH}" "$MOCK_CALLS"
-	assert_output "3"
+	assert_output "5"
 	run grep -F "| \`release-version-pr.yml\` | manual | \`success\` | \`success\` | ✅ pass |" "$GITHUB_STEP_SUMMARY"
 	assert_success
+	run grep -c 'manual .*✅ pass' "$GITHUB_STEP_SUMMARY"
+	assert_output 3
+	run grep -F 'https://github.com/owner/fixture/pull/42' "$GITHUB_STEP_SUMMARY"
+	assert_success
+	run grep -E 'PATCH|/pull/43' "$MOCK_CALLS" "$GITHUB_STEP_SUMMARY"
+	refute_output
+}
+
+@test "external-canary: a pull request cannot enable the release fixtures" {
+	release_fixture
+	run env EVENT_NAME=pull_request PR_NUMBER=9 PR_LABELS=needs-external-canary bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	run grep -c 'manual .*not_dispatched' "$GITHUB_STEP_SUMMARY"
+	assert_output 3
+	run grep -E 'release-.*dispatches|fixture/pulls' "$MOCK_CALLS"
+	refute_output
+}
+
+@test "external-canary: absent release workflow blocks the opt-in verdict" {
+	release_fixture
+	rm "$MOCK_FIXTURE_DIR/release-benign-hook.yml"
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'release-benign-hook.yml'
+	assert_output --partial 'not_dispatchable'
+	refute_output --partial 'external canary verdict::pass'
+}
+
+@test "external-canary: lost release evidence stops admission even with a green branch listing" {
+	release_fixture
+	run env MOCK_DISPATCH_FAIL=release-version-pr.yml bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'dispatch_failed'
+	refute_output --partial 'external canary verdict::pass'
+	run grep 'release-.*dispatches' "$MOCK_CALLS"
+	assert_output --partial 'release-version-pr.yml'
+	refute_output --partial 'hook.yml'
+}
+
+@test "external-canary: a conflicting branch listing cannot free the release slot" {
+	release_fixture
+	run_row release-version-pr.yml completed cancelled 33 >>"$MOCK_RUNS_DIR/runs.1"
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'monitoring_failed'
+	refute_output --partial 'external canary verdict::pass'
+	run grep 'hook.yml/dispatches' "$MOCK_CALLS"
+	refute_output
+}
+
+@test "external-canary: a release run that disappears before or after completion blocks proof" {
+	local poll
+	for poll in 2 3; do
+		release_fixture
+		run env MOCK_RELEASE_LOST="$poll" bash "$SCRIPT" "$CANDIDATE"
+		assert_failure
+		assert_output --partial 'monitoring_failed'
+		refute_output --partial 'external canary verdict::pass'
+		if [[ "$poll" == 2 ]]; then
+			run grep 'hook.yml/dispatches' "$MOCK_CALLS"
+			refute_output
+		fi
+	done
+}
+
+@test "external-canary: listing version PRs must succeed and cleanup can recover the summary" {
+	release_fixture
+	run env MOCK_PULLS_FAIL=true bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	refute_output --partial 'external canary verdict::pass'
+	run bash "$SCRIPT" --cleanup
+	assert_success
+	run grep -F 'https://github.com/owner/fixture/pull/42' "$GITHUB_STEP_SUMMARY"
+	assert_success
+}
+
+@test "external-canary: the final verdict needs three distinct proven release runs" {
+	release_fixture
+	run bash "$CANARY_EVAL" '
+		{
+			result_row release-version-pr.yml success u n "" release-verified; echo
+			result_row release-benign-hook.yml success u n "" release-verified; echo
+		} | failed_gates'
+	assert_line "$(printf 'release-benign-hook.yml\tambiguous')"
+	assert_line "$(printf 'release-tamper-hook.yml\tmissing')"
+	run call_fn verdict_for release-tamper-hook.yml failure
+	assert_output fail
+}
+
+@test "external-canary: unproven release runs never earn a pass" {
+	local edit
+	for edit in '13.json .jobs[2].conclusion="skipped"' '51.json .[1:]' \
+		'15.json .jobs[1].steps[0].name="Checkout"' '14.json .jobs[1].steps[0].conclusion="skipped"' \
+		'release-version-pr.yml.run .workflow_runs[0].conclusion="failure"' \
+		'release-benign-hook.yml.run .workflow_runs[0].conclusion="cancelled"' \
+		'release-tamper-hook.yml.run .workflow_runs[0].conclusion="success"' \
+		'release-tamper-hook.yml.run .workflow_runs[0].conclusion="skipped"' \
+		'release-benign-hook.yml.run .workflow_runs[0].referenced_workflows[0].sha="wrong"' \
+		'release-version-pr.yml.run .workflow_runs[0].head_sha="wrong"' \
+		'release-version-pr.yml.run .total_count=2 | .workflow_runs += .workflow_runs'; do
+		release_fixture
+		local data="$MOCK_RUNS_DIR/${edit%% *}"
+		jq "${edit#* }" "$data" >"$data.tmp"
+		mv "$data.tmp" "$data"
+		run env PR_LABELS=canary-informational bash "$SCRIPT" "$CANDIDATE"
+		assert_failure
+		refute_output --partial 'external canary verdict::pass'
+	done
 }
 
 @test "external-canary: an absent failed dispatch stays blocking at the queue bound" {

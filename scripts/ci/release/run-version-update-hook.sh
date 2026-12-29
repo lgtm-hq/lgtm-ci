@@ -114,11 +114,31 @@ fi
 # --- 2. run -----------------------------------------------------------------
 chmod 0444 "$RELEASE_METADATA_PATH"
 log_info "Running version-update-script ${SCRIPT_PATH} (NEXT_VERSION=${NEXT_VERSION})"
+run_update_hook() {
+	env -u GH_TOKEN -u GITHUB_TOKEN \
+		NEXT_VERSION="$NEXT_VERSION" \
+		RELEASE_METADATA_PATH="$RELEASE_METADATA_PATH" \
+		"$SCRIPT_PATH"
+}
+
+# GNU sed creates a temporary file beside its target for an in-place
+# edit. Surface that precise denial to the canary without fetching logs
+# from another host. Exit 4 alone also means unrelated I/O errors (#2079).
+report_tooling_denial() {
+	local line prefix="sed: couldn't open temporary file ${PWD}/${TOOLING_DIR#./}/scripts/ci/release/"
+	while IFS= read -r line; do
+		if [[ "$line" == "$prefix"sed??????": Permission denied" ]]; then
+			github_annotation "::error::Version hook denied write to read-only release tooling."
+		fi
+	done
+}
+
 hook_rc=0
-env -u GH_TOKEN -u GITHUB_TOKEN \
-	NEXT_VERSION="$NEXT_VERSION" \
-	RELEASE_METADATA_PATH="$RELEASE_METADATA_PATH" \
-	"$SCRIPT_PATH" || hook_rc=$?
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/canary/* ]]; then
+	run_update_hook 2> >(tee >(report_tooling_denial >&2) >&2) || hook_rc=$?
+else
+	run_update_hook || hook_rc=$?
+fi
 
 if [[ "$tooling_present" == "true" ]]; then
 	chmod -R u+w "$TOOLING_DIR"

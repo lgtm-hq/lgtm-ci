@@ -98,6 +98,10 @@ name: External Consumer Canary
           Empty: the commit this workflow was dispatched on.
         required: false
         default: ''
+      include-manual:
+        description: Require the three release fixtures, one at a time
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
 
@@ -129,6 +133,13 @@ jobs:
     runs-on: ubuntu-26.04
     # The script's CANARY_JOB_TIMEOUT_MINUTES default must match (contract-tested).
     timeout-minutes: 55
+    # Keep workflow-level PR supersession. Only release jobs share a queue,
+    # before the one-hour token is minted.
+    concurrency:
+      group: >-
+        external-canary-job-${{ github.event_name == 'workflow_dispatch' &&
+        inputs.include-manual && 'release' || github.run_id }}
+      cancel-in-progress: false
     # Stale-ref cleanup settings, read by the canary step (and its EXIT trap)
     # and by the always-run cleanup step alike (#1652, #1656).
     env:
@@ -630,6 +641,7 @@ jobs:
           # lgtm-ci-inline:end recheck-harden-runner-agent
       - name: Run external consumer canary
         env:
+          CANARY_INCLUDE_MANUAL: ${{ github.event_name == 'workflow_dispatch' && inputs.include-manual }}
           CANARY_RETRY_INFRA: 'true'
           GH_TOKEN: ${{ steps.fixture-token.outputs.token }}
           LGTM_CI_TOKEN: ${{ github.token }}

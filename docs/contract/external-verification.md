@@ -45,7 +45,7 @@ before/after run. What each workflow proves:
 | `verify-negative-probe.yml`, `playwright-negative-probe.yml`, `perms-negative-probe.yml`                                                    | Each dispatches its negative on the same ref and asserts the designed failure: run conclusion plus job evidence (the `digest mismatch` annotation in both digest jobs; the failing e2e job next to a green report-verdict job; zero jobs for the parse-time rejection). Green exactly when the negative failed as designed; after a pass it deletes the red negative run, keeping its jobs and annotations in the probe's summary and `negative-evidence` artifact                                                                                    | informational, expected `success`                                                                              |
 | `tooling-app.yml`                                                                                                                           | Tooling App credential (#1622): with the App pair the token is minted, used by the tooling checkout and revoked; with no secret both App steps skip and the checkout falls back to `github.token`                                                                                                                                                                                                                                                                                                                                                     | informational, expected `success` (needs the owner-held App secrets)                                           |
 | `tooling-app-negative.yml`, `tooling-app-negative-probe.yml`                                                                                | Only the App client ID forwarded: the check step fails with `incomplete tooling App credential` before any mint or tooling checkout; the probe asserts that and deletes the red run                                                                                                                                                                                                                                                                                                                                                                   | negative: informational, expected `failure`, dispatched by its probe; probe: informational, expected `success` |
-| `release-version-pr.yml`, `release-benign-hook.yml`, `release-tamper-hook.yml`                                                              | `reusable-release-version-pr` from outside the org with the fixture's single-repo App: version PR, well-behaved hook, tampering hook stopped (#849). The three share one fixture concurrency group (concurrent dispatch cancels one) and every success opens a version PR a human closes, so the canary lists them as `not_dispatched` and runs them only with `CANARY_INCLUDE_MANUAL=true`                                                                                                                                                           | manual                                                                                                         |
+| `release-version-pr.yml`, `release-benign-hook.yml`, `release-tamper-hook.yml`                                                              | `reusable-release-version-pr` from outside the org with the fixture's single-repo App: version PR, well-behaved hook, tampering hook stopped (#849). A dispatch with `include-manual` requires all three results. See the release check below.                                                                                                                                                                                                                                                                                                        | manual                                                                                                         |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -56,6 +56,39 @@ preflight only on the fixture's `main` and tags: a canary branch commit is
 by construction not on `main`, so on `canary/<sha>-<run-id>-<attempt>` the probe proves the
 direct build path and the shallow-checkout handling, and the on-main check
 is proven by the fixture's own pushes.
+
+## Release check before merging
+
+Before merging a change to a release path, run **External Consumer Canary** with
+**include-manual** enabled and **ref** set to the exact candidate commit. Repeat
+after any change to that commit. For example, from the candidate branch:
+
+```bash
+gh workflow run external-consumer-canary.yml -f ref="$(git rev-parse HEAD)" -f include-manual=true
+```
+
+Wait for a green dispatch and check the SHA and three release run links in its
+summary. Ordinary dispatches and pull requests leave these rows
+`not_dispatched`. The usual pull request canary alone cannot prove a release change.
+
+Opted-in jobs queue across refs before minting the fixture token. GitHub keeps
+one pending job per group, so wait for it to start before submitting another.
+A cancelled dispatch provides no proof. The first
+release workflow gets a slot immediately alongside ordinary gates. Each
+successor waits for a verified terminal result. All three share the usual
+25-minute admission deadline, each gets the usual 25 minutes from its first
+job start, and the job still has 55 minutes. They never retry.
+
+Each run must be unique on the owned fixture commit and call
+`reusable-release-version-pr.yml` at the candidate SHA. The plain and benign
+callers must verify a published version PR. The benign hook must also run.
+The tamper caller must fail only in the hook step with the read-only tooling
+write denial and exit code 4, with PR creation skipped. Missing, ambiguous,
+skipped or cancelled runs block the check.
+
+The fixture token cannot close pull requests. Review the open bot version PRs
+linked in the summary and close any opened by this canary. The callers can
+refresh the same PR, so verify its origin before closing it.
 
 ## The canary
 
@@ -93,7 +126,8 @@ expressions in `uses:`, the fixture cannot take the candidate as an input;
 4. dispatches every gate and informational fixture workflow that declares
    `workflow_dispatch` on that branch (the fixture's `push` triggers are
    limited to `main`, so creating the branch starts nothing by itself);
-   manual workflows are listed as `not_dispatched`. A negative-by-design
+   manual workflows are listed as `not_dispatched` unless the release check
+   above was requested. A negative-by-design
    workflow with a `<name>-probe.yml` is not dispatched directly: its row
    reads `via_probe` and the probe carries the verdict. A run that fails by
    design is red on the fixture's Actions page, a job calling a reusable
