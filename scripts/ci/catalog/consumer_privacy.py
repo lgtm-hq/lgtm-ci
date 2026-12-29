@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import catalog_lib
 
@@ -20,6 +22,35 @@ SHARED_HOMES = "runner|agent|linuxbrew|vscode|node|app|nonroot|user|username"
 HOME_PATH = re.compile(
     rf"(?<![\w.-])/(?:Users|home)/(?!(?:{SHARED_HOMES})(?![\w.-]))[\w.-]{{2,}}"
 )
+
+
+def is_private_copy() -> bool:
+    """Tell whether CI runs where a registry entry does not become public (#2110).
+
+    That is a server other than github.com, or a repository that the event
+    payload calls private or internal. The runner provides both, so no request
+    names the copy. In a pull request the payload's repository is the one that
+    receives it, never the fork. A local run, and an answer that is missing,
+    unreadable or contradictory, is False, which keeps the check on.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    try:
+        server = urlsplit(os.environ["GITHUB_SERVER_URL"])
+        host = (server.hostname or "").rstrip(".")
+        if server.scheme not in ("http", "https") or not host:
+            return False
+        if host != "github.com" and not host.endswith(".github.com"):
+            return True
+        event = Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
+        repository = json.loads(event)["repository"]
+        return (
+            repository["full_name"].lower() == os.environ["GITHUB_REPOSITORY"].lower()
+            and repository["private"] is True
+            and repository["visibility"] in ("private", "internal")
+        )
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
 
 
 def is_public(name: str) -> bool | None:
@@ -70,14 +101,18 @@ def require_public(
     rows: list[dict[str, Any]],
     known: frozenset[str] = frozenset(),
 ) -> None:
-    """Check all named rows before scanning, or only additions when CI has a base."""
+    """Check all named rows before scanning, or only additions when CI has a base.
+
+    In a private copy only the form of a name is checked.
+    """
+    private_copy = is_private_copy()
     for index, row in enumerate(rows, start=1):
         if "private-count" in row and "repository" not in row:
             continue
         name = str(row.get("repository", "")).lower()
         if not catalog_lib.REPOSITORY.fullmatch(name):
             raise ValueError(f"consumer row {index} has an invalid repository")
-        if name in known:
+        if private_copy or name in known:
             continue
         public = is_public(name)
         if public is None:

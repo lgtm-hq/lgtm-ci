@@ -19,6 +19,13 @@ def answer(name: str, status: int = 200, visibility: str = "public") -> Mock:
     return Mock(stdout=f"{body}\n{status}")
 
 
+@pytest.fixture(autouse=True)
+def fixture_no_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start as a local run, also when a private copy's CI runs these tests."""
+    for name in ("ACTIONS", "SERVER_URL", "REPOSITORY", "EVENT_PATH"):
+        monkeypatch.delenv(f"GITHUB_{name}", raising=False)
+
+
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize("status_code", [404, 301, 403, None])
 def test_scan_refuses_nonpublic_names_before_output(
@@ -295,3 +302,162 @@ def test_ci_rejects_nonpublic_additions_without_echoing_names(
     assert_that(output.out + output.err).does_not_contain("secret-demo")
     assert_that(output.err).contains(message)
     assert_that(lookup.call_count).is_equal_to(calls)
+
+
+PRIVATE = {"full_name": "Example/Copy", "private": True, "visibility": "private"}
+
+
+def in_actions(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    server: str = "https://github.com",
+    payload: object = None,
+) -> None:
+    """Stand in for the runner: its variables and the event payload it wrote."""
+    event = tmp_path / "event.json"
+    event.write_text(payload if isinstance(payload, str) else json.dumps(payload))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_SERVER_URL", server)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/copy")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+
+
+@pytest.mark.parametrize(
+    ("server", "repository"),
+    [
+        ("https://github.com", PRIVATE),
+        ("https://github.com", {**PRIVATE, "visibility": "internal"}),
+        ("https://example.ghe.com", None),
+        ("https://git.example.com:8443", None),
+    ],
+)
+def test_private_copy_lists_a_private_project_without_a_request(
+    consumer_scan: ModuleType,
+    catalog_tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: str,
+    repository: object,
+) -> None:
+    """Nothing becomes public there, so no name leaves for github.com (#2110)."""
+    in_actions(
+        monkeypatch, catalog_tree, server=server, payload={"repository": repository}
+    )
+    lookup = Mock(return_value=answer(name="example/hidden-demo", status=404))
+    status = run_ci_guard(
+        guard=consumer_scan.consumer_privacy,
+        root=catalog_tree,
+        lookup=lookup,
+        new="example/hidden-demo",
+    )
+    assert_that(status).is_zero()
+    assert_that(lookup.call_count).is_zero()
+
+
+@pytest.mark.parametrize("status_code", [404, 503])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"repository": {**PRIVATE, "private": False, "visibility": "public"}},
+        # A pull request from a private repository into this public one.
+        {
+            "repository": {**PRIVATE, "private": False, "visibility": "public"},
+            "pull_request": {"head": {"repo": PRIVATE}},
+        },
+        # Contradictory, incomplete, for another repository, or unreadable.
+        {"repository": {**PRIVATE, "visibility": "public"}},
+        {"repository": {**PRIVATE, "private": False}},
+        {"repository": {**PRIVATE, "private": "true"}},
+        {"repository": {**PRIVATE, "visibility": ["private"]}},
+        {"repository": {"full_name": "example/copy", "private": True}},
+        {"repository": {**PRIVATE, "full_name": "example/other"}},
+        {"repository": None},
+        {},
+        [],
+        "not json",
+    ],
+)
+def test_public_or_unclear_repository_keeps_the_check(
+    consumer_scan: ModuleType,
+    catalog_tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: object,
+    status_code: int,
+) -> None:
+    """Only a clear answer about this repository itself skips the question."""
+    in_actions(monkeypatch, catalog_tree, payload=payload)
+    name = "example/hidden-demo"
+    lookup = Mock(return_value=answer(name=name, status=status_code))
+    status = run_ci_guard(
+        guard=consumer_scan.consumer_privacy,
+        root=catalog_tree,
+        lookup=lookup,
+        new=name,
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(lookup.call_count).is_positive()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("GITHUB_ACTIONS", None),
+        ("GITHUB_SERVER_URL", None),
+        ("GITHUB_SERVER_URL", ""),
+        ("GITHUB_SERVER_URL", "example.com"),
+        ("GITHUB_SERVER_URL", "https://[broken"),
+        ("GITHUB_REPOSITORY", None),
+        ("GITHUB_EVENT_PATH", None),
+        ("GITHUB_EVENT_PATH", "missing.json"),
+    ],
+)
+def test_missing_runner_values_keep_the_check(
+    consumer_scan: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: str | None,
+) -> None:
+    """A local run, or a runner value that cannot be read, is no private copy."""
+    guard = consumer_scan.consumer_privacy
+    in_actions(monkeypatch, tmp_path, payload={"repository": PRIVATE})
+    assert_that(guard.is_private_copy()).is_true()
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    assert_that(guard.is_private_copy()).is_false()
+
+
+@pytest.mark.parametrize(
+    "server",
+    ["https://GitHub.com/", "http://github.com:443", "https://www.github.com."],
+)
+def test_other_spellings_of_github_com_are_not_another_server(
+    consumer_scan: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: str,
+) -> None:
+    """The public server stays the public server, however it is written."""
+    in_actions(monkeypatch, tmp_path, server=server, payload={})
+    assert_that(consumer_scan.consumer_privacy.is_private_copy()).is_false()
+
+
+def test_private_copy_still_checks_home_paths_and_names(
+    consumer_scan: ModuleType,
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the question whether a project is public is skipped."""
+    guard = consumer_scan.consumer_privacy
+    in_actions(monkeypatch, tmp_path, payload={"repository": PRIVATE})
+    with pytest.raises(ValueError, match="invalid repository"):
+        guard.require_public([{"repository": "no-owner"}])
+    # In two parts: this file is tracked and checked too.
+    home = "/home" + "/sample-user"
+    with (repo / "catalog/catalog.yml").open("a", encoding="utf-8") as stream:
+        stream.write(f"# {home}/work\n")
+    with pytest.raises(ValueError, match="contains a home path"):
+        guard.check_tracked_paths(repo)
+    assert_that(guard.main(repo)).is_equal_to(1)

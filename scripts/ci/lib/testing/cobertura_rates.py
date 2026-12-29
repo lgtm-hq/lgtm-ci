@@ -18,9 +18,7 @@ from 0 to 1, written plainly or in scientific notation (coverage.py writes
 0.00); an empty, signed or malformed rate, or one above 1, is invalid. A file
 that is not well-formed XML, or not such a document, gives ``invalid
 invalid`` and a reason on stderr. The exit status is 0 whenever a line was
-printed, 2 on a usage error. With ``--raw`` each readable rate is printed as
-written instead of as a percentage (``run-bats-tests.sh`` keeps its own
-rounding of kcov's rate; #1692 review). With ``--kcov`` the shell gate gets
+printed, 2 on a usage error. With ``--kcov`` the shell gate gets
 ``LINE BRANCH LINES_VALID LINES_COVERED`` with both rates as written, or
 ``invalid`` if any required field is missing or the report is inconsistent.
 
@@ -185,12 +183,6 @@ def percent(rate: str | None) -> str:
     return f"{value * 100:.2f}" if 0 <= value <= 1 else "invalid"
 
 
-def as_written(rate: str | None) -> str:
-    """Return a rate as written when it is readable, else ``absent``/``invalid``."""
-    shown = percent(rate)
-    return rate if rate is not None and shown not in {"absent", "invalid"} else shown
-
-
 def _count(attrs: dict[str, str], name: str) -> int:
     """Read an unsigned count, bounding conversion even for untrusted input."""
     value = attrs.get(name, "")
@@ -262,27 +254,24 @@ def kcov_fields(attrs: dict[str, str]) -> str:
 
 def main(argv: list[str]) -> int:
     """Print the requested rate or kcov fields for one report."""
-    mode = ""
-    if len(argv) == 3 and argv[1] in {"--raw", "--kcov"}:
-        mode, argv = argv[1], [argv[0], argv[2]]
+    kcov = len(argv) == 3 and argv[1] == "--kcov"
+    if kcov:
+        argv = [argv[0], argv[2]]
     if len(argv) != 2:
-        print(
-            "usage: cobertura_rates.py [--raw|--kcov] <coverage.xml>", file=sys.stderr
-        )
+        print("usage: cobertura_rates.py [--kcov] <coverage.xml>", file=sys.stderr)
         return 2
     try:
         rates = read_rates(Path(argv[1]))
-        if mode == "--kcov":
+        if kcov:
             print(kcov_fields(rates))
         else:
-            show = as_written if mode == "--raw" else percent
-            print(" ".join(show(rates.get(key)) for key in _ATTRIBUTES))
+            print(" ".join(percent(rates.get(key)) for key in _ATTRIBUTES))
     except (Unreadable, OSError) as error:
         reason = "cannot be read"
         if isinstance(error, Unreadable):
             reason = safe_name(str(error))
         print(f"Cobertura report unreadable: {reason}", file=sys.stderr)
-        print("invalid" if mode == "--kcov" else "invalid invalid")
+        print("invalid" if kcov else "invalid invalid")
     return 0
 
 

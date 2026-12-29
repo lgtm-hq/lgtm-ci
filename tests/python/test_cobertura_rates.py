@@ -295,18 +295,13 @@ def test_predefined_and_character_references_still_read(tmp_path: Path) -> None:
     assert_that(_rates(tmp_path, document)[0]).is_equal_to("95.00 100.00")
 
 
-def test_raw_mode_prints_readable_rates_as_written(tmp_path: Path) -> None:
-    """``--raw`` validates the same way and prints the rate as written."""
+def test_the_removed_raw_mode_is_a_usage_error(tmp_path: Path) -> None:
+    """Nothing calls ``--raw`` any more; it prints no rate (#2110)."""
     path = tmp_path / "coverage.xml"
-    for document, expected in (
-        (f'{HEAD}<coverage line-rate="0.155" branch-rate="1e0"/>', "0.155 1e0"),
-        (f'{HEAD}<coverage line-rate="1..0"/>', "invalid absent"),
-        (f"{HEAD}<report/>", "invalid invalid"),
-    ):
-        path.write_text(document, encoding="utf-8")
-        result = _run(path, "--raw")
-        assert_that(result.returncode).is_equal_to(0)
-        assert_that(result.stdout.strip()).is_equal_to(expected)
+    path.write_text(COVERAGE_PY_DOC, encoding="utf-8")
+    result = _run(path, "--raw")
+    assert_that(result.returncode).is_equal_to(2)
+    assert_that(result.stdout).is_empty()
 
 
 def test_the_accepted_doctype_may_use_any_xml_whitespace(tmp_path: Path) -> None:

@@ -173,10 +173,10 @@ surfaces accept only `uv` until their adapters ship (#1982).
   `$RUNNER_TEMP`. There is no caller-chosen, unhashed version input.
 - **Frozen installs.** Pipenv runs `pipenv verify` then `pipenv sync --dev`
   with `PIPENV_DONT_LOAD_ENV=1`, so a pull request's `.env` file cannot change
-  the job's environment. Poetry runs `poetry check --lock` then `poetry sync`
-  (the main group and every non-optional group, plus the requested extras)
-  with `--no-plugins`, and with
-  `POETRY_*` variables that outrank a project's `poetry.toml`: the
+  the job's environment, and without the caller's `VIRTUALENV_*` variables.
+  Poetry runs `poetry check --lock` then `poetry sync` (the main group and
+  every non-optional group, plus the requested extras) with `--no-plugins`,
+  and with `POETRY_*` variables that outrank a project's `poetry.toml`: the
   environment is always created, never in the project and never with system
   site-packages. A `poetry.toml` whose `[virtualenvs.options]` sets anything
   but `always-copy`, `no-pip` or `system-site-packages`, or one of those to

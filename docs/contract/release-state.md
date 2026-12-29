@@ -35,8 +35,10 @@ re-run all jobs of the release workflow before merging. A cancellation alone may
 produce no failure issue.
 
 Only an unchanged, single unconditional call with static inputs and the
-default skip pattern qualifies. A caller whose release job has an `if:`, or
-that has other jobs beside it, keeps the red result. A re-run could repeat
+default skip pattern qualifies; `secrets: inherit` is fine. A caller whose
+release job has an `if:` or an expression in its inputs (such as
+`urgent-release` in the [release window example](../guides/release-window.md)),
+or that has other jobs beside it, keeps the red result. A re-run could repeat
 only failed jobs, so only a first attempt can take over. Pushes without a
 release window can hand over to pushes, and scheduled runs to scheduled runs.
 Other cases, including an unreadable queue or an unconfirmed successor, keep

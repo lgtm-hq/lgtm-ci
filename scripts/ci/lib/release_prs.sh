@@ -462,8 +462,9 @@ rs_run_read() {
 
 # A workflow ID alone says nothing about which job or inputs will run.
 # Accept only an unchanged direct caller with one unconditional, static
-# release job. Reject other YAML shapes, expressions in inputs and floating
-# refs. For a local call the reusable workflow must also be unchanged.
+# release job, which may pass its secrets by name or with a plain
+# "secrets: inherit" (#2110). Reject other YAML shapes, expressions in inputs
+# and floating refs. For a local call the reusable workflow must also be unchanged.
 rs_same_release_path() {
 	local path="$1" head="$2" caller target
 	local reusable=".github/workflows/reusable-release-version-pr.yml"
@@ -480,6 +481,7 @@ rs_same_release_path() {
 		/^  [a-zA-Z_][a-zA-Z0-9_-]*: *$/ { count++; next }
 		/^    uses: [^ ]+( +#.*)?$/ { uses++; target=$2; next }
 		/^    (with|secrets|permissions): *$/ { section=$1; next }
+		/^    secrets: inherit( +#.*)?$/ { section=""; next }
 		/^      / && section && !/\$\{\{/ && !/^      (<<:|[&*])/ { next }
 		/^      [A-Za-z0-9_]+: \$\{\{ secrets\.[A-Za-z0-9_]+ \}\} *$/ && section == "secrets:" { next }
 		{ bad=1 }

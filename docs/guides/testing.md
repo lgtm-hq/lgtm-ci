@@ -88,6 +88,8 @@ not-applicable` when it has no library) instead of relying on a 0% result.
   `coverage-threshold` above 0 fails. `not-applicable` reports
   `coverage-percent` as `n/a`, skips the threshold check with a `::notice::`,
   and the PR summary shows `n/a` with no percent sign or threshold verdict.
+  A kcov report without line totals is unreadable, not empty: with a
+  `coverage-threshold` above 0 the job fails, whatever this input says.
 
 `reusable-publish-test-summary.yml` is the shared internal workflow used by
 language test reusables to publish test summaries (rich coverage table when

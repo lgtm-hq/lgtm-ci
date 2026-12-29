@@ -68,7 +68,8 @@ With `package-manager: pipenv` the interpreter still comes from the pinned
 `uv python install`, and Pipenv itself installs from hash-locked requirements
 into a directory under `RUNNER_TEMP`. The install runs `pipenv verify`, then
 `pipenv sync --dev`, so a stale `Pipfile.lock` fails and no lockfile is
-rewritten; a `.env` file in the checkout is not loaded. The environment is put
+rewritten; a `.env` file in the checkout is not loaded, and Pipenv does not see
+`VIRTUALENV_*` variables that your job sets. The environment is put
 on `PATH` as `VIRTUAL_ENV` for later steps. `install-extras` must be empty
 with Pipenv: `pipenv sync` has no extras flag, so declare a dependency's
 extras on its entry in the `Pipfile` and lock them. A non-empty value fails,

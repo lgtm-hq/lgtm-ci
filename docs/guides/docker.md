@@ -206,6 +206,10 @@ export manifest lists from SBOM attestations, so attestations are intentionally
 skipped on that path. The publish path (main/tags with `push: true`) still
 receives full SBOM and provenance attestations.
 
+A single-platform push fails when the digest of the pushed image cannot be
+read. The image can then be in the registry without a signature: recover and
+verify that image instead of building it again.
+
 The `type=gha` cache export is best-effort and never release-blocking.
 `type=gha` is always read from (`cache-from`), but it is only written to on
 PR/non-push builds or when no `cache-registry-ref` is configured — on push

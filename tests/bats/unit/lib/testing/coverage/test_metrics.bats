@@ -83,6 +83,21 @@ metrics() {
 	assert_output "90|66.66666666666667|n/a|n/a|coverage-py"
 }
 
+@test "coverage_metrics_read: a coverage.py branch percentage below 0.0001 reads as 0, not as 1e-05 (#2110)" {
+	local file="${BATS_TEST_TMPDIR}/coverage.json" branches
+	for branches in '"num_branches":10000000,"covered_branches":1' '"percent_branches_covered":1e-05' \
+		'"percent_covered_branches":0.00009'; do
+		printf '{"totals":{"percent_covered":90,%s}}' "$branches" >"$file"
+		run metrics "$file"
+		assert_success
+		assert_output "90|0|n/a|n/a|coverage-py"
+	done
+	printf '{"totals":{"percent_covered":90,"num_branches":1000000,"covered_branches":1}}' >"$file"
+	run metrics "$file"
+	assert_success
+	assert_output "90|0.0001|n/a|n/a|coverage-py"
+}
+
 @test "coverage_metrics_read: coverage.py distinguishes no branch data from no branches hit (#1719)" {
 	run metrics "${FIXTURES_DIR}/pytest/coverage-no-branches.json"
 	assert_success
