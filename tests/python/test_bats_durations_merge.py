@@ -261,7 +261,7 @@ _OVERFLOW_DOC = _shard_doc(0, _OVERFLOW_DURATIONS)
             "durations",
             id="nan",
         ),
-        pytest.param("[" * 100_000, "while decoding", id="deep"),
+        pytest.param("[" * 5_000_000, "while decoding", id="deep"),
         pytest.param(_shard_doc(0, {"tests/a.bats": True}), "durations", id="bool"),
         pytest.param(_shard_doc(0, {"tests/a.bats": -1}), "durations", id="negative"),
         pytest.param(_shard_doc(0, {"tests/a.bats": "1"}), "durations", id="text"),

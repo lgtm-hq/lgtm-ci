@@ -297,7 +297,7 @@ WRONG_SHAPES = [
     ('{"results": [{"packages": NaN}]}', "NaN is not a JSON value"),
     ('{"results": [], "x": -Infinity}', "-Infinity is not a JSON value"),
     ("9" * 5000, "Exceeds the limit"),
-    ("[" * 100_000, "nested too deeply to read"),
+    ("[" * 5_000_000, "nested too deeply to read"),
     ("{not json", "Expecting property name"),
 ]
 
@@ -777,7 +777,7 @@ def test_rows_hold_printable_text_only(
     ("stdin", "detail"),
     [
         ("", "classification JSON is not readable: JSONDecodeError"),
-        ("[" * 100_000, "classification JSON is not readable: RecursionError"),
+        ("[" * 5_000_000, "classification JSON is not readable: RecursionError"),
         ("[]", "classification JSON: expected an object, got list"),
         ('{"expired_until": []}', "expired_until must map IDs to strings"),
         ('{"expired_until": {"A": 1}}', "expired_until must map IDs to strings"),

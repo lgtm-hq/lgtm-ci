@@ -188,6 +188,37 @@ A macOS run reads about two points lower than CI, because the Linux-only tests
 are skipped there. The Python lane posts no PR comment yet; showing the floor
 there is tracked in #1202.
 
+#### Parallel Python tests
+
+`reusable-test-python.yml` runs tests in parallel with
+[pytest-xdist](https://pytest-xdist.readthedocs.io/) through its existing inputs. The default
+stays one process. Add `pytest-xdist` to the lockfile the job installs from: a dependency group
+or extra with uv, `[dev-packages]` with Pipenv, a non-optional group with Poetry. Then pass the
+worker count, with or without coverage:
+
+```yaml
+with:
+  coverage: true
+  extra-args: "-n 4 --dist worksteal"
+```
+
+- Use a number. `-n auto` counts physical cores when `psutil` is installed, which can be half of
+  what the runner offers. A standard Linux runner has 4 cores for a public repository and 2 for a
+  private one.
+- `pytest-cov` combines the coverage of all workers. The threshold, the JSON report and the JUnit
+  report work as before.
+- `--dist worksteal` spreads a long file over the workers. `--dist loadfile` keeps each file on
+  one worker, for tests that share state within a file.
+- Every worker must collect the same tests in the same order: do not parametrize from a set or an
+  unsorted directory listing. Session fixtures run once per worker.
+- The same options in pytest's own `addopts` also apply to a local `pytest`.
+
+This repository does the last: `addopts` in `pyproject.toml` holds `-n 4 --dist worksteal`, for CI
+and for `uv run pytest`. `uv run pytest -n 0` uses one process, which `--pdb` and `-s` need. A new
+test must not depend on test order, a fixed port, a shared file, or a directory or variable that
+another test leaves behind. `tests/python/test_parallel_collection.py` fails when the workers
+collect fewer tests than one process does.
+
 **Secrets:** `GIT_DEPS_TOKEN` (optional) — only for private git dependencies
 in the groups being installed. Dependencies install with `uv sync --frozen`,
 so commit a current `uv.lock`; see

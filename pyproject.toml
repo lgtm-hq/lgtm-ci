@@ -50,6 +50,8 @@ test = [
   # subprocess patch in [tool.coverage.run] needs coverage>=7.10.
   "pytest-cov>=7.0.0",
   "coverage>=7.10",
+  # Parallel by default, see addopts in [tool.pytest.ini_options] (#2089).
+  "pytest-xdist>=3.8",
   "assertpy>=1.1",
   "pyyaml>=6.0.2",
   # The release updaters' uv.lock/pyproject rewrites need it; the
@@ -63,7 +65,10 @@ testpaths = ["tests/python"]
 # Shared test helpers (tests/helpers/*.py) import as top-level modules, as
 # they do when the bats suites run them as scripts.
 pythonpath = ["tests/helpers"]
-addopts = "-ra"
+# Four workers, here and in CI (#2089). `-n 0` runs in one process, which
+# `--pdb` and `-s` need. worksteal moves waiting tests from a busy worker to an
+# idle one. See docs/workflows/testing.md, "Parallel Python tests".
+addopts = "-ra -n 4 --dist worksteal"
 
 [tool.coverage.run]
 # Measure the scripts under test, not the tests (#1450). conftest.py loads the
