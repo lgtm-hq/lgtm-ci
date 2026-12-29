@@ -160,9 +160,11 @@ on:
           Optional command run on the runner against the published localhost
           port before publish, e.g. `curl -f http://127.0.0.1:8080/health`.
           Starts a detached container, waits for `health-check-port`, runs the
-          command on the runner (not inside the image), then tears down. Requires
-          `health-check-port`. When set with `push: true`, publish is gated on
-          success. Skipped when empty (preserves current behavior).
+          command on the runner (not inside the image), then tears down. The
+          caller's repository is checked out, so it can call a script from that
+          repository. Requires `health-check-port`. When set with `push: true`,
+          publish is gated on success. Skipped when empty (preserves current
+          behavior).
         required: false
         type: string
         default: ""
