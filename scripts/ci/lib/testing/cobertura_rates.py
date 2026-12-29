@@ -20,7 +20,9 @@ that is not well-formed XML, or not such a document, gives ``invalid
 invalid`` and a reason on stderr. The exit status is 0 whenever a line was
 printed, 2 on a usage error. With ``--raw`` each readable rate is printed as
 written instead of as a percentage (``run-bats-tests.sh`` keeps its own
-rounding of kcov's rate; #1692 review).
+rounding of kcov's rate; #1692 review). With ``--kcov`` the shell gate gets
+``LINE BRANCH LINES_VALID LINES_COVERED`` with both rates as written, or
+``invalid`` if any required field is missing or the report is inconsistent.
 
 Safety: the text checks of ``junit_cases.py`` (strict UTF-8, no NUL byte, no
 other declared encoding) and its expat setup (parameter entities never read,
@@ -38,7 +40,9 @@ refused.
 from __future__ import annotations
 
 import re
+import struct
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +78,14 @@ _DOCTYPE = re.compile(
     rf"""(["'])([^"'<>\[\]]*)\1{_XML_SPACE}*>""",
 )
 _ATTRIBUTES = ("line-rate", "branch-rate")
+_ROOT_FIELDS = (
+    *_ATTRIBUTES,
+    "lines-valid",
+    "lines-covered",
+    "branches-valid",
+    "branches-covered",
+    "branches-rate",
+)
 _NOT_COBERTURA_DTD = "the report declares a DOCTYPE that is not the Cobertura DTD"
 
 
@@ -124,7 +136,7 @@ def _doctype(
 
 
 class _Root:  # pylint: disable=too-few-public-methods
-    """Expat start handler that keeps the root element's rates."""
+    """Expat start handler that keeps the root element's rates and counts."""
 
     def __init__(self) -> None:
         self.depth = 0
@@ -138,7 +150,7 @@ class _Root:  # pylint: disable=too-few-public-methods
         if self.rates is None:
             if name != "coverage":
                 raise Unreadable(f"root element <{safe_name(name)}> is not <coverage>")
-            self.rates = {key: attrs[key] for key in _ATTRIBUTES if key in attrs}
+            self.rates = {key: attrs[key] for key in _ROOT_FIELDS if key in attrs}
 
     def end(self, _name: str) -> None:
         """Handle an element end."""
@@ -146,7 +158,7 @@ class _Root:  # pylint: disable=too-few-public-methods
 
 
 def read_rates(path: Path) -> dict[str, str]:
-    """Return the root's rate attributes as written; raise Unreadable otherwise."""
+    """Return the root's rates and counts as written; raise Unreadable otherwise."""
     with path.open("rb") as handle:
         raw = handle.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES:
@@ -179,24 +191,98 @@ def as_written(rate: str | None) -> str:
     return rate if rate is not None and shown not in {"absent", "invalid"} else shown
 
 
+def _count(attrs: dict[str, str], name: str) -> int:
+    """Read an unsigned count, bounding conversion even for untrusted input."""
+    value = attrs.get(name, "")
+    if not re.fullmatch(r"[0-9]{1,20}", value):
+        raise Unreadable(f"missing or invalid {name}")
+    return int(value)
+
+
+def _rate(attrs: dict[str, str], name: str) -> Decimal:
+    """Require a decimal rate in range, without rounding it to a float first."""
+    raw = attrs.get(name, "")
+    if not _RATE.fullmatch(raw) or Decimal(raw) > 1:
+        raise Unreadable(f"missing or invalid {name}")
+    return Decimal(raw)
+
+
+def _check_counts(attrs: dict[str, str], kind: str, rate: Decimal) -> tuple[int, int]:
+    """Check a rate against its counts with the producer's rounding precision."""
+    valid = _count(attrs, f"{kind}-valid")
+    covered = _count(attrs, f"{kind}-covered")
+    if covered > valid:
+        raise Unreadable(f"{kind}-covered exceeds {kind}-valid")
+    if not valid:
+        # kcov reports full branch coverage when it instruments no branches.
+        if rate != 0 and not (kind == "branches" and rate == 1):
+            raise Unreadable(f"invalid rate for zero {kind}")
+    elif not _matches_rate(rate, covered, valid):
+        raise Unreadable(f"rate disagrees with {kind} counts")
+    return valid, covered
+
+
+def _float32(value: float) -> float:
+    """Round to the C float kcov uses for the division before printing %.3f."""
+    return float(struct.unpack("f", struct.pack("f", value))[0])
+
+
+def _matches_rate(rate: Decimal, covered: int, valid: int) -> bool:
+    """Allow kcov's float rounding and ratios printed to three or more places."""
+    if covered in (0, valid):
+        return rate == covered / valid
+    # A float division can cross a rounding boundary, e.g. 37925/68767.
+    ratio = _float32(_float32(covered) / _float32(valid))
+    if rate == Decimal(f"{ratio:.3f}"):
+        return True
+    # Merged reports use four places. Never widen the tolerance for a
+    # short spelling such as "1", which would let 51% read as 100%.
+    places = max(3, -int(rate.as_tuple().exponent))
+    tolerance = Decimal("0.5").scaleb(-places)
+    return abs(rate - Decimal(covered) / valid) <= tolerance
+
+
+def kcov_fields(attrs: dict[str, str]) -> str:
+    """Validate the entire kcov root before exposing even its empty status."""
+    line = _rate(attrs, "line-rate")
+    branch = _rate(attrs, "branch-rate")
+    valid, covered = _check_counts(attrs, "lines", line)
+    # v43 writes two constant rate fields instead of a branch count pair.
+    # Merged reports omit both counts. When present, check the pair together.
+    if "branches-valid" in attrs or "branches-covered" in attrs:
+        legacy = (
+            "branches-valid" not in attrs
+            and attrs.get("branches-covered") == attrs.get("branches-rate") == "1.0"
+            and branch == 1
+        )
+        if not legacy:
+            _check_counts(attrs, "branches", branch)
+    return f"{attrs['line-rate']} {attrs['branch-rate']} {valid} {covered}"
+
+
 def main(argv: list[str]) -> int:
-    """Print ``LINE BRANCH`` for the file named in ``argv``."""
-    show = percent
-    if len(argv) == 3 and argv[1] == "--raw":
-        show, argv = as_written, [argv[0], argv[2]]
+    """Print the requested rate or kcov fields for one report."""
+    mode = ""
+    if len(argv) == 3 and argv[1] in {"--raw", "--kcov"}:
+        mode, argv = argv[1], [argv[0], argv[2]]
     if len(argv) != 2:
-        print("usage: cobertura_rates.py [--raw] <coverage.xml>", file=sys.stderr)
+        print(
+            "usage: cobertura_rates.py [--raw|--kcov] <coverage.xml>", file=sys.stderr
+        )
         return 2
     try:
         rates = read_rates(Path(argv[1]))
+        if mode == "--kcov":
+            print(kcov_fields(rates))
+        else:
+            show = as_written if mode == "--raw" else percent
+            print(" ".join(show(rates.get(key)) for key in _ATTRIBUTES))
     except (Unreadable, OSError) as error:
         reason = "cannot be read"
         if isinstance(error, Unreadable):
             reason = safe_name(str(error))
         print(f"Cobertura report unreadable: {reason}", file=sys.stderr)
-        print("invalid invalid")
-        return 0
-    print(" ".join(show(rates.get(key)) for key in _ATTRIBUTES))
+        print("invalid" if mode == "--kcov" else "invalid invalid")
     return 0
 
 

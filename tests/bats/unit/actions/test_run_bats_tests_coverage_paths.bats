@@ -41,7 +41,7 @@ while [[ \$# -gt 0 && "\$1" != "bats" ]]; do
 done
 if [[ -n "\${MOCK_LINES_VALID:-}" ]]; then
 	mkdir -p "\$outdir"
-	printf '<coverage line-rate="0" lines-covered="0" lines-valid="%s" version="1"></coverage>\n' \
+	printf '<coverage line-rate="0" branch-rate="1.0" lines-covered="0" lines-valid="%s" version="1"></coverage>\n' \
 		"\$MOCK_LINES_VALID" >"\$outdir/cov.xml"
 fi
 exec "\$@"
@@ -180,7 +180,7 @@ run_coverage() {
 
 @test "parse-coverage: zero lines gives 0 under fail and n/a under not-applicable" {
 	mkdir -p "$BATS_TEST_TMPDIR/coverage-report"
-	printf '<coverage line-rate="0" lines-valid="0"></coverage>\n' \
+	printf '<coverage line-rate="0.000" branch-rate="1.0" lines-covered="0" lines-valid="0" branches-covered="0" branches-valid="0"></coverage>\n' \
 		>"$BATS_TEST_TMPDIR/coverage-report/cov.xml"
 
 	run run_coverage STEP=parse-coverage COVERAGE_DIR=coverage-report
@@ -286,4 +286,67 @@ run_coverage() {
 	assert_success
 	# The rounding this step always used: awk's %.0f of the rate times 100.
 	grep -qx "coverage-percent=$(echo 0.155 | awk '{printf "%.0f", $1 * 100}')" "$GITHUB_OUTPUT"
+}
+
+check_parsed_threshold() {
+	: >"$GITHUB_OUTPUT"
+	run run_coverage STEP=parse-coverage COVERAGE_DIR=coverage-report COVERAGE_ON_EMPTY="$1"
+	assert_success
+	local percent
+	percent="$(sed -n 's/^coverage-percent=//p' "$GITHUB_OUTPUT")"
+	run run_coverage STEP=check-threshold COVERAGE_PERCENT="$percent" COVERAGE_THRESHOLD=84
+	assert_failure 1
+	[[ "$percent" == "$2" ]]
+}
+
+@test "parse-coverage: a comment cannot exempt 10% coverage from an 84% threshold" {
+	mkdir -p "$BATS_TEST_TMPDIR/coverage-report"
+	cp "$PROJECT_ROOT/tests/fixtures/coverage/kcov-comment/cov.xml" "$BATS_TEST_TMPDIR/coverage-report/"
+	check_parsed_threshold not-applicable 10
+	assert_output --partial "below threshold"
+	check_parsed_threshold fail 10
+	assert_output --partial "below threshold"
+}
+
+@test "parse-coverage: a numeric page cannot hide malformed XML or invalid root data" {
+	local dir="$BATS_TEST_TMPDIR/coverage-report" body
+	mkdir -p "$dir"
+	printf '<td class="covered">99%%</td>\n' >"$dir/index.html"
+	for body in '<coverage line-rate="1" branch-rate="0" lines-valid="1" lines-covered="1">' \
+		'<coverage line-rate="1" branch-rate="nan" lines-valid="1" lines-covered="1"/>' \
+		'<coverage line-rate="1" branch-rate="0" lines-valid="10" lines-covered="1"/>' \
+		'<coverage line-rate="0" branch-rate="0" lines-valid="0"/>'; do
+		printf '%s\n' "$body" >"$dir/cov.xml"
+		check_parsed_threshold not-applicable invalid
+		assert_output --partial "Invalid COVERAGE value"
+	done
+}
+
+@test "parse-coverage: CI shard and merged roots keep their exact outputs" {
+	# CI run 52555876709, shard 0 and the merge. Only the headers are needed.
+	local dir="$BATS_TEST_TMPDIR/coverage-report" expected
+	mkdir -p "$dir"
+	for expected in 21 89; do
+		if [[ "$expected" == 21 ]]; then
+			cat >"$dir/cov.xml" <<'XML'
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>
+<coverage line-rate="0.206" lines-covered="1646" lines-valid="7975" branch-rate="1.0" branches-covered="0" branches-valid="0" complexity="1.0" version="1.9" timestamp="1798559900">
+</coverage>
+XML
+		else
+			cat >"$dir/cov.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<coverage line-rate="0.8924" branch-rate="0" lines-covered="7117" lines-valid="7975" version="lgtm-ci-merge-cobertura">
+</coverage>
+XML
+		fi
+		: >"$GITHUB_OUTPUT"
+		: >"$GITHUB_STEP_SUMMARY"
+		run run_coverage STEP=parse-coverage COVERAGE_DIR=coverage-report
+		assert_success
+		assert_output ""
+		printf 'coverage-percent=%s\n' "$expected" | cmp - "$GITHUB_OUTPUT"
+		printf '\n### Coverage\n\nCoverage: %s%%\n' "$expected" | cmp - "$GITHUB_STEP_SUMMARY"
+	done
 }
