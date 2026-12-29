@@ -240,21 +240,29 @@ error aborts reporting. Open issues refresh when membership changes or retained
 generated source needs redaction. The marked member section is replaced, and
 historical examples and input names are retained only while their source repository
 remains the current public example; otherwise they are regenerated or removed.
-Human notes remain intact. Web-edited CRLF bodies compare identically. Updates and
-reopens refresh generated titles from public details and preserve human titles.
+Web-edited CRLF bodies compare identically. When all members are public,
+updates and reopens refresh only the repository count in scanner-style titles.
+They preserve edits to the subject.
 Catalog matches use "adopt … from lgtm-ci" and singular "1 repo" wording.
 Privacy cleanup also applies to every matched closed or rejected issue and any
-duplicate matches, preserving their state, rejection decision and human notes.
+duplicate matches, preserving their state and rejection decision.
 An independent pass checks all scanner-owned issues against current repository
 visibility, including historical clusters that no longer qualify. It removes
 generated examples and input names when their repository is private or cannot
-be verified public. It folds those member rows into the private file count and
-replaces unverified subjects in generated titles with “shared CI logic”.
-Human titles and notes remain unchanged. This pass also runs with partial
+be verified public. It folds those member rows into the private file count.
+The entire hidden row disappears, including any inline notes that could repeat
+private details. Keep notes outside the member section.
+When a member or catalog entry is hidden, the scanner replaces an unverifiable
+subject in a scanner-style title with “shared CI logic”, even if someone edited
+it. A verified subject can replace that placeholder. Other title formats remain
+unchanged. This pass also runs with partial
 source coverage and failed or malformed tree/blob responses; source-read errors
 still fail the scan and block ordinary reconciliation. Failed or malformed initial
 repository enumeration runs this pass with an empty verified-public set, then
-propagates the original scan failure even if cleanup also fails. Dry runs never write.
+propagates the original scan failure even if cleanup also fails. In live mode,
+that folds even public files into counts. A later complete scan can restore names
+for active matches. Closed issues that stay closed permanently retain only the
+count because the scanner keeps no separate copy of the old rows. Dry runs never write.
 After clustering and all historical issue pages have been read, the scanner refreshes
 validated repository identities and public visibility before issue mutations, including
 privacy cleanup. It refreshes visibility again after reconciliation and rebuilds exact

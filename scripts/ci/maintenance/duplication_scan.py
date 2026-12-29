@@ -38,6 +38,7 @@ from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-po
     MEMBERS_END,
     MIN_SCRIPT_STATEMENTS,
     NEAR_MISS_COUNT,
+    AllowlistError,
     Unit,
     catalog_subsequences,
     clusters,
@@ -61,16 +62,17 @@ ROOT = Path(__file__).resolve().parents[3]
 TARGET = "lgtm-hq/lgtm-ci"
 MAX_BLOB = 256 * 1024
 MEMBER_ROW = re.compile(
-    r"^- `([^`\r\n]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
+    r"`([^`\r\n]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
 )
 PRIVATE_COUNT = re.compile(r"^- (\d+) files? in private repositories\r?$", re.MULTILINE)
 GENERATED_TITLE = re.compile(
     r"refactor\(adoption\): (?:move (.+) into|adopt (.+) from) "
     r"lgtm-ci (\(\d+ repos?\))"
 )
+INPUT_NAMES = re.compile(r"^Action input names: [^\r\n]*(?:\r?\n|\Z)", re.MULTILINE)
 CATALOG_BLOCK = re.compile(
     r"^Existing catalog implementation\(s\):\r?\n\r?\n- `[^`\r\n]*`"
-    r"(?:\r?\n- `[^`\r\n]*`)*",
+    r"(?:\r?\n- `[^`\r\n]*`)*(?=\r?\n\r?\n|\r?\n?\Z)",
     re.MULTILINE,
 )
 PUBLIC_EXAMPLE = re.compile(
@@ -479,7 +481,7 @@ def member_section(body: str) -> str:
     end = body.find(MEMBERS_END, start)
     if start >= 0 and end >= 0:
         return body[start : end + len(MEMBERS_END)]
-    match = re.search(r"(?m)^Members:\r?\n\r?\n- [^\r\n]*(?:\r?\n- [^\r\n]*)*", body)
+    match = re.search(r"(?m)^Members:\r?\n\r?\n[^\r\n]+(?:\r?\n[^\r\n]+)*", body)
     return match.group() if match else ""
 
 
@@ -494,19 +496,34 @@ def membership(body: str) -> tuple[str, ...]:
     return tuple(sorted(rows))
 
 
-def refreshed_title(existing: str, generated: str) -> str:
-    """Refresh generated titles from verified inputs, preserving human titles."""
-    if not existing or GENERATED_TITLE.fullmatch(existing):
+def refreshed_title(existing: str, generated: str, body: str = "") -> str:
+    """Keep edited subjects, except when restoring a redacted placeholder."""
+    old = GENERATED_TITLE.fullmatch(existing)
+    current = GENERATED_TITLE.fullmatch(generated)
+    if not existing:
         return generated
-    return existing
+    if old and (old[1] or old[2]) == "shared CI logic" and body:
+        hidden_catalog = old[2] and not catalog_block(body)
+        if PRIVATE_COUNT.search(member_section(body)) or hidden_catalog:
+            return generated
+    return existing[: old.start(3)] + current[3] if old and current else existing
+
+
+def catalog_block(body: str) -> re.Match[str] | None:
+    """Recognize the generated list between members and the first fenced example."""
+    section = member_section(body)
+    if not section:
+        return None
+    example = PUBLIC_EXAMPLE.search(body)
+    end = example.start() if example else len(body)
+    return CATALOG_BLOCK.search(body, body.index(section) + len(section), end)
 
 
 def refresh_members(existing: str, generated: str) -> str:
     """Refresh members and restore a verified catalog block after redaction."""
     old, new = member_section(existing), member_section(generated)
-    catalog = CATALOG_BLOCK.search(generated.partition("Public example from `")[0])
-    prefix = existing.partition("Public example from `")[0]
-    if catalog and not CATALOG_BLOCK.search(prefix):
+    catalog = catalog_block(generated)
+    if catalog and not catalog_block(existing):
         new += "\n\n" + catalog.group()
     if old:
         return existing.replace(old, new, 1)
@@ -530,8 +547,7 @@ def refresh_public_source(
         )
     }
     # Input names came from the same public example and need the same recheck.
-    inputs = re.compile(r"^Action input names: [^\r\n]*\r?\n", re.MULTILINE)
-    current_inputs = inputs.search(generated[: new.start()] if new else "")
+    current_inputs = INPUT_NAMES.search(generated[: new.start()] if new else "")
     replacement_inputs = current_inputs.group() if current_inputs else ""
     pieces: list[str] = []
     cursor = 0
@@ -540,10 +556,11 @@ def refresh_public_source(
         if old["repository"].casefold() in public:
             pieces.extend((prefix, old.group()))
         else:
-            pieces.append(inputs.sub(lambda _: replacement_inputs, prefix))
+            pieces.append(INPUT_NAMES.sub(lambda _: replacement_inputs, prefix))
             pieces.append(new.group() if new else "")
         cursor = old.end()
-    pieces.append(existing[cursor:])
+    # A trailing input line without a following example has no verified origin.
+    pieces.append(INPUT_NAMES.sub("", existing[cursor:]))
     return "".join(pieces)
 
 
@@ -715,10 +732,14 @@ def redact_members(section: str, public: set[str]) -> str:
     kept = []
     newline = "\r\n" if "\r\n" in section else "\n"
     for line in section.replace("\r\n", "\n").split("\n"):
-        row = MEMBER_ROW.match(line)
+        unverified = {
+            (row[1].casefold(), row[2])
+            for row in MEMBER_ROW.finditer(line)
+            if row[1].casefold() not in public
+        }
         count = PRIVATE_COUNT.fullmatch(line)
-        if row and row[1].casefold() not in public:
-            hidden.add((row[1].casefold(), row[2]))
+        if unverified:
+            hidden.update(unverified)
         elif count:
             previous += int(count[1])
         else:
@@ -736,18 +757,15 @@ def redact_historical_body(
     generated: str,
 ) -> str:
     """Retain only verified public examples, catalog references and member rows."""
+    catalog = catalog_block(existing)
+    if catalog and TARGET not in public_repositories:
+        existing = existing[: catalog.start()] + existing[catalog.end() :]
     refreshed = refresh_public_source(existing, generated, public_repositories)
-    if not PUBLIC_EXAMPLE.search(existing):
-        inputs = r"(?m)^Action input names: [^\r\n]*\r?\n"
-        refreshed = re.sub(inputs, "", refreshed)
     section = member_section(refreshed)
     if section:
         refreshed = refreshed.replace(
             section, redact_members(section, public_repositories), 1
         )
-    if TARGET not in public_repositories:
-        prefix, separator, example = refreshed.partition("Public example from `")
-        refreshed = CATALOG_BLOCK.sub("", prefix) + separator + example
     return refreshed
 
 
@@ -759,7 +777,7 @@ def redact_historical_title(title: str, body: str) -> str:
     subjects = {
         row[3] or Path(row[2]).stem for row in MEMBER_ROW.finditer(member_section(body))
     }
-    catalog = CATALOG_BLOCK.search(body.partition("Public example from `")[0])
+    catalog = catalog_block(body)
     if catalog:
         subjects.update(re.findall(r"^- `([^`\r\n]*)`", catalog.group(), re.MULTILINE))
     if (match[1] or match[2]) in subjects:
@@ -779,12 +797,20 @@ def privacy_changes(
         return {}
     refreshed = redact_historical_body(existing, public, generated.get(marker, ""))
     title = issue.get("title") or ""
-    safe_title = redact_historical_title(title, refreshed)
     changes = {}
     if refreshed != existing:
         changes["body"] = refreshed
-    if title != safe_title:
-        changes["title"] = safe_title
+    if (
+        PRIVATE_COUNT.search(member_section(refreshed))
+        or (TARGET not in public and catalog_block(existing))
+        or any(
+            example["repository"].casefold() not in public
+            for example in PUBLIC_EXAMPLE.finditer(existing)
+        )
+    ):
+        safe_title = redact_historical_title(title, refreshed)
+        if title != safe_title:
+            changes["title"] = safe_title
     return changes
 
 
@@ -941,7 +967,8 @@ def reconcile(  # pylint: disable=too-many-statements
             )
             if (
                 membership(existing_body) != membership(body)
-                or refreshed_title(existing_title, title) != existing_title
+                or refreshed_title(existing_title, title, existing_body)
+                != existing_title
                 or refreshed_source != existing_body
             ):
                 action = "updated"
@@ -987,7 +1014,7 @@ def reconcile(  # pylint: disable=too-many-statements
             )
             payload = {
                 "_method": "PATCH",
-                "title": refreshed_title(issue.get("title", ""), title),
+                "title": refreshed_title(issue.get("title", ""), title, public_body),
                 "body": refresh_members(public_body, body),
             }
             if action == "reopened":
@@ -1062,6 +1089,10 @@ def app_api(
         raise RuntimeError("invalid source App response") from None
 
 
+class AppConfigurationError(RuntimeError):
+    """A fixed diagnostic about required App settings, safe to print."""
+
+
 def verify_installation(app_id: str, private_key: str) -> dict[str, Any]:
     """Verify the organization's all-repository, read-only App installation."""
     installation = app_api("orgs/lgtm-hq/installation", app_id, private_key)
@@ -1071,9 +1102,9 @@ def verify_installation(app_id: str, private_key: str) -> dict[str, Any]:
         or not organization_account(installation.get("account"))
         or installation.get("suspended_at") is not None
     ):
-        raise RuntimeError("invalid source App installation response")
+        raise AppConfigurationError("invalid source App installation response")
     if installation.get("repository_selection") != "all":
-        raise RuntimeError(
+        raise AppConfigurationError(
             "source App must be installed on all organization repositories",
         )
     require_read_only_contents(installation.get("permissions"))
@@ -1086,9 +1117,11 @@ def require_read_only_contents(permissions: Any) -> None:
         not isinstance(name, str) or not name or level != "read"
         for name, level in permissions.items()
     ):
-        raise RuntimeError("source App permissions must be a read-only mapping")
+        raise AppConfigurationError(
+            "source App permissions must be a read-only mapping"
+        )
     if permissions.get("contents") != "read":
-        raise RuntimeError("source App must have Contents: read")
+        raise AppConfigurationError("source App must have Contents: read")
 
 
 def check_readiness() -> int:
@@ -1192,7 +1225,7 @@ def main() -> int:
         raise
     try:
         api.verify_source_coverage(repos)
-    except (RuntimeError, ValueError, KeyError, TypeError):
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError):
         cleanup_failed_scan(api, repos, dry_run=dry_run)
         raise
     consumers: list[Unit] = []
@@ -1202,7 +1235,7 @@ def main() -> int:
             continue
         try:
             files = api.files(repo)
-        except (RuntimeError, ValueError, KeyError, TypeError):
+        except (RuntimeError, ValueError, KeyError, TypeError, OSError):
             # Source inventory errors block reconciliation. Recheck visibility
             # independently, sanitize historical issues, then fail the scan.
             cleanup_failed_scan(api, repos, dry_run=dry_run)
@@ -1346,14 +1379,20 @@ def cli() -> int:
     """Never include raw transport errors, file paths or parser input in logs."""
     try:
         return main()
-    except GitHubError as error:
+    except (GitHubError, AllowlistError, AppConfigurationError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
-    except (ValueError, RuntimeError, OSError, yaml.YAMLError, TypeError, KeyError):
+        return 1
+    except Exception as error:
         print(
             "ERROR: duplication scan failed. Check inputs and GitHub access.",
             file=sys.stderr,
         )
-    return 1
+        if isinstance(
+            error,
+            (ValueError, RuntimeError, OSError, yaml.YAMLError, TypeError, KeyError),
+        ):
+            return 1
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

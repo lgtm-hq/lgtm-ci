@@ -279,10 +279,14 @@ def file_units(
     return found
 
 
+class AllowlistError(ValueError):
+    """Fixed setup diagnostic without values from the allowlist or its path."""
+
+
 def load_exceptions(path: Path) -> list[dict[str, Any]]:
     """Read #1236's exact repo/path/optional-job allowlist, failing closed."""
     if not path.exists():
-        raise ValueError(f"required allowlist missing: {path} (prerequisite #1236)")
+        raise AllowlistError("required allowlist missing (prerequisite #1236)")
     data = yaml.safe_load(path.read_text())
     rows = data.get("exceptions") if isinstance(data, dict) else None
     if (
@@ -292,11 +296,11 @@ def load_exceptions(path: Path) -> list[dict[str, Any]]:
         or isinstance(data.get("schema-version"), bool)
         or not isinstance(rows, list)
     ):
-        raise ValueError(
+        raise AllowlistError(
             "local-exceptions.yml requires schema-version: 1 and exceptions (#1236)",
         )
     if data["schema-version"] != 1:
-        raise ValueError("unsupported local-exceptions schema-version (#1236)")
+        raise AllowlistError("unsupported local-exceptions schema-version (#1236)")
     patterns = {
         "repo": r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",
         "path": r"(?!.*(?:^|/)\.{1,2}(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*",
@@ -318,7 +322,7 @@ def load_exceptions(path: Path) -> list[dict[str, Any]]:
                 for key, value in row.items()
             )
         ):
-            raise ValueError(
+            raise AllowlistError(
                 "invalid local exception: expected repo/path/optional-job/reason/link",
             )
     return rows

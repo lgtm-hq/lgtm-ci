@@ -196,3 +196,134 @@ def test_catalog_visibility_recovers_once() -> None:
         api.writes.clear()
         scan.reconcile(api, findings, dry_run=False, cap=5, public_repositories=public)
         assert_that(api.writes).is_empty()
+
+
+@pytest.mark.parametrize("reason", [None, "completed", "not_planned"])
+@pytest.mark.parametrize("subject", ["container image publishing", "shared CI logic"])
+def test_public_title_edits(reason: str | None, subject: str) -> None:
+    """Keep edits in scanner-shaped titles when every source is public."""
+    members = [VISIBLE, workflow("another", False)]
+    title, body = model.render((members, [], 1.0), 0.8)
+    edited = title.replace(VISIBLE.job, subject)
+    issue = {
+        "number": 1,
+        "state": "closed" if reason else "open",
+        "state_reason": reason,
+        "title": edited,
+        "body": body,
+    }
+    api = FakeGitHub([issue])
+    scan.reconcile(
+        api,
+        [(VISIBLE.fingerprint, title, body)],
+        cap=5,
+        dry_run=False,
+        public_repositories={unit.repository for unit in members},
+    )
+    assert_that(api.issues[0]["title"]).is_equal_to(edited)
+    updated = scan.refreshed_title(edited, title.replace("2 repos", "3 repos"))
+    assert_that(updated).is_equal_to(edited.replace("2 repos", "3 repos"))
+
+
+@pytest.mark.parametrize("prefix", ["- [x] ", "* ", "- ~~", "    - "])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_edited_member_rows(prefix: str, legacy: bool) -> None:
+    """Changing list markup cannot prevent privacy cleanup."""
+    former = replace(HIDDEN, private=False)
+    _, body = model.render(([former, VISIBLE], [], 1.0), 0.8)
+    body = body.replace("- `org/hidden", prefix + "`org/hidden")
+    body = body.replace("(job `hidden-job`)", "(job `hidden-job`) hidden-note")
+    if legacy:
+        body = body.replace(model.MEMBERS_BEGIN, "").replace(model.MEMBERS_END, "")
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain("hidden-")
+    assert_that(cleaned).contains(COUNT, VISIBLE.repository)
+
+
+def test_unexpected_error_chain(capsys: pytest.CaptureFixture[str]) -> None:
+    """A secondary error cannot print a private source exception or traceback."""
+    error = IndexError(HIDDEN.job)
+    error.__cause__ = ValueError(HIDDEN.path)
+    with (
+        patch.object(scan, "main", side_effect=error),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        scan.cli()
+    assert_that(stopped.value.code).is_equal_to(1)
+    assert_that(stopped.value.__suppress_context__).is_true()
+    output = capsys.readouterr()
+    assert_that(output.err).contains("duplication scan failed")
+    assert_that(output.out + output.err).does_not_contain("hidden-", "Traceback")
+
+
+def test_catalog_cleanup_ignores_quoted_phrase() -> None:
+    """A prose reference to the example heading cannot mask the catalog block."""
+    _, body = model.render(([VISIBLE], [CATALOG], 1.0), 0.8)
+    note = "I saw Public example from `somewhere` in the report.\n"
+    cleaned = scan.redact_historical_body(note + body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain(CATALOG.reference)
+    assert_that(cleaned).contains(note, VISIBLE.source)
+
+
+def test_unattributed_input_at_end() -> None:
+    """Even a truncated last line must lose unverifiable input names."""
+    body = "Owner note.\nAction input names: `hidden-input`."
+    cleaned = scan.redact_historical_body(body, set(), "")
+    assert_that(cleaned).is_equal_to("Owner note.\n")
+
+
+def test_coverage_os_error() -> None:
+    """Coverage I/O failures still trigger historical cleanup."""
+    title, body = model.render(([replace(HIDDEN, private=False)], [], 1.0), 0.8)
+    api = FakeGitHub([{"number": 1, "state": "open", "title": title, "body": body}], [])
+    with (
+        offline_cli(False),
+        patch.dict("os.environ", GH_TOKEN="fixture"),
+        patch.object(scan, "GitHub", return_value=api),
+        patch.object(api, "verify_source_coverage", side_effect=OSError(HIDDEN.path)),
+        pytest.raises(OSError),
+    ):
+        scan.main()
+    assert_that(api.writes).is_length(1)
+    assert_that(json.dumps(api.issues)).does_not_contain("hidden-")
+
+
+def test_human_catalog_list() -> None:
+    """A maintainer's list under a familiar heading is outside scanner ownership."""
+    _, body = model.render(([HIDDEN], [], 1.0), 0.8)
+    note = "\nExisting catalog implementation(s):\n\n- `example` for context\n- More.\n"
+    assert_that(scan.redact_historical_body(body + note, set(), "")).ends_with(note)
+
+
+def test_missing_allowlist_message(capsys: pytest.CaptureFixture[str]) -> None:
+    """Explain a missing allowlist without revealing the argument path."""
+    with patch("sys.argv", ["scan", "--exceptions", HIDDEN.path]):
+        assert_that(scan.cli()).is_equal_to(1)
+    error = capsys.readouterr().err
+    assert_that(error).contains("required allowlist missing")
+    assert_that(error).does_not_contain("hidden-")
+
+
+def test_readiness_permission_message(capsys: pytest.CaptureFixture[str]) -> None:
+    """Readiness reports a fixed diagnostic for an incorrect grant."""
+    with (
+        patch("sys.argv", ["scan", "--check-readiness"]),
+        patch.dict(
+            "os.environ",
+            DUPLICATION_SCAN_APP_ID="1",
+            DUPLICATION_SCAN_APP_PRIVATE_KEY="fixture",
+        ),
+        patch.object(
+            scan,
+            "app_api",
+            return_value={
+                "id": 1,
+                "account": {"id": 2, "login": "lgtm-hq", "type": "Organization"},
+                "repository_selection": "all",
+                "permissions": {"contents": "write"},
+            },
+        ),
+    ):
+        assert_that(scan.cli()).is_equal_to(1)
+    error = capsys.readouterr().err
+    assert_that(error).contains("permissions must be a read-only mapping")
