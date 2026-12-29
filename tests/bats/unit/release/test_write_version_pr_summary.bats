@@ -297,3 +297,13 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	run cmp "${BATS_TEST_TMPDIR}/golden" "$GITHUB_STEP_SUMMARY"
 	assert_success
 }
+
+@test "#2064 summary links the newer run and explains recovery if it is cancelled" {
+	run env PUBLISH_OUTCOME=handover HANDOVER_RUN=12346 bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "a newer run takes over"
+	assert_output --partial "/actions/runs/12346"
+	assert_output --partial "cancelled"
+	refute_output --partial "Skipped"
+}

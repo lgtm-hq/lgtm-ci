@@ -28,7 +28,7 @@ RELEASE="${PROJECT_ROOT}/scripts/ci/release"
 setup() {
 	setup_temp_dir
 	setup_github_env
-	rs_setup_world
+	rs_setup_world release
 	# The caller under test. Empty window and refuse are the defaults.
 	OPT_WINDOW="scheduled"
 	OPT_BUMP="supersede"
@@ -1171,4 +1171,25 @@ close_41_before_write() {
 	assert_success
 	assert_output --partial "No own version PR is open; nothing to hold"
 	assert_equal "$(writes)" ""
+}
+
+@test "#2064 a newer push takes over without publishing stale files, an out-of-window no-op cannot" {
+	rs_land "fix: before the run"
+	OPT_WINDOW=""
+	release_compute push
+	assert_equal "$RUN_RESULT" computed
+	rs_land "fix: merged during preparation"
+	rs_newer_push "$RUN_BASE"
+	release_publish
+	assert_equal "$RUN_RESULT" noop:handover
+	assert_run_log "/actions/runs/12346"
+	assert_equal "$(release_branches)" ""
+	unset RUN_LOOKUP_TOKEN
+	OPT_WINDOW=scheduled
+	release_compute schedule
+	rs_land "fix: merged outside the window"
+	rs_newer_push "$RUN_BASE"
+	GITHUB_EVENT_NAME=schedule release_publish
+	assert_equal "$RUN_RESULT" failed:revalidate
+	assert_equal "$(open_prs)" ""
 }

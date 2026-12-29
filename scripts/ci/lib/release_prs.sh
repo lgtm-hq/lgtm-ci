@@ -8,7 +8,7 @@
 # malformed entry or a missing field fails (rs_fail) and is never read as
 # "no PR" or "auto-merge off".
 #
-# RS_RETRY_TRANSIENT=1 (set by the hold-auto-merge job's mode only) makes a
+# RS_RETRY_TRANSIENT=1 (hold-auto-merge and run metadata reads) makes a
 # transient gh failure a warning and exit status 2 (3 for a secondary rate
 # limit), so the caller can try once more (rs_retry_transient); unset, every
 # gh failure is red with status 1.
@@ -451,4 +451,126 @@ rs_hold_own_prs_outside_queue() {
 		rc=1
 	fi
 	return "$rc"
+}
+
+# Read run metadata with the job token only. The caller removes its export
+# before starting any child process. All PR and git operations keep GH_TOKEN.
+rs_run_read() {
+	GH_TOKEN="$RUN_LOOKUP_TOKEN" RS_RETRY_TRANSIENT=1 rs_retry_transient rs_gh_read \
+		"release run unreadable" "could not verify the release run" api "repos/$1/actions/$2"
+}
+
+# A workflow ID alone says nothing about which job or inputs will run.
+# Accept only an unchanged direct caller with one unconditional, static
+# release job. Reject other YAML shapes, expressions in inputs and floating
+# refs. For a local call the reusable workflow must also be unchanged.
+rs_same_release_path() {
+	local path="$1" head="$2" caller target
+	local reusable=".github/workflows/reusable-release-version-pr.yml"
+	rs_local_git diff --quiet --no-ext-diff --no-textconv "$GITHUB_SHA" "$head" -- "$path" || return 1
+	caller="$(rs_local_git cat-file blob "$head:$path")" || return 1
+	target="$(awk '
+		/^[[:space:]]*(#|$)/ { next }
+		/^jobs: *$/ { jobs++; next }
+		!jobs { next }
+		/^  [a-zA-Z_][a-zA-Z0-9_-]*: *$/ { count++; next }
+		/^    uses: [^ ]+( +#.*)?$/ { uses++; target=$2; next }
+		/^    (with|secrets|permissions): *$/ { section=$1; next }
+		/^      / && section && !/\$\{\{/ && !/^      (<<:|[&*])/ { next }
+		/^      [A-Za-z0-9_]+: \$\{\{ secrets\.[A-Za-z0-9_]+ \}\} *$/ && section == "secrets:" { next }
+		{ bad=1 }
+		END { if (bad || jobs != 1 || count != 1 || uses != 1) exit 1; print target }
+	' <<<"$caller")" || return 1
+	if [[ "$target" == "./$reusable" ]]; then
+		rs_local_git diff --quiet --no-ext-diff --no-textconv "$GITHUB_SHA" "$head" -- "$reusable" &&
+			rs_local_git cat-file -e "$head:$reusable"
+	else
+		[[ "$target" == */"$reusable"@* ]] && rs_valid_sha "${target##*@}"
+	fi
+}
+
+# jq: a run that will still do its work. "pending" is the usual state here:
+# callers serialize their release runs in one concurrency group, so the newer
+# run waits for this one to end.
+readonly RS_LIVE_RUN='def live: . == "queued" or . == "pending" or . == "in_progress";'
+
+# On a branch move only, prove a live successor for this release. A push
+# outside a window can be a no-op, and dispatch inputs are unknown. Only
+# like-for-like pushes without a window or scheduled runs qualify.
+# Uses the caller's TAG_PREFIX and NEXT_VERSION for collision checks.
+# Usage: rs_handover <repo> <base-branch> <tip> <author> <prefix> "<own rows>"
+rs_handover() {
+	local repo="$1" base="$2" tip="$3" author="$4" prefix="$5" own="$6"
+	local current workflow path encoded runs candidate id head live subject detail number version sha now
+	[[ -n "${RUN_LOOKUP_TOKEN:-}" && "${GITHUB_REF:-}" == "refs/heads/$base" &&
+		"${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ && "${GITHUB_RUN_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+	rs_valid_sha "${GITHUB_SHA:-}" || return 1
+	case "${GITHUB_EVENT_NAME:-}/${WINDOW_REASON:-}" in
+	push/ | schedule/ | schedule/scheduled) ;;
+	*) return 1 ;;
+	esac
+	[[ "$own" != *$'\n'* ]] || return 1
+	current="$(rs_run_read "$repo" "runs/$GITHUB_RUN_ID")" || return 1
+	workflow="$(jq -ers --argjson id "$GITHUB_RUN_ID" --argjson n "$GITHUB_RUN_NUMBER" \
+		--arg sha "$GITHUB_SHA" --arg branch "$base" --arg event "$GITHUB_EVENT_NAME" --arg repo "$repo" '
+		select(length == 1) | .[0] | select(.id == $id and .run_number == $n
+			and .head_sha == $sha and .head_branch == $branch and .event == $event
+			and .head_repository.full_name == $repo and .status == "in_progress"
+			and has("conclusion") and .conclusion == null
+			and (.workflow_id | type == "number" and . > 0 and . == floor and . < 9007199254740992)
+			and (.path | test("^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml\\z")))
+		| .workflow_id' <<<"$current")" || return 1
+	path="$(jq -er '.path' <<<"$current")" || return 1
+	encoded="$(jq -rn --arg b "$base" '$b | @uri')" || return 1
+	runs="$(rs_run_read "$repo" "workflows/$workflow/runs?branch=$encoded&per_page=100")" || return 1
+	# A later attempt could be re-running only failed jobs, without the release.
+	candidate="$(jq -ecs --argjson old "$current" '
+		def positive: type == "number" and . > 0 and . == floor and . < 9007199254740992;
+		'"$RS_LIVE_RUN"'
+		select(length == 1) | .[0].workflow_runs
+		| select(type == "array" and all(.[]; (.run_number | positive) and (.id | positive)))
+		| select(length == (unique_by(.run_number) | length) and length == (unique_by(.id) | length))
+		| max_by(.run_number)
+		| select(.id != $old.id and .run_attempt == 1
+			and .run_number > $old.run_number and .workflow_id == $old.workflow_id
+			and .path == $old.path and .event == $old.event and .head_branch == $old.head_branch
+			and .head_repository.full_name == $old.head_repository.full_name
+			and (.status | live) and has("conclusion") and .conclusion == null
+			and (.head_sha | type == "string" and test("^[0-9a-f]{40}\\z")))
+		' <<<"$runs")" || return 1
+	id="$(jq -r '.id' <<<"$candidate")" || return 1
+	head="$(jq -r '.head_sha' <<<"$candidate")" || return 1
+	# A second push can have landed during the lookup. Require its head
+	# to be the live tip and to include the first move, never a rewrite.
+	live="$(rs_fetch_tip "$base")" || return 1
+	[[ "$live" == "$head" ]] || return 1
+	rs_ancestor "$tip" "$head" || return 1
+	rs_same_release_path "$path" "$head" || return 1
+	# Do not hide an ambiguous release (such as two release commits for
+	# this version), or a push the loop guard will skip.
+	subject="$(rs_local_git log -1 --format=%s "$head")" || return 1
+	[[ "$subject" != "chore(release):"* && "${SKIP_PATTERNS:-^chore\(release\):}" == '^chore\(release\):' ]] || return 1
+
+	now="$(rs_release_commits "$NEXT_VERSION" "$head" "$TAG_PREFIX")" || return 1
+	[[ -z "$now" ]] || return 1
+	rs_refuse_branch_collision "$repo" "$base" "$prefix$NEXT_VERSION" "$author" || return 1
+	now="$(rs_own_version_prs "$repo" "$base" "$author" "$prefix")" || return 1
+	[[ "$now" == "$own" ]] || return 1
+	if [[ -n "$own" ]]; then
+		read -r number version sha <<<"$own"
+		rs_hold_one_outside_queue "$repo" "$number" "$author" "$prefix$version" "$base" || return 1
+		detail="$(rs_own_pr_detail "$repo" "$number" "$author" "$prefix$version" "$base")" || return 1
+		[[ "$detail" == *" open false $sha off" ]] || return 1
+		live="$(rs_remote_branch_head "$prefix$version")" || return 1
+		[[ "$live" == "$sha" ]] || return 1
+	fi
+	# The hold may have taken time. Recheck the exact run at handover.
+	now="$(rs_run_read "$repo" "runs/$id")" || return 1
+	jq -es --argjson run "$candidate" "$RS_LIVE_RUN"'
+		def identity: [.id, .workflow_id, .path, .run_number, .run_attempt, .head_branch, .head_sha, .head_repository.full_name, .event];
+		length == 1 and (.[0] | identity == ($run | identity) and has("conclusion")
+			and .conclusion == null and (.status | live))
+	' <<<"$now" >/dev/null || return 1
+	set_github_output handover-run "$id" || return 1
+	log_info "The default branch moved. A newer run takes over: ${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$id"
 }

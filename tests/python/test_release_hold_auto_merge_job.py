@@ -320,7 +320,7 @@ def test_version_pr_is_unchanged_by_the_hold_job() -> None:
     assert_that(job["name"]).is_equal_to("Create Version PR")
     assert_that(job["needs"]).is_equal_to(["prepare", "version-update-hook"])
     assert_that(job["permissions"]).is_equal_to(
-        {"contents": "write", "pull-requests": "write"},
+        {"contents": "write", "pull-requests": "write", "actions": "read"},
     )
     assert_that(job).does_not_contain_key("outputs")
     listing = "\n".join(f"{s.get('id', '')}|{s.get('name', '')}" for s in job["steps"])

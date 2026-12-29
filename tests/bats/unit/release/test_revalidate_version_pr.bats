@@ -14,7 +14,7 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/release/revalidate-version-pr.sh"
 setup() {
 	setup_temp_dir
 	setup_github_env
-	rs_setup_world
+	rs_setup_world release
 	BASE="$(rs_remote_tip)"
 	# The prepared release changes, uncommitted, as create-pull-request sees them.
 	echo "release 1.1.0" >"${RS_WORK}/CHANGELOG.md"
@@ -552,4 +552,101 @@ SLOW
 	kill -TERM "$pid" 2>/dev/null || true
 	wait "$pid" || true
 	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+@test "#2064 run 51856038560: after version 0.44.125 was computed, only a proven successor avoids the rerun" {
+	rs_land "fix: merged while preparing"
+	run_revalidate NEXT_VERSION=0.44.125 BRANCH=release/v0.44.125
+	assert_failure
+	assert_output --partial "main moved from $BASE to $(rs_remote_tip) after version 0.44.125 was computed. Nothing was published. Re-run all jobs of this run (not only the failed jobs): it recomputes on the current main tip."
+	rs_newer_push "$BASE"
+	run_revalidate NEXT_VERSION=0.44.125 BRANCH=release/v0.44.125
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=handover"
+	assert_line "pr-number="
+	assert_output --partial "/actions/runs/12346"
+	assert_file_not_exists "$RS_GH/token-leaked"
+}
+
+@test "#2064 ambiguous, stale, unrelated or inactive runs never take over" {
+	rs_land "feat: concurrent push"
+	local change
+	for change in '.workflow_id = 89' '.path = ".github/workflows/other.yml"' '.head_branch = "dev"' \
+		'.event = "workflow_dispatch"' '.run_number = 1' '.run_attempt = 2' '.run_number = "2"' '.id = 12345' \
+		'.head_repository.full_name = "fork/widget"' '.status = "waiting"' '.status = "completed"' \
+		'.conclusion = "cancelled"' 'del(.conclusion)' ".head_sha = \"$BASE\"" 'del(.id)'; do
+		rs_newer_push "$BASE"
+		jq ".workflow_runs[0] |= ($change)" "$RS_GH/runs.json" >"$RS_GH/tmp"
+		mv "$RS_GH/tmp" "$RS_GH/runs.json"
+		run_revalidate
+		assert_failure
+		assert_output --partial "default branch moved"
+		refute_output --partial "outcome=handover"
+	done
+}
+
+@test "#2064 a waiting, queued or running newer push can take over" {
+	rs_land "fix: concurrent push"
+	local state
+	for state in pending queued in_progress; do
+		rs_newer_push "$BASE"
+		jq --arg state "$state" '.status = $state' "$RS_GH/newer.json" >"$RS_GH/tmp"
+		mv "$RS_GH/tmp" "$RS_GH/newer.json"
+		jq -s '{workflow_runs: .}' "$RS_GH/newer.json" "$RS_GH/current.json" >"$RS_GH/runs.json"
+		run_revalidate
+		assert_success
+		assert_line "outcome=handover"
+	done
+}
+
+@test "#2064 a failed lookup, malformed response or cancellation during handover stays red" {
+	rs_land "fix: concurrent push"
+	rs_newer_push "$BASE"
+	echo 'actions/workflows/88/runs|2' >"$RS_GH/flaky"
+	run_revalidate
+	assert_failure
+	assert_equal "$(cat "$RS_GH/flaky.1")" 2
+	echo '{}' >"$RS_GH/newer.json"
+	run_revalidate
+	assert_failure
+	jq '.workflow_runs[0] | .status = "completed" | .conclusion = "cancelled"' "$RS_GH/runs.json" >"$RS_GH/newer.json"
+	run_revalidate
+	assert_failure
+}
+
+@test "#2064 a changed caller, skipped release tip or dispatch is not a successor" {
+	rs_land "chore(release): version 2.0.0"
+	rs_newer_push "$BASE"
+	run_revalidate
+	assert_failure
+	echo '    if: false' >>"$RS_OTHER/.github/workflows/version.yml"
+	git -C "$RS_OTHER" commit -qam 'ci: change release path'
+	git -C "$RS_OTHER" push -q origin main
+	rs_newer_push "$BASE"
+	run_revalidate
+	assert_failure
+	run_revalidate GITHUB_EVENT_NAME=workflow_dispatch
+	assert_failure
+}
+
+@test "#2064 a running push takes over only with the earlier PR still present and held" {
+	local head
+	head="$(rs_push_release_branch 1.1.0 "$BASE")"
+	rs_land "feat: concurrent push"
+	rs_newer_push "$BASE"
+	jq '.status = "in_progress"' "$RS_GH/newer.json" >"$RS_GH/tmp"
+	mv "$RS_GH/tmp" "$RS_GH/newer.json"
+	jq -s '{workflow_runs: .}' "$RS_GH/newer.json" >"$RS_GH/runs.json"
+	run_revalidate KNOWN_PR=42
+	assert_failure
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$head" "$RS_BOT" "$RS_REPO" main on)"
+	run_revalidate KNOWN_PR=42
+	assert_success
+	assert_line "publish=false"
+	assert_line "outcome=handover"
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" null
+	assert_equal "$(grep -c 'api graphql' "$RS_GH/calls.log")" 2
+	run grep -Fx 'handover-run=12346' "$GITHUB_OUTPUT"
+	assert_success
 }
