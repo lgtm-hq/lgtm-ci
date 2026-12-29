@@ -35,11 +35,10 @@ access. Callers requiring GitHub-hosted infrastructure should pin
 
 See the [consumer runner example](../workflow-contract.md#consumer-owned-jobs).
 
-The [runner governor runbook](../runner-governor.md) describes automatic free-pool
-selection, opt-in readiness, manual overrides, and activation evidence. The
-governor changes only the org variable value; administrators own repository
-selection and visibility. Live scheduling remains disabled until usage
-accounting and dry-run acceptance have been verified.
+The [runner governor runbook](../runner-governor.md) describes the automatic
+switch between Blacksmith's free minutes and GitHub's runners, its set-up, and
+how to turn it on and off. The governor changes only the org variable value;
+administrators own repository selection and visibility.
 
 ## Runner pinning
 

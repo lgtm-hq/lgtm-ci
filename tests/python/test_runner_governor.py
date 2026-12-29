@@ -1,24 +1,80 @@
 # SPDX-License-Identifier: MIT
-"""Offline safety and decision tests; fixtures are explicitly synthetic."""
+"""Offline tests of the runner governor; every reading here is made up."""
 
-import copy
+import io
 import json
 import os
 import subprocess
-import sys
 from collections.abc import Callable
-from datetime import datetime, timezone
-from decimal import Decimal
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import ModuleType
-from typing import Any, Never, cast
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
+from assertpy import assert_that
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "tests/fixtures/runner-governor"
-SCRIPT = ROOT / "scripts/ci/runners/runner_governor.py"
+BLACKSMITH = "blacksmith-2vcpu-ubuntu-2604"
+GITHUB = "ubuntu-26.04"
+NOW = datetime(2026, 12, 29, 10, 17, 3, tzinfo=timezone.utc)
+TOKEN = "synthetic-id|synthetic-secret"
+PERIOD = {
+    "window": "billing_period",
+    "start": "2026-12-01T00:00:00+00:00",
+    "resets_at": "2027-01-01T00:00:00+00:00",
+}
+WINDOW = ("2026-12-01T00:00:00Z", "2026-12-29T10:17:03Z")
+
+
+def limits(**changes: Any) -> dict[str, Any]:
+    """Return a $0 limit that blocks new jobs, with changes."""
+    limit = {
+        "group": "runners",
+        "set": True,
+        "limit_usd": 0,
+        "enforced": True,
+        "action": "block",
+        # The words of the real answer do not contain "block".
+        "on_limit": "Fails new GitHub Actions jobs on Blacksmith runners.",
+        "usage": [{"spent_usd": 0, "blocked": False}],
+        "period": PERIOD,
+    }
+    return {"limits": [{**limit, **changes}]}
+
+
+def usage(units: Any, jobs: Any = 5, **window: str) -> dict[str, Any]:
+    """Return a period's usage in the CLI's shape."""
+    return {
+        "window": {"start": WINDOW[0], "end": WINDOW[1], **window},
+        "summary": {"jobs": jobs, "billing_minutes": units},
+    }
+
+
+class World:
+    """Fake services, starting on GitHub with a safe limit and no usage."""
+
+    def __init__(self) -> None:
+        self.limits: Any = limits()
+        self.usage: Any = usage(0, jobs=0)
+        self.variable: Any = {"value": GITHUB, "visibility": "selected"}
+        self.asked: list[tuple[str, ...]] = []
+        self.writes: list[tuple[str, Any]] = []
+
+    def blacksmith(self, *arguments: str) -> Any:
+        """Answer the two CLI calls; an exception stands for a failed one."""
+        self.asked.append(arguments)
+        answer = self.limits if arguments[0] == "limits" else self.usage
+        if isinstance(answer, Exception):
+            raise answer.with_traceback(None)
+        return answer
+
+    def github(self, method: str = "GET", body: Any = None) -> Any:
+        """Serve and record access to the variable."""
+        if method != "GET":
+            self.writes.append((method, body))
+        return self.variable
 
 
 @pytest.fixture(name="governor")
@@ -27,757 +83,436 @@ def fixture_governor(load_script: Callable[[str], ModuleType]) -> ModuleType:
     return load_script("scripts/ci/runners/runner_governor.py")
 
 
-@pytest.fixture(name="data")
-def fixture_data() -> dict[str, Any]:
-    """Read fresh synthetic inputs for each test."""
-    return {
-        name: json.loads((FIXTURES / f"{name}.json").read_text())
-        for name in ("blacksmith", "github", "repositories", "contract")
-    }
+@pytest.fixture(name="world")
+def fixture_world(governor: ModuleType, monkeypatch: pytest.MonkeyPatch) -> World:
+    """Replace both services and clear the settings and the step summary."""
+    world = World()
+    monkeypatch.setattr(governor, "run_blacksmith", world.blacksmith)
+    monkeypatch.setattr(governor, "github", world.github)
+    monkeypatch.setattr(governor, "datetime", FixedClock)
+    for name in list(os.environ):
+        if name.startswith("LGTM_CI_RUNNER_") or name == "GITHUB_STEP_SUMMARY":
+            monkeypatch.delenv(name)
+    return world
 
 
-@pytest.fixture(autouse=True)
-def fixture_workflow_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Model a successful main-branch setup unless a test overrides it."""
-    monkeypatch.setenv("SETUP_READY", "true")
-    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+class FixedClock(datetime):
+    """A clock that stands still at NOW."""
 
-
-def decision(
-    governor: ModuleType,
-    data: dict[str, Any],
-    bs: int = 0,
-    gh: int = 0,
-    **knobs: Any,
-) -> dict[str, str]:
-    """Evaluate synthetic usage with convenient threshold overrides."""
-    data = copy.deepcopy(data)
-    data["blacksmith"]["synthetic_aggregate"]["fixture_vcpu_minutes"] = bs * 2
-    data["github"]["usageItems"] = [data["github"]["usageItems"][0]]
-    data["github"]["usageItems"][0]["quantity"] = gh
-    return cast(
-        dict[str, str],
-        governor.decide(
-            governor.Usage(
-                data["blacksmith"],
-                data["github"],
-                data["repositories"],
-                "2026-10",
-            ),
-            governor.Knobs(**knobs),
-            data["contract"],
-        ),
-    )
+    @classmethod
+    def now(cls, tz: Any = None) -> Any:
+        """Return the fixed time."""
+        return NOW.astimezone(tz)
 
 
 @pytest.mark.parametrize(
-    "case",
+    ("vcpus", "platform_rate", "minutes", "documented"),
     [
-        (2699, 2999, {}, "blacksmith-2vcpu-ubuntu-2604"),
-        (2700, 2849, {}, "ubuntu-26.04"),
-        (2700, 2850, {}, "ubuntu-26.04"),
-        (2700, 2850, {"overage": "blacksmith"}, "blacksmith-2vcpu-ubuntu-2604"),
-        (9999, 9999, {"mode": "blacksmith"}, "blacksmith-2vcpu-ubuntu-2604"),
-        (0, 0, {"mode": "github"}, "ubuntu-26.04"),
-        (0, 0, {"label": "blacksmith-4vcpu-custom"}, "blacksmith-4vcpu-custom"),
-        (2700, 2850, {"budget": Decimal(2800)}, "blacksmith-2vcpu-ubuntu-2604"),
-        (2700, 2850, {"included": Decimal(4000)}, "ubuntu-26.04"),
-        (0, 0, {"budget": Decimal(0), "included": Decimal(0)}, "ubuntu-26.04"),
+        (4, 1, 10, 20),
+        (8, 1, 10, 40),
+        (2, 0.625, 1, 0.625),
+        (4, 0.625, 10, 12.5),
+        (4, 2, 10, 40),
+        (6, 20 / 3, 10, 200),
+        (12, 20 / 3, 10, 400),
     ],
 )
-def test_decision_table(
+def test_contract_matches_every_documented_free_minute_example(
     governor: ModuleType,
-    data: dict[str, Any],
-    case: tuple[int, int, dict[str, Any], str],
+    vcpus: int,
+    platform_rate: float,
+    minutes: int,
+    documented: float,
 ) -> None:
-    """Cover threshold equality, both overages, forced modes and knobs."""
-    bs, gh, knobs, expected = case
-    result = decision(governor, data, bs, gh, **knobs)
-    assert result["desired"] == expected
-    assert result["reason"]
+    """CLI units (minutes x vCPUs x rate) convert to the documented free minutes."""
+    contract = json.loads(governor.CONTRACT.read_text())
+    answer = usage(minutes * vcpus * platform_rate)
 
+    used = governor.free_minutes_used(answer, contract, WINDOW)
 
-def test_private_skus_and_public_storage_exclusion(
-    governor: ModuleType,
-    data: dict[str, Any],
-) -> None:
-    """Count private minute SKUs while excluding public and storage usage."""
-    result = governor.decide(
-        governor.Usage(
-            data["blacksmith"],
-            data["github"],
-            data["repositories"],
-            "2026-10",
-        ),
-        governor.Knobs(),
-        data["contract"],
-    )
-    assert Decimal(result["github_minutes"]) == 220
-    assert Decimal(result["blacksmith_minutes"]) == 100
+    assert_that(used).is_close_to(documented, 0.001)
 
 
 @pytest.mark.parametrize(
-    "value",
-    [None, True, False, -1, "NaN", "Infinity", "-Infinity", "bad", [], {}, "-0.01"],
-)
-def test_invalid_usage_never_becomes_zero(
-    governor: ModuleType,
-    data: dict[str, Any],
-    value: Any,
-) -> None:
-    """Reject invalid usage even when a forced mode could choose a runner."""
-    data["blacksmith"]["synthetic_aggregate"]["fixture_vcpu_minutes"] = value
-    with pytest.raises(governor.GovernorError):
-        governor.decide(
-            governor.Usage(
-                data["blacksmith"],
-                data["github"],
-                data["repositories"],
-                "2026-10",
-            ),
-            governor.Knobs(mode="github"),
-            data["contract"],
-        )
-
-
-@pytest.mark.parametrize(
-    "key,value",
+    ("units", "env", "expected"),
     [
-        ("quantity", None),
-        ("quantity", True),
-        ("quantity", -1),
-        ("quantity", "NaN"),
-        ("sku", "unknown"),
-        ("sku", None),
-        ("repositoryName", None),
-        ("repositoryName", "other/repo"),
-        ("organizationName", "other"),
-        ("date", "2026-09-30"),
-        ("date", "bad"),
-        ("unitType", None),
-        ("product", None),
+        (0, {}, BLACKSMITH),
+        (5399, {}, BLACKSMITH),
+        (5400, {}, GITHUB),
+        (99999, {}, GITHUB),
+        (2000, {"LGTM_CI_RUNNER_BUDGET_MINUTES": "1000"}, GITHUB),
+        (0, {"LGTM_CI_RUNNER_BUDGET_MINUTES": "0"}, GITHUB),
+        (2, {"LGTM_CI_RUNNER_BLACKSMITH_LABEL": "blacksmith-x"}, "blacksmith-x"),
+        (2, {"LGTM_CI_RUNNER_BLACKSMITH_LABEL": ""}, BLACKSMITH),
     ],
 )
-def test_bad_github_rows_fail(
+def test_runner_follows_the_free_minutes(
     governor: ModuleType,
-    data: dict[str, Any],
-    key: str,
-    value: Any,
-) -> None:
-    """Fail closed for untrusted attribution, dates, quantities and SKUs."""
-    data["github"]["usageItems"][0][key] = value
-    with pytest.raises(governor.GovernorError):
-        governor.decide(
-            governor.Usage(
-                data["blacksmith"],
-                data["github"],
-                data["repositories"],
-                "2026-10",
-            ),
-            governor.Knobs(),
-            data["contract"],
-        )
-
-
-@pytest.mark.parametrize(
-    "metadata",
-    [
-        None,
-        {},
-        {"private": False},
-        {
-            "private": True,
-            "visibility": "public",
-            "full_name": "lgtm-hq/fixture-private",
-        },
-        {
-            "private": "true",
-            "visibility": "private",
-            "full_name": "lgtm-hq/fixture-private",
-        },
-    ],
-)
-def test_unknown_visibility_fail_closed(
-    governor: ModuleType,
-    data: dict[str, Any],
-    metadata: Any,
-) -> None:
-    """Require consistent API metadata before counting private usage."""
-    data["repositories"]["lgtm-hq/fixture-private"] = metadata
-    with pytest.raises(governor.GovernorError):
-        decision(governor, data)
-
-
-@pytest.mark.parametrize(
-    "source,value",
-    [
-        ("blacksmith", {}),
-        ("github", {}),
-        ("github", {"usageItems": None}),
-        ("github", {"usageItems": [None]}),
-        ("repositories", None),
-        ("contract", {"verified": False}),
-    ],
-)
-def test_unreadable_sources_in_all_modes(
-    governor: ModuleType,
-    data: dict[str, Any],
-    source: str,
-    value: Any,
-) -> None:
-    """Require all input sources for automatic and forced choices."""
-    data[source] = value
-    for mode in ("auto", "github", "blacksmith"):
-        with pytest.raises(governor.GovernorError):
-            governor.decide(
-                governor.Usage(
-                    data["blacksmith"],
-                    data["github"],
-                    data["repositories"],
-                    "2026-10",
-                ),
-                governor.Knobs(mode=mode),
-                data["contract"],
-            )
-
-
-@pytest.mark.parametrize(
-    "key,value",
-    [
-        ("verified", False),
-        ("verified", "true"),
-        ("evidence", ""),
-        ("blacksmith_total_path", None),
-        ("blacksmith_total_path", []),
-        ("blacksmith_minutes_per_unit", 0),
-        ("github_sku_multipliers", {}),
-        ("github_sku_multipliers", {"actions linux": -1}),
-    ],
-)
-def test_contract_validation(
-    governor: ModuleType,
-    data: dict[str, Any],
-    key: str,
-    value: Any,
-) -> None:
-    """Reject incomplete or unreviewed accounting contracts."""
-    data["contract"][key] = value
-    with pytest.raises(governor.GovernorError):
-        decision(governor, data)
-
-
-@pytest.mark.parametrize(
-    "key,value",
-    [
-        ("MODE", "bad"),
-        ("OVERAGE", "bad"),
-        ("BUDGET_MINUTES", "NaN"),
-        ("GITHUB_INCLUDED_MINUTES", "-1"),
-        ("CYCLE_DAY", "0"),
-        ("CYCLE_DAY", "29"),
-        ("CYCLE_DAY", "bad"),
-        ("BLACKSMITH_LABEL", "ubuntu-latest"),
-        ("BLACKSMITH_LABEL", "blacksmith-a\nexec"),
-    ],
-)
-def test_invalid_knobs(governor: ModuleType, key: str, value: Any) -> None:
-    """Reject unsupported modes, labels and numeric settings."""
-    with pytest.raises((governor.GovernorError, ValueError)):
-        governor.Knobs.from_env({"LGTM_CI_RUNNER_" + key: value})
-
-
-def test_empty_knobs_use_defaults(governor: ModuleType) -> None:
-    """Treat empty Actions variables as absent settings."""
-    assert governor.Knobs.from_env({"LGTM_CI_RUNNER_MODE": ""}) == governor.Knobs()
-
-
-@pytest.mark.parametrize(
-    "timestamp,day,expected",
-    [
-        ("2026-11-01T00:00:00+00:00", 1, "2026-11-01T00:00:00+00:00"),
-        ("2026-10-31T23:59:59+00:00", 1, "2026-10-01T00:00:00+00:00"),
-        ("2027-01-01T00:00:00+00:00", 2, "2026-12-02T00:00:00+00:00"),
-        ("2026-11-01T00:30:00+01:00", 1, "2026-10-01T00:00:00+00:00"),
-    ],
-)
-def test_calendar_cycle(
-    governor: ModuleType,
-    timestamp: str,
-    day: int,
+    world: World,
+    units: int,
+    env: dict[str, str],
     expected: str,
 ) -> None:
-    """Resolve cycle boundaries in UTC, including year rollover."""
-    actual = governor.cycle_start(datetime.fromisoformat(timestamp), day)
-    assert actual.isoformat() == expected
+    """Blacksmith below the budget, GitHub from the budget on."""
+    world.usage = usage(units, jobs=1 if units else 0)
 
+    runner, _ = governor.decide(world.blacksmith, env, NOW)
 
-class API:
-    """Record offline requests and model the selected-visibility variable."""
-
-    def __init__(
-        self,
-        value: Any = "ubuntu-26.04",
-        visibility: str | None = "selected",
-    ) -> None:
-        self.value = value
-        self.visibility = visibility
-        self.calls: list[tuple[str, str, Any]] = []
-        self.issues: list[dict[str, Any]] = []
-
-    def request(self, path: str, method: str = "GET", body: Any = None) -> Any:
-        """Record the call and serve synthetic API responses."""
-        self.calls.append((path, method, body))
-        if path == "orgs/lgtm-hq/actions/variables/LGTM_CI_RUNNER":
-            if method == "PATCH":
-                assert set(body) == {"value"}
-                self.value = body["value"]
-                return None
-            return {"value": self.value, "visibility": self.visibility}
-        if "/issues?" in path:
-            return self.issues
-        return {}
-
-    @property
-    def writes(self) -> list[tuple[str, str, Any]]:
-        """Return only mutations so tests can prove zero writes."""
-        return [call for call in self.calls if call[1] != "GET"]
-
-
-def test_live_changes_blocked_without_durable_reporting(
-    governor: ModuleType,
-    data: dict[str, Any],
-) -> None:
-    """Repeated invocations cannot enter the PATCH/report loss window."""
-    api, reporter = API(), API()
-    for _ in range(3):
-        result = decision(governor, data)
-        with pytest.raises(
-            governor.GovernorError,
-            match="durable report reconciliation",
-        ):
-            governor.apply(api, reporter, result, dry_run=False)
-        assert result["value_changed"] == "false"
-        assert result["report_completed"] == "false"
-    assert not api.writes
-    assert not reporter.calls
-    assert api.value == "ubuntu-26.04"
-
-
-def test_initial_unchanged_is_clean_noop(
-    governor: ModuleType,
-    data: dict[str, Any],
-) -> None:
-    """Current value alone never creates a receipt or a status notification."""
-    result = decision(governor, data)
-    api, reporter = API(value=result["desired"]), API()
-    for _ in range(3):
-        assert governor.apply(api, reporter, result, dry_run=False) == "unchanged"
-    assert not api.writes
-    assert not reporter.calls
-    assert result["value_changed"] == "false"
-    assert result["report_completed"] == "false"
-
-
-def test_dry_run_no_writes(governor: ModuleType, data: dict[str, Any]) -> None:
-    """Preview a different desired value without touching org or status."""
-    api = API()
-    result = decision(governor, data)
-    assert governor.apply(api, None, result, dry_run=True) == "dry-run; no writes"
-    assert not api.writes
-    assert api.value == "ubuntu-26.04"
-
-
-@pytest.mark.parametrize("visibility", ["all", "private", None])
-def test_visibility_not_mutated(
-    governor: ModuleType,
-    data: dict[str, Any],
-    visibility: str | None,
-) -> None:
-    """Refuse non-selected visibility without attempting repairs."""
-    api = API(visibility=visibility)
-    with pytest.raises(governor.GovernorError):
-        governor.apply(api, API(), decision(governor, data), dry_run=False)
-    assert not api.writes
-
-
-def status_record(governor: ModuleType, **overrides: Any) -> dict[str, Any]:
-    """Build the identity emitted by the real status-issue creation path."""
-    return {
-        "number": 3,
-        "body": governor.MARKER + "\n\nPrevious report",
-        "title": "Runner governor status",
-        "state": "open",
-        "labels": [{"name": "infrastructure"}],
-        **overrides,
-    }
-
-
-def test_marker_comment_not_pr_or_arbitrary_issue(governor: ModuleType) -> None:
-    """Only the genuine status issue receives an existing-issue comment."""
-    api = API()
-    api.issues = [
-        {**status_record(governor), "number": 1, "pull_request": {}},
-        {"number": 2, "body": "unrelated"},
-        status_record(governor, number=3),
-    ]
-    governor.status_issue(api, "fixture report")
-    assert api.writes == [
-        ("repos/lgtm-hq/lgtm-ci/issues/3/comments", "POST", {"body": "fixture report"})
-    ]
-
-
-def test_concurrent_override_stops_write(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Detect a human override before proceeding toward publication."""
-    api = API()
-    original = api.request
-
-    def request(path: str, method: str = "GET", body: Any = None) -> Any:
-        """Record the call and serve synthetic API responses."""
-        if len(api.calls) == 1:
-            api.value = "human-override"
-        return original(path, method, body)
-
-    monkeypatch.setattr(api, "request", request)
-    with pytest.raises(governor.GovernorError, match="concurrently"):
-        governor.apply(api, API(), decision(governor, data), dry_run=False)
-    assert not api.writes
-
-
-def test_collect_github_resolves_visibility_once(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Resolve every metered repository once, including public repos."""
-    calls: list[Any] = []
-
-    def request(path: str) -> Any:
-        """Record the call and serve synthetic API responses."""
-        calls.append(path)
-        if path.startswith("organizations/"):
-            return data["github"]
-        return data["repositories"][path.removeprefix("repos/")]
-
-    api = API()
-    monkeypatch.setattr(api, "request", request)
-    _, repositories = governor.collect_github(api, datetime(2026, 10, 31))
-    assert calls == [
-        "organizations/lgtm-hq/settings/billing/usage?year=2026&month=10",
-        "repos/lgtm-hq/fixture-private",
-        "repos/lgtm-hq/fixture-public",
-    ]
-    assert repositories == data["repositories"]
-
-
-def test_stdin_auth_private_home_cleanup(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Keep credentials off argv and delete the isolated HOME after use."""
-    token = "synthetic-id|synthetic-secret"
-    monkeypatch.setenv("BLACKSMITH_ORG_TOKEN", token)
-    monkeypatch.setenv("BLACKSMITH_ORG", "lgtm-hq")
-    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
-    calls: list[Any] = []
-
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        """Model the CLI without invoking a real collector."""
-        assert token not in " ".join(command)
-        assert "BLACKSMITH_ORG_TOKEN" not in kwargs["env"]
-        assert "GH_TOKEN" not in kwargs["env"]
-        assert kwargs["env"]["BLACKSMITH_DISABLE_AUTO_UPDATE"] == "1"
-        assert Path(kwargs["env"]["HOME"]).is_dir()
-        calls.append((command, kwargs))
-        return subprocess.CompletedProcess(command, 0, stdout='{"synthetic": 1}')
-
-    monkeypatch.setattr(governor.subprocess, "run", run)
-    now = datetime(2026, 10, 31, tzinfo=timezone.utc)
-    actual = governor.collect_blacksmith(governor.cycle_start(now, 1), now)
-    assert actual == {"synthetic": 1}
-    assert calls[0][1]["input"] == token
-    assert "--api-token" in calls[0][0]
-    assert calls[0][0][calls[0][0].index("--api-token") + 1] == "-"
-    assert not Path(calls[0][1]["env"]["HOME"]).exists()
-    assert "--start-time" in calls[1][0] and "--end-time" in calls[1][0]
-
-
-def test_auth_failure_redacts_secret_and_cleans_home(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Clean temporary credentials and omit CLI errors on auth failure."""
-    monkeypatch.setenv("BLACKSMITH_ORG_TOKEN", "synthetic-id|secret")
-    monkeypatch.setenv("BLACKSMITH_ORG", "lgtm-hq")
-    homes: list[str] = []
-
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        """Model the CLI without invoking a real collector."""
-        homes.append(kwargs["env"]["HOME"])
-        raise subprocess.CalledProcessError(1, command, stderr="synthetic-id|secret")
-
-    monkeypatch.setattr(governor.subprocess, "run", run)
-    now = datetime.now(timezone.utc)
-    with pytest.raises(governor.GovernorError, match="unavailable"):
-        governor.collect_blacksmith(now, now)
-    assert not Path(homes[0]).exists()
-    assert "secret" not in str(capsys.readouterr())
-
-
-def test_fixture_cli_and_live_rejection(tmp_path: Path) -> None:
-    """Allow a standalone offline preview and reject fixture live mode."""
-    env = {**os.environ, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
-    base = [
-        sys.executable,
-        str(SCRIPT),
-        "--fixture-dir",
-        str(FIXTURES),
-        "--fixture-month",
-        "2026-10",
-    ]
-    result = subprocess.run(base, capture_output=True, text=True, env=env, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "fixture dry-run; no network or writes" in result.stdout
-    assert (tmp_path / "summary").read_text() == result.stdout
-    result = subprocess.run(
-        base + ["--live"],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
+    assert_that(runner).is_equal_to(expected)
+    assert_that(world.asked).is_equal_to(
+        [
+            ("limits", "--group", "runners"),
+            ("--start-time", WINDOW[0], "--end-time", WINDOW[1]),
+        ],
     )
-    assert result.returncode == 1
-    assert "cannot authorize live" in result.stdout
 
 
-def test_default_contract_blocks_before_network(
+def test_usage_is_asked_for_blacksmiths_own_period_in_utc(
     governor: ModuleType,
+    world: World,
+) -> None:
+    """The period comes from the limits answer, whatever zone each time names."""
+    world.limits = limits(
+        period={
+            **PERIOD,
+            "start": "2026-12-15T02:00:00+02:00",
+            "resets_at": "2027-01-15T00:00:00Z",
+        },
+    )
+    world.usage = usage(2, start="2026-12-15T00:00:00Z")
+    local = NOW.astimezone(timezone(timedelta(hours=-5)))
+
+    runner, _ = governor.decide(world.blacksmith, {}, local)
+
+    assert_that(runner).is_equal_to(BLACKSMITH)
+    assert_that(world.asked[1]).is_equal_to(
+        ("--start-time", "2026-12-15T00:00:00Z", "--end-time", WINDOW[1]),
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"set": False},
+        {"set": "a private value"},
+        {"limit_usd": 5},
+        {"limit_usd": None},
+        {"limit_usd": False},
+        {"enforced": False},
+        {"enforced": None},
+        {"action": "notify"},
+        {"action": None},
+        {"usage": [{"spent_usd": 0.01, "blocked": False}]},
+        {"usage": [{"spent_usd": 0, "blocked": True}]},
+    ],
+)
+def test_possible_cost_leaves_blacksmith_even_without_usage(
+    governor: ModuleType,
+    world: World,
+    capsys: pytest.CaptureFixture[str],
+    change: dict[str, Any],
+) -> None:
+    """Without a $0 blocking limit, or with it reached, GitHub is chosen.
+
+    Also when somebody opened the variable to every repository.
+    """
+    world.variable = {"value": BLACKSMITH, "visibility": "all"}
+    world.limits = limits(**change)
+    world.usage = governor.GovernorError("usage unavailable")
+
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(0)
+    assert_that(world.writes).is_equal_to([("PATCH", {"value": GITHUB})])
+    assert_that(capsys.readouterr().out).does_not_contain("private value")
+
+
+@pytest.mark.parametrize(
+    ("source", "answer"),
+    [
+        ("limits", None),
+        ("limits", {}),
+        ("limits", {"limits": []}),
+        ("limits", {"limits": [None]}),
+        ("limits", {"limits": [{"group": "proof"}]}),
+        ("limits", limits(usage=[None])),
+        ("limits", limits(usage=[{"blocked": False}])),
+        ("limits", limits(usage=[{"spent_usd": 0}])),
+        ("limits", limits(usage=[])),
+        ("limits", limits(usage=None)),
+        ("limits", limits(usage=5)),
+        ("limits", limits(period=None)),
+        ("limits", limits(period={**PERIOD, "window": "day"})),
+        ("limits", limits(period={**PERIOD, "start": "soon"})),
+        ("limits", limits(period={**PERIOD, "resets_at": "2026-12-02T00:00:00Z"})),
+        ("usage", None),
+        ("usage", {}),
+        ("usage", usage(None)),
+        ("usage", usage(True)),
+        ("usage", usage(-1)),
+        ("usage", usage(float("nan"))),
+        ("usage", usage(float("inf"))),
+        ("usage", usage("12")),
+        # What the CLI prints when its backend leaves the fields out.
+        ("usage", usage(0, 0, start="", end="")),
+        ("usage", usage(0, jobs=3)),
+        ("usage", usage(10, start="2026-11-01T00:00:00Z")),
+        ("usage", usage(10, start="2026-12-01T23:59:59Z")),
+        ("usage", usage(10, end="2026-12-02T00:00:00Z")),
+    ],
+)
+def test_implausible_reading_changes_nothing(
+    governor: ModuleType,
+    world: World,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+    answer: Any,
+) -> None:
+    """A reading that cannot be trusted fails the run and writes nothing."""
+    setattr(world, source, answer)
+
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(1)
+    assert_that(world.writes).is_empty()
+    assert_that(capsys.readouterr().out).contains("runner was not changed")
+
+
+def test_unverified_contract_changes_nothing(
+    governor: ModuleType,
+    world: World,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The checked-in unverified contract must block provider requests."""
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    """Setting verified to false stops the switch."""
+    contract = json.loads(governor.CONTRACT.read_text()) | {"verified": False}
+    path = tmp_path / "contract.json"
+    path.write_text(json.dumps(contract))
+    monkeypatch.setattr(governor, "CONTRACT", path)
 
-    def forbidden(*_args: Any, **_kwargs: Any) -> Never:
-        """Fail if the safety gate lets execution reach this operation."""
-        raise AssertionError("unverified contract must block before any network")
-
-    monkeypatch.setattr(governor, "GitHub", forbidden)
-    monkeypatch.setattr(governor, "collect_blacksmith", forbidden)
-    assert governor.main([]) == 1
-    assert "unverified" in (tmp_path / "summary").read_text()
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(1)
+    assert_that(world.writes).is_empty()
 
 
-def test_source_failure_prevents_apply(
+@pytest.mark.parametrize("arguments", [[], ["--dry-run", "true"]])
+def test_dry_run_only_prints(
     governor: ModuleType,
-    data: dict[str, Any],
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    arguments: list[str],
+) -> None:
+    """The default is a dry run: it names the switch and makes no write."""
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert_that(governor.main(arguments)).is_equal_to(0)
+    assert_that(world.writes).is_empty()
+    assert_that(summary.read_text()).contains(f"Would switch to {BLACKSMITH}")
+
+
+def test_live_switch_sends_only_the_value_and_a_repeat_writes_nothing(
+    governor: ModuleType,
+    world: World,
+) -> None:
+    """Visibility and repository list stay out of the one write."""
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(0)
+    assert_that(world.writes).is_equal_to([("PATCH", {"value": BLACKSMITH})])
+
+    world.variable["value"] = BLACKSMITH
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(0)
+    assert_that(world.writes).is_length(1)
+
+
+@pytest.mark.parametrize("variable", [None, {}, {"value": "x", "visibility": "all"}])
+def test_variable_open_to_every_repository_is_refused(
+    governor: ModuleType,
+    world: World,
+    variable: Any,
+) -> None:
+    """Blacksmith is chosen only for selected repositories."""
+    world.variable = variable
+
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(1)
+    assert_that(world.writes).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BUDGET_MINUTES", "3001"),
+        ("BUDGET_MINUTES", "-1"),
+        ("BUDGET_MINUTES", "many"),
+        ("BLACKSMITH_LABEL", "ubuntu-latest"),
+        ("BLACKSMITH_LABEL", "blacksmith-a\nb"),
+    ],
+)
+def test_invalid_settings_are_refused(
+    governor: ModuleType,
+    name: str,
+    value: str,
+) -> None:
+    """A budget above the free minutes or a foreign label is an error."""
+    with pytest.raises(governor.GovernorError, match=name):
+        governor.settings({f"LGTM_CI_RUNNER_{name}": value})
+
+
+@pytest.fixture(name="calls")
+def fixture_calls(
+    governor: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[list[str], dict[str, Any]]]:
+    """Record the CLI calls and answer each with a small JSON object."""
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        """Stand in for the CLI."""
+        calls.append((command, options))
+        if "fail" in command:
+            raise subprocess.CalledProcessError(1, command, stderr=TOKEN)
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": 1}')
+
+    monkeypatch.setattr(governor.subprocess, "run", run)
+    monkeypatch.setenv("BLACKSMITH_ORG_TOKEN", TOKEN)
+    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
+    return calls
+
+
+def test_cli_gets_the_token_on_stdin_only(
+    governor: ModuleType,
+    calls: list[tuple[list[str], dict[str, Any]]],
+) -> None:
+    """No credential in arguments or environment, and HOME is gone afterwards."""
+    assert_that(governor.run_blacksmith("limits")).is_equal_to({"ok": 1})
+
+    (login, login_options), (query, query_options) = calls
+    assert_that(login_options["input"]).is_equal_to(TOKEN)
+    assert_that(query_options["input"]).is_empty()
+    assert_that(query).is_equal_to(
+        ["blacksmith", "usage", "limits", "--format", "json"]
+    )
+    assert_that(login[-2:]).is_equal_to(["--organization", governor.ORG])
+    for command, options in calls:
+        assert_that(options["capture_output"]).is_true()
+        assert_that(" ".join(command)).does_not_contain(TOKEN)
+        assert_that(options["env"]).does_not_contain_key("BLACKSMITH_ORG_TOKEN")
+        assert_that(options["env"]).does_not_contain_key("GH_TOKEN")
+        assert_that(options["env"]["BLACKSMITH_DISABLE_AUTO_UPDATE"]).is_equal_to("1")
+    assert_that(Path(login_options["env"]["HOME"]).exists()).is_false()
+    assert_that(login).contains("--non-interactive")
+
+
+def test_cli_failure_does_not_repeat_its_output(
+    governor: ModuleType,
+    calls: list[tuple[list[str], dict[str, Any]]],
+) -> None:
+    """The error names the command, not what the CLI wrote."""
+    with pytest.raises(governor.GovernorError) as caught:
+        governor.run_blacksmith("fail")
+
+    assert_that(str(caught.value)).is_equal_to("'blacksmith usage' failed")
+    assert_that(Path(calls[0][1]["env"]["HOME"]).exists()).is_false()
+
+
+def test_missing_token_is_named(
+    governor: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stop before apply if Blacksmith usage cannot be collected."""
-    monkeypatch.setattr(governor, "read_json", lambda _: data["contract"])
-    monkeypatch.setattr(governor, "GitHub", lambda _: API())
+    """The message says which secret to set."""
+    monkeypatch.delenv("BLACKSMITH_ORG_TOKEN", raising=False)
 
-    def unavailable(*_args: Any) -> Never:
-        """Model an unavailable external service without network access."""
-        raise governor.GovernorError("Blacksmith usage unavailable")
+    with pytest.raises(governor.GovernorError, match="BLACKSMITH_ORG_TOKEN"):
+        governor.run_blacksmith("limits")
 
-    def forbidden(*_args: Any) -> Never:
-        """Fail if the safety gate lets execution reach this operation."""
-        raise AssertionError("source failure must leave value untouched")
 
-    monkeypatch.setattr(governor, "collect_blacksmith", unavailable)
-    monkeypatch.setattr(governor, "apply", forbidden)
-    assert governor.main([]) == 1
+@pytest.mark.parametrize("error", [OSError, "IncompleteRead"])
+def test_github_errors_are_redacted_and_redirects_refused(
+    governor: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Any,
+) -> None:
+    """A failed request shows no response content and follows no redirect."""
+    if error == "IncompleteRead":
+        error = governor.http.client.IncompleteRead
+
+    def fail(*_args: Any, **_options: Any) -> Any:
+        """Raise with content that must not be shown."""
+        raise error(b"synthetic-secret")
+
+    opener = SimpleNamespace(open=fail)
+    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
+    monkeypatch.setattr(governor.urllib.request, "build_opener", lambda _: opener)
+    with pytest.raises(governor.GovernorError) as caught:
+        governor.github("PATCH", {"value": GITHUB})
+
+    assert_that(str(caught.value)).does_not_contain("synthetic-secret")
+    redirect = governor.NoRedirect().redirect_request(None, None, 302, "", {}, "x")
+    assert_that(redirect).is_none()
+
+
+def test_the_write_is_a_json_request_without_redirects(
+    governor: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One PATCH of the value, sent as JSON through the opener that refuses them."""
+    sent: list[Any] = []
+
+    def build(handler: Any) -> Any:
+        """Record the handler and stand in for the opener."""
+        sent.append(handler)
+
+        def open_url(request: Any, timeout: int) -> Any:
+            """Record the request and answer like GitHub does: empty."""
+            sent.extend((request, timeout))
+            return io.BytesIO(b"")
+
+        return SimpleNamespace(open=open_url)
+
+    monkeypatch.setenv("GH_TOKEN", "synthetic-github-token")
+    monkeypatch.setattr(governor.urllib.request, "build_opener", build)
+
+    assert_that(governor.github("PATCH", {"value": GITHUB})).is_none()
+
+    handler, request = sent[0], sent[1]
+    assert_that(handler).is_instance_of(governor.NoRedirect)
+    assert_that(request.get_method()).is_equal_to("PATCH")
+    assert_that(json.loads(request.data)).is_equal_to({"value": GITHUB})
+    assert_that(request.get_header("Content-type")).is_equal_to("application/json")
+
+    monkeypatch.delenv("GH_TOKEN")
+    with pytest.raises(governor.GovernorError, match="GH_TOKEN"):
+        governor.github()
 
 
 def test_workflow_contract() -> None:
-    """Pin permissions, runner, trigger and action safety invariants."""
+    """Runner, triggers, permissions and the enable switch stay as documented."""
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/runner-governor.yml").read_text(),
     )
-    assert workflow["permissions"] == {}
-    assert workflow["concurrency"]["group"] == "runner-governor"
-    triggers = workflow.get(True, workflow.get("on"))
-    assert triggers["workflow_dispatch"]["inputs"]["dry-run"]["default"] is True
-    assert triggers["schedule"][0]["cron"].split()[0] != "0"
+    assert_that(workflow["permissions"]).is_empty()
+    assert_that(workflow["concurrency"]["group"]).is_equal_to("runner-governor")
+    dispatch = workflow["on"]["workflow_dispatch"]
+    assert_that(dispatch["inputs"]["dry-run"]["default"]).is_true()
     job = workflow["jobs"]["governor"]
-    assert job["runs-on"] == "ubuntu-26.04"
-    assert "GOVERNOR_ENABLED" in job["if"]
-    assert "github.ref == 'refs/heads/main'" in job["if"]
-    steps = job["steps"]
-    apply_step = next(step for step in steps if "STATUS_TOKEN" in step.get("env", {}))
-    assert "inputs.dry-run" in apply_step["env"]["STATUS_TOKEN"]
+    assert_that(job["runs-on"]).is_equal_to(GITHUB)
+    assert_that(job["if"]).contains(
+        "github.ref == 'refs/heads/main'",
+        "vars.LGTM_CI_RUNNER_GOVERNOR_ENABLED == 'true'",
+    )
+    assert_that(job["permissions"]).is_equal_to({"contents": "read"})
+    step = next(s for s in job["steps"] if "DRY_RUN" in s.get("env", {}))
+    assert_that(step).does_not_contain_key("if")
+    assert_that(step["env"]["DRY_RUN"]).is_equal_to(
+        "${{ (vars.LGTM_CI_RUNNER_GOVERNOR_ENABLED != 'true' || inputs.dry-run) "
+        "&& 'true' || 'false' }}",
+    )
+    harden = job["steps"][0]
+    assert_that(harden["uses"]).starts_with("step-security/harden-runner@")
+    assert_that(harden["with"]["allowed-endpoints"]).contains("['runner-governor']")
+    assert_that(harden["with"]["egress-policy"]).is_equal_to(
+        "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}",
+    )
+    assert_that(job["steps"][1]["name"]).is_equal_to("Verify harden-runner agent")
+    assert_that(job["steps"][-1]["name"]).is_equal_to("Recheck harden-runner agent")
     notifier = workflow["jobs"]["notify-failure"]
-    assert notifier["with"]["runner-image"] == "ubuntu-26.04"
-    assert "inputs.dry-run" in notifier["if"]
-    assert job["permissions"] == {"contents": "read", "issues": "write"}
-    assert job["steps"][0]["uses"].startswith("step-security/harden-runner@")
-    assert "['runner-governor']" in job["steps"][0]["with"]["allowed-endpoints"]
-    # Dry-runs block too; only the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
-    effective = "${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}"
-    assert job["steps"][0]["with"]["egress-policy"] == effective
-    verify = job["steps"][1]
-    assert verify["name"] == "Verify harden-runner agent"
-    recheck = job["steps"][-1]
-    assert recheck["name"] == "Recheck harden-runner agent"
-    for step in job["steps"]:
-        if "uses" in step:
-            assert len(step["uses"].split("@")[1]) == 40
-        # The agent checks are generated, drift-checked blocks (#1450).
-        if "run" in step and step is not verify and step is not recheck:
-            assert "\n" not in step["run"]
-
-
-def test_github_failure_prevents_write(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Stop before mutation when the GitHub billing source fails."""
-    monkeypatch.setattr(governor, "read_json", lambda _: data["contract"])
-    api = API()
-    monkeypatch.setattr(governor, "GitHub", lambda _: api)
-    monkeypatch.setattr(governor, "collect_blacksmith", lambda *_: data["blacksmith"])
-    monkeypatch.setenv("LGTM_CI_RUNNER_MODE", "blacksmith")
-
-    def unavailable(*_args: Any) -> Never:
-        """Model an unavailable external service without network access."""
-        raise governor.GovernorError("GitHub usage unavailable")
-
-    monkeypatch.setattr(governor, "collect_github", unavailable)
-    assert governor.main([]) == 1
-    assert not api.writes
-
-
-def test_failed_setup_blocks_even_verified_contract(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Block a failed setup before any network or live mutation."""
-    monkeypatch.setenv("SETUP_READY", "false")
-
-    def forbidden(*_args: Any, **_kwargs: Any) -> Never:
-        """Fail if the safety gate lets execution reach this operation."""
-        raise AssertionError("failed setup must block all network and mutations")
-
-    monkeypatch.setattr(governor, "GitHub", forbidden)
-    assert governor.main(["--live"]) == 1
-
-
-def test_live_enable_required_before_network(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Require explicit live activation before obtaining provider data."""
-    monkeypatch.delenv("LGTM_CI_RUNNER_GOVERNOR_ENABLED", raising=False)
-    monkeypatch.setattr(governor, "read_json", lambda _: data["contract"])
-
-    def forbidden(*_args: Any, **_kwargs: Any) -> Never:
-        """Fail if the safety gate lets execution reach this operation."""
-        raise AssertionError("disabled live mode must block all network")
-
-    monkeypatch.setattr(governor, "GitHub", forbidden)
-    assert governor.main(["--live"]) == 1
-
-
-def test_missing_json_and_malformed_json_fail(
-    governor: ModuleType,
-    tmp_path: Path,
-) -> None:
-    """Reject unreadable and malformed input without dumping content."""
-    path = tmp_path / "source.json"
-    with pytest.raises(governor.GovernorError, match="Unreadable"):
-        governor.read_json(path)
-    path.write_text('{"broken":')
-    with pytest.raises(governor.GovernorError, match="Unreadable"):
-        governor.read_json(path)
-
-
-@pytest.mark.parametrize("failure_stage", ["PATCH", "report", "interrupt"])
-def test_ambiguous_failures_unreachable_until_durable_backend(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-    failure_stage: str,
-) -> None:
-    """The safety gate prevents ambiguous writes; this is not recovery proof."""
-    api, reporter = API(), API()
-    original = api.request
-
-    def request(path: str, method: str = "GET", body: Any = None) -> Any:
-        """Model a server accepting PATCH before losing the response."""
-        response = original(path, method, body)
-        if method == "PATCH":
-            if failure_stage == "PATCH":
-                raise governor.GovernorError("ambiguous PATCH")
-            if failure_stage == "interrupt":
-                raise KeyboardInterrupt
-        return response
-
-    def unavailable(*_args: Any, **_kwargs: Any) -> Never:
-        """A report failure must never follow an unjournaled value change."""
-        raise governor.GovernorError("ambiguous report")
-
-    monkeypatch.setattr(api, "request", request)
-    monkeypatch.setattr(reporter, "request", unavailable)
-    for _ in range(2):
-        result = decision(governor, data)
-        with pytest.raises(
-            governor.GovernorError,
-            match="durable report reconciliation",
-        ):
-            governor.apply(api, reporter, result, dry_run=False)
-        assert result["value_changed"] == "false"
-        assert result["report_completed"] == "false"
-    assert not api.writes
-    assert api.value == "ubuntu-26.04"
-
-
-def test_status_issue_pagination(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Scan subsequent issue pages before considering creation."""
-    api = API()
-    original = api.request
-
-    def request(path: str, method: str = "GET", body: Any = None) -> Any:
-        """Record the call and serve synthetic API responses."""
-        if "/issues?" in path and path.endswith("&page=1"):
-            api.calls.append((path, method, body))
-            return [{"body": "unrelated", "number": index} for index in range(100)]
-        if "/issues?" in path:
-            api.issues = [status_record(governor, number=123)]
-        return original(path, method, body)
-
-    monkeypatch.setattr(api, "request", request)
-    governor.status_issue(api, "fixture report")
-    assert len(api.calls) == 3
-    assert api.writes[0][0] == "repos/lgtm-hq/lgtm-ci/issues/123/comments"
-
-
-def test_api_redacts_errors_and_refuses_redirects(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Redact credentials and refuse forwarding tokens to redirect hosts."""
-    api = governor.GitHub("synthetic-secret")
-
-    def unavailable(*_args: Any, **_kwargs: Any) -> Never:
-        """Model an unavailable external service without network access."""
-        raise OSError("synthetic-secret")
-
-    monkeypatch.setattr(api.opener, "open", unavailable)
-    with pytest.raises(governor.GovernorError) as caught:
-        api.request(governor.VARIABLE)
-    assert "synthetic-secret" not in str(caught.value)
-    redirect = governor.NoRedirect()
-    assert redirect.redirect_request(None, None, 302, "", {}, "https://other") is None
+    assert_that(notifier["with"]["runner-image"]).is_equal_to(GITHUB)
+    assert_that(notifier["if"]).contains("inputs.dry-run")
 
 
 def test_governor_action_pinning_offline() -> None:
@@ -796,7 +531,7 @@ def test_governor_action_pinning_offline() -> None:
         text=True,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
 
 
 def test_installer_rejects_wrong_bytes_without_escape_hatch(tmp_path: Path) -> None:
@@ -831,146 +566,11 @@ def test_installer_rejects_wrong_bytes_without_escape_hatch(tmp_path: Path) -> N
         text=True,
         check=False,
     )
-    assert result.returncode != 0
-    assert "checksum" in result.stderr.lower(), result.stderr
-    assert "requires Linux x64" not in result.stderr
-    assert not (tmp_path / "runner-governor-bin/blacksmith").exists()
-    assert not (tmp_path / "path").exists()
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {
-            "body": "## Summary\n\nReporting, modeled on the registry-health script:\n"
-            "On every change, comment on a single long-lived status issue found by "
-            "the hidden marker `<!-- lgtm-ci:runner-governor -->`, creating it if "
-            "missing (label `infrastructure`).",
-            "number": 1232,
-        },
-        {"body": "> <!-- lgtm-ci:runner-governor -->\nQuoted status"},
-        {"body": "`<!-- lgtm-ci:runner-governor -->`"},
-        {"body": "<!-- lgtm-ci:runner-governor --> incidental suffix"},
-        {"state": "closed"},
-        {"labels": []},
-        {"title": "Feature request quoting status marker"},
-    ],
-)
-def test_incidental_or_closed_issue_cannot_capture_reports(
-    governor: ModuleType,
-    overrides: dict[str, Any],
-) -> None:
-    """Issue-like prose, quotes and closed status issues create no false match."""
-    api = API()
-    api.issues = [status_record(governor, **overrides)]
-    governor.status_issue(api, "value changed and reported")
-    assert api.writes == [
-        (
-            "repos/lgtm-hq/lgtm-ci/issues",
-            "POST",
-            {
-                "title": "Runner governor status",
-                "body": governor.MARKER + "\n\nvalue changed and reported",
-                "labels": ["infrastructure"],
-            },
-        )
-    ]
-    assert all("state=open" in path for path, method, _ in api.calls if method == "GET")
-
-
-@pytest.mark.parametrize("prefix", ["", "\n", " \n\t"])
-def test_leading_marker_controls(governor: ModuleType, prefix: str) -> None:
-    """Allow leading whitespace on a genuine labeled status issue."""
-    api = API()
-    api.issues = [status_record(governor, body=prefix + governor.MARKER + "\nReport")]
-    governor.status_issue(api, "value changed and reported")
-    assert api.writes == [
-        (
-            "repos/lgtm-hq/lgtm-ci/issues/3/comments",
-            "POST",
-            {
-                "body": "value changed and reported",
-            },
-        )
-    ]
-
-
-@pytest.mark.parametrize("value", [None, "", "false", "TRUE", "success"])
-def test_setup_requires_exact_true(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    value: str | None,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Fail workflow setup closed for unset, empty and unrecognized values."""
-    if value is None:
-        monkeypatch.delenv("SETUP_READY")
-    else:
-        monkeypatch.setenv("SETUP_READY", value)
-    assert governor.main([]) == 1
-    assert "setup failed" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("ref", [None, "", "refs/heads/feature", "refs/tags/v1"])
-def test_workflow_ref_requires_main(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    ref: str | None,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Refuse credential-bearing network runs outside the main branch."""
-    if ref is None:
-        monkeypatch.delenv("GITHUB_REF")
-    else:
-        monkeypatch.setenv("GITHUB_REF", ref)
-    assert governor.main([]) == 1
-    assert "require refs/heads/main" in capsys.readouterr().out
-
-
-def test_fixture_mode_needs_no_workflow_setup(
-    governor: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Offline fixture previews remain usable outside Actions."""
-    monkeypatch.delenv("SETUP_READY")
-    monkeypatch.delenv("GITHUB_REF")
-    assert (
-        governor.main(
-            [
-                "--fixture-dir",
-                str(FIXTURES),
-                "--fixture-month",
-                "2026-10",
-            ],
-        )
-        == 0
-    )
-    assert "fixture dry-run; no network or writes" in capsys.readouterr().out
-
-
-def test_http_exception_writes_redacted_failure_summary(
-    governor: ModuleType,
-    data: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """An incomplete HTTP response fails closed and still writes the summary."""
-    api = governor.GitHub("synthetic-secret")
-
-    def incomplete(*_args: Any, **_kwargs: Any) -> Never:
-        """Model a truncated HTTP response without revealing its contents."""
-        raise governor.http.client.IncompleteRead(b"synthetic-secret")
-
-    monkeypatch.setattr(api.opener, "open", incomplete)
-    monkeypatch.setattr(governor, "GitHub", lambda _: api)
-    monkeypatch.setattr(governor, "read_json", lambda _: data["contract"])
-    monkeypatch.setattr(governor, "collect_blacksmith", lambda *_: data["blacksmith"])
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    assert governor.main([]) == 1
-    report = (tmp_path / "summary").read_text()
-    assert "GitHub API request failed" in report
-    assert "synthetic-secret" not in report
+    assert_that(result.returncode).is_not_equal_to(0)
+    assert_that(result.stderr.lower()).contains("checksum")
+    assert_that(result.stderr).does_not_contain("requires Linux x64")
+    assert_that((tmp_path / "runner-governor-bin/blacksmith").exists()).is_false()
+    assert_that((tmp_path / "path").exists()).is_false()
 
 
 @pytest.mark.parametrize("platform", ["Darwin/x86_64", "Linux/aarch64"])
@@ -995,6 +595,6 @@ def test_installer_platform_guard(tmp_path: Path, platform: str) -> None:
         text=True,
         check=False,
     )
-    assert result.returncode == 1
-    assert "requires Linux x64" in result.stderr
-    assert "download must not run" not in result.stderr
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(result.stderr).contains("requires Linux x64")
+    assert_that(result.stderr).does_not_contain("download must not run")

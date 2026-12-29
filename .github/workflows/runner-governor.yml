@@ -8,7 +8,7 @@ name: Maintenance - Runner Governor
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Compute and summarize without any writes
+        description: Only print what would change
         type: boolean
         default: true
 
@@ -29,7 +29,7 @@ env:
 
 jobs:
   governor:
-    # Scheduling is opt-in only after the documented acceptance evidence.
+    # Scheduling is opt-in; see docs/runner-governor.md for the set-up.
     if: >-
       github.ref == 'refs/heads/main'
       && (github.event_name == 'workflow_dispatch'
@@ -38,8 +38,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Separate repository token for the status issue; the App owns org writes.
-      issues: write
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -402,7 +400,6 @@ jobs:
           sparse-checkout: scripts/ci
 
       - name: Install pinned Blacksmith CLI
-        id: install
         run: bash scripts/ci/runners/install-blacksmith.sh
 
       - name: Create governor App token
@@ -414,29 +411,18 @@ jobs:
           owner: lgtm-hq
           # This action has no organization Variables permission input. Omit
           # permission-* so that scope is retained from the App installation.
-          # The App must have only Variables write, Administration read and
-          # repository metadata read. See the runbook for visibility coverage.
+          # The App needs organization Variables write and nothing else.
 
       - name: Decide and apply runner value
-        # Also summarize setup failures; all reads must succeed before a write.
-        if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          STATUS_TOKEN: ${{ (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.token || '' }}
           BLACKSMITH_ORG_TOKEN: ${{ secrets.BLACKSMITH_ORG_TOKEN }}
-          BLACKSMITH_ORG: ${{ vars.BLACKSMITH_ORG }}
-          BLACKSMITH_DISABLE_AUTO_UPDATE: '1'
-          LGTM_CI_RUNNER_GOVERNOR_ENABLED: ${{ vars.LGTM_CI_RUNNER_GOVERNOR_ENABLED }}
-          LGTM_CI_RUNNER_MODE: ${{ vars.LGTM_CI_RUNNER_MODE }}
           LGTM_CI_RUNNER_BLACKSMITH_LABEL: ${{ vars.LGTM_CI_RUNNER_BLACKSMITH_LABEL }}
           LGTM_CI_RUNNER_BUDGET_MINUTES: ${{ vars.LGTM_CI_RUNNER_BUDGET_MINUTES }}
-          LGTM_CI_RUNNER_GITHUB_INCLUDED_MINUTES: ${{ vars.LGTM_CI_RUNNER_GITHUB_INCLUDED_MINUTES }}
-          LGTM_CI_RUNNER_OVERAGE: ${{ vars.LGTM_CI_RUNNER_OVERAGE }}
-          LGTM_CI_RUNNER_CYCLE_DAY: ${{ vars.LGTM_CI_RUNNER_CYCLE_DAY }}
-          SETUP_READY: >-
-            ${{ steps.install.outcome == 'success' && steps.token.outcome == 'success' }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && 'true' || 'false' }}
+          # Until the governor is enabled, every run is a dry run.
+          DRY_RUN: ${{ (vars.LGTM_CI_RUNNER_GOVERNOR_ENABLED != 'true' || inputs.dry-run) && 'true' || 'false' }}
         run: python3 scripts/ci/runners/runner_governor.py --dry-run "$DRY_RUN"
+
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
