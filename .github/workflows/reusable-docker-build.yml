@@ -1129,6 +1129,7 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
       - name: Push image after health check
+        id: push
         if: inputs.push && inputs.health-check-cmd != ''
         shell: bash
         env:
@@ -1140,8 +1141,9 @@ jobs:
         if: inputs.push || inputs.validate-on-pr
         shell: bash
         env:
-          STEP: ${{ inputs.push && inputs.health-check-cmd != '' && 'metadata' || 'set-output-digest' }}
+          STEP: ${{ inputs.push && inputs.health-check-cmd != '' && 'verify-push' || 'set-output-digest' }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          PUSH_DIGEST: ${{ steps.push.outputs.push-digest }}
           BUILT_TAGS: ${{ steps.meta.outputs.tags }}
           REGISTRY: ${{ inputs.registry }}
           IMAGE_NAME: ${{ inputs.image-name || github.repository }}
@@ -1634,7 +1636,7 @@ jobs:
           PUSH: ${{ inputs.push }}
           DIGEST: ${{ steps.metadata.outputs.digest || '' }}
           COSIGN_SIGNED: ${{ inputs.cosign-sign && inputs.push }}
-          SCAN_ENABLED: ${{ inputs.scan }}
+          SCAN_ENABLED: ${{ inputs.scan && (!inputs.push || steps.metadata.outcome == 'success') }}
           HEALTH_CHECK_ENABLED: ${{ inputs.health-check-cmd != '' }}
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
       - name: Dump resource monitor
