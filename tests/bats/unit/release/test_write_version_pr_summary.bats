@@ -307,3 +307,40 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	assert_output --partial "cancelled"
 	refute_output --partial "Skipped"
 }
+
+@test "#2064 summary: a run without a calculated version never reads as a skip" {
+	# Cancelled, or failed in a way the workflow did not pass on.
+	run env IS_RELEASE=false RELEASE_NEEDED= bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "No version was calculated"
+	assert_output --partial "Nothing was published"
+	refute_output --partial "Skipped"
+}
+
+@test "#2064 summary: a handover without a run ID still says what to do" {
+	run env -u HANDOVER_RUN -u GITHUB_REPOSITORY PUBLISH_OUTCOME=handover bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "a newer run takes over"
+	assert_output --partial "Auto-merge is off"
+	refute_output --partial "/actions/runs/"
+}
+
+@test "#2064 summary: an untagged release commit is named with a link to recovery" {
+	run env RELEASE_NEEDED=true NEXT_VERSION=2.0.0 BUMP_TYPE=major PR_OP=created \
+		UNTAGGED_RELEASES="cli/v1.1.0 (0123abc)" bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Release without a tag:** cli/v1.1.0 (0123abc)."
+	assert_output --partial "docs/contract/release-state.md#release-commit-without-a-tag"
+}
+
+@test "#2064 summary: a release commit that still waits for its tag links to recovery" {
+	run env IS_RELEASE=true RELEASE_REASON=release-pending bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "Skipped: last commit is a release commit (loop prevention)"
+	assert_output --partial "has no tag yet"
+	assert_output --partial "docs/contract/release-state.md#release-commit-without-a-tag"
+}

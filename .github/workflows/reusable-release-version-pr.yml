@@ -4228,6 +4228,9 @@ jobs:
           VERIFY_RESULT: ${{ steps.verify-pr.outputs.outcome }}
           HANDOVER_RUN: ${{ steps.verify-pr.outputs.handover-run || steps.revalidate.outputs.handover-run }}
           QUEUED: ${{ steps.mq-check.outputs.queued }}
+          # Release commits without a tag (#2064).
+          RELEASE_REASON: ${{ steps.guard.outputs.release-reason }}
+          UNTAGGED_RELEASES: ${{ steps.revalidate.outputs.untagged-releases }}
           # Release window and superseded PR (#1870); all empty without the
           # opt-in inputs, and the summary is then written as before.
           WINDOW_STEP: ${{ steps.window.outcome }}
@@ -4238,10 +4241,12 @@ jobs:
           SUPERSEDED_VERSION: ${{ steps.revalidate.outputs.superseded-version }}
           # The supersede caller's publication step (#1870); empty otherwise.
           PUBLISH_STEP: ${{ steps.publish-pr.outcome }}
+          # The last term covers every step before the revalidation, also the
+          # ones without an ID (changelog, updaters, hook diff) (#2064).
           # yamllint disable-line rule:line-length
-          EARLY_FAILURE: ${{ steps.base.outcome == 'failure' || steps.base-checkout.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.check-pr.outcome == 'failure' || steps.prepared-tree.outcome == 'failure' || steps.mq-check.outcome == 'failure' || steps.baseline.outcome == 'failure' }}
+          EARLY_FAILURE: ${{ steps.base.outcome == 'failure' || steps.base-checkout.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.check-pr.outcome == 'failure' || steps.prepared-tree.outcome == 'failure' || steps.mq-check.outcome == 'failure' || steps.baseline.outcome == 'failure' || steps.version.outcome == 'failure' || (job.status == 'failure' && steps.revalidate.outcome == 'skipped') }}
           # yamllint disable-line rule:line-length
-          FAILURE_REASON: ${{ steps.base.outputs.failure-reason || steps.base-checkout.outputs.failure-reason || steps.guard.outputs.failure-reason || steps.check-pr.outputs.failure-reason || steps.prepared-tree.outputs.failure-reason || steps.revalidate.outputs.failure-reason || steps.mq-check.outputs.failure-reason || steps.verify-pr.outputs.failure-reason || steps.baseline.outputs.failure-reason || steps.publish-pr.outputs.failure-reason }}
+          FAILURE_REASON: ${{ steps.base.outputs.failure-reason || steps.base-checkout.outputs.failure-reason || steps.guard.outputs.failure-reason || steps.check-pr.outputs.failure-reason || steps.prepared-tree.outputs.failure-reason || steps.revalidate.outputs.failure-reason || steps.mq-check.outputs.failure-reason || steps.verify-pr.outputs.failure-reason || steps.baseline.outputs.failure-reason || steps.publish-pr.outputs.failure-reason || (steps.version.outcome == 'failure' && 'version-calculation-failed') || '' }}
         # yamllint disable-line rule:line-length
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/write-version-pr-summary.sh

@@ -586,11 +586,14 @@ SLOW
 	done
 }
 
-@test "#2064 an escaped or commented expression in the caller's inputs is not a static release path" {
+@test "#2064 an escaped, split or commented expression in the caller's inputs is not a static release path" {
 	local caller="$RS_OTHER/.github/workflows/version.yml" line
 	cp "$caller" "$BATS_TEST_TMPDIR/caller.yml"
+	# The last two are split by an escaped line break, LF and CRLF.
 	# shellcheck disable=SC2016 # literal workflow expressions
-	for line in '      tag-prefix: "\u0024{{ github.actor }}"' '      # ${{ github.actor }}'; do
+	for line in '      tag-prefix: "\u0024{{ github.actor }}"' '      # ${{ github.actor }}' \
+		$'      tag-prefix: "$\\\n        {{ github.actor }}"' \
+		$'      tag-prefix: "$\\\r\n        {{ github.actor }}"'; do
 		cp "$BATS_TEST_TMPDIR/caller.yml" "$caller"
 		printf '%s\n' "$line" >>"$caller"
 		git -C "$RS_OTHER" commit -qam 'ci: dynamic input'
@@ -634,7 +637,7 @@ SLOW
 	assert_failure
 }
 
-@test "#2064 a changed caller, skipped release tip or dispatch is not a successor" {
+@test "#2064 a changed caller or skipped release tip is not a successor" {
 	rs_land "chore(release): version 2.0.0"
 	rs_newer_push "$BASE"
 	run_revalidate
@@ -645,8 +648,25 @@ SLOW
 	rs_newer_push "$BASE"
 	run_revalidate
 	assert_failure
+}
+
+@test "#2064 a manual run hands over to nobody, though the same runs as pushes would do" {
+	rs_land "fix: concurrent push"
+	rs_newer_push "$BASE"
+	run_revalidate
+	assert_success
+	assert_line "outcome=handover"
+	# Everything else stays valid: both runs are now manual runs.
+	local file
+	for file in current newer; do
+		jq '.event = "workflow_dispatch"' "$RS_GH/$file.json" >"$RS_GH/tmp"
+		mv "$RS_GH/tmp" "$RS_GH/$file.json"
+	done
+	jq -s '{workflow_runs: .}' "$RS_GH/newer.json" "$RS_GH/current.json" >"$RS_GH/runs.json"
 	run_revalidate GITHUB_EVENT_NAME=workflow_dispatch
 	assert_failure
+	assert_output --partial "default branch moved"
+	refute_output --partial "outcome=handover"
 }
 
 @test "#2064 a running push takes over only with the earlier PR still present and held" {
@@ -668,4 +688,64 @@ SLOW
 	assert_equal "$(grep -c 'api graphql' "$RS_GH/calls.log")" 2
 	run grep -Fx 'handover-run=12346' "$GITHUB_OUTPUT"
 	assert_success
+}
+
+# --- #2064: a release commit without a tag, for a caller without an opt-in ----
+
+# 1.0.1 is merged and never tagged; a feature follows. Sets RELEASE and BASE.
+untagged_release_then_feature() {
+	rs_land "chore(release): version 1.0.1 (#41)"
+	RELEASE="$(rs_remote_tip)"
+	rs_land "feat: after the release"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+}
+
+@test "#2064 an untagged release of another version is named with a link, and the run goes on" {
+	untagged_release_then_feature
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_output --partial "::warning title=release without a tag::v1.0.1 (${RELEASE})"
+	assert_output --partial "docs/contract/release-state.md#release-commit-without-a-tag"
+	run cat "$GITHUB_OUTPUT"
+	assert_line "untagged-releases=v1.0.1 (${RELEASE})"
+}
+
+@test "#2064 another tag family's release is not reported" {
+	untagged_release_then_feature
+	jq -n '[{number: 41, head: {ref: "release/cli/v1.0.1"}}]' >"$RS_GH/commit-pulls.json"
+	run_revalidate
+	assert_success
+	refute_output --partial "release without a tag"
+	run cat "$GITHUB_OUTPUT"
+	refute_output --partial "untagged-releases"
+}
+
+@test "#2064 when GitHub does not say whose release it is, it is reported with that doubt" {
+	untagged_release_then_feature
+	echo 1 >"$RS_GH/commit-pulls.rc"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	assert_output --partial "::warning title=release without a tag::v1.0.1 (${RELEASE})"
+	assert_output --partial "could not be read"
+	refute_output --partial "::error"
+	run cat "$GITHUB_OUTPUT"
+	refute_output --partial "failure-reason"
+}
+
+@test "#2064 the red answers for an untagged release link to recovery" {
+	local link="docs/contract/release-state.md#release-commit-without-a-tag" baseline
+	untagged_release_then_feature
+	baseline="v1.0.0@$(git -C "$RS_WORK" rev-parse 'v1.0.0^{commit}')"
+	run_revalidate PUBLISH_GUARD=true RELEASE_BASELINE="$baseline"
+	assert_failure
+	assert_output --partial "::error title=publish in flight::"
+	assert_output --partial "$link"
+	run_revalidate NEXT_VERSION=1.0.1 BRANCH=release/v1.0.1
+	assert_failure
+	assert_output --partial "::error title=release pending::"
+	assert_output --partial "$link"
 }

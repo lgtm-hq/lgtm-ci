@@ -55,6 +55,8 @@
 #       auto-from-commits that covers the tag the automatic version is
 #       computed from (vX.Y.Z or bare X.Y.Z, whatever TAG_PREFIX is): a bare
 #       tag that arrives while the run prepares is a change like any other.
+#       With PUBLISH_GUARD=false an untagged release commit is a warning and
+#       the untagged-releases output (#2064).
 #   WINDOW_REASON=open-candidate - the run is outside its release window and
 #       went on only for the version PRs the window step saw
 #       (WINDOW_CANDIDATES). The open own PRs must still be exactly those;
@@ -100,7 +102,8 @@
 #   WINDOW_REASON     - reason output of decide-release-window.sh
 #   WINDOW_CANDIDATES - its candidates output
 #
-# Outputs: publish, outcome, pr-number, pr-head, failure-reason; with
+# Outputs: publish, outcome, pr-number, pr-head, failure-reason,
+# untagged-releases (without PUBLISH_GUARD, when there are any); with
 # BUMP_CHANGE=supersede or WINDOW_REASON=open-candidate expected-head; with
 # BUMP_CHANGE=supersede superseded-pr, superseded-version
 
@@ -319,7 +322,7 @@ fi
 PENDING="$(rs_release_commits "$NEXT_VERSION" "$BASE_SHA" "$TAG_PREFIX")" || exit 1
 if [[ -n "$PENDING" ]]; then
 	rs_fail "release pending" "commit $(tr '\n' ' ' <<<"$PENDING")already releases ${NEXT_VERSION} and ${TAG} does not exist yet." \
-		"Nothing was published. Re-run all jobs of this run once ${TAG} exists"
+		"Nothing was published. Re-run all jobs of this run once ${TAG} exists. If it does not follow, see ${RS_UNTAGGED_DOC}"
 	exit 1
 fi
 
@@ -337,8 +340,27 @@ if [[ "$PUBLISH_GUARD" == "true" ]]; then
 			[[ -n "$IN_FLIGHT_VERSION" ]] && VERSIONS+="${TAG_PREFIX}${IN_FLIGHT_VERSION} "
 		done <<<"$IN_FLIGHT"
 		rs_fail "publish in flight" "the release of ${VERSIONS}is merged and its tag does not exist yet, so version ${NEXT_VERSION} would repeat its changes." \
-			"Nothing was published. Re-run all jobs of this run once the tag exists"
+			"Nothing was published. Re-run all jobs of this run once the tag exists. If it does not follow, see ${RS_UNTAGGED_DOC}"
 		exit 1
+	fi
+else
+	# Without an opt-in the same finding is reported, not refused (#2064): a
+	# repository may hold old release commits that were never tagged. An API
+	# error here only leaves open whose release it is.
+	WHOSE=""
+	if ! UNTAGGED="$(GITHUB_OUTPUT="" rs_releases_in_flight "$REPO" "$BASE_SHA" "$TAG_PREFIX" "$BRANCH_PREFIX" 2>/dev/null)"; then
+		UNTAGGED="$(rs_unpublished_releases "$BASE_SHA" "$TAG_PREFIX")" || exit 1
+		WHOSE=" Their pull requests could not be read, so some may belong to another tag family."
+	fi
+	NAMES=""
+	while read -r UNTAGGED_SHA UNTAGGED_VERSION; do
+		[[ -n "$UNTAGGED_SHA" ]] || continue
+		NAMES+="${NAMES:+, }${TAG_PREFIX}${UNTAGGED_VERSION} (${UNTAGGED_SHA})"
+	done <<<"$UNTAGGED"
+	if [[ -n "$NAMES" ]]; then
+		github_annotation --title "release without a tag" warning "${NAMES}: merged as a release, and the tag does not exist." \
+			"A version PR may repeat these changes.${WHOSE} What to do: ${RS_UNTAGGED_DOC}"
+		set_github_output "untagged-releases" "$NAMES"
 	fi
 fi
 

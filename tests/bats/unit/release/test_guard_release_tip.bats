@@ -34,6 +34,7 @@ run_guard_at_tip() {
 	assert_success
 	assert_line "is-release-commit=true"
 	assert_line "release-reason=release-pending"
+	assert_output --partial "docs/contract/release-state.md#release-commit-without-a-tag"
 }
 
 @test "case 7 release commit at the tip, tag on that commit: green skip" {

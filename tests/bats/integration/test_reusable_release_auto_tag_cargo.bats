@@ -55,7 +55,7 @@ step_contains() {
 	done
 }
 
-@test "reusable-release-auto-tag: create-tag resolves through version-source" {
+@test "reusable-release-auto-tag: create-tag and the unchanged check resolve through version-source" {
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
 	local line
 	# shellcheck disable=SC2016 # literal workflow expressions
@@ -63,6 +63,8 @@ step_contains() {
 		'VERSION_SOURCE: ${{ inputs.version-source }}' \
 		'VERSION_FILE: ${{ inputs.version-file }}'; do
 		run step_contains "$workflow" "Create release tag" "$line"
+		assert_success
+		run step_contains "$workflow" "Check version unchanged" "$line"
 		assert_success
 	done
 }

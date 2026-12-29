@@ -67,9 +67,10 @@ hand. Use squash or rebase merges for version PRs.
 
 The last two rows and `already-released` rest on the tag being created for
 that release commit. `reusable-release-auto-tag.yml` reports a failed tagging
-run through its own failure issue (`report-failures`). **Known gap:** if the
-auto-tag workflow never runs for a merged release commit (not configured,
-filtered out, or its run is cancelled), nothing reports the missing tag.
+run through its own failure issue (`report-failures`). If the auto-tag workflow
+never runs for a merged release commit (not configured, filtered out, or its
+run is cancelled), the version-PR runs report the missing tag, see
+[Release commit without a tag](#release-commit-without-a-tag).
 
 **Red outcomes and recovery.** Every failure prints an `::error` annotation
 and writes a `failure-reason` step output; the summary names it and never
@@ -206,6 +207,7 @@ A cancellation before `version-pr` starts is left to `hold-auto-merge` (with
 | `default-branch-moved` (before publication, from "Revalidate before publishing")                                                                                                                             | the default branch moved after the version was computed; nothing was published; auto-merge was turned off on any own version PR                                                               | Re-run all jobs                                           |
 | `default-branch-moved` (after publication, from "Verify published version PR")                                                                                                                               | the default branch moved after this run published: a **stale version PR is open**, with auto-merge off and no review requested                                                                | Re-run all jobs; the next run refreshes that PR           |
 | `release-pending`                                                                                                                                                                                            | an untagged release commit for the version is already in the history                                                                                                                          | Re-run all jobs once the tag exists                       |
+| `version-calculation-failed`                                                                                                                                                                                 | the version could not be calculated, for example because the history could not be read; nothing was published                                                                                 | fix what the step names, then re-run all jobs             |
 | `ambiguous-release`                                                                                                                                                                                          | two untagged release commits for one version                                                                                                                                                  | Re-run all jobs once the tag exists                       |
 | `version-tagged-elsewhere`, `divergent-release-tag`, `default-branch-rewritten`                                                                                                                              | a tag or the branch does not contain the base                                                                                                                                                 | fix the tag or branch, then re-run all jobs               |
 | `other-version-pr-open`                                                                                                                                                                                      | the workflow's own PR for another (smaller) version is open. It does not hold the commits since its base, and merging it would ship them under that version. Auto-merge was turned off on it. | **Close** that PR (do not merge it), then re-run all jobs |
@@ -286,6 +288,34 @@ github.com every event this workflow is started on carries the repository,
 empty, and such a run fails red: `default-branch-unknown`, or
 `version-pr-lookup-misconfigured` at "Decide release window" for a caller
 that sets `release-window`.
+
+## Release commit without a tag
+
+Every caller hears about a merged release commit that has no tag. The newest ten
+release commits of this tag family are checked right before a version PR is
+published; a run that publishes nothing does not look.
+
+| Where                         | Untagged release commit                                 | Result                       |
+| ----------------------------- | ------------------------------------------------------- | ---------------------------- |
+| the tip of the default branch | the commit of this run                                  | green, with a notice         |
+| before publishing             | for the same version                                    | red, `release-pending`       |
+| before publishing             | another version, `release-window` or `supersede` is set | red, `publish-in-flight`     |
+| before publishing             | another version, neither is set                         | a warning and a summary line |
+
+The last row does not stop the run: a repository can hold old release commits
+that were never tagged. If GitHub does not say which pull request a commit came
+from, the warning names it and says that it may belong to another tag family.
+
+To recover:
+
+1. Find the auto-tag run of the named commit in Actions and re-run all its jobs.
+   Do not dispatch a new run with `version`: that tags the newest commit.
+2. If there is no such run, tag the commit by hand with the name from the message,
+   then push that one tag:
+   `git tag -a <tag> -m "Release <tag>" <commit>` and
+   `git push origin refs/tags/<tag>`. A workflow that publishes on tags starts
+   from this push.
+3. Re-run all jobs of the version-PR run, so it computes from the new tag.
 
 <!-- End guidance -->
 
