@@ -385,3 +385,19 @@ invalid|<coverage line-rate="0.143"
 n/a|$empty
 EOF
 }
+
+@test "run-bats-tests: a broken nested report is found after a good one and behind a page (#1720)" {
+	local dir="${BATS_TEST_TMPDIR}/nested" broken
+	mkdir -p "$dir/bats.111" "$dir/kcov-merged"
+	printf '%s\n' '<coverage line-rate="1.000" branch-rate="1.0" lines-valid="5" lines-covered="5"/>' >"$dir/bats.111/cov.xml"
+	echo '<td class="covered">99</td>' >"$dir/index.html"
+	for broken in '<coverage line-rate="0.143"' \
+		'<coverage line-rate="1.000" branch-rate="1.0" lines-valid="10" lines-covered="1"/>'; do
+		printf '%s\n' "$broken" >"$dir/kcov-merged/cov.xml"
+		: >"$GITHUB_OUTPUT"
+		run env STEP=parse-coverage COVERAGE_DIR="$dir" bash "$SCRIPT"
+		assert_success
+		run grep -E '^coverage-percent=' "$GITHUB_OUTPUT"
+		assert_output "coverage-percent=invalid"
+	done
+}
