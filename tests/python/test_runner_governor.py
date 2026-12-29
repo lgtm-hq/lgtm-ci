@@ -21,6 +21,7 @@ GITHUB = "ubuntu-26.04"
 NOW = datetime(2026, 12, 29, 10, 17, 3, tzinfo=timezone.utc)
 TOKEN = "synthetic-id|synthetic-secret"
 PERIOD = {
+    "window": "billing_period",
     "start": "2026-12-01T00:00:00+00:00",
     "resets_at": "2027-01-01T00:00:00+00:00",
 }
@@ -66,8 +67,7 @@ class World:
         self.asked.append(arguments)
         answer = self.limits if arguments[0] == "limits" else self.usage
         if isinstance(answer, Exception):
-            failure: Exception = answer
-            raise failure
+            raise answer.with_traceback(None)
         return answer
 
     def github(self, method: str = "GET", body: Any = None) -> Any:
@@ -174,6 +174,7 @@ def test_usage_is_asked_for_blacksmiths_own_period_in_utc(
     """The period comes from the limits answer, whatever zone each time names."""
     world.limits = limits(
         period={
+            **PERIOD,
             "start": "2026-12-15T02:00:00+02:00",
             "resets_at": "2027-01-15T00:00:00Z",
         },
@@ -239,6 +240,7 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("limits", limits(usage=None)),
         ("limits", limits(usage=5)),
         ("limits", limits(period=None)),
+        ("limits", limits(period={**PERIOD, "window": "day"})),
         ("limits", limits(period={**PERIOD, "start": "soon"})),
         ("limits", limits(period={**PERIOD, "resets_at": "2026-12-02T00:00:00Z"})),
         ("usage", None),

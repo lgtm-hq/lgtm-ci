@@ -104,13 +104,14 @@ def billing_period(limits: list[dict[str, Any]], now: datetime) -> tuple[str, st
     """Return the start of the billing period and now, as the CLI takes them."""
     try:
         period = limits[0]["period"]
+        whole = period["window"] == "billing_period"
         start, end = (
             datetime.fromisoformat(period[key]).astimezone(timezone.utc)
             for key in ("start", "resets_at")
         )
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, OverflowError, TypeError, ValueError) as exc:
         raise GovernorError("Unreadable Blacksmith billing period") from exc
-    if not start < now < end:
+    if not whole or not start < now < end:
         raise GovernorError("Blacksmith names another billing period")
     stamp = "%Y-%m-%dT%H:%M:%SZ"
     return start.strftime(stamp), now.astimezone(timezone.utc).strftime(stamp)
