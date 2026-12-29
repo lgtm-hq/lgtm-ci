@@ -143,7 +143,10 @@ on:
       health-check-cmd:
         description: >-
           Optional command run on the runner against each staging image's
-          published localhost port before merge. Requires health-check-port.
+          published localhost port before merge. It runs with the caller's
+          repository checked out at source-ref (else the triggering commit),
+          as on the single-platform path, so it can call a script from that
+          repository. Requires health-check-port.
         required: false
         type: string
         default: ""
