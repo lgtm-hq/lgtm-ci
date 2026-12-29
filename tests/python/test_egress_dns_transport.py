@@ -360,6 +360,10 @@ def test_the_connection_pins_the_address_and_verifies_the_host_name(
     class FakeContext:  # pylint: disable=too-few-public-methods
         """Records the server name TLS is asked to verify."""
 
+        # http.client reads both on Python 3.11.
+        verify_mode = ssl.CERT_REQUIRED
+        check_hostname = True
+
         def wrap_socket(self, sock: Any, server_hostname: str) -> Any:
             """Return the socket unchanged."""
             seen["server_hostname"] = server_hostname

@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 import yaml
+from workflow_fixtures import workflow_document
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -84,7 +85,7 @@ EXPECTED_PUBLISHERS = {
 
 
 def _load(path: Path) -> dict[Any, Any]:
-    loaded: dict[Any, Any] = yaml.safe_load(path.read_text())
+    loaded: dict[Any, Any] = workflow_document(path.read_text())
     return loaded
 
 

@@ -44,6 +44,7 @@ from harden_runner_publishers import (
     RECHECK_NAME,
     VERIFY_ID,
 )
+from workflow_fixtures import workflow_document
 
 SCRIPT_PATH = "scripts/ci/bootstrap/render-egress-profile.py"
 GENERATOR_FILES = (
@@ -148,7 +149,7 @@ def fixture_block(trees: dict[str, dict[str, bytes]]) -> dict[str, bytes]:
 def _workflows(tree: dict[str, bytes]) -> dict[str, Tree]:
     """Parse every rewritten workflow or example of a rendered tree."""
     return {
-        path: yaml.safe_load(data)
+        path: workflow_document(data)
         for path, data in tree.items()
         if path.startswith(REWRITTEN) and path.endswith(YAML)
     }

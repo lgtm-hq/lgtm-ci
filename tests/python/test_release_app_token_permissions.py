@@ -8,9 +8,9 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-import yaml
 from assertpy import assert_that
 from tooling_app_tree import is_mint
+from workflow_fixtures import workflow_document
 
 GITHUB_DIR = Path(__file__).resolve().parents[2] / ".github"
 WORKFLOWS = GITHUB_DIR / "workflows"
@@ -107,7 +107,7 @@ def load(path: Path) -> dict[Any, Any]:
     Returns:
         The parsed document, or an empty mapping for a non-mapping file.
     """
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = workflow_document(path.read_text(encoding="utf-8"))
     return document if isinstance(document, dict) else {}
 
 
