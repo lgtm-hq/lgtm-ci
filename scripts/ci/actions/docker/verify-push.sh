@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Purpose: Verify the pushed manifest before signing (build-docker STEP: verify-push)
+#
+# Required environment variables:
+#   PUSH_DIGEST - Manifest digest from docker push or buildx --metadata-file
+# Optional environment variables:
+#   BUILT_TAGS - Newline-separated tags produced by the build step
+#   REGISTRY, IMAGE_NAME - Fallback image when no tags were supplied
+#   DIGEST_RETRY_DELAY - Seconds between attempts (default: 3)
+# Outputs:
+#   digest - Original push digest, only after the registry confirms it
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
+# shellcheck source=../../lib/actions.sh
+source "$SCRIPT_DIR/../../lib/actions.sh"
+# shellcheck source=push-lib.sh
+source "$SCRIPT_DIR/push-lib.sh"
+
+verify_push() {
+	local tag="$1" expected="$2" attempt observed reason detail
+	if ! valid_manifest_digest "$expected"; then
+		publication_error "$tag" "Missing or invalid push digest."
+	fi
+	for attempt in 1 2 3; do
+		if observed=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' 2>"$inspect_err"); then
+			if [[ "$observed" == "$expected" ]]; then
+				set_github_output digest "$expected"
+				log_success "Extracted digest: $expected"
+				return 0
+			fi
+			if valid_manifest_digest "$observed"; then
+				publication_error "$tag" "The tag moved to $observed." "$expected"
+			fi
+			reason="Registry returned an invalid digest."
+		else
+			reason="Registry lookup failed (exit $?)."
+		fi
+		if [[ "$attempt" != 3 ]]; then
+			sleep "${DIGEST_RETRY_DELAY:-3}"
+		fi
+	done
+	detail=$(registry_diagnostic "$inspect_err")
+	publication_error "$tag" "After 3 attempts: $reason $detail" "$expected"
+}
+
+if ! IFS= read -r first_tag < <(push_tags "${BUILT_TAGS:-}"); then
+	first_tag="${REGISTRY:-ghcr.io}/${IMAGE_NAME:-${GITHUB_REPOSITORY:-}}:latest"
+fi
+[[ "$first_tag" != *"@"* && "$first_tag" != *"?"* && "$first_tag" != -* ]] || die "Invalid image tag"
+inspect_err=$(mktemp)
+trap 'rm -f "$inspect_err"' EXIT
+verify_push "$first_tag" "${PUSH_DIGEST:-}"

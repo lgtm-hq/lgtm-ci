@@ -3,32 +3,48 @@
 # Purpose: Push built image tags to the registry (build-docker STEP: push)
 #
 # Optional environment variables:
-#   REGISTRY - Registry URL (default: ghcr.io)
-#   IMAGE_NAME - Image name (default: from GITHUB_REPOSITORY)
 #   TAGS - Tags to push (newline- or comma-separated)
+# Outputs:
+#   push-digest - Manifest identity reported by Docker for all pushed tags
 
 set -euo pipefail
 
-# Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
 source "$SCRIPT_DIR/../../lib/actions.sh"
-# shellcheck source=../../lib/docker.sh
-source "$SCRIPT_DIR/../../lib/docker.sh"
+# shellcheck source=push-lib.sh
+source "$SCRIPT_DIR/push-lib.sh"
 
-: "${REGISTRY:=ghcr.io}"
-: "${IMAGE_NAME:=${GITHUB_REPOSITORY:-}}"
-: "${TAGS:=}"
-
-log_info "Pushing image tags..."
-
-# Parse tags (handle both newline and comma-separated formats)
+# Docker prints one "<tag>: digest: sha256:... size: N" on stdout, even
+# when all layers already exist. Never take a digest from progress or stderr.
+push_log=$(mktemp -d)
+trap 'rm -rf "$push_log"' EXIT
+push_digest=""
 while IFS= read -r tag; do
-	tag=$(echo "$tag" | xargs) # Trim whitespace
-	if [[ -n "$tag" ]]; then
-		log_info "Pushing: $tag"
-		docker push "$tag"
+	[[ "$tag" != *"@"* && "$tag" != *"?"* && "$tag" != -* ]] || die "Invalid push tag"
+	log_info "Pushing: $tag"
+	# Progress stays visible, but a line cannot act as a workflow command.
+	# stderr is shown only through the filter below.
+	if docker push "$tag" 2>"$push_log/err" | tee "$push_log/out" |
+		sed -u -e 's/^[[:space:]]*::/: :/' -e 's/##\[/# #[/g'; then
+		receipt=$(awk -v label="${tag##*:}:" '
+			$1 == label && $2 == "digest:" && $4 == "size:" && $5 ~ /^[0-9]+$/ && NF == 5 { print $3 }
+		' "$push_log/out")
+	else
+		rc=$?
+		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_diagnostic "$push_log/err")"
+		exit "$rc"
 	fi
-done < <(printf '%s\n' "$TAGS" | tr ',' '\n')
+	if ! valid_manifest_digest "$receipt"; then
+		publication_error "$tag" "Docker did not report a unique valid push digest."
+	fi
+	if [[ -n "$push_digest" && "$push_digest" != "$receipt" ]]; then
+		publication_error "$tag" "Pushed tags have different digests." "$receipt"
+	fi
+	push_digest="$receipt"
+done < <(push_tags "${TAGS:-}")
 
+if [[ -n "$push_digest" ]]; then
+	set_github_output push-digest "$push_digest"
+fi
 log_success "Push completed"
