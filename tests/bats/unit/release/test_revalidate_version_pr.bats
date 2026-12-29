@@ -687,7 +687,7 @@ refuse_callers() {
 	for line in 'secrets: "inherit"' 'secrets: Inherit' 'secrets: inherited' 'secrets:  inherit' \
 		'secrets: inherit#x' 'secrets: &all inherit' 'secrets: !!str inherit' $'secrets: inherit\r' \
 		'secrets: {}' "$all" "secrets: inherit # $expression" $'secrets: inherit\n      token: x'; do
-		callers+=("${caller/secrets: inherit/$line}")
+		callers+=("${caller/secrets: inherit/"$line"}")
 	done
 	refuse_callers "${callers[@]}"
 }
@@ -697,15 +697,20 @@ refuse_callers() {
 	local caller line anchor='env: &env\n  BUMP: &bump ${{ github.actor }}\njobs:'
 	local -a callers=()
 	caller="$(guide_caller release.md 1)"
-	caller="${caller/jobs:/$(printf '%b' "$anchor")}"
+	# Quoted replacements: from bash 5.2 on, a bare & is the matched text.
+	caller="${caller/jobs:/"$(printf '%b' "$anchor")"}"
+	assert_equal "$(grep -cE '^env: &env$|^  BUMP: &bump ' <<<"$caller")" 2
 	for line in 'prerelease-tag: *bump' $'prerelease-tag:\t*bump' $'prerelease-tag:\n        *bump' \
 		$'prerelease-tag: # note\n       \t*bump' '{"prerelease-tag":*bump}' '{prerelease-tag: "a",<<: *env}' \
 		'<<: *env' '<< : [*env]' $'<< :\n        - *env' $'? <<\n      : [*env]' $'? *bump\n      : rc.1'; do
-		callers+=("${caller/prerelease-tag: rc.1/$line}")
+		callers+=("${caller/prerelease-tag: rc.1/"$line"}")
 	done
 	refuse_callers "${callers[@]}"
 	# Neither the unused anchors nor other special characters in a value matter.
-	revalidate_with_caller <<<"${caller/rc.1/\"a && b * c d*\"}"
+	line='"a && b * c d*"'
+	caller="${caller/rc.1/"$line"}"
+	assert_equal "$(grep -cF "$line" <<<"$caller")" 1
+	revalidate_with_caller <<<"$caller"
 	assert_success
 	assert_line "outcome=handover"
 }
