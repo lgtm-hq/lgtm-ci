@@ -586,6 +586,25 @@ SLOW
 	done
 }
 
+@test "#2064 an escaped or commented expression in the caller's inputs is not a static release path" {
+	local caller="$RS_OTHER/.github/workflows/version.yml" line
+	cp "$caller" "$BATS_TEST_TMPDIR/caller.yml"
+	# shellcheck disable=SC2016 # literal workflow expressions
+	for line in '      tag-prefix: "\u0024{{ github.actor }}"' '      # ${{ github.actor }}'; do
+		cp "$BATS_TEST_TMPDIR/caller.yml" "$caller"
+		printf '%s\n' "$line" >>"$caller"
+		git -C "$RS_OTHER" commit -qam 'ci: dynamic input'
+		git -C "$RS_OTHER" push -q origin main
+		BASE="$(rs_remote_tip)"
+		rs_sync_work
+		rs_land "fix: concurrent push"
+		rs_newer_push "$BASE"
+		run_revalidate
+		assert_failure
+		refute_output --partial "outcome=handover"
+	done
+}
+
 @test "#2064 a waiting, queued or running newer push can take over" {
 	rs_land "fix: concurrent push"
 	local state

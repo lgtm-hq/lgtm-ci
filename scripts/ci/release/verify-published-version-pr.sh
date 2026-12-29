@@ -169,12 +169,13 @@ trap 'exit 143' TERM
 
 # GitHub can still report the pre-update commit. Retry only that exact
 # snapshot and only while origin already advertises the expected head.
-for attempt in 1 2; do
+for delay in 1 2 4; do
 	[[ "$PR_HEAD" != "$EXPECTED_HEAD" && "$PR_HEAD" == "${PREVIOUS_HEAD:-}" ]] || break
 	LIVE="$(rs_remote_branch_head "$BRANCH")" || break
 	[[ "$LIVE" == "$EXPECTED_HEAD" ]] || break
-	log_info "The PR still shows its previous head. Reading it again (attempt $attempt of 2)."
-	sleep "${RS_RETRY_DELAY:-2}"
+	delay=$((delay * ${RS_RETRY_DELAY:-2}))
+	log_info "The PR still shows its previous head. Reading it again in ${delay}s."
+	sleep "$delay"
 	DETAIL="$(rs_own_pr_detail "$REPO" "$PR_NUMBER" "${ID[@]}")" || exit 1
 	read -r _ _ _ _ PR_STATE MERGED PR_HEAD _ <<<"$DETAIL"
 	if [[ "$PR_STATE" != open || "$MERGED" != false ]]; then

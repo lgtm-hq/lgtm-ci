@@ -25,13 +25,13 @@ that is running, queued, or pending behind this run in a concurrency group. It
 checks that the new head is the live tip and contains the move, that the
 release path is unchanged, and that any open version PR has auto-merge off and
 is outside the merge queue. It requests no review and publishes nothing
-further. A delayed PR head gets two more reads only for the exact pre-update
-commit while Git shows the new commit.
+further. A delayed PR head gets three more reads, over 14 seconds, only for the exact
+pre-update commit while Git shows the new commit.
 
 The summary links the run that took over. This confirms a handover only.
 If the linked run later fails or is cancelled, the original stays green.
-Check Actions for a later successful refresh. If none exists, re-run all
-jobs of the release workflow before merging. A cancellation alone may
+Check Actions for a later run that refreshed the version PR. If none exists,
+re-run all jobs of the release workflow before merging. A cancellation alone may
 produce no failure issue.
 
 Only an unchanged, single unconditional call with static inputs and the

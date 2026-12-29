@@ -585,8 +585,8 @@ auto_merge_on() {
 	run_verify PREVIOUS_HEAD="$BASE" RS_RETRY_DELAY=0
 	assert_failure
 	assert_output --partial "release branch moved"
-	# Initial read, two retries, one failure hold.
-	assert_equal "$(cat "$RS_GH/pr-42.reads")" 4
+	# Initial read, three retries, one failure hold.
+	assert_equal "$(cat "$RS_GH/pr-42.reads")" 5
 	rm "$RS_GH/pr-42.reads"
 	run_verify PREVIOUS_HEAD="$(git -C "$RS_WORK" rev-parse v1.0.0)" RS_RETRY_DELAY=0
 	assert_failure

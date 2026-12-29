@@ -470,6 +470,9 @@ rs_same_release_path() {
 	rs_local_git diff --quiet --no-ext-diff --no-textconv "$GITHUB_SHA" "$head" -- "$path" || return 1
 	caller="$(rs_local_git cat-file blob "$head:$path")" || return 1
 	target="$(awk '
+		# An escaped or commented expression is refused too: inside a block
+		# scalar a comment is text, and YAML decodes escapes.
+		jobs && (/\\[uUx]/ || /#.*\$\{\{/) { bad=1 }
 		/^[[:space:]]*(#|$)/ { next }
 		/^jobs: *$/ { jobs++; next }
 		!jobs { next }
