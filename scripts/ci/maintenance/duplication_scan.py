@@ -46,6 +46,7 @@ from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-po
     load_exceptions,
     near_matches,
     near_misses,
+    private_files,
     render,
     render_subsequences,
     safe_text,
@@ -59,6 +60,19 @@ from duplication_sources import (  # noqa: E402  # pylint: disable=wrong-import-
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = "lgtm-hq/lgtm-ci"
 MAX_BLOB = 256 * 1024
+MEMBER_ROW = re.compile(
+    r"^- `([^`\r\n]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
+)
+PRIVATE_COUNT = re.compile(r"^- (\d+) files? in private repositories\r?$", re.MULTILINE)
+GENERATED_TITLE = re.compile(
+    r"refactor\(adoption\): (?:move (.+) into|adopt (.+) from) "
+    r"lgtm-ci (\(\d+ repos?\))"
+)
+CATALOG_BLOCK = re.compile(
+    r"^Existing catalog implementation\(s\):\r?\n\r?\n- `[^`\r\n]*`"
+    r"(?:\r?\n- `[^`\r\n]*`)*",
+    re.MULTILINE,
+)
 PUBLIC_EXAMPLE = re.compile(
     r"^Public example from `(?P<repository>[^`\r\n]+)`:\r?\n\r?\n"
     r"(?P<fence>`{3,})\r?\n[\s\S]*?^(?P=fence)\r?$",
@@ -275,7 +289,7 @@ class GitHub:
                 current = self.api(f"repos/{repository['full_name']}")
                 if repository_identity(current) == identity:
                     public.add(repository["full_name"].casefold())
-            except (RuntimeError, ValueError, KeyError, TypeError):
+            except (RuntimeError, ValueError, KeyError, TypeError, OSError):
                 # Neither transport errors nor malformed metadata can establish
                 # public visibility. Never expose their response content.
                 continue
@@ -465,33 +479,35 @@ def member_section(body: str) -> str:
     end = body.find(MEMBERS_END, start)
     if start >= 0 and end >= 0:
         return body[start : end + len(MEMBERS_END)]
-    match = re.search(r"(?m)^Members:\n\n(?:- [^\n]*\n)+", body)
-    return match.group().rstrip() if match else ""
+    match = re.search(r"(?m)^Members:\r?\n\r?\n- [^\r\n]*(?:\r?\n- [^\r\n]*)*", body)
+    return match.group() if match else ""
 
 
 def membership(body: str) -> tuple[str, ...]:
     """Canonical visible member rows exclude snippets and human triage notes."""
     section = member_section(body.replace("\r\n", "\n"))
-    return tuple(sorted(re.findall(r"(?m)^- `[^\n]+", section)))
+    rows = (
+        line
+        for line in section.split("\n")
+        if line.startswith("- `") or PRIVATE_COUNT.fullmatch(line)
+    )
+    return tuple(sorted(rows))
 
 
 def refreshed_title(existing: str, generated: str) -> str:
-    """Refresh only generated counts, preserving maintainer title edits."""
-    pattern = "".join(
-        (
-            r"^refactor\(adoption\): (?:move .+ into|adopt .+ from) ",
-            r"lgtm-ci (\(\d+ repos?\))$",
-        )
-    )
-    if not existing:
+    """Refresh generated titles from verified inputs, preserving human titles."""
+    if not existing or GENERATED_TITLE.fullmatch(existing):
         return generated
-    old, new = re.fullmatch(pattern, existing), re.fullmatch(pattern, generated)
-    return existing[: old.start(1)] + new[1] if old and new else existing
+    return existing
 
 
 def refresh_members(existing: str, generated: str) -> str:
-    """Replace just the member block, preserving all other issue text."""
+    """Refresh members and restore a verified catalog block after redaction."""
     old, new = member_section(existing), member_section(generated)
+    catalog = CATALOG_BLOCK.search(generated.partition("Public example from `")[0])
+    prefix = existing.partition("Public example from `")[0]
+    if catalog and not CATALOG_BLOCK.search(prefix):
+        new += "\n\n" + catalog.group()
     if old:
         return existing.replace(old, new, 1)
     return existing.rstrip() + "\n\n" + new + "\n"
@@ -692,32 +708,84 @@ def reconcile_pending_explanations(
     return counts
 
 
+def redact_members(section: str, public: set[str]) -> str:
+    """Fold previously named files into the existing count without losing history."""
+    hidden = set()
+    previous = 0
+    kept = []
+    newline = "\r\n" if "\r\n" in section else "\n"
+    for line in section.replace("\r\n", "\n").split("\n"):
+        row = MEMBER_ROW.match(line)
+        count = PRIVATE_COUNT.fullmatch(line)
+        if row and row[1].casefold() not in public:
+            hidden.add((row[1].casefold(), row[2]))
+        elif count:
+            previous += int(count[1])
+        else:
+            kept.append(line)
+    if not hidden:
+        return section
+    position = -1 if section.endswith(MEMBERS_END) else len(kept)
+    kept.insert(position, private_files(previous + len(hidden)))
+    return newline.join(kept)
+
+
 def redact_historical_body(
     existing: str,
     public_repositories: set[str],
     generated: str,
 ) -> str:
-    """Keep source and job details only for verifiably public repositories."""
-
-    def redact_job(match: re.Match[str]) -> str:
-        """Keep a job reference to a public repository; redact any other."""
-        if match[2].casefold() in public_repositories:
-            return match.group()
-        return match[1]
-
+    """Retain only verified public examples, catalog references and member rows."""
     refreshed = refresh_public_source(existing, generated, public_repositories)
     if not PUBLIC_EXAMPLE.search(existing):
         inputs = r"(?m)^Action input names: [^\r\n]*\r?\n"
         refreshed = re.sub(inputs, "", refreshed)
-    # Retain historical membership even when source coverage is partial.
-    # Remove only job names whose repository is no longer provably public.
     section = member_section(refreshed)
-    redacted = re.sub(
-        r"(?m)^(- `([^`\r\n]+)`: `[^`\r\n]+`) \(job `[^`\r\n]+`\)",
-        redact_job,
-        section,
-    )
-    return refreshed.replace(section, redacted, 1) if section else refreshed
+    if section:
+        refreshed = refreshed.replace(
+            section, redact_members(section, public_repositories), 1
+        )
+    if TARGET not in public_repositories:
+        prefix, separator, example = refreshed.partition("Public example from `")
+        refreshed = CATALOG_BLOCK.sub("", prefix) + separator + example
+    return refreshed
+
+
+def redact_historical_title(title: str, body: str) -> str:
+    """Keep generated subjects only when backed by the sanitized public rows."""
+    match = GENERATED_TITLE.fullmatch(title)
+    if not match:
+        return title
+    subjects = {
+        row[3] or Path(row[2]).stem for row in MEMBER_ROW.finditer(member_section(body))
+    }
+    catalog = CATALOG_BLOCK.search(body.partition("Public example from `")[0])
+    if catalog:
+        subjects.update(re.findall(r"^- `([^`\r\n]*)`", catalog.group(), re.MULTILINE))
+    if (match[1] or match[2]) in subjects:
+        return title
+    start, end = match.span(1 if match[1] else 2)
+    return title[:start] + "shared CI logic" + title[end:]
+
+
+def privacy_changes(
+    issue: dict[str, Any], public: set[str], generated: dict[str, str]
+) -> dict[str, str]:
+    """Prepare a single safe update for a scanner-owned issue, even if closed."""
+    existing = issue.get("body") or ""
+    markers = re.findall(r"<!-- lgtm-ci:dup-scan:[a-f0-9]{24} -->", existing)
+    marker = next((item for item in markers if has_marker(existing, item)), "")
+    if not marker:
+        return {}
+    refreshed = redact_historical_body(existing, public, generated.get(marker, ""))
+    title = issue.get("title") or ""
+    safe_title = redact_historical_title(title, refreshed)
+    changes = {}
+    if refreshed != existing:
+        changes["body"] = refreshed
+    if title != safe_title:
+        changes["title"] = safe_title
+    return changes
 
 
 def read_historical_issues(api: GitHub) -> list[dict[str, Any]]:
@@ -749,23 +817,18 @@ def historical_issues(
     for fingerprint, _, body in findings:
         generated[f"<!-- lgtm-ci:dup-scan:{fingerprint} -->"] = body
     for issue in issues:
-        existing = issue.get("body") or ""
-        markers = re.findall(r"<!-- lgtm-ci:dup-scan:[a-f0-9]{24} -->", existing)
-        marker = next((item for item in markers if has_marker(existing, item)), "")
-        if not marker:
-            continue
-        refreshed = redact_historical_body(existing, public, generated.get(marker, ""))
-        if refreshed == existing:
+        changes = privacy_changes(issue, public, generated)
+        if not changes:
             continue
         counts["redacted"] += 1
         if not dry_run:
             api.api(
                 f"repos/{TARGET}/issues/{issue['number']}",
                 read=False,
-                payload={"_method": "PATCH", "body": refreshed},
+                payload={"_method": "PATCH", **changes},
             )
-        # Reconciliation should reason from the sanitized body in both modes.
-        issue["body"] = refreshed
+        # Reconciliation should reason from the sanitized text in both modes.
+        issue.update(changes)
     return issues, counts
 
 
@@ -789,7 +852,11 @@ def cleanup_failed_scan(
 def publication_units(items: list[Unit], public: set[str]) -> list[Unit]:
     """Apply a fresh visibility snapshot without changing matching identities."""
     return [
-        replace(unit, private=unit.private or unit.repository.casefold() not in public)
+        replace(
+            unit,
+            private=unit.private is not False
+            or unit.repository.casefold() not in public,
+        )
         for unit in items
     ]
 
@@ -1142,7 +1209,7 @@ def main() -> int:
             raise
         found = units(
             repo["full_name"],
-            bool(repo["private"]),
+            repo.get("private") is not False,
             files,
             skipped=api.skipped,
         )
@@ -1205,8 +1272,8 @@ def main() -> int:
         "Public repositories: "
         + ", ".join(f"`{safe_text(repo)}`" for repo in public_scanned)
         + ".",
-        f"Private repositories: {private_count} (repo/path may appear in qualifying "
-        "members and manual candidates; private jobs and source are hidden).",
+        f"Private repositories: {private_count} (includes unverified visibility). "
+        "Only file counts are shown for these repositories.",
         "",
         "Issue actions"
         + (" (would perform)" if dry_run else "")
@@ -1275,28 +1342,19 @@ def main() -> int:
     return 1 if api.partial and not dry_run else 0
 
 
-if __name__ == "__main__":
+def cli() -> int:
+    """Never include raw transport errors, file paths or parser input in logs."""
     try:
-        raise SystemExit(main())
-    except (
-        ValueError,
-        RuntimeError,
-        OSError,
-        yaml.YAMLError,
-        TypeError,
-        KeyError,
-    ) as error:
-        # YAML parser errors contain source snippets, which could be private.
+        return main()
+    except GitHubError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+    except (ValueError, RuntimeError, OSError, yaml.YAMLError, TypeError, KeyError):
         print(
-            (
-                "ERROR: invalid YAML in scanned source"
-                if isinstance(error, yaml.YAMLError)
-                else (
-                    "ERROR: invalid GitHub response or source structure"
-                    if isinstance(error, (TypeError, KeyError))
-                    else f"ERROR: {error}"
-                )
-            ),
+            "ERROR: duplication scan failed. Check inputs and GitHub access.",
             file=sys.stderr,
         )
-        raise SystemExit(1) from None
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

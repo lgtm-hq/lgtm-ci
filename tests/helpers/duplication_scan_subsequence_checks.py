@@ -980,7 +980,10 @@ class Cases(unittest.TestCase):  # pylint: disable=too-many-public-methods
         consumer, reference = fixture_units()[0], fixture_units(True)[0]
         consumer = replace(consumer, private=True, job="PRIVATE_JOB_CANARY")
         text = "\n".join(model.render_subsequences([(consumer, reference, 3)]))
-        self.assertIn(consumer.path, text)
+        self.assertNotIn(consumer.path, text)
+        self.assertNotIn(consumer.repository, text)
+        self.assertIn("1 file in private repositories", text)
+        self.assertIn(reference.reference, text)
         self.assertNotIn(consumer.job, text)
         self.assertNotIn(consumer.core[0], text)
         self.assertNotIn("dup-scan:", text)

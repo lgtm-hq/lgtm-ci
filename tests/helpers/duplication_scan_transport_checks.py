@@ -213,10 +213,14 @@ class Cases(FixtureCase):
             self.assertEqual(set(payload), {"_method", "body"})
             self.assertEqual(payload["_method"], "PATCH")
             self.assertEqual({**old, "body": ""}, {**current, "body": ""})
-            self.assertNotIn("PRIVATE_", current["body"])
+            self.assertNotRegex(
+                current["body"],
+                rf"PRIVATE_|{re.escape(original.repository)}"
+                rf"|{re.escape(original.path)}",
+            )
             self.assertEqual(
                 scan.membership(current["body"]),
-                (f"- `{original.repository}`: `{original.path}`",),
+                ("- 1 file in private repositories",),
             )
             normalized = current["body"].replace("\r\n", "\n")
             self.assertTrue(normalized.startswith("Owner notes before.\n"))

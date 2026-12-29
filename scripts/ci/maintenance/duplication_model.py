@@ -512,20 +512,37 @@ def catalog_subsequences(
     return result
 
 
+def private_files(count: int) -> str:
+    """Render the only member detail shared for unverifiable files."""
+    noun = "file" if count == 1 else "files"
+    return f"- {count} {noun} in private repositories"
+
+
 def render_subsequences(candidates: list[tuple[Unit, Unit, int]]) -> list[str]:
     """Render manual candidates without source, private jobs or issue markers."""
     if not candidates:
         return []
     lines = ["## Catalog subsequence candidates (manual review only; no issues)", ""]
+    hidden = set()
+    targets = set()
     for consumer, reference, count in candidates:
-        job = f" (job `{safe_text(consumer.job)}`)" if not consumer.private else ""
-        target = reference.reference if not reference.private else "catalog reusable"
+        target = (
+            reference.reference if reference.private is False else "catalog reusable"
+        )
+        if consumer.private is not False:
+            hidden.add((consumer.repository, consumer.path))
+            targets.add(safe_text(target))
+            continue
+        job = f" (job `{safe_text(consumer.job)}`)"
         noun = "step" if count == 1 else "steps"
         lines.append(
             f"- `{safe_text(consumer.repository)}`: "
             f"`{safe_text(consumer.path)}`{job} → `{safe_text(target)}`; "
             f"{count} shared core {noun}, including main."
         )
+    if hidden:
+        catalog = ", ".join(f"`{name}`" for name in sorted(targets))
+        lines.append(f"{private_files(len(hidden))} → {catalog}.")
     return lines + [""]
 
 
@@ -535,8 +552,8 @@ Pair = tuple[Unit, Unit, float]
 def scored_pairs(consumers: list[Unit], references: list[Unit]) -> list[Pair]:
     """Score every public cross-repository pair once, highest first."""
     result = []
-    public = [unit for unit in consumers if not unit.private]
-    candidates = [*public, *(unit for unit in references if not unit.private)]
+    public = [unit for unit in consumers if unit.private is False]
+    candidates = [*public, *(unit for unit in references if unit.private is False)]
     seen = set()
     for left in public:
         for right in candidates:
@@ -595,11 +612,12 @@ def render(
     cluster: tuple[list[Unit], list[Unit], float],
     _threshold: float,
 ) -> tuple[str, str]:
-    """Render issue text using private repositories' names and paths only."""
+    """Show public members and a single file count for all other origins."""
     members, references, score = cluster
-    public = next((unit for unit in members if not unit.private), None)
+    public = next((unit for unit in members if unit.private is False), None)
     thing = next(
-        (ref.reference for ref in references if ref.reference and not ref.private), ""
+        (ref.reference for ref in references if ref.reference and ref.private is False),
+        "",
     ) or (public.job or Path(public.path).stem if public else "shared CI logic")
     repo_count = len({member.repository for member in members})
     proposal = f"adopt {thing} from" if references else f"move {thing} into"
@@ -616,15 +634,20 @@ def render(
         "Members:",
         "",
     ]
+    hidden = set()
     for unit in sorted(
         members,
         key=lambda unit: (unit.repository, unit.path, unit.job),
     ):
-        job_name = safe_text(unit.job) if not unit.private else ""
-        suffix = f" (job `{job_name}`)" if job_name else ""
+        if unit.private is not False:
+            hidden.add((unit.repository, unit.path))
+            continue
+        suffix = f" (job `{safe_text(unit.job)}`)" if unit.job else ""
         lines.append(
             f"- `{safe_text(unit.repository)}`: `{safe_text(unit.path)}`{suffix}",
         )
+    if hidden:
+        lines.append(private_files(len(hidden)))
     lines += [
         MEMBERS_END,
         "",
@@ -638,12 +661,12 @@ def render(
             + ", ".join(f"`{safe_text(key)}`" for key in public.parameters)
             + ".",
         ]
-    if any(not ref.private for ref in references):
+    if any(ref.private is False for ref in references):
         lines += ["", "Existing catalog implementation(s):", ""]
         lines += [
             f"- `{safe_text(entry)}`"
             for entry in sorted(
-                {ref.reference for ref in references if not ref.private},
+                {ref.reference for ref in references if ref.private is False},
             )
         ]
     if public:

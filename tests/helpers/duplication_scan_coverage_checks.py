@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -219,6 +220,19 @@ class Transport:  # pylint: disable=too-many-instance-attributes
 class Cases(FixtureCase):
     """Bind reconciliation to coverage proven by the source credential itself."""
 
+    def assert_privacy_only(
+        self, original: list[dict[str, Any]], api: FakeGitHub
+    ) -> None:
+        """Only the body and private subject of each generated title may change."""
+        for before, after in zip(original, api.issues, strict=True):
+            expected = before.copy()
+            if api.writes:
+                expected["title"] = before["title"].replace(
+                    "PRIVATE_JOB_CANARY", "shared CI logic"
+                )
+                expected["body"] = after["body"]
+            self.assertEqual(expected, after)
+
     @staticmethod
     def initial_inventory_history(transport: Transport) -> None:
         """Seed formerly public examples across open and both closed decisions."""
@@ -250,7 +264,7 @@ class Cases(FixtureCase):
         transport.issues = FakeGitHub(issues)
 
     def test_initial_inventory_privacy_cleanup(self) -> None:
-        """Real initial transport and malformed JSON inventories redact only bodies."""
+        """Initial transport and malformed inventories redact generated text."""
         for failure in ("transport", "object", "null", "mixed", "raw"):
             for dry_run in (False, True):
                 with self.subTest(failure=failure, dry_run=dry_run):
@@ -312,26 +326,20 @@ class Cases(FixtureCase):
                             endpoint,
                             r"^repos/lgtm-hq/lgtm-ci/issues/[123]$",
                         )
-                        self.assertEqual(set(payload), {"_method", "body"})
+                        self.assertEqual(set(payload), {"_method", "body", "title"})
                         self.assertEqual(payload["_method"], "PATCH")
-                        self.assertNotIn("PRIVATE_", payload["body"])
+                        self.assertNotIn("PRIVATE_", json.dumps(payload))
                         self.assertIn("Owner notes.", payload["body"])
+                        self.assertIn(
+                            "2 files in private repositories", payload["body"]
+                        )
+                        self.assertIn("shared CI logic", payload["title"])
+                        self.assertNotIn("scripts/check.sh", payload["body"])
                         for name in ("alpha", "gamma"):
-                            self.assertIn(
-                                f"- `lgtm-hq/{name}`: `scripts/check.sh`",
-                                payload["body"],
-                            )
+                            self.assertNotIn(f"lgtm-hq/{name}", payload["body"])
                     if dry_run:
                         self.assertEqual(transport.issues.issues, original)
-                    for before, after in zip(
-                        original,
-                        transport.issues.issues,
-                        strict=True,
-                    ):
-                        self.assertEqual(
-                            {**before, "body": ""},
-                            {**after, "body": ""},
-                        )
+                    self.assert_privacy_only(original, transport.issues)
                     writes = copy.deepcopy(transport.issues.writes)
                     self.assertIsNotNone(self.invoke(transport, dry_run)[2])
                     self.assertEqual(transport.issues.writes, writes)
@@ -516,9 +524,12 @@ class Cases(FixtureCase):
             self.assertNotIn("PRIVATE_", output)
             self.assertEqual(len(transport.issues.writes), 0 if dry_run else 1)
             for _, payload in transport.issues.writes:
-                self.assertEqual(set(payload), {"_method", "body"})
-                self.assertNotIn("PRIVATE_", payload["body"])
+                self.assertEqual(set(payload), {"_method", "body", "title"})
+                self.assertNotIn("PRIVATE_", json.dumps(payload))
                 self.assertIn("Maintainer notes.", payload["body"])
+                self.assertIn("shared CI logic", payload["title"])
+                self.assertNotIn(old.repository, payload["body"])
+                self.assertNotIn(old.path, payload["body"])
 
     def invoke(
         self,
@@ -591,8 +602,13 @@ class Cases(FixtureCase):
         transport.issues.issues[1].update(state="closed", state_reason="completed")
         transport.issues.issues.pop()
         self.assertEqual(self.invoke(transport)[0], 0)
-        # Member update, reopen + sending/POST/delivery receipt, and creation.
-        self.assertEqual(len(transport.issues.writes), 6)
+        # Privacy cleanup precedes the six ordinary lifecycle writes.
+        cleanup, *actions = transport.issues.writes
+        count = "- 1 file in private repositories"
+        redacted = body.replace(model.MEMBERS_END, count + "\n" + model.MEMBERS_END)
+        self.assertEqual(cleanup[1], {"_method": "PATCH", "body": redacted})
+        self.assertEqual(len(actions), 6)
+        self.assertNotIn("old-member", json.dumps(actions))
         self.assertEqual(len(transport.issues.comments[2]), 1)
         transport.issues.writes.clear()
         self.assertEqual(self.invoke(transport)[0], 0)
@@ -605,8 +621,17 @@ class Cases(FixtureCase):
             original = copy.deepcopy(subset.issues.issues)
             subset.responses.org_pages = [subset.repos[:2]]
             subset.responses.installation_pages = [subset.page(subset.repos[:2])]
-            self.assert_blocked(subset, dry_run)
-            self.assertEqual(subset.issues.issues, original)
+            # Source coverage fails. Only the now unverifiable member is hidden.
+            if not dry_run:
+                for issue in original:
+                    issue["body"] = re.sub(
+                        r"(?m)^- `lgtm-hq/gamma`: .+$", count, issue["body"]
+                    )
+            for _ in range(2):
+                self.assertIsNotNone(self.invoke(subset, dry_run)[2])
+                self.assertEqual(len(subset.issues.writes), 0 if dry_run else 2)
+                self.assertEqual(subset.issues.issues, original)
+                self.assertNotIn("lgtm-hq/gamma", json.dumps(subset.issues.writes))
 
     def test_independent_app_coverage(self) -> None:
         """Unknown App ownership, narrowing and invalid token grants block writes."""
@@ -829,19 +854,14 @@ class Cases(FixtureCase):
                     expected = int(not dry_run and visibility != "public")
                     self.assertEqual(len(transport.issues.writes), expected)
                     for _, payload in transport.issues.writes:
-                        self.assertEqual(set(payload), {"_method", "body"})
-                        self.assertNotIn("PRIVATE_", payload["body"])
+                        self.assertEqual(set(payload), {"_method", "body", "title"})
+                        self.assertNotIn("PRIVATE_", json.dumps(payload))
                         self.assertIn("Owner notes.", payload["body"])
-                        self.assertIn(
-                            "- `lgtm-hq/gamma`: `scripts/check.sh`",
-                            payload["body"],
-                        )
-                    for before, after in zip(
-                        original,
-                        transport.issues.issues,
-                        strict=True,
-                    ):
-                        self.assertEqual({**before, "body": ""}, {**after, "body": ""})
+                        self.assertIn("1 file in private repositories", payload["body"])
+                        self.assertIn("shared CI logic", payload["title"])
+                        self.assertNotIn("lgtm-hq/gamma", payload["body"])
+                        self.assertNotIn("scripts/check.sh", payload["body"])
+                    self.assert_privacy_only(original, transport.issues)
                     writes = copy.deepcopy(transport.issues.writes)
                     self.assertIsNotNone(self.invoke(transport, dry_run)[2])
                     self.assertEqual(transport.issues.writes, writes)
