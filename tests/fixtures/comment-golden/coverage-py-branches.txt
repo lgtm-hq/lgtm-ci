@@ -15,7 +15,7 @@ This PR has been analyzed using **lgtm-ci** - our unified code coverage workflow
 | Metric | Coverage | Threshold |
 |--------|----------|-----------|
 | **Lines** | 🟢 87% | 80% |
-| **Branches** | 🟢 87% | 70% |
+| **Branches** | 🟢 70% | 70% |
 | **Functions** | 🟢 87% | 80% |
 | **Statements** | 87% | - |
 

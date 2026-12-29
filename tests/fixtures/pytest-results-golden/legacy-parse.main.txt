@@ -106,7 +106,8 @@ results-json=results/pytest/default/results.json
   },
   "duration_ms": 12500,
   "coverage": {
-    "lines": 85.5
+    "lines": 85.5,
+    "branches": 84
   },
   "artifacts": [
     {

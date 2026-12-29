@@ -110,9 +110,9 @@ pytest_coverage_metrics() {
 	[[ -f "$file" ]] || return 1
 
 	if jq -e '.totals.percent_covered' "$file" >/dev/null 2>&1; then
-		# coverage.py JSON: percent_covered_branches exists only with --branch.
 		COVERAGE_LINES=$(jq -r '.totals.percent_covered' "$file")
-		COVERAGE_BRANCHES=$(jq -r '.totals.percent_covered_branches // empty' "$file")
+		COVERAGE_BRANCHES=$(_coverage_py_branches "$file")
+		[[ "$COVERAGE_BRANCHES" != "$COVERAGE_NOT_MEASURED" ]] || COVERAGE_BRANCHES=""
 		_pytest_coverage_verdict "$file"
 		return 0
 	fi

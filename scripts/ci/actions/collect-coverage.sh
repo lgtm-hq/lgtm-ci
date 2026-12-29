@@ -619,7 +619,11 @@ summary)
 			fi
 		}
 		add_summary_metric "Lines" "$COVERAGE_LINES" true
-		add_summary_metric "Branches" "$COVERAGE_BRANCHES" "$summary_zero"
+		# coverage.py now reports n/a for unmeasured branches, so its zero
+		# is also a real 0% (#1719). Functions and statements still default to 0.
+		branch_zero="$summary_zero"
+		[[ "$COVERAGE_READER" == coverage-py ]] && branch_zero="true"
+		add_summary_metric "Branches" "$COVERAGE_BRANCHES" "$branch_zero"
 		add_summary_metric "Functions" "$COVERAGE_FUNCTIONS" "$summary_zero"
 		add_summary_metric "Statements" "$COVERAGE_STATEMENTS" "$summary_zero"
 

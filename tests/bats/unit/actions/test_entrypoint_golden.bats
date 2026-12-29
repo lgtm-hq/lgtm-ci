@@ -106,7 +106,7 @@ golden_case() {
 	assert_line "| Functions | 66.67% |"
 }
 
-@test "entry points: the golden keeps Cobertura and coverage.py rows as on main, and reads coverage.py JSON without a meta object (#1776)" {
+@test "entry points: the golden keeps Cobertura rows and reads coverage.py branches with and without meta (#1719)" {
 	run golden_case summary-sample_cobertura.xml
 	assert_success
 	assert_output "$(printf '%s\n' 'exit=0' '--- outputs' 'lines-coverage=85.00' 'branches-coverage=80.00' \
@@ -114,15 +114,20 @@ golden_case() {
 		'|--------|----------|' '| Lines | 85.00% |' '| Branches | 80.00% |')"
 	run golden_case summary-coverage.json
 	assert_line --regexp '^lines-coverage=80(\.0)?$'
-	assert_line "branches-coverage=0"
+	assert_line "branches-coverage=100"
+	assert_line "| Branches | 100% |"
 	refute_line --partial "Statements"
 	# The #1722 reproduction: coverage.py JSON that detection called plain json.
 	run golden_case summary-coverage-standard.json
 	assert_line "lines-coverage=85.5"
+	assert_line "branches-coverage=84"
+	assert_line "| Branches | 84% |"
 	assert_line "| Lines | 85.5% |"
 	refute_line "| Lines | 0% |"
 	run golden_case summary-declared-json-coverage-py
 	assert_line "lines-coverage=85.5"
+	assert_line "branches-coverage=84"
+	assert_line "| Branches | 84% |"
 }
 
 @test "entry points: the golden refuses an emptied summary total, reads a lines-only report and copies detected coverage.py JSON (#1776)" {

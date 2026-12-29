@@ -752,7 +752,7 @@ _action_render() {
 		INPUT_REPORT=pytest-results.json INPUT_EXIT_CODE=1 INPUT_JUNIT=junit.xml bash "$DRIVER" "${PROJECT_ROOT}/scripts"
 }
 
-@test "run-pytest parse: legacy output is byte-identical to main's (golden, #1834)" {
+@test "run-pytest parse: legacy output includes measured branch coverage (golden, #1834, #1719)" {
 	run golden_matches "$GOLDEN" _legacy_render "${BATS_TEST_TMPDIR}/golden"
 	assert_success
 }

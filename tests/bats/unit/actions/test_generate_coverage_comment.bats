@@ -272,6 +272,34 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "Code Coverage Report — 🦀 Rust Coverage"
 }
 
+@test "generate-coverage-comment: real coverage.py branches miss 70% in both comment modes (#1719)" {
+	local version enforced
+	for version in 7.18 7.4.0 7.10.0 7.11.0 7.18.1; do
+		for enforced in false true; do
+			: >"$GITHUB_OUTPUT"
+			run env COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage-py-branches-${version}.json" \
+				ENFORCED_THRESHOLDS="$enforced" THRESHOLD_LINES=70 THRESHOLD_BRANCHES=70 THRESHOLD_FUNCTIONS=0 \
+				bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+			assert_success
+			assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 🔴 50% | 70% |"
+			assert_file_contains "$GITHUB_OUTPUT" "^lines=71$"
+			assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+		done
+	done
+}
+
+@test "generate-coverage-comment: code without branches passes with coverage.py's own 100% (#1719)" {
+	local version
+	for version in 7.4.0 7.18.1; do
+		: >"$GITHUB_OUTPUT"
+		run env COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage-py-no-branches-in-code-${version}.json" \
+			bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^branches=100$"
+		assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
+	done
+}
+
 @test "generate-coverage-comment: preserves coverage-py coverage extraction" {
 	local coverage_file="${BATS_TEST_TMPDIR}/coverage.json"
 	cat >"$coverage_file" <<'EOF'
@@ -419,12 +447,12 @@ assert_unreadable_not_passed() {
 	done
 }
 
-@test "generate-coverage-comment: coverage.py branch totals without a branch percentage keep the line one (#1692)" {
+@test "generate-coverage-comment: coverage.py derives branch coverage from counts (#1719)" {
 	local coverage_file="${BATS_TEST_TMPDIR}/coverage.json"
 	printf '%s' '{"totals":{"percent_covered":88.4,"num_branches":10,"covered_branches":7}}' >"$coverage_file"
 	render_at_zero "$coverage_file"
 	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" "branches=88"
+	assert_file_contains "$GITHUB_OUTPUT" "branches=70"
 	assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 }
 
@@ -478,7 +506,7 @@ assert_unreadable_not_passed() {
 	done
 }
 
-@test "generate-coverage-comment: coverage.py reports with readable or no branch keys read as before (#1692)" {
+@test "generate-coverage-comment: coverage.py distinguishes measured branches from absent data (#1719)" {
 	local coverage_file="${BATS_TEST_TMPDIR}/coverage.json" keys
 	for keys in '' ',"num_branches":10,"covered_branches":7,"missing_branches":3,"num_partial_branches":1,"percent_branches_covered":70.0'; do
 		printf '{"totals":{"percent_covered":95%s}}' "$keys" >"$coverage_file"
@@ -486,7 +514,12 @@ assert_unreadable_not_passed() {
 		run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE_FILE="$coverage_file" \
 			bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
 		assert_success
-		assert_file_contains "$GITHUB_OUTPUT" "branches=95"
+		if [[ -n "$keys" ]]; then
+			assert_file_contains "$GITHUB_OUTPUT" "^branches=70$"
+		else
+			assert_file_contains "$GITHUB_OUTPUT" "^branches=n/a$"
+			assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | n/a | 70% |"
+		fi
 		assert_file_contains "$GITHUB_OUTPUT" "passed=true"
 	done
 }
@@ -764,15 +797,23 @@ ENFORCED_SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary
 	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage.json" FORMAT=coverage-py THRESHOLD=80
 	assert_success
 	assert_file_contains "$GITHUB_OUTPUT" "^lines=80$"
-	assert_file_contains "$GITHUB_OUTPUT" "^branches=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^branches=100$"
 	assert_file_contains "$GITHUB_OUTPUT" "^functions=n/a$"
 	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
 	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 80%)"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 80% | 80% |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | n/a | - |"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 100% | - |"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | n/a | - |"
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
+}
+
+@test "generate-coverage-comment: enforced branch coverage is unavailable without branch data (#1719)" {
+	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/pytest/coverage-no-branches.json" THRESHOLD_BRANCHES=0
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" "^branches=n/a$"
+	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
+	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | ⚠️ unavailable | 0% |"
 }
 
 @test "generate-coverage-comment: all four thresholds are stated and met (#1775)" {

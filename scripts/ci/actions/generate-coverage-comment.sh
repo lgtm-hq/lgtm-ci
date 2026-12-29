@@ -337,17 +337,7 @@ else
 		;;
 	coverage-py)
 		LINES_RAW=$(_pct '.totals.percent_covered')
-		# Without branch coverage, coverage.py writes no branch key at all, and
-		# the line percentage stands in for the branch row. Any branch key the
-		# file does hold is checked first by extract.sh's coverage_py_branches_ok
-		# (#1692): by presence (has), not by value; counts are whole numbers in
-		# range, percentages are 0 to 100, num_branches and covered_branches come
-		# together with covered <= num, and a branch percentage agrees with them.
-		# Otherwise it is unreadable, never replaced by the line percentage.
-		# Which percentage key coverage.py 7.x writes for the branch row is #1719.
-		BRANCHES_RAW=$(_pct '.totals | if coverage_py_branches_ok | not then "invalid"
-			elif has("percent_covered_branches") then .percent_covered_branches
-			else .percent_covered end')
+		BRANCHES_RAW=$(_coverage_py_branches "$COVERAGE_FILE")
 		FUNCTIONS_RAW=$LINES_RAW # Python coverage doesn't track functions separately
 		STATEMENTS_RAW=$LINES_RAW
 		;;

@@ -245,7 +245,7 @@ functions-coverage=0
 exit=0
 --- outputs
 lines-coverage=80.0
-branches-coverage=0
+branches-coverage=100
 functions-coverage=0
 --- summary
 ## Coverage Summary
@@ -253,6 +253,7 @@ functions-coverage=0
 | Metric | Coverage |
 |--------|----------|
 | Lines | 80.0% |
+| Branches | 100% |
 
 === summary-coverage-summary-standard.json
 exit=0
@@ -322,7 +323,7 @@ functions-coverage=Unknown
 exit=0
 --- outputs
 lines-coverage=85.5
-branches-coverage=0
+branches-coverage=84
 functions-coverage=0
 --- summary
 ## Coverage Summary
@@ -330,6 +331,7 @@ functions-coverage=0
 | Metric | Coverage |
 |--------|----------|
 | Lines | 85.5% |
+| Branches | 84% |
 
 === combine-summary-distinct-statements
 exit=0
@@ -363,7 +365,7 @@ functions-coverage=90
 exit=0
 --- outputs
 lines-coverage=85.5
-branches-coverage=0
+branches-coverage=84
 functions-coverage=0
 --- summary
 ## Coverage Summary
@@ -371,6 +373,7 @@ functions-coverage=0
 | Metric | Coverage |
 |--------|----------|
 | Lines | 85.5% |
+| Branches | 84% |
 
 === merge-declared-istanbul-empty-total
 exit=1
@@ -572,7 +575,8 @@ results-json=results.json
   },
   "duration_ms": 12500,
   "coverage": {
-    "lines": 85.5
+    "lines": 85.5,
+    "branches": 84
   },
   "artifacts": [
     {
@@ -662,7 +666,8 @@ results-json=results.json
   },
   "duration_ms": 12500,
   "coverage": {
-    "lines": 100.0
+    "lines": 100.0,
+    "branches": 100
   },
   "artifacts": [
     {

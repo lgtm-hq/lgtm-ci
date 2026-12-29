@@ -49,10 +49,10 @@ metrics() {
 @test "coverage_metrics_read: coverage.py measures lines; functions and statements never stand in" {
 	run metrics "${FIXTURES_DIR}/coverage/coverage.json" coverage-py
 	assert_success
-	assert_output "80.0|n/a|n/a|n/a|coverage-py"
+	assert_output "80.0|100|n/a|n/a|coverage-py"
 }
 
-@test "coverage_metrics_read: coverage.py branches are measured only with their own percentage" {
+@test "coverage_metrics_read: coverage.py accepts a legacy branch percentage and rejects incomplete counts" {
 	local file="${BATS_TEST_TMPDIR}/coverage.json"
 	echo '{"totals":{"percent_covered":87.4,"percent_covered_branches":70,"num_branches":10,"covered_branches":7}}' >"$file"
 	run metrics "$file" coverage-py
@@ -64,6 +64,32 @@ metrics() {
 	run metrics "$file" coverage-py
 	assert_success
 	assert_output "87.4|invalid|n/a|n/a|coverage-py"
+}
+
+@test "coverage_metrics_read: coverage.py prefers the current key, then the legacy key, then counts (#1719)" {
+	local file="${BATS_TEST_TMPDIR}/coverage.json" totals
+	totals='"percent_covered":90,"num_branches":3,"covered_branches":2'
+	printf '{"totals":{%s,"percent_branches_covered":66.67,"percent_covered_branches":67}}' "$totals" >"$file"
+	run metrics "$file"
+	assert_success
+	assert_output "90|66.67|n/a|n/a|coverage-py"
+	printf '{"totals":{%s,"percent_covered_branches":67}}' "$totals" >"$file"
+	run metrics "$file"
+	assert_success
+	assert_output "90|67|n/a|n/a|coverage-py"
+	printf '{"totals":{%s}}' "$totals" >"$file"
+	run metrics "$file"
+	assert_success
+	assert_output "90|66.66666666666667|n/a|n/a|coverage-py"
+}
+
+@test "coverage_metrics_read: coverage.py distinguishes no branch data from no branches hit (#1719)" {
+	run metrics "${FIXTURES_DIR}/pytest/coverage-no-branches.json"
+	assert_success
+	assert_output "75.0|n/a|n/a|n/a|coverage-py"
+	run metrics "${FIXTURES_DIR}/pytest/coverage-0.json"
+	assert_success
+	assert_output "0|0|n/a|n/a|coverage-py"
 }
 
 @test "coverage_metrics_read: Cobertura measures lines, and branches when the root has a branch-rate" {
