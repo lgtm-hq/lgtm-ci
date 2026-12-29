@@ -475,7 +475,7 @@ rs_same_release_path() {
 		# scalar a comment is text, and YAML decodes escapes. An escaped line
 		# break (a backslash at the end) can split one over two lines. An
 		# alias (*name) can stand for an expression outside the job, so every
-		# word that starts with a * is refused, in any YAML spelling.
+		# word that starts with a * is refused.
 		jobs && (/\\[uUx]/ || /\\[[:space:]]*$/ || /#.*\$\{\{/) { bad=1 }
 		/^[[:space:]]*(#|$)/ { next }
 		/^jobs: *$/ { jobs++; next }
