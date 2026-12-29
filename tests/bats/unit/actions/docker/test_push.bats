@@ -110,7 +110,7 @@ EOF
 
 @test "push.sh: ignores receipts from failed pushes and protects registry errors" {
 	export TAGS="docker.io/org/repo:v1"
-	mock_command_record docker "v1: digest: $PUSH_RESULT size: 498"$'\n::error::fake\ntoken=hidden' 7
+	mock_command_record docker "v1: digest: $PUSH_RESULT size: 498"$'\n::error::fake\ntoken=leaked' 7
 	run bash "$SCRIPT"
 	assert_failure
 	assert_equal "$status" 7
@@ -124,7 +124,7 @@ EOF
 	cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "100733866dd2: Preparing"
-printf 'denied: requested access\n::error::fake\ntoken=hidden\n' >&2
+printf 'denied: requested access\n::error::fake\ntoken=leaked\n' >&2
 exit 1
 EOF
 	chmod +x "$BATS_TEST_TMPDIR/bin/docker"
@@ -133,8 +133,9 @@ EOF
 	assert_failure
 	assert_output --partial "100733866dd2: Preparing"
 	assert_output --partial "denied: requested access"
+	assert_output --partial "The registry denied access."
 	refute_output --partial $'\n::error::fake'
-	refute_output --partial "hidden"
+	refute_output --partial "leaked"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 }
 

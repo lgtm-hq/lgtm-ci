@@ -106,18 +106,18 @@ EOF
 	assert_output "sign --yes $REGISTRY/$IMAGE_NAME@$VALID_DIGEST"
 }
 
-@test "verify-push.sh: escapes registry messages and withholds credentials" {
-	export REGISTRY_ERROR=$'busy 90%\r\n::error::injected\nAuthorization: Bearer private-token\nhttps://user:pass@example.org/v2/?sig=hidden\npassword=secret'
+@test "verify-push.sh: registry text cannot act as a command and never reaches the annotation" {
+	export REGISTRY_ERROR=$'busy 90%\r\n::error::injected\n\f::warning::late\nAuthorization: Bearer leaked-value\n503 Service Unavailable'
 	_mock_imagetools_inspect "" 3
 
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "busy 90%25%0A: :error::injected"
-	refute_output --partial $'\n::error::injected'
-	refute_output --partial "private-token"
-	refute_output --partial "user:pass"
-	refute_output --partial "hidden"
-	refute_output --partial "secret"
+	assert_line --partial "busy 90%"
+	assert_line --partial "server error"
+	refute_line --regexp '^[[:space:]]*::(warning|error)::(late|injected)'
+	refute_output --partial "leaked-value"
+	run grep -c '^::error::' <<<"$output"
+	assert_output 1
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 }
 
@@ -172,13 +172,14 @@ EOF
 	[[ ! -s "$CALLS" && ! -s "$GITHUB_OUTPUT" ]]
 }
 
-@test "verify-push.sh: reports registry status without the authentication URL" {
-	export REGISTRY_ERROR="failed to fetch anonymous token: unexpected status from GET request to https://registry.example/token?sig=hidden: 401 Unauthorized"
+@test "verify-push.sh: names a refused login without the authentication URL" {
+	export REGISTRY_ERROR="failed to fetch anonymous token: unexpected status from GET request to https://registry.example/token?sig=leaked: 401 Unauthorized"
 	_mock_imagetools_inspect "" 3
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "401 Unauthorized"
-	refute_output --partial "hidden"
+	assert_output --partial "did not accept the login"
+	refute_output --partial "leaked"
+	refute_output --partial "sig="
 }
 
 @test "verify-push.sh: two default waits and no fallback when the first tag is delayed" {
@@ -195,36 +196,52 @@ EOF
 	assert_output $'3\n3'
 }
 
-@test "registry_diagnostic: keeps the cause and hides only the secret values" {
+@test "registry_reason: names the usual causes in fixed words" {
 	# shellcheck source=../../../../../scripts/ci/actions/docker/push-lib.sh
 	source "${SCRIPT%/*}/push-lib.sh"
-	local hex=0123456789abcdef0123456789abcdef01234567
-	# Made up at run time, so that no scanner reads them as real secrets.
-	local pass="hun""ter2" key
-	key="$(printf 'A1b2%.0s' {1..10})"
-	cat >"$BATS_TEST_TMPDIR/err" <<EOF
-denied: permission_denied: The token provided does not match expected scopes.
-manifest unknown: ghcr.io/org/app:sha-$hex
-unexpected digest $VALID_DIGEST
-Get "https://user:${pass}@registry.example/v2/app?sig=abcdef&x=1": 401 Unauthorized
-failed to fetch anonymous token: unexpected status: 403 Forbidden
-Authorization: Bearer abc.def.ghi
-{"access_token":"s3cr3t-value"}
-password=${pass} retry later
-bad credential ${key} given
-::error::injected
+	local text want
+	while IFS='|' read -r text want; do
+		printf '%s\n' "$text" >"$BATS_TEST_TMPDIR/err"
+		run registry_reason "$BATS_TEST_TMPDIR/err"
+		assert_output --partial "$want"
+	done <<'EOF'
+denied: permission_denied: The token provided does not match expected scopes.|denied access
+no basic auth credentials|did not accept the login
+unauthorized: authentication required|did not accept the login
+toomanyrequests: You have reached your pull rate limit|rate limit
+manifest unknown: manifest unknown|does not know this image
+Get "https://r.example/v2/": x509: certificate signed by unknown authority|secure connection
+net/http: request canceled (Client.Timeout exceeded while awaiting headers)|answer in time
+dial tcp: lookup r.example: no such host|could not be reached
+received unexpected HTTP status: 502 Bad Gateway|server error
+something new|no known reason
 EOF
-	run registry_diagnostic "$BATS_TEST_TMPDIR/err"
-	assert_success
-	assert_line "denied: permission_denied: The token provided does not match expected scopes."
-	assert_line "manifest unknown: ghcr.io/org/app:sha-$hex"
-	assert_line "unexpected digest $VALID_DIGEST"
-	assert_line --partial "401 Unauthorized"
-	assert_line "failed to fetch anonymous token: unexpected status: 403 Forbidden"
-	assert_line "password=[redacted] retry later"
-	refute_line "::error::injected"
-	local hidden
-	for hidden in "$pass" abcdef\&x abc.def.ghi s3cr3t "$key"; do
-		refute_output --partial "$hidden"
+}
+
+@test "registry_log: hides every line that may hold a credential and keeps the others" {
+	# shellcheck source=../../../../../scripts/ci/actions/docker/push-lib.sh
+	source "${SCRIPT%/*}/push-lib.sh"
+	# Made up at run time, so that no scanner reads them as real secrets.
+	local leak="LE""AK" key line commit
+	commit="$(printf '0123abcd%.0s' {1..5})"
+	local esc='\"'
+	key="$(printf 'A1b2%.0s' {1..10})"
+	for line in "{\"access_token\": \"$leak\"}" "token: $leak" "password = $leak" "\"Bearer $leak\"" "client_secret: $leak" \
+		"X-Auth-Token: $leak" "https://u:p@${leak}@host/x" "https://u:p/${leak}@host" "{\"realm\":\"https://r.example\",\"access_token\":\"$leak\"}" \
+		"{${esc}access_token${esc}:${esc}${leak}${esc}}" "\"auth\":\"$leak\"" "pass=$leak" "pwd=$leak" "blob https://s3.example/b?X-Amz=$leak"; do
+		printf '%s\n' "$line" >"$BATS_TEST_TMPDIR/err"
+		run registry_log "$BATS_TEST_TMPDIR/err"
+		assert_success
+		refute_output --partial "$leak"
 	done
+	printf 'opaque %s given\n' "$key" >"$BATS_TEST_TMPDIR/err"
+	run registry_log "$BATS_TEST_TMPDIR/err"
+	refute_output --partial "$key"
+
+	printf '%s\n' "manifest unknown: ghcr.io/org/app:sha-$commit" "unexpected digest $VALID_DIGEST" \
+		"Only the available single-platform image was pushed" >"$BATS_TEST_TMPDIR/err"
+	run registry_log "$BATS_TEST_TMPDIR/err"
+	assert_line "manifest unknown: ghcr.io/org/app:sha-$commit"
+	assert_line "unexpected digest $VALID_DIGEST"
+	assert_line "Only the available single-platform image was pushed"
 }

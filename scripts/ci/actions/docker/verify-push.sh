@@ -20,7 +20,7 @@ source "$SCRIPT_DIR/../../lib/actions.sh"
 source "$SCRIPT_DIR/push-lib.sh"
 
 verify_push() {
-	local tag="$1" expected="$2" attempt observed reason detail
+	local tag="$1" expected="$2" attempt observed reason
 	if ! valid_manifest_digest "$expected"; then
 		publication_error "$tag" "Missing or invalid push digest."
 	fi
@@ -38,14 +38,14 @@ verify_push() {
 				reason="The tag points to another image ($observed)."
 			fi
 		else
-			reason="Registry lookup failed (exit $?)."
+			reason="Registry lookup failed (exit $?). $(registry_reason "$inspect_err")"
 		fi
 		if [[ "$attempt" != 3 ]]; then
 			sleep "${DIGEST_RETRY_DELAY:-3}"
 		fi
 	done
-	detail=$(registry_diagnostic "$inspect_err")
-	publication_error "$tag" "After 3 attempts: $reason $detail" "$expected"
+	registry_log "$inspect_err" >&2
+	publication_error "$tag" "After 3 attempts: $reason" "$expected"
 }
 
 if ! IFS= read -r first_tag < <(push_tags "${BUILT_TAGS:-}"); then

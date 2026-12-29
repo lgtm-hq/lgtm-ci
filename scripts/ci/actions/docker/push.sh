@@ -32,10 +32,11 @@ while IFS= read -r tag; do
 		' "$push_log/out")
 		# Docker also writes notes here, for example that only one platform of
 		# a multi-platform image was pushed.
-		registry_diagnostic "$push_log/err" >&2
+		registry_log "$push_log/err" >&2
 	else
 		rc=$?
-		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_diagnostic "$push_log/err")"
+		registry_log "$push_log/err" >&2
+		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_reason "$push_log/err")"
 		exit "$rc"
 	fi
 	if ! valid_manifest_digest "$receipt"; then

@@ -30,47 +30,66 @@ image_repository() {
 	if [[ "${1##*/}" == *:* ]]; then printf '%s' "${1%:*}"; else printf '%s' "$1"; fi
 }
 
-# Registry errors can include signed URLs, authorization headers and tokens.
-# Hide those values and keep the words around them, which hold the cause.
-# Print at most 12 lines that cannot act as workflow commands.
-registry_diagnostic() {
-	LC_ALL=C awk '
-		function hide(word,   run, rest) {
-			if (word ~ /[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
-				sub(/\/\/[^\/@]*@/, "//", word)
-				sub(/[?#].*/, "?[redacted]", word)
-				return word
-			}
-			if (match(tolower(word), /(password|passwd|secret|token|signature|sig|api[-_]?key|credential|cookie)["\047]?=/) ||
-				match(tolower(word), /["\047](password|passwd|secret|[a-z_]*token|signature|api[-_]?key|credential)["\047]:/))
-				return substr(word, 1, RSTART + RLENGTH - 1) "[redacted]"
-			# A digest or a commit tag is public; any other long mixed run is not.
-			rest = word
-			gsub(/sha(256|512)?[:-][0-9a-f]+/, "", rest)
-			while (match(rest, /[A-Za-z0-9_+=-]+/)) {
-				run = substr(rest, RSTART, RLENGTH)
-				if (length(run) >= 32 && run ~ /[0-9]/ && (run !~ /[^0-9a-f]/ || (run ~ /[A-Z]/ && run ~ /[a-z]/)))
-					return "[redacted]"
-				rest = substr(rest, RSTART + RLENGTH)
-			}
-			return word
-		}
+# Why a registry call failed, in fixed words. Annotations are public and
+# registry text can hold credentials, so its own words never go into one.
+registry_reason() {
+	local text
+	text="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <"$1")"
+	case "$text" in
+	*"no basic auth"* | *unauthorized* | *"authentication required"* | *"incorrect username"*)
+		echo "The registry did not accept the login."
+		;;
+	*denied* | *forbidden* | *"expected scopes"* | *"insufficient_scope"*)
+		echo "The registry denied access. The token may lack a scope or the right to this image."
+		;;
+	*toomanyrequests* | *"too many requests"* | *"rate limit"*)
+		echo "The registry's rate limit was reached."
+		;;
+	*"manifest unknown"* | *"name unknown"* | *"not found"* | *"does not exist"*)
+		echo "The registry does not know this image or tag."
+		;;
+	*x509* | *certificate* | *"tls:"* | *"server gave http response"*)
+		echo "The secure connection to the registry failed."
+		;;
+	*timeout* | *"timed out"* | *"deadline exceeded"*)
+		echo "The registry did not answer in time."
+		;;
+	*"no such host"* | *"connection refused"* | *"connection reset"* | *"dial tcp"* | *eof*)
+		echo "The registry could not be reached."
+		;;
+	*"internal server error"* | *"bad gateway"* | *"service unavailable"* | *unavailable*)
+		echo "The registry reported a server error."
+		;;
+	*) echo "The registry gave no known reason; see the log lines above." ;;
+	esac
+}
+
+# Print at most 12 lines of registry output to the log. A line that may hold
+# a credential is hidden as a whole, addresses lose everything but the word
+# URL, and no line can act as a workflow command.
+registry_log() {
+	LC_ALL=C tr -cd '\11\12\40-\176' <"$1" | LC_ALL=C awk '
 		NR > 12 { exit }
 		{
-			gsub(/\r/, "")
-			if (match(tolower($0), /(authorization|cookie)["\047]?[[:space:]]*[:=]/))
-				$0 = substr($0, 1, RSTART + RLENGTH - 1) " [redacted]"
-			line = ""
-			for (n = 1; n <= NF; n++) {
-				word = hide($n)
-				if (n > 1 && tolower($(n - 1)) ~ /^(bearer|basic|password:|passwd:|secret:)$/) word = "[redacted]"
-				line = line (n > 1 ? " " : "") word
+			gsub(/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^[:space:]]*/, "[URL]")
+			test = tolower($0)
+			gsub(/sha(256|512)?[:-][0-9a-f]+/, "", test)
+			if (test ~ /auth|bearer|basic|cookie|pass|pwd|secret|token|credential|signature|api[-_]?key|private|=|@/ || long_run(test)) {
+				print "[line hidden: it may hold a credential]"
+				next
 			}
-			gsub(/##\[/, "# #[", line)
-			sub(/^::/, ": :", line)
-			print substr(line, 1, 512)
+			gsub(/::/, ": :")
+			gsub(/##\[/, "# #[")
+			print substr($0, 1, 512)
 		}
-	' "$1"
+		function long_run(text) {
+			while (match(text, /[a-z0-9_+\/-]+/)) {
+				if (RLENGTH >= 32 && substr(text, RSTART, RLENGTH) ~ /[0-9]/ && substr(text, RSTART, RLENGTH) !~ /\//) return 1
+				text = substr(text, RSTART + RLENGTH)
+			}
+			return 0
+		}
+	'
 }
 
 # The mutable tag is for identification only. Recovery must use the original.
