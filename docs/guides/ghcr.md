@@ -56,7 +56,7 @@ pruning too — there is no second dry-run input.
 ### GitOps consumers that pin `sha-<commit>`
 
 Some deployment repos pin a concrete `ghcr.io/<owner>/<pkg>:sha-<commit>` as
-their production reference (lgtm-hq/rustume-ops does, in `deploy/image.txt`). A
+their production reference, as one private repository does. A
 running container survives its image being pruned, but redeploy, restart and
 rollback all fail to pull.
 

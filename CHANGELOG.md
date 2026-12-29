@@ -2594,10 +2594,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **rulesets**: add Deploy Shell Tests context to checks-rustume-ops row (#673)
+- **rulesets**: add Deploy Shell Tests to a private repository's required checks (#673)
   (0b4fdbd)
-- **rulesets**: record shell-tests contexts in checks-rustume-ops row (#672) (188786e)
-- **rulesets**: register checks-podex-ops and checks-rustume-ops (#668) (a108c0f)
+- **rulesets**: record shell test checks for a private repository (#672) (188786e)
+- **rulesets**: register checks for two private repositories (#668) (a108c0f)
 - **deps**: update github/codeql-action action to v4.37.3 (patch) (#675) (8d62a84)
 - **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to 05ab962 (#667)
   (fcd3f6e)

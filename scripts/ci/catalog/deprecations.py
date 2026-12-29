@@ -7,7 +7,7 @@ Three subcommands, all driven by ``catalog/catalog.yml`` (its
 registry) and ``catalog/deprecation-exceptions.yml``:
 
 ``scan`` (``consumer_scan.py``)
-    Read every registry repository's default branch with ``gh`` (workflow
+    Read each public consumer's default branch with ``gh`` (workflow
     files and composite ``action.yml`` files), find each
     ``lgtm-hq/lgtm-ci/...@<ref>`` call, and recompute the row: the refs it
     pins, the entries it uses and the deprecated items it still uses (inputs
@@ -66,6 +66,7 @@ from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     DeprecationKind,
     Snapshot,
     Tier,
+    consumer_label,
     entry_of,
     git,
     load_rows,
@@ -93,9 +94,10 @@ def merged_consumers(
     Returns:
         Merged rows.
     """
-    merged = {str(row.get("repository")): dict(row) for row in head}
+    # The single anonymous group shares one stable key even if its count changes.
+    merged = {row.get("repository"): dict(row) for row in head}
     for row in base:
-        repository = str(row.get("repository"))
+        repository = row.get("repository")
         current = merged.setdefault(repository, dict(row))
         for key in ("pins", "uses", "deprecated-in-use"):
             values = set(current.get(key) or []) | set(row.get(key) or [])
@@ -161,7 +163,7 @@ def users_of(
     entry_id = entry_of(key)
     whole = key.endswith(":entry")
     return [
-        str(row.get("repository"))
+        consumer_label(row)
         for row in consumers
         if key in (row.get("deprecated-in-use") or [])
         or (whole and entry_id in (row.get("uses") or []))
@@ -205,7 +207,7 @@ def judge_removal(
         users = []
         for row in consumers:
             if entry_id in (row.get("uses") or []):
-                users.append(str(row.get("repository")))
+                users.append(consumer_label(row))
         if tier in (Tier.PREVIEW.value, Tier.INTERNAL.value):
             note = ""
             if users:
@@ -299,7 +301,7 @@ def load_evidence(
         verified = verified_on(row=row) or dt.date.min
         # A date in the future is as untrustworthy as an old one.
         if verified < cutoff or verified > today:
-            stale.append(str(row.get("repository")))
+            stale.append(consumer_label(row))
     return consumers, stale
 
 
@@ -378,7 +380,7 @@ def gate(
             stale=stale,
         )
     summary = f"{len(removed)} removal(s) against {base_ref}"
-    verdict.notices.append(f"{summary}; {len(consumers)} known consumer(s)")
+    verdict.notices.append(f"{summary}; {len(consumers)} consumer record(s)")
     return verdict
 
 
@@ -431,12 +433,17 @@ def deprecation_report(
         list_key="consumers",
     )
     lines = []
+    unit = (
+        "consumer record(s)"
+        if any("private-count" in r for r in consumers)
+        else "consumer(s)"
+    )
     for record in catalog.get("deprecations") or []:
         users: dict[str, list[str]] = {}
         for key in sorted(catalog_lib.deprecation_keys(record=record)):
             for repo in users_of(key=key, consumers=consumers):
                 users.setdefault(repo, []).append(entry_of(key))
-        state = "no known consumer" if not users else f"{len(users)} consumer(s)"
+        state = "no known consumer" if not users else f"{len(users)} {unit}"
         lines.append(
             f"{record['id']} (#{record['issue']}, since {record['since']}): {state}",
         )
@@ -447,7 +454,7 @@ def deprecation_report(
         floating = [p for p in pins if not re.fullmatch(r"[0-9a-f]{40}", p)]
         if floating:
             lines.append(
-                f"floating pin(s) in {row.get('repository')}: {', '.join(floating)}",
+                f"floating pin(s) in {consumer_label(row)}: {', '.join(floating)}",
             )
     return lines
 

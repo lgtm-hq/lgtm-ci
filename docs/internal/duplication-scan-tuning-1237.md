@@ -140,17 +140,16 @@ similar the raw text actually is.
 
 <!-- markdownlint-disable MD013 -->
 
-| Audit cluster                                                                                 |         Model | Lexical | Verdict                                                                      |
-| --------------------------------------------------------------------------------------------- | ------------: | ------: | ---------------------------------------------------------------------------- |
-| holy-grail `scripts/ci/fail-audit.sh` → `reusable-security-audit`                             | 1.000 (exact) |       — | Found; now **gated by size**, owned by the approved whole-workflow migration |
-| holy-grail `pr-labeler.yml` `label` vs turbo-themes `pr-labeler.yml` `label`                  |         0.000 |   0.706 | **Normalization gap** (plus runner drift)                                    |
-| podex-ops `scripts/install-tflint.sh` vs rustume-ops `scripts/ci/terraform/install-tflint.sh` |         0.000 |   1.000 | **Normalization gap**                                                        |
+| Audit cluster                                                                |         Model | Lexical | Verdict                                                                      |
+| ---------------------------------------------------------------------------- | ------------: | ------: | ---------------------------------------------------------------------------- |
+| holy-grail `scripts/ci/fail-audit.sh` → `reusable-security-audit`            | 1.000 (exact) |       — | Found; now **gated by size**, owned by the approved whole-workflow migration |
+| holy-grail `pr-labeler.yml` `label` vs turbo-themes `pr-labeler.yml` `label` |         0.000 |   0.706 | **Normalization gap** (plus runner drift)                                    |
+| TFLint installers in two private repositories                                |         0.000 |   1.000 | **Normalization gap**                                                        |
 
 <!-- markdownlint-enable MD013 -->
 
 - **tflint installer.** The two private copies differ only in comments and the
-  `mktemp` prefix (`podex-ops-tflint` / `rustume-ops-tflint`), a parameter-only
-  difference. The script uses `${1:-${TFLINT_VERSION:-0.64.0}}`-style default
+  `mktemp` prefix. The script uses `${1:-${TFLINT_VERSION:-0.64.0}}`-style default
   expansions, so `shell_opacity` returns `shell-expansion` and the whole script
   becomes an opaque marker hashed with the repository name. Opaque units can
   never match across repositories. It still matched in the 31 Oct audit, so a

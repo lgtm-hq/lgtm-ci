@@ -139,7 +139,8 @@ jobs:
         main=+refs/heads/main:refs/remotes/origin/main;
         if [ "$(git rev-parse --is-shallow-repository)" = true ];
         then git fetch --quiet --no-tags --unshallow origin "$main";
-        else git fetch --quiet --no-tags origin "$main"; fi
+        else git fetch --quiet --no-tags origin "$main"; fi;
+        python3 scripts/ci/catalog/consumer_privacy.py
       publish-validation-report: true
       comment-marker: support-catalog
     permissions:
