@@ -19,6 +19,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.132.0] - 2026-12-29
+
+### Added
+
+- **runners**: switch private repositories off Blacksmith before free minutes end
+  (#2107) (f002257)
+- **gate**: let repositories refuse a cancelled run that never started its jobs (#2096)
+  (4deea40)
+- **canary**: run the release fixtures one at a time on request (#2093) (a0989c0)
+
+### Changed
+
+- **test-python**: run the Python tests in parallel on 3.14 (#2106) (1d8c547)
+
+### Fixed
+
+- **release**: refuse wrong tags and report failed calculations and untagged releases
+  (#2108) (639ba32)
+- **docker**: never publish an image without checking the digest to sign (#2104)
+  (ddb5d86)
+- **test-shell**: never let a broken coverage report pass the shell coverage check
+  (#2100) (bbcb4ab)
+- **release**: hand over to a newer run when main moves during a release (#2101)
+  (cdeaf8a)
+- **coverage**: show the real branch coverage for Python projects (#2099) (21fe0aa)
+- **test-summary**: wait longer for test results GitHub lists but does not serve yet
+  (#2098) (5336215)
+- **python**: isolate Pipenv settings and remove its redirect file (#2092) (d319cad)
+
 ## [0.131.1] - 2026-12-29
 
 ### Changed
@@ -4331,7 +4360,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...HEAD
+[0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
 [0.131.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...v0.131.1
 [0.131.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.131.0
 [0.130.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.0...v0.130.1
