@@ -82,6 +82,14 @@ name: Reusable All Checks Gate
         required: false
         type: boolean
         default: false
+      cancelled-without-jobs:
+        description: >-
+          When a cancelled run recorded no unfinished job, supersede (default)
+          lets any non-skipped job in a newer run of the same workflow replace
+          it. Set fail to require a re-run of the cancelled run.
+        required: false
+        type: string
+        default: supersede
       fail-on-draft:
         description: >-
           Fail at once on draft PRs, so a draft's result (often all skipped)
@@ -764,6 +772,7 @@ jobs:
           POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           ALLOW_EMPTY: ${{ inputs.allow-empty }}
+          CANCELLED_WITHOUT_JOBS: ${{ inputs.cancelled-without-jobs }}
           FAIL_ON_DRAFT: ${{ inputs.fail-on-draft }}
           PR_DRAFT: ${{ github.event.pull_request.draft || false }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/all-checks-gate.sh

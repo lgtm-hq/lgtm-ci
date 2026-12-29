@@ -13,19 +13,31 @@ concluded `success`, `skipped` or `neutral`:
 - **Workflow runs** for the commit: a run that is not completed keeps the
   gate waiting (this covers jobs still waiting on `needs:`, which have no
   check run yet). A run that concluded `failure`, `cancelled`, `timed_out`,
-  `startup_failure` or `action_required` fails the gate. A cancelled run
-  counts as superseded (concurrency) and is dropped with its check runs
-  only when newer runs of the same workflow file did its work: they have at
-  least one check run that is not skipped, and every job the cancelled run
-  left unfinished has such a check run in a newer run. Any other older run
-  still counts, so a later run (say on `labeled`) that skips the real jobs
-  can hide neither an earlier failure nor an earlier cancellation. To clear
-  a run that failed only on infrastructure, re-run that run
+  `startup_failure` or `action_required` fails the gate. Newer runs of the
+  same workflow file can supersede a cancelled run and its checks. They
+  must have at least one non-skipped check and a non-skipped check for
+  each job the cancelled run left unfinished. Failed checks still count.
+
+  With the default `cancelled-without-jobs: supersede`, **the gate can pass
+  even if the tests never ran**. If the cancelled run recorded no unfinished
+  job, a newer run that only synced labels can clear it, even if it skipped
+  the tests. This includes a run cancelled before any job started or after
+  only a successful setup job.
+
+  Set `cancelled-without-jobs: fail` to keep those cancellations red, even
+  for a cancelled duplicate of a healthy run. Only the latest attempt of the
+  cancelled run counts, and jobs matched by `ignore-checks` do not. Re-run
+  the cancelled run itself with `gh run rerun <run-id>` using the ID in the
+  gate log or summary. If the gate already finished, refresh it as described
+  below.
+
+  To clear a run that failed only on infrastructure, re-run that run
   (`gh run rerun <run-id> --failed`): the re-run keeps the run ID and its
   latest attempt is what counts, while a new run of the same workflow does
   not replace the failed one. The external consumer canary prints this
   command when its result is inconclusive
   ([workflow contract](../contract/external-verification.md#the-canary)).
+
 - **Check runs** from every app: anything other than `success`, `skipped`
   or `neutral` (`failure`, `cancelled`, `timed_out`, `action_required`,
   `stale`, `startup_failure`, or no conclusion) fails the gate. Actions check runs are
@@ -83,15 +95,16 @@ jobs:
       statuses: read
 ```
 
-| Input                   | Purpose                                               |
-| ----------------------- | ----------------------------------------------------- |
-| `timeout-minutes`       | Job timeout; the wait gives up 3 minutes earlier      |
-| `settle-seconds`        | Quiet period before the verdict                       |
-| `poll-interval-seconds` | Seconds between API polls                             |
-| `ignore-checks`         | Regex (jq) of check, status or workflow names to skip |
-| `allow-empty`           | Pass when no other check exists                       |
-| `fail-on-draft`         | Fail draft PRs at once instead of gating them         |
-| `head-sha`              | Override the gated commit                             |
+| Input                    | Purpose                                                             |
+| ------------------------ | ------------------------------------------------------------------- |
+| `timeout-minutes`        | Job timeout; the wait gives up 3 minutes earlier                    |
+| `settle-seconds`         | Quiet period before the verdict                                     |
+| `poll-interval-seconds`  | Seconds between API polls                                           |
+| `ignore-checks`          | Regex (jq) of check, status or workflow names to skip               |
+| `allow-empty`            | Pass when no other check exists                                     |
+| `cancelled-without-jobs` | `supersede` (default) or `fail` when no unfinished job was recorded |
+| `fail-on-draft`          | Fail draft PRs at once instead of gating them                       |
+| `head-sha`               | Override the gated commit                                           |
 
 Choose `timeout-minutes` above the longest dependency path plus setup, queue,
 settle time and the three-minute reporting margin. A caller with a 120-minute
