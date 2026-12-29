@@ -15,6 +15,9 @@ setup() {
 	save_path
 	export PROJECT_ROOT
 	export SCRIPT
+	export HOME="$BATS_TEST_TMPDIR"
+	export NPM_CONFIG_USERCONFIG="$HOME/.npmrc"
+	export DOWNLOAD_ATTEMPTS=2
 	export CALLS="${BATS_TEST_TMPDIR}/npm_calls.log"
 	: >"$CALLS"
 	# Deterministic and instant: no real sleeping in tests.
@@ -38,6 +41,9 @@ make_npm_mock() {
 	local case_body="$1"
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
 	mkdir -p "$mock_bin"
+	cp "$PROJECT_ROOT/tests/fixtures/npm-set/fake-registry.sh" "$mock_bin/curl"
+	printf '#!/usr/bin/env bash\nexit 0\n' >"$mock_bin/sleep"
+	chmod +x "$mock_bin/curl" "$mock_bin/sleep"
 	cat >"${mock_bin}/npm" <<NPMMOCK
 #!/usr/bin/env bash
 echo "npm [\$PWD] \$*" >> '${CALLS}'
@@ -88,7 +94,7 @@ export -f not_published_reply
 	refute_output --partial "Skipping"
 	# No registry read of any kind: not the pre-check, not dist-tag, not the
 	# post-publish integrity lookup (the mock's journal is the proof).
-	run grep -c "] view\|] dist-tag" "$CALLS"
+	run grep -Ec "] view|] dist-tag|^GET " "$CALLS"
 	assert_output 0
 	# Without a registry read the recorded integrity is null, never a guess,
 	# and a rehearsal is reported as dry-run, never as published.
@@ -445,4 +451,159 @@ export -f not_published_reply
 	assert_success
 	refute_output --partial "restored executable mode"
 	[[ -x "$PACKAGES_DIR/platform-a/bin/tool" ]]
+}
+
+@test "publish-set: wait for all platform downloads before the meta publish" {
+	export LIVE=1 ORDER="platform-a platform-b platform-c meta" FAULT=late
+	mkdir "$PACKAGES_DIR/platform-c"
+	printf '{"name":"@lgtm-hq/pkg-platform-c","version":"1.2.3"}\n' >"$PACKAGES_DIR/platform-c/package.json"
+	make_npm_mock '
+			*view*) exit 1;;
+			*publish*) echo "https://search.sigstore.dev/?logIndex=130";;
+	'
+	run bash "$SCRIPT"
+	assert_success
+	run awk '
+		/platform-a\] publish/ {a=NR}
+		/platform-b\] publish/ {b=NR}
+		/platform-c\] publish/ {c=NR}
+		/^GET .*platform-c.*tgz/ {lc=NR; nc++}
+		/^GET .*platform-a.*tgz/ {la=NR; na++}
+		/^GET .*platform-b.*tgz/ {lb=NR; nb++}
+		/\/meta\] publish/ {last=NR}
+		END {exit !(a && a<b && b<c && c<lb && lb<lc && lc<la && la<last && na==2 && nb==1 && nc==1)}
+	' "$CALLS"
+	assert_success
+}
+
+@test "publish-set: a missing tarball keeps the previous launcher and reports partial results" {
+	export LIVE=1 ORDER="platform-a,meta" FAULT=missing GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
+	make_npm_mock '
+			*view*) exit 1;;
+			*publish*) echo "https://search.sigstore.dev/?logIndex=130";;
+	'
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "@lgtm-hq/pkg-platform-a@1.2.3"
+	assert_output --partial "2 attempts"
+	assert_output --partial "logIndex=130"
+	assert_output --partial "tarball HTTP 404"
+	assert_output --partial "::error::"
+	run grep -F 'meta] publish' "$CALLS"
+	assert_failure
+	run grep -F '"status":"published"' "$GITHUB_OUTPUT"
+	assert_success
+}
+
+@test "publish-set: skip and conflict paths cannot bypass the platform check" {
+	export LIVE=1 ORDER='["platform-a","meta"]'
+	make_npm_mock '
+			*version*) if [[ "$MODE" == skip ]]; then exit 0; fi; exit 1;;
+			*publish*) echo EPUBLISHCONFLICT; exit 1;;
+			*dist-tag*) echo "latest: 1.2.3";;
+			*view*) exit 1;;
+	'
+	for MODE in skip conflict; do
+		export MODE
+		for FAULT in redirect foreign corrupt transport; do
+			export FAULT
+			: >"$CALLS"
+			run bash "$SCRIPT"
+			assert_failure
+			case "$FAULT" in
+			redirect) assert_output --partial "tarball HTTP 302" ;;
+			foreign) assert_output --partial "missing or mismatched installer metadata" ;;
+			corrupt) assert_output --partial "tarball integrity mismatch" ;;
+			transport) assert_output --partial "tarball curl exit 28" ;;
+			esac
+			assert_output --partial "was not checked for @lgtm-hq/pkg-platform-a@1.2.3"
+			run grep -E 'example.invalid|meta\] publish|@lgtm-hq/pkg(@| )' "$CALLS"
+			assert_failure
+		done
+	done
+}
+
+@test "publish-set: a restricted set never requests public registry downloads" {
+	export LIVE=1 ORDER="platform-a meta" ACCESS=restricted PROVENANCE=0
+	make_npm_mock '
+			*view*) exit 1;;
+			*publish*) exit 0;;
+	'
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c '^GET ' "$CALLS"
+	assert_output 0
+}
+
+@test "publish-set: after a conflict wait for propagation before reconciling tags" {
+	export LIVE=1 ORDER="platform-a meta" FAULT=delayed
+	make_npm_mock '
+			*view*) exit 1;;
+			*publish*) if [[ "$PWD" == */platform-a ]]; then echo EPUBLISHCONFLICT; exit 1; fi; exit 0;;
+			*dist-tag\ ls*) echo "latest: 1.2.3";;
+	'
+	run bash "$SCRIPT"
+	assert_success
+	refute_output --partial "was not checked for"
+	run awk '
+		/^GET .*platform-a$/ {metadata++}
+		/^GET .*tgz/ {download=NR}
+		/dist-tag ls/ {tag=NR}
+		/dist-tag add/ {writes++}
+		/meta\] publish/ {launcher=NR}
+		END {exit !(metadata==2 && download && download<tag && tag<launcher && !writes)}
+	' "$CALLS"
+	assert_success
+}
+
+@test "publish-set: single live package makes no download requests" {
+	export LIVE=1 ORDER=meta
+	make_npm_mock '
+			*view*) exit 1;;
+			*publish*) exit 0;;
+	'
+	run bash "$SCRIPT"
+	assert_success
+	run grep -c '^GET ' "$CALLS"
+	assert_output 0
+}
+
+@test "publish-set: deadline during backoff cannot start or count another round" {
+	export FAULT=missing DOWNLOAD_ATTEMPTS=45
+	make_npm_mock '*) exit 99;;'
+	# Simulate time passing in the child shell without a real 20-minute wait.
+	run bash -c '
+		sleep() { SECONDS=$((SECONDS + 1200)); }
+		source "$1" "@lgtm-hq/pkg-platform-a" "1.2.3" "130"
+	' _ "${SCRIPT%/*}/wait-for-downloads.sh"
+	assert_failure
+	assert_output --partial "1 attempt"
+	assert_output --partial "tarball HTTP 404"
+	run grep -c '^GET ' "$CALLS"
+	assert_output 2
+}
+
+@test "publish-set: download check uses the registry version for accepted spellings" {
+	make_npm_mock '*) exit 99;;'
+	for version in 1.2.3+build.1 v1.2.3 =1.2.3 =v1.2.3 " 1.2.3 "; do
+		run bash "${SCRIPT%/*}/wait-for-downloads.sh" "@lgtm-hq/pkg-platform-a" "$version" ""
+		assert_success
+	done
+	run grep -c 'pkg-platform-a-1.2.3.tgz' "$CALLS"
+	assert_output 5
+}
+
+@test "publish-set: a later publish failure reports earlier unchecked platform tags" {
+	export LIVE=1 ORDER="platform-a platform-b meta"
+	make_npm_mock '
+			*view*platform-a*version*) exit 0;;
+			*view*) exit 1;;
+			*publish*) echo E403; exit 1;;
+	'
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "E403"
+	assert_output --partial "was not checked for @lgtm-hq/pkg-platform-a@1.2.3"
+	run grep -E 'dist-tag|meta\] publish|^GET ' "$CALLS"
+	assert_failure
 }

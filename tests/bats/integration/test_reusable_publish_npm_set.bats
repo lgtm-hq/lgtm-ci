@@ -171,9 +171,13 @@ output_value() {
 	assert_output "30"
 	run input_default propagation-delay
 	assert_output "30"
-	# The job timeout leaves room for the fifteen-minute wait on top of the publish.
+	# The publisher checks the ordered downloads before the final package.
+	run step_block "Publish package set"
+	assert_output --partial "scripts/ci/actions/npm/publish-set.sh"
+	assert_line '          ORDER: ${{ inputs.order }}'
+	assert_line '          ACCESS: ${{ inputs.access }}'
 	run input_default timeout-minutes
-	assert_output "30"
+	assert_output "55"
 }
 
 @test "reusable-publish-npm-set: verify-artifacts receives the order so it can enumerate packed files" {

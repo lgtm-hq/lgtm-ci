@@ -2,12 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Publish an ordered set of npm packages with idempotent re-runs.
 #
-# Ported byte-for-byte from the audited py-lintro implementation
-# (scripts/ci/npm/publish_packages.sh, as corrected by py-lintro#2637), with
-# the lintro package list and binary staging removed: the reusable starts at
-# "a directory of ready-to-pack packages" (one subdirectory per package), so
-# this script knows nothing about what it is publishing. See
-# reusable-publish-npm-set.yml for the consumer contract.
+# See reusable-publish-npm-set.yml for the package layout and caller contract.
+# A live public set checks all preceding downloads before the last package.
 #
 # Resilience (#1682 class): each publish is wrapped in bounded exponential
 # backoff that retries ONLY transient Sigstore/registry failures (notably the
@@ -42,6 +38,7 @@
 #   MAX_ATTEMPTS       Max attempts per publish/reconcile on transient errors (default 3)
 #   RETRY_DELAY        Base backoff seconds; doubles each retry (default 5)
 #   MAX_DELAY          Backoff ceiling seconds (default 60)
+#   DOWNLOAD_ATTEMPTS  Max platform download checks within 20 minutes (default 45)
 #   GITHUB_OUTPUT      Workflow output file: published=<json>, dist_tag_drift=<bool>
 #                      (status per package: published | skipped | dry-run)
 #   GITHUB_STEP_SUMMARY  Drift lines appended when set
@@ -65,6 +62,10 @@ MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 RETRY_DELAY="${RETRY_DELAY:-5}"
 MAX_DELAY="${MAX_DELAY:-60}"
 NPM="${NPM_CMD:-npm}"
+if [[ -n "${DOWNLOAD_ATTEMPTS:-}" && ! "$DOWNLOAD_ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
+	echo "ERROR: DOWNLOAD_ATTEMPTS must be a positive integer" >&2
+	exit 1
+fi
 
 if [[ -z "$DIST_TAG" ]]; then
 	echo "ERROR: DIST_TAG must be non-empty (use 'latest' for normal releases)" >&2
@@ -333,11 +334,14 @@ publish_one() {
 	local delay="$RETRY_DELAY"
 	local output rc
 	while :; do
-		echo "==> Publishing $pkg (attempt $attempt/$MAX_ATTEMPTS)"
+		echo "==> Publishing $pkg (attempt $attempt/$MAX_ATTEMPTS) at $(date -u +%FT%TZ)"
 		# Re-run the identical signed publish each attempt (provenance intact).
 		# Capture combined output so we can both echo it and classify the error.
 		output="$( (cd "$pkg_dir" && "$NPM" publish --access "$ACCESS" $provenance_flag $dryrun_flag --tag "$DIST_TAG") 2>&1)" && rc=0 || rc=$?
 		printf '%s\n' "$output"
+		if [[ "$output" =~ logIndex=([0-9]+) ]]; then
+			log_index="${BASH_REMATCH[1]}"
+		fi
 		if [[ "$rc" -eq 0 ]]; then
 			return 0
 		fi
@@ -349,7 +353,7 @@ publish_one() {
 			# reconcile_dist_tag). Dry-runs never mutate the registry, so they
 			# skip reconciliation.
 			if [[ "$LIVE" == "1" ]]; then
-				reconcile_dist_tag "$(package_field "$pkg_dir" name)" "$(package_field "$pkg_dir" version)" || true
+				reconcile_existing
 			fi
 			return 0
 		fi
@@ -396,7 +400,30 @@ finish_package() {
 	else
 		integrity_json="null"
 	fi
+	if [[ "$platform" == 1 ]]; then
+		downloads+=("$name" "$version" "$log_index")
+	fi
 	RESULT_JSON+=("$(printf '{"name":"%s","version":"%s","status":"%s","integrity":%s}' "$name" "$version" "$status" "$integrity_json")")
+}
+
+# Defer platform tag reads until the registry serves the version. An early
+# read after EPUBLISHCONFLICT can otherwise trigger a needless tag write.
+declare -a pending_tags=() downloads=()
+# A later platform can fail before the download check even starts.
+warn_unchecked_tags() {
+	local i
+	for ((i = 0; i < ${#pending_tags[@]}; i += 2)); do
+		github_annotation "::warning::Tag '$DIST_TAG' was not checked for ${pending_tags[i]}@${pending_tags[i + 1]}."
+	done
+}
+trap warn_unchecked_tags EXIT
+
+reconcile_existing() {
+	if [[ "$platform" == 1 ]]; then
+		pending_tags+=("$pkg_name" "$pkg_version")
+	else
+		reconcile_dist_tag "$pkg_name" "$pkg_version" || true
+	fi
 }
 
 if [[ "$PROVENANCE" != "0" ]]; then
@@ -424,8 +451,30 @@ if [[ -z "$ORDERED_PACKAGES" ]]; then
 	exit 1
 fi
 
+# Count nonempty entries just as the loop does, including JSON orders.
+remaining=$(grep -c . <<<"$ORDERED_PACKAGES")
+download_failed=0
 while IFS= read -r pkg; do
 	[[ -n "$pkg" ]] || continue
+	remaining=$((remaining - 1))
+	platform=0
+	log_index=""
+	if [[ "$LIVE" == 1 && "$ACCESS" == public ]]; then
+		if ((remaining)); then
+			platform=1
+		elif ((${#downloads[@]})); then
+			# Check before even looking up the final version: a rerun can
+			# make it current via tag reconciliation without a publish.
+			if ! bash "$(dirname "${BASH_SOURCE[0]}")/wait-for-downloads.sh" "${downloads[@]}"; then
+				download_failed=1
+				break
+			fi
+			for ((i = 0; i < ${#pending_tags[@]}; i += 2)); do
+				reconcile_dist_tag "${pending_tags[i]}" "${pending_tags[i + 1]}" || true
+			done
+			pending_tags=()
+		fi
+	fi
 	if [[ "$pkg" == "." ]]; then
 		pkg_dir="$PACKAGES_DIR"
 	else
@@ -458,7 +507,7 @@ while IFS= read -r pkg; do
 			# requested; reconcile it. A failed reconcile is recorded as drift
 			# and the run exits non-zero after the loop, so the remaining
 			# packages still publish (see reconcile_dist_tag).
-			reconcile_dist_tag "$pkg_name" "$pkg_version" || true
+			reconcile_existing
 			finish_package "$pkg" "skipped"
 			continue
 		elif ! grep -qiE 'E404|404 Not Found|is not in this registry' <<<"$view_err"; then
@@ -498,6 +547,9 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 			echo "dist_tag_drift=false"
 		fi
 	} >>"${GITHUB_OUTPUT}"
+fi
+if [[ "$download_failed" == 1 ]]; then
+	exit 1
 fi
 if [[ "$dist_tag_drift" -eq 1 ]]; then
 	echo "ERROR: npm publish step complete, but dist-tag drift remains (see the warnings above); failing the run." >&2

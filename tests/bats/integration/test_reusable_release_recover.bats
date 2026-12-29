@@ -196,6 +196,8 @@ contents: read"
 	# The resume is always live and inherits the #965 inputs.
 	run job_block resume-npm "$RESUME"
 	assert_line '          LIVE: "1"'
+	assert_line '          ORDER: ${{ inputs.npm-order }}'
+	assert_line '    timeout-minutes: 55'
 	assert_line "          ALLOWED_ENTRY_WORKFLOWS: \${{ inputs.npm-entry-workflows }}"
 	assert_line "          ACCESS: \${{ inputs.npm-access }}"
 	assert_line "          RUNNER_ENVIRONMENT: \${{ runner.environment }}"

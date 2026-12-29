@@ -343,9 +343,9 @@ jobs:
       inputs.npm-order != '' &&
       contains(fromJSON(inputs.missing), 'npm')
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
-    # Publish plus the post-publish propagation wait (up to fifteen minutes)
-    # and attestation retry (up to five).
-    timeout-minutes: 35
+    # Reserve 20 minutes for platform downloads, 15 for post-publish
+    # propagation, five for attestations and 15 for setup and publishing.
+    timeout-minutes: 55
     environment: npm # the caller's approval gate, same as the tag path
     permissions:
       contents: read

@@ -116,7 +116,7 @@ publish gate `entry-workflows`, `checksums-file`, `files-to-verify` (default
 '[]'), `signer-repo`, `signer-workflow`; `post-publish-verify` (default
 true), `propagation-attempts` (default 30), `propagation-delay` (default 30),
 `smoke-command`; `node-version` (default '24'), `environment`, `job-name`
-(default 'Publish npm package set'), `timeout-minutes` (default 30),
+(default 'Publish npm package set'), `timeout-minutes` (default 55),
 `runner-image`; and the shared `tooling-ref`, `tooling-ref-allow-divergence`
 and egress inputs (`egress-policy`, `egress-preset` default 'npm-publish',
 `allowed-endpoints`, `allowed-endpoints-mode`).

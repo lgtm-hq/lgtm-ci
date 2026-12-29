@@ -5,14 +5,27 @@
 ## npm package set (ordered, idempotent, verified)
 
 `reusable-publish-npm-set.yml` publishes a **set** of npm packages under npm
-trusted publishing (OIDC): platform packages first, meta package last, so
-consumers never resolve a meta-package whose optional dependencies are
-missing. It ports the audited py-lintro publish loop, including the
-read-before-write dist-tag reconcile (#2631 semantics): a live re-run skips
+trusted publishing (OIDC). List platform packages first and the launcher
+last. A live public publish checks that each preceding package can be
+downloaded before publishing or retagging the launcher. A live re-run skips
 already-published packages, reconciles their dist-tag without writing when
 the registry already matches, and records (rather than aborts on) OIDC
 dist-tag drift so the remaining packages still publish before the run goes
 red.
+
+The publisher and recovery job share a 20-minute window across platform
+packages. The runner reads the same version metadata an installer uses,
+downloads the exact tarball and checks its SHA-512 integrity. A successful
+probe confirms availability from that runner only. If any download stays
+unavailable, the job reports the package, elapsed time, attempts and
+transparency log index when available, and leaves the launcher untouched.
+Retry the same set after propagation. Single-package, restricted and dry-run
+publishes skip this check.
+
+If you set `timeout-minutes: 30`, remove that override to use the new
+55-minute default or allow for both waits explicitly. A shorter timeout
+can cancel the job during verification. The download check runs even if
+post-publish verification is disabled.
 
 The step order is the contract, asserted by the wiring test:
 
