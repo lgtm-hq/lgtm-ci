@@ -35,15 +35,38 @@ image_repository() {
 registry_reason() {
 	local text
 	text="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <"$1")"
+	# The first match wins: faults on the runner, then exact causes, then the
+	# general words that many different errors share.
 	case "$text" in
-	*"no basic auth"* | *unauthorized* | *"authentication required"* | *"incorrect username"*)
-		echo "The registry did not accept the login."
+	*"error getting credentials"* | *"executable file not found"* | *"credential helper"*)
+		echo "Docker on the runner could not read its login (credential helper)."
 		;;
-	*denied* | *forbidden* | *"expected scopes"* | *"insufficient_scope"*)
-		echo "The registry denied access. The token may lack a scope or the right to this image."
+	*"tag does not exist"* | *"image does not exist locally"* | *"no such image"*)
+		echo "The image is missing on the runner, so there was nothing to push."
+		;;
+	*"token has expired"* | *"token is expired"*)
+		echo "The registry login has expired."
+		;;
+	*immutable* | *"cannot be overwritten"* | *"already exists and"*)
+		echo "The registry does not allow this tag to be replaced."
+		;;
+	*"too large"* | *"413 "*)
+		echo "The registry, or a proxy in front of it, refused an upload of this size."
+		;;
+	*quota* | *"exceed the configured"* | *"no space left"*)
+		echo "The registry's storage limit was reached."
 		;;
 	*toomanyrequests* | *"too many requests"* | *"rate limit"*)
 		echo "The registry's rate limit was reached."
+		;;
+	*"insufficient scope"* | *insufficient_scope* | *"expected scopes"* | *"insufficient permission"*)
+		echo "The registry denied access. The token lacks a scope for this image."
+		;;
+	*"no basic auth"* | *unauthorized* | *"authentication required"* | *"incorrect username"*)
+		echo "The registry did not accept the login."
+		;;
+	*denied* | *forbidden*)
+		echo "The registry denied access to this image."
 		;;
 	*"manifest unknown"* | *"name unknown"* | *"not found"* | *"does not exist"*)
 		echo "The registry does not know this image or tag."
@@ -54,13 +77,13 @@ registry_reason() {
 	*timeout* | *"timed out"* | *"deadline exceeded"*)
 		echo "The registry did not answer in time."
 		;;
-	*"no such host"* | *"connection refused"* | *"connection reset"* | *"dial tcp"* | *eof*)
+	*"no such host"* | *"connection refused"* | *"connection reset"* | *"dial tcp"* | *": eof" | *": eof"$'\n'* | *"unexpected eof"*)
 		echo "The registry could not be reached."
 		;;
 	*"internal server error"* | *"bad gateway"* | *"service unavailable"* | *unavailable*)
 		echo "The registry reported a server error."
 		;;
-	*) echo "The registry gave no known reason; see the log lines above." ;;
+	*) echo "The registry gave no known reason. The job log shows the lines that are safe to show." ;;
 	esac
 }
 
@@ -69,7 +92,8 @@ registry_reason() {
 # URL, and no line can act as a workflow command.
 registry_log() {
 	LC_ALL=C tr -cd '\11\12\40-\176' <"$1" | LC_ALL=C awk '
-		NR > 12 { exit }
+		# Read on after the limit: closing the pipe early would fail the step.
+		NR > 12 { next }
 		{
 			gsub(/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^[:space:]]*/, "[URL]")
 			test = tolower($0)

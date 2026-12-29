@@ -205,7 +205,17 @@ EOF
 		run registry_reason "$BATS_TEST_TMPDIR/err"
 		assert_output --partial "$want"
 	done <<'EOF'
-denied: permission_denied: The token provided does not match expected scopes.|denied access
+denied: permission_denied: The token provided does not match expected scopes.|lacks a scope
+unauthorized: access token has insufficient scopes|lacks a scope
+denied: requested access to the resource is denied|denied access to this image
+denied: Your authorization token has expired. Reauthenticate and try again.|login has expired
+error getting credentials - err: exec: "docker-credential-x": executable file not found in $PATH, out: ``|credential helper
+tag does not exist: ghcr.io/org/app:v1|missing on the runner
+tag invalid: The image tag 'v1' already exists in the 'auth-service' repository and cannot be overwritten because the tag is immutable.|tag to be replaced
+error parsing HTTP 413 response body: <body bgcolor="white"> 413 Request Entity Too Large|upload of this size
+denied: adding 1.2 GiB of storage resource, which when updated to current usage will exceed the configured upper limit of 1.0 GiB.|storage limit
+manifest for registry.example/geofence:v1 went away|no known reason
+failed to copy: unexpected EOF|could not be reached
 no basic auth credentials|did not accept the login
 unauthorized: authentication required|did not accept the login
 toomanyrequests: You have reached your pull rate limit|rate limit
@@ -244,4 +254,11 @@ EOF
 	assert_line "manifest unknown: ghcr.io/org/app:sha-$commit"
 	assert_line "unexpected digest $VALID_DIGEST"
 	assert_line "Only the available single-platform image was pushed"
+}
+
+@test "registry_log: very long registry output does not fail the step" {
+	run bash -euo pipefail -c 'source "$1"; awk "BEGIN { for (i = 0; i < 60000; i++) print \"layer line\" }" >"$2"; registry_log "$2"' _ \
+		"${SCRIPT%/*}/push-lib.sh" "$BATS_TEST_TMPDIR/err"
+	assert_success
+	assert_equal "${#lines[@]}" 12
 }

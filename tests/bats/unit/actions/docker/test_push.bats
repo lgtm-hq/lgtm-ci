@@ -133,7 +133,7 @@ EOF
 	assert_failure
 	assert_output --partial "100733866dd2: Preparing"
 	assert_output --partial "denied: requested access"
-	assert_output --partial "The registry denied access."
+	assert_output --partial "The registry denied access to this image."
 	refute_output --partial $'\n::error::fake'
 	refute_output --partial "leaked"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
