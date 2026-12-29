@@ -208,14 +208,14 @@ measured.
 
 ### Release note for Python branch coverage (#1719)
 
-The **Branches** cell in the coverage comment now shows the branch rate.
-In the example with 14 of 20 branches covered, it changes from 87% to 70%.
+The **Branches** cell in the coverage comment now shows the branch rate. In
+the example with 14 of 20 branches covered, it changes from 87% to 70%.
 Without branch data it changes from 87% to `n/a`, and pytest results omit
 `coverage.branches`. The badge and combined coverage floor still use
 `totals.percent_covered`.
 
-Callers that set `coverage-threshold-branches` in the Python test workflow
-or `threshold-branches` in the coverage workflow or action can now meet a
+Callers that set `coverage-threshold-branches` in the Python test workflow or
+`threshold-branches` in the coverage workflow or action can now meet a
 threshold previously reported as unavailable. The standalone comment also
 checks its branch target (70% by default) against the branch rate, so a
 previous pass can become a failure or vice versa. Without branch data it no
@@ -223,15 +223,17 @@ longer checks that target; it used to compare the overall percentage with it.
 A report without branch data still fails an explicitly enforced branch
 threshold.
 
-The `branches-coverage` output of the coverage action, and with it the branch
-value in `results.v1`, was always `0` for coverage.py JSON. It is now the
-branch rate, or `n/a` without branch data.
+The `branches-coverage` output of the coverage action was always `0` for
+coverage.py JSON. It is now the branch rate, or `n/a` without branch data.
+`results.v1` holds the branch rate too, and leaves `coverage.branches` out
+when there is none.
 
 The readers use `totals.percent_branches_covered`, then the legacy
-`totals.percent_covered_branches`. If neither is present, they calculate
-`100 * covered_branches / num_branches`. Code without any branch counts as
-100%, as in coverage.py 7.18. Unreadable percentages, percentages that contradict the counts, and counts without
-a usable rate make the report unreadable.
+`totals.percent_covered_branches`. If neither is present, they divide
+`covered_branches` by `num_branches`. Code without any branch counts as 100%,
+as in coverage.py 7.18. Unreadable percentages, counts that contradict each
+other or the percentage, and counts without a usable rate make the report
+unreadable.
 
 ## generate-coverage-badge
 

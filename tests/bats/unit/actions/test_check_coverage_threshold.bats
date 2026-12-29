@@ -175,6 +175,9 @@ SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary-distinct
 		'"num_branches":0,"covered_branches":0,"percent_branches_covered":40' \
 		'"num_branches":0,"covered_branches":0,"missing_branches":2' \
 		'"num_branches":10,"covered_branches":9,"missing_branches":9' \
+		'"num_branches":10,"covered_branches":10,"missing_branches":0,"num_partial_branches":3' \
+		'"missing_branches":2,"percent_branches_covered":100' \
+		'"num_partial_branches":2,"percent_covered_branches":100' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":null,"percent_covered_branches":50' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":90' \
 		'"num_branches":2,"covered_branches":1,"percent_branches_covered":50,"percent_covered_branches":90'; do
