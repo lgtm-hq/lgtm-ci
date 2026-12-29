@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.132.1] - 2026-12-29
+
+### Fixed
+
+- close the gaps found in the review of 29 December (#2114) (fc54adc)
+- **docker**: check out the caller repository in the per-platform health job (#2111)
+  (942ed4c)
+- **gate**: refuse a cancelled run that never started its jobs in this repository
+  (#2109) (8c94f07)
+
 ## [0.132.0] - 2026-12-29
 
 ### Added
@@ -4360,7 +4370,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.1...HEAD
+[0.132.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.132.1
 [0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
 [0.131.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...v0.131.1
 [0.131.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.131.0
