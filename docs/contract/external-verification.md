@@ -296,8 +296,8 @@ the canary like any inconclusive gate: it is never a pass.
 
 ## Tool-pin releases merge themselves (#1946)
 
-Every lgtm-ci version PR carries the `needs-external-canary` label, so the
-canary runs the full fixture set on it. A full run in which at least one gate
+The canary runs the full fixture set on every lgtm-ci version PR
+([when it runs](canary-recovery.md)). A full run in which at least one gate
 passed and none failed ends with one notice, `external canary verdict: pass
 <sha>`. A skipped run, a run whose failures the `canary-informational` label
 waived, and a run where every gate was `not_applicable` never emit it.
@@ -308,7 +308,9 @@ Its read-only check passes only when all of these hold:
 
 - GitHub reports the version PR `clean`, and it is the release bot's one open
   version PR into the default branch.
-- The latest canary run for its head carries the pass verdict for that head.
+- The latest canary run for its head carries the pass verdict for that head. Runs
+  whose jobs were all skipped (a label the canary ignores) are passed over; they
+  never count as a pass.
 - The PR is exactly one commit on the default branch's **current** tip: a
   GitHub-verified release-bot commit touching only `CHANGELOG.md`.
 - Every commit on the default branch since the latest tag is the merge of one

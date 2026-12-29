@@ -45,7 +45,7 @@ def _group(evaluator: ModuleType, context: dict[str, Any]) -> str:
                 "github.event.action": "labeled",
                 "github.event.label.name": "needs-external-canary",
             },
-            True,
+            True,  # Shares the lane so a push still cancels it, but only waits.
         ),
         (
             {
@@ -123,10 +123,146 @@ def test_dispatch_never_joins_a_pr_group(
     )
 
 
-def test_canary_group_still_cancels_in_progress() -> None:
-    """Superseded PR heads still cancel; only the group key changed."""
+VERSION_PULL = {
+    "github.event.pull_request.head.ref": "release/v1.2.3",
+    "github.event.pull_request.user.login": "lgtm-release-bot[bot]",
+}
+FORK = {
+    "github.event.pull_request.head.repo.fork": True,
+    "github.event.pull_request.head.repo.full_name": "outsider/lgtm-ci",
+}
+OTHER_AUTHOR = VERSION_PULL | {"github.event.pull_request.user.login": "someone"}
+FORCE, WAIVE = "needs-external-canary", "canary-informational"
+
+
+def _pull(changes: dict[str, Any], action: str, label: str | None) -> dict[str, Any]:
+    """Build the context of a pull request event, as run 101.
+
+    Args:
+        changes: Pull request fields that differ from an ordinary branch.
+        action: Event activity type.
+        label: Label of a ``labeled`` event.
+
+    Returns:
+        Flat GitHub event bindings.
+    """
+    return {
+        "github.event_name": "pull_request",
+        "github.repository": "lgtm-hq/lgtm-ci",
+        "github.run_id": "101",
+        "github.event.action": action,
+        "github.event.label.name": label,
+        "github.event.pull_request.number": 42,
+        "github.event.pull_request.head.ref": "fix/thing",
+        "github.event.pull_request.head.repo.fork": False,
+        "github.event.pull_request.head.repo.full_name": "lgtm-hq/lgtm-ci",
+        "github.event.pull_request.user.login": "someone",
+    } | changes
+
+
+@pytest.mark.parametrize(
+    ("pull", "action", "label", "expected"),
+    [
+        ({}, "opened", None, (True, True)),
+        ({}, "synchronize", None, (True, True)),
+        ({}, "reopened", None, (True, True)),
+        ({}, "ready_for_review", None, (True, True)),
+        ({}, "labeled", "documentation", (False, None)),
+        ({}, "labeled", FORCE, (True, False)),
+        ({}, "labeled", WAIVE, (True, True)),
+        (VERSION_PULL, "opened", None, (True, True)),
+        (VERSION_PULL, "synchronize", None, (True, True)),
+        (VERSION_PULL, "labeled", "release-bump", (False, None)),
+        (VERSION_PULL, "labeled", FORCE, (False, None)),
+        (VERSION_PULL, "labeled", WAIVE, (True, True)),
+        (OTHER_AUTHOR, "labeled", FORCE, (True, False)),
+        (FORK, "opened", None, (False, None)),
+        (FORK, "labeled", FORCE, (False, None)),
+        (VERSION_PULL | FORK, "opened", None, (False, None)),
+    ],
+)
+def test_each_event_decides_waits_or_skips(
+    load_script: Callable[[str], ModuleType],
+    pull: dict[str, Any],
+    action: str,
+    label: str | None,
+    expected: tuple[bool, bool | None],
+) -> None:
+    """A run without work is skipped in a lane of its own (#1339).
+
+    ``expected`` says whether the decide job runs, and whether the run stops the
+    canary in progress on the pull request; None means that they share no lane.
+    """
+    decides, cancels = expected
+    evaluator = load_script("tests/helpers/gha_expr.py")
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    assert_that(workflow["concurrency"]["cancel-in-progress"]).is_true()
+    context = _pull(pull, action, label)
+
+    running = evaluator.evaluate(workflow["jobs"]["decide"]["if"], context)
+    group = _group(evaluator=evaluator, context=context)
+    cancel = evaluator.render(workflow["concurrency"]["cancel-in-progress"], context)
+
+    assert_that(running).is_equal_to(decides)
+    assert_that(group.endswith("-active")).is_equal_to(decides)
+    assert_that(group.endswith("-101")).is_not_equal_to(decides)
+    if cancels is not None:
+        assert_that(cancel).is_same_as(cancels)
+
+
+def test_canary_job_shows_as_skipped_without_work(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """Only the decision ``full`` starts the job, whatever else is written."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["canary"]
+    assert_that(job["needs"]).is_equal_to("decide")
+    for mode, runs in (("full", True), ("skip", False), ("", False)):
+        context = {"needs.decide.outputs.mode": mode}
+        assert_that(evaluator.evaluate(job["if"], context)).is_equal_to(runs)
+
+
+@pytest.mark.parametrize(
+    ("pull", "expected"),
+    [
+        ({}, False),
+        (VERSION_PULL, True),
+        (OTHER_AUTHOR, False),
+        (VERSION_PULL | {"github.event.pull_request.head.ref": "topic"}, False),
+        (VERSION_PULL | FORK, False),
+    ],
+    ids=["ordinary", "version", "other-author", "other-branch", "fork"],
+)
+def test_version_pull_requests_are_the_release_apps_own(
+    load_script: Callable[[str], ModuleType],
+    pull: dict[str, Any],
+    expected: bool,
+) -> None:
+    """The decision script and release-auto-merge.yml mean the same author."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["decide"][
+        "steps"
+    ]
+    env = next(step["env"] for step in steps if step.get("id") == "decide")
+
+    found = evaluator.render(env["VERSION_PR"], _pull(pull, "opened", None))
+
+    assert_that(found).is_same_as(expected)
+    merge = WORKFLOW.with_name("release-auto-merge.yml").read_text(encoding="utf-8")
+    author = VERSION_PULL["github.event.pull_request.user.login"]
+    assert_that(merge).contains(f"RELEASE_BOT: {author}\n")
+
+
+def test_scripts_read_the_canary_job_by_its_name(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """Both readers must find the job beside the decide job."""
+    name = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["canary"][
+        "name"
+    ]
+    runs = (PROJECT_ROOT / "scripts/ci/canary/runs.sh").read_text(encoding="utf-8")
+    assert_that(runs).contains(f'CANARY_JOB_NAME="{name}"\n')
+    verdict = load_script("scripts/ci/canary/canary_verdict.py")
+    assert_that(verdict.CANARY_JOB).is_equal_to(name)
 
 
 @pytest.mark.parametrize(

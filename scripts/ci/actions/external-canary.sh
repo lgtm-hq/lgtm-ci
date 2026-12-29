@@ -11,12 +11,9 @@
 # file. GitHub forbids expressions in `uses:`, so the fixture cannot take the
 # candidate as a dispatch input. This script therefore:
 #
-#   0. decides whether to run at all (`decide_run_mode`): workflow_dispatch
-#      always runs the full set; a pull request runs it when it carries the
-#      force label or touches an adoption-relevant path (workflows, actions,
-#      scripts/ci, schemas, examples); fork PRs, unrelated `labeled` events
-#      and PRs without relevant changes exit 0 with a "skipped" summary so
-#      the check always reports (no `paths:` filter),
+#   0. always runs the full set: the workflow's decide job
+#      (scripts/ci/canary/run_mode.py) starts this one only when there is
+#      work, so a run without work shows as skipped and never as green (#1339),
 #   1. resolves <ref> to a full lgtm-ci SHA (via the lgtm-ci API, LGTM_CI_TOKEN),
 #   2. reads every fixture workflow file from the fixture's base branch,
 #      rewrites each lgtm-ci pin to the candidate (same regex as the fixture's
@@ -89,16 +86,10 @@
 #   LGTM_CI_MAIN_BRANCH      lgtm-ci branch for the merge-base comparison (default main)
 #   GITHUB_REPOSITORY        lgtm-ci repository (default lgtm-hq/lgtm-ci)
 #   EVENT_NAME               github.event_name (default workflow_dispatch)
-#   EVENT_ACTION             github.event.action (pull_request: opened, labeled, ...)
-#   EVENT_LABEL              github.event.label.name on `labeled` events
 #   PR_NUMBER                pull request number (pull_request events)
 #   PR_LABELS                comma-separated label names of the pull request
-#   PR_HEAD_REPO_FORK        "true" when the PR head is a fork (secret unavailable)
-#   CANARY_FORCE_LABEL       label forcing a full run (default needs-external-canary)
 #   CANARY_OVERRIDE_LABEL    owner-only label turning gate failures into warnings
 #                            (default canary-informational)
-#   CANARY_RELEVANT_PATHS    space-separated path prefixes that make a PR
-#                            adoption-relevant (default: see below)
 #   CANARY_EXPECTED_GATES    space-separated gate workflow names (no .yml) that
 #                            must be dispatchable (default: see below)
 #   CANARY_INCLUDE_MANUAL    "true" also dispatches the manual release workflows
@@ -174,14 +165,9 @@ FIXTURE_BASE_BRANCH="${FIXTURE_BASE_BRANCH:-main}"
 GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-lgtm-hq/lgtm-ci}"
 LGTM_CI_MAIN_BRANCH="${LGTM_CI_MAIN_BRANCH:-main}"
 EVENT_NAME="${EVENT_NAME:-workflow_dispatch}"
-EVENT_ACTION="${EVENT_ACTION:-}"
-EVENT_LABEL="${EVENT_LABEL:-}"
 PR_NUMBER="${PR_NUMBER:-}"
 PR_LABELS="${PR_LABELS:-}"
-PR_HEAD_REPO_FORK="${PR_HEAD_REPO_FORK:-false}"
-CANARY_FORCE_LABEL="${CANARY_FORCE_LABEL:-needs-external-canary}"
 CANARY_OVERRIDE_LABEL="${CANARY_OVERRIDE_LABEL:-canary-informational}"
-CANARY_RELEVANT_PATHS="${CANARY_RELEVANT_PATHS:-.github/workflows/ .github/actions/ scripts/ci/ schemas/ examples/}"
 # Keep in sync with the "Gate workflows" header of
 # .github/workflows/external-consumer-canary.yml (contract-tested).
 CANARY_EXPECTED_GATES="${CANARY_EXPECTED_GATES:-actions-direct build-python-direct coverage-lcov docker-facade-validate docker-orchestrator docker-publish docker-scan-failure-probe e2e-matrix egress node-bun node-npm node-pnpm perms playwright python python-private-dep readonly-docker readonly-node readonly-rust readonly-shell recover retry rust rust-build-siblings rust-release-build siblings verify-fresh-install vuln-suppression}"
@@ -308,7 +294,7 @@ should_dispatch() {
 }
 
 # ---------------------------------------------------------------------------
-# Run-mode decision (always-run / fast-skip)
+# Candidate pull request (../canary/run_mode.py decides whether to run at all)
 # ---------------------------------------------------------------------------
 
 # gh api against the lgtm-ci repository (github.token).
@@ -346,54 +332,6 @@ has_label() {
 		[[ "${label// /}" == "$want" ]] && return 0
 	done
 	return 1
-}
-
-# True when the path starts with one of CANARY_RELEVANT_PATHS.
-is_adoption_relevant() {
-	local path="${1:?path required}" prefix
-	for prefix in $CANARY_RELEVANT_PATHS; do
-		[[ "$path" == "$prefix"* ]] && return 0
-	done
-	return 1
-}
-
-# Changed file names of the pull request, one per line. Fails loudly: a
-# listing error must never read as "no relevant changes".
-pr_changed_files() {
-	[[ -n "$PR_NUMBER" ]] || die "PR_NUMBER is required for pull_request events"
-	lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
-		--paginate --jq '.[].filename'
-}
-
-# Print "<mode>\t<reason>" where mode is `full` or `skip`. Exits non-zero
-# when the decision cannot be made (API failure), so the job fails closed.
-decide_run_mode() {
-	if [[ "$EVENT_NAME" != "pull_request" ]]; then
-		printf 'full\t%s\n' "${EVENT_NAME} always runs the full fixture set"
-		return 0
-	fi
-	if [[ "$PR_HEAD_REPO_FORK" == "true" ]]; then
-		printf 'skip\t%s\n' "fork pull request: the fixture App secrets (EXTERNAL_FIXTURE_APP_ID, EXTERNAL_FIXTURE_APP_PRIVATE_KEY) are not available; re-run from a same-repository branch"
-		return 0
-	fi
-	if [[ "$EVENT_ACTION" == "labeled" && "$EVENT_LABEL" != "$CANARY_FORCE_LABEL" && "$EVENT_LABEL" != "$CANARY_OVERRIDE_LABEL" ]]; then
-		printf 'skip\t%s\n' "label '${EVENT_LABEL}' is not a canary label; this head was already decided on push"
-		return 0
-	fi
-	if has_label "$CANARY_FORCE_LABEL"; then
-		printf 'full\t%s\n' "label ${CANARY_FORCE_LABEL} forces a full run"
-		return 0
-	fi
-	local files path
-	files="$(pr_changed_files)" || die "cannot list the files of pull request #${PR_NUMBER}; refusing to skip"
-	while IFS= read -r path; do
-		[[ -n "$path" ]] || continue
-		if is_adoption_relevant "$path"; then
-			printf 'full\t%s\n' "pull request touches ${path}"
-			return 0
-		fi
-	done <<<"$files"
-	printf 'skip\t%s\n' "no adoption-relevant changes (none of: ${CANARY_RELEVANT_PATHS})"
 }
 
 # ---------------------------------------------------------------------------
@@ -1106,20 +1044,6 @@ main() {
 		return 0
 	fi
 
-	# The decision runs in the main shell so a failure (API error) aborts
-	# instead of reading as an empty, skipped result.
-	local decision mode reason
-	decision="$(decide_run_mode)" || die "run/skip decision failed; refusing to skip"
-	IFS=$'\t' read -r mode reason <<<"$decision"
-	[[ "$mode" == "full" || "$mode" == "skip" ]] || die "run/skip decision returned '${mode}'; refusing to skip"
-	if [[ "$mode" == "skip" ]]; then
-		log_info "skipped: ${reason}"
-		_write_summary "## External consumer canary" "" "Skipped: ${reason}."
-		_write_output "mode=skipped" "gate-failures=0"
-		github_annotation "::notice title=external canary::skipped: ${reason}"
-		return 0
-	fi
-	log_info "running the full fixture set: ${reason}"
 	[[ -n "${GH_TOKEN:-}" ]] || die "GH_TOKEN is required for a full run: no fixture App token was minted (see the 'Create fixture App installation token' step: secrets EXTERNAL_FIXTURE_APP_ID / EXTERNAL_FIXTURE_APP_PRIVATE_KEY, and Actions, Contents, Workflows write on the App installation)"
 
 	local setting

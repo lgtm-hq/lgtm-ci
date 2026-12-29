@@ -10,8 +10,8 @@ version PR (auto-merge a person enabled is never touched):
 * the head is the release bot's one open, same-repository version PR on a
   ``release/`` branch, titled ``chore(release): version X.Y.Z``, and GitHub
   reports it mergeable (``clean``);
-* the latest External Consumer Canary run for that head succeeded on a pull
-  request and its job carries the ``external canary verdict`` notice
+* the latest External Consumer Canary run for that head that was not skipped
+  succeeded on a pull request and its job carries the ``external canary verdict`` notice
   ``pass <head>``;
 * the PR is exactly one commit on top of the default branch's current tip: a
   verified release-bot commit (committer web-flow) touching only release files;
@@ -39,13 +39,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "canary")]
 rules = importlib.import_module("tool_pin_rules")
 gh_api = importlib.import_module("tool_pin_api").gh_api
+verdict = importlib.import_module("canary_verdict")
 
-CANARY_WORKFLOW = "external-consumer-canary.yml"
-CANARY_JOB = "🐤 External Consumer Canary"
-VERDICT_TITLE = "external canary verdict"
 SHA = re.compile(r"[0-9a-f]{40}")
 PIN_TITLE = re.compile(r"fix\(deps\): \S")
 RELEASE_TITLE = re.compile(r"chore\(release\): version \d+\.\d+\.\d+")
@@ -55,10 +54,6 @@ WEB_FLOW = "web-flow"
 MAX_FILES = 300
 MAX_PR_COMMITS = 250
 PAGE = 100
-# Check-run annotations come at most 50 per page whatever per_page asks for;
-# read every page (#1971), up to a bound that refuses an endless listing.
-ANNOTATION_PAGE = 50
-MAX_ANNOTATION_PAGES = 20
 # GitHub computes mergeability lazily: re-read "unknown" with backoff.
 MERGEABLE_DELAYS = (2.0, 4.0, 8.0)
 SLEEP: Callable[[float], None] = time.sleep
@@ -109,49 +104,22 @@ def version_pr(api: Api, env: dict[str, str], head: str) -> dict[str, Any]:
 
 
 def check_canary(api: Api, repo: str, head: str) -> None:
-    """Require a full canary pass recorded for ``head``."""
+    """Require a full pass from the latest canary run that had work to do.
+
+    A label the canary ignores leaves a newer run with every job skipped. It
+    proves nothing, so it neither passes nor hides the run before it.
+    """
     runs = api(
-        f"repos/{repo}/actions/workflows/{CANARY_WORKFLOW}/runs"
-        f"?head_sha={head}&event=pull_request&per_page=1",
+        f"repos/{repo}/actions/workflows/{verdict.CANARY_WORKFLOW}/runs"
+        f"?head_sha={head}&event=pull_request&per_page={PAGE}",
     ).get("workflow_runs", [])
-    require(
-        runs and runs[0].get("conclusion") == "success",
-        "the latest canary run for this head did not succeed",
-    )
-    jobs = api(f"repos/{repo}/actions/runs/{runs[0]['id']}/jobs?filter=latest").get(
-        "jobs", []
-    )
-    job = next((item for item in jobs if item.get("name") == CANARY_JOB), None)
-    if job is None or job.get("conclusion") != "success":
-        raise Refused("the canary job did not succeed")
-    check_run = str(job.get("check_run_url", "")).rsplit("/", 1)[-1]
-    notes = check_run_annotations(
-        api, f"repos/{repo}/check-runs/{check_run}/annotations"
-    )
-    require(
-        any(
-            n.get("title") == VERDICT_TITLE
-            and n.get("annotation_level") == "notice"
-            and str(n.get("message", "")).strip() == f"pass {head}"
-            for n in notes
-        ),
-        f"the canary did not record a full pass for {head}"
-        " (skipped, waived or nothing applicable)",
-    )
-
-
-def check_run_annotations(api: Api, path: str) -> list[Any]:
-    """Read every page of a check run's annotations."""
-    notes: list[Any] = []
-    for page in range(1, MAX_ANNOTATION_PAGES + 1):
-        batch = api(f"{path}?per_page={ANNOTATION_PAGE}&page={page}")
-        notes.extend(batch)
-        if len(batch) < ANNOTATION_PAGE:
-            return notes
-    raise Refused(
-        f"the canary job has over {ANNOTATION_PAGE * MAX_ANNOTATION_PAGES}"
-        " annotations",
-    )
+    run = next((r for r in runs if r.get("conclusion") != "skipped"), None)
+    if run is None or run.get("conclusion") != "success":
+        raise Refused("the latest canary run for this head did not succeed")
+    try:
+        verdict.full_pass(api, repo, run["id"], head)
+    except verdict.Unproven as err:
+        raise Refused(str(err)) from err
 
 
 def check_version_commit(api: Api, env: dict[str, str], head: str, tip: str) -> None:

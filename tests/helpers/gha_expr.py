@@ -6,7 +6,8 @@ Contract tests use this to check what a workflow condition *does* in a given
 scenario (prepare failed, draft PR, single-version call, ...) rather than
 which tokens it contains. It covers the subset of the expression language the
 workflows here use: literals, dotted context paths, `!`, `&&`, `||`,
-comparisons, parentheses, indexed `format()`, and the status functions.
+comparisons, parentheses, indexed `format()`, `startsWith()`, and the status
+functions.
 
 Usage:
     gha_expr.py [--value] EXPRESSION [KEY=STRING | KEY:=JSON]...
@@ -311,6 +312,11 @@ class Parser:
             self.take("(")
             if token.text == "format":
                 value = self._format()
+            elif token.text == "startsWith":
+                text = _string(self.parse_or())
+                self.take(",")
+                prefix = _string(self.parse_or())
+                value = text.casefold().startswith(prefix.casefold())
             else:
                 value = self._status(token.text)
             self.take(")")

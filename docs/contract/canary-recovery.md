@@ -86,7 +86,7 @@ ref, with the same (no) inputs, and judges it by the new run:
   retries and ambiguous responses included, as a notice titled
   `external canary dispatches` on its own check run
   (`<branch> <total> <file>=<count> ...`). A later canary reads it from the
-  check run of the owning attempt's only job and keeps the ref when:
+  check run of the owning attempt's canary job and keeps the ref when:
   - the record is missing, unreadable, truncated, contradictory, names
     another branch or has an empty or repeated workflow name. That includes
     refs left by a canary from before this record existed, and by one whose
@@ -251,18 +251,25 @@ Manual dispatch has no PR context and is unchanged.
 
 When it runs:
 
-- **Every pull request** starts the single canary job (`opened`,
-  `synchronize`, `reopened`, `ready_for_review`, `labeled`) so the check
-  always reports. The job lists the PR's changed files through the API (not
-  an `on.pull_request.paths` filter, which would leave the check unreported
-  and deadlock a required check) and runs the fixture set only when the PR
-  touches `.github/workflows/**`, `.github/actions/**`, `scripts/ci/**`,
-  `schemas/**` or `examples/**`. Otherwise it exits green with the summary
-  line `Skipped: no adoption-relevant changes`.
-- **Label `needs-external-canary`** forces the full set on any PR, whatever
-  it touches; every later push to the labelled PR re-runs it at the new head.
-  A `labeled` event for any other label is skipped, so adding an unrelated
-  label does not re-run the fixture set.
+- **Every pull request** starts the workflow (`opened`, `synchronize`,
+  `reopened`, `ready_for_review`, `labeled`) so the check always reports. A
+  small job, `Decide canary run`, lists the PR's changed files through the API
+  (not an `on.pull_request.paths` filter, which would leave the check
+  unreported and deadlock a required check) and starts the canary job only when
+  the PR touches `.github/workflows/**`, `.github/actions/**`, `scripts/ci/**`,
+  `schemas/**` or `examples/**`.
+- **Without work the canary job shows as skipped**, never as green (#1339), and
+  the run's summary says why. The all-checks gate could otherwise take a green
+  run that did nothing for the replacement of a cancelled canary.
+- **Version PRs** (a `release/` branch of this repository, opened by the release
+  App) run the full set when they open and on every new commit, whatever they
+  touch. Adding `needs-external-canary` to one starts nothing more.
+- **Label `needs-external-canary`** forces the full set on any other PR,
+  whatever it touches; every later push to the labelled PR re-runs it at the new
+  head. A canary already running on the PR is not cancelled: the labelled run
+  waits for it, and is skipped if that run recorded a full pass on the same
+  commit meanwhile. A `labeled` event for any label but this one and
+  `canary-informational` is skipped in a lane of its own.
 - **Fork PRs skip**: they cannot read the App secrets. Re-run from a same-repo
   branch with the force label when a fork PR needs the evidence.
 - **Dispatch it** from the Actions tab with `ref` set to any commit, branch or
@@ -304,9 +311,9 @@ without it fails at "create tree" with HTTP 403). The token has no access to
 any lgtm-hq repository; the candidate ref, PR file list, and stale canary
 owners' run status and dispatch records are read with the job's own
 `github.token` (`contents: read`, `pull-requests: read`, `actions: read` and
-`checks: read`). The mint step is skipped on fork PRs and
-runs with `continue-on-error`, so a failed mint never turns a skip run red;
-a full run then fails with "GH_TOKEN is required for a full run". The
+`checks: read`). Only the canary job mints it, so a run without work and a
+fork PR never do. The mint step runs with `continue-on-error`, and the canary
+step then fails with "GH_TOKEN is required for a full run". The
 token reaches the canary step as one named env value, there is no
 `secrets: inherit`, and the hardened job can reach only `github.com:443` and
 `api.github.com:443` (preset `external-canary`), which is all the mint step

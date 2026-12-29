@@ -45,21 +45,22 @@ _header_list() {
 	local harden_sha
 	harden_sha="$(sed -nE "s/^HARDEN_SHA='([a-f0-9]{40})'.*/\1/p" "$VALIDATOR" | head -1)"
 	[[ -n "$harden_sha" ]]
-	# First `uses:` after `steps:` is harden-runner at the validator's SHA.
-	run awk '/^    steps:/ { on = 1; next } on && /uses:/ { print; exit }' "$WORKFLOW"
-	assert_output --partial "uses: step-security/harden-runner@${harden_sha}"
+	# In the decide and the canary job, the first `uses:` after `steps:` is
+	# harden-runner at the validator's SHA, and there is no other one.
+	run awk '/^    steps:/ { on = 1; next } on && /uses:/ { sub(/ #.*/, ""); print; on = 0 }' "$WORKFLOW"
+	assert_output "$(printf "        uses: step-security/harden-runner@${harden_sha}\n%.0s" 1 2)"
 	run grep -c 'uses: step-security/harden-runner@' "$WORKFLOW"
-	assert_output "1"
+	assert_output "2"
 	# Block unless the caller's LGTM_CI_EGRESS_POLICY opts out (#1790).
 	run grep -cxF "          egress-policy: \${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}" "$WORKFLOW"
-	assert_output "1"
+	assert_output "2"
 }
 
 @test "external-canary workflow: harden-runner allowlist is the external-canary preset from the env map" {
 	run grep -F "allowed-endpoints:" "$WORKFLOW"
 	assert_success
-	run grep -F "\${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['external-canary'] }}" "$WORKFLOW"
-	assert_success
+	run grep -cF "\${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['external-canary'] }}" "$WORKFLOW"
+	assert_output "2"
 	# The preset exists, is exactly the GitHub API pair, and the embedded map is current.
 	run bash -c "source '$PRESETS' && egress_preset_endpoints external-canary"
 	assert_success
@@ -78,12 +79,15 @@ _header_list() {
 }
 
 @test "external-canary workflow: shell logic lives in the script, not inline" {
-	# The three blocks are the generated harden-runner agent check, the
-	# pre-publish recheck before the canary run (#1551) and the end-of-job
-	# recheck (#1203), kept in sync with their source scripts by
+	# The blocks are the generated harden-runner agent check and the end-of-job
+	# recheck (#1203) of both jobs, and the pre-publish recheck before the
+	# canary run (#1551), kept in sync with their source scripts by
 	# sync_inline_blocks.py.
 	run grep -E '^        run: ' "$WORKFLOW"
 	assert_output "$(printf '%s\n' \
+		'        run: |' \
+		'        run: python3 -I scripts/ci/canary/run_mode.py' \
+		'        run: |' \
 		'        run: |' \
 		'        run: |' \
 		'        run: bash scripts/ci/actions/external-canary.sh "$CANDIDATE_REF"' \
@@ -92,7 +96,9 @@ _header_list() {
 	run grep -A1 -F '        run: |' "$WORKFLOW"
 	assert_line --index 1 --partial '# lgtm-ci-inline:begin verify-harden-runner-agent'
 	assert_line --index 4 --partial '# lgtm-ci-inline:begin recheck-harden-runner-agent'
-	assert_line --index 7 --partial '# lgtm-ci-inline:begin recheck-harden-runner-agent'
+	assert_line --index 7 --partial '# lgtm-ci-inline:begin verify-harden-runner-agent'
+	assert_line --index 10 --partial '# lgtm-ci-inline:begin recheck-harden-runner-agent'
+	assert_line --index 13 --partial '# lgtm-ci-inline:begin recheck-harden-runner-agent'
 	run grep -F 'run: bash scripts/ci/actions/external-canary.sh "$CANDIDATE_REF"' "$WORKFLOW"
 	assert_success
 	assert_file_exists "$SCRIPT"
@@ -120,10 +126,10 @@ _header_list() {
 		'          permission-workflows: write')"
 	run grep -F 'id: fixture-token' <<<"$block"
 	assert_success
-	# Fork PRs cannot read the secrets; the mint is skipped there.
-	run grep -F 'if: github.event.pull_request.head.repo.fork != true' <<<"$block"
-	assert_success
-	# A failed mint must not turn a skip run red; the script fails full runs.
+	# The decide job drops forks, which cannot read the secrets, so the mint has
+	# no condition. The script names what is missing when it failed.
+	run grep -F 'repo.fork' <<<"$block"
+	refute_output
 	run grep -F 'continue-on-error: true' <<<"$block"
 	assert_success
 	run grep -F 'GH_TOKEN is required for a full run' "$SCRIPT"
@@ -149,36 +155,34 @@ _header_list() {
 	refute_output
 	run grep -cE '^permissions: \{\}$' "$WORKFLOW"
 	assert_output "1"
-	# Job permission block is read-only: contents (ref, script) and
-	# pull-requests (changed-file list), actions (stale-ref owner status) and
-	# checks (stale-ref dispatch record).
+	# Both jobs are read-only: contents (ref, scripts), pull-requests (state,
+	# changed files), actions (stale-ref owner status, earlier runs) and checks
+	# (stale-ref dispatch record, recorded verdict).
 	run awk '/^    permissions:/ { on = 1; next } on && /^      [a-z-]+:/ { print } on && !/^      / { on = 0 }' "$WORKFLOW"
-	assert_output "$(printf '      contents: read\n      pull-requests: read\n      actions: read\n      checks: read')"
+	assert_output "$(printf '      contents: read\n      pull-requests: read\n      actions: read\n      checks: read\n%.0s' 1 2)"
 }
 
-@test "external-canary workflow: runs on every pull_request and on workflow_dispatch(ref), with no job-level guard" {
+@test "external-canary workflow: runs on every pull_request and on workflow_dispatch(ref), with no paths filter" {
 	run grep -cE '^  workflow_dispatch:$' "$WORKFLOW"
 	assert_output "1"
 	run grep -cE '^      ref:$' "$WORKFLOW"
 	assert_output "1"
 	run grep -F "    types: [opened, synchronize, reopened, ready_for_review, labeled]" "$WORKFLOW"
 	assert_success
-	# Always-run / fast-skip: no `if:` on the job and no `paths:` filter, so
-	# the check reports on every PR; the script decides full vs skip.
-	run grep -E '^    if:|^    paths' "$WORKFLOW"
+	# No `paths:` filter, so the check reports on every PR. A run without work
+	# shows it as skipped (tests/python/canary/test_workflow.py).
+	run grep -E '^    paths' "$WORKFLOW"
 	refute_output
 	run grep -E '^  (push|schedule|merge_group):' "$WORKFLOW"
 	refute_output
 }
 
-@test "external-canary workflow: passes the decision inputs (event, PR number, labels, fork) to the script" {
+@test "external-canary workflow: passes the decision inputs (event, PR number, labels) to the scripts" {
 	run grep -F "EVENT_NAME: \${{ github.event_name }}" "$WORKFLOW"
 	assert_success
 	run grep -F "PR_NUMBER: \${{ github.event.pull_request.number }}" "$WORKFLOW"
 	assert_success
 	run grep -F "PR_LABELS: \${{ join(github.event.pull_request.labels.*.name, ',') }}" "$WORKFLOW"
-	assert_success
-	run grep -F "PR_HEAD_REPO_FORK: \${{ github.event.pull_request.head.repo.fork }}" "$WORKFLOW"
 	assert_success
 	run grep -F "EVENT_ACTION: \${{ github.event.action }}" "$WORKFLOW"
 	assert_success
@@ -231,7 +235,8 @@ _header_list() {
 }
 
 @test "external-canary workflow: cancels superseded PR heads with always-run fixture cleanup" {
-	run grep -F 'cancel-in-progress: true' "$WORKFLOW"
+	# Every event but needs-external-canary, which waits (test_workflow.py).
+	run grep -F "\${{ github.event.action != 'labeled' || github.event.label.name != 'needs-external-canary' }}" "$WORKFLOW"
 	assert_success
 	run grep -F "if: always() && steps.fixture-token.outputs.token != ''" "$WORKFLOW"
 	assert_success
@@ -245,7 +250,7 @@ _header_list() {
 @test "external-canary workflow: job limit and stale-ref cleanup settings match the script, for both steps" {
 	local minutes name value
 	# The sweep's job-time check assumes the job's own timeout-minutes (#1656).
-	minutes="$(sed -nE 's/^    timeout-minutes: ([0-9]+)$/\1/p' "$WORKFLOW")"
+	minutes="$(sed -nE '/^  canary:$/,$s/^    timeout-minutes: ([0-9]+)$/\1/p' "$WORKFLOW")"
 	[[ -n "$minutes" ]]
 	run env -u CANARY_JOB_TIMEOUT_MINUTES bash "$CANARY_EVAL" 'printf "%s\n" "$CANARY_JOB_TIMEOUT_MINUTES"'
 	assert_output "$minutes"

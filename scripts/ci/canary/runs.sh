@@ -996,6 +996,8 @@ delete_never_started_runs() {
 # and ambiguous responses included. A later cleanup reads it from the owning
 # attempt's job. Reading it takes `checks: read` and no extra egress host.
 CANARY_DISPATCH_RECORD_TITLE="external canary dispatches"
+# The canary job's name in external-consumer-canary.yml (contract-tested).
+CANARY_JOB_NAME="🐤 External Consumer Canary"
 
 # "count file" per workflow this attempt tried to dispatch. Fails without a
 # readable journal, which create_canary_branch starts empty.
@@ -1028,8 +1030,8 @@ publish_dispatch_record() {
 
 # Print the record of branch $1, owned by lgtm-ci run $2, attempt $3, as
 # "count file" lines. Returns 2 when an API call fails (auth, timeout and spent
-# sweep budget included), and 1 when the attempt does not have exactly one job
-# with a check run in this repository, or when the record is missing or
+# sweep budget included), and 1 when the attempt does not have exactly one canary
+# job (beside the decide job) with a check run in this repository, or when the record is missing or
 # malformed: it names another branch, conflicts with a second record, has an
 # empty or repeated workflow name or does not add up to its total (GitHub
 # truncates long annotations).
@@ -1037,7 +1039,7 @@ read_dispatch_record() {
 	local branch="${1:?}" run_id="${2:?}" attempt="${3:?}" check_run notes
 	# Job and check-run ids are distinct API identities; the job names its check run.
 	check_run="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
-		--jq '.jobs | select(length == 1) | .[0].check_run_url')" || return 2
+		--jq "[.jobs[] | select(.name == \"${CANARY_JOB_NAME}\")] | select(length == 1) | .[0].check_run_url")" || return 2
 	[[ "$check_run" =~ ^https://[^[:space:]]+/repos/"${GITHUB_REPOSITORY}"/check-runs/([0-9]+)$ ]] || return 1
 	check_run="${BASH_REMATCH[1]}"
 	notes="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/check-runs/${check_run}/annotations?per_page=50" --paginate \

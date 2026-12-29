@@ -31,6 +31,14 @@ concluded `success`, `skipped` or `neutral`:
   gate log or summary. If the gate already finished, refresh it as described
   below.
 
+  **Limit of both settings: the gate cannot see that a green job did nothing.**
+  If a job starts, finds no work (an unrelated label, say) and ends green, it
+  can stand in for a cancelled job of the same name in an older run, and the
+  gate passes although the work never ran. Decide in the job's `if:`, or in an
+  earlier job it `needs`, so that a job without work shows as skipped. A skipped
+  job never replaces a cancelled one. Give runs without work their own
+  `concurrency` group too, so they do not cancel a real run.
+
   To clear a run that failed only on infrastructure, re-run that run
   (`gh run rerun <run-id> --failed`): the re-run keeps the run ID and its
   latest attempt is what counts, while a new run of the same workflow does

@@ -124,7 +124,7 @@ teardown() {
 
 # gh mock: dispatches on the argument string. Run-list snapshots are served
 # in order from $MOCK_RUNS_DIR/runs.<n>; the last one repeats. Failure
-# injection: MOCK_PR_FILES_FAIL, MOCK_TREE_FAIL_FIRST, MOCK_TREE_FAIL_ALWAYS,
+# injection: MOCK_TREE_FAIL_FIRST, MOCK_TREE_FAIL_ALWAYS,
 # MOCK_REF_FAIL, MOCK_DISPATCH_FAIL=<file>, MOCK_RUNS_FAIL_AT=<n>,
 # MOCK_DELETE_FAIL, MOCK_CONTENTS_FAIL, MOCK_COMPARE_FAIL. A compare without
 # --jq serves $MOCK_COMPARE_JSON (default: one changed docs file).
@@ -196,13 +196,6 @@ case "$args" in
 	;;
 *"repos/lgtm-hq/lgtm-ci/commits/"*)
 	echo "$CANDIDATE"
-	;;
-*"repos/lgtm-hq/lgtm-ci/pulls/"*"/files?per_page=100 --paginate --jq .[].filename")
-	if [[ "${MOCK_PR_FILES_FAIL:-}" == "1" ]]; then
-		echo "gh: HTTP 502" >&2
-		exit 1
-	fi
-	cat "${MOCK_PR_FILES:-/dev/null}"
 	;;
 *"repos/lgtm-hq/lgtm-ci/pulls/"*" --jq "*)
 	if [[ "${MOCK_PR_STATE_FAIL:-}" == 1 ]] || [[ -f "$MOCK_RUNS_DIR/.count" && "${MOCK_PR_FINAL_FAIL:-}" == 1 ]]; then exit 1; fi
@@ -1092,120 +1085,17 @@ EOF
 	assert_output --partial "GH_TOKEN is required"
 }
 
-# --- run/skip decision (always-run, fast-skip) ----------------------------
+# --- pull request runs (tests/python/canary/test_run_mode.py: when they start)
 
-@test "external-canary: workflow_dispatch always runs the full set without listing files" {
-	run env EVENT_NAME=workflow_dispatch bash "$CANARY_EVAL" "decide_run_mode"
+@test "external-canary: a pull request event always runs the full set" {
+	# The decide job already found work; a second decision here could turn a
+	# run without work green (#1339).
+	all_green_snapshot
+	run env EVENT_NAME=pull_request PR_NUMBER=42 bash "$SCRIPT" "$CANDIDATE"
 	assert_success
-	assert_line --index 0 --partial "$(printf 'full\t')"
-	run grep -F "/pulls/" "$MOCK_CALLS"
+	assert_output --partial "::notice title=external canary verdict::pass ${CANDIDATE}"
+	run grep -F "/pulls/42/files" "$MOCK_CALLS"
 	refute_output
-}
-
-@test "external-canary: a pull request touching an adoption-relevant path runs the full set" {
-	local path
-	for path in .github/workflows/reusable-test-python.yml .github/actions/run-pytest/action.yml \
-		scripts/ci/actions/run-pytest.sh schemas/renovate.json examples/ci-python.yml; do
-		: >"$MOCK_CALLS"
-		printf 'README.md\n%s\ndocs/x.md\n' "$path" >"$BATS_TEST_TMPDIR/files.txt"
-		run env EVENT_NAME=pull_request EVENT_ACTION=synchronize PR_NUMBER=42 MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" \
-			bash "$CANARY_EVAL" "decide_run_mode"
-		assert_success
-		assert_output "$(printf 'full\tpull request touches %s' "$path")"
-		run grep -F "repos/lgtm-hq/lgtm-ci/pulls/42/files?per_page=100 --paginate" "$MOCK_CALLS"
-		assert_success
-	done
-}
-
-@test "external-canary: a pull request with no adoption-relevant change skips" {
-	printf 'README.md\ndocs/workflow-contract.md\ntests/bats/unit/x.bats\nscripts/other.sh\n' >"$BATS_TEST_TMPDIR/files.txt"
-	run env EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" \
-		bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output --partial "$(printf 'skip\tno adoption-relevant changes')"
-}
-
-@test "external-canary: a failed file listing fails the decision instead of skipping (fail closed)" {
-	run env EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES_FAIL=1 \
-		bash "$CANARY_EVAL" "decide_run_mode"
-	assert_failure
-	assert_output --partial "cannot list the files of pull request #42; refusing to skip"
-	refute_output --partial "$(printf 'skip\t')"
-	run env -u GH_TOKEN EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES_FAIL=1 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	refute_output --partial "::notice"
-	run grep -F "mode=skipped" "$GITHUB_OUTPUT"
-	refute_output
-	# A missing PR number is the same kind of failure.
-	run env EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER= bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "PR_NUMBER is required"
-}
-
-@test "external-canary: the needs-external-canary label forces a full run without listing files" {
-	run env EVENT_NAME=pull_request EVENT_ACTION=synchronize PR_NUMBER=42 PR_LABELS="docs, needs-external-canary" \
-		bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output "$(printf 'full\tlabel needs-external-canary forces a full run')"
-	run grep -F "/pulls/" "$MOCK_CALLS"
-	refute_output
-}
-
-@test "external-canary: a fork pull request skips, even with the force label" {
-	run env EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 PR_HEAD_REPO_FORK=true \
-		bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output --partial "$(printf 'skip\tfork pull request')"
-	run env EVENT_NAME=pull_request EVENT_ACTION=labeled EVENT_LABEL=needs-external-canary PR_NUMBER=42 \
-		PR_HEAD_REPO_FORK=true PR_LABELS=needs-external-canary bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output --partial "$(printf 'skip\tfork pull request')"
-	run grep -F "/pulls/" "$MOCK_CALLS"
-	refute_output
-}
-
-@test "external-canary: a labeled event for an unrelated label skips without re-running the set" {
-	printf '.github/workflows/x.yml\n' >"$BATS_TEST_TMPDIR/files.txt"
-	run env EVENT_NAME=pull_request EVENT_ACTION=labeled EVENT_LABEL=documentation PR_NUMBER=42 \
-		PR_LABELS="documentation" MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output "$(printf "skip\tlabel 'documentation' is not a canary label; this head was already decided on push")"
-	run grep -F "/pulls/" "$MOCK_CALLS"
-	refute_output
-}
-
-@test "external-canary: labeled events for the force and override labels run the full set" {
-	run env EVENT_NAME=pull_request EVENT_ACTION=labeled EVENT_LABEL=needs-external-canary PR_NUMBER=42 \
-		PR_LABELS="needs-external-canary" bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output "$(printf 'full\tlabel needs-external-canary forces a full run')"
-	printf '.github/workflows/x.yml\n' >"$BATS_TEST_TMPDIR/files.txt"
-	run env EVENT_NAME=pull_request EVENT_ACTION=labeled EVENT_LABEL=canary-informational PR_NUMBER=42 \
-		PR_LABELS="canary-informational" MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" bash "$CANARY_EVAL" "decide_run_mode"
-	assert_success
-	assert_output "$(printf 'full\tpull request touches .github/workflows/x.yml')"
-}
-
-@test "external-canary: main on a skipped PR exits 0, writes the skipped summary and touches no fixture" {
-	printf 'README.md\n' >"$BATS_TEST_TMPDIR/files.txt"
-	run env -u GH_TOKEN EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" \
-		bash "$SCRIPT" "$CANDIDATE"
-	assert_success
-	assert_output --partial "::notice title=external canary::skipped: no adoption-relevant changes"
-	run grep -F "Skipped: no adoption-relevant changes" "$GITHUB_STEP_SUMMARY"
-	assert_success
-	run grep -F "mode=skipped" "$GITHUB_OUTPUT"
-	assert_success
-	run grep -F "owner/fixture" "$MOCK_CALLS"
-	refute_output
-}
-
-@test "external-canary: a skipped PR never emits the pass verdict (#1946)" {
-	printf 'README.md\n' >"$BATS_TEST_TMPDIR/files.txt"
-	run env -u GH_TOKEN EVENT_NAME=pull_request EVENT_ACTION=opened PR_NUMBER=42 MOCK_PR_FILES="$BATS_TEST_TMPDIR/files.txt" \
-		bash "$SCRIPT" "$CANDIDATE"
-	assert_success
-	refute_output --partial "external canary verdict"
 }
 
 @test "external-canary: a full green run emits the pass verdict for the candidate (#1946)" {

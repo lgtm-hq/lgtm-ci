@@ -34,7 +34,7 @@ IMAGE = (
 )
 CANARY_RUNS_PATH = (
     f"repos/{REPO}/actions/workflows/external-consumer-canary.yml/runs"
-    f"?head_sha={HEAD}&event=pull_request&per_page=1"
+    f"?head_sha={HEAD}&event=pull_request&per_page=100"
 )
 ENV = {
     "GITHUB_REPOSITORY": REPO,
@@ -419,6 +419,18 @@ def test_stale_or_forged_version_pr_is_refused(  # pylint: disable=too-many-argu
             lambda r: r["workflow_runs"][0].update(conclusion="failure"),
         ),
         (
+            CANARY_RUNS_PATH.removeprefix(f"repos/{REPO}/"),
+            lambda r: r["workflow_runs"][0].update(conclusion="skipped"),
+        ),
+        (
+            CANARY_RUNS_PATH.removeprefix(f"repos/{REPO}/"),
+            lambda r: r["workflow_runs"].insert(0, {"id": 78, "conclusion": None}),
+        ),
+        (
+            "actions/runs/77/jobs?filter=latest",
+            lambda r: r["jobs"][0].update(conclusion="skipped"),
+        ),
+        (
             "actions/runs/77/jobs?filter=latest",
             lambda r: r["jobs"][0].update(conclusion="failure"),
         ),
@@ -444,6 +456,22 @@ def test_canary_red_or_unproven_is_refused(
     out = run_gate(gate, edit(world(TOOL_PINS), key, change), monkeypatch, tmp_path)
 
     assert_that(out["action"]).is_equal_to("none")
+
+
+def test_a_later_ignored_label_does_not_hide_the_full_pass(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Labels leave newer canary runs with every job skipped (#1339)."""
+    skipped = [{"id": 79, "conclusion": "skipped"}, {"id": 78, "conclusion": "skipped"}]
+    replies = edit(
+        world(TOOL_PINS),
+        CANARY_RUNS_PATH.removeprefix(f"repos/{REPO}/"),
+        lambda r: r["workflow_runs"].__setitem__(slice(0, 0), skipped),
+    )
+
+    out = run_gate(gate, replies, monkeypatch, tmp_path)
+
+    assert_that(out["action"]).is_equal_to("merge")
 
 
 def test_ineligible_pr_with_auto_merge_on_is_disarmed(
@@ -673,7 +701,7 @@ def test_writes_only_follow_the_read_only_check() -> None:
 
 
 def test_version_prs_request_the_full_canary() -> None:
-    """Without needs-external-canary a version PR would only get a skipped canary."""
+    """The label keeps the full canary for a version PR of another author."""
     job = load_workflow("release-version-pr.yml")["jobs"]["version-pr"]
     assert_that(job["with"]["pr-labels"].split(",")).contains(
         "release-bump", "needs-external-canary"
@@ -1025,7 +1053,7 @@ def test_an_endless_annotation_listing_is_refused(
     """Every page full up to the bound: refuse rather than read forever."""
     replies = world(TOOL_PINS)
     verdict = replies[f"{ANNOTATIONS}&page=1"][0]
-    for page in range(1, gate.MAX_ANNOTATION_PAGES + 1):
+    for page in range(1, gate.verdict.MAX_ANNOTATION_PAGES + 1):
         replies[f"{ANNOTATIONS}&page={page}"] = [NOISE] * 49 + [verdict]
 
     out = run_gate(gate, replies, monkeypatch, tmp_path)
