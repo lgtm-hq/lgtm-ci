@@ -608,6 +608,113 @@ SLOW
 	done
 }
 
+# The <n>th YAML example in docs/guides/<file> that calls the version PR
+# workflow, with its <sha> placeholder filled in, below the usual header.
+# Usage: guide_caller <file> <n>
+guide_caller() {
+	# shellcheck disable=SC2016 # a literal workflow expression
+	printf '%s\n' 'name: Release Version PR' 'on:' '  push:' '    branches: [main]' 'concurrency:' \
+		'  group: release-version-pr-${{ github.repository }}' '  cancel-in-progress: false' \
+		'permissions:' '  contents: read'
+	awk -v want="$2" '
+		/^```yaml$/ { block = ""; inside = 1; next }
+		/^```$/ && inside {
+			inside = 0
+			if (block ~ /reusable-release-version-pr\.yml@<sha>/ && ++seen == want) { found = 1; printf "%s", block; exit }
+		}
+		inside && /^jobs:$/ { block = "" }
+		inside { block = block $0 "\n" }
+		END { exit !found }
+	' "${PROJECT_ROOT}/docs/guides/$1" | sed "s/<sha>/$(printf '1%.0s' {1..40})/"
+}
+
+# Make stdin the caller on both sides of a concurrent push, then revalidate.
+revalidate_with_caller() {
+	cat >"$RS_OTHER/.github/workflows/version.yml"
+	git -C "$RS_OTHER" commit -qam 'ci: caller'
+	git -C "$RS_OTHER" push -q origin main
+	BASE="$(rs_remote_tip)"
+	rs_sync_work
+	rs_land "fix: concurrent push"
+	rs_newer_push "$BASE"
+	run_revalidate
+}
+
+@test "#2110 the single-job callers of the release guides, with secrets: inherit, hand over" {
+	local example caller
+	for example in "release.md 1" "release-examples.md 2"; do
+		# shellcheck disable=SC2086 # a file name and a number
+		caller="$(guide_caller $example)"
+		assert_equal "$(grep -c '^    secrets: inherit$' <<<"$caller")" 1
+		revalidate_with_caller <<<"$caller"
+		assert_success
+		assert_line "outcome=handover"
+	done
+	revalidate_with_caller <<<"${caller/secrets: inherit/secrets: inherit # the App key}"
+	assert_success
+	assert_line "outcome=handover"
+}
+
+# Usage: refuse_callers <caller>...
+refuse_callers() {
+	local caller
+	for caller in "$@"; do
+		assert_not_equal "$caller" ""
+		revalidate_with_caller <<<"$caller"
+		assert_failure
+		assert_output --partial "default branch moved"
+		refute_output --partial "outcome=handover"
+	done
+}
+
+@test "#2110 secrets: inherit excuses no second job, condition or expression in the inputs" {
+	# shellcheck disable=SC2016 # a literal workflow expression
+	local caller expression='${{ github.actor }}'
+	caller="$(guide_caller release.md 1)"
+	assert_equal "$(grep -c 'prerelease-tag: rc.1$' <<<"$caller")" 1
+	# First the guides' own two-job example and the window example, whose
+	# urgent-release input is an expression.
+	refuse_callers "$(guide_caller release-examples.md 1)" "$(guide_caller release-window.md 1)" \
+		"$caller"$'\n    if: false' "$caller"$'\n    strategy: {}' \
+		"$caller"$'\n  other:\n    runs-on: ubuntu-latest' "${caller/rc.1/$expression}"
+}
+
+@test "#2110 only the plain line secrets: inherit is accepted, no other spelling" {
+	# shellcheck disable=SC2016 # literal workflow expressions
+	local caller line expression='${{ github.actor }}' all='secrets: ${{ secrets }}'
+	local -a callers=()
+	caller="$(guide_caller release.md 1)"
+	for line in 'secrets: "inherit"' 'secrets: Inherit' 'secrets: inherited' 'secrets:  inherit' \
+		'secrets: inherit#x' 'secrets: &all inherit' 'secrets: !!str inherit' $'secrets: inherit\r' \
+		'secrets: {}' "$all" "secrets: inherit # $expression" $'secrets: inherit\n      token: x'; do
+		callers+=("${caller/secrets: inherit/"$line"}")
+	done
+	refuse_callers "${callers[@]}"
+}
+
+@test "#2110 an input that is a YAML alias is not a static release path" {
+	# shellcheck disable=SC2016 # a literal workflow expression
+	local caller line anchor='env: &env\n  BUMP: &bump ${{ github.actor }}\njobs:'
+	local -a callers=()
+	caller="$(guide_caller release.md 1)"
+	# Quoted replacements: from bash 5.2 on, a bare & is the matched text.
+	caller="${caller/jobs:/"$(printf '%b' "$anchor")"}"
+	assert_equal "$(grep -cE '^env: &env$|^  BUMP: &bump ' <<<"$caller")" 2
+	for line in 'prerelease-tag: *bump' $'prerelease-tag:\t*bump' $'prerelease-tag:\n        *bump' \
+		$'prerelease-tag: # note\n       \t*bump' '{"prerelease-tag":*bump}' '{prerelease-tag: "a",<<: *env}' \
+		'<<: *env' '<< : [*env]' $'<< :\n        - *env' $'? <<\n      : [*env]' $'? *bump\n      : rc.1'; do
+		callers+=("${caller/prerelease-tag: rc.1/"$line"}")
+	done
+	refuse_callers "${callers[@]}"
+	# Neither the unused anchors nor other special characters in a value matter.
+	line='"a && b * c d*"'
+	caller="${caller/rc.1/"$line"}"
+	assert_equal "$(grep -cF "$line" <<<"$caller")" 1
+	revalidate_with_caller <<<"$caller"
+	assert_success
+	assert_line "outcome=handover"
+}
+
 @test "#2064 a waiting, queued or running newer push can take over" {
 	rs_land "fix: concurrent push"
 	local state

@@ -52,6 +52,7 @@ uv sync --extra dev --extra test
 
   ```bash
   uv run python scripts/ci/catalog/validate.py
+  uv run python scripts/ci/catalog/consumer_privacy.py
   uv run bash scripts/ci/catalog/check-deprecations.sh
   uv run python scripts/ci/docs/validate-doc-pins.py
   uv run python scripts/ci/docs/validate-caller-permissions.py
@@ -62,8 +63,9 @@ uv sync --extra dev --extra test
   uv run bash scripts/ci/quality/validate-tooling-token.sh
   ```
 
-  The deprecation gate compares with `origin/main`, so fetch it first. The `uv run bash` form puts
-  the synced interpreter (with PyYAML) on `PATH` for the shell entry points. Rules:
+  The privacy check and the deprecation gate compare with `origin/main`, so fetch it first. The
+  `uv run bash` form puts the synced interpreter (with PyYAML) on `PATH` for the shell entry
+  points. Rules:
   [governance.md](docs/governance.md#commands), [inline-shell.md](docs/inline-shell.md),
   [source-standard.md](docs/source-standard.md), test standard in
   [docs/README.md](docs/README.md#development).

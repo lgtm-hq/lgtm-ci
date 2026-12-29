@@ -52,7 +52,8 @@ GitHub can delay scheduled runs, so lower the budget if jobs hit the limit.
 ## Failed or implausible readings
 
 These fail the run and write nothing: a failed command, a missing spend limit
-entry, a number that is negative or not a number, usage for another period, or
+entry, a number that is negative or not a number, spend limits that name
+different billing periods or a time without a zone, usage for another period, or
 jobs without minutes. The last two matter because the Blacksmith CLI prints `0`
 for a field its server leaves out.
 

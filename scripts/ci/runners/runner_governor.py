@@ -19,7 +19,7 @@ import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -100,21 +100,36 @@ def held_at_zero(value: Any) -> bool:
     return not isinstance(value, bool) and value == 0
 
 
-def billing_period(limits: list[dict[str, Any]], now: datetime) -> tuple[str, str]:
-    """Return the start of the billing period and now, as the CLI takes them."""
+def limit_period(limit: dict[str, Any]) -> tuple[datetime, datetime]:
+    """Return the start and the end of the billing period one limit names."""
     try:
-        period = limits[0]["period"]
+        period = limit["period"]
         whole = period["window"] == "billing_period"
         start, end = (
-            datetime.fromisoformat(period[key]).astimezone(timezone.utc)
-            for key in ("start", "resets_at")
+            datetime.fromisoformat(period[key]) for key in ("start", "resets_at")
         )
+        if start.utcoffset() is None or end.utcoffset() is None:
+            raise GovernorError("Blacksmith billing period without a time zone")
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     except (KeyError, OverflowError, TypeError, ValueError) as exc:
         raise GovernorError("Unreadable Blacksmith billing period") from exc
-    if not whole or not start < now < end:
+    if not whole:
         raise GovernorError("Blacksmith names another billing period")
+    return start, end
+
+
+def billing_period(limits: list[dict[str, Any]], now: datetime) -> tuple[str, str]:
+    """Return the start of the billing period and now, as the CLI takes them."""
+    periods = {limit_period(limit) for limit in limits}
+    if len(periods) != 1:
+        raise GovernorError("Blacksmith spend limits name different billing periods")
+    start, end = periods.pop()
+    if not start <= now < end:
+        raise GovernorError("Blacksmith names another billing period")
+    # The CLI takes whole seconds and refuses a range that ends where it starts.
+    until = max(now, start + timedelta(seconds=1)).astimezone(timezone.utc)
     stamp = "%Y-%m-%dT%H:%M:%SZ"
-    return start.strftime(stamp), now.astimezone(timezone.utc).strftime(stamp)
+    return start.strftime(stamp), until.strftime(stamp)
 
 
 def free_minutes_used(answer: Any, contract: Any, period: tuple[str, str]) -> float:

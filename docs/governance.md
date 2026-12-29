@@ -313,7 +313,8 @@ scripts/ci/catalog/check-deprecations.sh report
 scripts/ci/catalog/check-deprecations.sh scan --write
 scripts/ci/catalog/check-deprecations.sh scan --write --repository owner/new-consumer
 
-# Tracked paths and new names since origin/main (asks GitHub only for additions)
+# Tracked paths and new names since origin/main (asks GitHub only for additions;
+# CI in a private repository or on another server checks the paths alone)
 python3 scripts/ci/catalog/consumer_privacy.py
 
 # Catalog, deprecation records, consumer registry and local-exception schema

@@ -44,6 +44,11 @@ def limits(**changes: Any) -> dict[str, Any]:
     return {"limits": [{**limit, **changes}]}
 
 
+def two_limits(**changes: Any) -> dict[str, Any]:
+    """Return the safe limit, then a second one with changes."""
+    return {"limits": limits()["limits"] + limits(**changes)["limits"]}
+
+
 def usage(units: Any, jobs: Any = 5, **window: str) -> dict[str, Any]:
     """Return a period's usage in the CLI's shape."""
     return {
@@ -190,6 +195,36 @@ def test_usage_is_asked_for_blacksmiths_own_period_in_utc(
     )
 
 
+@pytest.mark.parametrize("late", [0, 999_999])
+def test_first_second_of_a_period_is_accepted(
+    governor: ModuleType,
+    world: World,
+    late: int,
+) -> None:
+    """The CLI refuses a range without length, so it ends one second later."""
+    start, end = WINDOW[0], "2026-12-01T00:00:01Z"
+    world.usage = usage(0, jobs=0, end=end)
+    now = datetime.fromisoformat(PERIOD["start"]).replace(microsecond=late)
+
+    runner, _ = governor.decide(world.blacksmith, {}, now)
+
+    assert_that(runner).is_equal_to(BLACKSMITH)
+    assert_that(world.asked[1]).is_equal_to(("--start-time", start, "--end-time", end))
+
+
+def test_limits_that_name_the_same_period_in_other_zones_agree(
+    governor: ModuleType,
+    world: World,
+) -> None:
+    """Two runners limits count as one period when the moments are the same."""
+    local = {**PERIOD, "start": "2026-12-01T02:00:00+02:00"}
+    world.limits["limits"] += limits(period=local)["limits"]
+
+    runner, _ = governor.decide(world.blacksmith, {}, NOW)
+
+    assert_that(runner).is_equal_to(BLACKSMITH)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -243,6 +278,15 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("limits", limits(period={**PERIOD, "window": "day"})),
         ("limits", limits(period={**PERIOD, "start": "soon"})),
         ("limits", limits(period={**PERIOD, "resets_at": "2026-12-02T00:00:00Z"})),
+        # A time without a zone, in either place.
+        ("limits", limits(period={**PERIOD, "start": "2026-12-01T00:00:00"})),
+        ("limits", limits(period={**PERIOD, "resets_at": "2027-01-01T00:00:00"})),
+        ("limits", limits(period={**PERIOD, "resets_at": "2026-12-29T10:17:03Z"})),
+        # A second runners limit with another period, or with none.
+        ("limits", two_limits(period={**PERIOD, "start": "2026-12-15T00:00:00Z"})),
+        ("limits", two_limits(period={**PERIOD, "resets_at": "2027-01-15T00:00:00Z"})),
+        ("limits", two_limits(period={**PERIOD, "window": "day"})),
+        ("limits", two_limits(period=None)),
         ("usage", None),
         ("usage", {}),
         ("usage", usage(None)),

@@ -258,7 +258,8 @@ _summary_percent() {
 # Internal: validate all branch fields before choosing a percentage (#1719).
 # Older coverage.py versions write only counts. Code without any branch is
 # 100%, which is what coverage.py 7.18 writes for it. Other branch data
-# without a rate is unreadable. Only absent data is n/a.
+# without a rate is unreadable. Only absent data is n/a. jq prints a number
+# below 0.0001 as 1e-05, which no consumer reads, so it counts as 0 (#2110).
 # Usage: _coverage_py_branches "coverage.json"
 _coverage_py_branches() {
 	_json_one_value "${_COVERAGE_JQ_DEFS}"' .totals
@@ -267,8 +268,8 @@ _coverage_py_branches() {
 		elif has("percent_covered_branches") then .percent_covered_branches
 		elif .num_branches == 0 then 100
 		elif has("num_branches") then 100 * .covered_branches / .num_branches
-		elif has("missing_branches") or has("num_partial_branches") then "invalid"
-		else "n/a" end' "$1"
+		else "n/a" end
+		| if type == "number" and . < 0.0001 then 0 else . end' "$1"
 }
 
 # jq: the weighted percentage of a per-file istanbul metric (lines, branches,
