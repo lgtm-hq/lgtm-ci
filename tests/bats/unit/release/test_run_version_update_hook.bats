@@ -124,6 +124,31 @@ run_hook() {
 	assert_output --partial "exited with status 7"
 }
 
+@test "run-version-update-hook: distinguish the fixture sed denial from another exit 4" {
+	local marker="Version hook denied write to read-only release tooling."
+	write_hook 'printf "%b\n" "sed: couldn\x27t open temporary file $PWD/.lgtm-ci-tooling/scripts/ci/release/sedAb1c2D: Permission denied" >&2; exit 4'
+	run_hook
+	assert_equal "$status" 4
+	refute_output --partial "$marker"
+	export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/canary/example
+	run_hook
+	assert_equal "$status" 4
+	assert_output --partial "$marker"
+	write_hook 'echo "sed: unrelated error: Permission denied" >&2; exit 4'
+	run_hook
+	assert_equal "$status" 4
+	refute_output --partial "$marker"
+}
+
+@test "run-version-update-hook: a caught denial keeps stderr without a failure annotation" {
+	export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/canary/example
+	write_hook 'printf "%b\n" "sed: couldn\x27t open temporary file $PWD/.lgtm-ci-tooling/scripts/ci/release/sedAb1c2D: Permission denied" >&2; exit 0'
+	run_hook
+	assert_success
+	assert_output --partial "Permission denied"
+	refute_output --partial "Version hook denied write to read-only release tooling."
+}
+
 @test "run-version-update-hook: the tooling checkout is read-only while the hook runs" {
 	# The fixture's tamper hook shape: rewrite the next lgtm-ci script (#849).
 	write_hook 'echo "echo TAMPERED" >>.lgtm-ci-tooling/scripts/ci/release/check-version-files-changed.sh'

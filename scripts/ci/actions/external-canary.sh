@@ -72,7 +72,8 @@
 #                  one fixture concurrency group, so concurrent dispatch
 #                  cancels one of them, and each success opens a version PR in
 #                  the fixture that a human closes. Not dispatched unless
-#                  CANARY_INCLUDE_MANUAL=true; reported `not_dispatched`.
+#                  CANARY_INCLUDE_MANUAL=true on workflow_dispatch; then
+#                  all three must prove their result, one at a time.
 #
 # Environment:
 #   GH_TOKEN                 fixture token: installation token of the App
@@ -185,6 +186,7 @@ CANARY_RELEVANT_PATHS="${CANARY_RELEVANT_PATHS:-.github/workflows/ .github/actio
 # .github/workflows/external-consumer-canary.yml (contract-tested).
 CANARY_EXPECTED_GATES="${CANARY_EXPECTED_GATES:-actions-direct build-python-direct coverage-lcov docker-facade-validate docker-orchestrator docker-publish docker-scan-failure-probe e2e-matrix egress node-bun node-npm node-pnpm perms playwright python python-private-dep readonly-docker readonly-node readonly-rust readonly-shell recover retry rust rust-build-siblings rust-release-build siblings verify-fresh-install vuln-suppression}"
 CANARY_INCLUDE_MANUAL="${CANARY_INCLUDE_MANUAL:-false}"
+[[ "$EVENT_NAME" == workflow_dispatch ]] || CANARY_INCLUDE_MANUAL=false
 CANARY_TIMEOUT_SECONDS="${CANARY_TIMEOUT_SECONDS:-1500}"
 CANARY_MAX_IN_FLIGHT="${CANARY_MAX_IN_FLIGHT:-6}"
 CANARY_RETRY_INFRA="${CANARY_RETRY_INFRA:-true}"
@@ -808,6 +810,8 @@ dispatch_workflow() {
 
 # shellcheck source=../canary/runs.sh
 source "$SCRIPT_DIR/../canary/runs.sh"
+# shellcheck source=../canary/release.sh
+source "$SCRIPT_DIR/../canary/release.sh"
 # shellcheck source=../canary/prepare-gate.sh
 source "$SCRIPT_DIR/../canary/prepare-gate.sh"
 
@@ -871,7 +875,15 @@ repeat_text() {
 # optional third argument, the row's evidence field), else "fail".
 verdict_for() {
 	local file="${1:?}" conclusion="${2:?}" evidence="${3:-}"
-	if [[ "$conclusion" == "not_dispatched" ]]; then
+	if [[ "$CANARY_INCLUDE_MANUAL" == true && "$(workflow_role "$file")" == manual ]]; then
+		if [[ "$conclusion" == "$(workflow_expected "$file")" && "$evidence" == release-verified ]]; then
+			printf 'pass\n'
+		elif [[ "$conclusion" == queued-timeout || "$conclusion" == monitoring_failed || "$conclusion" == dispatch_failed ]]; then
+			printf 'inconclusive\n'
+		else
+			printf 'fail\n'
+		fi
+	elif [[ "$conclusion" == "not_dispatched" ]]; then
 		printf 'skipped\n'
 	elif [[ "$conclusion" == "queued-timeout" ]]; then
 		if is_gate "$file"; then printf 'inconclusive\n'; else printf 'queued-timeout\n'; fi
@@ -915,6 +927,9 @@ render_summary() {
 			error="$(printf '%s' "$error" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/`/\&#96;/g' -e 's/|/\&#124;/g')"
 			notes+=("> Dispatch response for \`${file}\`: ${error}")
 		fi
+		if [[ "$conclusion" == not_published ]]; then
+			notes+=("> \`${file}\` verified a PR without publishing. An identical open version PR can cause this. Check the fixture PRs below before retrying.")
+		fi
 		role="$(workflow_role "$file")"
 		expected="$(workflow_expected "$file")"
 		verdict="$(verdict_for "$file" "$conclusion" "$evidence")"
@@ -932,7 +947,7 @@ render_summary() {
 			if [[ "$conclusion" == "removed_by_candidate" ]]; then
 				mark="❌ **removed by candidate**"
 				notes+=("> ❌ \`${file}\` references \`${name// /\`, \`}\`, present at the candidate's merge base with \`${LGTM_CI_MAIN_BRANCH}\` but missing at the candidate: this change deletes or renames a public interface an external consumer calls.")
-			elif [[ "$role" == "gate" ]]; then
+			elif [[ "$role" == "gate" || ("$role" == manual && "$CANARY_INCLUDE_MANUAL" == true) ]]; then
 				mark="❌ **gate failed**"
 			else
 				mark="⚠️ unexpected"
@@ -984,9 +999,20 @@ render_summary() {
 # is neither pass nor not_applicable. Inconclusive gates block too.
 # Exit 0 either way; the caller counts the lines.
 failed_gates() {
-	local file conclusion _url _name _error evidence _rest verdict
-	while IFS=$'\x1f' read -r file conclusion _url _name _error evidence _rest; do
+	local file conclusion url _name _error evidence _rest verdict
+	local -A seen_release=() run_urls=()
+	while IFS=$'\x1f' read -r file conclusion url _name _error evidence _rest; do
 		[[ -n "$file" ]] || continue
+		if [[ "$CANARY_INCLUDE_MANUAL" == true && "$(workflow_role "$file")" == manual ]]; then
+			if [[ -n "${seen_release[$file]:-}" || -n "${run_urls[${url:-missing}]:-}" ]]; then
+				printf '%s\tambiguous\n' "$file"
+			elif [[ -z "$url" || "$(verdict_for "$file" "$conclusion" "$evidence")" != pass ]]; then
+				printf '%s\t%s\n' "$file" "$conclusion"
+			fi
+			seen_release[$file]=1
+			[[ -z "$url" ]] || run_urls[$url]=1
+			continue
+		fi
 		if [[ "$conclusion" == "removed_by_candidate" ]]; then
 			printf '%s\t%s\n' "$file" "$conclusion"
 			continue
@@ -995,6 +1021,11 @@ failed_gates() {
 		verdict="$(verdict_for "$file" "$conclusion" "$evidence")"
 		[[ "$verdict" == "pass" || "$verdict" == "not_applicable" ]] || printf '%s\t%s\n' "$file" "$conclusion"
 	done < <(tr '\t' '\037')
+	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
+		for file in "${CANARY_RELEASE_FILES[@]}"; do
+			[[ -n "${seen_release[$file]:-}" ]] || printf '%s\tmissing\n' "$file"
+		done
+	fi
 }
 
 # Print the gate workflows (stdin: result rows) whose verdict is pass. A run
@@ -1047,8 +1078,11 @@ _write_summary() {
 
 # EXIT and signal traps, backed by an always-run workflow cleanup step.
 _cleanup() {
-	cleanup_fixture_runs
+	local rc=0
+	cleanup_fixture_runs || rc=$?
+	report_release_prs || rc=1
 	[[ -z "$CANARY_WORKDIR" ]] || rm -rf "$CANARY_WORKDIR"
+	return "$rc"
 }
 
 # ---------------------------------------------------------------------------
@@ -1125,7 +1159,7 @@ main() {
 
 	# Discover, classify every workflow's lgtm-ci references against the
 	# candidate (#1128), then split into dispatch targets and pre-filled rows.
-	local -a discovered=() to_dispatch=() extra_rows=()
+	local -a discovered=() to_dispatch=() extra_rows=() releases=()
 	local -A ref_state=() ref_paths=()
 	local file gate state paths negative probe key
 	while IFS= read -r file; do
@@ -1151,16 +1185,29 @@ main() {
 		fi
 		if [[ "$state" != "dispatch" ]]; then
 			extra_rows+=("$(printf '%s\t%s\t\t%s' "$file" "$state" "$paths")")
+		elif [[ "$(workflow_role "$file")" == manual ]]; then
+			# Collect the opted-in set in release order below. A probe cannot
+			# stand in for one of the three required callers.
+			should_dispatch "$file" || extra_rows+=("$(printf '%s\tnot_dispatched\t\t' "$file")")
 		elif ! is_gate "$file" && [[ "${ref_state[$probe]:-}" == "dispatch" ]]; then
 			# Only a probe that is itself dispatched stands in for its negative;
 			# otherwise the negative is dispatched directly.
 			extra_rows+=("$(printf '%s\tvia_probe\t\t%s' "$file" "$probe")")
-		elif should_dispatch "$file"; then
-			to_dispatch+=("$file")
 		else
-			extra_rows+=("$(printf '%s\tnot_dispatched\t\t' "$file")")
+			to_dispatch+=("$file")
 		fi
 	done
+	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
+		for file in "${CANARY_RELEASE_FILES[@]}"; do
+			case "${ref_state[$file]:-}" in
+			dispatch) releases+=("$file") ;;
+			"") extra_rows+=("$(printf '%s\tnot_dispatchable\t\t' "$file")") ;;
+			esac
+		done
+		# Give the first release a slot immediately. Its successors share
+		# the same queue deadline, alongside the ordinary gates.
+		to_dispatch=("${releases[@]}" "${to_dispatch[@]}")
+	fi
 	if ((${#to_dispatch[@]} == 0)); then
 		github_annotation "::warning title=external canary::no fixture workflow was dispatched against ${sha}; nothing was exercised"
 		_write_summary "> ⚠️ No fixture workflow was dispatched against this candidate (see the not_applicable rows); nothing was exercised."
@@ -1182,7 +1229,6 @@ main() {
 	table="$(render_summary "$sha" "$CANARY_BRANCH" <<<"$results")"
 	printf '%s\n' "$table"
 	_write_summary "$table"
-
 	failures="$(failed_gates <<<"$results")"
 	failure_count="$(grep -c . <<<"$failures" || true)"
 	_write_output "mode=full" "branch=${CANARY_BRANCH}" "gate-failures=${failure_count}"
@@ -1204,7 +1250,7 @@ main() {
 		inconclusive="$(inconclusive_gates <<<"$results")"
 		# Inconclusive rows, and missing or unreadable execution after an
 		# ambiguous POST, cannot be waived.
-		if [[ -z "$inconclusive" ]] && has_label "$CANARY_OVERRIDE_LABEL" &&
+		if [[ "$CANARY_INCLUDE_MANUAL" != true && -z "$inconclusive" ]] && has_label "$CANARY_OVERRIDE_LABEL" &&
 			! grep -qE $'\t(dispatch_failed|monitoring_failed)$' <<<"$failures"; then
 			while IFS=$'\t' read -r file conclusion; do
 				github_annotation "::warning title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}' (reported as success: label ${CANARY_OVERRIDE_LABEL})"
@@ -1232,6 +1278,9 @@ main() {
 		[[ -z "$inconclusive" ]] || _write_summary "" "> ⚠️ **Blocking inconclusive.** ${instruction}"
 		return 1
 	fi
+	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
+		report_release_prs final || die "cannot account for fixture version PRs"
+	fi
 	# The one machine-readable pass verdict (#1946): release-auto-merge.yml
 	# reads it from this job's check-run annotations before it merges a
 	# version PR. Only a full run with no gate failure gets here; the
@@ -1246,5 +1295,5 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	if [[ "${1:-}" == --cleanup ]]; then cleanup_fixture_runs; else main "$@"; fi
+	if [[ "${1:-}" == --cleanup ]]; then _cleanup; else main "$@"; fi
 fi

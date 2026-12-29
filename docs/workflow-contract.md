@@ -88,6 +88,8 @@ steps:
 
 ### [The fixture](contract/external-verification.md#the-fixture)
 
+### [Release check before merging](contract/external-verification.md#release-check-before-merging)
+
 ### [The canary](contract/external-verification.md#the-canary)
 
 ### [Tool-pin releases merge themselves (#1946)](contract/external-verification.md#tool-pin-releases-merge-themselves-1946)

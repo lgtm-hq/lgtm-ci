@@ -129,6 +129,46 @@ def test_canary_group_still_cancels_in_progress() -> None:
     assert_that(workflow["concurrency"]["cancel-in-progress"]).is_true()
 
 
+@pytest.mark.parametrize(
+    ("event", "include", "enabled"),
+    [
+        ("pull_request", False, False),
+        ("pull_request", True, False),
+        ("workflow_dispatch", False, False),
+        ("workflow_dispatch", True, True),
+    ],
+)
+def test_release_dispatch_queue(
+    load_script: Callable[[str], ModuleType],
+    event: str,
+    include: bool,
+    enabled: bool,
+) -> None:
+    """Only release dispatches share a non-cancelling group across refs."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    option = workflow["on"]["workflow_dispatch"]["inputs"]["include-manual"]
+    assert_that(option["type"]).is_equal_to("boolean")
+    assert_that(option["default"]).is_false()
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    context = _dispatch("900") | {
+        "github.event_name": event,
+        "github.event.pull_request.number": 42,
+        "inputs.include-manual": include,
+    }
+    queue = workflow["jobs"]["canary"]["concurrency"]
+    assert_that(queue["cancel-in-progress"]).is_false()
+    group = evaluator.render(queue["group"], context)
+    other = context | _dispatch("901", "refs/heads/next")
+    assert_that(group == evaluator.render(queue["group"], other)).is_equal_to(enabled)
+    assert_that(group).is_not_equal_to(
+        evaluator.render(queue["group"], _dispatch("901"))
+    )
+    steps = workflow["jobs"]["canary"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Run external consumer canary")
+    setting = step["env"]["CANARY_INCLUDE_MANUAL"]
+    assert_that(evaluator.render(setting, context)).is_equal_to(enabled)
+
+
 @pytest.mark.parametrize("status", ["success", "failure", "cancelled"])
 @pytest.mark.parametrize("token", ["fixture-token", ""])
 def test_cleanup_runs_after_cancellation(
