@@ -7,11 +7,13 @@
 # once no consumer listed here uses it (or an exception in
 # deprecation-exceptions.yml approves it).
 #
-# Rows are refreshed from each repository's default branch, never edited by
-# hand except to add or drop a repository or a tracking issue:
+# Public rows are refreshed from each repository's default branch. The final
+# private group retains the union of usage and the oldest verification date.
+# Review that evidence separately when refreshing private consumers.
 #   scripts/ci/catalog/check-deprecations.sh scan --write
 #
-#   repository         owner/name
+#   repository         public owner/name
+#   private-count      number of private repositories, instead of repository
 #   tracking-issues    open lgtm-ci issues migrating this consumer (may be empty)
 #   last-verified      date of the scan that produced the row
 #   pins               lgtm-ci refs the default branch uses; anything but a
@@ -45,32 +47,6 @@ consumers:
       - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
       - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
       - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
-
-  - repository: lgtm-hq/agent-infra
-    tracking-issues: []
-    last-verified: "2026-11-13"
-    pins:
-      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
-    uses:
-      - "reusable-all-checks-gate"
-      - "reusable-build-python-dist"
-      - "reusable-github-release"
-      - "reusable-quality-lint"
-      - "reusable-release-auto-tag"
-      - "reusable-release-version-pr"
-      - "reusable-security-audit"
-      - "reusable-semantic-pr-title"
-      - "reusable-test-python"
-      - "reusable-validate-action-pinning"
-    deprecated-in-use:
-      - "reusable-build-python-dist:input:tooling-ref"
-      - "reusable-github-release:input:tooling-ref"
-      - "reusable-quality-lint:input:tooling-ref"
-      - "reusable-release-auto-tag:input:tooling-ref"
-      - "reusable-release-version-pr:input:tooling-ref"
-      - "reusable-security-audit:input:tooling-ref"
-      - "reusable-test-python:input:tooling-ref"
-      - "reusable-validate-action-pinning:input:tooling-ref"
 
   - repository: lgtm-hq/ai-skills
     tracking-issues: []
@@ -219,34 +195,6 @@ consumers:
       - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
       - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
 
-  - repository: lgtm-hq/lintro-review-corpus
-    tracking-issues: []
-    last-verified: "2026-11-13"
-    pins:
-      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
-    uses:
-      - "reusable-ai-review"
-    deprecated-in-use:
-      - "reusable-ai-review:input:tooling-ref"
-    review-auth-findings:
-      - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
-      - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
-      - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
-
-  - repository: lgtm-hq/plugin-engine-lab
-    tracking-issues: []
-    last-verified: "2026-11-13"
-    pins:
-      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
-    uses:
-      - "reusable-ai-review"
-    deprecated-in-use:
-      - "reusable-ai-review:input:tooling-ref"
-    review-auth-findings:
-      - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
-      - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
-      - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
-
   - repository: lgtm-hq/podex
     tracking-issues: []
     last-verified: "2026-11-13"
@@ -299,36 +247,6 @@ consumers:
       - "reusable-test-shell:input:tooling-ref"
       - "reusable-validate-action-pinning:input:tooling-ref"
       - "reusable-vuln-suppression-check:input:tooling-ref"
-    review-auth-findings:
-      - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
-      - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
-      - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
-
-  - repository: lgtm-hq/podex-ops
-    tracking-issues: []
-    last-verified: "2026-11-13"
-    pins:
-      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
-    uses:
-      - "detect-changes"
-      - "reusable-ai-review"
-      - "reusable-pr-auto-assign"
-      - "reusable-pr-labeler"
-      - "reusable-publish-quality-summary"
-      - "reusable-publish-security-audit-comment"
-      - "reusable-quality-lint"
-      - "reusable-security-audit"
-      - "reusable-semantic-pr-title"
-      - "reusable-validate-action-pinning"
-      - "secure-checkout"
-    deprecated-in-use:
-      - "reusable-ai-review:input:tooling-ref"
-      - "reusable-pr-auto-assign:input:tooling-ref"
-      - "reusable-publish-quality-summary:input:tooling-ref"
-      - "reusable-publish-security-audit-comment:input:tooling-ref"
-      - "reusable-quality-lint:input:tooling-ref"
-      - "reusable-security-audit:input:tooling-ref"
-      - "reusable-validate-action-pinning:input:tooling-ref"
     review-auth-findings:
       - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
       - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
@@ -457,40 +375,6 @@ consumers:
       - "reusable-test-shell:input:tooling-ref"
       - "reusable-validate-action-pinning:input:tooling-ref"
       - "reusable-vuln-suppression-check:input:tooling-ref"
-    review-auth-findings:
-      - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
-      - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
-      - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"
-
-  - repository: lgtm-hq/rustume-ops
-    tracking-issues: []
-    last-verified: "2026-11-13"
-    pins:
-      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
-    uses:
-      - "detect-changes"
-      - "reusable-ai-review"
-      - "reusable-pr-auto-assign"
-      - "reusable-pr-labeler"
-      - "reusable-publish-quality-summary"
-      - "reusable-publish-security-audit-comment"
-      - "reusable-quality-lint"
-      - "reusable-required-check"
-      - "reusable-security-audit"
-      - "reusable-semantic-pr-title"
-      - "reusable-test-shell"
-      - "reusable-validate-action-pinning"
-      - "secure-checkout"
-    deprecated-in-use:
-      - "reusable-ai-review:input:tooling-ref"
-      - "reusable-pr-auto-assign:input:tooling-ref"
-      - "reusable-publish-quality-summary:input:tooling-ref"
-      - "reusable-publish-security-audit-comment:input:tooling-ref"
-      - "reusable-quality-lint:input:tooling-ref"
-      - "reusable-required-check:input:tooling-ref"
-      - "reusable-security-audit:input:tooling-ref"
-      - "reusable-test-shell:input:tooling-ref"
-      - "reusable-validate-action-pinning:input:tooling-ref"
     review-auth-findings:
       - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
       - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
@@ -683,3 +567,48 @@ consumers:
       - "run-pytest"
       - "run-vitest"
     deprecated-in-use: []
+
+  - private-count: 5
+    tracking-issues: []
+    last-verified: "2026-11-13"
+    pins:
+      - "39514a688ee00cdc2a82cdd13310ee1ee36b84c2"
+    uses:
+      - "detect-changes"
+      - "reusable-ai-review"
+      - "reusable-all-checks-gate"
+      - "reusable-build-python-dist"
+      - "reusable-github-release"
+      - "reusable-pr-auto-assign"
+      - "reusable-pr-labeler"
+      - "reusable-publish-quality-summary"
+      - "reusable-publish-security-audit-comment"
+      - "reusable-quality-lint"
+      - "reusable-release-auto-tag"
+      - "reusable-release-version-pr"
+      - "reusable-required-check"
+      - "reusable-security-audit"
+      - "reusable-semantic-pr-title"
+      - "reusable-test-python"
+      - "reusable-test-shell"
+      - "reusable-validate-action-pinning"
+      - "secure-checkout"
+    deprecated-in-use:
+      - "reusable-ai-review:input:tooling-ref"
+      - "reusable-build-python-dist:input:tooling-ref"
+      - "reusable-github-release:input:tooling-ref"
+      - "reusable-pr-auto-assign:input:tooling-ref"
+      - "reusable-publish-quality-summary:input:tooling-ref"
+      - "reusable-publish-security-audit-comment:input:tooling-ref"
+      - "reusable-quality-lint:input:tooling-ref"
+      - "reusable-release-auto-tag:input:tooling-ref"
+      - "reusable-release-version-pr:input:tooling-ref"
+      - "reusable-required-check:input:tooling-ref"
+      - "reusable-security-audit:input:tooling-ref"
+      - "reusable-test-python:input:tooling-ref"
+      - "reusable-test-shell:input:tooling-ref"
+      - "reusable-validate-action-pinning:input:tooling-ref"
+    review-auth-findings:
+      - "error: ANTHROPIC_API_KEY must map secrets.ANTHROPIC_REVIEW_API_KEY; found secrets.ANTHROPIC_API_KEY"
+      - "error: CODEX_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.CODEX_API_KEY"
+      - "error: OPENAI_API_KEY must map secrets.OPENAI_REVIEW_API_KEY; found secrets.OPENAI_API_KEY"

@@ -53,7 +53,7 @@ Moving a facade's jobs into a reusable the facade calls would add a segment
 to every check name. Org rulesets require some of these names exactly
 ([org-rulesets.md](org-rulesets.md)): `shell-tests / 🐚 Shell Tests`
 (`reusable-test-shell.yml`) in `checks-lgtm-ci` and `checks-homebrew-tap`, and
-three `shell-tests / …` contexts in `checks-rustume-ops`.
+three `shell-tests / …` contexts in a private repository's ruleset.
 
 So the language test facades keep their jobs inline. The read-only entry
 point is a variant generated from the facade, minus the regions the facade

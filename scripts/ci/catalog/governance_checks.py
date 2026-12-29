@@ -324,6 +324,22 @@ def check_review_auth_findings(
             report.notices.append(f"{where}: review auth adoption: {item}")
 
 
+def consumer_keys(
+    report: Report,
+    row: dict[str, Any],
+    where: str,
+) -> frozenset[str]:
+    """Check the row identity and require exactly one of its two forms."""
+    if "private-count" in row:
+        count = row["private-count"]
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            report.error(where, "`private-count` must be a positive integer")
+        return (CONSUMER_KEYS - {"repository"}) | {"private-count"}
+    if not REPOSITORY.fullmatch(str(row.get("repository", ""))):
+        report.error(where, "`repository` must be owner/name")
+    return CONSUMER_KEYS
+
+
 def check_consumer(
     report: Report,
     row: dict[str, Any],
@@ -338,14 +354,13 @@ def check_consumer(
         ids: Every catalog entry id.
         covered: Removal keys the deprecation records cover.
     """
-    where = f"consumers[{row.get('repository', '?')}]"
-    for key in sorted(set(row) - CONSUMER_KEYS - {"review-auth-findings"}):
+    where = f"consumers[{catalog_lib.consumer_label(row)}]"
+    required = consumer_keys(report=report, row=row, where=where)
+    for key in sorted(set(row) - required - {"review-auth-findings"}):
         report.error(where, f"unknown key `{key}`")
     check_review_auth_findings(report=report, row=row, where=where)
-    for key in sorted(CONSUMER_KEYS - set(row)):
+    for key in sorted(required - set(row)):
         report.error(where, f"missing required key `{key}`")
-    if not REPOSITORY.fullmatch(str(row.get("repository", ""))):
-        report.error(where, "`repository` must be owner/name")
     if not is_issue_list(row.get("tracking-issues", [])):
         report.error(where, "`tracking-issues` must be a list of issue numbers")
     # PyYAML reads an unquoted date as datetime.date; str() gives ISO either way.
@@ -395,7 +410,9 @@ def check_consumers(
     )
     if rows is None:
         return
-    repos = [str(r.get("repository")) for r in rows]
+    if any("private-count" in row for row in rows[:-1]):
+        report.error(str(catalog_lib.CONSUMERS_RELPATH), "one private group, last")
+    repos = [str(r["repository"]) for r in rows if "repository" in r]
     if repos != sorted(set(repos), key=str.lower) or len(repos) != len(set(repos)):
         report.error(
             str(catalog_lib.CONSUMERS_RELPATH),

@@ -189,14 +189,20 @@ to, is listed in [catalog.md](catalog.md#deprecations).
 
 ## Known consumers
 
-A known consumer is a repository listed in
-[`catalog/consumers.yml`](../catalog/consumers.yml). That is the whole
-definition: lgtm-ci keeps those repositories working, and only those
-repositories' usage is evidence. Today the registry holds the lgtm-hq
-repositories that call lgtm-ci and the external fixture
-`TurboCoder13/lgtm-ci-consumer-fixture`. To be protected, add your repository
-in a PR (one row with `repository` and `tracking-issues: []`, then run the
-scan below).
+The [registry](../catalog/consumers.yml) records the repositories that lgtm-ci
+commits to keeping working. To register a public consumer, run the scan with
+`--repository owner/name --write` and submit the result in a PR.
+
+The final row groups private repositories. It uses `private-count` in place of
+`repository` and records the union of their usage, pins, findings and tracking
+issues. A match means at least one member uses the item. A public scan
+preserves this row and cannot make stale private evidence fresh.
+
+To refresh the private row, a maintainer with access to those repositories
+reads the default branch of each one, writes the new union of `pins`, `uses`,
+`deprecated-in-use` and findings by hand, and sets `last-verified` to the
+oldest reading. The maintainers keep the list of members outside this
+repository. Until the row is fresh, a removal that depends on it stays blocked.
 
 <!-- markdownlint-disable MD013 -- field table -->
 
@@ -211,9 +217,19 @@ scan below).
 
 <!-- markdownlint-enable MD013 -->
 
-Rows are produced, not written: `check-deprecations.sh scan --write` reads
-each repository's default branch with `gh` (workflow files and composite
-`action.yml` files), finds every `lgtm-hq/lgtm-ci/...@<ref>` call and
+Before writing or reporting, `check-deprecations.sh scan --write` verifies every
+named repository, even for a targeted scan. It asks GitHub without credentials,
+so only a repository that anyone can read passes. A name that is not public, or
+that cannot be verified, stops the scan without a write.
+The Support Catalog job checks tracked text for personal home paths on every
+run. It looks up only repository names added since `origin/main`, so a run
+without new names makes no request. A failed lookup gets one retry. If GitHub
+still gives no clear answer, re-run the check. A listed repository that turns
+private later is found by the next scan, not by this check.
+
+The scan uses `gh` to read workflows and composite `action.yml` files on each
+selected public repository's default branch. It finds every
+`lgtm-hq/lgtm-ci/...@<ref>` call and
 rewrites the row with today's date. It needs a token that can read the
 consumers; run it locally with your own `gh` login. Only `repository` and
 `tracking-issues` are kept from the old row. A key stays in the row while the
@@ -257,8 +273,8 @@ review it as a breaking change.
 
 A removal takes two PRs:
 
-1. **Refresh** the registry (`scan --write`) and merge it, so `main` shows
-   that no known consumer still uses the item.
+1. **Refresh** the registry (`scan --write`, and the private row by hand) and
+   merge it, so `main` shows that no known consumer still uses the item.
 2. **Remove** it within 14 days of that refresh: delete the input, output,
    secret or file; drop the entry from the record's `entries` (and the record
    when it is empty), since the validator requires every listed entry to
@@ -296,6 +312,9 @@ scripts/ci/catalog/check-deprecations.sh report
 # Refresh the registry from the consumers' default branches (needs gh)
 scripts/ci/catalog/check-deprecations.sh scan --write
 scripts/ci/catalog/check-deprecations.sh scan --write --repository owner/new-consumer
+
+# Tracked paths and new names since origin/main (asks GitHub only for additions)
+python3 scripts/ci/catalog/consumer_privacy.py
 
 # Catalog, deprecation records, consumer registry and local-exception schema
 python3 scripts/ci/catalog/validate.py

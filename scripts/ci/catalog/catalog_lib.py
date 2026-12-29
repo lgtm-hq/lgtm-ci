@@ -811,6 +811,15 @@ def load_rows(
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
+def consumer_label(row: dict[str, Any]) -> str:
+    """Identify a public repository or the group without implying all use an item."""
+    if "private-count" in row:
+        count = row["private-count"]
+        noun = "repository" if count == 1 else "repositories"
+        return f"private group ({count} {noun})"
+    return str(row.get("repository", "?"))
+
+
 def entry_of(
     key: str,
 ) -> str:

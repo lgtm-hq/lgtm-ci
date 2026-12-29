@@ -46,13 +46,12 @@ Per-repo rulesets (stack-specific gates only; canonical emoji names per #514):
 | `checks-homebrew-tap`      | `16438312` | `homebrew-tap`      | `shell-tests / 🐚 Shell Tests`, `🍺 Validate Formula`                                                                                                                                                                                                                                                                                                                                                                                 |
 | `checks-lgtm-ci`           | `16438310` | `lgtm-ci`           | `shell-tests / 🐚 Shell Tests`, `semantic-title / 📝 Validate PR Title`, `validate / 📌 Validate Action Pinning`                                                                                                                                                                                                                                                                                                                      |
 | `checks-podex`             | `16438314` | `podex`             | `codeql / 🔬 CodeQL Analysis`, `frontend / 🎨 Frontend Checks`, `security-audit / 🔐 Security Audit`, `semantic-title / 📝 Validate PR Title`, `test / Aggregate Python Results`, `validate / 📌 Validate Action Pinning`, `🐳 Backend Image / Docker build / Build and Push`, `🎨 Frontend Image / Docker build / Build and Push`                                                                                                    |
-| `checks-podex-ops`         | `19427618` | `podex-ops`         | `semantic-title / 📝 Validate PR Title`, `security-audit / 🔐 Security Audit`, `validate / 📌 Validate Action Pinning`, `🏗️ Terraform Validate`                                                                                                                                                                                                                                                                                       |
 | `checks-py-lintro`         | `16132640` | `py-lintro`         | `🚦 Test Gate`, `codeql / 🔬 CodeQL Analysis`, `lintro-code-quality / 🛠️ Lintro Code Quality`, `semantic-title / 📝 Validate PR Title`, `test-compat / Aggregate Python Results`, `test-compat / Python Compatibility`, `test-coverage / Aggregate Python Results`, `test-coverage / Python Coverage`, `test-suite-coverage / 🧪 Test Suite & Coverage`, `🐳 Build Docker Images`, `🔐 Security Audit`, `🧪 Docker Integration Tests` |
 | `checks-rustume`           | `16132643` | `Rustume`           | `codeql / 🔬 CodeQL Analysis`, `semantic-title / 📝 Validate PR Title`, `validate / 📌 Validate Action Pinning`, `rust-build / 🔨 Build Check`, `rust-coverage / 🦀 Rust Coverage`, `web-coverage / 🌐 Web Coverage`, `🔐 Security Audit`                                                                                                                                                                                             |
-| `checks-rustume-ops`       | `19427364` | `rustume-ops`       | `semantic-title / 📝 Validate PR Title`, `security-audit / 🔐 Security Audit`, `validate / 📌 Validate Action Pinning`, `Terraform fmt & validate`, `shell-tests / Backup Shell Tests`, `shell-tests / Railway Shell Tests`, `shell-tests / Deploy Shell Tests`                                                                                                                                                                       |
 | `checks-spotify-curator`   | `19138064` | `spotify-curator`   | `codeql / 🔬 CodeQL Analysis`, `security-audit / 🔐 Security Audit`, `semantic-title / 📝 Validate PR Title`                                                                                                                                                                                                                                                                                                                          |
 | `checks-turbo-themes`      | `16132642` | `turbo-themes`      | `♿ E2E Accessibility Tests`, `semantic-title / 📝 Validate PR Title`, `🎭 E2E Tests`, `🏗️ Build & Quality Checks (20)`, `🏗️ Build & Quality Checks (22)`, `sbom / 📋 SBOM & Supply Chain`, `📦 Validate Examples`, `codeql / 🔬 CodeQL Analysis`, `security-audit / 🔐 Security Audit`, `🔥 E2E Smoke Tests`                                                                                                                         |
 | `checks-winnow`            | `17448561` | `winnow`            | `codeql / 🔬 CodeQL Analysis`, `security-audit / 🔐 Security Audit`, `semantic-title / 📝 Validate PR Title`, `test / Aggregate Python Results`, `test / 🧪 Python Compatibility`, `validate / 🧾 Validate Lintro Version`                                                                                                                                                                                                            |
+| Two private rulesets       | —          | 2 repositories      | Both require `semantic-title / 📝 Validate PR Title`, `security-audit / 🔐 Security Audit` and `validate / 📌 Validate Action Pinning`. One requires `🏗️ Terraform Validate`. The other requires `Terraform fmt & validate`, `shell-tests / Backup Shell Tests`, `shell-tests / Railway Shell Tests` and `shell-tests / Deploy Shell Tests`.                                                                                          |
 
 There is no `checks-ui-framework` row: the repo's only gate is the shared
 `checks-quality` context. `ui-framework` is not in `checks-socket` because
@@ -77,16 +76,15 @@ spotify-curator#43. Its CodeQL caller runs `actions` only until app code
 lands on `main` (spotify-curator#44); its `test-coverage` contexts join the
 row once the repo has tests (spotify-curator#36).
 
-`podex-ops` and `rustume-ops` (private ops repos, Shell + Terraform)
+Two private operations repositories (Shell and Terraform)
 onboarded 2026-07-21: both included in `main`, `review-required`,
 `checks-quality`, and `checks-socket`. Private-repo caps apply — no
 repo-level `merge-queue` rulesets and no GHAS-gated features (CodeQL,
 dependency review, secret scanning, Scorecards) until the repos go public
-or GHAS is enabled. `rustume-ops`'s two `shell-tests / …` contexts joined
-its row when rustume-ops#10 landed the shell-test workflows on `main`
-(2026-07-21); joined by `shell-tests / Deploy Shell Tests` with the GitOps promote flow (rustume-ops#21); each caller posts an always-reporting aggregate gate via
-`reusable-required-check.yml`, so the contexts stay merge-safe when
-detect-changes skips the suite.
+or GHAS is enabled. One repository added two `shell-tests / …` contexts on
+2026-07-21 and later added `shell-tests / Deploy Shell Tests` for GitOps
+promotion. Each caller uses `reusable-required-check.yml` to report an
+aggregate result even when change detection skips the suite.
 
 <!-- markdownlint-enable MD013 -->
 

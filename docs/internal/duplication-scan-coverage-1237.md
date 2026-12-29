@@ -512,13 +512,14 @@ implementation.
 All commands clear `UV_PROJECT_ENVIRONMENT`, `VIRTUAL_ENV` and `PYTHONPATH` before
 launch. Lintro and mypy imports were verified at the prepared Lintro installation
 and the existing compatible mypy installation described above. The R4 lint argv
-uses this explicit changed list and checks all scanner modules/helpers together:
+uses this explicit changed list and checks all scanner modules/helpers together.
+`$EVIDENCE_DIR`, `$LINTRO_SITE_PACKAGES` and `$MYPY_SITE_PACKAGES` stand for
+local directories of that run: the evidence folder and the two installations.
 
 ```sh
 unset UV_PROJECT_ENVIRONMENT VIRTUAL_ENV PYTHONPATH
-export LINTRO_LOG_DIR=/home/eitel/.hermes/profiles/coder/ci-runner/evidence/lintro
-export PYTHONPATH="/home/eitel/.local/share/uv/tools/lintro/lib/python3.14/site-packages:\
-/home/eitel/Code/py-lintro/.venv/lib/python3.14/site-packages:\
+export LINTRO_LOG_DIR="$EVIDENCE_DIR/lintro"
+export PYTHONPATH="$LINTRO_SITE_PACKAGES:$MYPY_SITE_PACKAGES:\
 $PWD/scripts/ci/maintenance"
 uv run --no-sync python - <<'PY'
 import subprocess
@@ -804,7 +805,7 @@ fixture writes in dry-run and simulated live modes. The transport forbids
 subprocess execution; fixture code and expressions are never evaluated.
 
 Evidence is outside the scanned source at
-`/home/eitel/.hermes/profiles/coder/ci-runner/evidence/1237-coverage-r7/`.
+`$EVIDENCE_DIR/1237-coverage-r7/`.
 `red-final-cli.json` records 94 probes over 47 fixtures: 56 failed the expected
 reachability/blocking assertions on the starting production code. All inert and
 literal executable controls passed. `red-final-bats.log` exited 1: the escaped
@@ -885,7 +886,7 @@ transport with a genuine oversized blob size and subprocess execution forbidden.
 Fixture source and expressions are never executed.
 
 Evidence is outside the scanned source at
-`/home/eitel/.hermes/profiles/coder/ci-runner/evidence/1237-coverage-r8/`.
+`$EVIDENCE_DIR/1237-coverage-r8/`.
 Before the repair, the new BATS cases exited 1: both reachability cases failed
 and the inert scope case passed. The independent CLI recording exercises both
 modes even when reachability fails: 88 of 126 probes failed the required
@@ -929,7 +930,7 @@ literal, unused and descriptive controls. Tests use actual production inventory
 and CLI with only in-memory transport; subprocess execution is forbidden.
 
 Evidence is in
-`/home/eitel/.hermes/profiles/coder/ci-runner/evidence/1237-coverage-r9/`.
+`$EVIDENCE_DIR/1237-coverage-r9/`.
 Before source edits, four reachability cases failed and two inert controls passed;
 80 of 236 separately recorded CLI probes failed. After the repair all six BATS
 cases and all 236 probes pass (184 reachable, 52 inert, both CLI modes).

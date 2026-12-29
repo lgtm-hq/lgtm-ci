@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Read the known consumers' lgtm-ci usage for the registry (#1082).
 
-``deprecations.py scan`` drives this module: for every repository in
+``deprecations.py scan`` drives this module: for every public repository in
 ``catalog/consumers.yml`` it reads the default branch with ``gh`` (workflow
 files and composite ``action.yml`` files), finds each
 ``lgtm-hq/lgtm-ci/...@<ref>`` call and rebuilds the row: the refs it pins,
@@ -26,7 +26,12 @@ from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
 # catalog_lib lives next to this module.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import consumer_privacy
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import consumer_privacy
+
 import catalog_lib  # noqa: E402  # pylint: disable=wrong-import-position
 import review_auth_policy  # noqa: E402  # pylint: disable=wrong-import-position
 from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
@@ -400,7 +405,11 @@ def write_registry(
     lines = [header.rstrip("\n"), "schema-version: 1", "consumers:"]
     for row in rows:
         lines += [
-            f"  - repository: {row['repository']}",
+            (
+                f"  - private-count: {row['private-count']}"
+                if "private-count" in row
+                else f"  - repository: {row['repository']}"
+            ),
             f"    tracking-issues: {flow_list(row['tracking-issues'])}",
             f'    last-verified: "{row["last-verified"]}"',
         ]
@@ -440,6 +449,10 @@ def refresh_rows(
     failed = 0
     refreshed = []
     for row in rows:
+        if "private-count" in row:
+            refreshed.append(row)
+            print("Preserved private group with its original verification date.")
+            continue
         repository = str(row["repository"])
         if repositories and repository not in repositories:
             refreshed.append(row)
@@ -500,7 +513,10 @@ def scan(
     for repository in repositories:
         if repository not in known:
             rows.append({"repository": repository, "tracking-issues": []})
-    rows.sort(key=lambda row: str(row["repository"]).lower())
+    consumer_privacy.require_public(rows)
+    rows.sort(
+        key=lambda row: ("private-count" in row, str(row.get("repository")).lower())
+    )
     refreshed, failed = refresh_rows(
         rows=rows,
         repositories=repositories,
