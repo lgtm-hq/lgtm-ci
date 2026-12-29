@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 import yaml
 from assertpy import assert_that
+from workflow_fixtures import workflow_document
 
 SCRIPT_PATH = "scripts/ci/bootstrap/sync_inline_blocks.py"
 TRIVY = "install-verified-trivy"
@@ -118,7 +119,7 @@ def _step_runs(sync: ModuleType, step_name: str | tuple[str, ...]) -> list[str]:
         *sorted(sync.DEFAULT_EXAMPLES_DIR.glob("*.y*ml")),
     ]
     for path in paths:
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        workflow = workflow_document(path.read_text(encoding="utf-8"))
         for job in (workflow.get("jobs") or {}).values():
             for step in job.get("steps") or []:
                 name = str(step.get("name", ""))

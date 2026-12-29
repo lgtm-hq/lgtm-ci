@@ -44,8 +44,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from assertpy import assert_that
+from workflow_fixtures import workflow_document
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -369,7 +369,7 @@ class Site:
 
 
 def _load(text: str) -> dict[str, Any]:
-    document = yaml.safe_load(text)
+    document = workflow_document(text)
     assert isinstance(document, dict)
     return document
 

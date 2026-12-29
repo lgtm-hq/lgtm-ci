@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import gha_expr
-import yaml
+from workflow_fixtures import workflow_document
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
@@ -75,7 +75,7 @@ class WiringError(AssertionError):
 @functools.cache
 def load(name: str) -> dict[Any, Any]:
     """Return the parsed workflow ``name`` (cached; do not mutate)."""
-    document: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text())
+    document: dict[Any, Any] = workflow_document((WORKFLOWS / name).read_text())
     return document
 
 

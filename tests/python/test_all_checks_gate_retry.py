@@ -146,8 +146,10 @@ def gate(tmp_path: Path, responses: dict[str, Any]) -> subprocess.CompletedProce
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     mock = bin_dir / "gh"
+    # This stand-in only reads fixture JSON and calls jq. Avoid loading site
+    # packages on every fake API call. The gate runs in its usual environment.
     mock.write_text(
-        "#!/usr/bin/env python3\n"
+        "#!/usr/bin/env -S python3 -S\n"
         "import json, os, subprocess, sys\n"
         "args = sys.argv[1:]\n"
         "if args == ['api', '--help']:\n"

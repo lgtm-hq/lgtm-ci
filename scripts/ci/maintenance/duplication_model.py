@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tokenize
 from collections import Counter
 from dataclasses import dataclass
 from html import escape
@@ -88,7 +89,9 @@ _PYTHON_STRUCTURE = {
     "1:match",
     "1:case",
 }
-_PYTHON_EXITS = (("1:sys", "55:.", "1:exit"), ("1:exit",), ("1:quit",))
+# Python 3.11 numbers its operator tokens differently from 3.12 and later.
+_OPERATOR = f"{tokenize.OP}:"
+_PYTHON_EXITS = (("1:sys", f"{_OPERATOR}.", "1:exit"), ("1:exit",), ("1:quit",))
 
 
 # The record keeps provenance and public rendering separate from matching data.
@@ -342,7 +345,7 @@ def _commands(shape: tuple[str, ...]) -> list[list[str]]:
     """Split a script shape into commands at newlines and command separators.
 
     Shell lexemes keep a trailing ``;`` (``hi;``), so it is split off here.
-    Python NEWLINE (``4:``) and ``;`` (``55:;``) tokens end a statement.
+    Python NEWLINE (``4:``) and ``;`` operator tokens end a statement.
     """
     commands: list[list[str]] = []
     current: list[str] = []
@@ -356,7 +359,7 @@ def _commands(shape: tuple[str, ...]) -> list[list[str]]:
     for token in shape:
         if token.startswith("#!") or token in {"5:", "6:"}:
             continue  # shebang, Python INDENT/DEDENT
-        if token in {"<newline>", "4:", "55:;"} or token in _SHELL_SEPARATORS:
+        if token in {"<newline>", "4:", f"{_OPERATOR};"} or token in _SHELL_SEPARATORS:
             flush()
         elif token.endswith(";") and not PYTHON_TOKEN.match(token):
             # Resolved markers (`<path>;`, `<script:hash>;`) end a command too.
