@@ -112,7 +112,7 @@ case "$*" in
 	done
 	;;
 *'/attempts/'*'/jobs?per_page=100 --jq '*)
-	# The owning attempt's one job (#2011). Its check-run id is made of its run
+	# The owning attempt's decide and canary jobs (#2011, #1339). Its check-run id is made of its run
 	# and attempt; its job id is another number. $MOCK_DIR/owner-jobs/<check-run
 	# id> replaces the response, and an empty file fails the call.
 	id="${args##*/runs/}"
@@ -123,7 +123,8 @@ case "$*" in
 		jq -r "${@: -1}" "$MOCK_DIR/owner-jobs/$id"
 		exit 0
 	fi
-	jq -n --arg id "$id" '{jobs: [{id: 7, check_run_url: "https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/\($id)"}]}' |
+	jq -n --arg id "$id" '{jobs: [{id: 6, name: "Decide canary run", check_run_url: "https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/1"},
+		{id: 7, name: "🐤 External Consumer Canary", check_run_url: "https://api.github.com/repos/lgtm-hq/lgtm-ci/check-runs/\($id)"}]}' |
 		jq -r "${@: -1}"
 	;;
 *'repos/lgtm-hq/lgtm-ci/check-runs/'*'/annotations?per_page=50 --paginate --jq '*)
@@ -1244,15 +1245,15 @@ sweep() {
 	for id in 201 202 203 204 205 206; do sweep_ref a "$id" 1 completed completed; done
 	# The jobs read fails.
 	: >"$MOCK_DIR/owner-jobs/20101"
-	# No job, and two jobs.
+	# No job, and two canary jobs.
 	printf '{"jobs":[]}\n' >"$MOCK_DIR/owner-jobs/20201"
-	printf '{"jobs":[{"id":7,"check_run_url":"%s/20301"},{"id":8,"check_run_url":"%s/20301"}]}\n' "$url" "$url" \
+	printf '{"jobs":[{"name":"🐤 External Consumer Canary","id":7,"check_run_url":"%s/20301"},{"name":"🐤 External Consumer Canary","id":8,"check_run_url":"%s/20301"}]}\n' "$url" "$url" \
 		>"$MOCK_DIR/owner-jobs/20301"
 	# No check-run URL (a numeric job id does not stand in for it), a malformed
 	# id, and another repository's check run.
-	printf '{"jobs":[{"id":20401}]}\n' >"$MOCK_DIR/owner-jobs/20401"
-	printf '{"jobs":[{"id":7,"check_run_url":"%s/20501x"}]}\n' "$url" >"$MOCK_DIR/owner-jobs/20501"
-	printf '{"jobs":[{"id":7,"check_run_url":"%s/20601"}]}\n' "${url/lgtm-ci/other}" >"$MOCK_DIR/owner-jobs/20601"
+	printf '{"jobs":[{"name":"🐤 External Consumer Canary","id":20401}]}\n' >"$MOCK_DIR/owner-jobs/20401"
+	printf '{"jobs":[{"name":"🐤 External Consumer Canary","id":7,"check_run_url":"%s/20501x"}]}\n' "$url" >"$MOCK_DIR/owner-jobs/20501"
+	printf '{"jobs":[{"name":"🐤 External Consumer Canary","id":7,"check_run_url":"%s/20601"}]}\n' "${url/lgtm-ci/other}" >"$MOCK_DIR/owner-jobs/20601"
 	run sweep
 	assert_success
 	assert_output --partial "- Kept 5, dispatch record of the owning attempt missing or unreadable: \`$(sweep_branch a 202 1)\`"

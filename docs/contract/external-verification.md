@@ -189,8 +189,8 @@ expressions in `uses:`, the fixture cannot take the candidate as an input;
    `CANARY_KEEP_BRANCH=true` disables deletion of both owned and stale refs.
    The fixture uses the full ref for dispatch, probe children, and concurrency;
    no exact `canary/<sha>` name is assumed.
-   New pushes cancel the previous canary for the same PR; different PRs keep
-   separate concurrency groups. The canary fails when any **gate** workflow
+   No run cancels another one, also not on a new push
+   ([when it runs](canary-recovery.md)). The canary fails when any **gate** workflow
    did not succeed (a `not_applicable` gate does not block; an
    `inconclusive` gate does)
    or any workflow is `removed_by_candidate`. Informational rows are
@@ -296,8 +296,8 @@ the canary like any inconclusive gate: it is never a pass.
 
 ## Tool-pin releases merge themselves (#1946)
 
-Every lgtm-ci version PR carries the `needs-external-canary` label, so the
-canary runs the full fixture set on it. A full run in which at least one gate
+The canary runs the full fixture set on every `release/` branch
+([when it runs](canary-recovery.md)). A full run in which at least one gate
 passed and none failed ends with one notice, `external canary verdict: pass
 <sha>`. A skipped run, a run whose failures the `canary-informational` label
 waived, and a run where every gate was `not_applicable` never emit it.
@@ -308,7 +308,8 @@ Its read-only check passes only when all of these hold:
 
 - GitHub reports the version PR `clean`, and it is the release bot's one open
   version PR into the default branch.
-- The latest canary run for its head carries the pass verdict for that head.
+- The latest canary run for its head carries the pass verdict for that head. Runs
+  whose canary job was skipped are passed over; they never count as a pass.
 - The PR is exactly one commit on the default branch's **current** tip: a
   GitHub-verified release-bot commit touching only `CHANGELOG.md`.
 - Every commit on the default branch since the latest tag is the merge of one
