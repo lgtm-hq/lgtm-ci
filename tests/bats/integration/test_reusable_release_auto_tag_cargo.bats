@@ -67,6 +67,18 @@ step_contains() {
 	done
 }
 
+@test "reusable-release-auto-tag: the unchanged check takes the version input as given" {
+	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
+	local line
+	# shellcheck disable=SC2016 # literal workflow expressions
+	for line in \
+		"VERSION_SOURCE: \${{ inputs.version != '' && 'input' || inputs.version-source }}" \
+		'VERSION_FILE: ${{ inputs.version-file }}'; do
+		run step_contains "$workflow" "Check version unchanged" "$line"
+		assert_success
+	done
+}
+
 @test "reusable-release-auto-tag: guards release commit before version resolve" {
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-release-auto-tag.yml"
 

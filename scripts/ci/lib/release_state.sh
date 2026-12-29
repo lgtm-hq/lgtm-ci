@@ -37,6 +37,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/github/output.sh"
 # Squash merges append " (#123)"; the version may carry a prerelease.
 readonly RS_RELEASE_TITLE_RE='^chore\(release\): version ([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)( \(#[0-9]+\))?$'
 readonly RS_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+# What to do about a release commit whose tag never came (#2064).
+readonly RS_UNTAGGED_DOC="https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/contract/release-state.md#release-commit-without-a-tag"
 readonly RS_SHA_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'
 
 # Print an error annotation with a distinct title, record the title as the

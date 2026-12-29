@@ -16,12 +16,18 @@
 #   PR_NUMBER    - known version PR number (preferred when set)
 #   BRANCH       - head branch name to resolve a PR (e.g. release/v1.2.3)
 #   REPO         - owner/name (defaults to github.repository / gh repo resolve)
+#   REQUIRE_READABLE - true: fail when the queue state cannot be read, and
+#                  check every field of GitHub's reply; default false reports
+#                  queued=unknown and skips the update green
+#   REFUSE_QUEUED - true: fail when the PR is queued, because this run would
+#                  have to change it; default false skips the update green
 #
 # Outputs (GITHUB_OUTPUT + stdout):
 #   queued              - true | false | unknown
 #   skip-branch-update  - true when update must be skipped
 #   pr-number           - resolved PR number (may be empty)
 #   reason              - short machine-readable reason
+#   failure-reason      - why REQUIRE_READABLE or REFUSE_QUEUED failed the step
 
 set -euo pipefail
 

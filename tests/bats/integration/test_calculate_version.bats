@@ -222,3 +222,12 @@ run_calculate_version() {
 	assert_line --partial "current-version=0.0.0"
 	refute_output --partial "next-version=7."
 }
+
+@test "calculate-version: an unreadable history fails, it is not 'nothing to release'" {
+	setup_mock_git_repo
+	run bash -c "cd '$MOCK_GIT_REPO' && FROM_REF=v9.9.9 \
+		'$PROJECT_ROOT/scripts/ci/release/calculate-version.sh' 2>&1"
+	assert_failure
+	assert_output --partial "Could not read the commits"
+	refute_output --partial "release-needed="
+}

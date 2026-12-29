@@ -69,6 +69,37 @@ run_hold() {
 	assert_output --partial "::error title=version PR unknown::"
 }
 
+# --- the lookup by release branch (#2064) --------------------------------------
+
+@test "branch lookup: only the own PR on exactly this run's branch is held" {
+	local number
+	rs_set_pulls "$(rs_pr_json 41 release/v1.0.9 "$SHA1")" "$(rs_pr_json 42 release/v1.1.0 "$SHA1")" \
+		"$(rs_pr_json 43 release/v1.1.0 "$SHA1" "someone")"
+	rs_pr_json 41 release/v1.0.9 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-41.json"
+	rs_pr_json 42 release/v1.1.0 "$SHA1" "$RS_BOT" "$RS_REPO" main on >"$RS_GH/pr-42.json"
+	run_hold PR_NUMBER= BRANCH_PREFIX=release/v
+	assert_success
+	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+	run cat "$RS_GH/calls.log"
+	for number in 41 43; do refute_output --partial "pr merge ${number}"; done
+}
+
+@test "branch lookup: no own PR on this run's branch, nothing to hold" {
+	rs_set_pulls "$(rs_pr_json 41 release/v1.0.9 "$SHA1")"
+	run_hold PR_NUMBER= BRANCH_PREFIX=release/v
+	assert_success
+	assert_output --partial "nothing to hold"
+	run cat "$RS_GH/calls.log"
+	refute_output --partial "pr merge"
+}
+
+@test "branch lookup: a failed list is red, never 'no PR'" {
+	echo 1 >"$RS_GH/pulls.rc"
+	run_hold PR_NUMBER= BRANCH_PREFIX=release/v
+	assert_failure
+	assert_output --partial "::error title=pull request lookup failed::"
+}
+
 # --- HOLD_ALL_OWN: the hold-auto-merge job (#910) ------------------------------
 # No PR number and no release branch are known: every own open version PR is
 # found by its identity (author, head repository, release branch, base) and
