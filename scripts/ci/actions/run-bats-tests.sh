@@ -439,20 +439,27 @@ fi
 # Helpers: kcov include paths and the empty-coverage policy (#1373)
 # =============================================================================
 # Print both rates and line counts from one validated root, "invalid" for
-# an unreadable report, or nothing when there is no XML (#1720).
+# an unreadable report, or nothing when there is no XML (#1720). Without a
+# top-level report, nested ones count as empty only when all of them are.
 kcov_report() {
-	local dir="$1" xml=""
-	if [[ -f "$dir/cov.xml" ]]; then
-		xml="$dir/cov.xml"
-	elif [[ -f "$dir/cobertura.xml" ]]; then
-		xml="$dir/cobertura.xml"
-	elif [[ -d "$dir" ]]; then
-		xml="$(find "$dir" -type f \( -name 'cov.xml' -o -name 'cobertura.xml' \) | LC_ALL=C sort | head -n 1 || true)"
-	fi
-	if [[ -n "$xml" ]]; then
-		python3 -I "$SCRIPT_DIR/../lib/testing/cobertura_rates.py" --kcov "$xml" 2>/dev/null ||
-			echo invalid
-	fi
+	local dir="$1" xml="" fields="" line _branch valid _covered
+	for xml in "$dir/cov.xml" "$dir/cobertura.xml"; do
+		if [[ -f "$xml" ]]; then
+			kcov_fields "$xml"
+			return 0
+		fi
+	done
+	[[ -d "$dir" ]] || return 0
+	while IFS= read -r xml; do
+		fields="$(kcov_fields "$xml")"
+		read -r line _branch valid _covered <<<"$fields"
+		[[ "$line" != invalid && "$valid" == "0" ]] || break
+	done < <(find "$dir" -type f \( -name 'cov.xml' -o -name 'cobertura.xml' \) | LC_ALL=C sort)
+	[[ -z "$fields" ]] || printf '%s\n' "$fields"
+}
+
+kcov_fields() {
+	python3 -I "$SCRIPT_DIR/../lib/testing/cobertura_rates.py" --kcov "$1" 2>/dev/null || echo invalid
 }
 
 # The run step only needs the empty notice. The parse step reads its own

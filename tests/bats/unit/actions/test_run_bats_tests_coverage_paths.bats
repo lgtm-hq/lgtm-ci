@@ -366,3 +366,22 @@ XML
 		assert_failure
 	done
 }
+
+@test "run-bats-tests: nested kcov reports are empty only when all of them are (#1720)" {
+	local dir="${BATS_TEST_TMPDIR}/nested" empty other want
+	empty='<coverage line-rate="0.000" branch-rate="1.0" lines-valid="0" lines-covered="0"/>'
+	mkdir -p "$dir/bats.111" "$dir/kcov-merged"
+	printf '%s\n' "$empty" >"$dir/bats.111/cov.xml"
+	while IFS='|' read -r want other; do
+		printf '%s\n' "$other" >"$dir/kcov-merged/cov.xml"
+		: >"$GITHUB_OUTPUT"
+		run env STEP=parse-coverage COVERAGE_DIR="$dir" COVERAGE_ON_EMPTY=not-applicable bash "$SCRIPT"
+		assert_success
+		run grep -E '^coverage-percent=' "$GITHUB_OUTPUT"
+		assert_output "coverage-percent=$want"
+	done <<EOF
+N/A|<coverage line-rate="0.143" branch-rate="1.0" lines-valid="105" lines-covered="15"/>
+invalid|<coverage line-rate="0.143"
+n/a|$empty
+EOF
+}
