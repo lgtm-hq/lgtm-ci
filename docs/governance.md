@@ -136,7 +136,9 @@ the one dated list of what a server lacks, with a source for each row:
 
 A row is `fails` only when its source shows that the run stops; a feature the
 server merely lacks is `unproven` and keeps an entry at `"untested"`. Scripts
-that a step runs are not read: a row can name such entries under `entries`.
+that a step runs are not read: a row names such entries under `entries`
+(every run) or `some-runs`. `"no"` means that the entry does not do its work
+on a server: a run fails, or ends green without it.
 A copy with entries of its own adds the line to each; the validator and the
 renderer print the expected line with the entry's name. When a new server
 version appears, re-read the sources and update `checked`, `server-version`

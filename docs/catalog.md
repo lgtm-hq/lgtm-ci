@@ -55,15 +55,15 @@ Enterprise Cloud account on github.com or a tenant with data residency
 (`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
 says how well it is proven. `untested`: no run there is recorded; an entry
 also stays here when it uses something Enterprise Server lacks only in some
-runs, or when the effect on a server is not proven. `no`: it does not run
-there. The **On Enterprise Server** line of an entry names what it needs,
-with the source.
+runs, or when the effect on a server is not proven. `no`: it does not do
+its work there: a run fails, or ends green without it. The **On Enterprise
+Server** line of an entry names what it needs, with the source.
 
 | Platform | `yes` | `untested` | `no` |
 | -------- | ----- | ---------- | ---- |
 | github.com | 124 | 0 | 0 |
 | Enterprise Cloud | 0 | 124 | 0 |
-| Enterprise Server | 0 | 97 | 27 |
+| Enterprise Server | 0 | 92 | 32 |
 
 ### What GitHub Enterprise Server lacks
 
@@ -75,9 +75,10 @@ Enterprise Server value to it.
 | A server lacks | A run that reaches it | First server version | Source |
 | -------------- | --------------------- | -------------------- | ------ |
 | `actions/upload-artifact` and `actions/download-artifact` v4 and later | stops | none yet | [source](https://github.com/actions/upload-artifact#ghes-support) |
-| `actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later | stops | none yet | [source](https://github.com/actions/deploy-pages#compatibility) |
+| `actions/upload-pages-artifact` v3 and later | stops | none yet | [source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml) |
+| `actions/deploy-pages` v4 and later | stops | none yet | [source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js) |
 | artifact attestations | stops | none yet | [source](https://github.com/actions/attest#readme) |
-| `$/` references to the workflow's own repository | stops | none yet | [source](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses) |
+| `$/` references to the workflow's own repository | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses) |
 | the `attestations` permission | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions) |
 | `concurrency.queue` | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#concurrency) |
 | `cache-mode` on a workflow or a job | is not proven to work | none yet | [source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax) |
@@ -219,7 +220,7 @@ Docker Build (multi-platform)
 - **Tier:** stable
 - **Evidence:** [`docker-publish.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37869052424) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5479e741`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-docker-multiplatform-publish`](#reusable-docker-multiplatform-publish), which does not run there
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-docker-multiplatform-publish`](#reusable-docker-multiplatform-publish), which is `no` there
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `packages: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -293,7 +294,7 @@ Release Recovery (plan)
 - **Tier:** stable
 - **Evidence:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37873426577) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `65f3fe15`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -664,7 +665,7 @@ Python Distribution Build Workflow
 - **Path:** [`.github/workflows/reusable-build-python-dist.yml`](../.github/workflows/reusable-build-python-dist.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which does not run there
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which is `no` there
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`
@@ -732,7 +733,7 @@ Deploy to GitHub Pages
 - **Path:** [`.github/workflows/reusable-deploy-pages.yml`](../.github/workflows/reusable-deploy-pages.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages#compatibility)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -749,7 +750,7 @@ Deploy Site With Reports Workflow
 - **Path:** [`.github/workflows/reusable-deploy-site-with-reports.yml`](../.github/workflows/reusable-deploy-site-with-reports.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages#compatibility)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`deploy-pages`](#deploy-pages), which does not run there
+- **On Enterprise Server:** needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`deploy-pages`](#deploy-pages), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -842,7 +843,7 @@ Link Check
 - **Path:** [`.github/workflows/reusable-link-check.yml`](../.github/workflows/reusable-link-check.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), which is `no` there
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -934,7 +935,7 @@ Publish Artifact Report Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-artifact-report.yml`](../.github/workflows/reusable-publish-artifact-report.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
@@ -986,7 +987,7 @@ npm Package-Set Publishing
 - **Path:** [`.github/workflows/reusable-publish-npm-set.yml`](../.github/workflows/reusable-publish-npm-set.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1002,7 +1003,7 @@ Publish Quality Summary Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-quality-summary.yml`](../.github/workflows/reusable-publish-quality-summary.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
@@ -1020,7 +1021,7 @@ Rust Release Publish Workflow
 - **Path:** [`.github/workflows/reusable-publish-rust-release.yml`](../.github/workflows/reusable-publish-rust-release.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`reusable-build-rust-binaries`](#reusable-build-rust-binaries), which does not run there
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`reusable-build-rust-binaries`](#reusable-build-rust-binaries), which is `no` there
 - **Permissions:** `attestations: write`, `contents: write`, `id-token: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1036,7 +1037,7 @@ Publish Security Audit Comment Workflow
 
 - **Path:** [`.github/workflows/reusable-publish-security-audit-comment.yml`](../.github/workflows/reusable-publish-security-audit-comment.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
@@ -1054,7 +1055,7 @@ Publish Test Results To Pages
 - **Path:** [`.github/workflows/reusable-publish-test-results-pages.yml`](../.github/workflows/reusable-publish-test-results-pages.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`publish-test-results`](#publish-test-results), which does not run there
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1174,7 +1175,7 @@ SBOM Workflow
 - **Path:** [`.github/workflows/reusable-sbom.yml`](../.github/workflows/reusable-sbom.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which does not run there
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`attest-build`](#attest-build), which is `no` there
 - **Permissions:** `actions: read`, `attestations: write`, `contents: read`, `id-token: write`, `security-events: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1315,8 +1316,8 @@ Node.js Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-node-publish.yml`](../.github/workflows/reusable-test-node-publish.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which does not run there
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1332,8 +1333,8 @@ Python Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-python-publish.yml`](../.github/workflows/reusable-test-python-publish.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which does not run there
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1420,7 +1421,7 @@ Validation Script
 - **Path:** [`.github/workflows/reusable-validate.yml`](../.github/workflows/reusable-validate.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that do not always run ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), which is `no` there
 - **Permissions:** `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1597,7 +1598,7 @@ Release Recovery (resume)
 - **Path:** [`.github/workflows/reusable-release-recover-resume.yml`](../.github/workflows/reusable-release-recover-resume.yml)
 - **Tier:** internal
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme)); uses the `attestations` permission ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#permissions)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
 - **Permissions:** `actions: read`, `attestations: write`, `contents: write`, `id-token: write`, `issues: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
@@ -1928,7 +1929,7 @@ Prepare and upload content for GitHub Pages deployment
 - **Path:** [`.github/actions/deploy-pages/action.yml`](../.github/actions/deploy-pages/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages#compatibility))
+- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml))
 - **Permissions:** `actions: write`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2151,7 +2152,7 @@ Download a workflow artifact, optionally validate with twine, and expose dist me
 - **Path:** [`.github/actions/prepare-pypi-upload/action.yml`](../.github/actions/prepare-pypi-upload/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that do not always run ([source](https://github.com/actions/attest#readme))
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -2187,7 +2188,7 @@ Publish test results and coverage to GitHub Pages
 - **Path:** [`.github/actions/publish-test-results/action.yml`](../.github/actions/publish-test-results/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages#compatibility))
+- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml)); needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js))
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** —
 - **Package managers:** —

@@ -11,6 +11,7 @@ that list knows.
 # pylint: disable=redefined-outer-name
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -24,14 +25,22 @@ PIN = "0123456789abcdef0123456789abcdef01234567"
 GAPS_FILE = "catalog/enterprise-server-gaps.yml"
 REAL_GAPS = (PROJECT_ROOT / GAPS_FILE).read_text(encoding="utf-8")
 STEPS = "    steps:\n      - run: echo ok\n"
-UPLOAD_V7 = f"      - uses: actions/upload-artifact@{PIN} # v7.0.2\n"
+ARTIFACT = f"actions/upload-artifact@{PIN}"
+UPLOAD_V7 = f"      - uses: {ARTIFACT} # v7.0.2\n"
+# Entries that name a script with `attestation verify` in it without running it.
+NO_ATTESTATION_CALL = {
+    "attest-build": "its script only prints the command in the summary",
+    "build-python-package": "python-dist.sh without the verify-attestations step",
+    "reusable-build-python-dist": "python-dist.sh, write-checksums step only",
+}
 ACTION_HEAD = "---\nname: Made up\ndescription: Made up\nruns:\n  using: composite\n"
 # One made-up job body per gap of the list; each must keep an entry from "yes".
 KNOWN_GAPS = {
     "artifact-v4": "    steps:\n      - uses: Actions/Download-Artifact@v8\n",
-    "pages-artifact": (
+    "pages-upload": (
         f"    steps:\n      - uses: actions/upload-pages-artifact@{PIN} # v5.0.1\n"
     ),
+    "pages-deploy": f"    steps:\n      - uses: actions/deploy-pages@{PIN} # v5.0.1\n",
     "attestations": (
         f"    steps:\n      - uses: actions/attest-build-provenance@{PIN} # v4.2.2\n"
     ),
@@ -231,6 +240,26 @@ def test_yes_is_accepted_where_no_gap_is_used(
             ["no", "untested"],
             id="version-not-readable",
         ),
+        pytest.param(
+            f"    steps:\n{UPLOAD_V7}        if: ${{{{ always() }}}}\n",
+            ["no"],
+            id="always-in-braces",
+        ),
+        pytest.param(
+            f"    steps:\n{UPLOAD_V7}      # Before: uses: {ARTIFACT} # v3.2.2\n",
+            ["no"],
+            id="stale-version-in-a-comment",
+        ),
+        pytest.param(
+            f"    steps:\n      - uses: actions/upload-artifact@{PIN} # 1st upload\n",
+            ["no", "untested"],
+            id="comment-is-no-version",
+        ),
+        pytest.param(
+            f"    steps:\n{UPLOAD_V7}      - run: |\n          uses: {ARTIFACT} # v3\n",
+            ["no", "untested"],
+            id="two-versions-for-one-pin",
+        ),
         pytest.param(KNOWN_GAPS["cache-mode"], ["untested"], id="unproven-gap"),
         pytest.param(STEPS, ["untested", "yes"], id="no-gap"),
     ],
@@ -247,11 +276,12 @@ def test_no_is_required_only_where_every_run_reaches_a_failing_gap(
 
 
 @pytest.mark.parametrize(
-    ("condition", "callee", "allowed"),
+    ("tail", "callee", "allowed"),
     [
         pytest.param("", "no", ["no"], id="always-calls-no"),
+        pytest.param("/", "no", ["no"], id="trailing-slash"),
         pytest.param(
-            "        if: inputs.sign\n", "no", ["no", "untested"], id="may-call-no"
+            "\n        if: inputs.sign", "no", ["no", "untested"], id="may-call-no"
         ),
         pytest.param("", "untested", ["untested"], id="calls-untested"),
     ],
@@ -259,7 +289,7 @@ def test_no_is_required_only_where_every_run_reaches_a_failing_gap(
 def test_a_called_entry_counts(
     platforms: ModuleType,
     tmp_path: Path,
-    condition: str,
+    tail: str,
     callee: str,
     allowed: list[str],
 ) -> None:
@@ -268,7 +298,7 @@ def test_a_called_entry_counts(
     files = {
         "reusable-demo": workflow(
             "    steps:\n"
-            f"      - uses: ./.lgtm-ci-tooling/.github/actions/made-up\n{condition}",
+            f"      - uses: ./.lgtm-ci-tooling/.github/actions/made-up{tail}\n",
         ),
         "made-up": f"{ACTION_HEAD}  steps:\n    {step}",
     }
@@ -295,19 +325,70 @@ def test_a_nested_workflow_call_names_the_called_entry(
     )
 
 
-def test_the_list_can_name_an_entry_whose_script_uses_a_gap(
+@pytest.mark.parametrize(
+    ("old", "allowed"),
+    [
+        pytest.param("verify-attestation", ["no"], id="every-run"),
+        pytest.param("prepare-pypi-upload", ["no", "untested"], id="some-runs"),
+    ],
+)
+def test_the_list_names_entries_whose_scripts_use_a_gap(
+    platforms: ModuleType,
+    tmp_path: Path,
+    old: str,
+    allowed: list[str],
+) -> None:
+    """A need the scan cannot read is stated in the list: every run, or some."""
+    gaps = REAL_GAPS.replace(old, "reusable-demo")
+    build(tmp_path, {"reusable-demo": workflow(STEPS)}, gaps=gaps)
+    accepted_values = [
+        value
+        for value in ("no", "untested", "yes")
+        if not errors_for(platforms, tmp_path, [entry("reusable-demo", value)])
+    ]
+    assert_that(gaps).is_not_equal_to(REAL_GAPS)
+    assert_that(accepted_values).is_equal_to(allowed)
+
+
+def test_every_entry_that_runs_gh_attestation_is_named_in_the_list(
+    platforms: ModuleType,
+) -> None:
+    """Scripts are not scanned, so the list (or a reason here) covers each caller."""
+    scripts = [
+        f"/{path.name}"
+        for path in (PROJECT_ROOT / "scripts/ci").rglob("*.sh")
+        if re.search(r"^[^#\n]*attestation verify", path.read_text("utf-8"), re.M)
+    ]
+    files = [
+        *(PROJECT_ROOT / ".github/workflows").glob("reusable-*.yml"),
+        *(PROJECT_ROOT / ".github/actions").glob("*/action.yml"),
+    ]
+    callers = {
+        file.parent.name if file.name == "action.yml" else file.stem
+        for file in files
+        if any(script in file.read_text("utf-8") for script in scripts)
+    }
+    rows = platforms.load_gaps(repo_root=PROJECT_ROOT)["gaps"]
+    row = next(row for row in rows if row["id"] == "attestations")
+    covered = {*row["entries"], *row["some-runs"], *NO_ATTESTATION_CALL}
+    assert_that(scripts).contains("/verify-attestation.sh", "/python-dist.sh")
+    assert_that(sorted(callers - covered)).is_empty()
+    assert_that(sorted(covered - callers)).is_empty()
+
+
+def test_job_workflow_in_an_action_output_is_a_gap(
     platforms: ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A need the scan cannot read is stated in the list, with its source."""
-    gaps = REAL_GAPS.replace(
-        "entries: [verify-attestation]", "entries: [reusable-demo]"
+    """A composite action's ``outputs:`` can read the context too."""
+    action = (
+        f"{ACTION_HEAD}  steps: []\noutputs:\n  pin:\n"
+        "    description: Made up\n    value: ${{ job.workflow_sha }}\n"
     )
-    build(tmp_path, {"reusable-demo": workflow(STEPS)}, gaps=gaps)
-    errors = errors_for(platforms, tmp_path, [entry("reusable-demo", "untested")])
-    assert_that(gaps).is_not_equal_to(REAL_GAPS)
+    build(tmp_path, {"made-up": action})
+    errors = errors_for(platforms, tmp_path, [entry("made-up", "yes")])
     assert_that(errors).is_length(1)
-    assert_that(errors[0]).contains('must be "no"', "attestations")
+    assert_that(errors[0]).contains('cannot be "yes"', "job-workflow-context")
 
 
 @pytest.mark.parametrize(
@@ -327,6 +408,9 @@ def test_the_list_can_name_an_entry_whose_script_uses_a_gap(
         ),
         pytest.param(
             "id: cache-mode", "id: made-up", "gap ids must be exactly", id="unknown-id"
+        ),
+        pytest.param(
+            "- prepare-pypi-upload", "- 3.5", "gap `attestations` needs", id="name"
         ),
     ],
 )

@@ -51,8 +51,8 @@ SHAPE = "platforms: {" + ", ".join(f'{key}: "untested"' for key in PLATFORMS) + 
 ACTIONS = {
     "actions/upload-artifact": ("artifact-v4", 4),
     "actions/download-artifact": ("artifact-v4", 4),
-    "actions/upload-pages-artifact": ("pages-artifact", 3),
-    "actions/deploy-pages": ("pages-artifact", 4),
+    "actions/upload-pages-artifact": ("pages-upload", 3),
+    "actions/deploy-pages": ("pages-deploy", 4),
     "actions/attest": ("attestations", 0),
     "actions/attest-build-provenance": ("attestations", 0),
     "actions/attest-sbom": ("attestations", 0),
@@ -70,20 +70,25 @@ KEYS = {
 JOB_CONTEXT = "job-workflow-context"  # `job.workflow_*` in an expression
 GAP_IDS = {gap for gap, _ in ACTIONS.values()} | set(KEYS.values()) | {JOB_CONTEXT}
 GAP_TEXTS = ("id", "name", "effect", "since", "source")
+NAMED = ("entries", "some-runs")  # entries whose scripts use the gap: always, sometimes
 GAP_RULE = (
     "needs the strings id, name, effect (fails or unproven), since (none or a quoted "
-    'version such as "3.24") and source (an https link); `entries` is an optional list'
+    'version such as "3.24"), source (an https link); optional lists entries, some-runs'
 )
 HEADER = {"checked": r"\d{4}-\d{2}-\d{2}", "server-version": r"\d+\.\d+"}
 SINCE = re.compile(r"none|\d+\.\d+")
 ALWAYS = ("always()", "!cancelled()")
-PIN = re.compile(r"uses:\s*['\"]?(?P<uses>[^\s'\"#]+)['\"]?\s+#\s*v?(?P<major>\d+)")
+# A real `uses:` line whose comment is nothing but a version: v7, v7.0.2 or 7.0.2.
+PIN = re.compile(
+    r"(?m)^[ \t-]*uses:\s*['\"]?(?P<uses>[^\s'\"#]+)['\"]?\s+"
+    r"#\s*(?=v|\d+\.)v?(?P<major>\d+)(?:\.\d+)*\s*$",
+)
 TAG_MAJOR = re.compile(r"v?(?P<major>\d+)(?:\.|$)")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 JOB_WORKFLOW = re.compile(r"\bjob\.workflow_\w+")
 LOCAL_CALL = re.compile(
     r"(?:\./(?:\.lgtm-ci-tooling/)?|\$/)\.github/"
-    r"(?:workflows/(?P<workflow>[\w.-]+)\.yml|actions/(?P<action>[\w.-]+))",
+    r"(?:workflows/(?P<workflow>[\w.-]+)\.yml|actions/(?P<action>[\w.-]+)/?)",
 )
 LEGEND = """\
 ## Platforms
@@ -93,9 +98,9 @@ Enterprise Cloud account on github.com or a tenant with data residency
 (`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
 says how well it is proven. `untested`: no run there is recorded; an entry
 also stays here when it uses something Enterprise Server lacks only in some
-runs, or when the effect on a server is not proven. `no`: it does not run
-there. The **On Enterprise Server** line of an entry names what it needs,
-with the source.
+runs, or when the effect on a server is not proven. `no`: it does not do
+its work there: a run fails, or ends green without it. The **On Enterprise
+Server** line of an entry names what it needs, with the source.
 """
 GAPS_INTRO = f"""\
 ### What GitHub Enterprise Server lacks
@@ -119,8 +124,11 @@ def load_gaps(repo_root: Path) -> Entry:
         if not isinstance(data.get(key), str) or not re.fullmatch(pattern, data[key]):
             raise ValueError(f"`{key}` must be a quoted string matching {pattern}")
     for row in rows:
-        named = row.setdefault("entries", [])
-        good = set(row) == {*GAP_TEXTS, "entries"} and isinstance(named, list)
+        lists = [row.setdefault(key, []) for key in NAMED]
+        good = set(row) == {*GAP_TEXTS, *NAMED} and all(
+            isinstance(names, list) and all(map(catalog_lib.is_one_line, names))
+            for names in lists
+        )
         good = good and all(catalog_lib.is_one_line(row[key]) for key in GAP_TEXTS)
         good = good and row["effect"] in ("fails", "unproven")
         good = good and SINCE.fullmatch(row["since"]) is not None
@@ -132,16 +140,16 @@ def load_gaps(repo_root: Path) -> Entry:
     return dict(data)
 
 
-def strings(node: Any, key: str = "") -> Iterator[tuple[str, str]]:
-    """Yield ``(key, text)`` for every string in a YAML tree."""
+def expressions(node: Any, key: str = "") -> Iterator[str]:
+    """Yield each ``${{ }}`` body and ``if:`` value of a YAML tree, bar descriptions."""
     if isinstance(node, dict):
         for name, child in node.items():
-            yield from strings(node=child, key=str(name))
+            yield from expressions(node=child, key=str(name))
     elif isinstance(node, list):
         for child in node:
-            yield from strings(node=child, key=key)
-    elif isinstance(node, str):
-        yield key, node
+            yield from expressions(node=child, key=key)
+    elif isinstance(node, str) and key != "description":
+        yield from [node] if key == "if" else EXPRESSION.findall(node)
 
 
 def has_key(node: Any, path: list[str]) -> bool:
@@ -183,16 +191,15 @@ def scan(is_action: bool, text: str) -> Facts:
     document = catalog_lib.yaml.safe_load(text)
     if not isinstance(document, dict):
         raise ValueError("top level must be a mapping")
-    pins = {m["uses"].lower(): int(m["major"]) for m in PIN.finditer(text)}
+    # Two versions for one pin (a `uses:` line in a script, say) make it unreadable.
+    seen = {(m["uses"].lower(), int(m["major"])) for m in PIN.finditer(text)}
+    pins = dict(pin for pin in seen if sum(pin[0] == other for other, _ in seen) == 1)
     gaps = {gap: True for key, gap in KEYS.items() if has_key(document, key.split("."))}
     calls: dict[str, bool] = {}
     jobs = [document.get("runs")] if is_action else document.get("jobs")
     jobs = list(jobs.values()) if isinstance(jobs, dict) else jobs or []
-    # Not `on:`, where an input description may quote an expression as prose.
-    for key, value in strings(node=jobs):
-        written = value if key == "if" else " ".join(EXPRESSION.findall(value))
-        if JOB_WORKFLOW.search(written):
-            gaps[JOB_CONTEXT] = True
+    if any(map(JOB_WORKFLOW.search, expressions(node=document))):
+        gaps[JOB_CONTEXT] = True
     for job in (job for job in jobs if isinstance(job, dict)):
         steps = job["steps"] if isinstance(job.get("steps"), list) else []
         for unit in (unit for unit in (job, *steps) if isinstance(unit, dict)):
@@ -200,7 +207,7 @@ def scan(is_action: bool, text: str) -> Facts:
             if not isinstance(uses, str):
                 continue
             sure = all(
-                str(part.get("if", ALWAYS[0])).strip() in ALWAYS
+                EXPRESSION.sub(r"\1", str(part.get("if", ALWAYS[0]))).strip() in ALWAYS
                 and not part.get("continue-on-error")
                 for part in (job, unit)
             )
@@ -213,8 +220,10 @@ def entry_facts(repo_root: Path, entry: Entry, gap_list: Entry) -> Facts:
     kind = Kind(entry["kind"])
     path = repo_root / catalog_lib.entry_path(kind=kind, entry_id=entry["id"])
     gaps, calls = scan(kind is Kind.COMPOSITE_ACTION, path.read_text(encoding="utf-8"))
-    named = [row["id"] for row in gap_list["gaps"] if entry["id"] in row["entries"]]
-    return gaps | dict.fromkeys(named, True), calls
+    name, rows = entry["id"], gap_list["gaps"]
+    some = dict.fromkeys((row["id"] for row in rows if name in row["some-runs"]), False)
+    sure = dict.fromkeys((row["id"] for row in rows if name in row["entries"]), True)
+    return some | gaps | sure, calls
 
 
 def stated(entry: Entry) -> dict[str, str]:
@@ -277,7 +286,7 @@ def entry_notes(facts: Facts, gap_list: Entry, server: dict[str, str]) -> list[s
     for callee, sure in sorted(facts[1].items()):
         if server.get(callee) == NO:
             how = "calls" if sure else "may call"
-            notes.append(f"{how} [`{callee}`](#{callee}), which does not run there")
+            notes.append(f"{how} [`{callee}`](#{callee}), which is `no` there")
     return notes
 
 

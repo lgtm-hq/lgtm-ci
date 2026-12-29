@@ -9,16 +9,18 @@
 #   server-version  the newest released server version on that day
 #
 # Each gap has, all as quoted or plain strings:
-#   id       how platforms.py finds it is in ACTIONS and KEYS there; a new row
-#            needs a line there too
-#   name     shown on the catalog page
-#   effect   fails     the source shows that a run which reaches it stops, so an
-#                      entry may say "no", and must when every run reaches it
-#            unproven  the server lacks it, but no source read so far says what
-#                      happens then: an entry that uses it cannot say "yes"
-#   since    the first server version that has it, or none
-#   source   where the row is read from
-#   entries  optional: entries that use it in a script, which the scan cannot read
+#   id         how platforms.py finds it is in ACTIONS and KEYS there; a new row
+#              needs a line there too
+#   name       shown on the catalog page
+#   effect     fails     the source shows that a run which reaches it stops, so an
+#                        entry may say "no", and must when every run reaches it
+#              unproven  the server lacks it, but no source read so far says what
+#                        happens then: an entry that uses it cannot say "yes"
+#   since      the first server version that has it, or none
+#   source     where the row is read from
+#   entries    optional: entries that use it in a script on every run; the scan
+#              reads no scripts
+#   some-runs  optional: the same, for entries that use it only in some runs
 ---
 checked: "2026-12-29"
 server-version: "3.23"
@@ -31,33 +33,50 @@ gaps:
     since: none
     source: https://github.com/actions/upload-artifact#ghes-support
 
-  # upload-pages-artifact v3 and later always runs upload-artifact v4 or later
-  # (its action.yml); deploy-pages v4 and later always lists artifacts through
-  # the same client (README table for v4; src/internal at v5.0.1).
-  - id: pages-artifact
-    name: "`actions/upload-pages-artifact` v3 and later, `actions/deploy-pages` v4 and later"
+  # Its only upload step has no condition and runs upload-artifact v7.0.1 (the
+  # source); v3.0.0 already ran upload-artifact v4.
+  - id: pages-upload
+    name: "`actions/upload-pages-artifact` v3 and later"
     effect: fails
     since: none
-    source: https://github.com/actions/deploy-pages#compatibility
+    source: >-
+      https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml
+
+  # Every deployment lists artifacts through the artifact client, which stops
+  # on a server (the source, v5.0.1); the README marks v4 "Incompatible".
+  - id: pages-deploy
+    name: "`actions/deploy-pages` v4 and later"
+    effect: fails
+    since: none
+    source: >-
+      https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js
 
   # `gh attestation` refuses a server host (pkg/cmd/attestation/auth/host.go in
-  # cli/cli), and verify-attestation ends with that command's exit code.
+  # cli/cli). The named entries run `gh attestation verify` in a script:
+  # verify-attestation always, the others behind an input.
   - id: attestations
     name: "artifact attestations"
     effect: fails
     since: none
     source: https://github.com/actions/attest#readme
     entries: [verify-attestation]
+    some-runs:
+      - prepare-pypi-upload
+      - reusable-publish-npm-set
+      - reusable-release-recover-plan
+      - reusable-release-recover-resume
 
+  # The rows below are things the 3.23 pages do not list or call "not
+  # available". A server most likely refuses the workflow file (3.5 to 3.7
+  # answered an unknown `run-name` with "Unexpected value"), but the 3.23
+  # documentation does not say what happens.
   - id: self-reference
     name: "`$/` references to the workflow's own repository"
-    effect: fails
+    effect: unproven
     since: none
-    source: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses
+    source: >-
+      https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses
 
-  # The three rows below are keys the 3.23 page does not list. A server most
-  # likely refuses the workflow file (3.5 to 3.7 answered an unknown `run-name`
-  # with "Unexpected value"), but the 3.23 documentation does not say so.
   - id: attestations-permission
     name: "the `attestations` permission"
     effect: unproven
