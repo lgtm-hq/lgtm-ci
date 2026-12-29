@@ -95,6 +95,10 @@ verify) exit "${MOCK_VERIFY_EXIT:-0}" ;;
 sync)
 	make_venv
 	[[ -n "${MOCK_REDIRECT:-}" ]] || exit 0
+	if [[ "$MOCK_REDIRECT" == directory ]]; then
+		mkdir .venv && touch .venv/keep
+		exit $?
+	fi
 	if [[ "$MOCK_REDIRECT" == symlink ]]; then
 		ln -s "$MOCK_OUTSIDE" .venv
 		exit $?

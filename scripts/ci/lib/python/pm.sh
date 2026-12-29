@@ -718,9 +718,10 @@ py_pm_install() {
 			_py_pm_pipenv sync --dev --python "$py" || sync_failed=true
 			# Pipenv 2026.19 can create the redirect even if a later
 			# dependency fails. Never let --venv follow an unknown file.
+			# A directory made by a dependency's build is not a redirect.
 			if [[ "$had_dir" == true ]]; then
 				_py_pm_reject_venv_pointer || return $?
-			elif [[ -L .venv || -e .venv ]]; then
+			elif [[ -L .venv || (-e .venv && ! -d .venv) ]]; then
 				redirect="$(_py_pm_pipenv_redirect)" || return 1
 			fi
 			[[ "$sync_failed" == false || -n "$redirect" ]] || return 1

@@ -67,11 +67,12 @@ def _check(root: Path) -> tuple[Path, str]:
     if not stat.S_ISDIR(target.lstat().st_mode):
         raise ValueError
     identity = f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}"
-    if (
-        not info.st_ino
-        or _read(target / ".pipenv-redirect")[0] != identity.encode()
-        or _read(target / ".project")[0] != str(Path.cwd()).encode()
-    ):
+    if not info.st_ino or _read(target / ".pipenv-redirect")[0] != identity.encode():
+        raise ValueError
+    # Pipenv records the directory as the shell named it, so a project reached
+    # through a symlink has another spelling. Compare the directory itself.
+    project = Path(_read(target / ".project")[0].decode("utf-8"))
+    if not project.is_absolute() or not project.samefile(Path.cwd()):
         raise ValueError
     return target, identity
 

@@ -486,6 +486,22 @@ _sha256() {
 	[[ -f "${PROJECT_DIR}/.venv/keep" ]]
 }
 
+@test "py_pm_install: a .venv directory made during sync is left alone" {
+	_lock
+	MOCK_REDIRECT=directory run _pm py_pm_install pipenv
+	assert_success
+	[[ -f "${PROJECT_DIR}/.venv/keep" ]]
+}
+
+@test "py_pm_install: a project reached through a symlink still gets its redirect removed" {
+	_lock
+	local link="${BATS_TEST_TMPDIR}/linked"
+	ln -s "$PROJECT_DIR" "$link"
+	PROJECT_DIR="$link" MOCK_REDIRECT=owned run _pm py_pm_install pipenv
+	assert_success
+	[[ ! -e "${PROJECT_DIR}/.venv" ]]
+}
+
 @test "py_pm_install: an environment Pipenv reports outside the job directory is refused" {
 	_lock
 	local outside
