@@ -350,3 +350,19 @@ XML
 		printf '\n### Coverage\n\nCoverage: %s%%\n' "$expected" | cmp - "$GITHUB_STEP_SUMMARY"
 	done
 }
+
+@test "run-bats-tests: a nested kcov report never supplies the percentage (#1720)" {
+	local dir="${BATS_TEST_TMPDIR}/nested" policy
+	mkdir -p "$dir/bats.111" "$dir/kcov-merged"
+	printf '%s\n' '<coverage line-rate="1.000" branch-rate="1.0" lines-valid="5" lines-covered="5"/>' >"$dir/bats.111/cov.xml"
+	printf '%s\n' '<coverage line-rate="0.143" branch-rate="1.0" lines-valid="105" lines-covered="15"/>' >"$dir/kcov-merged/cov.xml"
+	for policy in fail not-applicable; do
+		: >"$GITHUB_OUTPUT"
+		run env STEP=parse-coverage COVERAGE_DIR="$dir" COVERAGE_ON_EMPTY="$policy" bash "$SCRIPT"
+		assert_success
+		run grep -E '^coverage-percent=' "$GITHUB_OUTPUT"
+		assert_output "coverage-percent=N/A"
+		run env STEP=check-threshold COVERAGE_PERCENT=N/A COVERAGE_THRESHOLD=84 COVERAGE_ON_EMPTY="$policy" bash "$SCRIPT"
+		assert_failure
+	done
+}

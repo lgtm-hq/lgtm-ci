@@ -962,6 +962,13 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 	COVERAGE_PERCENT=""
 	read -r line_rate _branch_rate lines_valid _lines_covered <<<"$(kcov_report "$COVERAGE_DIR")"
 
+	# A nested report covers one part of the run at most. It can show that
+	# nothing was instrumented or that a report is broken, never a percentage.
+	if [[ ! -f "$COVERAGE_DIR/cov.xml" && ! -f "$COVERAGE_DIR/cobertura.xml" &&
+		"$line_rate" != invalid && "$lines_valid" != "0" ]]; then
+		line_rate=""
+	fi
+
 	# A legacy page can supply the displayed percentage, but cannot hide an
 	# unreadable report or decide whether any lines were instrumented.
 	if [[ "$line_rate" == invalid ]]; then
