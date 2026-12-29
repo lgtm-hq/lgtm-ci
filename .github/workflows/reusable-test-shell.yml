@@ -3067,8 +3067,9 @@ jobs:
           EXPECTED_COUNT: ${{ inputs.coverage-shards }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           COMMENT_MARKER: ${{ inputs.comment-marker }}
-          # A shard that never uploaded will not appear; do not spend the
-          # full budget on it when the shard job already failed.
+          # Listing only. Both waits together get at most 180s of retries
+          # in this ten-minute job, or 20s if a shard failed.
+          DOWNLOAD_DIR: ""
           WAIT_BUDGET_SECONDS: ${{ needs.test-sharded.result == 'success' && '90' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
@@ -3152,8 +3153,9 @@ jobs:
           EXPECTED_COUNT: ${{ inputs.coverage-shards }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           COMMENT_MARKER: ${{ inputs.comment-marker }}
-          # A shard that never uploaded will not appear; do not spend the
-          # full budget on it when the shard job already failed.
+          # Listing only. Both waits together get at most 180s of retries
+          # in this ten-minute job, or 20s if a shard failed.
+          DOWNLOAD_DIR: ""
           WAIT_BUDGET_SECONDS: ${{ needs.test-sharded.result == 'success' && '90' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh

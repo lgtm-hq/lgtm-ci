@@ -6,7 +6,7 @@
 # GitHub's artifact listing is eventually consistent: a matrix leg whose upload
 # reported success can be missing from the run's artifact list for tens of
 # seconds afterwards, and an artifact that *is* listed can still 404 on
-# download for a few more. A one-shot download then fails the aggregate with
+# download for several minutes. A one-shot download then fails the aggregate with
 # "Expected N matrix summaries, found N-1" on a run whose legs all passed.
 #
 # This script polls the listing until it shows at least EXPECTED_COUNT
@@ -22,9 +22,9 @@
 #                  4xx, anything unrecognised); integrity failures (digest
 #                  mismatch, bad or unsafe zip)
 #
-# Every retry shares one budget (WAIT_BUDGET_SECONDS) and one backoff
-# schedule: a 404 and a 5xx on the same artifact count as attempts of the
-# same retry, and the time the listing waited is already spent.
+# One clock covers listing and all downloads. Only a listed download that
+# answers 404 may retry past 90 seconds (#1995). A 404 and a 5xx on the
+# same artifact still share one backoff schedule.
 #
 # Aggregation itself is NOT performed here; aggregate-results.sh then runs once
 # against the downloaded set with its existing strictness (#1058).
@@ -53,7 +53,9 @@
 #                       permanent under-count names the missing legs. PATTERN
 #                       must then contain exactly one `*`; any other shape is
 #                       rejected rather than silently checked by count only.
-#   WAIT_BUDGET_SECONDS (optional) Total wait budget (default: 90).
+#   WAIT_BUDGET_SECONDS (optional) Total retry window (default and maximum:
+#                       300). Listing and server errors stop at 90 seconds
+#                       or the supplied limit, whichever comes first.
 #   BACKOFF_SCHEDULE    (optional) Space-separated sleep seconds between polls;
 #                       the last value repeats (default: "2 4 8 16 30").
 #   GH_CMD_TIMEOUT      (optional) Wall-clock bound in seconds on each `gh`
@@ -81,7 +83,7 @@ PATTERN="${2:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 : "${DOWNLOAD_DIR:=}"
 : "${MATRIX_JSON:=}"
 : "${MATRIX_KEY:=}"
-: "${WAIT_BUDGET_SECONDS:=90}"
+: "${WAIT_BUDGET_SECONDS:=300}"
 : "${BACKOFF_SCHEDULE:=2 4 8 16 30}"
 : "${GH_CMD_TIMEOUT:=30}"
 
@@ -89,9 +91,17 @@ if [[ ! "$EXPECTED_COUNT" =~ ^[1-9][0-9]*$ ]]; then
 	github_annotation "::error::EXPECTED_COUNT must be a positive integer (got '${EXPECTED_COUNT}')"
 	exit 1
 fi
-if [[ ! "$WAIT_BUDGET_SECONDS" =~ ^[0-9]+$ ]]; then
-	github_annotation "::error::WAIT_BUDGET_SECONDS must be a non-negative integer (got '${WAIT_BUDGET_SECONDS}')"
+if [[ ! "$WAIT_BUDGET_SECONDS" =~ ^(0|[1-9][0-9]*)$ ]]; then
+	github_annotation "::error::WAIT_BUDGET_SECONDS must be a non-negative integer without leading zeros (got '${WAIT_BUDGET_SECONDS}')"
 	exit 1
+fi
+# Check the length first so an oversized input cannot overflow arithmetic.
+if ((${#WAIT_BUDGET_SECONDS} > 3 || WAIT_BUDGET_SECONDS > 300)); then
+	WAIT_BUDGET_SECONDS=300
+fi
+short_budget=$WAIT_BUDGET_SECONDS
+if ((short_budget > 90)); then
+	short_budget=90
 fi
 if [[ ! "$GH_CMD_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
 	github_annotation "::error::GH_CMD_TIMEOUT must be a positive integer (got '${GH_CMD_TIMEOUT}')"
@@ -215,8 +225,8 @@ join_names() {
 	return 0
 }
 
-# Print the status code (500, 502, 503 or 504) when the last `gh` call's
-# stderr (STDERR_FILE) reports a transient server answer; return 1 otherwise.
+# Print a retryable status from the last `gh` call (500, 502, 503 or 504,
+# plus 404 on downloads only). Reject mixed 404 and server diagnostics.
 # `gh api` reports an HTTP error as one line: `gh: HTTP 503` when the body
 # carries no message (the zip endpoint, seen in #1606), or
 # `gh: <message> (HTTP 503)` when it does. Only a whole line of exactly that
@@ -225,13 +235,19 @@ join_names() {
 # agree: any other `gh:` line (a 401 or 403 next to the 503, or an error
 # this script does not know) makes the failure non-transient, so it is
 # never retried and never reported as a server error.
-transient_server_answer() {
-	local line answer=""
+retryable_answer() {
+	local phase="$1" line code answer=""
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		line="${line%"${line##*[![:space:]]}"}"
-		if [[ "$line" =~ ^gh:\ HTTP\ (50[0234])$ ]] ||
-			[[ "$line" =~ ^gh:\ .*\ \(HTTP\ (50[0234])\)$ ]]; then
-			[[ -n "$answer" ]] || answer="${BASH_REMATCH[1]}"
+		if [[ "$line" =~ ^gh:\ HTTP\ (404|50[0234])$ ]] ||
+			[[ "$line" =~ ^gh:\ .*\ \(HTTP\ (404|50[0234])\)$ ]]; then
+			code="${BASH_REMATCH[1]}"
+			if [[ "$code" == 404 ]]; then
+				[[ "$phase" == download && (-z "$answer" || "$answer" == 404) ]] || return 1
+			elif [[ "$answer" == 404 ]]; then
+				return 1
+			fi
+			[[ -n "$answer" ]] || answer="$code"
 		elif [[ "$line" == gh:* ]]; then
 			return 1
 		fi
@@ -261,8 +277,8 @@ answers_seen() {
 # budget remains so the final wait uses it all rather than giving up early.
 # Returns 1 once the budget is spent.
 next_delay() {
-	local attempt="$1" elapsed="$2" idx delay remaining
-	remaining=$((WAIT_BUDGET_SECONDS - elapsed))
+	local attempt="$1" elapsed="$2" budget="$3" idx delay remaining
+	remaining=$((budget - elapsed))
 	if ((remaining <= 0)); then
 		return 1
 	fi
@@ -315,7 +331,7 @@ is_expected_name() {
 	return 1
 }
 
-log_info "Waiting for ${EXPECTED_COUNT} artifact(s) matching '${PATTERN}' on run ${GITHUB_RUN_ID} (budget ${WAIT_BUDGET_SECONDS}s, backoff ${BACKOFF[*]}s)"
+log_info "Waiting for ${EXPECTED_COUNT} artifact(s) matching '${PATTERN}' on run ${GITHUB_RUN_ID} (budget ${short_budget}s, backoff ${BACKOFF[*]}s)"
 
 polls=0
 matched=""
@@ -329,13 +345,13 @@ while :; do
 			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
 		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
 			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(tr '\n' ' ' <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
-		elif answer="$(transient_server_answer)"; then
+		elif answer="$(retryable_answer listing)"; then
 			# A transient server error on the listing waits like an
 			# under-count, within the same budget (#1606).
 			listing_answers+=("$answer")
 			now="$(elapsed)"
-			if delay="$(next_delay "$polls" "$now")"; then
-				log_info "Poll ${polls}: artifact listing answered HTTP ${answer} (transient server error); retrying in ${delay}s ($((WAIT_BUDGET_SECONDS - now))s of budget left)"
+			if delay="$(next_delay "$polls" "$now" "$short_budget")"; then
+				log_info "Poll ${polls}: artifact listing answered HTTP ${answer} (transient server error); retrying in ${delay}s ($((short_budget - now))s of budget left)"
 				sleep "$delay"
 				slept=$((slept + delay))
 				continue
@@ -384,8 +400,8 @@ while :; do
 	fi
 
 	now="$(elapsed)"
-	if delay="$(next_delay "$polls" "$now")"; then
-		log_info "Poll ${polls}: found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' (${found_list}); listing may lag uploads, retrying in ${delay}s ($((WAIT_BUDGET_SECONDS - now))s of budget left)"
+	if delay="$(next_delay "$polls" "$now" "$short_budget")"; then
+		log_info "Poll ${polls}: found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' (${found_list}); listing may lag uploads, retrying in ${delay}s ($((short_budget - now))s of budget left)"
 		sleep "$delay"
 		slept=$((slept + delay))
 		continue
@@ -447,15 +463,16 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 			# HTTP 500/502/503/504 is a transient server error (#1606).
 			# Anything else is a real error and fails at once, and so does a
 			# diagnostic that mixes one of them with another `gh:` error line.
-			if grep -q 'HTTP 404' "$STDERR_FILE" &&
-				! grep '^gh:' "$STDERR_FILE" | grep -v 'HTTP 404' >/dev/null; then
-				answer=404
-				reason="is listed but not yet downloadable (HTTP 404)"
-			elif answer="$(transient_server_answer)"; then
-				reason="download answered HTTP ${answer} (transient server error)"
-			else
+			if ! answer="$(retryable_answer download)"; then
 				github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
 				exit 1
+			fi
+			if [[ "$answer" == 404 ]]; then
+				budget=$WAIT_BUDGET_SECONDS
+				reason="is listed but not yet downloadable (HTTP 404)"
+			else
+				budget=$short_budget
+				reason="download answered HTTP ${answer} (transient server error)"
 			fi
 			answers+=("$answer")
 			# Drop whatever the failed attempt wrote; the next attempt starts
@@ -463,14 +480,14 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 			# the archive of the attempt that succeeded.
 			rm -f "$zip"
 			now="$(elapsed)"
-			if delay="$(next_delay "$attempt" "$now")"; then
-				log_info "Artifact ${name} (id ${id}) ${reason}; retrying in ${delay}s ($((WAIT_BUDGET_SECONDS - now))s of budget left)"
+			if delay="$(next_delay "$attempt" "$now" "$budget")"; then
+				log_info "Artifact ${name} (id ${id}) ${reason}; retrying in ${delay}s ($((budget - now))s of budget left)"
 				sleep "$delay"
 				slept=$((slept + delay))
 				continue
 			fi
 			if ((answer == 404)); then
-				github_annotation "::error::Artifact ${name} (id ${id}) still returned HTTP 404 after ${attempt} download attempts over ${now}s; giving up (#803). Answers seen: $(answers_seen "${answers[@]}")"
+				github_annotation "::error::Artifact ${name} (id ${id}) was uploaded but still not downloadable after ${now} seconds (HTTP 404, ${attempt} download attempts, #803). Answers seen: $(answers_seen "${answers[@]}")"
 			else
 				# The external canary has no signature for this message yet
 				# (#1611 adds one once the message is seen in a real run).

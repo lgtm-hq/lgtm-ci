@@ -300,6 +300,17 @@ run_wait() {
 	assert_output --partial "GH_CMD_TIMEOUT must be a positive integer"
 }
 
+@test "wait-for-artifacts: rejects padded wait budgets before making any calls" {
+	_mock_gh
+	local budget
+	for budget in 010 08; do
+		WAIT_BUDGET_SECONDS="$budget" run_wait 1 'python-results-*'
+		assert_failure
+		assert_output --partial "WAIT_BUDGET_SECONDS must be a non-negative integer without leading zeros"
+		[[ ! -s "$GH_CALLS" ]]
+	done
+}
+
 @test "wait-for-artifacts: rejects a whitespace-only BACKOFF_SCHEDULE" {
 	_mock_gh
 	BACKOFF_SCHEDULE="   " run_wait 2 'python-results-*'
@@ -762,6 +773,85 @@ EOF
 	[[ "$(_count_calls "$GH_CALLS" "artifacts/8646450086/zip")" == "1" ]]
 }
 
+@test "wait-for-artifacts: a listed artifact becomes downloadable after 120 seconds" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.12)"
+	# Attempts at 0, 2, 6, 14, 30, 60 and 90 seconds all miss.
+	_download_sequence 1 404 404 404 404 404 404 404 "zip:$(_zip_for python-results-3.12)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+
+	run_wait 1 'python-results-*'
+	assert_success
+	assert_file_contains "$GITHUB_OUTPUT" '^elapsed-seconds=120$'
+	[[ -f "${DOWNLOAD_DIR}/python-results-3.12/results.json" ]]
+	[[ "$(_count_calls "$GH_CALLS" "artifacts/1/zip")" == "8" ]]
+}
+
+@test "wait-for-artifacts: a permanent 404 shares 300 seconds with listing and earlier downloads" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence "$(_listing)" "$(_listing 1:python-results-3.11 2:python-results-3.12)"
+	_download_sequence 1 404 "zip:$(_zip_for python-results-3.11)"
+	_download_sequence 2 404
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+	export WAIT_BUDGET_SECONDS=300 BACKOFF_SCHEDULE=80
+
+	run_wait 2 'python-results-*'
+	assert_failure
+	assert_output --partial "::error::Artifact python-results-3.12 (id 2) was uploaded but still not downloadable after 300 seconds (HTTP 404, 3 download attempts, #803). Answers seen: HTTP 404 x3"
+	# Listing and the first download spent 160 seconds, leaving only 140.
+	[[ "$(cat "$SLEEP_CALLS")" == $'80\n80\n80\n60' ]]
+	[[ -f "${DOWNLOAD_DIR}/python-results-3.11/results.json" ]]
+	[[ ! -e "${DOWNLOAD_DIR}/python-results-3.12" ]]
+}
+
+@test "wait-for-artifacts: a 503 cannot use a listed 404's extension" {
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.12)"
+	_download_sequence 1 404 503
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+	export WAIT_BUDGET_SECONDS=300 BACKOFF_SCHEDULE=120
+
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial "still answered HTTP 503 after 2 attempts over 120s (answers seen: HTTP 404 x1, HTTP 503 x1)"
+	[[ "$(cat "$SLEEP_CALLS")" == 120 ]]
+}
+
+@test "wait-for-artifacts: server errors on listing and download each stop at 90 seconds" {
+	_mock_gh
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+	export WAIT_BUDGET_SECONDS=300 BACKOFF_SCHEDULE=60
+	_list_sequence 503
+
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial "listing still answered HTTP 503 after 3 polls over 90s"
+
+	_list_sequence "$(_listing 1:python-results-3.12)"
+	_download_sequence 1 503
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial "still answered HTTP 503 after 3 attempts over 90s"
+}
+
+@test "wait-for-artifacts: a listing 404 or a 404 mentioned in another error cannot trigger a retry" {
+	_mock_gh
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+	_list_sequence 404
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial "Artifact listing failed (poll 1, exit 1)"
+
+	_list_sequence "$(_listing 1:python-results-3.12)"
+	_download_sequence 1 "raw:gh: HTTP 404 in artifact name (HTTP 403)"
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial "Download of artifact python-results-3.12 (id 1) failed (exit 1)"
+	[[ ! -s "$SLEEP_CALLS" ]]
+}
+
 @test "wait-for-artifacts: download 404 retries share the wait budget and give up when it is spent" {
 	_require_zip_tools
 	_mock_gh
@@ -775,7 +865,7 @@ EOF
 
 	run_wait 2 'python-results-*'
 	assert_failure
-	assert_output --partial "Artifact python-results-3.14 (id 2) still returned HTTP 404 after 4 download attempts over 10s; giving up"
+	assert_output --partial "Artifact python-results-3.14 (id 2) was uploaded but still not downloadable after 10 seconds (HTTP 404, 4 download attempts, #803)"
 	# 2 s spent on the listing retry leaves 8 s: the download's own backoff
 	# restarts at 2, then 4, then the 8 s step is clamped to the 2 s left.
 	[[ "$(cat "$SLEEP_CALLS")" == $'2\n2\n4\n2' ]] || fail "unexpected backoff: $(cat "$SLEEP_CALLS")"
@@ -1349,7 +1439,7 @@ EOF
 
 	run_wait 1 'python-results-*'
 	assert_failure
-	assert_output --partial "::error::Artifact python-results-3.11 (id 1) still returned HTTP 404 after 4 download attempts over 10s; giving up (#803). Answers seen: HTTP 503 x1, HTTP 404 x3"
+	assert_output --partial "::error::Artifact python-results-3.11 (id 1) was uploaded but still not downloadable after 10 seconds (HTTP 404, 4 download attempts, #803). Answers seen: HTTP 503 x1, HTTP 404 x3"
 	refute_output --partial "transient GitHub server error outlasted"
 }
 

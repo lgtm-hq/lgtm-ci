@@ -6,7 +6,7 @@
 `reusable-rust-test.yml` collect per-leg results into one aggregate job.
 GitHub's artifact listing is eventually consistent: a leg whose upload
 reported success can be absent from the run's artifact list for tens of
-seconds, and a listed artifact can still 404 on download for a few more. A
+seconds, and downloading a listed artifact can return HTTP 404 for minutes. A
 one-shot download then fails the aggregate with
 `Expected 2 matrix summaries, found 1` on a run whose legs all passed.
 
@@ -40,27 +40,37 @@ step fails rather than run unbounded. The retry is narrow on purpose:
 
 | Condition                                                                                                     | Behaviour                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Listing shows fewer than expected                                                                             | retried until the budget expires; the failure names the missing legs                                                                   |
-| HTTP 404 downloading an id the listing returned                                                               | retried within the same budget                                                                                                         |
-| Listing or download answers HTTP 500, 502, 503 or 504 (#1606)                                                 | retried within the same budget; the failure names the answers seen and the number of attempts                                          |
+| Listing shows fewer than expected                                                                             | retried for up to 90 s, then the failure names the missing legs                                                                        |
+| HTTP 404 downloading an id the listing returned                                                               | retried for up to 300 s (#1995)                                                                                                        |
+| Listing or download answers HTTP 500, 502, 503 or 504 (#1606)                                                 | retried for up to 90 s, with the answers seen and attempt count reported on failure                                                    |
 | Listing shows **more** than expected, or a matching name outside the matrix                                   | fails at once — a sibling call in the same run uploaded under the same names (see [Artifact names](artifacts.md#artifact-names), #752) |
 | Any other listing/download error (401, 403, other 4xx), timeout, digest mismatch, corrupt or escaping archive | fails at once                                                                                                                          |
 
 <!-- markdownlint-enable MD013 -->
 
-All retries share one budget and one backoff schedule: a 404 followed by a
-503 on the same artifact counts as attempts of the same retry sequence. A
-transient answer is read from the `gh` error line only: `gh: HTTP 503`, or
-`gh: <message> (HTTP 503)`. The same digits elsewhere, in an artifact id, a
+One clock covers listing and every download. Only HTTP 404 on a listed
+artifact can extend retries past 90 s. The 300 s limit includes time already
+spent listing and downloading earlier artifacts. If a leg failed, all retries
+stop at 10 s. A 404 followed by a 503 advances the same backoff schedule,
+but the 503 gets no retry once the shorter window has elapsed.
+
+The script reads the status from a complete `gh` error line such as
+`gh: HTTP 503` or `gh: <message> (HTTP 404)`. The same digits in an artifact id, a
 name or a URL, do not count, and any other `gh:` error line next to it (a
 401 or 403, or an error the script does not know) makes the failure fatal at
 once. Each failed attempt's file is deleted before the next one, and the
-digest and archive checks run once, on the download that succeeded. In the
-worst case a transient error adds the rest of the budget (90 s, or 10 s
-after a failed leg) plus one bounded call (30 s, plus up to 10 s to stop it)
-to the job, the same as the 404 lag. When the budget ends on a server error,
-the job fails with `Download of artifact <name> (id <id>) still answered
-HTTP <code> after <n> attempts over <s>s (answers seen: …); a transient
+digest and archive checks run once, on the download that succeeded.
+
+The final attempt can take up to 30 s plus 10 s to stop it. A persistent
+404 fails with `Artifact <name> (id <id>) was uploaded but still not
+downloadable after <n> seconds`. Check the egress report linked from the
+aggregate job's harden-runner summary. If it identifies the download host,
+record only the hostname and the reported outcome. The redirect URL can
+contain a signed token.
+
+When the budget ends on a server error, the job fails with
+`Download of artifact <name> (id <id>) still answered HTTP <code> after
+<n> attempts over <s>s (answers seen: …); a transient
 GitHub server error outlasted the wait budget (#1606)`; a listing that keeps
 answering a server error fails with `Artifact listing still answered HTTP
 <code> after <n> polls over <s>s …`.
@@ -72,10 +82,14 @@ newest artifact per name, as `actions/download-artifact` does, so a rerun is
 not mistaken for contamination.
 
 The sharded path of `reusable-test-shell.yml` is affected by the same race
-and runs the script in a lighter mode: listing only (no `DOWNLOAD_DIR`),
+and runs the script in a lighter mode: listing only (empty `DOWNLOAD_DIR`),
 expecting `coverage-shards` TAP artifacts, as a `continue-on-error` pre-check
 ahead of its existing best-effort downloads — once for the TAP artifacts and
-once for the coverage artifacts, which upload later. The strict shard count in
+once for the coverage artifacts, which upload later. Each listing gets at
+most 90 s of retries and a final bounded call. Together with both sets of
+download backoffs, that reserves at most 2 × (90 + 40 + 15 + 45) = 380 s
+of the 600 s job, leaving 220 s for the downloads themselves, setup,
+aggregation and cleanup. The strict shard count in
 `run-bats-tests.sh` stays the verdict there; the wait's log names the shard a
 permanent under-count is missing. The artifact pattern is
 `<artifact-prefix>-test-results-<comment-marker>-shard-*`, so keep the marker
