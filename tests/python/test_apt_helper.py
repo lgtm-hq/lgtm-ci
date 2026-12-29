@@ -1837,10 +1837,14 @@ def test_retries_sleep_the_capped_delays(helper: ModuleType) -> None:
 
 def test_missing_executable_is_not_a_network_failure(
     helper: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A missing executable exits 127 and is not labelled as a network failure."""
-    code, lines = helper.stream(["lgtm-ci-no-such-binary-1432"])
+    # An inaccessible directory in the real PATH yields EACCES instead of ENOENT.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    code, lines = helper.stream(["missing-command"])
     capsys.readouterr()
 
     assert_that(code).is_equal_to(127)
@@ -3385,6 +3389,45 @@ def test_echo_keeps_a_blank_line_after_a_split_crlf(
     echo.finish(0.0)
 
     assert_that(raw.getvalue()).is_equal_to(b"a\n\nb\n")
+
+
+def test_echo_counts_what_a_full_buffer_drops(
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chunk that arrives at a full buffer is dropped whole and counted."""
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=raw, flush=lambda: None))
+    echo = streamer._Echo()  # pylint: disable=protected-access
+    monkeypatch.setattr(echo, "drain", lambda: None)
+    echo.add(b"x" * streamer.ECHO_BUFFER_BYTES)
+    assert_that(echo.dropped).is_zero()
+
+    echo.add(b"more\n")
+
+    assert_that(echo.dropped).is_equal_to(5)
+
+
+@pytest.mark.parametrize(
+    ("error", "alive"),
+    [(None, True), (PermissionError, True), (ProcessLookupError, False)],
+)
+def test_group_counts_as_alive_unless_it_is_gone(
+    streamer: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[OSError] | None,
+    alive: bool,
+) -> None:
+    """A group that may not be signalled still exists."""
+
+    def killpg(_pgid: int, _signal: int) -> None:
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(streamer.os, "killpg", killpg)
+
+    # pylint: disable-next=protected-access
+    assert_that(streamer._group_alive(4242)).is_equal_to(alive)
 
 
 def test_carriage_returns_leave_the_capture_unchanged(

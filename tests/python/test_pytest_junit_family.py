@@ -252,8 +252,10 @@ def test_added_options_lead_so_a_callers_double_dash_cannot_swallow_them(
     assert_that(ours.exists()).is_true()
     ours.unlink()
     last = _run_pytest(*caller, *ours_args, cwd=SUITE)
-    assert_that(last.returncode).is_equal_to(4)
-    assert_that(ours.exists()).is_false()
+    # Python 3.11's argparse still reads options after the ``--``.
+    read = sys.version_info < (3, 12)
+    assert_that(last.returncode).is_equal_to(0 if read else 4)
+    assert_that(ours.exists()).is_equal_to(read)
 
 
 @pytest.mark.parametrize("form", [("--rootdir=sub",), ("--rootdir", "sub")])

@@ -27,6 +27,7 @@ import gha_expr
 import yaml
 from assertpy import assert_that
 from deploy_trigger_workflow import rendered
+from workflow_fixtures import workflow_document
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -48,7 +49,7 @@ Context = dict[str, gha_expr.Value]
 
 def load_workflow(workflow: str) -> dict[Any, Any]:
     """Return a workflow file as YAML (``on`` reads as ``True``)."""
-    document: dict[Any, Any] = yaml.safe_load(
+    document: dict[Any, Any] = workflow_document(
         (WORKFLOWS / workflow).read_text(encoding="utf-8"),
     )
     return document

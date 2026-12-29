@@ -38,6 +38,7 @@ import itertools
 import re
 import shlex
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -152,6 +153,20 @@ def _truth_table(
     text = " ".join(str(condition).split())
     if _UNSUPPORTED.search(text):
         return f"raw: {text}"
+    # The evaluator looks up literal dotted names, so an input the text does not
+    # name cannot change a row. The type keeps True and 1 apart in the cache.
+    inputs = tuple((k, type(v).__name__, v) for k, v in context.items() if k in text)
+    return list(_matching_rows(evaluator, text, inputs))
+
+
+@lru_cache(maxsize=256)
+def _matching_rows(
+    evaluator: ModuleType,
+    text: str,
+    inputs: tuple[tuple[str, str, Any], ...],
+) -> tuple[str, ...]:
+    """Evaluate every binding once for each condition and its input values."""
+    context = {name: value for name, _, value in inputs}
     paths = sorted(set(_PATH.findall(text))) + ["job.status"]
     domains = [_STATUSES if p == "job.status" else _domain(p) for p in paths]
     rows = []
@@ -159,7 +174,7 @@ def _truth_table(
         bound = dict(zip(paths, values, strict=True))
         if evaluator.evaluate(text, context | bound):
             rows.append(",".join(f"{p}={v}" for p, v in bound.items()))
-    return rows
+    return tuple(rows)
 
 
 def _render(evaluator: ModuleType, value: Any, context: dict[str, Any]) -> Any:

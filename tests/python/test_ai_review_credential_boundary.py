@@ -359,6 +359,7 @@ def test_codex_auth_is_not_exposed_to_model_tools(
 ) -> None:
     """Both Codex auth modes still stage credentials, but not local-read tools."""
     monkeypatch.setenv("HOME", str(installed))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "1242")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("GITHUB_JOB", "review")
