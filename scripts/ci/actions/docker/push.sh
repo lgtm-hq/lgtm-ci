@@ -27,9 +27,12 @@ while IFS= read -r tag; do
 	# stderr is shown only through the filter below.
 	if docker push "$tag" 2>"$push_log/err" | tee "$push_log/out" |
 		sed -u -e 's/^[[:space:]]*::/: :/' -e 's/##\[/# #[/g'; then
-		receipt=$(awk -v label="${tag##*:}:" '
+		receipt=$(awk -v label="$(image_tag "$tag"):" '
 			$1 == label && $2 == "digest:" && $4 == "size:" && $5 ~ /^[0-9]+$/ && NF == 5 { print $3 }
 		' "$push_log/out")
+		# Docker also writes notes here, for example that only one platform of
+		# a multi-platform image was pushed.
+		registry_diagnostic "$push_log/err" >&2
 	else
 		rc=$?
 		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_diagnostic "$push_log/err")"

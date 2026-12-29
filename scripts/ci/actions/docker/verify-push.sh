@@ -31,10 +31,12 @@ verify_push() {
 				log_success "Extracted digest: $expected"
 				return 0
 			fi
-			if valid_manifest_digest "$observed"; then
-				publication_error "$tag" "The tag moved to $observed." "$expected"
-			fi
+			# A registry can answer from an old copy for a moment. Trying again is
+			# safe: only the digest of the push itself is ever accepted.
 			reason="Registry returned an invalid digest."
+			if valid_manifest_digest "$observed"; then
+				reason="The tag points to another image ($observed)."
+			fi
 		else
 			reason="Registry lookup failed (exit $?)."
 		fi

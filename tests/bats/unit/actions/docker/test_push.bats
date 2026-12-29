@@ -137,3 +137,20 @@ EOF
 	refute_output --partial "hidden"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 }
+
+@test "push.sh: an untagged reference is pushed as latest, also with a registry port" {
+	export TAGS="localhost:5000/org/repo"
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "Using default tag: latest"
+echo "latest: digest: $PUSH_RESULT size: 498"
+echo "Note: only the available single-platform image was pushed" >&2
+EOF
+	chmod +x "$BATS_TEST_TMPDIR/bin/docker"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	run bash "$SCRIPT"
+	assert_success
+	assert_github_output push-digest "$PUSH_RESULT"
+	assert_output --partial "only the available single-platform image was pushed"
+}

@@ -112,7 +112,7 @@ EOF
 
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "busy 90%25%0D%0A::error::injected"
+	assert_output --partial "busy 90%25%0A: :error::injected"
 	refute_output --partial $'\n::error::injected'
 	refute_output --partial "private-token"
 	refute_output --partial "user:pass"
@@ -131,17 +131,33 @@ EOF
 	done
 }
 
-@test "verify-push.sh: changed tag stops immediately and identifies the original for recovery" {
+@test "verify-push.sh: a stale registry answer is asked again" {
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	export CALLS="$BATS_TEST_TMPDIR/calls"
+	: >"$CALLS"
+	cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo call >>"$CALLS"
+if (($(wc -l <"$CALLS") == 1)); then echo "${PUSH_DIGEST%?}a"; else echo "$PUSH_DIGEST"; fi
+EOF
+	chmod +x "$BATS_TEST_TMPDIR/bin/docker"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	run bash "$SCRIPT"
+	assert_success
+	assert_github_output digest "$VALID_DIGEST"
+}
+
+@test "verify-push.sh: a moved tag is never signed and the original is named for recovery" {
 	export BUILT_TAGS=$'docker.io/org/repo:v1\ndocker.io/org/repo:main'
 	_mock_imagetools_inspect "${VALID_DIGEST%?}a"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "docker.io/org/repo:v1"
 	assert_output --partial "docker.io/org/repo@$VALID_DIGEST"
-	assert_output --partial "tag moved"
+	assert_output --partial "points to another image"
 	assert_output --partial "tier 3"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
-	run cat "$CALLS"
+	run sort -u "$CALLS"
 	assert_output "buildx imagetools inspect docker.io/org/repo:v1 --format {{.Manifest.Digest}}"
 }
 
@@ -177,4 +193,35 @@ EOF
 	assert_output "3"
 	run cat "$BATS_TEST_TMPDIR/mock_calls_sleep"
 	assert_output $'3\n3'
+}
+
+@test "registry_diagnostic: keeps the cause and hides only the secret values" {
+	# shellcheck source=../../../../../scripts/ci/actions/docker/push-lib.sh
+	source "${SCRIPT%/*}/push-lib.sh"
+	local hex=0123456789abcdef0123456789abcdef01234567
+	cat >"$BATS_TEST_TMPDIR/err" <<EOF
+denied: permission_denied: The token provided does not match expected scopes.
+manifest unknown: ghcr.io/org/app:sha-$hex
+unexpected digest $VALID_DIGEST
+Get "https://user:hunter2@registry.example/v2/app?sig=abcdef&x=1": 401 Unauthorized
+failed to fetch anonymous token: unexpected status: 403 Forbidden
+Authorization: Bearer abc.def.ghi
+{"access_token":"s3cr3t-value"}
+password=hunter2 retry later
+bad credential Zm9vYmFyMDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1A given
+::error::injected
+EOF
+	run registry_diagnostic "$BATS_TEST_TMPDIR/err"
+	assert_success
+	assert_line "denied: permission_denied: The token provided does not match expected scopes."
+	assert_line "manifest unknown: ghcr.io/org/app:sha-$hex"
+	assert_line "unexpected digest $VALID_DIGEST"
+	assert_line --partial "401 Unauthorized"
+	assert_line "failed to fetch anonymous token: unexpected status: 403 Forbidden"
+	assert_line "password=[redacted] retry later"
+	refute_line "::error::injected"
+	local hidden
+	for hidden in hunter2 abcdef\&x abc.def.ghi s3cr3t Zm9vYmFy; do
+		refute_output --partial "$hidden"
+	done
 }
