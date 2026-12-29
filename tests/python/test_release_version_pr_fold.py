@@ -520,7 +520,10 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     assert_that(steps[SUMMARY_STEP]["env"].pop("HANDOVER_RUN")).is_equal_to(
         "<steps.verify-pr.outputs.handover-run>",
     )
-    # Release commits without a tag, added to the summary (#2064).
+    # A cancelled run and release commits without a tag (#2064).
+    assert_that(steps[SUMMARY_STEP]["env"].pop("JOB_STATUS")).is_equal_to(
+        "<job.status>",
+    )
     assert_that(steps[SUMMARY_STEP]["env"].pop("RELEASE_REASON")).is_equal_to(
         "<steps.guard.outputs.release-reason>",
     )

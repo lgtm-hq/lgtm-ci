@@ -344,3 +344,11 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	assert_output --partial "has no tag yet"
 	assert_output --partial "docs/contract/release-state.md#release-commit-without-a-tag"
 }
+
+@test "#2064 summary: a run cancelled after the version was computed says so" {
+	run env RELEASE_NEEDED=true NEXT_VERSION=2.0.0 BUMP_TYPE=major JOB_STATUS=cancelled bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **PR:** not known"
+	assert_output --partial "the run was CANCELLED: re-run all jobs"
+}

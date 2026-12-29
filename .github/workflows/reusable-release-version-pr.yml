@@ -4228,7 +4228,8 @@ jobs:
           VERIFY_RESULT: ${{ steps.verify-pr.outputs.outcome }}
           HANDOVER_RUN: ${{ steps.verify-pr.outputs.handover-run || steps.revalidate.outputs.handover-run }}
           QUEUED: ${{ steps.mq-check.outputs.queued }}
-          # Release commits without a tag (#2064).
+          # A cancelled run, and release commits without a tag (#2064).
+          JOB_STATUS: ${{ job.status }}
           RELEASE_REASON: ${{ steps.guard.outputs.release-reason }}
           UNTAGGED_RELEASES: ${{ steps.revalidate.outputs.untagged-releases }}
           # Release window and superseded PR (#1870); all empty without the

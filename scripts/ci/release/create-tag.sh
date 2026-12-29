@@ -63,9 +63,18 @@ set_tag_outputs() {
 	echo "already-released=$already_released"
 }
 
-# Report a tag that is an earlier release of VERSION in this history.
-skip_already_released() {
-	local tag_commit="$1" head_commit="$2" message
+# Report an ancestor's tag as already released, or exit 1 when either commit
+# is not proven to release VERSION.
+skip_if_already_released() {
+	local tag_commit="$1" head_commit="$2" tag_version head_version message
+	tag_version=$(version_at_commit "$tag_commit") || tag_version="unresolved"
+	head_version=$(version_at_commit "$head_commit") || head_version="unresolved"
+	if [[ "$tag_version" != "$CLEAN_VERSION" || "$head_version" != "$CLEAN_VERSION" ]]; then
+		log_error "Tag $TAG_NAME already exists at $tag_commit but HEAD is $head_commit, and the versions differ:" \
+			"$tag_version at the tag commit, $head_version at HEAD, $CLEAN_VERSION requested"
+		exit 1
+	fi
+
 	message="$TAG_NAME was already released from $tag_commit, an ancestor of HEAD $head_commit"
 	github_annotation --title "already released" notice "$message; skipping"
 	add_github_summary "## Release Tag Skipped"
@@ -80,14 +89,14 @@ log_info "Creating tag: $TAG_NAME"
 # A tag that already exists at HEAD is a rerun of a partially failed release
 # job, not a collision — skip creation so the job can converge (idempotent).
 TAG_EXISTS=false
-classify_existing_tag "$TAG_NAME" "$CLEAN_VERSION" || exit 1
+classify_existing_tag "$TAG_NAME" || exit 1
 case "$EXISTING_TAG_STATE" in
 at-head)
 	log_info "Tag $TAG_NAME already exists at $EXISTING_TAG_COMMIT; skipping creation"
 	TAG_EXISTS=true
 	;;
-released)
-	skip_already_released "$EXISTING_TAG_COMMIT" "$EXISTING_TAG_HEAD"
+ancestor)
+	skip_if_already_released "$EXISTING_TAG_COMMIT" "$EXISTING_TAG_HEAD"
 	exit 0
 	;;
 esac

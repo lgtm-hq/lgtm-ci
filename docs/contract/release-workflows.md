@@ -13,8 +13,13 @@ version through `version-source`, also when `version` is passed: the job succeed
 with a summary and creates no tag, GitHub release or floating tag. If that
 release is missing one of them, re-run the workflow run of the tagged commit. A
 tag outside the commit's history, or either commit resolving to another or no
-version, fails the job. `skip-if-unchanged: true` applies the same checks before it
-skips a tag that exists, and fails the job when they fail (#2064).
+version, fails the job.
+
+With `skip-if-unchanged: true`, a tag on the run's commit or an ancestor is skipped,
+unless `version-source` shows that the tagged commit releases another version. That
+tag, and one outside the commit's history, fails the job (#2064). A tagged commit
+without a readable version is skipped, and so is every ancestor's tag when `version`
+is passed: no commit can confirm that input.
 
 **Version in the subject.** With `version-source: commit` (and for the `version`
 input), `X.Y.Z` must end the subject or be followed by whitespace. A suffixed

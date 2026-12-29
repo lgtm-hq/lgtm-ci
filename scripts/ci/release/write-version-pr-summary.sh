@@ -47,9 +47,11 @@ source "$LIB_DIR/release_state.sh"
 #                     checkout, guard, PR check, prepared tree, merge queue)
 #   FAILURE_REASON  - machine-readable reason of the failed step, if any
 #   QUEUED          - true when the unchanged own PR is in the merge queue
+#   JOB_STATUS        - job.status when the summary is written
 #   RELEASE_REASON    - release-reason output of the release-commit guard
 #   UNTAGGED_RELEASES - release commits without a tag the check step found
 : "${HANDOVER_RUN:=}"
+: "${JOB_STATUS:=}"
 : "${RELEASE_REASON:=}"
 : "${UNTAGGED_RELEASES:=}"
 : "${REVALIDATE_STEP:=}"
@@ -122,6 +124,10 @@ else
 	fi
 	if [[ "$VERIFY_STEP" == "failure" ]]; then
 		PR_OP="${PR_OP:-unknown}, then the post-publication check FAILED: not handed to review or auto-merge"
+	fi
+	if [[ "$JOB_STATUS" == "cancelled" ]]; then
+		PR_URL="${PR_URL:-not known}"
+		PR_OP="${PR_OP:-unknown}, then the run was CANCELLED: re-run all jobs"
 	fi
 	add_github_summary "- **Version:** $NEXT_VERSION"
 	add_github_summary "- **Bump type:** $BUMP_TYPE"

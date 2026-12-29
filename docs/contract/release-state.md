@@ -303,8 +303,10 @@ published; a run that publishes nothing does not look.
 | before publishing             | another version, neither is set                         | a warning and a summary line |
 
 The last row does not stop the run: a repository can hold old release commits
-that were never tagged. If GitHub does not say which pull request a commit came
-from, the warning names it and says that it may belong to another tag family.
+that were never tagged. It leaves out a commit behind the newest release tag, so
+the warning ends with the next tagged release. If GitHub does not say which pull
+request a commit came from, the warning names it and says that it may belong to
+another tag family.
 
 To recover:
 

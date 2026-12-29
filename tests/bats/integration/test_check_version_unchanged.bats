@@ -41,7 +41,6 @@ run_check() {
 }
 
 @test "check-version-unchanged: skips when versions match" {
-	tag_mock_repo "v1.0.0"
 	run_check "1.0.0" "1.0.0"
 	assert_success
 	assert_line --partial "should-tag=false"
@@ -109,13 +108,69 @@ assert_refused() {
 	assert_refused
 }
 
-@test "check-version-unchanged: refuses a hand-made tag on a commit that releases nothing" {
-	add_commit "feat: not a release"
+@test "check-version-unchanged: refuses a tag on a commit that releases another version" {
+	add_commit "chore(release): version 1.1.0"
 	tag_mock_repo "cli/v1.2.0"
 	add_commit "chore(release): version 1.2.0"
 	PREFIX="cli/v" run_check "1.2.0" "1.2.0"
-	assert_output --partial "cli/v1.2.0"
-	assert_output --partial "unresolved at the tag commit"
+	assert_output --partial "cli/v1.2.0 is on commit"
+	assert_output --partial "which releases 1.1.0"
+	assert_refused
+}
+
+# Usage: assert_skipped (after run_check)
+assert_skipped() {
+	assert_success
+	assert_line "should-tag=false"
+	assert_line "tag-exists=true"
+	refute_output --partial "::error"
+}
+
+@test "check-version-unchanged: an ordinary commit after the tagged release is a skip" {
+	add_commit "chore(release): version 1.2.3 (#5)"
+	tag_mock_repo "v1.2.3"
+	add_commit "docs: later"
+	local source
+	for source in commit input; do
+		run_check "1.2.3" "1.2.3" "$source"
+		assert_skipped
+	done
+}
+
+@test "check-version-unchanged: a tag commit that names no version is a skip, not proof against it" {
+	add_commit "build: raise the package version"
+	tag_mock_repo "v1.2.3"
+	add_commit "chore(release): version 1.2.3"
+	run_check "1.2.3" "1.2.3"
+	assert_skipped
+}
+
+@test "check-version-unchanged: a version input is not judged by the tagged commit's subject" {
+	add_commit "chore(release): version 7.0.0"
+	tag_mock_repo "cli/v1.2.3"
+	add_commit "docs: later"
+	PREFIX="cli/v" run_check "1.2.3" "1.2.3" input
+	assert_skipped
+}
+
+@test "check-version-unchanged: a cargo manifest that moved after the release is a skip" {
+	mkdir "$MOCK_GIT_REPO/old"
+	printf '[package]\nname = "demo"\nversion = "1.2.3"\n' >"$MOCK_GIT_REPO/old/Cargo.toml"
+	git -C "$MOCK_GIT_REPO" add old/Cargo.toml
+	add_commit "chore(release): version 1.2.3"
+	tag_mock_repo "v1.2.3"
+	git -C "$MOCK_GIT_REPO" mv old/Cargo.toml Cargo.toml
+	add_commit "chore(release): move the manifest"
+	run_check "1.2.3" "1.2.3" cargo
+	assert_skipped
+}
+
+@test "check-version-unchanged: a git error is not an absent tag" {
+	MOCK_GIT_REPO="${BATS_TEST_TMPDIR}/no-repository"
+	mkdir "$MOCK_GIT_REPO"
+	export GIT_CEILING_DIRECTORIES="$BATS_TEST_TMPDIR"
+	run_check "1.2.0" "1.0.0"
+	assert_output --partial "Could not read tag v1.2.0"
 	assert_refused
 }
 
@@ -151,11 +206,6 @@ assert_refused() {
 	git -C "$MOCK_GIT_REPO" tag v1.3.0 "v1.2.0"
 	: >"$GITHUB_OUTPUT"
 	run_check "1.3.0" "1.2.0" cargo
-	assert_output --partial "1.2.0 at the tag commit"
-	assert_refused
-}
-
-@test "check-version-unchanged: the latest tag's version without a readable tag is no proof" {
-	run_check "1.2.0" "1.2.0"
+	assert_output --partial "which releases 1.2.0"
 	assert_refused
 }

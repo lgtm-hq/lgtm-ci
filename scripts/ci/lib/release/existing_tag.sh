@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Decide whether a release tag that already exists is this release
+# Purpose: Where a release tag that already exists sits relative to HEAD, and
+# which version a commit releases
 #
-# One rule for create-tag.sh and check-version-unchanged.sh (#910, #2064):
-# the tag is this release when it points at HEAD, or at an ancestor of HEAD
-# and both commits resolve to the version. Anything else is refused. Ancestry
-# needs the full history (fetch-depth: 0).
+# Shared by create-tag.sh and check-version-unchanged.sh (#910, #2064).
+# Ancestry needs the full history (fetch-depth: 0).
 #
 # Environment variables read by the functions:
-#   VERSION_SOURCE - How a commit's version is resolved: commit or cargo
+#   VERSION_SOURCE - How a commit's version is resolved: commit or cargo; for
+#                    any other value no commit has a version
 #   VERSION_FILE   - Cargo manifest path when VERSION_SOURCE is cargo
 #
 # Usage (after lib/log.sh):
 #   source "$LIB_DIR/release/existing_tag.sh"
-#   classify_existing_tag "v1.2.3" "1.2.3" || exit 1
+#   classify_existing_tag "v1.2.3" || exit 1
 
 [[ -n "${_RELEASE_EXISTING_TAG_LOADED:-}" ]] && return 0
 readonly _RELEASE_EXISTING_TAG_LOADED=1
@@ -48,14 +48,19 @@ version_at_commit() {
 	[[ -n "$resolved" ]] && printf '%s\n' "$resolved"
 }
 
-# Set EXISTING_TAG_STATE to absent, at-head or released (on an ancestor), and
+# Set EXISTING_TAG_STATE to absent, at-head or ancestor, and
 # EXISTING_TAG_COMMIT and EXISTING_TAG_HEAD to the two commits. Return 1 with
-# the reason in the log when the tag is not this release or cannot be read.
-# Usage: classify_existing_tag <tag> <version>
+# the reason in the log when the tag is anywhere else or cannot be read.
+# Usage: classify_existing_tag <tag>
 classify_existing_tag() {
-	local tag="$1" version="$2" exists tag_version head_version status=0
+	local tag="$1" exists status=0
 	EXISTING_TAG_STATE="absent" EXISTING_TAG_COMMIT="" EXISTING_TAG_HEAD=""
-	git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null 2>&1 || return 0
+	git show-ref --verify --quiet "refs/tags/$tag" || status=$?
+	((status == 1)) && return 0
+	if ((status != 0)); then
+		log_error "Could not read tag $tag (git show-ref exit $status)"
+		return 1
+	fi
 
 	if ! EXISTING_TAG_COMMIT=$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}"); then
 		log_error "Tag $tag already exists but does not point to a commit"
@@ -79,14 +84,7 @@ classify_existing_tag() {
 		fi
 		return 1
 	fi
-	tag_version=$(version_at_commit "$EXISTING_TAG_COMMIT") || tag_version="unresolved"
-	head_version=$(version_at_commit "$EXISTING_TAG_HEAD") || head_version="unresolved"
-	if [[ "$tag_version" != "$version" || "$head_version" != "$version" ]]; then
-		log_error "$exists, and the versions differ:" \
-			"$tag_version at the tag commit, $head_version at HEAD, $version requested"
-		return 1
-	fi
 	# Read by the sourcing scripts.
 	# shellcheck disable=SC2034
-	EXISTING_TAG_STATE="released"
+	EXISTING_TAG_STATE="ancestor"
 }

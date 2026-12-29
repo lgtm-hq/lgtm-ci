@@ -55,8 +55,8 @@
 #       auto-from-commits that covers the tag the automatic version is
 #       computed from (vX.Y.Z or bare X.Y.Z, whatever TAG_PREFIX is): a bare
 #       tag that arrives while the run prepares is a change like any other.
-#       With PUBLISH_GUARD=false an untagged release commit is a warning and
-#       the untagged-releases output (#2064).
+#       With PUBLISH_GUARD=false an untagged release commit after the newest
+#       release tag is a warning and the untagged-releases output (#2064).
 #   WINDOW_REASON=open-candidate - the run is outside its release window and
 #       went on only for the version PRs the window step saw
 #       (WINDOW_CANDIDATES). The open own PRs must still be exactly those;
@@ -345,8 +345,10 @@ if [[ "$PUBLISH_GUARD" == "true" ]]; then
 	fi
 else
 	# Without an opt-in the same finding is reported, not refused (#2064): a
-	# repository may hold old release commits that were never tagged. An API
-	# error here only leaves open whose release it is.
+	# repository may hold old release commits that were never tagged, so one
+	# behind the newest release tag is left out. An API error here only leaves
+	# open whose release it is.
+	LAST_TAG="$(rs_latest_stable_tag "$BASE_SHA" "$TAG_PREFIX")" || exit 1
 	WHOSE=""
 	if ! UNTAGGED="$(GITHUB_OUTPUT="" rs_releases_in_flight "$REPO" "$BASE_SHA" "$TAG_PREFIX" "$BRANCH_PREFIX" 2>/dev/null)"; then
 		UNTAGGED="$(rs_unpublished_releases "$BASE_SHA" "$TAG_PREFIX")" || exit 1
@@ -355,6 +357,7 @@ else
 	NAMES=""
 	while read -r UNTAGGED_SHA UNTAGGED_VERSION; do
 		[[ -n "$UNTAGGED_SHA" ]] || continue
+		[[ -n "$LAST_TAG" ]] && rs_local_git merge-base --is-ancestor "$UNTAGGED_SHA" "refs/tags/${LAST_TAG}" && continue
 		NAMES+="${NAMES:+, }${TAG_PREFIX}${UNTAGGED_VERSION} (${UNTAGGED_SHA})"
 	done <<<"$UNTAGGED"
 	if [[ -n "$NAMES" ]]; then

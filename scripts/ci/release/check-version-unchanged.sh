@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Compare current and previous versions for auto-tag skip logic
 #
-# An existing target tag is skipped only when it is this release, by the rule
-# create-tag.sh uses (#2064): it points at HEAD, or at an ancestor of HEAD and
-# both commits resolve to CURRENT_VERSION. Any other tag, and a tag that
-# cannot be judged (shallow clone), fails.
+# A target tag that exists is skipped at HEAD or on an ancestor of HEAD. It
+# fails when it is proven wrong (#2064): outside this history, not a commit,
+# or on a commit that releases another version. A tag commit whose version
+# cannot be told is no such proof. A tag or an ancestry that cannot be read (a
+# shallow clone) fails too.
 #
 # Required environment variables:
 #   CURRENT_VERSION - Version to tag
@@ -13,11 +14,13 @@
 # Optional environment variables:
 #   PREVIOUS_VERSION - Version from latest tag (empty when no prior tag)
 #   TAG_PREFIX       - Tag prefix for direct existence check (default: v)
-#   VERSION_SOURCE   - How CURRENT_VERSION was resolved: commit (default) or cargo
+#   VERSION_SOURCE   - How the tag commit's version is resolved: commit
+#                      (default) or cargo; input when the caller gave
+#                      CURRENT_VERSION, which no commit can confirm
 #   VERSION_FILE     - Cargo manifest path when VERSION_SOURCE is cargo
 #
 # Outputs (none on failure):
-#   unchanged  - true when the versions match
+#   unchanged  - true when versions match (not when the target tag already exists)
 #   should-tag - false when tagging should be skipped
 #   tag-exists - true when the target tag is already present
 
@@ -60,19 +63,23 @@ refuse() {
 }
 
 target_tag="${TAG_PREFIX}${CURRENT_VERSION}"
-unchanged="false"
-[[ "$CURRENT_VERSION" == "$PREVIOUS_VERSION" ]] && unchanged="true"
+classify_existing_tag "$target_tag" ||
+	refuse "Tag $target_tag exists and is not a release in this history, or it cannot be read (the log above says why)."
 
-classify_existing_tag "$target_tag" "$CURRENT_VERSION" ||
-	refuse "Tag $target_tag exists and is not proven to be this release (the log above says why)."
+if [[ "$EXISTING_TAG_STATE" == "ancestor" ]]; then
+	if ! tag_version=$(version_at_commit "$EXISTING_TAG_COMMIT" 2>/dev/null); then
+		log_info "The version at the tag commit cannot be told"
+	elif [[ "$tag_version" != "$CURRENT_VERSION" ]]; then
+		refuse "Tag $target_tag is on commit $EXISTING_TAG_COMMIT, which releases $tag_version."
+	fi
+fi
 
 if [[ "$EXISTING_TAG_STATE" != "absent" ]]; then
-	log_info "Tag $target_tag already exists at $EXISTING_TAG_COMMIT for this release; skipping"
-	emit "$unchanged" "false" "true"
-elif [[ "$unchanged" == "true" ]]; then
-	# The latest tag was read as this version a moment ago: neither a skip
-	# nor a second tag is proven right.
-	refuse "The latest tag has version $CURRENT_VERSION, but $target_tag cannot be read."
+	log_info "Tag $target_tag already exists at $EXISTING_TAG_COMMIT; skipping"
+	emit "false" "false" "true"
+elif [[ "$CURRENT_VERSION" == "$PREVIOUS_VERSION" ]]; then
+	log_info "Version unchanged: $CURRENT_VERSION"
+	emit "true" "false" "false"
 else
 	log_info "Version changed: ${PREVIOUS_VERSION:-no previous tag} -> $CURRENT_VERSION"
 	emit "false" "true" "false"

@@ -713,6 +713,20 @@ untagged_release_then_feature() {
 	assert_line "untagged-releases=v1.0.1 (${RELEASE})"
 }
 
+@test "#2064 an untagged release behind the newest release tag is not reported again" {
+	rs_land "chore(release): version 1.0.1 (#41)"
+	rs_land "chore(release): version 1.0.2 (#42)"
+	rs_land_tag v1.0.2
+	rs_land "feat: after both"
+	rs_sync_work
+	BASE="$(rs_remote_tip)"
+	TREE="$(rs_prepared_tree)"
+	run_revalidate
+	assert_success
+	assert_line "publish=true"
+	refute_output --partial "release without a tag"
+}
+
 @test "#2064 another tag family's release is not reported" {
 	untagged_release_then_feature
 	jq -n '[{number: 41, head: {ref: "release/cli/v1.0.1"}}]' >"$RS_GH/commit-pulls.json"

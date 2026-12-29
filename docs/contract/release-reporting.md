@@ -117,8 +117,8 @@ Flow when `version-source: cargo`:
 3. `detect-previous-tag-version.sh` — conditional (`skip-if-unchanged: true`);
    read latest `tag-prefix` version
 4. `check-version-unchanged.sh` — conditional (`skip-if-unchanged: true`);
-   skip tagging when the tag exists and is this release; fail on any other
-   existing tag
+   skip tagging when the tag exists; fail when it is proven to be another
+   release or is outside this history
 5. `create-tag.sh` — common; create and push the annotated tag
 
 Callers should filter `on.push.paths` to the manifest (for example `Cargo.toml`)
