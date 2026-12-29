@@ -86,7 +86,7 @@ ref, with the same (no) inputs, and judges it by the new run:
   retries and ambiguous responses included, as a notice titled
   `external canary dispatches` on its own check run
   (`<branch> <total> <file>=<count> ...`). A later canary reads it from the
-  check run of the owning attempt's only job and keeps the ref when:
+  check run of the owning attempt's canary job and keeps the ref when:
   - the record is missing, unreadable, truncated, contradictory, names
     another branch or has an empty or repeated workflow name. That includes
     refs left by a canary from before this record existed, and by one whose
@@ -251,20 +251,37 @@ Manual dispatch has no PR context and is unchanged.
 
 When it runs:
 
-- **Every pull request** starts the single canary job (`opened`,
-  `synchronize`, `reopened`, `ready_for_review`, `labeled`) so the check
-  always reports. The job lists the PR's changed files through the API (not
-  an `on.pull_request.paths` filter, which would leave the check unreported
-  and deadlock a required check) and runs the fixture set only when the PR
-  touches `.github/workflows/**`, `.github/actions/**`, `scripts/ci/**`,
-  `schemas/**` or `examples/**`. Otherwise it exits green with the summary
-  line `Skipped: no adoption-relevant changes`.
-- **Label `needs-external-canary`** forces the full set on any PR, whatever
-  it touches; every later push to the labelled PR re-runs it at the new head.
-  A `labeled` event for any other label is skipped, so adding an unrelated
-  label does not re-run the fixture set.
+- **Every pull request** starts the workflow (`opened`, `synchronize`,
+  `reopened`, `ready_for_review`, `labeled`) so the check always reports. A
+  small job, `Decide canary run (<PR number>)`, reads the PR as it is now
+  through the API (an `on.pull_request.paths` filter would leave the check
+  unreported and deadlock a required check). It starts the canary job when:
+  - the branch starts with `release/`, whoever opened the PR;
+  - the PR carries the label `needs-external-canary`; or
+  - the PR touches, or moves a file out of, `.github/workflows/**`,
+    `.github/actions/**`, `scripts/ci/**`, `schemas/**` or `examples/**`.
+- **Without work the canary job shows as skipped**, never as green (#1339), and
+  the run's summary says why. The all-checks gate could otherwise take a green
+  run that did nothing for the replacement of a cancelled canary.
+- **One commit gets one canary.** A label or `ready_for_review` leaves the
+  commit in place, so its run waits up to five minutes for the older runs on the
+  commit to decide. It skips when one of them has its canary queued or running,
+  or recorded a full pass meanwhile. If that canary fails or is cancelled by
+  hand, the gate stays red until it is re-run, also when GitHub's job list lagged
+  behind the failure. A `reopened` PR, a re-run, and a label added after the pass
+  run the full set.
+- **No run cancels another one.** Pull request runs share no `concurrency` group,
+  because in one GitHub can cancel or push out a job of the current commit. The
+  canary of a commit that a push replaced runs to its end. It is not stopped
+  early: a red end would keep that commit red if it became the head again, since
+  the gate never lets a newer pass replace an older failure, and a green end
+  would claim a pass.
+- **Other labels** skip both jobs.
 - **Fork PRs skip**: they cannot read the App secrets. Re-run from a same-repo
-  branch with the force label when a fork PR needs the evidence.
+  branch with the force label when a fork PR needs the evidence. A copy of this
+  repository that is itself a GitHub fork skips the canary on all its PRs, as
+  before #1339. Any other copy, private ones included, runs it, and a full run
+  there still fails without the fixture App secrets.
 - **Dispatch it** from the Actions tab with `ref` set to any commit, branch or
   tag (empty means the commit the workflow was dispatched on, e.g. `main`).
   Dispatch always runs the full set.
@@ -275,8 +292,11 @@ makes a run whose gate failed report success: each failed gate becomes a
 for the observation period, when a fixture defect or a GitHub incident must
 not block unrelated work. GitHub lets anyone with triage access apply a
 label, so "owner only" is a convention, not an enforced rule; the table
-still shows the red rows so the failure stays visible. Remove the label once
-the cause is fixed. Blocking `inconclusive` results cannot be overridden.
+still shows the red rows so the failure stays visible. Adding the label starts
+no run. The canary reads it when it ends, so adding it while the canary runs is
+enough. After a red run, add it and re-run that run: a new run could not clear
+the failure. Remove the label once the cause is fixed.
+Blocking `inconclusive` results cannot be overridden.
 
 **Status.** The canary is **not** a required check yet and the ruleset is
 untouched. It is promoted to required after an observation period on real
@@ -304,9 +324,9 @@ without it fails at "create tree" with HTTP 403). The token has no access to
 any lgtm-hq repository; the candidate ref, PR file list, and stale canary
 owners' run status and dispatch records are read with the job's own
 `github.token` (`contents: read`, `pull-requests: read`, `actions: read` and
-`checks: read`). The mint step is skipped on fork PRs and
-runs with `continue-on-error`, so a failed mint never turns a skip run red;
-a full run then fails with "GH_TOKEN is required for a full run". The
+`checks: read`). Only the canary job mints it, so a run without work and a
+fork PR never do. The mint step runs with `continue-on-error`, and the canary
+step then fails with "GH_TOKEN is required for a full run". The
 token reaches the canary step as one named env value, there is no
 `secrets: inherit`, and the hardened job can reach only `github.com:443` and
 `api.github.com:443` (preset `external-canary`), which is all the mint step

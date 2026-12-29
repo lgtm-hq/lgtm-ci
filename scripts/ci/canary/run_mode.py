@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Decide whether the external consumer canary has work to do (#1339).
+
+The canary job runs only on ``mode=full``. Any other run shows it as skipped,
+never as a green check that did nothing. Other labels and forks never get
+here: the ``if:`` of the workflow's decide job filters them.
+
+Labels, branch and files are read from the pull request as it is now, not from
+the event. An event that leaves the commit in place waits, for a bounded time,
+until the older runs on it have decided, and skips when one of them is already
+doing the same work. The pull request is read after that wait.
+
+An API error or an unknown answer fails the job, and an older run that does not
+decide in time means ``full``; neither reads as "nothing to do".
+
+Environment variables:
+    GITHUB_REPOSITORY      lgtm-ci repository
+    GITHUB_RUN_ID          this run
+    GITHUB_RUN_ATTEMPT     attempt; a re-run always does the work
+    GH_TOKEN               token with actions, checks and pull-requests read
+    EVENT_NAME             github.event_name
+    EVENT_ACTION           github.event.action (pull_request)
+    HEAD_SHA               pull request head of the event
+    PR_NUMBER              pull request number
+    CANARY_FORCE_LABEL     label forcing a full run (default needs-external-canary)
+    CANARY_RELEVANT_PATHS  space-separated path prefixes that need the canary
+    GITHUB_OUTPUT          receives mode=full|skip
+    GITHUB_STEP_SUMMARY    receives the reason for a skip (optional)
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "release")]
+verdict = importlib.import_module("canary_verdict")
+gh_api = importlib.import_module("tool_pin_api").gh_api
+
+FORCE_LABEL = "needs-external-canary"
+RELEVANT_PATHS = ".github/workflows/ .github/actions/ scripts/ci/ schemas/ examples/"
+# The decide job's name in external-consumer-canary.yml (contract-tested).
+DECIDE_JOB = "Decide canary run ({})"
+# Events that do not bring a commit: its canary may be at work already. A pull
+# request that was closed or had another head in between starts a new one.
+SAME_COMMIT = ("labeled", "ready_for_review")
+PAGE = 100
+# GitHub lists at most 3,000 files of a pull request.
+MAX_FILE_PAGES = 30
+# Five minutes for older runs to decide; the job's timeout leaves room for it.
+POLLS = 20
+POLL_SECONDS = 15.0
+
+Api = Callable[[str], Any]
+
+
+def relevant_file(api: Api, pull: str, prefixes: tuple[str, ...]) -> str | None:
+    """Return why the changed files need the canary, or None when none does."""
+    for page in range(1, MAX_FILE_PAGES + 1):
+        files = api(f"{pull}/files?per_page={PAGE}&page={page}")
+        if not isinstance(files, list):
+            raise TypeError("the changed files are not a list")
+        for item in files:
+            # A file moved out of a watched folder counts under its old name.
+            for name in (item["filename"], item.get("previous_filename") or ""):
+                if name.startswith(prefixes):
+                    return f"pull request touches {name!r}"
+        if len(files) < PAGE:
+            return None
+    return "pull request changes more files than GitHub lists"
+
+
+def work(
+    api: Api, pull: str, found: dict[str, Any], env: Mapping[str, str]
+) -> str | None:
+    """Return why the pull request needs the canary, or None when it does not."""
+    if int(env["GITHUB_RUN_ATTEMPT"]) > 1:
+        return "a re-run always runs the full fixture set"
+    if found["head"]["ref"].startswith("release/"):
+        return "release branches always run the full fixture set"
+    force = env.get("CANARY_FORCE_LABEL") or FORCE_LABEL
+    if force in [label["name"] for label in found["labels"]]:
+        return f"label {force} forces a full run"
+    paths = env.get("CANARY_RELEVANT_PATHS") or RELEVANT_PATHS
+    return relevant_file(api, pull, tuple(paths.split()))
+
+
+def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
+    """Return the older run that does this run's work, once all have decided.
+
+    That is a run of this pull request whose canary is queued or running, or
+    recorded a full pass after this run was created. A pass from before it does
+    not count, so a label added later still asks for a new run. If that canary
+    fails or is cancelled, also when GitHub's job list still shows it running,
+    the all-checks gate stays red on it: a skipped canary replaces nothing.
+    """
+    decided = DECIDE_JOB.format(env["PR_NUMBER"])
+    repo, head, own = env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["GITHUB_RUN_ID"]
+    created = api(f"repos/{repo}/actions/runs/{own}")["created_at"]
+    for poll in range(POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        undecided = False
+        for run in verdict.runs_on(api, repo, head):
+            if run["id"] >= int(own):
+                continue
+            jobs = verdict.jobs_of(api, repo, run["id"])
+            if jobs and decided not in jobs:
+                continue  # Another pull request on this commit, or an ignored label.
+            canary = jobs.get(verdict.CANARY_JOB)
+            if canary is None:
+                # GitHub lists the canary job only once the decide job is done.
+                undecided = undecided or run["status"] != "completed"
+            elif canary["status"] != "completed":
+                return int(run["id"])
+            elif canary["conclusion"] == "success" and canary["completed_at"] > created:
+                try:
+                    verdict.require_full_pass(api, repo, canary, head)
+                except verdict.Unproven:
+                    continue
+                return int(run["id"])
+        if not undecided:
+            return None
+    return None
+
+
+def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
+    """Return the mode, ``full`` or ``skip``, and the reason."""
+    if env["EVENT_NAME"] != "pull_request":
+        return "full", f"{env['EVENT_NAME']} always runs the full fixture set"
+    number, repo = env["PR_NUMBER"], env["GITHUB_REPOSITORY"]
+    if not number.isdecimal():
+        raise ValueError("PR_NUMBER is required for pull_request events")
+    at_work = None
+    if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] in SAME_COMMIT:
+        at_work = run_at_work(api, env)
+    pull = f"repos/{repo}/pulls/{number}"
+    found = api(pull)
+    if found["state"] not in ("open", "closed"):
+        raise ValueError(f"unknown state of pull request #{number}")
+    skip = None
+    head = found["head"]["sha"]
+    if found["state"] == "closed":
+        skip = f"pull request #{number} is closed or merged"
+    # A newer run proves that the pull request moved on.
+    elif head != env["HEAD_SHA"] and any(
+        run["id"] > int(env["GITHUB_RUN_ID"])
+        for run in verdict.runs_on(api, repo, head)
+    ):
+        skip = "a newer commit replaced this one"
+    if skip:
+        return "skip", skip
+    if head == env["HEAD_SHA"]:
+        reason = work(api, pull, found, env)
+    else:
+        # The answer may be out of date, and so may its labels and files.
+        reason = "GitHub names another commit that has no newer run"
+    if reason is None:
+        return "skip", "no adoption-relevant changes"
+    if at_work is not None:
+        return "skip", f"run {at_work} does this work on the same commit"
+    return "full", reason
+
+
+def main(api: Api = gh_api) -> int:
+    """Write the decision; fail when it cannot be made."""
+    try:
+        mode, reason = decide(api, os.environ)
+    except (KeyError, TypeError, ValueError, subprocess.SubprocessError) as err:
+        detail = repr(getattr(err, "stderr", None) or err)
+        print(f"::error title=external canary::cannot decide the run mode: {detail}")
+        return 1
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+        print(f"mode={mode}", file=handle)
+    print(f"external canary: {mode}: {reason}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if mode == "skip":
+        print(f"::notice title=external canary::skipped: {reason}")
+        if summary:
+            with Path(summary).open("a", encoding="utf-8") as handle:
+                print(f"## External consumer canary\n\nSkipped: {reason}.", file=handle)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

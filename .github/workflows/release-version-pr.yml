@@ -17,8 +17,8 @@ jobs:
     with:
       max-bump: minor
       bump-change: supersede
-      # needs-external-canary makes the External Consumer Canary run the full
-      # fixture set on every version PR. A full pass lets
+      # The External Consumer Canary runs the full fixture set on every release/
+      # branch; needs-external-canary shows that on the PR. A full pass lets
       # release-auto-merge.yml merge the version PR when the release holds
       # only Renovate tool-pin bumps (#1946); any other release is merged by
       # hand.

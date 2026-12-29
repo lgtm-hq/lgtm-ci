@@ -14,68 +14,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = PROJECT_ROOT / ".github/workflows/external-consumer-canary.yml"
 
 
-def _group(evaluator: ModuleType, context: dict[str, Any]) -> str:
-    """Render the actual workflow concurrency key for an event context.
+def test_pull_request_runs_share_no_lane() -> None:
+    """Whatever two runs share, GitHub can cancel in; see also the queue test."""
+    workflow: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    decide: dict[str, Any] = workflow["jobs"]["decide"]
 
-    Args:
-        evaluator: Repository GitHub expression evaluator.
-        context: Flat GitHub event bindings.
-
-    Returns:
-        Rendered concurrency group.
-    """
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return str(evaluator.render(workflow["concurrency"]["group"], context))
-
-
-@pytest.mark.parametrize(
-    ("changes", "supersedes"),
-    [
-        ({"github.event.pull_request.head.sha": "new-head"}, True),
-        ({"github.event.pull_request.number": 43}, False),
-        (
-            {
-                "github.event.action": "labeled",
-                "github.event.label.name": "unrelated-label",
-            },
-            False,
-        ),
-        (
-            {
-                "github.event.action": "labeled",
-                "github.event.label.name": "needs-external-canary",
-            },
-            True,
-        ),
-        (
-            {
-                "github.event.action": "labeled",
-                "github.event.label.name": "canary-informational",
-            },
-            True,
-        ),
-    ],
-    ids=["new-head", "different-pr", "unrelated-label", "force", "override"],
-)
-def test_canary_supersession(
-    load_script: Callable[[str], ModuleType],
-    changes: dict[str, Any],
-    supersedes: bool,
-) -> None:
-    """Cancel older PR heads while preserving unrelated-label fast skips."""
-    evaluator = load_script("tests/helpers/gha_expr.py")
-    original = {
-        "github.event_name": "pull_request",
-        "github.event.pull_request.number": 42,
-        "github.event.pull_request.head.sha": "old-head",
-        "github.event.action": "synchronize",
-        "github.run_id": "100",
-    }
-    current = original | changes | {"github.run_id": "101"}
-    assert_that(
-        _group(evaluator=evaluator, context=original)
-        == _group(evaluator=evaluator, context=current),
-    ).is_equal_to(supersedes)
+    assert_that(workflow).does_not_contain_key("concurrency")
+    assert_that(decide).does_not_contain_key("concurrency")
 
 
 def _dispatch(run_id: str, ref: str = "refs/heads/main") -> dict[str, Any]:
@@ -96,37 +41,92 @@ def _dispatch(run_id: str, ref: str = "refs/heads/main") -> dict[str, Any]:
     }
 
 
-def test_same_ref_dispatches_get_distinct_groups(
-    load_script: Callable[[str], ModuleType],
-) -> None:
-    """Two manual dispatches on one ref never cancel each other (#1123, #1352)."""
-    evaluator = load_script("tests/helpers/gha_expr.py")
-    first = _group(evaluator=evaluator, context=_dispatch(run_id="900"))
-    second = _group(evaluator=evaluator, context=_dispatch(run_id="901"))
-    assert_that(first).is_not_equal_to(second)
-    assert_that(first).does_not_contain("refs/heads/main")
+REPO_NAME = "github.event.pull_request.head.repo.full_name"
+FORCE, WAIVE = "needs-external-canary", "canary-informational"
 
 
-def test_dispatch_never_joins_a_pr_group(
-    load_script: Callable[[str], ModuleType],
-) -> None:
-    """A dispatch whose run ID equals a PR number keeps its own group."""
-    evaluator = load_script("tests/helpers/gha_expr.py")
-    pull = {
+def _pull(changes: dict[str, Any], action: str, label: str | None) -> dict[str, Any]:
+    """Build the context of a pull request event, as run 101.
+
+    Args:
+        changes: Pull request fields that differ from an ordinary branch.
+        action: Event activity type.
+        label: Label of a ``labeled`` event.
+
+    Returns:
+        Flat GitHub event bindings.
+    """
+    return {
         "github.event_name": "pull_request",
+        "github.repository": "lgtm-hq/lgtm-ci",
+        "github.run_id": "101",
+        "github.event.action": action,
+        "github.event.label.name": label,
         "github.event.pull_request.number": 42,
-        "github.event.action": "synchronize",
-        "github.run_id": "7",
-    }
-    assert_that(_group(evaluator=evaluator, context=pull)).is_not_equal_to(
-        _group(evaluator=evaluator, context=_dispatch(run_id="42")),
-    )
+        "github.event.repository.fork": False,
+        REPO_NAME: "lgtm-hq/lgtm-ci",
+    } | changes
 
 
-def test_canary_group_still_cancels_in_progress() -> None:
-    """Superseded PR heads still cancel; only the group key changed."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    assert_that(workflow["concurrency"]["cancel-in-progress"]).is_true()
+@pytest.mark.parametrize(
+    ("pull", "action", "label", "decides"),
+    [
+        ({}, "opened", None, True),
+        ({}, "synchronize", None, True),
+        ({}, "reopened", None, True),
+        ({}, "ready_for_review", None, True),
+        ({}, "labeled", FORCE, True),
+        ({}, "labeled", WAIVE, False),
+        ({}, "labeled", "release-bump", False),
+        # A copy that is itself a fork has no fixture App.
+        ({"github.event.repository.fork": True}, "opened", None, False),
+        ({REPO_NAME: "outsider/lgtm-ci"}, "opened", None, False),
+        ({REPO_NAME: "outsider/lgtm-ci"}, "labeled", FORCE, False),
+        ({REPO_NAME: None}, "synchronize", None, False),
+    ],
+)
+def test_forks_and_other_labels_are_skipped(
+    load_script: Callable[[str], ModuleType],
+    pull: dict[str, Any],
+    action: str,
+    label: str | None,
+    decides: bool,
+) -> None:
+    """Only this repository's own branches decide; a deleted fork is null."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["decide"]
+
+    running = evaluator.evaluate(job["if"], _pull(pull, action, label))
+
+    assert_that(running).is_equal_to(decides)
+
+
+def test_canary_job_shows_as_skipped_without_work(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """Only the decision ``full`` starts the job, whatever else is written."""
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["canary"]
+    assert_that(job["needs"]).is_equal_to("decide")
+    for mode, runs in (("full", True), ("skip", False), ("", False)):
+        context = {"needs.decide.outputs.mode": mode}
+        assert_that(evaluator.evaluate(job["if"], context)).is_equal_to(runs)
+
+
+def test_scripts_read_the_canary_job_by_its_name(
+    load_script: Callable[[str], ModuleType],
+) -> None:
+    """The readers must tell the canary job from the decide job."""
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    name = jobs["canary"]["name"]
+    runs = (PROJECT_ROOT / "scripts/ci/canary/runs.sh").read_text(encoding="utf-8")
+    assert_that(runs).contains(f'CANARY_JOB_NAME="{name}"\n')
+    verdict = load_script("scripts/ci/canary/canary_verdict.py")
+    assert_that(verdict.CANARY_JOB).is_equal_to(name)
+    evaluator = load_script("tests/helpers/gha_expr.py")
+    decide = evaluator.render(jobs["decide"]["name"], _pull({}, "opened", None))
+    mode = load_script("scripts/ci/canary/run_mode.py")
+    assert_that(decide).is_equal_to(mode.DECIDE_JOB.format(42))
 
 
 @pytest.mark.parametrize(
@@ -153,12 +153,16 @@ def test_release_dispatch_queue(
     context = _dispatch("900") | {
         "github.event_name": event,
         "github.event.pull_request.number": 42,
+        "github.event.pull_request.head.sha": "a" * 40,
+        "github.event.before": "b" * 40,
+        "github.run_attempt": 1.0,
         "inputs.include-manual": include,
     }
     queue = workflow["jobs"]["canary"]["concurrency"]
     assert_that(queue["cancel-in-progress"]).is_false()
     group = evaluator.render(queue["group"], context)
-    other = context | _dispatch("901", "refs/heads/next")
+    # The same event again: two runs of one commit share everything but their ID.
+    other = context | {"github.run_id": "901", "github.ref": "refs/heads/next"}
     assert_that(group == evaluator.render(queue["group"], other)).is_equal_to(enabled)
     assert_that(group).is_not_equal_to(
         evaluator.render(queue["group"], _dispatch("901"))
