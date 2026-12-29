@@ -500,7 +500,7 @@ def test_no_new_step_mints_or_widens_a_token() -> None:
     assert_that(_step("version-pr", LINK)).does_not_contain_key("uses")
     permissions = _workflow()["jobs"]["version-pr"]["permissions"]
     assert_that(permissions).is_equal_to(
-        {"contents": "write", "pull-requests": "write"}
+        {"contents": "write", "pull-requests": "write", "actions": "read"}
     )
 
 

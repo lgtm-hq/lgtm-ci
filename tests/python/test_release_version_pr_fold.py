@@ -505,7 +505,25 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     )
     steps = _steps(projection, "version-pr")
     assert_that(steps).does_not_contain_key(PUBLISH_STEP, PUBLISH_RECHECK)
+    # The job token reads successor runs only. Pin the additions before
+    # comparing all other env values and permissions with the frozen job.
+    permissions = projection["jobs"]["version-pr"]["permissions"]
+    assert_that(permissions.pop("actions")).is_equal_to("read")
+    for step in (REVALIDATE_STEP, VERIFY_STEP):
+        env = steps[step]["env"]
+        assert_that(env.pop("RUN_LOOKUP_TOKEN")).is_equal_to("<github.token>")
+        assert_that(env.pop("SKIP_PATTERNS")).is_equal_to(r"^chore\(release\):")
+        assert_that(env["GH_TOKEN"]).is_equal_to("<steps.app-token.outputs.token>")
+    verify = steps[VERIFY_STEP]["env"]
+    assert_that(verify.pop("WINDOW_REASON")).is_equal_to(f"<{WINDOW_REASON_OUTPUT}>")
+    assert_that(verify.pop("PREVIOUS_HEAD")).is_empty()
+    assert_that(steps[SUMMARY_STEP]["env"].pop("HANDOVER_RUN")).is_equal_to(
+        "<steps.verify-pr.outputs.handover-run>",
+    )
     revalidate = steps[REVALIDATE_STEP]["env"]
+    assert_that(revalidate.pop("KNOWN_PR")).is_equal_to(
+        "<steps.check-pr.outputs.pr-number>"
+    )
     assert_that(revalidate.pop("BUMP_CHANGE")).is_equal_to("refuse")
     assert_that(revalidate.pop("PUBLISH_GUARD")).is_equal_to("false")
     assert_that(revalidate.pop("RELEASE_BASELINE")).is_equal_to(

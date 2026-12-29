@@ -351,6 +351,13 @@ def test_the_post_publication_check_reads_whichever_step_published(
     assert_that(_render(env["PR_NUMBER"], context)).is_equal_to(expected)
     heads = {"43": "a" * 40, "44": "b" * 40, "41": "c" * 40}
     assert_that(_render(env["EXPECTED_HEAD"], context)).is_equal_to(heads[expected])
+    # A previous head is meaningful only on an update of that same PR.
+    update = context | {"steps.revalidate.outputs.publish": "true"}
+    assert_that(_render(env["PREVIOUS_HEAD"], update)).is_empty()
+    update["steps.revalidate.outputs.pr-number"] = expected
+    assert_that(_render(env["PREVIOUS_HEAD"], update)).is_equal_to(
+        "c" * 40 if action_number or script_number else "",
+    )
     assert_that(_runs("version-pr", VERIFY, context)).is_true()
     summary = _step("version-pr", SUMMARY)["env"]
     url = {

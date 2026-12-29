@@ -2505,6 +2505,8 @@ jobs:
       group: reusable-release-version-pr-${{ github.repository }}
       cancel-in-progress: false
     permissions:
+      # Read successor runs with the job token only (#2064).
+      actions: read
       contents: write
       pull-requests: write
 
@@ -3482,7 +3484,7 @@ jobs:
         # Reads main, the tags and the open PRs again (#910), before the
         # merge-queue decision. Publishes only when main is still the base; a
         # positive no-op (already tagged, already released, own PR unchanged)
-        # is green, anything else red. Turns auto-merge off on an own PR it
+        # or a proven handover is green. Turns auto-merge off on an own PR it
         # is about to update. Holds the token, runs no build code, does not
         # touch the work tree.
         # yamllint disable-line rule:line-length
@@ -3495,6 +3497,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_LOOKUP_TOKEN: ${{ github.token }}
+          KNOWN_PR: ${{ steps.check-pr.outputs.pr-number || steps.check-pr.outputs.obsolete-pr-number }}
+          SKIP_PATTERNS: ${{ inputs.skip-patterns }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BASE_SHA: ${{ steps.base.outputs.base-sha }}
@@ -3996,12 +4001,21 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_LOOKUP_TOKEN: ${{ github.token }}
+          SKIP_PATTERNS: ${{ inputs.skip-patterns }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           # yamllint disable-line rule:line-length
           PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
           # yamllint disable-line rule:line-length
           EXPECTED_HEAD: ${{ steps.create-pr.outputs.pull-request-head-sha || steps.publish-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
+          WINDOW_REASON: ${{ steps.window.outputs.reason }}
+          # Only an update of that same PR has a known previous head.
+          PREVIOUS_HEAD: >-
+            ${{ steps.revalidate.outputs.publish == 'true' &&
+            steps.revalidate.outputs.pr-number != '' &&
+            steps.revalidate.outputs.pr-number == (steps.create-pr.outputs.pull-request-number ||
+            steps.publish-pr.outputs.pull-request-number) && steps.revalidate.outputs.pr-head || '' }}
           BASE_SHA: ${{ steps.base.outputs.base-sha }}
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
@@ -4212,6 +4226,7 @@ jobs:
           PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
           VERIFY_STEP: ${{ steps.verify-pr.outcome }}
           VERIFY_RESULT: ${{ steps.verify-pr.outputs.outcome }}
+          HANDOVER_RUN: ${{ steps.verify-pr.outputs.handover-run || steps.revalidate.outputs.handover-run }}
           QUEUED: ${{ steps.mq-check.outputs.queued }}
           # Release window and superseded PR (#1870); all empty without the
           # opt-in inputs, and the summary is then written as before.

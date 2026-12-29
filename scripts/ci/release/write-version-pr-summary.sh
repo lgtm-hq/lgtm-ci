@@ -32,6 +32,7 @@ source "$LIB_DIR/github.sh"
 : "${PR_OP:=}"
 : "${ECOSYSTEMS:=}"
 # Release-state checks (#910). Empty values keep the output above unchanged.
+#   HANDOVER_RUN    - ID of the newer run taking over on a branch move
 #   REVALIDATE_STEP - outcome of the pre-publication check step
 #   PUBLISH_OUTCOME - its outcome output (publish, already-tagged,
 #                     already-released, unchanged)
@@ -79,6 +80,10 @@ if [[ "$WINDOW_STEP" == "failure" ]]; then
 elif [[ "$EARLY_FAILURE" == "true" ]]; then
 	# A red run never reads as a skip.
 	add_github_summary "FAILED before publishing: ${FAILURE_REASON:-see the failed step}. Nothing was published; the step's error says what to re-run."
+elif [[ "$PUBLISH_OUTCOME" == handover || "$VERIFY_RESULT" == handover ]]; then
+	url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${HANDOVER_RUN}"
+	add_github_summary "The default branch moved, so a newer run takes over. Follow [run $HANDOVER_RUN]($url)."
+	add_github_summary "Auto-merge is off. If that run fails or is cancelled, look for a later run that refreshed the version PR before you re-run all jobs."
 elif [[ "$IS_RELEASE" == "true" ]]; then
 	# Before the window: the push that lands a release commit is also
 	# outside the window, and loop prevention is why it did nothing.

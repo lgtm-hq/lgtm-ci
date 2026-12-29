@@ -48,7 +48,7 @@ PY
 
 # Print "workflow job writer mint ghtoken" for every job that performs a
 # release-pipeline write (script or inline command), with counts of
-# create-github-app-token steps and github.token references in that job.
+# create-github-app-token steps and unaccounted github.token references.
 _write_jobs() {
 	python3 - "$@" <<'PY'
 import os
@@ -97,6 +97,21 @@ for path in sys.argv[1:]:
             continue
         if re.search(r"github\.token|secrets\.GITHUB_TOKEN", line):
             jobs[job][2] += 1
+    # Account for read-only metadata lookups only when the exact script
+    # and its App credential are both present. A token on a writer, even
+    # under the lookup variable name, still counts against the job.
+    if any(writes and tokens for writes, _, tokens in jobs.values()):
+        import yaml
+        for name, job_spec in yaml.safe_load(open(path))["jobs"].items():
+            for step in job_spec.get("steps", []):
+                env = step.get("env", {})
+                if (env.get("RUN_LOOKUP_TOKEN") == "${{ github.token }}"
+                        and env.get("GH_TOKEN") == "${{ steps.app-token.outputs.token }}"
+                        and step.get("run") in (
+                            ".lgtm-ci-tooling/scripts/ci/release/revalidate-version-pr.sh",
+                            ".lgtm-ci-tooling/scripts/ci/release/verify-published-version-pr.sh",
+                        )):
+                    jobs[name][2] -= 1
     for name, (writes, mints, ghtok) in jobs.items():
         if writes:
             print(os.path.basename(path), name, writes, mints, ghtok)
@@ -153,7 +168,7 @@ YAML
 			continue
 		fi
 		count=$((count + 1))
-		if [ "$mints" -lt 1 ] || [ "$ghtok" -gt 0 ]; then
+		if [ "$mints" -lt 1 ] || [ "$ghtok" -ne 0 ]; then
 			bad+="${wf}:${job} (mint steps=${mints}, github.token refs=${ghtok})"$'\n'
 		fi
 	done < <(_write_jobs "${PROJECT_ROOT}"/.github/workflows/reusable-release-*.yml)
@@ -174,4 +189,21 @@ YAML
 	assert_success
 	assert_output --partial "reusable-release-auto-tag.yml auto-tag"
 	assert_output --partial "reusable-release-version-pr.yml version-pr"
+}
+
+@test "#2064 a job token on a writer is flagged even if named like the run lookup" {
+	local fixture="$BATS_TEST_TMPDIR/writer.yml"
+	cat >"$fixture" <<'YAML'
+jobs:
+  publish:
+    steps:
+      - uses: actions/create-github-app-token@1111111111111111111111111111111111111111
+      - env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_LOOKUP_TOKEN: ${{ github.token }}
+        run: enable-auto-merge.sh
+YAML
+	run _write_jobs "$fixture"
+	assert_success
+	assert_output "writer.yml publish 1 1 1"
 }

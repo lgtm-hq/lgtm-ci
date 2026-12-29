@@ -17,6 +17,9 @@
 #   outcome=closed-released      - exactly one release commit for the
 #       version landed meanwhile and contains BASE_SHA: the own PR is closed
 #
+#   outcome=handover - no publication or review from here; handover-run
+#       names the newer run after the PR hold and live run checks
+#
 # Everything else fails red with its own reason. Once the PR is known to be
 # the workflow's own, every failing exit turns its auto-merge off and reads it
 # back as off. A PR that is not the workflow's own is never closed or
@@ -37,6 +40,10 @@
 #   RELEASE_AUTHOR - Login of the release App's bot
 #
 # Optional environment variables:
+#   RUN_LOOKUP_TOKEN - job token for Actions run metadata only
+#   SKIP_PATTERNS    - caller's release guard patterns
+#   WINDOW_REASON  - release window decision
+#   PREVIOUS_HEAD  - this PR's recorded head before publishing an update
 #   TAG_PREFIX     - Tag prefix (default: v)
 #   REPO           - owner/name (default: GITHUB_REPOSITORY)
 #   GH_TOKEN       - Token for git fetch and gh
@@ -54,6 +61,9 @@
 # Outputs: ready, outcome, pr-number, head-sha, failure-reason
 
 set -euo pipefail
+
+# Never pass the job token to git or App-authenticated commands.
+export -n RUN_LOOKUP_TOKEN
 
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
@@ -157,6 +167,22 @@ trap hold_on_failure EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# GitHub can still report the pre-update commit. Retry only that exact
+# snapshot and only while origin already advertises the expected head.
+for delay in 1 2 4; do
+	[[ "$PR_HEAD" != "$EXPECTED_HEAD" && "$PR_HEAD" == "${PREVIOUS_HEAD:-}" ]] || break
+	LIVE="$(rs_remote_branch_head "$BRANCH")" || break
+	[[ "$LIVE" == "$EXPECTED_HEAD" ]] || break
+	delay=$((delay * ${RS_RETRY_DELAY:-2}))
+	log_info "The PR still shows its previous head. Reading it again in ${delay}s."
+	sleep "$delay"
+	DETAIL="$(rs_own_pr_detail "$REPO" "$PR_NUMBER" "${ID[@]}")" || exit 1
+	read -r _ _ _ _ PR_STATE MERGED PR_HEAD _ <<<"$DETAIL"
+	if [[ "$PR_STATE" != open || "$MERGED" != false ]]; then
+		rs_fail "version PR not open" "version PR #$PR_NUMBER changed state during verification"
+		exit 1
+	fi
+done
 if [[ "$PR_HEAD" != "$EXPECTED_HEAD" ]]; then
 	rs_fail "release branch moved" "version PR #${PR_NUMBER} is at ${PR_HEAD}, not the commit this run published (${EXPECTED_HEAD}). ${RERUN}"
 	exit 1
@@ -225,6 +251,11 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 			"Closed by the release workflow: release commit ${RELEASE} for ${NEXT_VERSION} landed and contains this PR's base." || exit 1
 		SETTLED="true"
 		emit "false" "closed-released" ""
+		exit 0
+	fi
+	if rs_handover "$REPO" "$DEFAULT_BRANCH" "$TIP" "$RELEASE_AUTHOR" "${BRANCH%"$NEXT_VERSION"}" \
+		"$PR_NUMBER $NEXT_VERSION $PR_HEAD"; then
+		emit "false" "handover" ""
 		exit 0
 	fi
 	rs_fail "default branch moved" "${DEFAULT_BRANCH} moved from ${BASE_SHA} to ${TIP} after version PR #${PR_NUMBER} was published. ${RERUN}"
