@@ -28,7 +28,7 @@ def fixture_api(fixtures_dir: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     path = fixtures_dir / "actions/bats-shards.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     job = data["job"]
-    jobs = [
+    jobs: list[dict[str, Any]] = [
         dict(
             job,
             id=i,
