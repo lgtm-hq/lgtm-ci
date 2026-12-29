@@ -72,6 +72,9 @@ jobs:
 When `health-check-cmd` is set, the workflow loads or pulls the built image,
 starts a detached container, waits for `health-check-port` on `127.0.0.1`, runs
 the command on the runner, and only then publishes the final manifest/tags.
+The command runs with your repository checked out (at `source-ref`, else the
+triggering commit) on the single-platform and the multi-platform path alike,
+so it can be a script from the repository, such as `bash scripts/health.sh`.
 
 ## Combined push and PR validation
 
