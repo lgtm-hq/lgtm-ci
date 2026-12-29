@@ -16,10 +16,11 @@ WORKFLOW = PROJECT_ROOT / ".github/workflows/external-consumer-canary.yml"
 
 def test_pull_request_runs_share_no_lane() -> None:
     """Whatever two runs share, GitHub can cancel in; see also the queue test."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    decide: dict[str, Any] = workflow["jobs"]["decide"]
 
     assert_that(workflow).does_not_contain_key("concurrency")
-    assert_that(workflow["jobs"]["decide"]).does_not_contain_key("concurrency")
+    assert_that(decide).does_not_contain_key("concurrency")
 
 
 def _dispatch(run_id: str, ref: str = "refs/heads/main") -> dict[str, Any]:
