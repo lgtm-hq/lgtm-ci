@@ -30,7 +30,14 @@ order that callers must not reorder around (asserted by
    idempotent on re-runs (`npm view` pre-check skip, `EPUBLISHCONFLICT`
    conflict-as-success, read-before-write dist-tag reconcile), bounded
    exponential backoff on transient Sigstore/5xx/429 errors only, auth
-   failures never retried. Outputs `published` (JSON array of
+   failures never retried. For public live sets, publication and recovery
+   check every preceding package before touching the last one. They fetch
+   installer metadata and the exact tarball and verify SHA-512 within one
+   20-minute window. If that check fails, the launcher is untouched and the
+   partial results identify packages already processed. The job warns about
+   any deferred tag checks that could not run. On a failed job, a false
+   `dist-tag-drift` means no drift was detected. It does not guarantee that
+   every tag was checked. Outputs `published` (JSON array of
    `{name, version, status: published|skipped|dry-run, integrity}`) and
    `dist-tag-drift`; dist-tag drift (an OIDC-scoped token cannot write
    `npm dist-tag`, npm/cli#8547) is deferred: remaining packages publish first,

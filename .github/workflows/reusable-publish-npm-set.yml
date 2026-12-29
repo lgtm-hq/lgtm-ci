@@ -252,12 +252,13 @@ name: Reusable npm Package-Set Publishing
         default: ""
       timeout-minutes:
         description: >-
-          Job timeout in minutes. Leave room for the propagation wait
-          (propagation-attempts x propagation-delay) and the attestation
-          retry (up to five minutes) on top of the publish.
+          Allow up to 20 minutes for platform downloads before the final
+          public package, plus post-publish propagation (propagation-attempts
+          x propagation-delay), attestation retries (up to five minutes)
+          and the publish itself.
         required: false
         type: number
-        default: 30
+        default: 55
 
     outputs:
       published:
