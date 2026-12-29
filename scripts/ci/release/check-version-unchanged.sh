@@ -68,6 +68,12 @@ classify_existing_tag "$target_tag" ||
 
 if [[ "$EXISTING_TAG_STATE" == "ancestor" ]]; then
 	if ! tag_version=$(version_at_commit "$EXISTING_TAG_COMMIT" 2>/dev/null); then
+		# The resolver refuses 1.2.3-rc.1, which is still not 1.2.3.
+		longer='^chore\(release\): (version |prepare v)([0-9]+\.[0-9]+\.[0-9]+[^[:space:]]+)'
+		subject=$(git log -1 --format='%s' "$EXISTING_TAG_COMMIT")
+		if [[ "$VERSION_SOURCE" == "commit" && "$subject" =~ $longer ]]; then
+			refuse "Tag $target_tag is on commit $EXISTING_TAG_COMMIT, which releases ${BASH_REMATCH[2]}."
+		fi
 		log_info "The version at the tag commit cannot be told"
 	elif [[ "$tag_version" != "$CURRENT_VERSION" ]]; then
 		refuse "Tag $target_tag is on commit $EXISTING_TAG_COMMIT, which releases $tag_version."

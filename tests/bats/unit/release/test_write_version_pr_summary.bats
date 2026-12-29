@@ -352,3 +352,17 @@ PASSING_CHECKS=(REVALIDATE_STEP=success PUBLISH_OUTCOME=publish VERIFY_STEP=succ
 	assert_output --partial "- **PR:** not known"
 	assert_output --partial "the run was CANCELLED: re-run all jobs"
 }
+
+@test "#2064 summary: a run that failed after the version was computed says so" {
+	run env RELEASE_NEEDED=true NEXT_VERSION=2.0.0 BUMP_TYPE=major JOB_STATUS=failure bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Run:** FAILED after the version was calculated: see the failed step"
+
+	: >"$GITHUB_STEP_SUMMARY"
+	run env RELEASE_NEEDED=true NEXT_VERSION=2.0.0 BUMP_TYPE=major JOB_STATUS=failure PUBLISH_STEP=failure bash "$SCRIPT"
+	assert_success
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "- **Publication:** FAILED"
+	refute_output --partial "- **Run:** FAILED"
+}

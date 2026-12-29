@@ -153,6 +153,8 @@ else
 		add_github_summary "- **Publication:** FAILED (${FAILURE_REASON:-see the error of the step}): a release branch that changed after the check was left as it is"
 	elif [[ "$VERIFY_STEP" == "failure" && -n "$FAILURE_REASON" ]]; then
 		add_github_summary "- **Failure reason:** ${FAILURE_REASON}"
+	elif [[ "$JOB_STATUS" == "failure" && "$VERIFY_STEP" != "failure" ]]; then
+		add_github_summary "- **Run:** FAILED after the version was calculated: see the failed step"
 	fi
 	if [[ "$QUEUED" == "true" ]]; then
 		add_github_summary "- **Merge queue:** the PR is queued and already holds these changes; nothing to do"

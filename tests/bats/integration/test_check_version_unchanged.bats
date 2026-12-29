@@ -118,6 +118,15 @@ assert_refused() {
 	assert_refused
 }
 
+@test "check-version-unchanged: refuses a final tag on a prerelease commit" {
+	add_commit "chore(release): version 1.2.0-rc.1"
+	tag_mock_repo "v1.2.0"
+	add_commit "chore(release): version 1.2.0"
+	run_check "1.2.0" "1.1.0"
+	assert_output --partial "which releases 1.2.0-rc.1"
+	assert_refused
+}
+
 # Usage: assert_skipped (after run_check)
 assert_skipped() {
 	assert_success
