@@ -34,7 +34,8 @@ image_repository() {
 # registry text can hold credentials, so its own words never go into one.
 registry_reason() {
 	local text
-	text="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <"$1")"
+	# Leave out words with a slash: an image or path name is not a cause.
+	text="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <"$1" | LC_ALL=C sed -E 's#[^[:space:]]*/[^[:space:]]*##g')"
 	# The first match wins: faults on the runner, then exact causes, then the
 	# general words that many different errors share.
 	case "$text" in
@@ -47,20 +48,23 @@ registry_reason() {
 	*"token has expired"* | *"token is expired"*)
 		echo "The registry login has expired."
 		;;
-	*immutable* | *"cannot be overwritten"* | *"already exists and"*)
+	*"is immutable"* | *"immutable tag"* | *"cannot be overwritten"*)
 		echo "The registry does not allow this tag to be replaced."
 		;;
-	*"too large"* | *"413 "*)
+	*"entity too large"* | *"payload too large"* | *"http 413"*)
 		echo "The registry, or a proxy in front of it, refused an upload of this size."
-		;;
-	*quota* | *"exceed the configured"* | *"no space left"*)
-		echo "The registry's storage limit was reached."
 		;;
 	*toomanyrequests* | *"too many requests"* | *"rate limit"*)
 		echo "The registry's rate limit was reached."
 		;;
+	*"exceed the configured"* | *"storage quota"* | *"quota exceeded"* | *"quota has been exceeded"*)
+		echo "The registry's storage limit was reached."
+		;;
+	*"no space left"*)
+		echo "A disk is full, on the runner or at the registry."
+		;;
 	*"insufficient scope"* | *insufficient_scope* | *"expected scopes"* | *"insufficient permission"*)
-		echo "The registry denied access. The token lacks a scope for this image."
+		echo "The registry denied access. The token may lack a scope for this image."
 		;;
 	*"no basic auth"* | *unauthorized* | *"authentication required"* | *"incorrect username"*)
 		echo "The registry did not accept the login."

@@ -205,8 +205,8 @@ EOF
 		run registry_reason "$BATS_TEST_TMPDIR/err"
 		assert_output --partial "$want"
 	done <<'EOF'
-denied: permission_denied: The token provided does not match expected scopes.|lacks a scope
-unauthorized: access token has insufficient scopes|lacks a scope
+denied: permission_denied: The token provided does not match expected scopes.|may lack a scope
+unauthorized: access token has insufficient scopes|may lack a scope
 denied: requested access to the resource is denied|denied access to this image
 denied: Your authorization token has expired. Reauthenticate and try again.|login has expired
 error getting credentials - err: exec: "docker-credential-x": executable file not found in $PATH, out: ``|credential helper
@@ -215,6 +215,10 @@ tag invalid: The image tag 'v1' already exists in the 'auth-service' repository 
 error parsing HTTP 413 response body: <body bgcolor="white"> 413 Request Entity Too Large|upload of this size
 denied: adding 1.2 GiB of storage resource, which when updated to current usage will exceed the configured upper limit of 1.0 GiB.|storage limit
 manifest for registry.example/geofence:v1 went away|no known reason
+toomanyrequests: Quota exceeded for quota metric 'Requests per project per region'|rate limit
+open /home/runner/.docker/buildx/.lock: no space left on device|disk is full
+manifest unknown: ghcr.io/org/quota-exceeded:build-413 not found|does not know this image
+docker.io/org/immutable-tag:v1: not found|does not know this image
 failed to copy: unexpected EOF|could not be reached
 no basic auth credentials|did not accept the login
 unauthorized: authentication required|did not accept the login
