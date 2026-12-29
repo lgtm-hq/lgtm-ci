@@ -195,9 +195,14 @@ commits to keeping working. To register a public consumer, run the scan with
 
 The final row groups private repositories. It uses `private-count` in place of
 `repository` and records the union of their usage, pins, findings and tracking
-issues. A match means at least one member uses the item. Review the private
-evidence separately and use the oldest verification date across the group.
-A public scan preserves this row and cannot make stale private evidence fresh.
+issues. A match means at least one member uses the item. A public scan
+preserves this row and cannot make stale private evidence fresh.
+
+To refresh the private row, a maintainer with access to those repositories
+reads the default branch of each one, writes the new union of `pins`, `uses`,
+`deprecated-in-use` and findings by hand, and sets `last-verified` to the
+oldest reading. The maintainers keep the list of members outside this
+repository. Until the row is fresh, a removal that depends on it stays blocked.
 
 <!-- markdownlint-disable MD013 -- field table -->
 
@@ -219,7 +224,8 @@ that cannot be verified, stops the scan without a write.
 The Support Catalog job checks tracked text for personal home paths on every
 run. It looks up only repository names added since `origin/main`, so a run
 without new names makes no request. A failed lookup gets one retry. If GitHub
-still gives no clear answer, re-run the check.
+still gives no clear answer, re-run the check. A listed repository that turns
+private later is found by the next scan, not by this check.
 
 The scan uses `gh` to read workflows and composite `action.yml` files on each
 selected public repository's default branch. It finds every
@@ -267,8 +273,8 @@ review it as a breaking change.
 
 A removal takes two PRs:
 
-1. **Refresh** the registry (`scan --write`) and merge it, so `main` shows
-   that no known consumer still uses the item.
+1. **Refresh** the registry (`scan --write`, and the private row by hand) and
+   merge it, so `main` shows that no known consumer still uses the item.
 2. **Remove** it within 14 days of that refresh: delete the input, output,
    secret or file; drop the entry from the record's `entries` (and the record
    when it is empty), since the validator requires every listed entry to

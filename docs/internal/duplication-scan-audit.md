@@ -27,8 +27,8 @@ included jobs already calling shared lgtm-ci actions; those are now skipped.
 
 <!-- markdownlint-enable MD013 -->
 
-Only repository names and paths are recorded for private members. No private
-job names, source, parameters or snippets are included.
+Private members are recorded by count only. No private names, paths, job
+names, source, parameters or snippets are included.
 
 ## Existing tracker review
 

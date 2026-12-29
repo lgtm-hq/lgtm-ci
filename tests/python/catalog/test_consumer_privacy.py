@@ -136,6 +136,38 @@ def test_guard_checks_tracked_text_without_echoing_it(
     assert_that(error).contains("catalog/catalog.yml").does_not_contain("sample-user")
 
 
+def test_guard_accepts_shared_homes_urls_and_relative_paths(
+    consumer_scan: ModuleType,
+    repo: Path,
+) -> None:
+    """Runner and container accounts, links and folders named home are fine."""
+    guard = consumer_scan.consumer_privacy
+    lines = [
+        "https://example.com/home/docs",
+        "docs/home/overview.md",
+        "/home/runner/.cache/uv",
+        "/home/runner/work",
+        "/Users/runner/work/repo",
+        "/home/agent/agent.log",
+        "/home/node/app",
+    ]
+    with (repo / "catalog/catalog.yml").open("a", encoding="utf-8") as stream:
+        stream.writelines(f"# {line}\n" for line in lines)
+    assert_that(guard.check_tracked_paths(repo)).is_none()
+
+
+@pytest.mark.parametrize("folder", ["ab", "runner-two"])
+@pytest.mark.parametrize("prefix", ["file:///", '"/', "=/"])
+def test_guard_finds_personal_homes_in_any_context(
+    consumer_scan: ModuleType,
+    prefix: str,
+    folder: str,
+) -> None:
+    """A quoted, linked or look-alike personal directory still counts."""
+    pattern = consumer_scan.consumer_privacy.HOME_PATH
+    assert_that(bool(pattern.search(f"{prefix}home/{folder}/x"))).is_true()
+
+
 @pytest.mark.parametrize("count", [0, -1, True, "2", None])
 def test_private_group_requires_positive_count(
     governance: ModuleType,
@@ -180,7 +212,9 @@ def run_ci_guard(guard: ModuleType, root: Path, lookup: Mock, new: str = "") -> 
         patch.object(
             guard.catalog_lib,
             "git",
-            return_value=Mock(returncode=0, stdout=base),
+            side_effect=lambda _root, command, *_args: Mock(
+                returncode=0, stdout=base if command == "show" else ""
+            ),
         ) as git,
         patch("subprocess.run", lookup),
         patch("time.sleep"),
@@ -228,7 +262,7 @@ def test_ci_checks_only_new_name_and_retries(
 
 
 @pytest.mark.parametrize(
-    ("status_code", "visibility", "message", "calls"),
+    "case",
     [
         (404, "public", "is not public", 1),
         (301, "public", "is not public", 1),
@@ -242,12 +276,10 @@ def test_ci_rejects_nonpublic_additions_without_echoing_names(
     consumer_scan: ModuleType,
     catalog_tree: Path,
     capsys: pytest.CaptureFixture[str],
-    status_code: int,
-    visibility: str,
-    message: str,
-    calls: int,
+    case: tuple[int, str, str, int],
 ) -> None:
     """A hidden repository and an unclear answer get distinct, safe messages."""
+    status_code, visibility, message, calls = case
     name = "example/secret-demo"
     lookup = Mock(
         return_value=answer(name=name, status=status_code, visibility=visibility)

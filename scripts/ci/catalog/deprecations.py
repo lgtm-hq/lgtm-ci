@@ -236,7 +236,8 @@ def judge_removal(
     if stale:
         verdict.errors.append(
             f"{key}: consumer evidence is stale for {', '.join(stale)}; refresh "
-            "with scripts/ci/catalog/check-deprecations.sh scan --write",
+            "with scripts/ci/catalog/check-deprecations.sh scan --write (a private "
+            "group is refreshed by hand, see docs/governance.md)",
         )
         return
     verdict.notices.append(f"{key}: removal allowed; no known consumer uses it")

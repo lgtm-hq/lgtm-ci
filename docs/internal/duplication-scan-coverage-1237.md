@@ -512,7 +512,9 @@ implementation.
 All commands clear `UV_PROJECT_ENVIRONMENT`, `VIRTUAL_ENV` and `PYTHONPATH` before
 launch. Lintro and mypy imports were verified at the prepared Lintro installation
 and the existing compatible mypy installation described above. The R4 lint argv
-uses this explicit changed list and checks all scanner modules/helpers together:
+uses this explicit changed list and checks all scanner modules/helpers together.
+`$EVIDENCE_DIR`, `$LINTRO_SITE_PACKAGES` and `$MYPY_SITE_PACKAGES` stand for
+local directories of that run: the evidence folder and the two installations.
 
 ```sh
 unset UV_PROJECT_ENVIRONMENT VIRTUAL_ENV PYTHONPATH

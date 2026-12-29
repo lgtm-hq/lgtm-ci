@@ -13,11 +13,12 @@ from typing import Any
 
 import catalog_lib
 
-# Match personal paths, distinguishing the hosted runner workspace and the
-# hardener's runtime files from user directories. Tests use single-letter homes.
+# A person's home directory at the start of a path. A URL or a relative path
+# such as docs/home/ is not one, and neither are the accounts of runners,
+# containers and examples. Tests use single-letter homes.
+SHARED_HOMES = "runner|agent|linuxbrew|vscode|node|app|nonroot|user|username"
 HOME_PATH = re.compile(
-    r"/(?:Users/|home/(?!runner/work/|agent(?:/(?:agent|annotation)\b|\b(?!/))))"
-    r"[\w.-]{2,}\b",
+    rf"(?<![\w.-])/(?:Users|home)/(?!(?:{SHARED_HOMES})(?![\w.-]))[\w.-]{{2,}}"
 )
 
 
@@ -105,9 +106,9 @@ def check_tracked_paths(repo_root: Path) -> None:
     if result.returncode not in (0, 1):
         raise ValueError("cannot check tracked files for home paths")
     for line in result.stdout.splitlines():
-        if HOME_PATH.search(line):
-            location = line.split(":", 2)
-            raise ValueError(f"{location[0]}:{location[1]} contains a home path")
+        path, number, text = line.split(":", 2)
+        if HOME_PATH.search(text):
+            raise ValueError(f"{path}:{number} contains a home path")
 
 
 def main(repo_root: Path) -> int:
