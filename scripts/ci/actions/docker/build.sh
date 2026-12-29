@@ -142,7 +142,13 @@ fi
 
 # Add push/load flags
 if [[ "$PUSH" == "true" ]]; then
-	BUILD_CMD+=("--push")
+	# Only the exporter knows the pushed manifest digest. Image IDs and
+	# containerimage.config.digest identify the configuration instead.
+	# shellcheck source=push-lib.sh
+	source "$SCRIPT_DIR/push-lib.sh"
+	push_dir=$(mktemp -d)
+	trap 'rm -rf "$push_dir"' EXIT
+	BUILD_CMD+=("--push" "--metadata-file" "$push_dir/metadata.json")
 elif [[ "$LOAD" == "true" ]]; then
 	BUILD_CMD+=("--load")
 fi
@@ -158,7 +164,7 @@ for arg in "${BUILD_CMD[@]}"; do
 		# Skip the secret value following --build-arg or --label
 		skip_next=0
 		continue
-	elif [[ "$arg" == "--build-arg" ]] || [[ "$arg" == "--label" ]]; then
+	elif [[ "$arg" == "--build-arg" || "$arg" == "--label" || "$arg" == "--metadata-file" ]]; then
 		safe_cmd+=("$arg" "[REDACTED]")
 		skip_next=1
 	else
@@ -185,6 +191,13 @@ tags_output=$(printf '%s\n' "${all_tags[@]}")
 set_github_output_multiline "tags" "$tags_output"
 
 if [[ $exit_code -eq 0 ]]; then
+	if [[ "$PUSH" == "true" ]]; then
+		digest=$(jq -er '."containerimage.digest"' "$push_dir/metadata.json" 2>/dev/null) || digest=""
+		if ! valid_manifest_digest "$digest"; then
+			publication_error "${all_tags[0]:-$full_image:latest}" "Buildx did not report a valid push digest."
+		fi
+		set_github_output push-digest "$digest"
+	fi
 	log_success "Build completed successfully"
 else
 	log_error "Build failed with exit code: $exit_code"
