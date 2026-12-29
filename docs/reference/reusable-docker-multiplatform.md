@@ -33,7 +33,7 @@
 - `target` (string, optional, default `""`) — Docker build target stage (e.g. 'full', 'base')
 - `smoke-test` (string, optional, default `""`) — Shorthand command + args to run inside each per-platform staging image. Word-split; values with spaces need smoke-test-script. Mutually exclusive with smoke-test-script.
 - `smoke-test-script` (string, optional, default `""`) — Path (relative to checkout root) to a caller-owned smoke-test script. Mutually exclusive with smoke-test.
-- `health-check-cmd` (string, optional, default `""`) — Optional command run on the runner against each staging image's published localhost port before merge. Requires health-check-port.
+- `health-check-cmd` (string, optional, default `""`) — Optional command run on the runner against each staging image's published localhost port before merge. It runs with the caller's repository checked out at source-ref (else the triggering commit), as on the single-platform path, so it can call a script from that repository. Requires health-check-port.
 - `health-check-port` (string, optional, default `""`) — Container port to publish for the health check.
 - `health-check-timeout` (string, optional, default `"30s"`) — Max wait for health-check-port to accept connections.
 - `validate-on-pr` (boolean, optional, default `false`) — When true AND push is false, build per-platform on native runners without pushing staging images (full validation, no QEMU overhead).

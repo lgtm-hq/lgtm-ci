@@ -124,7 +124,10 @@ on:
       health-check-cmd:
         description: >-
           Optional command run on the runner against each staging image's
-          published localhost port before merge. Requires health-check-port.
+          published localhost port before merge. It runs with the caller's
+          repository checked out at source-ref (else the triggering commit),
+          as on the single-platform path, so it can call a script from that
+          repository. Requires health-check-port.
         required: false
         type: string
         default: ""
@@ -1779,7 +1782,8 @@ jobs:
         include: ${{ fromJson(inputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    # contents: read — sparse-checkout lgtm-ci tooling scripts for build-docker.sh.
+    # contents: read — check out the caller's repository for health-check-cmd and
+    # sparse-checkout lgtm-ci tooling scripts for build-docker.sh.
     # packages: read — pull per-platform staging images by digest before merge.
     permissions:
       contents: read
@@ -2174,6 +2178,15 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Checkout repository (for health-check-cmd)
+        # Before the tooling checkouts: a checkout into the workspace root
+        # removes every other folder there (#1572).
+        # Pinned to SHA for supply chain security
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # source-ref = build-context (app source); tooling-ref stays separate
+          ref: ${{ inputs.source-ref != '' && inputs.source-ref || github.sha }}
+          persist-credentials: false
       # lgtm-ci-inline:begin tooling-app-mint
       # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
       # sync_inline_blocks.py: edit the source, not this copy. Inline because they
