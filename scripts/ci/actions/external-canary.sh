@@ -927,6 +927,9 @@ render_summary() {
 			error="$(printf '%s' "$error" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/`/\&#96;/g' -e 's/|/\&#124;/g')"
 			notes+=("> Dispatch response for \`${file}\`: ${error}")
 		fi
+		if [[ "$conclusion" == not_published ]]; then
+			notes+=("> \`${file}\` verified a PR without publishing. An identical open version PR can cause this. Check the fixture PRs below before retrying.")
+		fi
 		role="$(workflow_role "$file")"
 		expected="$(workflow_expected "$file")"
 		verdict="$(verdict_for "$file" "$conclusion" "$evidence")"

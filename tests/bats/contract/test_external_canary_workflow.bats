@@ -265,3 +265,22 @@ _header_list() {
 		assert_output 1
 	done
 }
+
+@test "external-canary workflow: release evidence names match the reusable and hook runner" {
+	local proof="$PROJECT_ROOT/scripts/ci/canary/release.sh"
+	local reusable="$PROJECT_ROOT/.github/workflows/reusable-release-version-pr.yml"
+	local hook="$PROJECT_ROOT/scripts/ci/release/run-version-update-hook.sh"
+	local name marker='Version hook denied write to read-only release tooling.'
+	for name in 'Create Version PR' 'Prepare version update hook' 'Run version update hook'; do
+		grep -Fxq "    name: $name" "$reusable"
+		grep -Fq "\"$name\"" "$proof"
+	done
+	for name in 'Run repo-specific version update script' 'Verify published version PR' \
+		'Download version update changes' 'Apply version update changes' \
+		'Publish version PR from the validated head' 'Create or update version PR'; do
+		grep -Fxq "      - name: $name" "$reusable"
+		grep -Fq "\"$name\"" "$proof"
+	done
+	grep -Fq "::error::$marker\"" "$hook"
+	grep -Fq "\"$marker\"" "$proof"
+}

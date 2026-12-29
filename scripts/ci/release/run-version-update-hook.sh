@@ -134,8 +134,13 @@ report_tooling_denial() {
 }
 
 hook_rc=0
-if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/canary/* ]]; then
-	run_update_hook 2> >(tee >(report_tooling_denial >&2) >&2) || hook_rc=$?
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/canary/* && "$tooling_present" == true ]]; then
+	# Keep stdout on fd 3. The foreground pipeline waits for stderr to drain
+	# before we inspect the hook status and the copy in the scratch directory.
+	{
+		run_update_hook 2>&1 >&3 | tee "$tooling_git_dir/hook.stderr" >&2 || hook_rc=${PIPESTATUS[0]}
+	} 3>&1
+	if ((hook_rc == 4)); then report_tooling_denial <"$tooling_git_dir/hook.stderr" >&2; fi
 else
 	run_update_hook || hook_rc=$?
 fi

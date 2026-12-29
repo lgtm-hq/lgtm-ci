@@ -81,10 +81,14 @@ job start, and the job still has 55 minutes. They never retry.
 
 Each run must be unique on the owned fixture commit and call
 `reusable-release-version-pr.yml` at the candidate SHA. The plain and benign
-callers must verify a published version PR. The benign hook must also run.
+callers must publish and verify a version PR in this run. Verifying an
+unchanged PR gives `not_published`. The benign hook must run and the publishing
+job must download and apply its changes.
 The tamper caller must fail only in the hook step with the read-only tooling
 write denial and exit code 4, with PR creation skipped. Missing, ambiguous,
-skipped or cancelled runs block the check.
+skipped or cancelled runs block the check. Release reads allow three seconds
+of clock skew and up to two retries within the existing deadlines. A conflicting
+commit, duplicate run or changed run ID stops the check immediately.
 
 The fixture token cannot close pull requests. Review the open bot version PRs
 linked in the summary and close any opened by this canary. The callers can

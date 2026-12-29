@@ -265,13 +265,17 @@ case "$args" in
 	echo "$n" >"$count_file"
 	if [[ -f "$MOCK_RUNS_DIR/$file.run" ]]; then
 		stamp=$(cat "$MOCK_RUNS_DIR/dispatch-$file.at")
-		if [[ "${MOCK_RELEASE_LOST:-}" == "$n" ]]; then
+		[[ "${MOCK_RELEASE_ERROR:-}" != "$n" ]] || exit 1
+		if ((n >= ${MOCK_RELEASE_LOST:-999})) || [[ "${MOCK_RELEASE_LAG:-}" == "$n" ]]; then
 			echo '{"total_count":0,"workflow_runs":[]}'
 			exit 0
 		fi
 		if [[ $n -gt 1 ]]; then rm -f "$MOCK_RUNS_DIR/active-$file"; fi
-		jq --arg stamp "$stamp" --argjson n "$n" '.workflow_runs[] |= (.created_at=$stamp |
-			if $n==1 then .status="in_progress" | .conclusion=null else . end)' "$MOCK_RUNS_DIR/$file.run"
+		jq --arg stamp "$stamp" --argjson n "$n" --argjson skew "${MOCK_RELEASE_SKEW:-0}" '
+			.workflow_runs[] |= (.created_at=($stamp | fromdateiso8601 + $skew | todateiso8601) |
+			if $n==1 then .status="in_progress" | .conclusion=null
+			elif env.MOCK_CHANGED_ID=="true" then .id=99 | .html_url="https://github.com/owner/fixture/actions/runs/99"
+			else . end)' "$MOCK_RUNS_DIR/$file.run"
 		exit 0
 	fi
 	[[ "${MOCK_RECONCILE_FAIL:-}" != 1 && "${MOCK_RECONCILE_FAIL_AT:-}" != "$n" ]] || exit 1
@@ -700,7 +704,11 @@ release_fixture() {
 				{id:51,name:"Run version update hook",conclusion:$hook,
 					steps:[{name:"Run repo-specific version update script",conclusion:$hook}]},
 				{id:52,name:"Create Version PR",conclusion:$publish,
-					steps:[{name:"Verify published version PR",conclusion:$publish}]}]
+					steps:[{name:"Verify published version PR",conclusion:$publish},
+						{name:"Create or update version PR",conclusion:(if $id==13 then $publish else "skipped" end)},
+						{name:"Publish version PR from the validated head",conclusion:(if $id==14 then $publish else "skipped" end)},
+						{name:"Download version update changes",conclusion:$hook},
+						{name:"Apply version update changes",conclusion:$hook}]}]
 				|map(.name=($caller+" / "+.name)|.status="completed"|.run_id=$id|.run_attempt=1|.head_sha=$head))}
 			' -c >"$MOCK_RUNS_DIR/pair"
 		head -1 "$MOCK_RUNS_DIR/pair" >"$MOCK_RUNS_DIR/$file.run"
@@ -726,6 +734,69 @@ release_fixture() {
 	assert_success
 	run grep -E 'PATCH|/pull/43' "$MOCK_CALLS" "$GITHUB_STEP_SUMMARY"
 	refute_output
+}
+
+@test "external-canary: verifying a stale version PR without publication fails and names it" {
+	release_fixture
+	jq '.jobs[2].steps[1].conclusion="skipped"' "$MOCK_RUNS_DIR/13.json" >"$MOCK_RUNS_DIR/tmp"
+	mv "$MOCK_RUNS_DIR/tmp" "$MOCK_RUNS_DIR/13.json"
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'not_published'
+	refute_output --partial 'external canary verdict::pass'
+	run grep -F 'https://github.com/owner/fixture/pull/42' "$GITHUB_STEP_SUMMARY"
+	assert_success
+}
+
+@test "external-canary: a benign release must download and apply its hook changes" {
+	local step
+	for step in 3 4; do
+		release_fixture
+		jq ".jobs[2].steps[$step].conclusion=\"skipped\"" "$MOCK_RUNS_DIR/14.json" >"$MOCK_RUNS_DIR/tmp"
+		mv "$MOCK_RUNS_DIR/tmp" "$MOCK_RUNS_DIR/14.json"
+		run bash "$SCRIPT" "$CANDIDATE"
+		assert_failure
+		assert_output --partial 'unproven'
+		refute_output --partial 'external canary verdict::pass'
+	done
+}
+
+@test "external-canary: a release tolerates small clock skew" {
+	release_fixture
+	run env MOCK_RELEASE_SKEW=-2 bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	assert_output --partial 'external canary verdict::pass'
+}
+
+@test "external-canary: a release recovers from a transient failed or lagging read without overlap" {
+	release_fixture
+	run env MOCK_RELEASE_ERROR=2 MOCK_RELEASE_LAG=3 bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	[[ ! -e "$MOCK_RUNS_DIR/overlap" ]]
+	assert_output --partial 'external canary verdict::pass'
+}
+
+@test "external-canary: a changed release run ID fails immediately and cancels only the original" {
+	release_fixture
+	run env MOCK_CHANGED_ID=true bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	run cat "$MOCK_RUNS_DIR/.reconcile-release-version-pr.yml"
+	assert_output 2
+	run grep '/cancel' "$MOCK_CALLS"
+	assert_output --partial 'actions/runs/13/cancel'
+	refute_output --partial 'actions/runs/99/cancel'
+}
+
+@test "external-canary: monitoring failure preserves and cancels the identified release run" {
+	release_fixture
+	run env MOCK_RELEASE_LOST=2 bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	run grep 'monitoring_failed.*owner/fixture/actions/runs/13' "$GITHUB_STEP_SUMMARY"
+	assert_success
+	run grep -c 'actions/runs/13/cancel' "$MOCK_CALLS"
+	assert_output 1
+	run cat "$MOCK_RUNS_DIR/.reconcile-release-version-pr.yml"
+	assert_output 4
 }
 
 @test "external-canary: a pull request cannot enable the release fixtures" {

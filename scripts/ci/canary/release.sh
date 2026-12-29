@@ -8,10 +8,11 @@ CANARY_RELEASE_FILES=(release-version-pr.yml release-benign-hook.yml release-tam
 # Cross-check the workflow-specific result against a fresh listing of
 # the whole branch. Another run, or a stale snapshot, cannot free the slot.
 release_list_confirms() {
-	local file="${1:?}" id="${2:?}" conclusion="${3:?}"
+	local file="${1:?}" id="${2:?}" conclusion="${3:?}" runs
+	runs="$(list_canary_runs "${4:?}" "${5:?}")" || return 1
 	awk -F'\t' -v f="$file" -v id="$id" -v c="$conclusion" '
-		$1 == f { count++; if ($6 == id && $2 == "completed" && $3 == c) ok=1 }
-		END { exit !(count == 1 && ok) }'
+		$1 == f { count++; if ($6 != id || ($2 == "completed" && $3 != c)) bad=1; if ($2 == "completed") ok=1 }
+		END { if (bad || count > 1) exit 2; exit !ok }' <<<"$runs"
 }
 
 # A green workflow can skip publishing or running the hook. Check the actual
@@ -19,12 +20,12 @@ release_list_confirms() {
 # with just one failed step and the specific read-only tooling diagnostic.
 release_jobs_proven() {
 	local file="${1:?}" id="${2:?}" jobs job annotations
-	jobs="$(fixture_api -X GET "repos/${FIXTURE_REPO}/actions/runs/${id}/jobs?per_page=100")" || return 1
+	jobs="$(release_read "${3:?}" fixture_api -X GET "repos/${FIXTURE_REPO}/actions/runs/${id}/jobs?per_page=100")" || return 1
 	job="$(jq -ers --arg file "$file" --arg head "$CANARY_FIXTURE_HEAD" --argjson id "$id" '
 		def one($name):
 			map(select(.name == $name)) | select(length == 1) | .[0];
 		def ran($name; $result):
-			(.steps | one($name) | .conclusion == $result);
+			[.steps[] | select(.name == $name) | .conclusion] == [$result];
 		select(length == 1) | .[0]
 		| select((.jobs | type) == "array" and .total_count == (.jobs | length))
 		| .jobs
@@ -46,12 +47,17 @@ release_jobs_proven() {
 			| select($pr | .conclusion == "success" and ran("Verify published version PR"; "success"))
 			| select($file == "release-version-pr.yml" or
 				(one($prefix + "Run version update hook") | .conclusion == "success"
-					and ran("Run repo-specific version update script"; "success")))
-			| "published"
+					and ran("Run repo-specific version update script"; "success"))
+				and ($pr | ran("Download version update changes"; "success")
+					and ran("Apply version update changes"; "success")))
+			| if $pr | ran("Create or update version PR"; "success")
+				or ran("Publish version PR from the validated head"; "success")
+				then "published" else "not_published" end
 		end' <<<"$jobs")" || return 1
 	[[ "$job" != published ]] || return 0
+	[[ "$job" != not_published ]] || return 2
 	[[ "$job" =~ ^[1-9][0-9]*$ ]] || return 1
-	annotations="$(fixture_api -X GET "repos/${FIXTURE_REPO}/check-runs/${job}/annotations" --paginate)" || return 1
+	annotations="$(release_read "${3:?}" fixture_api -X GET "repos/${FIXTURE_REPO}/check-runs/${job}/annotations" --paginate)" || return 1
 	jq -es 'select(length > 0 and all(.[]; type == "array"))
 		| [.[][] | select(.annotation_level == "failure") | .message] | sort ==
 		["Process completed with exit code 4.", "Version hook denied write to read-only release tooling."]' \
