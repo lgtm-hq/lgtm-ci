@@ -152,12 +152,16 @@ def test_release_dispatch_queue(
     context = _dispatch("900") | {
         "github.event_name": event,
         "github.event.pull_request.number": 42,
+        "github.event.pull_request.head.sha": "a" * 40,
+        "github.event.before": "b" * 40,
+        "github.run_attempt": 1.0,
         "inputs.include-manual": include,
     }
     queue = workflow["jobs"]["canary"]["concurrency"]
     assert_that(queue["cancel-in-progress"]).is_false()
     group = evaluator.render(queue["group"], context)
-    other = context | _dispatch("901", "refs/heads/next")
+    # The same event again: two runs of one commit share everything but their ID.
+    other = context | {"github.run_id": "901", "github.ref": "refs/heads/next"}
     assert_that(group == evaluator.render(queue["group"], other)).is_equal_to(enabled)
     assert_that(group).is_not_equal_to(
         evaluator.render(queue["group"], _dispatch("901"))
