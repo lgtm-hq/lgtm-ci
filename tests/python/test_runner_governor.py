@@ -59,7 +59,8 @@ class World:
         self.asked.append(arguments)
         answer = self.limits if arguments[0] == "limits" else self.usage
         if isinstance(answer, Exception):
-            raise answer
+            failure: Exception = answer
+            raise failure
         return answer
 
     def github(self, method: str = "GET", body: Any = None) -> Any:
