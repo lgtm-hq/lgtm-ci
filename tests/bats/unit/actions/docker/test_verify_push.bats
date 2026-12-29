@@ -199,16 +199,19 @@ EOF
 	# shellcheck source=../../../../../scripts/ci/actions/docker/push-lib.sh
 	source "${SCRIPT%/*}/push-lib.sh"
 	local hex=0123456789abcdef0123456789abcdef01234567
+	# Made up at run time, so that no scanner reads them as real secrets.
+	local pass="hun""ter2" key
+	key="$(printf 'A1b2%.0s' {1..10})"
 	cat >"$BATS_TEST_TMPDIR/err" <<EOF
 denied: permission_denied: The token provided does not match expected scopes.
 manifest unknown: ghcr.io/org/app:sha-$hex
 unexpected digest $VALID_DIGEST
-Get "https://user:hunter2@registry.example/v2/app?sig=abcdef&x=1": 401 Unauthorized
+Get "https://user:${pass}@registry.example/v2/app?sig=abcdef&x=1": 401 Unauthorized
 failed to fetch anonymous token: unexpected status: 403 Forbidden
 Authorization: Bearer abc.def.ghi
 {"access_token":"s3cr3t-value"}
-password=hunter2 retry later
-bad credential Zm9vYmFyMDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1A given
+password=${pass} retry later
+bad credential ${key} given
 ::error::injected
 EOF
 	run registry_diagnostic "$BATS_TEST_TMPDIR/err"
@@ -221,7 +224,7 @@ EOF
 	assert_line "password=[redacted] retry later"
 	refute_line "::error::injected"
 	local hidden
-	for hidden in hunter2 abcdef\&x abc.def.ghi s3cr3t Zm9vYmFy; do
+	for hidden in "$pass" abcdef\&x abc.def.ghi s3cr3t "$key"; do
 		refute_output --partial "$hidden"
 	done
 }
