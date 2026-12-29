@@ -14,19 +14,19 @@
 #   - Workflow runs for HEAD_SHA (any event). A run that is not completed
 #     (queued, in_progress, waiting, pending, requested) keeps the gate
 #     waiting, which covers jobs whose check run does not exist yet because
-#     they wait on `needs:`. An older run of a workflow file that concluded
-#     cancelled is superseded (concurrency) and dropped with its check runs
-#     only when newer runs of the same file did its work: every job name it
-#     left unfinished (not success, skipped or neutral) has a check run that
-#     is not skipped in a newer run, and the newer runs have at least one such
-#     check run at all. Lower-ID replacements additionally require exact
+#     they wait on `needs:`. Newer runs of the same workflow file can
+#     supersede a cancelled run and its checks. They must have at least
+#     one non-skipped check and a non-skipped check for every job name
+#     the cancelled run left unfinished (not success, skipped or neutral).
+#     Lower-ID replacements additionally require exact
 #     workflow/PR identity, immutable concurrency-group source and GitHub's
 #     priority cancellation annotation (reconcile_check_supersession.py).
 #     Genuine failed checks in a cancelled run always remain gated.
-#     Every other run counts, so a later run (say on
-#     `labeled`) that skips the real jobs can hide neither an earlier failure
-#     nor an earlier cancellation. Known gap: jobs the cancelled run never
-#     started (skipped or absent) are not compared. A run that concluded failure, cancelled, timed_out,
+#     Known gap: skipped or absent jobs are not compared. If a cancelled
+#     run recorded no unfinished job (even if setup passed), the default
+#     can pass when a newer run only synced labels. CANCELLED_WITHOUT_JOBS=fail
+#     keeps that cancellation gated until the same run is re-run.
+#     Any remaining run that concluded failure, cancelled, timed_out,
 #     startup_failure or action_required fails the gate even when it left no
 #     failed check run. Runs of the gate's own workflow file
 #     (SELF_WORKFLOW_REF), its own run (SELF_RUN_ID) and workflows matching
@@ -109,6 +109,9 @@
 #                           (default: 20)
 #   ALLOW_EMPTY           - true: pass when no other check exists (default:
 #                           false)
+#   CANCELLED_WITHOUT_JOBS - When a cancelled run recorded no unfinished job,
+#                            allow newer work to supersede it (supersede,
+#                            default) or require a re-run (fail)
 #   FAIL_ON_DRAFT         - true: fail at once when PR_DRAFT is true, so a
 #                           draft's result can never be read as a pass after
 #                           ready_for_review (default: false)
@@ -139,6 +142,11 @@ one_line() { printf '%s' "${1//[$'\r\n']/ }"; }
 : "${SELF_RUN_ID:=}"
 : "${IGNORE_PATTERN:=}"
 : "${ALLOW_EMPTY:=false}"
+: "${CANCELLED_WITHOUT_JOBS=supersede}"
+if [[ "$CANCELLED_WITHOUT_JOBS" != supersede && "$CANCELLED_WITHOUT_JOBS" != fail ]]; then
+	gate_annotation "::error title=all-checks-gate::CANCELLED_WITHOUT_JOBS must be supersede or fail (got '$(one_line "$CANCELLED_WITHOUT_JOBS")')"
+	exit 1
+fi
 : "${FAIL_ON_DRAFT:=false}"
 : "${PR_DRAFT:=false}"
 : "${TIMEOUT_MINUTES:=}"
@@ -263,9 +271,11 @@ readonly JQ_RUNS='
 	def candidate_runs: other_runs | map(select((.name // "") | ignored | not));
 	def gated_runs($superseded): candidate_runs
 		| map(select((.id | tostring) | in_set($superseded) | not));
-	# Ids of cancelled runs whose work newer runs of the same file did;
 	# $byrun maps a run id to its check runs.
-	def superseded_runs($byrun):
+	def unfinished_jobs($byrun):
+		[($byrun[.id | tostring] // [])[]
+			| select((.conclusion // "none") | ok | not) | .name] | unique;
+	def superseded_runs($byrun; $policy):
 		[candidate_runs | group_by(.path)[] as $group
 			| $group[] | select(.conclusion == "cancelled") as $old
 			| select(all(($byrun[$old.id | tostring] // [])[];
@@ -274,16 +284,16 @@ readonly JQ_RUNS='
 			| ([$newer[] | ($byrun[.id | tostring] // [])[]
 				| select(.conclusion != "skipped") | .name] | unique) as $done
 			| select($done | length > 0)
-			| ([($byrun[$old.id | tostring] // [])[]
-				| select((.conclusion // "none") | ok | not) | .name] | unique) as $need
+			| ($old | unfinished_jobs($byrun)) as $need
+			| select($policy == "supersede" or ($need | length) > 0)
 			| select(all($need[]; in_set($done)))
 			| $old.id | tostring];
-	def run_lists($runs):
+	def run_lists($runs; hint):
 		{pending: [$runs[] | select(.status != "completed")
 			| "workflow run \(.name | clean) (\(.status))"],
 		failed: [$runs[] | select(.status == "completed")
 			| select((.conclusion // "none") | ok | not)
-			| "workflow run \(.name | clean): \(.conclusion // "none")"]};'
+			| "workflow run \(.name | clean): \(.conclusion // "none")" + hint]};'
 
 # {pending, failed} from the workflow runs alone (after exclusions); used
 # while a run is still in progress, when check runs are not fetched.
@@ -294,7 +304,7 @@ evaluate_runs() {
 		--arg pat "$IGNORE_PATTERN" "${JQ_CLEAN}${JQ_RUNS}"'
 		# Without check runs nothing is known to be superseded yet.
 		ignored_run_list as $ignored
-		| run_lists(gated_runs([]))
+		| run_lists(gated_runs([]); "")
 		| .failed |= map(if endswith(": cancelled") then . + " (may be superseded)" else . end)
 		| . + {passed: [], misplaced: [], fingerprint: "", ignored: $ignored}' "$WORK_DIR/runs.json"
 }
@@ -306,15 +316,20 @@ evaluate_snapshot() {
 		--slurpfile checks "$WORK_DIR/checks.json" \
 		--slurpfile statuses "$WORK_DIR/statuses.json" \
 		--arg self "$SELF_CHECK_NAME" \
+		--arg policy "$CANCELLED_WITHOUT_JOBS" \
 		--arg self_path "$SELF_WORKFLOW_PATH" \
 		--arg self_run "$SELF_RUN_ID" \
 		--arg pat "$IGNORE_PATTERN" "${JQ_CLEAN}${JQ_RUNS}"'
 		def is_self: . == $self or endswith(" / " + $self);
+		def cancellation_hint($byrun):
+			if $policy == "fail" and .conclusion == "cancelled" and unfinished_jobs($byrun) == []
+			then " (no unfinished job recorded). Re-run with gh run rerun \(.id)"
+			else "" end;
 		($checks[0]
 			| map(. + {run: ((.url | capture("/actions/runs/(?<run>[0-9]+)/") | .run) // "")})) as $all
 		| ($all | map(select(.run != "")) | group_by(.run)
 			| map({key: .[0].run, value: .}) | from_entries) as $byrun
-		| ($runs[0] | superseded_runs($byrun)) as $superseded
+		| ($runs[0] | superseded_runs($byrun; $policy)) as $superseded
 		| ($runs[0] | map(.id | tostring)) as $known
 		| ($runs[0] | gated_runs($superseded)) as $r
 		| ($r | map(.id | tostring)) as $kept
@@ -352,7 +367,7 @@ evaluate_snapshot() {
 					else $current end
 				else [max_by(.id)] end) | add // []) as $c
 		| ($statuses[0] | map(select(.context | ignored | not))) as $s
-		| run_lists($r) as $rl
+		| run_lists($r; cancellation_hint($byrun)) as $rl
 		| {
 			misplaced: $misplaced,
 			ignored: (($runs[0] | ignored_run_list)

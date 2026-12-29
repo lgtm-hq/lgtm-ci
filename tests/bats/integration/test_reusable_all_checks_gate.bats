@@ -125,6 +125,18 @@ PY
 	assert_success
 }
 
+@test "reusable-all-checks-gate: cancelled-without-jobs defaults to supersede" {
+	run awk '
+		/^      cancelled-without-jobs:/ { in_input = 1; next }
+		/^      [a-z]/ { in_input = 0 }
+		in_input && /^        (required|type|default):/ { print $1 $2 }
+	' "$WORKFLOW"
+	assert_success
+	assert_output "required:false
+type:string
+default:supersede"
+}
+
 @test "reusable-all-checks-gate: wires every tuning input into the script" {
 	for pair in \
 		'IGNORE_PATTERN: ${{ inputs.ignore-checks }}' \
@@ -132,6 +144,7 @@ PY
 		'POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}' \
 		'TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}' \
 		'ALLOW_EMPTY: ${{ inputs.allow-empty }}' \
+		'CANCELLED_WITHOUT_JOBS: ${{ inputs.cancelled-without-jobs }}' \
 		'FAIL_ON_DRAFT: ${{ inputs.fail-on-draft }}' \
 		'PR_DRAFT: ${{ github.event.pull_request.draft || false }}' \
 		'timeout-minutes: ${{ inputs.timeout-minutes }}'; do

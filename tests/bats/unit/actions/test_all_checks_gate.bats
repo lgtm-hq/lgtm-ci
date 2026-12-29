@@ -29,7 +29,7 @@ setup() {
 	export POLL_FILE="${BATS_TEST_TMPDIR}/polls"
 	export GH_CALLS="${BATS_TEST_TMPDIR}/gh_calls"
 	unset IGNORE_PATTERN MAX_API_ERRORS GH_CMD_TIMEOUT TIMEOUT_MINUTES TIMEOUT_MARGIN_SECONDS
-	unset ALLOW_EMPTY FAIL_ON_DRAFT PR_DRAFT
+	unset ALLOW_EMPTY CANCELLED_WITHOUT_JOBS FAIL_ON_DRAFT PR_DRAFT
 	: >"$GITHUB_OUTPUT"
 	: >"$GH_CALLS"
 	echo 1000 >"$CLOCK_FILE"
@@ -405,6 +405,11 @@ matrix_rerun() {
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "check test: cancelled"
+
+	run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "check test: cancelled"
+	refute_output --partial "no unfinished job recorded"
 }
 
 @test "all-checks-gate: a chain of superseded runs collapses to the run that did the work" {
@@ -428,6 +433,86 @@ matrix_rerun() {
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "workflow run CI: cancelled"
+}
+
+# The same snapshot must pass by default and with explicit supersede.
+# Only fail keeps the cancelled run and tells the caller which run to retry.
+assert_cancellation_policy() {
+	local count="$1" default_log default_summary
+	shift
+	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled)" \
+		"$(run_ 2 CI .github/workflows/ci.yml completed success)"
+	poll 1 checks "$(check 12 'label-sync' completed success github-actions 2)" "$@"
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "All $count other check(s) passed"
+	refute_output --partial "cancelled"
+	assert_equal $'status=passed\nexit-code=0' "$(cat "$GITHUB_OUTPUT")"
+	default_log="$output"
+	default_summary="$(cat "$GITHUB_STEP_SUMMARY")"
+
+	: >"$GITHUB_STEP_SUMMARY"
+	: >"$GITHUB_OUTPUT"
+	run env CANCELLED_WITHOUT_JOBS=supersede bash "$SCRIPT"
+	assert_success
+	assert_output "$default_log"
+	assert_equal $'status=passed\nexit-code=0' "$(cat "$GITHUB_OUTPUT")"
+	assert_equal "$default_summary" "$(cat "$GITHUB_STEP_SUMMARY")"
+
+	: >"$GITHUB_STEP_SUMMARY"
+	: >"$GITHUB_OUTPUT"
+	run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "workflow run CI: cancelled"
+	assert_output --partial "gh run rerun 1"
+	assert_equal $'status=failed\nexit-code=1' "$(cat "$GITHUB_OUTPUT")"
+	run cat "$GITHUB_STEP_SUMMARY"
+	assert_output --partial "workflow run CI: cancelled"
+	assert_output --partial "gh run rerun 1"
+}
+
+@test "all-checks-gate: cancelled-without-jobs when only unrelated work ran later" {
+	assert_cancellation_policy 1
+}
+
+@test "all-checks-gate: cancelled-without-jobs when the later run also skipped tests" {
+	assert_cancellation_policy 2 "$(check 13 'test' completed skipped github-actions 2)"
+}
+
+@test "all-checks-gate: cancelled-without-jobs when only setup passed before cancellation" {
+	assert_cancellation_policy 2 "$(check 11 'setup' completed success github-actions 1)" \
+		"$(check 13 'test' completed skipped github-actions 2)"
+}
+
+@test "all-checks-gate: cancelled-without-jobs still allows a matching replacement" {
+	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled)" \
+		"$(run_ 2 CI .github/workflows/ci.yml completed success)"
+	poll 1 checks "$(check 11 'test' completed cancelled github-actions 1)" \
+		"$(check 12 'test' completed success github-actions 2)"
+
+	run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+	assert_success
+	assert_output --partial "All 1 other check(s) passed"
+}
+
+@test "all-checks-gate: cancelled-without-jobs clears after the same run succeeds on retry" {
+	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled)"
+	poll 2 runs "$(run_ 1 CI .github/workflows/ci.yml completed success pull_request 2)"
+	poll 2 checks "$(check 21 'test' completed success github-actions 1)"
+	poll 2 jobs "$(jq -cn --argjson job "$(job_ 21 test 2 success)" '{total_count: 1, jobs: [$job]}')"
+
+	run env CANCELLED_WITHOUT_JOBS=fail bash "$SCRIPT"
+	assert_success
+	assert_output --partial "All 1 other check(s) passed"
+}
+
+@test "all-checks-gate: rejects invalid cancelled-without-jobs before polling" {
+	run env CANCELLED_WITHOUT_JOBS=$'typo\n::error::injected' bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "CANCELLED_WITHOUT_JOBS must be supersede or fail"
+	refute_line "::error::injected"
+	assert_equal "" "$(cat "$GH_CALLS")"
 }
 
 @test "all-checks-gate: a run cancelled by a newer run on another event is superseded" {
