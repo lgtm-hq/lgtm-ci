@@ -253,7 +253,8 @@ def test_unexpected_error_chain(capsys: pytest.CaptureFixture[str]) -> None:
     assert_that(stopped.value.__suppress_context__).is_true()
     output = capsys.readouterr()
     assert_that(output.err).contains("duplication scan failed")
-    assert_that(output.out + output.err).does_not_contain("hidden-", "Traceback")
+    for private in ("hidden-", "Traceback"):
+        assert_that(output.out + output.err).does_not_contain(private)
 
 
 def test_catalog_cleanup_ignores_quoted_phrase() -> None:
