@@ -694,16 +694,18 @@ refuse_callers() {
 
 @test "#2110 an input that is a YAML alias is not a static release path" {
 	# shellcheck disable=SC2016 # a literal workflow expression
-	local caller value anchor='env:\n  BUMP: &bump ${{ github.actor }}\njobs:'
+	local caller line anchor='env: &env\n  BUMP: &bump ${{ github.actor }}\njobs:'
 	local -a callers=()
 	caller="$(guide_caller release.md 1)"
 	caller="${caller/jobs:/$(printf '%b' "$anchor")}"
-	for value in '*bump' $'\t*bump' $'\n        *bump' $'# note\n        *bump'; do
-		callers+=("${caller/prerelease-tag: rc.1/prerelease-tag: $value}")
+	for line in 'prerelease-tag: *bump' $'prerelease-tag:\t*bump' $'prerelease-tag:\n        *bump' \
+		$'prerelease-tag: # note\n       \t*bump' '{"prerelease-tag":*bump}' '{prerelease-tag: "a",<<: *env}' \
+		'<<: *env' '<< : [*env]' $'<< :\n        - *env' $'? <<\n      : [*env]' $'? *bump\n      : rc.1'; do
+		callers+=("${caller/prerelease-tag: rc.1/$line}")
 	done
 	refuse_callers "${callers[@]}"
-	# The same file without the alias is still a static path.
-	revalidate_with_caller <<<"$caller"
+	# Neither the unused anchors nor other special characters in a value matter.
+	revalidate_with_caller <<<"${caller/rc.1/\"a && b * c d*\"}"
 	assert_success
 	assert_line "outcome=handover"
 }

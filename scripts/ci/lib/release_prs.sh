@@ -473,8 +473,9 @@ rs_same_release_path() {
 	target="$(awk '
 		# An escaped or commented expression is refused too: inside a block
 		# scalar a comment is text, and YAML decodes escapes. An escaped line
-		# break (a backslash at the end) can split one over two lines. So is an
-		# alias (*name), which can stand for an expression outside the job.
+		# break (a backslash at the end) can split one over two lines. An
+		# alias (*name) can stand for an expression outside the job, so every
+		# word that starts with a * is refused, in any YAML spelling.
 		jobs && (/\\[uUx]/ || /\\[[:space:]]*$/ || /#.*\$\{\{/) { bad=1 }
 		/^[[:space:]]*(#|$)/ { next }
 		/^jobs: *$/ { jobs++; next }
@@ -483,7 +484,7 @@ rs_same_release_path() {
 		/^    uses: [^ ]+( +#.*)?$/ { uses++; target=$2; next }
 		/^    (with|secrets|permissions): *$/ { section=$1; next }
 		/^    secrets: inherit( +#.*)?$/ { section=""; next }
-		/^      / && section && !/\$\{\{/ && !/^      <<:/ && !/^ +(.*:[[:space:]]+)?[&*][^[:space:]]/ { next }
+		/^      / && section && !/\$\{\{/ && !/^      (<<:|&)/ && !/(^|[[:space:]:,{[])[*][^[:space:]]/ { next }
 		/^      [A-Za-z0-9_]+: \$\{\{ secrets\.[A-Za-z0-9_]+ \}\} *$/ && section == "secrets:" { next }
 		{ bad=1 }
 		END { if (bad || jobs != 1 || count != 1 || uses != 1) exit 1; print target }
