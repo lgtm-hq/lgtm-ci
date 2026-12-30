@@ -122,7 +122,7 @@ def test_default_uv_path_matches_golden(
     """With uv, named or by default, every step that runs is unchanged."""
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     workflow = load_workflow()
-    inputs = {} if manager is None else {"package-manager": manager}
+    inputs: dict[str, Any] = {} if manager is None else {"package-manager": manager}
     ran = running(workflow, context_for(workflow, scenario, "uv", inputs))
     assert_that([step["name"] for step in ran]).is_equal_to(
         golden["scenarios"][key_of(scenario)]
@@ -145,6 +145,8 @@ def capture() -> dict[str, Any]:
     return {"steps": steps, "scenarios": scenarios}
 
 
+# The generated first step of a job that waits for no other (#2102).
+STOP = "server-stop"
 VALIDATE_JOB = "validate-inputs"
 GATE_JOB = "aggregate-gate"
 # Every job but the two shell-only ones reads a credential: App secret
@@ -228,7 +230,7 @@ def test_validation_job_holds_no_credential() -> None:
     assert_that(job["if"]).is_equal_to(workflow["jobs"]["prepare"]["if"])
     assert_that(job["if"].strip()).is_equal_to(DRAFT_SKIP)
     steps = job["steps"]
-    assert_that([step["id"] for step in steps]).is_equal_to(["package-manager"])
+    assert_that([step["id"] for step in steps]).is_equal_to([STOP, "package-manager"])
     assert_that([key for step in steps for key in step if key == "uses"]).is_empty()
     text = json.dumps(job)
     (
@@ -262,9 +264,9 @@ def test_validation_job_holds_no_credential() -> None:
 
 
 def test_validation_runs_before_any_checkout_or_credential() -> None:
-    """The one step reads three inputs through env and nothing else."""
+    """The step after the stop reads three inputs through env and nothing else."""
     workflow = load_workflow()
-    validate = workflow["jobs"][VALIDATE_JOB]["steps"][0]
+    validate = workflow["jobs"][VALIDATE_JOB]["steps"][1]
     assert_that(validate).does_not_contain_key("if", "uses", "continue-on-error")
     assert_that(validate["env"]).is_equal_to(
         {
@@ -413,7 +415,7 @@ def test_validation_fails_closed(
 ) -> None:
     """The validation step, run as rendered, exits 2 on every input it rejects."""
     workflow = load_workflow()
-    (step,) = workflow["jobs"][VALIDATE_JOB]["steps"]
+    _, step = workflow["jobs"][VALIDATE_JOB]["steps"]
     context = action_eval.bind_workflow_inputs(workflow, inputs)
     runner = StepRunner(tmp_path, {})
     result = runner.script(step, context, runner.workspace)

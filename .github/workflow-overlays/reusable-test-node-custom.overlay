@@ -18,6 +18,7 @@
 #   comment-marker-default: Own comment marker, kept from before the overlay.
 #   outputs: No parsed test counts; passed is the aggregate verdict.
 #   matrix-count-output: Only the facade's results wait and summary read the leg count.
+#   server-stop: Not `no` for Enterprise Server, so nothing stops it there (#2102).
 #   platform-label: Label in contract errors.
 #   test-job-id: Test job id.
 #   test-job-outputs: Test job outputs.
@@ -25,6 +26,7 @@
 #   summary-gate-evidence: No coverage gate, so the staged summary is always coverage-summary-file.
 #   coverage-report-steps: upload-coverage: vitest only.
 #   fail-on-test-errors: Fail on the command's outcome and record the leg verdict.
+#   pages-status-condition: Its upload status is not held back on a server (#2102).
 #   pages-status-needs: Test job id.
 #   pages-status-test-outcome: Test job id.
 #   aggregate-needs: Test job id.
@@ -34,6 +36,7 @@
 #   aggregate-fail-condition: Test job id.
 #   summary-results-inputs: No results.v1 artifacts or coverage gate to hand to the summary; no counts either (#1787).
 #   publish-needs: Test job id in the comment job's needs (#1787).
+#   publish-condition: Its comment is not held back on a server (#2102).
 #   publish-job-result: Test job id in the comment job's job-result (#1787).
 
 @@ name
@@ -95,6 +98,8 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ matrix-count-output
 
+@@ server-stop
+
 @@ platform-label
           PLATFORM: Node.js custom
 
@@ -129,6 +134,12 @@ name: Reusable Node.js Custom Test Workflow
           OUTPUT_NAME: passed
           CONDITION_VALUE: ${{ job.status }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/set-conditional-output.sh
+
+@@ pages-status-condition
+    if: >-
+      always()
+      && inputs.upload-pages-coverage-html
+      && inputs.coverage
 
 @@ pages-status-needs
       - test
@@ -165,6 +176,19 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ publish-needs
     needs: [prepare, test, aggregate-tests]
+
+@@ publish-condition
+    if: >-
+      always()
+      && needs.aggregate-tests.result != 'skipped'
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.fork == false
+      && inputs.publish-test-summary
+      && (
+        !inputs.draft-pr-skip ||
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.draft == false
+      )
 
 @@ publish-job-result
       job-result: >-

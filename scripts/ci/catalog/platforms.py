@@ -78,6 +78,8 @@ GAP_RULE = (
 HEADER = {"checked": r"\d{4}-\d{2}-\d{2}", "server-version": r"\d+\.\d+"}
 SINCE = re.compile(r"none|\d+\.\d+")
 ALWAYS = ("always()", "!cancelled()")
+# On an always() step: be silent after the stop of server_stop.py. Not a condition.
+STOP_GUARD = " && steps.server-stop.outcome != 'failure'"
 # A real `uses:` line whose comment is nothing but a version: v7, v7.0.2 or 7.0.2.
 PIN = re.compile(
     r"(?m)^[ \t-]*uses:\s*['\"]?(?P<uses>[^\s'\"#]+)['\"]?\s+"
@@ -98,9 +100,10 @@ Enterprise Cloud account on github.com or a tenant with data residency
 (`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
 says how well it is proven. `untested`: no run there is recorded; an entry
 also stays here when it uses something Enterprise Server lacks only in some
-runs, or when the effect on a server is not proven. `no`: it does not do
-its work there: a run fails, or ends green without it. The **On Enterprise
-Server** line of an entry names what it needs, with the source.
+runs, or when the effect on a server is not proven. `no`: it cannot do its
+work there. On Enterprise Server it stops in its first step and says what is
+missing ([what happens on a server](governance.md#platforms)). The **On
+Enterprise Server** line of an entry names what it needs, with the source.
 """
 GAPS_INTRO = f"""\
 ### What GitHub Enterprise Server lacks
@@ -207,7 +210,10 @@ def scan(is_action: bool, text: str) -> Facts:
             if not isinstance(uses, str):
                 continue
             sure = all(
-                EXPRESSION.sub(r"\1", str(part.get("if", ALWAYS[0]))).strip() in ALWAYS
+                EXPRESSION.sub(r"\1", str(part.get("if", ALWAYS[0])))
+                .replace(STOP_GUARD, "")
+                .strip()
+                in ALWAYS
                 and not part.get("continue-on-error")
                 for part in (job, unit)
             )

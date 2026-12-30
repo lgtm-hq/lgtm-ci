@@ -341,3 +341,41 @@ EOF
 	WORKFLOWS_DIR="$dir" run bash "$VALIDATE"
 	assert_success
 }
+
+# Copy a real workflow with the generated server stop (#2102) and edit it with sed.
+_stop_fixture() {
+	mkdir -p "$BATS_TEST_TMPDIR/workflows"
+	sed -E "$1" "${PROJECT_ROOT}/.github/workflows/reusable-deploy-pages.yml" \
+		>"$BATS_TEST_TMPDIR/workflows/reusable-deploy-pages.yml"
+	run env WORKFLOWS_DIR="$BATS_TEST_TMPDIR/workflows" bash "$VALIDATE"
+}
+
+@test "validate-harden-runner-action-ref: the generated server stop may come first" {
+	require_python_yaml
+	_stop_fixture 's/^$//'
+	assert_success
+}
+
+@test "validate-harden-runner-action-ref: a changed server stop may not come first" {
+	require_python_yaml
+	local change
+	for change in \
+		's/^( +)exit 1$/\1curl https:\/\/example.invalid/' \
+		's/^( +)id: server-stop$/&\n\1if: false/;s/SERVER_LACKS: >-/SERVER_LACKED: >-/' \
+		's/This workflow does not run/This workflow never runs/' \
+		's/# lgtm-ci-server-stop:(begin|end)//' \
+		's/^( +)# lgtm-ci-server-stop:end$/\1- run: echo early/'; do
+		_stop_fixture "$change"
+		assert_failure
+		assert_output --partial "must start with step-security/harden-runner"
+	done
+}
+
+@test "validate-harden-runner-action-ref: no step may stand between the server stop and harden-runner" {
+	require_python_yaml
+	_stop_fixture 's/^      - name: Harden runner$/      - name: Early\
+        run: echo early\
+&/'
+	assert_failure
+	assert_output --partial "must start with step-security/harden-runner"
+}

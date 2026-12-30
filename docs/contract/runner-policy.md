@@ -37,7 +37,8 @@ error names `LGTM_CI_EGRESS_POLICY`.
 
 New reusables start with the direct `step-security/harden-runner@<pinned SHA>`
 step (its `if:` gates the platforms the tier supports), then call
-`validate-runner-policy` to hard-fail or warn per the table above.
+`validate-runner-policy` to hard-fail or warn per the table above. Only the
+generated [Enterprise Server stop](../governance.md#platforms) may come before it.
 
 **Usage guidance:**
 

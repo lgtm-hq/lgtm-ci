@@ -3,7 +3,9 @@
 #
 # scripts/ci/catalog/platforms.py finds each gap in the entry files and holds an
 # entry's `platforms.enterprise-server` value to it; docs/catalog.md shows the
-# list. Nothing here was tried on a server: every row is read from its source.
+# list, and server_stop.py prints the `fails` rows on a server (after a change
+# run scripts/ci/bootstrap/sync_inline_blocks.py). Nothing here was tried on a
+# server: every row is read from its source.
 #
 #   checked         the day the sources were last read
 #   server-version  the newest released server version on that day
