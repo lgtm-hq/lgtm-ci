@@ -8,9 +8,9 @@ Counts the lines of Bash code in the commit under test and in the commit it is
 built on. More than before fails, unless the pull request has the label
 ``bash-growth-approved`` now. The rule is in ``docs/source-standard.md``.
 
-A file is Bash by its name (``.sh``, ``.bash``) or its first line. Comments and
-blank lines do not count. A template ``x.sh.in`` does not count beside the
-``x.sh`` generated from it. A moved file changes no total.
+A file is Bash by its name or its first lines (``bash_files.py``). Comments and
+blank lines do not count. Of a template ``x.sh.in`` and the ``x.sh`` beside it
+the longer one counts. A moved file changes no total.
 
 In a ``pull_request`` run the base is ``HEAD^1``, which needs a checkout of the
 merge commit with ``fetch-depth: 2``. Every other event shows the total and
@@ -22,12 +22,15 @@ Environment variables (in a ``pull_request`` run with growth):
     GITHUB_REPOSITORY    owner/name
     PR_NUMBER            pull request number
 
+``GITHUB_SERVER_URL`` and ``GITHUB_REPOSITORY`` make the link to the rule.
+
 Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
+import codecs
 import importlib
 import os
 import re
@@ -41,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "release"), str(HERE.parent / "lib")]
 
 # pylint: disable=wrong-import-position
+from bash_files import is_bash  # noqa: E402
 from standard_ratchet import git, has_commit  # noqa: E402
 
 gh_api = importlib.import_module("tool_pin_api").gh_api
@@ -51,7 +55,6 @@ LABEL = "bash-growth-approved"
 RULE = "docs/source-standard.md#the-amount-of-bash-does-not-grow"
 SHOWN = 10
 
-_FIRST_LINE = re.compile(rb"#!.*\b(?:bash|dash|ksh|zsh|sh)\b|# shellcheck shell=")
 _UNSAFE = re.compile(r"[^\w ./+@-]")
 
 Api = Callable[[str], Any]
@@ -87,6 +90,7 @@ def read_blobs(repo: Path, names: Sequence[str]) -> dict[str, bytes]:
 
 def code_lines(text: bytes) -> int:
     """Return the number of lines that are neither blank nor a comment."""
+    text = text.removeprefix(codecs.BOM_UTF8)
     lines = (line.strip() for line in text.splitlines())
     return sum(1 for line in lines if line and not line.startswith(b"#"))
 
@@ -101,12 +105,16 @@ def bash_lines(repo: Path, commit: str) -> Lines:
         if mode.startswith("100"):  # Neither a symbolic link nor a submodule.
             files[path] = name
     blobs = read_blobs(repo, sorted(set(files.values())))
-    return {
+    lines = {
         path: code_lines(blobs[name])
         for path, name in files.items()
-        if (path.endswith((".sh", ".bash")) or _FIRST_LINE.match(blobs[name]))
-        and not (path.endswith(".in") and path.removesuffix(".in") in files)
+        if is_bash(path, blobs[name])
     }
+    for template in [path for path in lines if path.endswith(".in")]:
+        output = template.removesuffix(".in")
+        if output in lines:  # Nothing proves which is generated: count the longer.
+            lines[output] = max(lines[output], lines.pop(template))
+    return lines
 
 
 def growth_per_file(
@@ -161,8 +169,14 @@ def has_label(api: Api) -> bool:
         subprocess.SubprocessError,
     ) as error:
         detail = repr(getattr(error, "stderr", None) or error)
-        what = f"could not read the labels, re-run this job: {detail}"
-        raise ValueError(what) from error
+        what = "re-run this job"
+        # GitHub answers 403 to a rate limit too.
+        if re.search(r"HTTP 40[34]", detail) and "rate limit" not in detail:
+            what = (
+                "a permission is missing, the job's token needs contents: read or "
+                "pull-requests: read"
+            )
+        raise ValueError(f"could not read the labels, {what}: {detail}") from error
 
 
 def report(text: str) -> None:
@@ -174,6 +188,12 @@ def report(text: str) -> None:
             print(f"## Bash under {SOURCE}/\n\n{text}\n", file=handle)
 
 
+def rule_link() -> str:
+    """Return the address of the rule in the repository the job runs in."""
+    server, repo = map(os.environ.get, ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY"))
+    return f"{server}/{repo}/blob/HEAD/{RULE}" if server and repo else RULE
+
+
 def advice(grown: list[tuple[str, int]]) -> str:
     """Return the files that grew most, the rule and what to do."""
     files = [f"- `{_UNSAFE.sub('?', path)}`: +{lines}" for path, lines in grown[:SHOWN]]
@@ -183,7 +203,8 @@ def advice(grown: list[tuple[str, int]]) -> str:
             "",
             *files,
             "",
-            f"New logic is Python and Bash is only glue, so Bash does not grow: {RULE}",
+            "New logic is Python and Bash is only glue, so Bash does not grow.",
+            f"The rule: {rule_link()}",
             "",
             "Two ways out:",
             "",

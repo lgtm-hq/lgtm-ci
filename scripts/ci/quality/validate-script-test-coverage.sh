@@ -40,14 +40,15 @@ fi
 
 # Load allowlist (comments and blank lines ignored), entries are paths
 # relative to SCRIPTS_DIR (e.g. release/create-tag.sh). Listed libraries are
-# left to validate_bash_register.py: this check does not scan lib/.
+# left to validate_bash_register.py, and so are files not named *.sh: this
+# check scans neither.
 declare -a allowlist=()
 if [[ -f "${ALLOWLIST_FILE}" ]]; then
 	while IFS= read -r line; do
 		line="${line%%#*}"
 		line="${line#"${line%%[![:space:]]*}"}"
 		line="${line%"${line##*[![:space:]]}"}"
-		[[ -n "$line" && "$line" != lib/* ]] && allowlist+=("$line")
+		[[ "$line" == *.sh && "$line" != lib/* ]] && allowlist+=("$line")
 	done <"${ALLOWLIST_FILE}"
 fi
 

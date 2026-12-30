@@ -16,8 +16,8 @@ files, no dependence on order. BATS stays for the Bash that stays.
 **Every Bash file under `scripts/ci`, libraries in `scripts/ci/lib` included, is tested or listed
 with a reason.** It counts as tested when one of these holds:
 
-- a `.bats` file names it, with as many folders as it takes to tell it from every other file, as in
-  `cargo/version.sh`;
+- it is named `.sh` and a `.bats` file names it, with as many folders as it takes to tell it from
+  every other file, as in `cargo/version.sh`;
 - a pytest module declares the script it runs, with exactly this line:
   `BASH_UNDER_TEST = "scripts/ci/actions/example.sh"`. `tests/helpers/bash_script.py` runs it.
 
@@ -46,9 +46,12 @@ The `📉 Bash Growth` job (`.github/workflows/bash-growth.yml`) fails a pull re
 Bash code under `scripts/`. It compares the pull request with the commit it is built on, so there
 is no number to update and a smaller total is the next baseline by itself.
 
-- **What counts:** lines of code in files that end in `.sh` or `.bash`, or that start like a shell
-  script. Comments and blank lines do not count, so write as many as the reader needs. A moved
-  file is no growth. A template `x.sh.in` does not count beside the `x.sh` generated from it.
+- **What counts:** lines of code in files that end in `.sh`, `.bash`, `.zsh` or `.ksh`, or that
+  name a shell in their first five lines. Comments and blank lines do not count, so write as many
+  as the reader needs. A moved file is no growth. Of a template `x.sh.in` and the `x.sh` beside it
+  the longer one counts.
+- **Outside the check:** Bash outside `scripts/`, and Bash inside files of another language.
+- **Lines, not logic:** a wrapped line, a here-document or a revert can need the label too.
 - **The way out is Python:** move the logic, or remove as much Bash elsewhere.
 - **The exception is the label `bash-growth-approved`.** Whether growth is acceptable is a decision
   of the owner or a maintainer. An agent never sets the label for its own pull request; it asks.
@@ -65,8 +68,11 @@ is no number to update and a smaller total is the next baseline by itself.
 
 A private copy of this repository gets the job with its files, under any repository name. Create
 the label there. A pull request that brings in an upstream version usually adds Bash: give it the
-label. To do without the check, switch the workflow off; that changes no file, so later updates
-merge cleanly:
+label. In a ruleset, do not make this job a required check by itself: after an edited title it
+shows as skipped, which counts as passed. Require the all-checks gate instead.
+
+To do without the check, switch the workflow off; that changes no file, so later updates merge
+cleanly:
 
 ```bash
 gh workflow disable "Bash Growth"

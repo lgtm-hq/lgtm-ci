@@ -95,6 +95,7 @@ def fixture_run(
             "GITHUB_ACTIONS": "true",
             "GITHUB_EVENT_NAME": event,
             "GITHUB_REPOSITORY": "an-org/renamed-copy",
+            "GITHUB_SERVER_URL": "https://git.example.invalid",
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
             "PR_NUMBER": "7",
         }.items():
@@ -123,6 +124,19 @@ def pull_request(repo: Path, files: Files) -> None:
         pytest.param({"scripts/lib.sh": "make\n"}, 1, id="library-without-first-line"),
         pytest.param({"scripts/a.sh.in": FIVE}, 5, id="template-without-output"),
         pytest.param({"scripts/a.sh.in": FIVE, "scripts/a.sh": FIVE}, 5, id="template"),
+        pytest.param(
+            {"scripts/a.sh.in": FIVE, "scripts/a.sh": "make\n"}, 5, id="long-template"
+        ),
+        pytest.param({f"{OLD}.in": FIVE + "make\n"}, 1, id="template-beside-old-file"),
+        pytest.param({"scripts/a.zsh": "make\n"}, 1, id="zsh-by-name"),
+        pytest.param({"scripts/a.ksh": "make\n"}, 1, id="ksh-by-name"),
+        pytest.param({"scripts/a": f"\ufeff\n\n{FIVE}"}, 5, id="byte-order-mark"),
+        pytest.param({"scripts/a": f"# MIT\n\n#\n{FIVE}"}, 5, id="after-a-header"),
+        pytest.param(
+            {"scripts/a": "# MIT\n#shellcheck disable=SC1 shell=bash\nmake\n"},
+            1,
+            id="directive-after-a-header",
+        ),
         pytest.param({OLD: None, NEW: FIVE + "make\n"}, 1, id="moved-and-longer"),
         pytest.param({"scripts/ü b.sh": FIVE}, 5, id="unusual-name"),
     ],
@@ -148,6 +162,7 @@ def test_growth_fails(repo: Path, run: Run, files: Files, growth: int) -> None:
         pytest.param({OLD: "make\n"}, id="smaller"),
         pytest.param({OLD: None}, id="last-bash-gone"),
         pytest.param({"scripts/a.py": "#!/usr/bin/env python3\nx = 1\n"}, id="python"),
+        pytest.param({"scripts/a.md": "text\n" * 5 + FIVE}, id="quoted-further-down"),
         pytest.param({"tests/bats/a.sh": FIVE}, id="outside-scripts"),
     ],
 )
@@ -179,6 +194,9 @@ def test_message_names_files_rule_and_ways_out(repo: Path, run: Run) -> None:
     assert_that(printed).contains("New logic is Python", "Move the logic to Python")
     assert_that(printed).contains(LABEL, "re-run this job", "upstream")
     assert_that(printed).contains("::error title=Bash growth::")
+    page = "https://git.example.invalid/an-org/renamed-copy/blob/HEAD/docs/"
+    link = f"{page}source-standard.md#the-amount-of-bash-does-not-grow"
+    assert_that(printed.splitlines()).contains(f"The rule: {link}")
 
 
 def test_label_passes_and_is_stated(repo: Path, run: Run, tmp_path: Path) -> None:
@@ -192,22 +210,34 @@ def test_label_passes_and_is_stated(repo: Path, run: Run, tmp_path: Path) -> Non
     assert_that(summary).contains("Ask a maintainer", "approved with the label")
 
 
+def refused(answer: str) -> Exception:
+    """Return the error of a gh call that GitHub answered with an error."""
+    return subprocess.CalledProcessError(1, "gh", stderr=answer.encode())
+
+
 @pytest.mark.parametrize(
-    "error",
+    ("error", "advice"),
     [
-        subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 403\n::warning::x"),
-        subprocess.TimeoutExpired("gh", 60),
-        OSError("no gh"),
-        ValueError("not JSON"),
+        (refused("gh: Resource not accessible (HTTP 403)\n::warning::x"), "permission"),
+        (refused("gh: Not Found (HTTP 404)"), "permission"),
+        (refused("gh: API rate limit exceeded (HTTP 403)"), "re-run"),
+        (refused("gh: Bad Gateway (HTTP 502)"), "re-run"),
+        (subprocess.TimeoutExpired("gh", 60), "re-run"),
+        (OSError("no gh"), "re-run"),
+        (ValueError("not JSON"), "re-run"),
     ],
 )
-def test_unreadable_labels_fail(repo: Path, run: Run, error: Exception) -> None:
-    """Growth never passes because the labels could not be read."""
+def test_unreadable_labels_fail(
+    repo: Path, run: Run, error: Exception, advice: str
+) -> None:
+    """Growth never passes unread, and the advice fits the reason."""
     pull_request(repo, {NEW: FIVE})
     code, printed = run(repo, labels=error)
     assert_that(code).is_equal_to(1)
-    assert_that(printed).contains("could not read the labels")
+    assert_that(printed).contains("could not read the labels", advice)
     assert_that(printed).does_not_contain("\n::warning")
+    other = {"permission": "re-run", "re-run": "permission"}[advice]
+    assert_that(printed).does_not_contain(other)
 
 
 @pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch"])
@@ -290,3 +320,5 @@ def test_label_and_switch_are_documented() -> None:
     text = (ROOT / "docs/source-standard.md").read_text(encoding="utf-8")
     name = yaml.safe_load((ROOT / WORKFLOW).read_text(encoding="utf-8"))["name"]
     assert_that(text).contains(LABEL, f'gh workflow disable "{name}"')
+    assert_that(text).contains("**Outside the check:**", "a here-document or a revert")
+    assert_that(text).contains("do not make this job a required check by itself")

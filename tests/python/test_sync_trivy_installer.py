@@ -12,6 +12,8 @@ from types import ModuleType
 import pytest
 from assertpy import assert_that
 
+BASH_UNDER_TEST = "scripts/ci/bootstrap/install-verified-trivy.sh.in"
+
 
 @pytest.fixture(name="generator")
 def installer_generator(load_script: Callable[[str], ModuleType]) -> ModuleType:
@@ -24,7 +26,7 @@ def scratch_root(generator: ModuleType, tmp_path: Path) -> Path:
     """Use synthetic central pins and the real template in an isolated tree."""
     bootstrap = tmp_path / "scripts/ci/bootstrap"
     bootstrap.mkdir(parents=True)
-    template = "scripts/ci/bootstrap/install-verified-trivy.sh.in"
+    template = BASH_UNDER_TEST
     (tmp_path / template).write_bytes((generator.ROOT / template).read_bytes())
     (tmp_path / "scripts/ci/versions.env").write_text(
         'DEFAULT_TRIVY_VERSION="9.8.7"\n'

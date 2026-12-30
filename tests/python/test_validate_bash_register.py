@@ -54,6 +54,19 @@ def fixture_run(
     return run
 
 
+def shell_check(root: Path) -> int:
+    """Return the exit code of the older shell check on a made-up tree."""
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "LC_ALL": "C",
+        "REPO_ROOT": str(root),
+        "ALLOWLIST_FILE": str(root / REGISTER),
+    }
+    argv = ["bash", str(SHELL_CHECK)]
+    done = subprocess.run(argv, env=env, capture_output=True, check=False)  # noqa: S603
+    return done.returncode
+
+
 def test_repository_passes(check: ModuleType) -> None:
     """Every Bash file in this repository is tested or listed as glue."""
     offences, _ = check.check(repo=ROOT, register=ROOT / REGISTER)
@@ -96,6 +109,14 @@ def test_tested_or_listed_bash_passes(
     [
         ({GLUE: ""}, GLUE, "untested-script"),
         ({"scripts/ci/lib/x.sh": ""}, "scripts/ci/lib/x.sh", "untested-script"),
+        ({"scripts/ci/x": "#!/bin/sh\n"}, "scripts/ci/x", "untested-script"),
+        ({"scripts/ci/x": "# MIT\n#!/bin/sh\n"}, "scripts/ci/x", "untested-script"),
+        ({"scripts/ci/x.zsh": ""}, "scripts/ci/x.zsh", "untested-script"),
+        (
+            {"scripts/ci/x.sh.in": "#!/bin/sh\n"},
+            "scripts/ci/x.sh.in",
+            "untested-script",
+        ),
         (
             {GLUE: "", BATS: "my-glue.sh glue.shell glue.sh.bak glue.sh.in"},
             GLUE,
@@ -187,6 +208,16 @@ def test_plain_forms_are_glue(check: ModuleType, line: str) -> None:
     assert_that(check.logic(f"{line}\n" * check.LIMIT)).is_empty()
 
 
+def test_bash_by_first_line_can_be_listed(
+    run: Callable[[Tree], tuple[int, str]],
+    tmp_path: Path,
+) -> None:
+    """An entry for glue that is not named ``.sh`` passes both checks."""
+    tree = {"scripts/ci/x": "#!/bin/sh\nmake\n", REGISTER: "x # runs one command\n"}
+    assert_that(run(tree)[0]).is_equal_to(0)
+    assert_that(shell_check(tmp_path)).is_equal_to(0)
+
+
 def test_messages_name_the_register_in_use(
     check: ModuleType,
     tmp_path: Path,
@@ -234,14 +265,4 @@ def test_check_fails_where_the_shell_check_fails(
 ) -> None:
     """Where the older shell check fails with good reason, this one fails too."""
     code, _ = run(tree)
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "LC_ALL": "C",
-        "REPO_ROOT": str(tmp_path),
-        "ALLOWLIST_FILE": str(tmp_path / REGISTER),
-    }
-    argv = ["bash", str(SHELL_CHECK)]
-    shell = subprocess.run(
-        argv, env=env, capture_output=True, check=False
-    )  # noqa: S603
-    assert_that([shell.returncode, code]).is_equal_to([1, 1])
+    assert_that([shell_check(tmp_path), code]).is_equal_to([1, 1])
