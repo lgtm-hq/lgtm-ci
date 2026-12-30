@@ -169,6 +169,34 @@ JaCoCo's own elements.
   only figure. A rate of exactly 0 or 1 is what tools write for no code and is no figure.
 - A total that holds a metric without the lines to check it is refused: a Cobertura or JaCoCo
   report of totals alone cannot be told from a damaged one.
+- Cobertura: a `<class>` inside a `<class>` is refused, because its lines could belong to either.
+
+### Where a real tool counts differently
+
+The readers are tried on real files of the tools below (`tests/fixtures/runners`), each with
+figures counted by hand. Where a tool counts differently from its own lines, exactly that
+difference is accepted and nothing else.
+
+| Tool                   | Format    | What the tool does                                                                         | What the reader does                                                                                       |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| cargo-llvm-cov         | LCOV      | counts a line in `LF` and `LH` once for every function it lies in: a closure's lines twice | the lines named are the figure; `LF` and `LH` may be larger, by no more hit lines than lines               |
+| cargo-llvm-cov, lcov 2 | LCOV      | names one function once for each test binary, each type it is used with, each alias        | counts functions by the line they begin on, where the record's `FNF` and `FNH` say so                      |
+| Istanbul               | LCOV      | counts two functions that begin on one line as two                                         | counts functions by name, where the record's counts say so                                                 |
+| cargo-llvm-cov         | LCOV      | does both in one record: two closures begin on one line, each with a name per test binary  | no count of names fits, so the record's count stands when it lies between the two; shards cannot be merged |
+| lcov 2                 | LCOV      | names functions by `FNL` and `FNA`                                                         | reads them like `FN` and `FNDA`                                                                            |
+| gcovr                  | Cobertura | names the DTD by its address in Cobertura's repository                                     | accepts that one address beside Cobertura's own, and never fetches it                                      |
+| coverlet               | Cobertura | cuts its rate to four decimals and writes the binary fraction, `0.5832999999999999`        | drops the digits past the fifteenth where the rate does not fit as written: 58.33                          |
+| gocover-cobertura      | Cobertura | counts every line a block of Go touches                                                    | reads lines; Go's own profile gives statements                                                             |
+| Go with `-coverpkg`    | profile   | names every block once for each package's tests                                            | a block named again is the same block                                                                      |
+| Kotlin with JaCoCo     | JaCoCo    | compiles a default argument into a method of its own                                       | counts it, as JaCoCo does                                                                                  |
+
+Nothing differs in the Cobertura reports of PHPUnit, Istanbul, SimpleCov and cargo-llvm-cov,
+the LCOV files of Deno, Dart and coverage.py, the aggregated JaCoCo report of Gradle, and
+coverage.py's combined parallel data with `# pragma: no cover`.
+
+- Two shards that name the functions of one source file in two ways, by line and by name, are
+  refused together.
+- Not tried on a real file: llvm-cov with branch coverage, and Flutter.
 
 <!-- End guidance -->
 

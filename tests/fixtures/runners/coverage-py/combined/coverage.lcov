@@ -1,0 +1,48 @@
+SF:sample_shapes.py
+DA:4,1
+DA:6,1
+DA:7,0
+DA:8,1
+DA:11,1
+DA:15,1
+DA:18,1
+DA:20,0
+LF:8
+LH:6
+FN:5,8,area
+FNDA:1,area
+FN:12,15,scale
+FNDA:1,scale
+FN:19,20,unused
+FNDA:0,unused
+FNF:3
+FNH:2
+BRDA:6,0,jump to line 7,0
+BRDA:6,0,jump to line 8,1
+BRF:2
+BRH:1
+end_of_record
+SF:sample_words.py
+DA:4,1
+DA:6,1
+DA:7,1
+DA:8,1
+DA:11,1
+DA:13,1
+DA:14,1
+DA:15,1
+LF:8
+LH:8
+FN:5,8,shout
+FNDA:1,shout
+FN:12,16,first
+FNDA:1,first
+FNF:2
+FNH:2
+BRDA:6,0,jump to line 7,1
+BRDA:6,0,jump to line 8,0
+BRDA:14,0,jump to line 13,1
+BRDA:14,0,jump to line 15,1
+BRF:4
+BRH:3
+end_of_record

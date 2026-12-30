@@ -1,0 +1,14 @@
+..                                                                       [100%]
+2 passed in 0.01s
+..                                                                       [100%]
+2 passed in 0.01s
+Combined 2 files
+Wrote JSON report to /work/out/combined/coverage.json
+Wrote XML report to /work/out/combined/coverage.xml
+Wrote LCOV report to /work/out/combined/coverage.lcov
+Name               Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------
+sample_shapes.py       8      2      2      1    70%   7, 20
+sample_words.py        8      0      4      1    92%   6->8
+--------------------------------------------------------------
+TOTAL                 16      2      6      2    82%

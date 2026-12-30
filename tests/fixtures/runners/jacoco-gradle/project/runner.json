@@ -1,0 +1,10 @@
+{
+  "image": "docker.io/library/gradle:9-jdk21@sha256:19299915aea1616dbc8d366516f60ca5f7c0d6f150b36146c9ba00bb801e2ed2",
+  "setup": "export GRADLE_USER_HOME=/tmp/gradle && gradle --console=plain --quiet testClasses",
+  "versions": "export GRADLE_USER_HOME=/tmp/gradle && gradle --version | grep -E '^(Gradle|Kotlin|Launcher JVM)' | tr -s ' '",
+  "each": "export GRADLE_USER_HOME=/tmp/gradle; run_gradle() { gradle --console=plain clean \"$@\"; }",
+  "cases": {
+    "aggregated": "run_gradle testCodeCoverageReport && cp build/reports/jacoco/testCodeCoverageReport/testCodeCoverageReport.xml \"$OUT/jacoco.xml\"",
+    "kotlin": "run_gradle :words:test :words:jacocoTestReport && cp words/build/reports/jacoco/test/jacocoTestReport.xml \"$OUT/jacoco.xml\""
+  }
+}

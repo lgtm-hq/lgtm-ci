@@ -1,0 +1,8 @@
+{
+  "terminal": ["WordsTest > shouts() PASSED", "WordsTest > sums() PASSED", "BUILD SUCCESSFUL"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": false,
+  "coverage": { "lines": [5, 7], "branches": [2, 4], "functions": [3, 4], "instructions": [35, 41] },
+  "note": "Gradle prints no coverage, and its time is that of the whole build. The report is that of the Kotlin module alone. Counted in project/words/src/main/kotlin/sample/Words.kt: 7 lines, of which the else of the when and unused are not run; the check for a mark and the when have two branches each, one taken of each. Kotlin compiles the default argument of shout into a method of its own, so there are 4 methods, and unused is the one not called. The 41 bytecode instructions cannot be counted in the source and are read from the counters in jacoco.xml."
+}

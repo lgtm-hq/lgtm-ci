@@ -1,0 +1,9 @@
+{
+  "versions": "Gradle 9.9.4\nKotlin: 2.4.21\nLauncher JVM: 21.0.13.1 (Eclipse Adoptium 21.0.13.1+2-LTS)",
+  "command": "run_gradle :words:test :words:jacocoTestReport && cp words/build/reports/jacoco/test/jacocoTestReport.xml \"$OUT/jacoco.xml\"",
+  "exit_code": 0,
+  "files": {
+    "jacoco.xml": "8e30abcfc4eee039a68410e2a7f6bab95920b8d650b0f2785a05c6eded6f9a36",
+    "terminal.txt": "57422b42a0ceec52c556e106487dedaae97c35dee1cc3299959d7ba425246d62"
+  }
+}

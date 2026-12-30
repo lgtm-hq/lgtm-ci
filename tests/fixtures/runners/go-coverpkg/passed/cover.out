@@ -1,0 +1,15 @@
+mode: set
+example.com/multi/calc/calc.go:8.2,9.1 1 0
+example.com/multi/calc/calc.go:13.2,13.16 1 1
+example.com/multi/calc/calc.go:14.3,15.1 1 0
+example.com/multi/calc/calc.go:16.2,16.26 1 1
+example.com/multi/calc/calc.go:21.2,22.1 1 0
+example.com/multi/text/text.go:12.2,13.1 1 0
+example.com/multi/text/text.go:17.2,18.1 1 0
+example.com/multi/calc/calc.go:8.2,9.1 1 1
+example.com/multi/calc/calc.go:13.2,13.16 1 0
+example.com/multi/calc/calc.go:14.3,15.1 1 0
+example.com/multi/calc/calc.go:16.2,16.26 1 0
+example.com/multi/calc/calc.go:21.2,22.1 1 0
+example.com/multi/text/text.go:12.2,13.1 1 1
+example.com/multi/text/text.go:17.2,18.1 1 0

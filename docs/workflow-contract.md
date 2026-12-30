@@ -224,6 +224,8 @@ steps:
 
 ### [What a coverage file says twice](contract/results-v2-readers.md#what-a-coverage-file-says-twice)
 
+### [Where a real tool counts differently](contract/results-v2-readers.md#where-a-real-tool-counts-differently)
+
 ## [Related docs](contract/related.md)
 
 ## [Release failure reporting](contract/release-reporting.md)
