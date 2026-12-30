@@ -251,8 +251,8 @@ def _wrong_rows(told: Told, report: str, box: str, *, whole: bool) -> Iterator[s
             yield from _wrong_words(jobs[name], name, row, report, whole=whole)
         counts = found[name].tests.counts if name in found else None
         for key, label in CELLS.items():
-            want = None if counts is None else str(getattr(counts, key))
-            if (row.get(label) or None) != want:
+            want = getattr(counts, key, None)
+            if (row.get(label) or None) != (None if want is None else str(want)):
                 yield f"{name}: {label} is {row.get(label)}, not {want}"
     if seen != told.names if whole else set(seen) - set(told.names):
         yield f"rows for {seen}, the jobs are {told.names}"

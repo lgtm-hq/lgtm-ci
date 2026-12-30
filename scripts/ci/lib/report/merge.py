@@ -9,7 +9,7 @@ not report stays visible. The order in which records arrive never matters.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import MISSING, dataclass, fields, replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 
@@ -217,7 +217,7 @@ def _tests(jobs: Jobs) -> Tests:
         if states <= {TestsState.MISSING, TestsState.UNREADABLE}:
             state = max(states, key=[TestsState.MISSING, TestsState.UNREADABLE].index)
     plans = [part.plan for part in tests if part.plan]
-    counts = _add(counted, whole=reason is None) if counted else None
+    counts = Counts.added(counted, whole=reason is None) if counted else None
     choice = _one(
         "flaky-tests",
         {part.flaky_tests.choice if part.flaky_tests else None for part in tests},
@@ -242,17 +242,6 @@ def _tests(jobs: Jobs) -> Tests:
         unreported=Tests.gaps(tests),
         **{kind: _named(tests, kind) for kind in NAMED},
     )
-
-
-def _add(counted: list[Counts], *, whole: bool) -> Counts:
-    """Add counts. None of an outcome is known only when every shard says so."""
-    sums: dict[str, Any] = {}
-    for item in fields(Counts):
-        values = [getattr(counts, item.name) for counts in counted]
-        total = sum(value or 0 for value in values)
-        known = item.default is MISSING or (whole and None not in values)
-        sums[item.name] = total if total or known else None
-    return replace(Counts(passed=0, failed=0, skipped=0), **sums)
 
 
 def _named(parts: list[Tests], kind: str) -> Named | None:

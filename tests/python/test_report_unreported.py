@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ import report_run as run
 from assertpy import assert_that
 from report import declare, limits, merge, readers
 from report import render as renderer
-from report.view import line_up
+from report.view import Entry, line_up
 
 KINDS = declare.Unreported
 
@@ -42,7 +43,7 @@ def test_the_report_says_it_and_names_the_better_source(tmp_path: Path) -> None:
 @pytest.mark.parametrize("kind", KINDS)
 def test_only_what_changes_the_reading_stands_beside_the_result(kind: Any) -> None:
     """With some gaps "passed" means less than it says; the others are details."""
-    tests = sample.replace(sample.counted(3), unreported=(kind,))
+    tests = limits.without_unknown(sample.counted(3), (kind,))
     report = renderer.render(line_up([sample.record(tests)]))
     box, _, more = report.partition("🔎 Details")
     words = f"sample does not say {limits.SAID[kind]}"
@@ -134,9 +135,54 @@ def test_an_exit_code_tells_whether_an_error_was_not_caught(
     assert_that(report_rules.faults(report)).is_empty()
 
 
+def test_what_nobody_knows_is_not_0(tmp_path: Path) -> None:
+    """No count, no column and no total for skipped tests; v1 has its 0 as today."""
+    workflow = run.Workflow(tmp_path)
+    case = run.samples.RUNNERS / "nextest" / "failed"
+    record = workflow.write_case(case, RESULTS_OUTPUT="v1.json")
+    assert_that(record.tests.counts.skipped).is_none()
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("| ✅ Passed | ❌ Failed | 🧮 Counted |", "| 3 |")
+    assert_that(report).does_not_contain("⏭️ Skipped")
+    assert_that(report).does_not_contain("🧮 Total")
+    old = json.loads((tmp_path / "v1.json").read_text("utf-8"))
+    assert_that(old["counts"]).contains_entry({"skipped": 0}, {"total": 3})
+
+
+def test_a_record_cannot_hold_an_untrue_0() -> None:
+    """The model refuses it, whoever writes the record."""
+    for gap, count in ((KINDS.SKIPPED, {}), (KINDS.FLAKY, {"flaky": 0})):
+        with pytest.raises(ValueError, match="nobody knows that it is 0"):
+            sample.replace(sample.counted(3, **count), unreported=(gap,))
+
+
+def test_no_real_run_has_a_0_its_tool_does_not_tell(tmp_path: Path) -> None:
+    """Every case of the collection, in JUnit XML and in the tool's own format."""
+    checked = 0
+    for path in run.samples.result_files():
+        tool, state = path.parent.parent.name, path.parent.name
+        workflow = run.Workflow(tmp_path, TOOL=tool)
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+        form = str(run.samples.form(path.name))
+        more = {"TESTS_FORMAT": form, "TESTS_FILES": path.name, "TESTS_ROOT": "/work"}
+        code = str(run.truth(path.parent)["exit_code"])
+        record = workflow.write(f"{tool}-{state}", EXIT_CODE=code, **more)
+        report = render_one(record)
+        assert_that(report_rules.untold_zeros(report, record)).is_empty()
+        assert_that(report_rules.faults(report)).is_empty()
+        checked += bool(record.tests.unreported)
+    assert_that(checked).is_greater_than(10)
+
+
+def render_one(record: Any) -> str:
+    """Return the report of one job."""
+    entry = Entry(record=record, name="job")
+    return str(renderer.render([entry], repository="https://github.com/o/r"))
+
+
 def test_shards_and_a_matrix_keep_it() -> None:
     """One shard that leaves something out is enough; a matrix counts its jobs."""
-    tests = sample.replace(sample.counted(3), unreported=(KINDS.SKIPPED,))
+    tests = limits.without_unknown(sample.counted(3), (KINDS.SKIPPED,))
     names = ("1", "2")
     parts = [
         sample.leg("1", names, tests, group="shards"),

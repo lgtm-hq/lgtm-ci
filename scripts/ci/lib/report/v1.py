@@ -33,7 +33,8 @@ def to_v1(record: Record) -> str:
         # as passed; when flaky tests block, the status says failed.
         counts["passed"] = tests.counts.passed + (tests.counts.flaky or 0)
         counts["failed"] += tests.counts.failed
-        counts["skipped"] = tests.counts.skipped
+        # v1 cannot say that a number is not known; it has 0, as it always had.
+        counts["skipped"] = tests.counts.skipped or 0
         counts["total"] += tests.counts.total
         for name, count in (
             ("xfailed", tests.counts.expected_failures),

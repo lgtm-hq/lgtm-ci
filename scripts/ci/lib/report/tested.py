@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
-from typing import Annotated
+from typing import Annotated, Any
 
 from . import figures
 from .declare import (
@@ -29,7 +29,9 @@ class Counts:
 
     passed: Annotated[int, Say("Passed at the first attempt", max=MAX_COUNT)]
     failed: Annotated[int, Say("Failed", max=MAX_COUNT)]
-    skipped: Annotated[int, Say("Skipped", max=MAX_COUNT)]
+    skipped: Annotated[
+        int | None, Say("Skipped; absent when the file does not tell", max=MAX_COUNT)
+    ] = None
     flaky: Annotated[int | None, Say("Passed on a retry", max=MAX_COUNT)] = None
     expected_failures: Annotated[
         int | None, Say("Failed as declared", max=MAX_COUNT)
@@ -43,8 +45,24 @@ class Counts:
 
     @property
     def total(self) -> int:
-        """Return the number of tests."""
+        """Return the number of tests that were counted."""
         return sum(getattr(self, item.name) or 0 for item in fields(self))
+
+    @classmethod
+    def added(cls, parts: Sequence[Counts], *, whole: bool) -> Counts:
+        """Add the counts of shards.
+
+        A number one of them does not know is not known. That none had an outcome is
+        known only when every shard gave its ``whole`` result; how many passed, failed
+        and were skipped is a sum of what has arrived.
+        """
+        sums: dict[str, Any] = {}
+        for item in fields(cls):
+            found = [getattr(counts, item.name) for counts in parts]
+            total = sum(value or 0 for value in found)
+            known = whole or item.name in ("passed", "failed", "skipped")
+            sums[item.name] = total if total or (known and None not in found) else None
+        return cls(**sums)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -212,6 +230,9 @@ class Tests(Counted):
             len(set(self.unreported)) < len(self.unreported),
             "unreported names something twice",
         )
+        for gap in self.unreported:
+            count = getattr(counts, gap.value.replace("-", "_"), None)
+            refuse(count == 0, f"{gap} is not reported, so nobody knows that it is 0")
         rule, flaky = self.flaky_tests, counts.flaky if counts else None
         refuse(
             rule is not None

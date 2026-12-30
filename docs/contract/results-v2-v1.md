@@ -62,6 +62,9 @@ The numbers:
 - **Tiny percentages.** coverage.py writes them with an exponent, which today's
   reader refuses as unreadable. v1 has plain digits.
 
+Unchanged is that v1 has 0 where the number of skipped tests is not known, as with
+nextest: it has no way to say so. [The record](results-v2.md) does.
+
 Unchanged is that shell coverage is a whole number in v1: an exact half goes to
 the even neighbour for one job and up for merged shards.
 

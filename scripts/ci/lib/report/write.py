@@ -111,7 +111,7 @@ def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> T
     rule = FlakyRule(choice=choice, verdict=judge_flaky(choice, flaky))
     code = got.exit_code if exit_code is None else exit_code
     gaps = limits.of(_tool(given, got).name, form, got.tests, code)
-    return replace(got.tests, flaky_tests=rule, unreported=gaps)
+    return replace(limits.without_unknown(got.tests, gaps), flaky_tests=rule)
 
 
 STOPPED = "the run was stopped before it ended"

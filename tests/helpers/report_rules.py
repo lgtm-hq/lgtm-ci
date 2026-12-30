@@ -31,6 +31,15 @@ RUNNER = re.compile(
     r"(?<![\w.])(?:/(?:home|Users|root|private|tmp|__w|var/folders|opt/hostedtoolcache)/"
     r"|[A-Za-z]:\\{1,2}a\\)[^\s\"'`<|]*"
 )
+#: What a tool may not tell: its count in the record and its column in a report.
+GAPS = {
+    "skipped": ("skipped", "⏭️ Skipped"),
+    "flaky": ("flaky", "🔁 Passed on a retry"),
+    "expected-failures": ("expected_failures", "☑️ Expected failures"),
+    "unexpected-passes": ("unexpected_passes", "❗ Expected to fail, passed"),
+    "load-errors": ("", "💥 Errors outside a test"),
+    "uncaught-errors": ("", "💥 Errors outside a test"),
+}
 EMPTY = {"", "-", "–", "—", "n/a", "N/A", "None", "null"}
 
 
@@ -114,12 +123,16 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
         cells = dict(zip(head, row, strict=True))
         if cells.get("Covered"):
             found += _coverage(cells)
-        if "🧮 Total" in cells:
+        for sign in ("🧮 Total", "🧮 Counted"):
+            if sign not in cells:
+                continue
             names = list(cells)
-            parts = names[: names.index("🧮 Total")]
+            parts = names[: names.index(sign)]
             total = sum(int(cells[name].strip("*")) for name in parts)
-            if total != int(cells["🧮 Total"]):
+            if total != int(cells[sign]):
                 found.append(f"the counts do not add up: {row}")
+            if (sign == "🧮 Total") is not ("⏭️ Skipped" in parts):
+                found.append(f"{sign}, but the skipped tests say otherwise: {parts}")
     return found
 
 
@@ -186,6 +199,21 @@ def numbers(record: Any) -> set[str]:
     reasons = Counter(test.reason for test in skipped.tests) if skipped else {}
     known |= {str(number) for number in reasons.values()}
     return known
+
+
+def untold_zeros(report: str, record: Any) -> list[str]:
+    """Return every 0 for something the record says its tool does not tell."""
+    counts = record.tests.counts
+    found = []
+    for gap in record.tests.unreported:
+        name, label = GAPS.get(str(gap), ("", ""))
+        if name and getattr(counts, name, None) == 0:
+            found.append(f"the record counts 0 for {gap}")
+        for head, rows in tables(report):
+            place = head.index(label) if label in head else None
+            if place is not None and any(row[place].strip("*") == "0" for row in rows):
+                found.append(f"the report shows 0 under {label}")
+    return found
 
 
 def strange_numbers(report: str, records: Sequence[Any], jobs: int) -> list[str]:

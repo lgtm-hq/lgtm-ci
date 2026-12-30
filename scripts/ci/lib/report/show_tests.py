@@ -87,6 +87,7 @@ def _columns(view: View, align: str) -> dict[str, tuple[str, str]]:
         "result": ("Result", LEFT),
         **{key: (label, align) for key, label in COUNTS.items()},
         "total": ("🧮 Total", align),
+        "counted": ("🧮 Counted", align),
         "outside": ("💥 Errors outside a test", align),
         **{key: (label, align) for key, label in DURATIONS.values()},
         "links": ("", LEFT),
@@ -155,11 +156,13 @@ def _counts(record: Record, *, alone: bool) -> dict[str, Safe]:
         strong = "failed" if counts.failed else "passed"
         for key in COUNTS:
             count = getattr(counts, key)
-            if key in ALWAYS or (alone and count):
+            if (key in ALWAYS and count is not None) or (alone and count):
                 cell = Safe(str(count))
                 row[key] = bold(cell) if alone and count and key == strong else cell
         if alone:
-            row["total"] = Safe(str(counts.total))
+            # Without the skipped tests it is no total of the run.
+            whole = "total" if counts.skipped is not None else "counted"
+            row[whole] = Safe(str(counts.total))
     if alone and errors and errors.number:
         row["outside"] = bold(Safe(str(errors.number)))
     timing = record.timing

@@ -517,6 +517,11 @@ def all_tests() -> dict[str, Any]:
         for some in (gaps[:1], gaps, (declare.Unreported.FLAKY,), QUIET):
             name = f"good, {failed} failed, {choice}, unsaid {len(some)} {some[0]}"
             found[name] = replace(silent, unreported=some)
+        # The tool does not tell skipped tests, so their number is not known.
+        name = f"good, {failed} failed, {choice}, skipped unknown"
+        found[name] = replace(
+            silent, counts=replace(silent.counts, skipped=None), unreported=gaps[:1]
+        )
     partial = found["good, 5 failed, None flaky, None"]
     found["partial, failed"] = replace(
         partial, state=declare.TestsState.PARTIAL, reason="why"

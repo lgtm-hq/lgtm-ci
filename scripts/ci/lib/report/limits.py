@@ -10,10 +10,10 @@ format that is not in it adds nothing: what nobody has seen is not guessed.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .declare import TestsState, Unreported
-from .tested import Tests
+from .tested import Counts, Tests
 
 # How each is said after "XCTest does not say".
 SAID = {
@@ -170,7 +170,7 @@ def of(
     if tests.state not in (TestsState.COUNTED, TestsState.PARTIAL):
         return ()
     counts = tests.counts
-    skipped = counts.skipped if counts else 0
+    skipped = (counts.skipped if counts else None) or 0
     told = {
         Unreported.SKIPPED: bool(skipped),
         Unreported.SKIPPED_NAMES: not skipped,
@@ -185,6 +185,16 @@ def of(
         if tool.casefold() in limit.tools and form in limit.forms
     }
     return tuple(kind for kind in Unreported if kind in found and not told[kind])
+
+
+def without_unknown(tests: Tests, gaps: tuple[Unreported, ...]) -> Tests:
+    """Return the tests with their gaps, and no 0 for what the file does not tell."""
+    names = [gap.value.replace("-", "_") for gap in gaps]
+    counts = tests.counts
+    if counts is not None:
+        zeros = [name for name in names if getattr(counts, name, None) == 0]
+        counts = Counts(**{**counts.__dict__, **dict.fromkeys(zeros)})
+    return replace(tests, counts=counts, unreported=gaps)
 
 
 def beside(kinds: Iterable[Unreported], exit_code: int | None) -> list[Unreported]:
