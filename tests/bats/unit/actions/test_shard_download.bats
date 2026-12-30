@@ -47,7 +47,9 @@ _extract_shard() {
 	local dest="$1" index="$2" total="$3" file hits
 	mkdir -p "$dest"
 	if [[ "$index" -eq 0 ]]; then file="a.sh" hits=1; else file="b.sh" hits=0; fi
-	printf '<coverage lines-valid="2"><class filename="%s"><lines>' "$file" >"$dest/cov.xml"
+	printf '<coverage line-rate="%s" branch-rate="1.0" lines-covered="%s" lines-valid="2">' \
+		"$hits" "$((hits * 2))" >"$dest/cov.xml"
+	printf '<class filename="%s"><lines>' "$file" >>"$dest/cov.xml"
 	printf '<line number="1" hits="%s"/><line number="2" hits="%s"/>' "$hits" "$hits" >>"$dest/cov.xml"
 	printf '</lines></class></coverage>\n' >>"$dest/cov.xml"
 	printf '{"schema":"lgtm-ci.shard-complete.v1","shard_index":%s,"shard_total":%s,' \

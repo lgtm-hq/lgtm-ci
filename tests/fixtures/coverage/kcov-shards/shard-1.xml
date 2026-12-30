@@ -1,0 +1,72 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>
+<coverage line-rate="0.532" lines-covered="25" lines-valid="47" branch-rate="1.0" branches-covered="0" branches-valid="0" complexity="1.0" version="1.9" timestamp="1798585807">
+	<sources>
+		<source>/home/runner/work/lgtm-ci/lgtm-ci/</source>
+	</sources>
+	<packages>
+		<package name="bats" line-rate="0.532" lines-covered="25" lines-valid="47" branch-rate="1.0" complexity="1.0">
+			<classes>
+				<class name="tags_sh__8689" filename="scripts/ci/lib/ghcr/tags.sh" branch-rate="1.0" complexity="1.0" line-rate="0.789">
+					<lines>
+						<line number="9" hits="16"/>
+						<line number="10" hits="28"/>
+						<line number="12" hits="28"/>
+						<line number="17" hits="28"/>
+						<line number="23" hits="7"/>
+						<line number="24" hits="7"/>
+						<line number="26" hits="14"/>
+						<line number="27" hits="9"/>
+						<line number="29" hits="0"/>
+						<line number="32" hits="0"/>
+						<line number="35" hits="5"/>
+						<line number="44" hits="7"/>
+						<line number="45" hits="7"/>
+						<line number="47" hits="14"/>
+						<line number="48" hits="8"/>
+						<line number="50" hits="0"/>
+						<line number="53" hits="0"/>
+						<line number="56" hits="6"/>
+						<line number="59" hits="14"/>
+					</lines>
+				</class>
+				<class name="version_sh__8690" filename="scripts/ci/lib/cargo/version.sh" branch-rate="1.0" complexity="1.0" line-rate="0.500">
+					<lines>
+						<line number="9" hits="4"/>
+						<line number="10" hits="8"/>
+						<line number="15" hits="3"/>
+						<line number="17" hits="3"/>
+						<line number="18" hits="0"/>
+						<line number="21" hits="3"/>
+						<line number="23" hits="0"/>
+						<line number="24" hits="0"/>
+						<line number="25" hits="0"/>
+						<line number="26" hits="0"/>
+					</lines>
+				</class>
+				<class name="summary_sh__8714" filename="scripts/ci/lib/github/summary.sh" branch-rate="1.0" complexity="1.0" line-rate="0.278">
+					<lines>
+						<line number="10" hits="286"/>
+						<line number="11" hits="528"/>
+						<line number="20" hits="196"/>
+						<line number="21" hits="196"/>
+						<line number="29" hits="0"/>
+						<line number="30" hits="0"/>
+						<line number="33" hits="0"/>
+						<line number="34" hits="0"/>
+						<line number="35" hits="0"/>
+						<line number="36" hits="0"/>
+						<line number="37" hits="0"/>
+						<line number="39" hits="0"/>
+						<line number="40" hits="0"/>
+						<line number="47" hits="0"/>
+						<line number="48" hits="0"/>
+						<line number="49" hits="0"/>
+						<line number="50" hits="0"/>
+						<line number="58" hits="264"/>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>
