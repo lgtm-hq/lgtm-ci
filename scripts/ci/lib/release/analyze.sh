@@ -13,32 +13,27 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=./conventional.sh
 source "$SCRIPT_DIR/conventional.sh"
 
+# Inspect the actual read, including inside command substitutions (#2148).
+release_git_log() {
+	git log "$@" 2>/dev/null || {
+		echo "Could not read the commits with git log. Check that the checkout has the full history (fetch-depth: 0)." >&2
+		return 1
+	}
+}
+
 # Analyze commits between two refs to determine version bump
 # Usage: analyze_commits_for_bump "v1.0.0" "HEAD"
 # Returns: major, minor, patch, or none
-# Note: Returns "none" for invalid refs (indistinguishable from no releasable commits)
 analyze_commits_for_bump() {
 	local from_ref="${1:-}"
 	local to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - return "none" for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "none"
-		return 0
-	fi
-
-	local bump="none"
 	local has_breaking=false
 	local has_feat=false
 	local has_fix=false
 
-	# Get commit range
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
+	local commits
+	commits=$(release_git_log --oneline "${from_ref:+${from_ref}..}${to_ref}" --) || return 1
 
 	# Analyze each commit
 	while IFS= read -r commit_line; do
@@ -49,7 +44,7 @@ analyze_commits_for_bump() {
 
 		# Check for breaking changes (full commit message)
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(release_git_log -1 --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			has_breaking=true
@@ -71,7 +66,7 @@ analyze_commits_for_bump() {
 				has_fix=true
 			fi
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	# Determine final bump
 	if $has_breaking; then
@@ -93,27 +88,12 @@ readonly FIELD_SEP=$'\x1F'
 # Output: Sections separated by markers for changelog generation
 # Fields are delimited by ASCII unit separator (0x1F) to handle | in descriptions
 # Note: Empty sections will have only the marker with no commits between them
-# Note: Returns empty sections for invalid refs
 get_commits_by_type() {
 	local from_ref="${1:-}"
 	local to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - output empty sections for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "### BREAKING"
-		echo "### FEATURES"
-		echo "### FIXES"
-		echo "### DOCS"
-		echo "### OTHER"
-		return 0
-	fi
-
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
+	local commits
+	commits=$(release_git_log --oneline "${from_ref:+${from_ref}..}${to_ref}" --) || return 1
 
 	# Arrays for different types
 	local -a breaking_commits=()
@@ -130,7 +110,7 @@ get_commits_by_type() {
 
 		# Get full commit for breaking change detection
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(release_git_log -1 --format='%B' "$sha" --) || return 1
 
 		local is_breaking=false
 		if is_breaking_change "$full_message"; then
@@ -168,7 +148,7 @@ get_commits_by_type() {
 				other_commits+=("${sha}${FIELD_SEP}other${FIELD_SEP}${FIELD_SEP}${subject}")
 			fi
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	# Output as simple format (one commit per line, sections separated by markers)
 	# Use length check to avoid unbound variable with set -u on empty arrays
@@ -186,27 +166,12 @@ get_commits_by_type() {
 
 # Count commits by type between refs
 # Usage: count_commits_by_type "v1.0.0" "HEAD"
-# Note: Returns all zeros for invalid refs
 count_commits_by_type() {
 	local from_ref="${1:-}"
 	local to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - output zeros for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "breaking=0"
-		echo "features=0"
-		echo "fixes=0"
-		echo "docs=0"
-		echo "other=0"
-		return 0
-	fi
-
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
+	local commits
+	commits=$(release_git_log --oneline "${from_ref:+${from_ref}..}${to_ref}" --) || return 1
 
 	local breaking=0
 	local feat=0
@@ -221,7 +186,7 @@ count_commits_by_type() {
 		local subject="${commit_line#* }"
 
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(release_git_log -1 --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			breaking=$((breaking + 1))
@@ -238,7 +203,7 @@ count_commits_by_type() {
 		else
 			other=$((other + 1))
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	echo "breaking=$breaking"
 	echo "features=$feat"
@@ -254,7 +219,7 @@ has_releasable_commits() {
 	local to_ref="${2:-HEAD}"
 
 	local bump
-	bump=$(analyze_commits_for_bump "$from_ref" "$to_ref")
+	bump=$(analyze_commits_for_bump "$from_ref" "$to_ref") || return 2
 
 	[[ "$bump" != "none" ]]
 }

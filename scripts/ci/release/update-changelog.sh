@@ -113,8 +113,7 @@ TAG_BASE="HEAD"
 if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
 	TAG_BASE="HEAD^"
 fi
-PREV_TAG=$(latest_stable_tag "$TAG_BASE" "$TAG_PREFIX") || true
-PREV_TAG="${PREV_TAG:-}"
+PREV_TAG=$(latest_stable_tag "$TAG_BASE" "$TAG_PREFIX")
 
 # Build the new comparison links
 if [[ -n "$PREV_TAG" ]]; then

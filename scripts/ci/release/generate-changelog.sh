@@ -55,8 +55,7 @@ if [[ -z "$FROM_REF" ]]; then
 	# (v1.2.3a1, v1.2.3rc1) is the checkpoint, and the version PR's changelog
 	# then covers only the commits since it and silently drops the rest
 	# (#1012).
-	FROM_REF=$(latest_stable_tag HEAD "$TAG_PREFIX") || true
-	FROM_REF="${FROM_REF:-}"
+	FROM_REF=$(latest_stable_tag HEAD "$TAG_PREFIX")
 fi
 
 log_info "Generating changelog from '${FROM_REF:-beginning}' to '$TO_REF'"

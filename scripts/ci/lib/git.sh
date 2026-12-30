@@ -87,9 +87,7 @@ get_latest_reachable_tag() {
 	local prefix="${pattern%%[*?[]*}"
 	local prefix_re
 	prefix_re="$(printf '%s' "$prefix" | sed -e 's/[][\\.^$*+?(){}|/]/\\&/g')"
-	git tag -l "$pattern" --sort=-v:refname --merged HEAD 2>/dev/null |
-		grep -E "^${prefix_re}[0-9]+\.[0-9]+\.[0-9]+$" |
-		head -1
+	latest_stable_tag HEAD "$prefix_re" "$pattern"
 }
 
 # Get the highest stable semver tag reachable from a ref (default HEAD),
@@ -100,9 +98,17 @@ get_latest_reachable_tag() {
 latest_stable_tag() {
 	local merged="${1:-HEAD}"
 	local prefix="${2-v?}"
-	git tag --merged "$merged" --sort=-v:refname 2>/dev/null |
-		grep -E "^${prefix}[0-9]+\.[0-9]+\.[0-9]+$" |
-		head -n1
+	local tags tag re="^${prefix}[0-9]+\.[0-9]+\.[0-9]+$"
+	tags=$(git tag --merged "$merged" --sort=-v:refname --list "${3:-*}" 2>/dev/null) || {
+		echo "Could not list release tags with git tag --merged." >&2
+		return 1
+	}
+	while IFS= read -r tag; do
+		if [[ "$tag" =~ $re ]]; then
+			printf '%s\n' "$tag"
+			return 0
+		fi
+	done <<<"$tags"
 }
 
 # Check if a tag exists

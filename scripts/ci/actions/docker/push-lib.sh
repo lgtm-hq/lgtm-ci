@@ -9,15 +9,13 @@ valid_manifest_digest() {
 	[[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
 }
 
-# Both steps must select the same first nonblank tag.
+# Keep the original order and inspect each tag once. Validate the whole
+# list before the first push so an invalid later tag cannot strand an image.
 push_tags() {
-	local tag
-	while IFS= read -r tag; do
-		tag="${tag#"${tag%%[![:space:]]*}"}"
-		tag="${tag%"${tag##*[![:space:]]}"}"
-		[[ -n "$tag" ]] || continue
-		printf '%s\n' "$tag"
-	done < <(printf '%s\n' "$1" | tr ',' '\n')
+	printf '%s\n' "$1" | tr ',' '\n' | awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		/^[-]|[@?]/ { exit 1 }
+		length && !seen[$0]++' || die "Invalid image tag"
 }
 
 # The tag and the repository of an image reference. A colon before the last

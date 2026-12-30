@@ -79,8 +79,7 @@ determine_next_version() {
 
 	# Get latest semver tag (skip floating tags like v0, v1)
 	local latest_tag
-	latest_tag=$(latest_stable_tag HEAD) || true
-	latest_tag="${latest_tag:-}"
+	latest_tag=$(latest_stable_tag HEAD) || return 2
 
 	# Get current version
 	local current_version
@@ -93,7 +92,7 @@ determine_next_version() {
 
 	# Analyze commits for bump type
 	local bump_type
-	bump_type=$(analyze_commits_for_bump "$latest_tag" "HEAD")
+	bump_type=$(analyze_commits_for_bump "$latest_tag" "HEAD") || return 2
 
 	if [[ "$bump_type" == "none" ]]; then
 		echo ""
@@ -124,12 +123,11 @@ create_release() {
 
 	# Get latest semver tag for changelog (skip floating tags)
 	local latest_tag
-	latest_tag=$(latest_stable_tag HEAD) || true
-	latest_tag="${latest_tag:-}"
+	latest_tag=$(latest_stable_tag HEAD) || return 2
 
 	# Generate changelog
 	local changelog
-	changelog=$(generate_changelog "$latest_tag" "HEAD" "$clean_version")
+	changelog=$(generate_changelog "$latest_tag" "HEAD" "$clean_version") || return 2
 
 	# Create annotated tag
 	git tag -a "$tag_name" -m "Release ${tag_name}"$'\n\n'"${changelog}"
@@ -151,8 +149,7 @@ should_release() {
 
 	if [[ -z "$from_ref" ]]; then
 		# Find latest semver tag (skip floating tags like v0, v1)
-		from_ref=$(latest_stable_tag HEAD) || true
-		from_ref="${from_ref:-}"
+		from_ref=$(latest_stable_tag HEAD) || return 2
 	fi
 
 	has_releasable_commits "$from_ref" "HEAD"
@@ -162,18 +159,17 @@ should_release() {
 # Usage: get_release_summary
 get_release_summary() {
 	local latest_tag
-	latest_tag=$(latest_stable_tag HEAD) || true
-	latest_tag="${latest_tag:-}"
+	latest_tag=$(latest_stable_tag HEAD) || return 2
 
 	echo "Latest tag: ${latest_tag:-none}"
 
 	local bump
-	bump=$(analyze_commits_for_bump "$latest_tag" "HEAD")
+	bump=$(analyze_commits_for_bump "$latest_tag" "HEAD") || return 2
 	echo "Bump type: $bump"
 
 	if [[ "$bump" != "none" ]]; then
 		local next
-		next=$(determine_next_version)
+		next=$(determine_next_version) || return 2
 		echo "Next version: $next"
 	fi
 

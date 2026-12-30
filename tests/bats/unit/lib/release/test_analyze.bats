@@ -74,10 +74,10 @@ BREAKING CHANGE: old API removed")
 	assert_output "none"
 }
 
-@test "analyze_commits_for_bump: returns none for invalid from_ref" {
+@test "analyze_commits_for_bump: rejects an invalid range" {
 	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && analyze_commits_for_bump \"nonexistent-tag\" \"HEAD\""
-	assert_success
-	assert_output "none"
+	assert_failure
+	assert_output --partial "git log"
 }
 
 @test "analyze_commits_for_bump: major takes priority over minor and patch" {
@@ -131,11 +131,10 @@ BREAKING CHANGE: old API removed")
 	assert_output --partial "update api docs"
 }
 
-@test "get_commits_by_type: returns empty sections for invalid ref" {
+@test "get_commits_by_type: rejects an invalid range" {
 	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && get_commits_by_type \"nonexistent\" \"HEAD\""
-	assert_success
-	assert_output --partial "### BREAKING"
-	assert_output --partial "### FEATURES"
+	assert_failure
+	assert_output --partial "git log"
 }
 
 @test "get_commits_by_type: categorizes non-conventional commits as other" {
@@ -184,14 +183,10 @@ BREAKING CHANGE: old API removed")
 	assert_line "docs=1"
 }
 
-@test "count_commits_by_type: returns zeros for invalid ref" {
+@test "count_commits_by_type: rejects an invalid range" {
 	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && count_commits_by_type \"nonexistent\" \"HEAD\""
-	assert_success
-	assert_line "breaking=0"
-	assert_line "features=0"
-	assert_line "fixes=0"
-	assert_line "docs=0"
-	assert_line "other=0"
+	assert_failure
+	assert_output --partial "git log"
 }
 
 @test "count_commits_by_type: counts breaking changes" {
@@ -280,4 +275,25 @@ BREAKING CHANGE: old API removed")
 	run bash -c 'source "$LIB_DIR/release/analyze.sh" && echo "${_RELEASE_ANALYZE_LOADED}"'
 	assert_success
 	assert_output "1"
+}
+
+
+@test "release analysis: a failed commit body read cannot hide a breaking change" {
+	add_commit "fix: change" "BREAKING CHANGE: new interface"
+	export REAL_GIT
+	REAL_GIT="$(command -v git)"
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	cat >"$BATS_TEST_TMPDIR/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "log -1" ]]; then exit 7; fi
+exec "$REAL_GIT" "$@"
+EOF
+	chmod +x "$BATS_TEST_TMPDIR/bin/git"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	local action
+	for action in analyze_commits_for_bump get_commits_by_type count_commits_by_type; do
+		run bash -c 'cd "$MOCK_GIT_REPO" && source "$LIB_DIR/release/analyze.sh" && "$1"' _ "$action"
+		assert_failure
+		assert_output --partial "git log"
+	done
 }

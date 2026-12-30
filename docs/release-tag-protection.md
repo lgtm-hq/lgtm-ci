@@ -138,6 +138,10 @@ everything, then publish. Turning the setting on is a separate decision per repo
 The tag stays where it is in every case. Tiers are those of the
 [release security policy](release-security-policy.md).
 
+With `skip-if-unchanged: true`, an existing tag skips both the GitHub Release and the moving
+tag. For the first two cases below, start a recovery run on the original release commit with
+`skip-if-unchanged: false` (the default). Verify the commit and version before starting it.
+
 | Situation                                           | What to do                                                                                           | Who             |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------- |
 | Tag pushed, job failed before the GitHub Release    | Re-run the failed job. The tag step sees the tag on the same commit and continues.                   | any maintainer  |

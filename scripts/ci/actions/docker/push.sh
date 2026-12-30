@@ -20,8 +20,10 @@ source "$SCRIPT_DIR/push-lib.sh"
 push_log=$(mktemp -d)
 trap 'rm -rf "$push_log"' EXIT
 push_digest=""
+published=""
+tags=$(push_tags "${TAGS:-}")
 while IFS= read -r tag; do
-	[[ "$tag" != *"@"* && "$tag" != *"?"* && "$tag" != -* ]] || die "Invalid push tag"
+	[[ -n "$tag" ]] || continue
 	log_info "Pushing: $tag"
 	# Progress stays visible, but a line cannot act as a workflow command.
 	# stderr is shown only through the filter below.
@@ -36,7 +38,11 @@ while IFS= read -r tag; do
 	else
 		rc=$?
 		registry_log "$push_log/err" >&2
-		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_reason "$push_log/err")"
+		reason="Docker push failed for $tag (exit $rc). $(registry_reason "$push_log/err")"
+		if [[ -n "$published" ]]; then
+			publication_error "$published" "$reason" "$push_digest"
+		fi
+		github_annotation "::error::$reason"
 		exit "$rc"
 	fi
 	if ! valid_manifest_digest "$receipt"; then
@@ -45,8 +51,9 @@ while IFS= read -r tag; do
 	if [[ -n "$push_digest" && "$push_digest" != "$receipt" ]]; then
 		publication_error "$tag" "Pushed tags have different digests." "$receipt"
 	fi
+	: "${published:=$tag}"
 	push_digest="$receipt"
-done < <(push_tags "${TAGS:-}")
+done <<<"$tags"
 
 if [[ -n "$push_digest" ]]; then
 	set_github_output push-digest "$push_digest"

@@ -107,8 +107,7 @@ if [[ "$TAG_EXISTS" != "true" ]]; then
 	# bare `git describe` resolves to any checkpoint prerelease on main and
 	# the annotated tag message would carry only the commits since it (#1012).
 	if [[ -z "$FROM_REF" ]]; then
-		FROM_REF=$(latest_stable_tag HEAD "$TAG_PREFIX") || true
-		FROM_REF="${FROM_REF:-}"
+		FROM_REF=$(latest_stable_tag HEAD "$TAG_PREFIX")
 	fi
 
 	# Generate message if not provided

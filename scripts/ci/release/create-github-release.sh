@@ -171,8 +171,12 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 		# Generate body from changelog, ranging from the latest STABLE tag
 		# below this one; a checkpoint prerelease between them is skipped
 		# (#1012).
-		FROM_REF=$(latest_stable_tag "${TAG}^" "$TAG_PREFIX") || true
-		FROM_REF="${FROM_REF:-}"
+		# A root commit has no previous tag. A failed read is different.
+		parents=$(release_git_log -1 --format=%P "$TAG" --)
+		FROM_REF=""
+		if [[ -n "$parents" ]]; then
+			FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
+		fi
 		CHANGELOG=$(generate_release_notes "$FROM_REF" "$TAG" "${TAG#v}")
 		GH_ARGS+=("--notes" "$CHANGELOG")
 	fi

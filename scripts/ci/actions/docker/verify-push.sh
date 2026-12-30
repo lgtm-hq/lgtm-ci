@@ -27,8 +27,6 @@ verify_push() {
 	for attempt in 1 2 3; do
 		if observed=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' 2>"$inspect_err"); then
 			if [[ "$observed" == "$expected" ]]; then
-				set_github_output digest "$expected"
-				log_success "Extracted digest: $expected"
 				return 0
 			fi
 			# A registry can answer from an old copy for a moment. Trying again is
@@ -48,10 +46,14 @@ verify_push() {
 	publication_error "$tag" "After 3 attempts: $reason" "$expected"
 }
 
-if ! IFS= read -r first_tag < <(push_tags "${BUILT_TAGS:-}"); then
-	first_tag="${REGISTRY:-ghcr.io}/${IMAGE_NAME:-${GITHUB_REPOSITORY:-}}:latest"
+tags=$(push_tags "${BUILT_TAGS:-}")
+if [[ -z "$tags" ]]; then
+	tags=$(push_tags "${REGISTRY:-ghcr.io}/${IMAGE_NAME:-${GITHUB_REPOSITORY:-}}:latest")
 fi
-[[ "$first_tag" != *"@"* && "$first_tag" != *"?"* && "$first_tag" != -* ]] || die "Invalid image tag"
 inspect_err=$(mktemp)
 trap 'rm -f "$inspect_err"' EXIT
-verify_push "$first_tag" "${PUSH_DIGEST:-}"
+while IFS= read -r tag; do
+	verify_push "$tag" "${PUSH_DIGEST:-}"
+done <<<"$tags"
+set_github_output digest "$PUSH_DIGEST"
+log_success "Extracted digest: $PUSH_DIGEST"

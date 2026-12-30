@@ -31,6 +31,7 @@ _mock_push() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/mock_calls_docker"
 printf '100733866dd2: Layer already exists\n'
+if [[ "$2" == *:denied ]]; then echo denied >&2; exit 7; fi
 digest="$PUSH_RESULT"
 if [[ "$2" == *:second ]]; then digest="${digest%?}a"; fi
 printf '%s: digest: %s size: 498\n' "${2##*:}" "$digest"
@@ -154,4 +155,17 @@ EOF
 	assert_success
 	assert_github_output push-digest "$PUSH_RESULT"
 	assert_output --partial "only the available single-platform image was pushed"
+}
+
+
+@test "push.sh: a later denial names the published tag and original digest" {
+	export TAGS="registry.example/a:1.0.0,registry.example/a:denied"
+	_mock_push
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Published registry.example/a:1.0.0"
+	assert_output --partial "registry.example/a@$PUSH_RESULT"
+	assert_output --partial "Docker push failed for registry.example/a:denied (exit 7)"
+	assert_output --partial "tier 3"
+	[[ ! -s "$GITHUB_OUTPUT" ]]
 }

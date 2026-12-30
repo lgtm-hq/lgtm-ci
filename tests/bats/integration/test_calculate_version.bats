@@ -231,3 +231,25 @@ run_calculate_version() {
 	assert_output --partial "Could not read the commits"
 	refute_output --partial "release-needed="
 }
+
+
+@test "calculate-version: git log failure after a readable range fails the run" {
+	setup_mock_git_repo
+	add_commit "feat: something to release"
+	export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=log.date GIT_CONFIG_VALUE_0=bad-date-format
+	run_calculate_version
+	assert_failure
+	assert_output --partial "git log"
+	refute_output --partial "release-needed="
+	[[ ! -s "$GITHUB_OUTPUT" ]]
+}
+
+@test "calculate-version: a failed tag lookup cannot reset the release to zero" {
+	setup_mock_git_repo
+	add_commit "feat: new option"
+	export GIT_DIR="$BATS_TEST_TMPDIR/missing"
+	run_calculate_version
+	assert_failure
+	assert_output --partial "git tag"
+	refute_output --partial "release-needed="
+}
