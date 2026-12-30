@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+"""Readers of test results: from a tool's own file to the record's tests (#2123).
+
+Each reader is a pure function from the bytes of a file to what it holds. The
+caller names the format, because the caller knows which file it asked for;
+nothing here guesses it. No workflow uses the readers yet.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from ..declare import TestsState, Word, bounded
+from ..tested import Tests
+from . import jest_json
+from .gather import Found, Report, report
+from .values import Unreadable
+
+
+class Format(Word):
+    """The formats that can be read."""
+
+    JEST = "jest-json"
+
+
+READERS: dict[Format, Callable[[bytes, str | None], Found]] = {
+    Format.JEST: jest_json.read,
+}
+
+
+def read(
+    form: Format,
+    files: Sequence[tuple[str, bytes]],
+    root: str | None = None,
+    exit_code: int | None = None,
+) -> Report:
+    """Read the result files of one run.
+
+    Args:
+        form: The format of all the files.
+        files: Name and content of each.
+        root: The job's workspace. Paths below it become relative to it.
+        exit_code: The exit code of the tool. Without it, two test cases with one
+            name are never taken for a retry on the strength of the name alone.
+
+    Returns:
+        The tests and what else the files say. When there is no file the state
+        is ``missing``. When one cannot be trusted it is ``unreadable``, and the
+        reason names the file: the other files alone would hide its failures.
+    """
+    if not files:
+        reason = f"There is no {form} file"
+        return Report(tests=Tests(state=TestsState.MISSING, reason=reason))
+    found = []
+    for name, raw in files:
+        try:
+            found.append(READERS[form](raw, root))
+        except Unreadable as error:
+            why = ". ".join(filter(None, (str(error), error.cause)))
+            reason = bounded(f"{name}: {why}")[0]
+            return Report(tests=Tests(state=TestsState.UNREADABLE, reason=reason))
+    return report(found, exit_code)

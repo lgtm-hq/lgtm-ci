@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
 declare: Any = import_module("report.declare")
+figures: Any = import_module("report.figures")
 measured: Any = import_module("report.measured")
 model: Any = import_module("report.model")
 tested: Any = import_module("report.tested")
@@ -29,6 +31,15 @@ def counted(passed: int = 0, failed: int = 0, skipped: int = 0, **more: int) -> 
     """Return tests with counts and no names."""
     counts = tested.Counts(passed=passed, failed=failed, skipped=skipped, **more)
     return tested.Tests(state=declare.TestsState.COUNTED, counts=counts)
+
+
+def failing(*ids: str, message: str = "boom", passed: int = 1) -> Any:
+    """Return tests of which the named ones failed."""
+    tests = tuple(tested.Test(id=name, message=message) for name in ids)
+    return replace(
+        counted(passed, len(ids)),
+        failed=tested.Named(tests=tests, omitted=0),
+    )
 
 
 def without_counts(state: str, reason: str | None = "why") -> Any:
@@ -46,6 +57,14 @@ def coverage(minimum: str | None = None, form: str = "lcov", **metrics: Any) -> 
     if minimum is None:
         return found
     return found.judged({declare.MetricName(next(iter(metrics))): minimum})
+
+
+def flaky_rule(tests: Any, choice: str) -> Any:
+    """Return the tests with the caller's choice for flaky ones, judged."""
+    rule = declare.FlakyTests(choice)
+    count = tests.counts.flaky if tests.counts else None
+    verdict = figures.judge_flaky(rule, count)
+    return replace(tests, flaky_tests=tested.FlakyRule(choice=rule, verdict=verdict))
 
 
 NO_COVERAGE: Any = measured.Coverage(state=declare.CoverageState.NOT_REQUESTED)
