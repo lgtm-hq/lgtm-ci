@@ -324,3 +324,19 @@ def test_large_streams_take_time_in_line_with_their_size() -> None:
     ):
         assert_that(str(samples.text(form, raw).tests.state)).is_equal_to(state)
     assert_that(time.perf_counter() - start).is_less_than(10)
+
+
+def test_bats_writes_a_dash_and_todo_as_part_of_the_title() -> None:
+    """Only the caller can distinguish this BATS failure from a TAP TODO."""
+    stream = (
+        "1..3\nnot ok 1 - verify # TODO in 1ms\n"
+        "ok 2 - other # TODO in 2ms\nok 3 later in 0ms # skip wait\n"
+    )
+    tests = samples.text("bats-tap", stream).tests
+    assert_that(tests.counts.failed).is_equal_to(1)
+    assert_that(tests.counts.passed).is_equal_to(1)
+    assert_that(tests.failed.tests[0].id).is_equal_to("- verify # TODO")
+    assert_that(tests.skipped.tests[0].reason).is_equal_to("wait")
+    assert_that(samples.text("tap", stream).tests.counts.expected_failures).is_equal_to(
+        1
+    )

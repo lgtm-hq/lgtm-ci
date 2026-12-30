@@ -33,7 +33,8 @@ def coverage(view: View, room: Room) -> Safe:
     for record in view.records:
         for row in _rows(record.coverage, judged=judged):
             if view.several and record.leg:
-                row["bar"] = unbroken(row["bar"])
+                if "bar" in row:
+                    row["bar"] = unbroken(row["bar"])
                 row["name"] = bold(text(view.label(record.leg.leg_id)))
             rows.append(row)
     columns = {

@@ -63,10 +63,15 @@ def tables(report: str) -> Iterator[tuple[list[str], list[list[str]]]]:
 def faults(report: str, limit: int = 60_000) -> list[str]:
     """Return every rule the report breaks; an empty list when it is right."""
     text = prose(report)
+    partial = "results are incomplete" in text.lower()
     return [
         *_shape(report, text, limit),
         *_box(text),
-        *(fault for head, rows in tables(report) for fault in _table(head, rows)),
+        *(
+            fault
+            for head, rows in tables(report)
+            for fault in _table(head, rows, partial=partial)
+        ),
         *_inert(text),
         *(f"a folder of the runner: {found}" for found in folders(report)),
     ]
@@ -110,7 +115,7 @@ def _box(text: str) -> list[str]:
     return [] if ALERTS[colour] == icon else [f"{colour} with {icon}"]
 
 
-def _table(head: list[str], rows: list[list[str]]) -> list[str]:
+def _table(head: list[str], rows: list[list[str]], *, partial: bool) -> list[str]:
     """Check that a table is whole and its numbers fit each other."""
     found = [] if rows else [f"a table without a row: {head}"]
     for row in rows:
@@ -128,11 +133,14 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
                 continue
             names = list(cells)
             parts = names[: names.index(sign)]
-            total = sum(int(cells[name].strip("*")) for name in parts)
+            values = [cells[name].strip("*") for name in parts]
+            total = sum(int(value.removeprefix("at least ")) for value in values)
             if total != int(cells[sign]):
                 found.append(f"the counts do not add up: {row}")
-            if (sign == "🧮 Total") is not ("⏭️ Skipped" in parts):
-                found.append(f"{sign}, but the skipped tests say otherwise: {parts}")
+            bound = any(value.startswith("at least ") for value in values)
+            incomplete = partial or bound or "⏭️ Skipped" not in parts
+            if (sign == "🧮 Counted") != incomplete:
+                found.append(f"{sign} disagrees with the reported counts: {parts}")
     return found
 
 

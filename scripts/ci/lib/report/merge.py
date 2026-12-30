@@ -79,6 +79,9 @@ def collect(records: Sequence[Record]) -> Jobs:
         leg, attempt = _leg(record).leg_id, _attempt(record)
         if record != latest[leg] and attempt == _attempt(latest[leg]):
             raise MergeError(f"two different records for {leg!r} in attempt {attempt}")
+    commits = {d.run.tested_commit for d in latest.values() if d.run}
+    if _leg(records[0]).group is Group.SHARDS and len(commits - {None}) > 1:
+        raise MergeError("the shards differ in run.tested_commit")
     members = _leg(records[0]).members or tuple(sorted(latest))
     return Jobs(
         records=tuple(latest[leg] for leg in members if leg in latest),
@@ -210,7 +213,7 @@ def _tests(jobs: Jobs) -> Tests:
     if states == {TestsState.NOT_A_TEST_JOB}:
         fine = states
     reason = _gaps(jobs, parts, fine)
-    unknown = {name for part in tests for name in part.unknown}
+    unknown = {name for part in tests for name in part.unknown} - {"flaky"}
     counts = _counts(tests, unknown, whole=reason is None)
     state = TestsState.COUNTED if counts else tests[0].state
     if reason:

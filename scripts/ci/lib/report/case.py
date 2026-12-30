@@ -211,12 +211,17 @@ class Case:
             f", but {self.tool} itself may fail on {'it' if flaky == 1 else 'them'}"
         )
         own = self.outside and self.exit_code and self.choice is FlakyTests.ALLOW
+        least = (
+            "at least "
+            if self.record and self.record.tests.lower_bound("flaky")
+            else ""
+        )
         return {
             "failures": self._failures(),
             "limits": self._limits(),
             "cause": self._cause(),
             "tests": start.get(self.tests, ""),
-            "retried": number(flaky, "test"),
+            "retried": least + number(flaky, "test"),
             "own": itself if own else "",
             "tally": tally,
             "passed": passed,
@@ -232,9 +237,9 @@ class Case:
                 else "Coverage not measured"
             ),
             "done": "No test failed" if counts.other else "Passed",
-            "again": str(flaky),
+            "again": least + str(flaky),
             "surprise": str(surprising),
-            "unsaid": limits.said(self.unsaid),
+            "unsaid": limits.said(self.unsaid, retries=bool(flaky)),
         }
 
     def _failures(self, *, short: bool = False) -> str:
@@ -245,7 +250,8 @@ class Case:
             words.append(f"{failed if short else number(failed, 'test')} failed")
         if self.errors:
             words.append(f"{number(self.errors, 'error')} outside a test")
-        return (" · " if short else ", ").join(words)
+        least = "at least " if self.tests is TestsState.PARTIAL else ""
+        return (" · " if short else ", ").join(least + word for word in words)
 
     def _limits(self) -> str:
         """Name every threshold that is not met, with its value and limit."""

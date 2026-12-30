@@ -171,7 +171,7 @@ def test_every_row_of_the_table_is_reached() -> None:
             ("partial-failed", "off", Job.TIMED_OUT),
             "failed",
             "failed",
-            "5 tests failed · GitHub shows the job as timed out · "
+            "At least 5 tests failed · GitHub shows the job as timed out · "
             "the results are incomplete",
         ),
         (
@@ -648,7 +648,7 @@ def test_all_jobs_github_shows_so_are_counted() -> None:
 def test_a_failure_explains_the_exit_code_in_every_state() -> None:
     """One failure is not said twice."""
     for tests, words in (
-        ("partial-failed", "5 tests failed · the results are incomplete"),
+        ("partial-failed", "At least 5 tests failed · the results are incomplete"),
         ("error", "1 error outside a test"),
     ):
         result = results.decide([Fact(record=made(tests, exit_code=2))])

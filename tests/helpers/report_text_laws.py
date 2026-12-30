@@ -127,6 +127,13 @@ def count_of(record: Any, kind: str) -> int:
     return getattr(record.tests.counts, kind, None) or 0
 
 
+def incomplete(record: Any, kind: str) -> bool:
+    """Tell which counts cannot be exact even if all known names are present."""
+    if record.tests.state == "partial" and kind in ("failed", "flaky", "errors"):
+        return True
+    return kind == "flaky" and "flaky" in record.tests.unreported
+
+
 def named_in(record: Any, kind: str) -> list[Any]:
     """Return the tests of a kind a job names."""
     found = getattr(record.tests, kind)
@@ -252,6 +259,8 @@ def _wrong_rows(told: Told, report: str, box: str, *, whole: bool) -> Iterator[s
         counts = found[name].tests.counts if name in found else None
         for key, label in CELLS.items():
             want = getattr(counts, key, None)
+            if want and incomplete(found[name], key):
+                want = f"at least {want}"
             if (row.get(label) or None) != (None if want is None else str(want)):
                 yield f"{name}: {label} is {row.get(label)}, not {want}"
     if seen != told.names if whole else set(seen) - set(told.names):
@@ -291,6 +300,8 @@ def _wrong_words(
     if len(words) > 2:
         yield f"{name}: more than two facts in {words}"
     for word in words:
+        yield from _wrong_number(one, name, word)
+        word = word.removeprefix("at least ")
         fits = [k for k, form in BRIEF.items() if re.fullmatch(form, word, re.I)]
         said |= set(fits)
         github = word.startswith("GitHub: ")
@@ -298,7 +309,6 @@ def _wrong_words(
             yield f"{name}: {word}, true is {contradicted(one)}"
         if not (github or re.fullmatch(PLAIN, word, re.I) or set(fits) & set(true)):
             yield f"{name}: {word!r} is none of {sorted(true)}"
-        yield from _wrong_number(one, name, word)
     if contradicted(one) and not any(word.startswith("GitHub") for word in words):
         yield f"{name}: GitHub shows it as {contradicted(one)}, the row does not"
     order = [RED, YELLOW, GREEN, BLUE, ""]
@@ -332,11 +342,15 @@ def _wrong_gaps(one: One, report: str, *, whole: bool) -> Iterator[str]:
 
 def _wrong_number(one: One, name: str, word: str) -> Iterator[str]:
     """Check a number in the row of a job against its count."""
-    match = re.fullmatch(r"(\d+) (.+?)(?:(?<=failure)s)?", word)
+    plain = word.removeprefix("at least ")
+    match = re.fullmatch(r"(\d+) (.+?)(?:(?<=failure)s)?", plain)
     if match is None or one.record is None:
         return
     words = re.sub("^errors? ", "", match[2])
-    if int(match[1]) != count_of(one.record, NUMBERED[words]):
+    kind = NUMBERED[words]
+    if (plain != word) != incomplete(one.record, kind):
+        yield f"{name}: wrong lower bound for {kind}"
+    if int(match[1]) != count_of(one.record, kind):
         yield f"{name}: {word!r} is not what the job counts"
 
 
@@ -355,9 +369,12 @@ def _wrong_kind(told: Told, report: str, kind: str, *, whole: bool) -> Iterator[
     for least, number, everywhere in found:
         exact = counts == names
         want = max(different(records, kind), *counts)
-        if int(number) != want or bool(least) != (len(told.names) > 1 and not exact):
+        bound = any(incomplete(record, kind) for record in records)
+        if int(number) != want or bool(least) != (
+            bound or (len(told.names) > 1 and not exact)
+        ):
             yield f"{kind}: ({least}{number}), true is {want}, all named: {exact}"
-        if everywhere and not (exact and len(records) == len(told.names)):
+        if everywhere and (bound or not exact or len(records) != len(told.names)):
             yield f"{kind}: not known to be everywhere"
         if len(told.names) > 1:
             yield from _wrong_rest(records, report, kind)

@@ -160,7 +160,8 @@ Shards are parts of one run, so they are added up to one record, by the fifth la
 - A 0, "met", "measured", a time or a TAP plan needs the word of every shard. While
   one is missing, incomplete or silent about it, it is unknown.
 - The first exit code that is not 0, an unreadable report and a flaky test that
-  blocks stay, whatever the other shards say.
+  blocks stay, whatever the other shards say. The report names known failures and
+  retries and says "at least" when more may be missing. It labels the sum "Counted".
 - Coverage is never added, because totals of shards overlap. The raw files are
   merged and the result is handed in. It counts only when every shard gave its
   part and the merged files could be read. Else the coverage is missing or

@@ -37,7 +37,7 @@ class Route:
 
 
 ROUTES = {
-    "bats": Route("tap", "results.tap", "cobertura.xml", "kcov"),
+    "bats": Route("bats-tap", "results.tap", "cobertura.xml", "kcov"),
     "bun-test": Route("junit", "junit.xml", "coverage/lcov.info"),
     "go": Route("go-json", "go-test.json", "cover.out"),
     "jest": Route("jest-json", "jest-report.json", "coverage/coverage-final.json"),

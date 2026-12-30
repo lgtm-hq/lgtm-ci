@@ -158,3 +158,16 @@ def test_the_report_says_that_there_are_none() -> None:
     silent = render.render(view.line_up([build.record(coverage=coverage)]))
     for words in ("in this code", "Branches", "0 / 0"):
         assert_that(silent).does_not_contain(words)
+
+
+def test_a_matrix_names_the_job_even_when_there_is_no_coverage_bar() -> None:
+    """A threshold on an absent branch has words instead of a bar."""
+    asked = sample.read(summary(100)).judged({BRANCHES: "90"})
+    jobs = ("one", "two")
+    text = render.render(
+        view.line_up([build.leg(job, jobs, coverage=asked) for job in jobs])
+    )
+    rows = [line for line in text.splitlines() if "no branches in this code" in line]
+    assert_that(rows).is_length(2)
+    for job, row in zip(jobs, rows, strict=True):
+        assert_that(row).contains(job, "✅ met (90%)")

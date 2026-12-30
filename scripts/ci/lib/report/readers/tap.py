@@ -2,7 +2,7 @@
 """Read TAP as BATS and node:test write it (#2123).
 
 - ``# SKIP`` is skipped. ``# TODO`` is skipped too, as in the tools' own counts;
-  a ``not ok`` with ``# TODO`` is an expected failure and fails no run.
+  a ``not ok`` with ``# TODO`` is an expected failure. BATS has no TODO directive.
 - node:test writes suites as tests with ``type: 'suite'``. They are not counted,
   but a suite whose own hook failed is an error outside a test.
 - The plan says how many tests there should be. When the stream has fewer or
@@ -30,6 +30,7 @@ from .values import Unreadable, agree, first_words, number, plain, timing, xml
 
 MAX_BYTES = 64 * 1024 * 1024
 _DIRECTIVE = re.compile(r"(?:^|\s)# ?((?i:skip)|TODO)\b\S*[ \t]*(.*)")
+_BATS_SKIP = re.compile(r"(?:^|\s)# (skip)\b[ \t]*(.*)")
 _TIME_MARK = re.compile(r" # in (\d{1,9}) ms$")
 _TIME_WORDS = re.compile(r" in (\d{1,9})ms(?= #|$)")
 _INNER = re.compile(r"(\d{1,9}) subtests? failed")
@@ -37,11 +38,12 @@ _INNER = re.compile(r"(\d{1,9}) subtests? failed")
 NODE = {"suites", "cancelled", "skipped", "todo"}
 
 
-def read(raw: bytes, root: str | None = None) -> Found:
+def read(raw: bytes, root: str | None = None, *, bats: bool = False) -> Found:
     """Read a stream.
 
     Args:
         raw: The content of the file.
+        bats: BATS writes a leading dash and TODO literally in a title.
         root: The job's workspace; paths below it become relative to it.
 
     Returns:
@@ -50,8 +52,7 @@ def read(raw: bytes, root: str | None = None) -> Found:
     if len(raw) > MAX_BYTES:
         raise Unreadable(f"larger than {MAX_BYTES} bytes")
     stream = Stream()
-    lines = plain(xml.decode_strict(raw)).split("\n")
-    for line in lines:
+    for line in plain(xml.decode_strict(raw)).split("\n"):
         stream.line(line.rstrip("\r"))
     if not stream.points and stream.plan is None and not stream.gaps:
         raise Unreadable("no TAP: neither a plan nor a test")
@@ -59,7 +60,7 @@ def read(raw: bytes, root: str | None = None) -> Found:
     found = Found()
     passed = [point.text for point in stream.points if point.passed]
     words = bool(passed) and all(map(_TIME_WORDS.search, passed))
-    adder = _Adder(found=found, root=root, words=words)
+    adder = _Adder(found=found, root=root, words=words, bats=bats)
     for point in stream.points:
         adder.add(point)
     for why in [*stream.gaps, *adder.lost(stream)]:
@@ -127,6 +128,7 @@ class _Adder:
     root: str | None
     #: Whether every passed test has a time that could be part of its title.
     words: bool
+    bats: bool
     titles: dict[int, str] = field(default_factory=dict)
     #: How many of the tests in a test failed.
     failed: Counter[int] = field(default_factory=Counter)
@@ -136,16 +138,16 @@ class _Adder:
     def title(self, point: Point) -> str:
         """Return the title without time and directive."""
         text, _ = _timed(point.text, words=self.words)
-        directive = _directive(point, text)
+        directive = _directive(point, text, bats=self.bats)
         title = (text[: directive.start()] if directive else text).strip()
         if "type" in point.block:  # node:test escapes these two, BATS does not
             title = re.sub(r"\\([\\#])", r"\1", title)
-        return title
+        return f"- {title}".rstrip() if self.bats and point.dashed else title
 
     def add(self, point: Point) -> None:
         """Add one test, or the error of a suite or a file."""
         text, milliseconds = _timed(point.text, words=self.words)
-        directive = _directive(point, text)
+        directive = _directive(point, text, bats=self.bats)
         if directive is None:
             self.times.append(milliseconds)
             if not point.passed and point.parent:
@@ -186,13 +188,14 @@ class _Adder:
         return gaps
 
 
-def _directive(point: Point, text: str) -> re.Match[str] | None:
+def _directive(point: Point, text: str, *, bats: bool) -> re.Match[str] | None:
     """Return the directive of a test, unless it can only be part of the title.
 
-    BATS writes ``not ok 3 title`` and leaves a ``#`` in the title as it is. So a
-    failure never becomes a skipped test, and only a stream that writes
-    ``not ok 3 - title`` can say ``# TODO``.
+    BATS has only a skip directive on a passing point. Its titles can contain
+    the exact text that other TAP writers use for an expected failure.
     """
+    if bats:
+        return _BATS_SKIP.search(text) if point.passed else None
     match = _DIRECTIVE.search(text)
     if match is None:
         return None

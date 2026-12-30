@@ -78,11 +78,12 @@ class Listed:
     found: tuple[merge.Joined, ...]
     least: int
     unnamed: tuple[tuple[str, int], ...]
+    incomplete: bool
 
     @property
     def exact(self) -> bool:
         """Tell whether every counted test is named."""
-        return not self.unnamed
+        return not self.unnamed and not self.incomplete
 
     @cached_property
     def by_reason(self) -> list[tuple[str, list[merge.Joined]]]:
@@ -158,7 +159,8 @@ class View:
                 if not self.several:
                     found = tuple(merge.Joined(test=test, legs=()) for test in tests)
             least = max(len(found), *counts)
-            self._listed[kind] = Listed(found, least, tuple(unnamed))
+            incomplete = any(r.tests.lower_bound(kind) for r in self.records)
+            self._listed[kind] = Listed(found, least, tuple(unnamed), incomplete)
         return self._listed[kind]
 
     @cached_property

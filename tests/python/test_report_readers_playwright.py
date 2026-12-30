@@ -75,6 +75,14 @@ def test_playwright_errors_outside_a_test_and_no_tests() -> None:
     assert_that(none.tests.reason).is_equal_to("Error: No tests found.")
 
 
+def test_playwright_does_not_discard_an_error_that_starts_like_its_own() -> None:
+    """A message about a missing database entry is a separate error."""
+    message = "Error: No tests found in database"
+    data = {"config": {}, "suites": [], "stats": {}, "errors": [{"message": message}]}
+    tests = samples.text("playwright-json", data).tests
+    assert_that(tests.errors.tests[0].message).is_equal_to(message)
+
+
 def test_playwright_titles_of_nested_suites_are_part_of_the_id() -> None:
     """Suites are read in the order of the file, however deep they are."""
 
@@ -170,3 +178,12 @@ def test_a_thrown_value_that_is_no_error_is_the_message() -> None:
     tests = _playwright(throw).tests
     assert_that(tests.failed.tests[0].message).is_equal_to("'no server'")
     assert_that(tests.errors.tests[0].message).is_equal_to("'no set-up'")
+
+
+@pytest.mark.parametrize("code", [None, 0])
+def test_playwrights_no_tests_error_is_not_a_clean_empty_run(code: int | None) -> None:
+    """The errors list says the run failed, even when no test ran."""
+    path = samples.RUNNERS / "playwright/no-tests/playwright-report.json"
+    tests = samples.read(path, exit_code=code).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).is_equal_to("Error: No tests found.")

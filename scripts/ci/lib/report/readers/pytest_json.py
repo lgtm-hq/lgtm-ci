@@ -78,6 +78,8 @@ def read(raw: bytes, root: str | None = None) -> Found:
         _collector(found, collector, places)
     for test in tests:
         _Test(found, test, places).add()
+    if about.exit_code and not (seen["failed"] or found.errors):
+        about.unexplained = f"the pytest report gives exit code {about.exit_code}"
     not_run = _not_run(summary, len(tests))
     if not_run:
         found.missing(not_run)

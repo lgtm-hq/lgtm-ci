@@ -9,6 +9,7 @@ nothing here guesses it. No workflow uses the readers yet.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from functools import partial
 
 from ..declare import TestsState, Word, bounded
 from ..tested import Tests
@@ -25,6 +26,7 @@ class Format(Word):
     JEST = "jest-json"
     PLAYWRIGHT = "playwright-json"
     TAP = "tap"
+    BATS = "bats-tap"
     GO = "go-json"
 
 
@@ -34,6 +36,7 @@ READERS: dict[Format, Callable[[bytes, str | None], Found]] = {
     Format.JEST: jest_json.read,
     Format.PLAYWRIGHT: playwright_json.read,
     Format.TAP: tap.read,
+    Format.BATS: partial(tap.read, bats=True),
     Format.GO: go_json.read,
 }
 

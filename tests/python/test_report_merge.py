@@ -77,6 +77,7 @@ def test_an_outcome_a_shard_does_not_know_stays_unknown() -> None:
     assert_that(shards(parts).tests.counts.flaky).is_none()
     parts[1] = shard("2", sample.counted(1, flaky=2))
     assert_that(shards(parts).tests.counts.flaky).is_equal_to(2)
+    assert_that(shards(parts).tests.unreported).contains(declare.Unreported.FLAKY)
     known = [shard(name, sample.counted(1, flaky=0)) for name in THREE]
     assert_that(shards(known).tests.counts.flaky).is_equal_to(0)
     assert_that(shards(known[:2]).tests.counts.flaky).is_none()
@@ -246,7 +247,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     """The first failure counts, and every file is listed."""
     file = model.Artifact(kind="tap", path="a.tap")
     step = model.FailedStep(name="Tests")
-    tests = replace(sample.counted(3), plan=tested.Plan(planned=4, reported=3))
+    tests = replace(sample.counted(3), plan=tested.Plan(planned=3, reported=3))
     parts = [
         shard("1", tests, exit_code=0, artifacts=(file,)),
         shard("2", tests, exit_code=2, artifacts=(file,), failed_step=step),
@@ -256,7 +257,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     assert_that(whole.exit_code).is_equal_to(2)
     assert_that(whole.failed_step).is_equal_to(step)
     assert_that(whole.artifacts).is_equal_to((file, file))
-    assert_that(whole.tests.plan).is_equal_to(tested.Plan(planned=12, reported=9))
+    assert_that(whole.tests.plan).is_equal_to(tested.Plan(planned=9, reported=9))
     assert_that(shards([parts[0], shard("2")]).exit_code).is_none()
 
 
@@ -498,3 +499,59 @@ def test_shards_with_other_choices_are_refused(about: str) -> None:
     }[about]
     with pytest.raises(merge.MergeError, match="the shards differ in"):
         shards([plain, replace(replace(plain, leg=two("2", tests).leg), **other)])
+
+
+def test_only_the_latest_shards_must_agree_on_the_tested_commit() -> None:
+    """A missing commit cannot hide a conflict between two known commits."""
+    first, second = shard("1"), shard("2")
+    old = replace(first, run=replace(first.run, tested_commit="a" * 40))
+    current = replace(second, run=replace(second.run, tested_commit="b" * 40))
+    with pytest.raises(merge.MergeError, match="tested_commit"):
+        shards([old, shard("3"), current])
+    retry = replace(first, run=replace(current.run, attempt=2))
+    assert_that(shards([old, retry, current]).run.tested_commit).is_equal_to("b" * 40)
+    assert_that(shards([retry, current, shard("3")]).run.tested_commit).is_none()
+
+
+def test_a_shard_that_cannot_report_retries_keeps_known_failures_and_retries() -> None:
+    """A lower bound can already fail the rule, even without the last shard."""
+    names = tested.Named(tests=(tested.Test(id="twice", attempts=2),), omitted=0)
+    known = replace(sample.counted(1, flaky=1), flaky=names)
+    silent = replace(sample.counted(2), unreported=(declare.Unreported.FLAKY,))
+    parts = [
+        shard("1", sample.flaky_rule(known, "fail")),
+        shard("2", sample.flaky_rule(silent, "fail")),
+    ]
+    for last in ([], [shard("3", sample.flaky_rule(known, "fail"))]):
+        whole = shards(parts + last)
+        count = 1 + len(last)
+        assert_that(whole.tests.flaky_tests.verdict).is_equal_to(declare.Verdict.MISSED)
+        assert_that(whole.tests.flaky.tests).is_equal_to(names.tests * count)
+        assert_that(whole.tests.counts.total).is_equal_to(2 + 2 * count)
+        text = render.render(view.line_up([whole]))
+        assert_that(text.lower()).contains(
+            f"at least {count} test", f"on a retry (at least {count})"
+        )
+        assert_that(text).contains("twice", "🧮 Counted", f"| at least {count} |")
+        assert_that(text).contains("which other tests needed a retry")
+    failed = shards([shard("1", sample.failing("broken"))])
+    text = render.render(view.line_up([failed]))
+    assert_that(text).contains(
+        "At least 1 test failed", "Failed tests (at least 1)", "broken"
+    )
+
+
+def test_a_contradictory_plan_needs_a_partial_result() -> None:
+    """A record read from disk has to obey the same rule as the TAP stream."""
+    plan = tested.Plan(planned=2, reported=1)
+    tests = replace(
+        sample.counted(1),
+        plan=plan,
+        state=declare.TestsState.PARTIAL,
+        reason="one missing",
+    )
+    record = codec.plain(sample.record(tests))
+    assert_that(codec.build(record).tests).is_equal_to(tests)
+    record["tests"]["state"] = "counted"
+    with pytest.raises(codec.RecordError, match="plan"):
+        codec.build(record)

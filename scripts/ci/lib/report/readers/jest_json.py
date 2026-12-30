@@ -75,9 +75,8 @@ def read(raw: bytes, root: str | None = None) -> Found:
     _suites(found, data, files)
     if may(data, "wasInterrupted", bool):
         found.missing("the run was interrupted")
-    # Without a test there is nothing that could look complete.
-    whole = bool(found.cases) and may(data, "success", bool) is False
-    if whole and not (seen["failed"] or found.errors or found.unnamed_errors):
+    failed = may(data, "success", bool) is False
+    if failed and not (seen["failed"] or found.errors or found.unnamed_errors):
         why = "the tool reports a failure that the file does not explain"
         found.about.unexplained = why
     start = may(data, "startTime", Decimal)
@@ -157,10 +156,12 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
     reason = None
     if status == "passed":
         kind = Outcome.PASSED
-        if may(test, "failing", bool):
-            kind = Outcome.EXPECTED_FAILURE
-        elif texts or (runs or 1) > 1:
+        declared = may(test, "failing", bool)
+        if texts or (runs or 1) > 1:
             kind = Outcome.FLAKY
+            reason = "failing: true" if declared else None
+        elif declared:
+            kind = Outcome.EXPECTED_FAILURE
     elif status == "failed":
         kind = Outcome.FAILED
     elif status in SKIPPED:

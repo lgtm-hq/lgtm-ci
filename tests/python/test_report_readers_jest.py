@@ -147,3 +147,29 @@ def test_two_files_of_one_name_never_swap_their_lines(
     errors = samples.text("jest-json", data, "/work").tests.errors
     found = {error.file: error.line for error in errors.tests}
     assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
+
+
+def test_jest_retries_a_test_declared_to_fail() -> None:
+    """Jest 30 writes both fields when test.failing succeeds on a retry."""
+    case = {"status": "passed", "failing": True, "invocations": 2, "title": "twice"}
+    suite = {"name": "a.test.js", "assertionResults": [case]}
+    data = {"numTotalTests": 1, "testResults": [suite]}
+    tests = samples.text("jest-json", data).tests
+    assert_that(tests.counts.flaky).is_equal_to(1)
+    assert_that(tests.counts.total).is_equal_to(1)
+    retry = tests.flaky.tests[0]
+    assert_that((retry.id, retry.attempts, retry.reason)).is_equal_to(
+        ("twice", 2, "failing: true")
+    )
+
+
+@pytest.mark.parametrize("code", [None, 0])
+def test_an_empty_vitest_report_can_still_say_it_failed(code: int | None) -> None:
+    """A green or absent exit code cannot explain success: false."""
+    path = samples.RUNNERS / "vitest/no-tests/vitest-report.json"
+    tests = samples.read(path, exit_code=code).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).contains("reports a failure")
+    assert_that(samples.read(path, exit_code=1).tests.state).is_equal_to(
+        declare.TestsState.NONE_FOUND
+    )

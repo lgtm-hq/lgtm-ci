@@ -213,8 +213,8 @@ def _reason(annotations: list[dict[str, Any]]) -> str | None:
 def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None:
     """Add what failed outside a test, such as a broken file or global set-up."""
     texts = [_said(error) for error in errors]
-    if not found.cases and len(texts) == 1 and texts[0].startswith(NO_TESTS):
-        found.nothing = texts[0]
+    if not found.cases and len(texts) == 1 and texts[0] in (NO_TESTS, f"{NO_TESTS}."):
+        found.nothing = found.about.unexplained = texts[0]
         return
     for error, text in zip(errors, texts, strict=True):
         location = may(error, "location", dict) or {}

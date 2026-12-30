@@ -157,14 +157,19 @@ def _counts(record: Record, *, alone: bool) -> dict[str, Safe]:
         for key in COUNTS:
             count = getattr(counts, key)
             if (key in ALWAYS and count is not None) or (alone and count):
-                cell = Safe(str(count))
+                least = count and record.tests.lower_bound(key)
+                cell = Safe(f"at least {count}" if least else str(count))
                 row[key] = bold(cell) if alone and count and key == strong else cell
         if alone:
-            # Without the skipped tests it is no total of the run.
-            whole = "total" if counts.skipped is not None else "counted"
+            partial = record.tests.state is TestsState.PARTIAL
+            retries = counts.flaky and record.tests.lower_bound("flaky")
+            whole = (
+                "counted" if partial or retries or counts.skipped is None else "total"
+            )
             row[whole] = Safe(str(counts.total))
     if alone and errors and errors.number:
-        row["outside"] = bold(Safe(str(errors.number)))
+        least = "at least " if record.tests.lower_bound("errors") else ""
+        row["outside"] = bold(Safe(f"{least}{errors.number}"))
     timing = record.timing
     if timing and timing.duration_ms is not None:
         key = DURATIONS[timing.measures][0]
@@ -195,7 +200,7 @@ def _failed_alone(view: View, kind: str, title: str, noun: str, most: int) -> Sa
 
 def how_many(view: View, listed: Listed) -> str:
     """Return the number of tests of a kind for a heading, as far as it is known."""
-    if view.several and not listed.exact:
+    if listed.incomplete or (view.several and not listed.exact):
         return f"at least {listed.least}"
     return str(listed.least)
 

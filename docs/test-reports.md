@@ -266,7 +266,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 ### 📊 Results
 
-| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Counted | ⏱️ Duration |
 | :-: | :-: | :-: | :-: | :-: |
 | **804** | 0 | 0 | 804 | 1 min 3 s |
 

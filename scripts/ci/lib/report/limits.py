@@ -210,9 +210,16 @@ def quiet(kinds: Iterable[Unreported], exit_code: int | None) -> list[Unreported
     return [kind for kind in every if kind not in loud]
 
 
-def said(kinds: Iterable[Unreported], word: str = "or") -> str:
+def said(
+    kinds: Iterable[Unreported], word: str = "or", *, retries: bool = False
+) -> str:
     """Return the gaps in words: "a, b or c"."""
-    *first, last = [SAID[kind] for kind in kinds] or [""]
+    words = (
+        SAID | {Unreported.FLAKY: "which other tests needed a retry"}
+        if retries
+        else SAID
+    )
+    *first, last = [words[kind] for kind in kinds] or [""]
     return f"{', '.join(first)} {word} {last}" if first else last
 
 

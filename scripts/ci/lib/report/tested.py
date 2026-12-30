@@ -221,6 +221,11 @@ class Tests(Counted):
         )
         explained = (TestsState.PARTIAL, TestsState.MISSING, TestsState.UNREADABLE)
         refuse(state in explained and not self.reason, f"{state} needs a reason")
+        if self.plan and self.plan.planned != self.plan.reported:
+            refuse(
+                state is not TestsState.PARTIAL,
+                "a mismatched plan needs partial results",
+            )
         for kind in NAMED:
             listed, count = getattr(self, kind), getattr(counts, kind, None)
             refuse(
@@ -245,6 +250,12 @@ class Tests(Counted):
             "flaky_tests: the verdict contradicts the count",
         )
 
+    def lower_bound(self, kind: str) -> bool:
+        """Tell when more failures or retries could be missing from the count."""
+        if self.state is TestsState.PARTIAL:
+            return kind in ("failed", "flaky", "errors")
+        return kind == "flaky" and Unreported.FLAKY in self.unreported
+
     @property
     def unknown(self) -> set[str]:
         """Return the counts the file does not tell."""
@@ -255,6 +266,9 @@ class Tests(Counted):
     def gaps(parts: Sequence[Tests]) -> tuple[Unreported, ...]:
         """Return what the files of any part leave out, in the order of the list."""
         found = {kind for part in parts for kind in part.unreported}
+        retries = [part.counts.flaky for part in parts if part.counts]
+        if any(retries) and None in retries:
+            found.add(Unreported.FLAKY)
         return tuple(kind for kind in Unreported if kind in found)
 
 

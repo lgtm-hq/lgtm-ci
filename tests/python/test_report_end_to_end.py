@@ -62,7 +62,11 @@ def _cells(report: str, heading: str) -> list[dict[str, str]]:
 def _shown(cells: dict[str, str]) -> dict[str, int]:
     """Return the counts a row shows; a 0 is no news."""
     known = {name: cells.get(label, "").strip("*") for name, label in COUNTS.items()}
-    return {name: int(text) for name, text in known.items() if text.strip("0")}
+    return {
+        name: int(text.removeprefix("at least "))
+        for name, text in known.items()
+        if text.strip("0")
+    }
 
 
 def _coverage(report: str) -> dict[str, list[int]]:
@@ -143,8 +147,11 @@ def test_the_runs_of_a_tool_as_shards(tool: str, tmp_path: Path) -> None:
             total[name] = total.get(name, 0) + number
     report = workflow.report(TOOL=tool, JOB_RESULT="failure")
     assert_that(report_rules.faults(report)).is_empty()
-    assert_that(_shown(_cells(report, "Passed")[0])).is_equal_to(total)
+    row = _cells(report, "Passed")[0]
+    assert_that(_shown(row)).is_equal_to(total)
     lost = [i for i, case in enumerate(cases, 1) if run.truth(case)["tests"] is None]
+    if lost and total.get("failed"):
+        assert_that(row["Failed"].strip("*")).is_equal_to(f"at least {total['failed']}")
     for index in lost:
         assert_that(report).contains(f"{index}: There is no")
 
@@ -165,3 +172,13 @@ def test_the_coverage_of_shards_comes_from_their_files(tmp_path: Path) -> None:
         run.truth(cases[0])["coverage"]["lines"][1]
     )
     assert_that(report).contains("missed (99%)")
+
+
+def test_bats_workflow_preserves_a_failed_title_with_todo(tmp_path: Path) -> None:
+    """The same BATS format must reach the reader even without an exit code."""
+    workflow = run.Workflow(tmp_path, TOOL="bats")
+    (tmp_path / "results.tap").write_text("1..1\nnot ok 1 - verify # TODO\n")
+    route = run.ROUTES["bats"]
+    tests = workflow.write(TESTS_FORMAT=route.form, TESTS_FILES=route.tests).tests
+    assert_that(workflow.outputs()["passed"]).is_equal_to("false")
+    assert_that(tests.failed.tests[0].id).is_equal_to("- verify # TODO")

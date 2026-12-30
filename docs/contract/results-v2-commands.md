@@ -62,6 +62,8 @@ measure.
   revision of lgtm-ci.
 - `MATRIX_VALUE` or `SHARD_INDEX`: which of the jobs this is.
 - `TESTS_FORMAT` and `TESTS_FILES`: the format, and the files. A job without tests has neither.
+  Use `bats-tap` for BATS and `tap` for other TAP streams. BATS leaves a leading dash and
+  `# TODO` in the test title. Other TAP writers use them to mark an expected failure.
 - `TESTS_ROOT`: the workspace as the tool saw it, when it ran in a container of its own.
 - `JUNIT_FILE`: for pytest, the JUnit file of the same run. It has the reasons of expected
   failures, which the JSON report lacks.

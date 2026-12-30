@@ -116,3 +116,18 @@ def test_a_report_that_contradicts_itself_is_refused(
     tests = _pytest(change).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("made-up: ").contains(reason)
+
+
+@pytest.mark.parametrize("code", [None, 0])
+def test_a_second_pytest_file_cannot_hide_a_nonzero_exit(code: int | None) -> None:
+    """No overall exit code can be inferred from two separate invocations."""
+    folder = samples.RUNNERS / "pytest"
+    files = [
+        (case, (folder / case / "pytest-report.json").read_bytes())
+        for case in ("no-tests", "passed")
+    ]
+    got = samples.readers.read(samples.readers.Format.PYTEST, files, exit_code=code)
+    assert_that(got.exit_code).is_none()
+    assert_that(got.tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(got.tests.reason).contains("exit code 5")
+    assert_that(got.tests.counts.passed).is_greater_than(0)

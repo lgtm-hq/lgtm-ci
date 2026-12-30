@@ -21,7 +21,6 @@ from report_laws import LINES, STEPS, all_coverage
 
 ALL = ("1", "2", "3", "4")
 BROKEN = ("partial", "missing", "unreadable")
-PLAN = tested.Plan(planned=9, reported=8)
 CHOICES = (None, "pass", "fail")
 
 
@@ -41,7 +40,15 @@ def shard_states() -> list[Any]:
         part,
         *(sample.without_counts(name) for name in BROKEN),
     ]
-    return kinds + [replace(kind, plan=PLAN) for kind in kinds]
+    silent = replace(sample.counted(3), unreported=(declare.Unreported.FLAKY,))
+    kinds.append(silent)
+    return kinds + [
+        replace(
+            kind,
+            plan=tested.Plan(planned=9 if kind.state == "partial" else 8, reported=8),
+        )
+        for kind in kinds
+    ]
 
 
 def shard(index: int, tests: Any, members: tuple[str, ...], **more: Any) -> Any:
@@ -136,6 +143,8 @@ def wrong_end(records: list[Any], whole: Any, gone: bool) -> list[str]:
         verdict = str(whole.tests.flaky_tests.verdict)
         flaky = whole.tests.counts.flaky if whole.tests.counts else None
         want = "missed" if flaky else "met" if flaky == 0 else "not-measured"
+        if any(rule.verdict == "missed" for rule in rules) and verdict != "missed":
+            wrong.append("a blocking shard no longer blocks")
         if verdict != want:
             wrong.append(f"verdict {verdict} with {flaky} flaky")
     red = STRENGTH[0]
@@ -181,7 +190,7 @@ def test_every_pair_of_shards(choice: str | None, gone: bool) -> None:
 def test_three_shards_of_a_smaller_set(choice: str | None) -> None:
     """Adding goes on beyond two."""
     tests = [chosen(one, choice) for one in shard_states()]
-    few = [tests[index] for index in (0, 1, 2, 3, 6, 8, 12)]
+    few = [tests[index] for index in (0, 1, 2, 3, 6, 8, 11, 13)]
     wrong = []
     for three in product(few, repeat=3):
         wrong += check([(one, {"exit_code": 0}) for one in three], gone=False)
