@@ -174,6 +174,21 @@ def test_a_failing_setup_stops_with_its_output(tmp_path: Path, calls: Path) -> N
     assert_that(_main(tmp_path, "--tool", "another")).is_equal_to(0)
 
 
+def test_a_docker_that_fails_is_not_called_a_failing_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker's own failure, such as missing credentials, is named as Docker's."""
+    _tool(tmp_path)
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    docker = folder / "docker"
+    docker.write_text("#!/bin/sh\nexit 125\n", encoding="utf-8")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(RuntimeError, match=r"Docker could not run .* \(exit 125\)"):
+        _main(tmp_path, "--tool", "sample")
+
+
 def test_a_large_result_file_is_refused(tmp_path: Path) -> None:
     """The collection stays small: an oversized file fails the run."""
     case = _tool(tmp_path)

@@ -72,9 +72,16 @@ def _hidden(value: str) -> list[str]:
     return [c for c in value if c != "\n" and unicodedata.category(c) in hidden]
 
 
+def _without_dollars(out: str) -> str:
+    """Take away the ``$`` markup, the only tag the sanitiser writes (#2128)."""
+    return out.replace("<span>$</span>", "")
+
+
 def _assert_inert_html(out: str) -> None:
     """Inert in a raw-HTML line: no tag, marker, live mention, reference or URL."""
-    assert_that(out).does_not_contain("<").does_not_contain(MARKER)
+    out = _without_dollars(out)
+    assert_that(out).does_not_contain("<").does_not_contain("$")
+    assert_that(out).does_not_contain(MARKER)
     assert_that(_hidden(out)).is_empty()
     shown = html.unescape(out)
     assert_that(re.search(r"@[A-Za-z0-9_.+-]", shown)).is_none()
@@ -85,6 +92,7 @@ def _assert_inert_html(out: str) -> None:
 
 def _assert_inert(out: str) -> None:
     """No raw HTML, marker, hidden character or live mention, reference or link."""
+    out = _without_dollars(out)
     assert_that(out).does_not_contain(MARKER)
     assert_that(_hidden(out)).is_empty()
     # The only links are [host](https://host...) and the run link.

@@ -165,12 +165,15 @@ def _inert(text: str) -> list[str]:
         text,
         flags=re.MULTILINE,
     )
+    # The sanitiser writes a dollar sign so, else GitHub draws a formula.
+    quiet = quiet.replace("<span>$</span>", "")
     left = TAG.sub("", LINK.sub("LINK", quiet))
     acting = {
         "a tag": r"<[A-Za-z/!?]",
         "a mention": r"@[A-Za-z0-9_]",
         "a reference": r"(?<![\\&])#[0-9]|\bGH-[0-9]",
         "a link": r"(?<!\\)\]\(|(?<!&#8203;)://|\bwww\.",
+        "a formula": r"\$",
         "an image": r"(?<!\\)!\[(?!CAUTION|WARNING|TIP|NOTE)",
         "a hidden character": "[\u200b-\u200f\u202a-\u202e\u2066-\u2069\x1b]",
     }

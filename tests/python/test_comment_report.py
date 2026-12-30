@@ -89,7 +89,7 @@ TOKENS = (
     *("@octocat", "a@b.co", "#12", "o/r#3", "GH-4", "<img src=x>", "<!--"),
     *("lgtm-ci:x -->", "![a](https://e.example/i.png)", "[ok](https://e.example/a)"),
     *("[x](javascript:y)", "[x][r]", "[r]: https://e.example"),
-    *("](", "][", "]:", "[", "]", "`", "```", "~~~", "https://e.example/p"),
+    *("](", "][", "]:", "[", "]", "`", "```", "~~~", "math", "https://e.example/p"),
     *("http://e.example", "www.e.example", "https://github.com/o/r/issues/1"),
     *("o/r/pull/2", "/discussions/3", "&#64;", "&amp;", "&lt;", "<details>"),
     *("</details>", "<summary>", "<sub>", "<https://e.example/a>"),
@@ -188,7 +188,10 @@ def _rebuilt_syntax(sanitize: ModuleType, out: str) -> list[str]:
         if not any(out.startswith(safe, entity.start()) for safe in SAFE_ENTITIES):
             found.append(f"entity at {entity.start()}")
     found.extend(_live_links(sanitize, out))
-    math = re.search(f"(?<!{ZWSP})\\$|\\$(?!{ZWSP})", out)
+    math = re.search(
+        f"(?<!{ZWSP})\\$|\\$(?!{ZWSP})|(?:`{{3}}|~{{3}})[ \\t]*math\\b",
+        out,
+    )
     if re.search(r"(?i)www\.", out) or math:
         found.append("www or math")
     if re.search(COMMIT_PATH + "|@[0-9a-f]", out):
@@ -248,6 +251,10 @@ def test_output_is_input_with_zero_width_spaces_only(sanitize: ModuleType) -> No
         ("see https://e.x/y. or http://e.x", "see https://e.x/y. or http~://e.x"),
         ("www.e.x https://www.e.x/", "www~.e.x https~://www~.e.x/"),
         ("$x$ $$", "~$~x~$~ ~$~$~"),
+        ("```math\nx\n```", "```~math\nx\n```"),
+        ("> ~~~~ \tmath a\n> x", "> ~~~~ \t~math a\n> x"),
+        ("```mathematica\nx\n```", None),
+        ("```Math\nx\n``` math", "```Math\nx\n``` ~math"),
         ("(see https://e.x/a) https://e.x/b>c", "(see https://e.x/a) https~://e.x/b>c"),
         (
             "[a](https://e.x/a|b) [b](https://e.x/b)",

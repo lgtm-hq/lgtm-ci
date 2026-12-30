@@ -4,14 +4,16 @@
 
 Usage: validate_bash_register.py [--repo-root DIR] [--register FILE]
 
-Every ``*.sh`` file under ``scripts/ci``, ``scripts/ci/lib`` included, is
-tested or listed in ``script-test-coverage-allowlist.txt`` (the register) with
-a reason. The rule is in ``docs/source-standard.md``.
+Every Bash file under ``scripts/ci``, ``scripts/ci/lib`` included, is tested or
+listed in ``script-test-coverage-allowlist.txt`` (the register) with a reason.
+``bash_files.py`` says what a Bash file is; the rule is in
+``docs/source-standard.md``.
 
 A file counts as tested when
 
-- a ``*.bats`` file under ``tests/`` names it, with as many folders as it takes
-  to tell it from every other file (``cargo/version.sh``); or
+- it is named ``*.sh`` and a ``*.bats`` file under ``tests/`` names it, with as
+  many folders as it takes to tell it from every other file
+  (``cargo/version.sh``); or
 - a ``test_*.py`` file under ``tests/python`` has exactly this line:
   ``BASH_UNDER_TEST = "scripts/ci/<path>"``.
 
@@ -47,6 +49,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 # pylint: disable=wrong-import-position
+from bash_files import is_bash  # noqa: E402
 from standard_offence import Offence  # noqa: E402
 from standard_ratchet import read  # noqa: E402
 
@@ -82,8 +85,11 @@ def script_files(repo: Path) -> dict[str, Path]:
         The files by their path relative to ``scripts/ci``, sorted.
     """
     root = repo / SOURCE
-    paths = sorted(path for path in root.rglob("*.sh") if path.is_file())
-    return {path.relative_to(root).as_posix(): path for path in paths}
+    paths = sorted(path for path in root.rglob("*") if path.is_file())
+    files = {path.relative_to(root).as_posix(): path for path in paths}
+    return {
+        name: path for name, path in files.items() if is_bash(name, path.read_bytes())
+    }
 
 
 def bats_names(tests: Path) -> set[str]:
