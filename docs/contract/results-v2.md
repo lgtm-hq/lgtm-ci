@@ -133,8 +133,8 @@ uv run python scripts/ci/lib/report/generate.py --check
 - **No contradictions.** A list that does not fit its count, a verdict that does
   not fit its figure, or more covered than total is refused with the place, such
   as `$.tests`.
-- **Limits.** 8 MiB for a file, 50 tests in a list with the number left out in
-  `omitted`, 2,000 characters for an id, path, message or reason, 200 for a name.
+- **Limits.** 8 MiB for a file, 1,000 skipped tests and 50 in every other list, with
+  the number left out in `omitted`, 2,000 characters for an id, path, message or reason, 200 for a name.
   A text that was cut, or held half a character no file can keep, is named in the
   test's `cut`. Text comes from the tested project and is untrusted: a report
   passes it through the [sanitiser](../comment-sanitize.md).
@@ -144,6 +144,9 @@ uv run python scripts/ci/lib/report/generate.py --check
 
 - Times are UTC and end in `Z`, with at most six decimals. Convert a local time
   and cut finer decimals, as Go and nextest write them.
+- `duration_ms` is rounded to the nearest millisecond, and `reported` keeps the
+  tool's own digits. An end before the start is refused: keep one of the two and
+  record the disagreement.
 - Percentages and thresholds are plain digits from 0 to 100: `5`, not `05`, and
   no exponent.
 - `message` is the first line of a failure. `reason` is why a test was skipped or

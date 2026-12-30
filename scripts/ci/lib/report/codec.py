@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import MISSING, Field, fields, is_dataclass
+from functools import lru_cache
 from types import NoneType
 from typing import Any, NoReturn, get_args, get_origin, get_type_hints
 
@@ -149,7 +150,7 @@ def _read(kind: Any, value: Any, limits: Say, path: str) -> Any:
 def _read_object(kind: Any, value: Any, path: str) -> Any:
     """Read an object as a dataclass; unknown fields are ignored."""
     _expect(value, dict, path)
-    hints = get_type_hints(kind, include_extras=True)
+    hints = _hints(kind)
     found = {}
     for item in fields(kind):
         if item.name in value:
@@ -192,7 +193,7 @@ def _describe(kind: Any, limits: Say, definitions: dict[str, Any]) -> dict[str, 
 
 def _describe_object(kind: Any, definitions: dict[str, Any]) -> dict[str, Any]:
     """Return the schema of a dataclass."""
-    hints = get_type_hints(kind, include_extras=True)
+    hints = _hints(kind)
     items: tuple[Field[Any], ...] = fields(kind)
     return {
         "type": "object",
@@ -206,6 +207,12 @@ def _describe_object(kind: Any, definitions: dict[str, Any]) -> dict[str, Any]:
             for inner, says in [get_args(hints[item.name])]
         },
     }
+
+
+@lru_cache(maxsize=None)
+def _hints(kind: Any) -> dict[str, Any]:
+    """Return the annotated types of a class; working them out is slow."""
+    return get_type_hints(kind, include_extras=True)
 
 
 def _present(kind: Any) -> Any:

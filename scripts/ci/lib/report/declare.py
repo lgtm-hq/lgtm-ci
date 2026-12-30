@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 MAX_LISTED = 50  # tests named in one list, as in results.v1
+MAX_SKIPPED = 1000  # skipped tests named, so that a report can group them
 MAX_MEMBERS = 256  # GitHub's limit of jobs in one matrix
 MAX_FILES = 50 * MAX_MEMBERS  # 50 for each shard of the largest group
 MAX_COUNT = 999_999_999  # the same bound as results.v1

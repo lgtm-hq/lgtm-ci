@@ -119,7 +119,9 @@ class Timing:
 
     started: Annotated[str | None, Say("Start, UTC", max=30, pattern=TIME)] = None
     finished: Annotated[str | None, Say("End, UTC", max=30, pattern=TIME)] = None
-    duration_ms: Annotated[int | None, Say("Whole milliseconds", max=MAX_COUNT)] = None
+    duration_ms: Annotated[
+        int | None, Say("Milliseconds, rounded to the nearest", max=MAX_COUNT)
+    ] = None
     measures: Annotated[Clock | None, Say("What the duration measures, when known")] = (
         None
     )
@@ -132,6 +134,11 @@ class Timing:
         for time in (self.started, self.finished):
             if time is not None:
                 instant(time)
+        if self.started and self.finished:
+            refuse(
+                instant(self.finished) < instant(self.started),
+                "the end lies before the start; keep one and record the disagreement",
+            )
         refuse(
             self.duration_ms is None and self.measures is not None,
             "measures needs duration_ms",

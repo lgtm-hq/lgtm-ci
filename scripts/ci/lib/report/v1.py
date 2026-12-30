@@ -19,6 +19,7 @@ from .model import Record
 from .tested import Named, Tests
 
 V1_TEXT = 500  # characters of an id or a reason in results.v1
+ZERO = ("lcov", "kcov")  # their readers write 0 for 0 of 0 lines
 AS_WRITTEN = (None, "coverage.py", "istanbul", "json")
 
 
@@ -78,14 +79,17 @@ def to_v1(record: Record) -> str:
 
 
 def _status(record: Record, counts: dict[str, int]) -> str:
-    """Return the status by the rules of results.sh and results-update.sh."""
+    """Return the status; "passed" needs a record without a gap that blocks."""
     tests, coverage = record.tests, record.coverage
+    broken = (TestsState.MISSING, TestsState.UNREADABLE, TestsState.PARTIAL)
+    lost = {CoverageState.UNREADABLE}
+    if tests.state is TestsState.NOT_A_TEST_JOB:
+        lost.add(CoverageState.MISSING)  # then the coverage is all there was
+    if tests.state in broken or coverage.state in lost:
+        return "error"
     verdicts = {item.verdict for item in coverage.thresholds}
     if verdicts & {Verdict.MISSED, Verdict.NOT_MEASURED}:
-        return "failed"  # the gate runs last and its verdict replaces the others
-    broken = (TestsState.MISSING, TestsState.UNREADABLE, TestsState.PARTIAL)
-    if tests.state in broken or coverage.state is CoverageState.UNREADABLE:
-        return "error"
+        return "failed"
     if counts["failed"] or record.exit_code or record.failed_step:
         return "failed"
     rule = tests.flaky_tests
@@ -144,12 +148,11 @@ def _figures(record: Record) -> dict[str, str]:
         name: _digits(metric, coverage.format)
         for name, metric in found.items()
         if metric
-        and (measured(metric) or metric.percent)
+        and measured(metric)
         and (name == "lines" or coverage.format != "kcov")  # v1 has only its lines
     }
-    lines = found["lines"]
-    if lines and "lines" not in digits:
-        digits = {"lines": "0", **digits}  # nothing instrumented is 0 in v1
+    if found["lines"] and "lines" not in digits and coverage.format in ZERO:
+        digits = {"lines": "0", **digits}
     return digits if "lines" in digits else {}
 
 

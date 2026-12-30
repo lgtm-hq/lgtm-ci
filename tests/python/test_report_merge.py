@@ -69,12 +69,17 @@ def test_shards_add_up_and_their_order_never_matters() -> None:
             assert_that(shards(order)).is_equal_to(whole)
 
 
-def test_an_outcome_no_shard_knows_stays_unknown() -> None:
-    """Unknown is not 0."""
-    whole = shards([shard(name) for name in THREE])
-    assert_that(whole.tests.counts.flaky).is_none()
-    parts = [shard("1", sample.counted(1, flaky=0)), shard("2"), shard("3")]
-    assert_that(shards(parts).tests.counts.flaky).is_equal_to(0)
+def test_an_outcome_a_shard_does_not_know_stays_unknown() -> None:
+    """Unknown is not 0: only the word of every shard makes it 0."""
+    silent = [shard(name) for name in THREE]
+    assert_that(shards(silent).tests.counts.flaky).is_none()
+    parts = [shard("1", sample.counted(1, flaky=0)), *silent[1:]]
+    assert_that(shards(parts).tests.counts.flaky).is_none()
+    parts[1] = shard("2", sample.counted(1, flaky=2))
+    assert_that(shards(parts).tests.counts.flaky).is_equal_to(2)
+    known = [shard(name, sample.counted(1, flaky=0)) for name in THREE]
+    assert_that(shards(known).tests.counts.flaky).is_equal_to(0)
+    assert_that(shards(known[:2]).tests.counts.flaky).is_none()
 
 
 def test_a_missing_shard_makes_the_result_partial_and_is_named() -> None:
@@ -122,7 +127,7 @@ def test_the_thresholds_outlive_the_merge() -> None:
         ("60", declare.Verdict.MET)
     )
     other = shard("1", coverage=sample.coverage("70", lines=figure))
-    with pytest.raises(merge.MergeError, match="differ in the lines threshold"):
+    with pytest.raises(merge.MergeError, match="differ in the coverage thresholds"):
         shards([other, *parts[1:]])
 
 
@@ -162,13 +167,10 @@ def test_a_missing_shard_leaves_what_only_the_whole_has_unknown() -> None:
     )
 
 
-def test_too_many_files_are_refused_not_dropped(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_too_many_files_are_refused_not_dropped() -> None:
     """The caller learns it, instead of a list that looks complete."""
-    monkeypatch.setattr(merge, "MAX_FILES", 2)
-    files = (model.Artifact(kind="tap", path="a"),)
-    with pytest.raises(merge.MergeError, match="more than 2 files"):
+    files = (model.Artifact(kind="tap", path="a"),) * (declare.MAX_FILES // 2)
+    with pytest.raises(merge.MergeError, match="artifacts: more than 12800 entries"):
         shards([shard(name, artifacts=files) for name in THREE])
 
 
@@ -385,3 +387,64 @@ def test_merged_shards_take_the_name_of_their_group() -> None:
         for name in THREE
     ]
     assert_that(shards(parts).leg).is_equal_to(model.Leg(leg_id="chromium"))
+
+
+def test_tests_with_another_reason_are_not_joined() -> None:
+    """Two jobs may skip one test for different reasons, and both are named."""
+
+    def skipping(reason: str, *cut: str) -> Any:
+        """Return tests of which one was skipped."""
+        one = tested.Test(id="a", reason=reason, cut=cut)
+        return replace(
+            sample.counted(1, 0, 1), skipped=tested.Named(tests=(one,), omitted=0)
+        )
+
+    def legs(*tests: Any) -> list[tuple[str, ...]]:
+        """Return which jobs are named together."""
+        parts = [sample.leg(str(i), THREE, one) for i, one in enumerate(tests, 1)]
+        return [one.legs for one in merge.joined(parts, "skipped")]
+
+    assert_that(legs(skipping("no net"), skipping("no gpu"))).is_length(2)
+    assert_that(legs(skipping("no net"), skipping("no net"))).is_equal_to([("1", "2")])
+    cut = skipping("no net", "reason")
+    assert_that(legs(cut, cut)).is_length(2)
+
+
+def test_counts_over_the_limit_are_refused() -> None:
+    """A sum no reader would accept is an error here, not later."""
+    huge = sample.counted(declare.MAX_COUNT)
+    with pytest.raises(merge.MergeError, match="passed: must be from 0 to"):
+        shards([shard("1", huge), shard("2"), shard("3")])
+
+
+def test_an_exit_code_outlives_a_missing_shard() -> None:
+    """The failure of a shard that did report is known."""
+    assert_that(shards([shard("1", exit_code=2)]).exit_code).is_equal_to(2)
+    assert_that(shards([shard("1", exit_code=0)]).exit_code).is_none()
+
+
+def test_a_threshold_of_the_merging_job_is_kept() -> None:
+    """The caller may judge only the merged figure."""
+    merged = sample.coverage("60", lines=measured.Metric(covered=1, total=2))
+    figure = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    parts = [shard(name, coverage=figure) for name in THREE]
+    whole = shards(parts, coverage=merged).coverage
+    assert_that(whole.thresholds[0].verdict).is_equal_to(declare.Verdict.MISSED)
+
+
+def test_a_thousand_skipped_tests_are_named() -> None:
+    """The rest is counted; other lists stay at fifty."""
+
+    def skipping(count: int) -> Any:
+        """Return tests of which many were skipped."""
+        tests = tuple(
+            tested.Test(id=f"t{index}", reason="no") for index in range(count)
+        )
+        named = tested.Named(tests=tests, omitted=0)
+        return replace(sample.counted(1, 0, count), skipped=named)
+
+    whole = shards([shard(name, skipping(413)) for name in THREE])
+    assert_that(whole.tests.skipped.tests).is_length(1000)
+    assert_that(whole.tests.skipped.omitted).is_equal_to(239)
+    with pytest.raises(ValueError, match="skipped: more than 1000 are named"):
+        skipping(1001)

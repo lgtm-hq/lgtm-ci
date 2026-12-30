@@ -32,6 +32,13 @@ The verdict:
   66.667% misses 66.665%. The new gate writes the exact verdict.
 - **An error outside a test** that the tool neither counts nor shows in its exit
   code makes the status `failed`. Today it stays `passed` or `no-tests`.
+- **A broken report stays `error`.** Today a gate that fails later replaces it with
+  `failed`. Neither passes.
+- **A coverage job without a coverage report** is an `error`. Today its script stops
+  and writes no document.
+
+A test job whose coverage report is missing keeps `passed` when no threshold is
+set, as today. The new report shows such a run in yellow.
 
 The numbers:
 
@@ -39,7 +46,10 @@ The numbers:
   with Vitest, v1 has it. For shards it is the time from the first start to the
   last end when the records have starts. Today it is the sum.
 - **A missing shard.** Exit code, duration and TAP plan describe a part of the
-  run then, so v1 has no exit code and no plan, and 0 as duration.
+  run then. v1 has an exit code only when it is not 0, no plan, and 0 as duration.
+- **Nothing to measure.** Istanbul and Cobertura write 100 for 0 of 0, and v1 passes
+  it on today. Now the figure is left out. Without a line figure, v1 has no
+  coverage at all. LCOV and kcov keep their 0% of lines.
 - **Tiny percentages.** coverage.py writes them with an exponent, which today's
   reader refuses as unreadable. v1 has plain digits.
 

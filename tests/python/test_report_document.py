@@ -180,6 +180,14 @@ def put(*path: str | int, value: Any) -> Change:
         ),
         (put("tests", "failed", "tests", 0, "id", value="a\ud800"), "half a surrogate"),
         (
+            put("tests", "failed", "tests", 0, "cut", value=["id", "id"]),
+            "cut names a field twice",
+        ),
+        (
+            put("timing", "finished", value="2026-12-30T01:02:02Z"),
+            "$.timing: the end lies before the start",
+        ),
+        (
             put("tests", "flaky_tests", "verdict", value="met"),
             "$.tests: flaky_tests: the verdict contradicts the count",
         ),
@@ -280,9 +288,8 @@ def test_a_list_has_a_limit_and_says_what_it_leaves_out() -> None:
     """Fifty tests are named; one more is refused, not dropped silently."""
     tests = tuple(tested.Test(id=f"t{index}") for index in range(51))
     named = tested.Named(tests=tests, omitted=0)
-    record = sample.record(replace(sample.counted(0, 51), failed=named))
-    with pytest.raises(codec.RecordError, match="more than 50 entries"):
-        codec.dumps(record)
+    with pytest.raises(ValueError, match="failed: more than 50 are named"):
+        replace(sample.counted(0, 51), failed=named)
 
 
 def test_a_recorded_disagreement_makes_differing_values_acceptable() -> None:

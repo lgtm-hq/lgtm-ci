@@ -93,9 +93,25 @@ class Case:
         return (self.record.exit_code if self.record else None) or 0
 
     @property
+    def tool(self) -> str:
+        """Return the tool's name, never changed in a sentence."""
+        return self.record.tool.name if self.record else "the tool"
+
+    @property
     def bad(self) -> bool:
         """Tell whether a test failed or something broke outside the tests."""
         return bool(self.counts.failed or self.errors)
+
+    @property
+    def broke(self) -> bool:
+        """Tell whether the record itself knows of a failure outside the tests."""
+        return bool(self.step or self.exit_code)
+
+    @property
+    def gap(self) -> bool:
+        """Tell whether a part of the results or the coverage was lost."""
+        lost = self.coverage is CoverageState.UNREADABLE
+        return lost or self.tests is TestsState.PARTIAL
 
     @property
     def passed(self) -> bool:
@@ -147,24 +163,35 @@ class Case:
             code = self.step.exit_code
             ending = "" if code is None else f" with exit code {code}"
             return f"the step “{self.step.name}” failed{ending}"
-        if self.exit_code and self.record:
-            return f"{self.record.tool.name} ended with exit code {self.exit_code}"
+        if self.exit_code:
+            return self.ended()
         return "the job failed"
+
+    def ended(self) -> str:
+        """Say how the tool ended."""
+        return f"{self.tool} ended with exit code {self.exit_code}"
 
     def words(self) -> dict[str, str]:
         """Return the phrases the headlines are made of."""
-        tests = ""
+        tests, tally = "", figures.tally(self.counts)
+        # A test that was interrupted, say, did not fail and did not pass.
+        passed = "No test failed" if self.counts.other else "All tests passed"
         if self.tests is TestsState.COUNTED:
-            tests = "All tests passed, but " if self.passed else "No test passed, and "
+            tests = (
+                f"{passed}, but " if self.passed else f"No test passed ({tally}), and "
+            )
         elif self.tests is TestsState.NONE_FOUND:
             tests = "No tests were found, and "
+        elif self.tests is TestsState.PARTIAL:
+            tests = "The results are incomplete, and "
         return {
             "failures": self.failures(),
             "limits": self.limits(),
             "cause": self.cause(),
             "tests": tests,
             "retried": number(self.counts.flaky or 0, "test"),
-            "tally": figures.tally(self.counts),
+            "tally": tally,
+            "passed": passed,
         }
 
 
@@ -193,8 +220,8 @@ ROWS = (
         "flaky-blocks",
         "a test passed only on a retry and the caller chose `flaky-tests: fail`",
         Box.FAILED,
-        "{retried} passed only on a retry, and flaky tests block here",
-        "Flaky tests, which block here,",
+        "{retried} passed only on a retry, which counts as a failure here",
+        "Blocked by flaky tests",
         lambda c: c.flaky_blocks,
     ),
     Row(
@@ -248,20 +275,28 @@ ROWS = (
         lambda c: c.tests is TestsState.MISSING,
     ),
     Row(
-        "incomplete",
-        "only a part of the results arrived",
-        Box.ATTENTION,
-        "The results are incomplete",
-        "Incomplete",
-        lambda c: c.tests is TestsState.PARTIAL,
-    ),
-    Row(
         "below-threshold",
         "a threshold was missed, or its metric was not measured",
         Box.FAILED,
         "{tests}{limits}",
         "Coverage threshold not met",
         lambda c: c.below,
+    ),
+    Row(
+        "job-failed",
+        "the job, a step or the tool failed, though no test did",
+        Box.FAILED,
+        "{tests}{cause}",
+        "Failed outside the tests",
+        lambda c: c.broke or (c.job is Job.FAILURE and not c.gap),
+    ),
+    Row(
+        "incomplete",
+        "only a part of the results arrived",
+        Box.ATTENTION,
+        "The results are incomplete",
+        "Incomplete",
+        lambda c: c.tests is TestsState.PARTIAL,
     ),
     Row(
         "coverage-unreadable",
@@ -272,19 +307,11 @@ ROWS = (
         lambda c: c.coverage is CoverageState.UNREADABLE,
     ),
     Row(
-        "job-failed",
-        "the job, a step or the tool failed, though no test did",
-        Box.FAILED,
-        "{tests}{cause}",
-        "Failed without a failed test",
-        lambda c: c.job is Job.FAILURE or bool(c.step or c.exit_code),
-    ),
-    Row(
         "coverage-missing",
         "coverage was asked for and is missing",
         Box.ATTENTION,
-        "{tests}the coverage is missing",
-        "Missing coverage",
+        "{tests}there is no coverage report",
+        "No coverage report",
         lambda c: c.coverage is CoverageState.MISSING,
     ),
     Row(
@@ -307,8 +334,8 @@ ROWS = (
         "passed",
         "tests passed and none failed",
         Box.PASSED,
-        "All tests passed",
-        "All tests passed",
+        "{passed}",
+        "Tests passed",
         lambda c: c.tests is TestsState.COUNTED,
     ),
     Row(

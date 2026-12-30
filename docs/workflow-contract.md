@@ -250,6 +250,8 @@ steps:
 
 ### [Several jobs](contract/results-v2-rules.md#several-jobs)
 
+### [Shards](contract/results-v2-rules.md#shards)
+
 ## [Runner policy tiers {#runner-policy-tiers}](contract/runner-policy.md)
 
 ### [Runner policy tiers](contract/runner-policy.md)

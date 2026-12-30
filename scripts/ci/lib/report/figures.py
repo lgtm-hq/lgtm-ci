@@ -94,13 +94,14 @@ def number(count: int, noun: str) -> str:
 
 def tally(counts: Counts) -> str:
     """Return the counts in words; what did not happen is not mentioned."""
+    expected, surprising = counts.expected_failures or 0, counts.unexpected_passes or 0
     words = (
-        (counts.passed, "passed"),
-        (counts.failed, "failed"),
-        (counts.skipped, "skipped"),
-        (counts.flaky, "passed on a retry"),
-        (counts.expected_failures, "failed as expected"),
-        (counts.unexpected_passes, "passed unexpectedly"),
-        (counts.other, "with another outcome"),
+        (counts.passed, f"{counts.passed} passed"),
+        (counts.failed, f"{counts.failed} failed"),
+        (counts.skipped, f"{counts.skipped} skipped"),
+        (counts.flaky, f"{counts.flaky} passed on a retry"),
+        (expected, number(expected, "expected failure")),
+        (surprising, f"{number(surprising, 'test')} expected to fail passed"),
+        (counts.other, f"{counts.other} with another outcome"),
     )
-    return ", ".join(f"{count} {word}" for count, word in words if count)
+    return ", ".join(word for count, word in words if count)

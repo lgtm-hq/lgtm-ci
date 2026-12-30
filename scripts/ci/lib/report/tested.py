@@ -11,6 +11,7 @@ from .declare import (
     LONG,
     MAX_COUNT,
     MAX_LISTED,
+    MAX_SKIPPED,
     SHORT,
     FlakyTests,
     Say,
@@ -61,6 +62,7 @@ class Entry:
 
     def __post_init__(self) -> None:
         """Check that only a text of this entry is said to be cut."""
+        refuse(len(set(self.cut)) < len(self.cut), "cut names a field twice")
         for name in self.cut:
             text = getattr(self, name, None)
             refuse(not isinstance(text, str), f"cut: {name!r} is no text of the entry")
@@ -87,7 +89,10 @@ class Test(Entry):
 class Named:
     """The first tests of one kind, and how many more there were."""
 
-    tests: Annotated[tuple[Test, ...], Say("In report order", items=MAX_LISTED)]
+    tests: Annotated[
+        tuple[Test, ...],
+        Say("In report order: 1,000 skipped tests, 50 others", items=MAX_SKIPPED),
+    ]
     omitted: Annotated[int, Say("How many are not listed", max=MAX_COUNT)]
 
     @property
@@ -184,6 +189,10 @@ class Tests(Counted):
         for kind in NAMED:
             listed, count = getattr(self, kind), getattr(counts, kind, None)
             refuse(
+                listed is not None and len(listed.tests) > most(kind),
+                f"{kind}: more than {most(kind)} are named",
+            )
+            refuse(
                 listed is not None and listed.number != (count or 0),
                 f"{kind}: the list and the count disagree",
             )
@@ -196,3 +205,8 @@ class Tests(Counted):
 
 
 NAMED = ("failed", "skipped", "flaky", "expected_failures", "unexpected_passes")
+
+
+def most(kind: str) -> int:
+    """Return how many tests a list of this kind may name; the rest is counted."""
+    return MAX_SKIPPED if kind == "skipped" else MAX_LISTED

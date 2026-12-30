@@ -493,9 +493,9 @@
       "required": ["tests", "omitted"],
       "properties": {
         "tests": {
-          "description": "In report order",
+          "description": "In report order: 1,000 skipped tests, 50 others",
           "type": "array",
-          "maxItems": 50,
+          "maxItems": 1000,
           "items": {
             "$ref": "#/$defs/Test"
           }
@@ -788,7 +788,7 @@
           "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z)$(?!\\n)"
         },
         "duration_ms": {
-          "description": "Whole milliseconds",
+          "description": "Milliseconds, rounded to the nearest",
           "type": "integer",
           "minimum": 0,
           "maximum": 999999999

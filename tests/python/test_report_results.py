@@ -11,66 +11,10 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import declare, generate, measured, model, results, table, tested
+from report import declare, generate, model, results, table, tested
 from report.table import Box, Fact, Job
+from report_states import COVERAGE, ERROR, GREEN, RED, TESTS, UNMET, made
 
-HALF: dict[str, Any] = {"lines": measured.Metric(covered=1, total=2)}
-OTHER: dict[str, Any] = {
-    "lines": measured.Metric(covered=0, total=0),
-    "branches": HALF["lines"],
-}
-ERROR = tested.Errors(tests=(tested.Entry(id="a.py"),), omitted=0, counted=0)
-FLAKY = sample.counted(2, flaky=1)
-TESTS: dict[str, Any] = {
-    "passed": sample.counted(3, 0, 1),
-    "mixed": sample.counted(2, other=1, unexpected_passes=1, expected_failures=1),
-    "flaky": FLAKY,
-    "flaky-allowed": sample.flaky_rule(FLAKY, "pass"),
-    "flaky-blocks": sample.flaky_rule(FLAKY, "fail"),
-    "retries-unknown": sample.flaky_rule(sample.counted(2), "fail"),
-    "failed": sample.counted(3, 2),
-    "failed-and-flaky": sample.flaky_rule(sample.counted(3, 2, flaky=1), "fail"),
-    "error": replace(sample.without_counts("none-found", None), errors=ERROR),
-    "all-skipped": sample.counted(skipped=3),
-    "only-expected": sample.counted(expected_failures=3),
-    "none-found": sample.without_counts("none-found", None),
-    "not-a-test-job": sample.without_counts("not-a-test-job", None),
-    "partial": sample.without_counts("partial"),
-    "partial-failed": replace(
-        sample.counted(3, 2), state=declare.TestsState.PARTIAL, reason="why"
-    ),
-    "missing": sample.without_counts("missing"),
-    "unreadable": sample.without_counts("unreadable"),
-}
-RED = ("failed", "failed-and-flaky", "error", "partial-failed", "flaky-blocks")
-GREEN = ("passed", "mixed", "flaky", "flaky-allowed", "retries-unknown")
-
-
-def no_figure(state: str, on_empty: str | None = None, *, judged: bool = False) -> Any:
-    """Return coverage without a figure."""
-    found = measured.Coverage(
-        state=declare.CoverageState(state),
-        reason="why",
-        on_empty=declare.OnEmpty(on_empty) if on_empty else None,
-    )
-    return found.judged({declare.MetricName.LINES: "80"}) if judged else found
-
-
-COVERAGE: dict[str, Any] = {
-    "off": sample.NO_COVERAGE,
-    "measured": sample.coverage(**HALF),
-    "met": sample.coverage("50", **HALF),
-    "missed": sample.coverage("50.001", **HALF),
-    "unjudged": sample.coverage("50", **OTHER),
-    "unreadable": no_figure("unreadable"),
-    "unreadable-judged": no_figure("unreadable", judged=True),
-    "missing": no_figure("missing"),
-    "missing-judged": no_figure("missing", judged=True),
-    "nothing": no_figure("nothing-to-measure"),
-    "nothing-judged": no_figure("nothing-to-measure", "fail", judged=True),
-    "nothing-skipped": no_figure("nothing-to-measure", "not-applicable", judged=True),
-}
-UNMET = ("missed", "unjudged", "unreadable-judged", "missing-judged", "nothing-judged")
 # What a reader must learn about the coverage, whatever else happened.
 SAID = {
     "met": "threshold met",
@@ -78,20 +22,13 @@ SAID = {
     "unjudged": "line coverage was not measured (threshold 50%)",
     "unreadable": "the coverage report could not be read",
     "unreadable-judged": "the coverage report could not be read",
-    "missing": "the coverage is missing",
-    "missing-judged": "the coverage is missing",
+    "missing": "there is no coverage report",
+    "missing-judged": "there is no coverage report",
     "nothing": "there was no code to measure",
     "nothing-judged": "there was no code to measure",
-    "nothing-skipped": "the coverage threshold is skipped by choice",
+    "nothing-skipped": "the coverage threshold was skipped, as configured",
 }
 JOBS = (None, *Job)
-
-
-def made(tests: str, coverage: str = "off", **more: Any) -> Any:
-    """Return a record, or None for the one that cannot exist."""
-    if (tests, coverage) == ("not-a-test-job", "off"):
-        return None
-    return sample.record(TESTS[tests], coverage=COVERAGE[coverage], **more)
 
 
 def decided(
@@ -116,7 +53,8 @@ def test_every_combination_has_a_true_sentence(tests: str) -> None:
         if coverage in SAID:
             assert_that(text.lower()).described_as(case).contains(SAID[coverage])
         if tests in RED:
-            wanted = Box.ATTENTION if job is Job.SUCCESS else Box.FAILED
+            green = job in (Job.SUCCESS, Job.SKIPPED)
+            wanted = Box.ATTENTION if green else Box.FAILED
             assert_that(box).described_as(case).is_equal_to(wanted)
         elif job in (Job.SKIPPED, Job.CANCELLED, Job.TIMED_OUT):
             assert_that(box).described_as(case).is_in(Box.NOTE, Box.ATTENTION)
@@ -125,16 +63,18 @@ def test_every_combination_has_a_true_sentence(tests: str) -> None:
             assert_that(bool(code)).described_as(case).is_false()
             gap = coverage in (*UNMET, "missing", "unreadable")
             assert_that(gap).described_as(case).is_false()
-            green = tests in GREEN or (tests, coverage) == ("not-a-test-job", "met")
-            assert_that(green).described_as(case).is_true()
+            fine = tests in GREEN or (tests, coverage) == ("not-a-test-job", "met")
+            assert_that(fine).described_as(case).is_true()
         if job is Job.SUCCESS:
             assert_that(box).described_as(case).is_not_equal_to(Box.FAILED)
         if job is Job.FAILURE:
             assert_that(box).described_as(case).is_in(Box.FAILED, Box.ATTENTION)
             if box is Box.ATTENTION:
-                assert_that(text).described_as(case).contains("the job failed")
+                assert_that(text).described_as(case).contains(
+                    "GitHub shows the job as failed"
+                )
         if "flaky" in tests:
-            assert_that(text).described_as(case).contains("1 test passed")
+            assert_that(text).described_as(case).contains("7 tests passed")
 
 
 def test_every_row_of_the_table_is_reached() -> None:
@@ -154,39 +94,41 @@ def test_every_row_of_the_table_is_reached() -> None:
             ("failed", "met", Job.FAILURE),
             "failed",
             "failed",
-            "2 tests failed · coverage threshold met",
+            "5 tests failed · coverage threshold met",
         ),
         (
             ("flaky-allowed", "met", Job.SUCCESS),
             "passed",
             "passed",
-            "All tests passed · 1 test passed on a retry; "
-            "flaky tests do not block here · coverage threshold met",
+            "All tests passed · 7 tests passed on a retry, "
+            "which does not count as a failure here · coverage threshold met",
         ),
         (
             ("flaky-blocks", "off", Job.FAILURE),
             "flaky-blocks",
             "failed",
-            "1 test passed only on a retry, and flaky tests block here",
+            "7 tests passed only on a retry, which counts as a failure here",
         ),
         (
             ("failed-and-flaky", "off", Job.FAILURE),
             "failed",
             "failed",
-            "2 tests failed · 1 test passed on a retry; flaky tests block here",
+            "5 tests failed · 7 tests passed on a retry, "
+            "which counts as a failure here",
         ),
         (
             ("retries-unknown",),
             "passed",
             "passed",
             "All tests passed · "
-            "the tool reports no retries, so a flaky test cannot block",
+            "sample does not report retries, "
+            "so flaky tests cannot be detected here",
         ),
         (
             ("failed", "off", Job.SUCCESS),
             "failed",
             "attention",
-            "2 tests failed · the job passed all the same",
+            "5 tests failed · GitHub shows the job as passed",
         ),
         (
             ("passed", "missed", Job.FAILURE),
@@ -205,14 +147,14 @@ def test_every_row_of_the_table_is_reached() -> None:
             ("passed", "missing", Job.SUCCESS),
             "coverage-missing",
             "attention",
-            "All tests passed, but the coverage is missing",
+            "All tests passed, but there is no coverage report",
         ),
         (
             ("passed", "nothing-skipped", Job.SUCCESS),
             "passed",
             "passed",
             "All tests passed · there was no code to measure · "
-            "the coverage threshold is skipped by choice",
+            "the coverage threshold was skipped, as configured",
         ),
         (
             ("not-a-test-job", "nothing"),
@@ -230,32 +172,59 @@ def test_every_row_of_the_table_is_reached() -> None:
             ("only-expected",),
             "none-passed",
             "attention",
-            "No test passed: 3 failed as expected",
+            "No test passed: 17 expected failures",
         ),
         (
             ("mixed",),
             "passed",
             "passed",
-            "All tests passed · 1 failed as expected · 1 passed unexpectedly · "
-            "1 with another outcome",
+            "All tests passed · 17 expected failures · "
+            "13 tests expected to fail passed",
+        ),
+        (
+            ("interrupted", "missing", Job.SUCCESS),
+            "coverage-missing",
+            "attention",
+            "No test failed, but there is no coverage report · "
+            "19 with another outcome",
+        ),
+        (
+            ("all-skipped", "missing"),
+            "coverage-missing",
+            "attention",
+            "No test passed (11 skipped), and there is no coverage report",
+        ),
+        (
+            ("failed", "off", Job.SKIPPED),
+            "failed",
+            "attention",
+            "5 tests failed · GitHub shows the job as skipped",
+        ),
+        (
+            ("partial", "missed"),
+            "below-threshold",
+            "failed",
+            "The results are incomplete, and line coverage 50.00% is below the "
+            "threshold of 50.001%",
         ),
         (
             ("unreadable", "off", Job.FAILURE),
             "unreadable",
             "attention",
-            "The test report could not be read · the job failed",
+            "The test report could not be read · GitHub shows the job as failed",
         ),
         (
             ("missing", "off", Job.FAILURE),
             "no-report",
             "attention",
-            "There is no test report · the job failed",
+            "There is no test report · GitHub shows the job as failed",
         ),
         (
             ("partial-failed", "off", Job.TIMED_OUT),
             "failed",
             "failed",
-            "2 tests failed · the results are incomplete · the job ran out of time",
+            "5 tests failed · GitHub shows the job as timed out · "
+            "the results are incomplete",
         ),
         (
             ("passed", "off", Job.FAILURE),
@@ -289,14 +258,20 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             "missing",
             Job.FAILURE,
             {"failed_step": INSTALL},
-            "The run did not finish · no test ran",
+            "The run did not finish · no test ran · "
+            "stopped at the step “Install dependencies” with exit code 1",
         ),
-        ("missing", None, {"failed_step": INSIDE}, "The run did not finish"),
+        (
+            "missing",
+            None,
+            {"failed_step": INSIDE},
+            "The run did not finish · stopped at the step “Test”",
+        ),
         (
             "missing",
             Job.FAILURE,
             {"exit_code": 137},
-            "There is no test report · the job failed · "
+            "There is no test report · GitHub shows the job as failed · "
             "sample ended with exit code 137",
         ),
         (
@@ -310,13 +285,28 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             Job.SUCCESS,
             {"exit_code": 3},
             "All tests passed, but sample ended with exit code 3 · "
-            "the job passed all the same",
+            "GitHub shows the job as passed",
+        ),
+        (
+            "missing",
+            Job.SUCCESS,
+            {"failed_step": INSIDE},
+            "The run did not finish · GitHub shows the job as passed · "
+            "stopped at the step “Test”",
+        ),
+        (
+            "flaky-allowed",
+            Job.FAILURE,
+            {"exit_code": 1},
+            "All tests passed, but sample ended with exit code 1 · 7 tests passed on "
+            "a retry, which does not count as a failure here, but sample itself may "
+            "fail on it",
         ),
         (
             "failed",
             None,
             {"failed_step": model.FailedStep(name="Lint")},
-            "2 tests failed · the step “Lint” failed",
+            "5 tests failed · the step “Lint” failed",
         ),
     ],
 )
@@ -361,14 +351,14 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             None,
             "passed",
             "passed",
-            "All tests passed in all 2 jobs",
+            "Tests passed in both jobs",
         ),
         (
             ("passed", "failed", "-"),
             Job.FAILURE,
             "failed",
             "failed",
-            "Failed in 1 of 3 jobs · No test report in 1 of 3 jobs",
+            "Tests failed in 1 of 3 jobs · No test report in 1 of 3 jobs",
         ),
         (
             ("passed", "-"),
@@ -382,21 +372,21 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             Job.SUCCESS,
             "failed",
             "attention",
-            "Failed in 1 of 2 jobs · GitHub shows 1 of them as passed",
+            "Tests failed in 1 of 2 jobs, although GitHub shows that job as passed",
         ),
         (
             ("passed", "flaky"),
             Job.SUCCESS,
             "passed",
             "passed",
-            "All tests passed in all 2 jobs · tests passed on a retry in 1 of 2 jobs",
+            "Tests passed in both jobs · tests passed on a retry in 1 of 2 jobs",
         ),
         (
             ("flaky-blocks", "passed"),
             Job.FAILURE,
             "flaky-blocks",
             "failed",
-            "Flaky tests, which block here, in 1 of 2 jobs",
+            "Blocked by flaky tests in 1 of 2 jobs",
         ),
         (
             ("failed+missed", "failed+unreadable", "partial-failed"),
@@ -412,17 +402,16 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             Job.FAILURE,
             "job-failed",
             "failed",
-            "All tests passed in all 2 jobs · GitHub shows at least one job as failed",
+            "Tests passed in both jobs · GitHub shows at least one job as failed",
         ),
         (
             ("passed", "passed"),
             Job.CANCELLED,
             "cancelled",
             "attention",
-            "All tests passed in all 2 jobs · "
-            "GitHub shows at least one job as cancelled",
+            "Tests passed in both jobs · GitHub shows at least one job as cancelled",
         ),
-        (("-", "-"), Job.SKIPPED, "skipped", "note", "Skipped in all 2 jobs"),
+        (("-", "-"), Job.SKIPPED, "skipped", "note", "Skipped in both jobs"),
     ],
 )
 def test_the_words_of_several_jobs(
@@ -439,19 +428,56 @@ def test_a_job_known_to_have_failed_is_counted() -> None:
     """When single jobs are known, the headline says how many."""
     facts = [Fact(record=made("unreadable"), job=Job.FAILURE), Fact(made("passed"))]
     assert_that(results.decide(facts, overall=Job.FAILURE).headline).is_equal_to(
-        "Unreadable test report in 1 of 2 jobs · GitHub shows 1 of them as failed"
+        "Unreadable test report in 1 of 2 jobs, and GitHub shows that job as failed"
+    )
+
+
+def test_github_is_counted_within_each_result() -> None:
+    """A headline says which of the jobs it speaks of."""
+    record = made("failed")
+    jobs = (Job.SUCCESS, Job.FAILURE, Job.CANCELLED, Job.TIMED_OUT)
+    facts = [Fact(record=record, job=job) for job in jobs]
+    assert_that(results.decide(facts).headline).is_equal_to(
+        "Failed in all 4 jobs, although GitHub shows 1 of them as passed, "
+        "and GitHub shows 1 of them as cancelled, "
+        "and GitHub shows 1 of them as timed out"
+    )
+    facts = [Fact(job=Job.FAILURE), Fact(record=made("unreadable"), job=Job.FAILURE)]
+    assert_that(results.decide(facts, overall=Job.FAILURE).headline).is_equal_to(
+        "Unreadable test report in 1 of 2 jobs, and GitHub shows that job as failed · "
+        "No test report in 1 of 2 jobs, and GitHub shows that job as failed"
+    )
+
+
+def test_the_name_of_a_tool_is_never_changed() -> None:
+    """A sentence may begin with it, in the tool's own letters."""
+    record = sample.record(
+        TESTS["not-a-test-job"],
+        coverage=COVERAGE["measured"],
+        tool=sample.measured.Tool(name="coverage.py"),
+        exit_code=2,
+    )
+    headline = results.decide([Fact(record=record)]).headline
+    assert_that(headline).is_equal_to("coverage.py ended with exit code 2")
+
+
+def test_the_choice_for_flaky_tests_is_said_among_several_jobs() -> None:
+    """The report says which choice applied, however many jobs there are."""
+    assert_that(several("flaky-allowed", "passed", "passed").headline).is_equal_to(
+        "Tests passed in all 3 jobs · tests passed on a retry in 1 of 3 jobs, "
+        "which does not count as a failure here"
     )
 
 
 @pytest.mark.parametrize(
     ("key", "place"),
     [
-        ("python-version", "on all 2 versions"),
-        ("rust-toolchain", "on all 2 toolchains"),
-        ("os", "on all 2 systems"),
-        ("BROWSER", "on all 2 browsers"),
-        ("shard", "in all 2 jobs"),
-        (None, "in all 2 jobs"),
+        ("python-version", "on both versions"),
+        ("rust-toolchain", "on both toolchains"),
+        ("os", "on both systems"),
+        ("BROWSER", "on both browsers"),
+        ("shard", "in both jobs"),
+        (None, "in both jobs"),
     ],
 )
 def test_the_jobs_are_called_by_the_callers_matrix_key(
@@ -459,7 +485,7 @@ def test_the_jobs_are_called_by_the_callers_matrix_key(
 ) -> None:
     """A version is a version; anything unknown is a job."""
     headline = several("passed", "passed", key=key).headline
-    assert_that(headline).is_equal_to(f"All tests passed {place}")
+    assert_that(headline).is_equal_to(f"Tests passed {place}")
 
 
 def failing_everywhere(*tests: Any) -> str:
@@ -473,10 +499,12 @@ def test_the_same_failures_everywhere_are_said_once() -> None:
     """The approved words, and only when every job names exactly these tests."""
     same = [sample.failing("a", "b"), sample.failing("b", "a", message="other")]
     assert_that(failing_everywhere(*same)).is_equal_to(
-        "Failed on all 2 versions · the same 2 tests everywhere"
+        "Failed on both versions · the same 2 tests everywhere"
     )
     one = sample.failing("a")
-    assert_that(failing_everywhere(one, one)).ends_with("the same test everywhere")
+    assert_that(failing_everywhere(*[one] * 5)).is_equal_to(
+        "Failed on all 5 versions · the same test everywhere"
+    )
     cut = tested.Named(tests=(tested.Test(id="a", cut=("id",)),), omitted=0)
     more = tested.Named(tests=(tested.Test(id="a"),), omitted=1)
     unclear = (

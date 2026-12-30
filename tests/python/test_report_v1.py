@@ -11,13 +11,16 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field, replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, model, tested, v1
+from report import codec, declare, measured, merge, model, results, table, tested, v1
+from report_states import COVERAGE, PARTS, TESTS, part
+from report_states import made as made_of
 
 PLAYWRIGHT = sample.ROOT / "tests/fixtures/playwright/reports"
 SCRIPT = """
@@ -112,7 +115,7 @@ ISTANBUL = {
     "lines": {"total": 3, "covered": 2, "skipped": 0, "pct": 66.66},
     "statements": {"total": 3, "covered": 2, "skipped": 0, "pct": 66.66},
     "functions": {"total": 1, "covered": 1, "skipped": 0, "pct": 100},
-    "branches": {"total": 0, "covered": 0, "skipped": 0, "pct": 100},
+    "branches": {"total": 4, "covered": 1, "skipped": 0, "pct": 25},
 }
 
 
@@ -238,7 +241,7 @@ CASES = {
                 lines=figure(2, 3, "66.66"),
                 statements=figure(2, 3, "66.66"),
                 functions=figure(1, 1, "100"),
-                branches=figure(0, 0, "100"),
+                branches=figure(1, 4, "25"),
             ),
         ),
         {
@@ -521,3 +524,73 @@ def test_the_whole_package_runs_isolated(python: str, tmp_path: Path) -> None:
     )
     output = sample.isolated(python, code, str(path))
     assert_that(output).is_equal_to("All tests passed\n")
+
+
+@pytest.mark.parametrize(
+    "form", ["istanbul", "cobertura", "coverage.py", "lcov", "kcov"]
+)
+def test_nothing_measured_is_never_100_in_v1(form: str) -> None:
+    """Istanbul and Cobertura write 100 for 0 of 0; v1 must not pass it on."""
+    empty = figure(0, 0, "100")
+    coverage = measured.Coverage(
+        state=declare.CoverageState.NOTHING_TO_MEASURE,
+        format=form,
+        metrics=measured.Metrics(lines=empty, branches=empty),
+    )
+    value = json.loads(v1.to_v1(sample.record(coverage=coverage)))
+    zero = {"lines": 0} if form in ("lcov", "kcov") else None
+    assert_that(value.get("coverage")).is_equal_to(zero)
+    some = sample.coverage(form=form, lines=figure(1, 2), branches=empty)
+    value = json.loads(v1.to_v1(sample.record(coverage=some)))
+    assert_that(list(value["coverage"])).is_equal_to(["lines"])
+
+
+# A record that says one of these does not let v1 pass.
+STOPS = (
+    "unreadable",
+    "not-finished",
+    "no-report",
+    "incomplete",
+    "coverage-unreadable",
+)
+
+
+def test_v1_never_passes_what_the_record_does_not() -> None:
+    """Every state, exit code and error: broken is an error, red is failed."""
+    wrong = []
+    for tests, coverage in product(TESTS, COVERAGE):
+        for code in (None, 0, 3):
+            record = made_of(tests, coverage, exit_code=code)
+            if record is None:
+                continue
+            result = results.decide([table.Fact(record=record)])
+            broken = record.tests.state in ("partial", "missing", "unreadable")
+            broken |= record.coverage.state == "unreadable"
+            broken |= tests == "not-a-test-job" and record.coverage.state == "missing"
+            red = result.box == "failed"
+            want = (
+                {"error"} if broken else {"failed"} if red else {"passed", "no-tests"}
+            )
+            if result.state in STOPS:
+                want = {"error"}
+            if status_of(record) not in want:
+                wrong.append(f"{tests}, {coverage}, {code}: {status_of(record)}")
+    assert_that(wrong[:8]).described_as(f"{len(wrong)} wrong").is_empty()
+
+
+@pytest.mark.parametrize("choice", ["pass", "fail"])
+def test_v1_of_joined_shards_is_never_better_than_its_parts(choice: str) -> None:
+    """Error is worse than failed, and failed is worse than the rest."""
+    rank = {"error": 2, "failed": 1, "passed": 0, "no-tests": 0}
+    wrong = []
+    for pair in product(PARTS, repeat=2):
+        for codes in product((None, 0, 3), repeat=2):
+            parts = [
+                part(str(i), sample.flaky_rule(PARTS[name], choice), exit_code=code)
+                for i, (name, code) in enumerate(zip(pair, codes, strict=True), 1)
+            ]
+            joined = status_of(merge.shards(parts))
+            worst = max((status_of(one) for one in parts), key=rank.__getitem__)
+            if rank[joined] < rank[worst]:
+                wrong.append(f"{pair}, {codes}: {joined} from {worst}")
+    assert_that(wrong[:8]).described_as(f"{len(wrong)} wrong").is_empty()
