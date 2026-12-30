@@ -1,5 +1,11 @@
 {
   "versions": "go version go1.27.4 linux/arm64\ngotestsum version v1.13.0",
   "command": "run_go -- -coverprofile=$OUT/cover.out -run 'TestAdd$|TestDivide$' ./...",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "cover.out": "218970c902e9c223ab18ece36c56d97a3285665455d68c12b492ce14a5e484ee",
+    "go-test.json": "ad07d9963469d8bd2531dceb5356413ac4ffdc044d9169a8c84516fa3acc9cd6",
+    "junit.xml": "c603cd294ea24f17849b509dd9f5597bd769a6ea42951aec1e9feff7681336cf",
+    "terminal.txt": "383fa03bb237d61cf3d9ab23d93cfea0bcc9eca0e670d46e601b50c2c43edee3"
+  }
 }

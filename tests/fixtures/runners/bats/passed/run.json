@@ -1,5 +1,11 @@
 {
   "versions": "Bats 1.14.0\nkcov v44-12-g785f",
   "command": "kcov_out=$(mktemp -d); kcov --include-path=\"$PWD/calc.sh\" \"$kcov_out\" bats tests/passed.bats >/dev/null 2>&1; cp \"$kcov_out/bats/cobertura.xml\" \"$OUT/cobertura.xml\"; rm -rf \"$kcov_out\"; run_bats tests/passed.bats",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "e76d5353e7a328b8c486dd5b0093571af377608a29420c11b1975bf401bc8601",
+    "report.xml": "77074cff7ddb116dcda26c612709b0d6e9790371037a8763a6976a2ec5a4fc3e",
+    "results.tap": "c79892a260e40b99ad1f94059a4a5ec20119519eb0a256bc401a14b752127461",
+    "terminal.txt": "e93e19394da9f08981d975f5437f9ac825afdbe7db57580b3246c58aaff954b4"
+  }
 }

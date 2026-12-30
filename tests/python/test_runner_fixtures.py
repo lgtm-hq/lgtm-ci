@@ -3,12 +3,14 @@
 
 ``tests/fixtures/runners/<tool>/<state>`` holds what a real tool wrote and
 ``expected.json``, the truth. These tests hold the collection together: every
-case has a truth that adds up and points at the tool's own terminal output,
-nothing private is in a collected file, and Git ignores none of them.
+case has a truth that adds up and points at the tool's own output, no result
+file was edited, added or lost since the tool wrote it, nothing private is in
+one, and Git ignores none of them.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -39,10 +41,10 @@ COUNTED = ("failed", "errors", "flaky")
 PRIVATE = re.compile(
     r"/Users/|/var/folders/|/private/|[A-Z]:\\Users|/home/(?!runner\b)"
 )
-#: Build output of the sample projects: the only paths Git may ignore here.
+#: Build output and secrets of a sample project: all that Git may ignore here.
 BUILD_OUTPUT = {
     *("node_modules", ".venv", "__pycache__", "target"),
-    *(".lintro-cache", ".DS_Store"),
+    *(".lintro-cache", ".DS_Store", ".env"),
 }
 
 
@@ -67,11 +69,29 @@ def test_every_case_of_a_sample_project_is_collected() -> None:
     assert_that(IDS).is_not_empty().is_equal_to(named)
 
 
+def test_every_sample_project_runs_in_a_pinned_image() -> None:
+    """An image is named by its digest: a tag alone can move to another tool."""
+    for manifest in sorted(RUNNERS.glob("*/project/runner.json")):
+        image = json.loads(manifest.read_text(encoding="utf-8"))["image"]
+        assert_that(image).matches(r"^[^@]+@sha256:[0-9a-f]{64}$")
+
+
 @pytest.mark.parametrize("case", CASES, ids=IDS)
 def test_case_has_its_truth_and_its_terminal_output(case: Path) -> None:
     """A case holds the truth, the tool's terminal output and the run record."""
     present = {path.name for path in case.iterdir()}
     assert_that(present).contains("expected.json", "terminal.txt", "run.json")
+
+
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_result_files_are_the_ones_the_tool_wrote(case: Path) -> None:
+    """The run record names every result file by its SHA-256, and no other file."""
+    present = {
+        path.relative_to(case).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in case.rglob("*")
+        if path.is_file() and path.name not in ("expected.json", "run.json")
+    }
+    assert_that(present).is_equal_to(_run(case)["files"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
@@ -104,15 +124,25 @@ def test_truth_counts_add_up(case: Path) -> None:
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
 def test_truth_names_a_real_place_for_every_test(case: Path) -> None:
-    """A named test has an id and a line that exists in the sample project."""
+    """A named test has an id, its file, and the line only when a file holds one."""
     truth = _truth(case)
+    written = "\n".join(
+        (case / name).read_text(encoding="utf-8") for name in _run(case)["files"]
+    )
     for kind in (*COUNTED, "outside"):
         for test in truth.get(kind, []):
             source = case.parent / "project" / test["file"]
             assert_that(test["id"]).is_not_empty()
             assert_that(source.is_file()).described_as(test["file"]).is_true()
-            lines = len(source.read_text(encoding="utf-8").splitlines())
-            assert_that(test["line"]).is_between(1, lines)
+            place = re.escape(source.name) + r"(?::|, line |\" line=\")"
+            if "line" not in test:
+                assert_that(re.search(place + r"\d", written)).is_none()
+                continue
+            line = test["line"]
+            # pytest-json-report counts lines from 0.
+            counted = re.escape(test["id"]) + rf'", "lineno": {line - 1}\b'
+            held = re.search(rf"{place}{line}\b|{counted}", written)
+            assert_that(held).described_as(f"{test['file']}:{line}").is_not_none()
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
@@ -177,7 +207,7 @@ def test_git_would_ignore_no_later_file_either() -> None:
 
 
 def test_git_still_ignores_build_output_of_a_sample_project() -> None:
-    """Installed packages and compiled files of a sample never get committed."""
+    """Installed packages, compiled files and secrets never get committed."""
     samples = sorted(
         f"tests/fixtures/runners/tool/project/{name}/x" for name in BUILD_OUTPUT
     )

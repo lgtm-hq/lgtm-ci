@@ -3,8 +3,8 @@
   "exit_code": 0,
   "tests": { "passed": 1, "flaky": 1, "total": 2 },
   "flaky": [
-    { "id": "passes on the second try", "file": "tests/flaky.test.js", "line": 10 }
+    { "id": "passes on the second try", "file": "tests/flaky.test.js" }
   ],
   "duration": true,
-  "note": "The terminal does not name the retry (jest.retryTimes(1)). Only jest-report.json shows it, as invocations: 2; junit.xml does not."
+  "note": "The terminal does not name the retry (jest.retryTimes(1)). Only jest-report.json shows it, as invocations: 2; junit.xml does not. No file holds a line of this test."
 }

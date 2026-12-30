@@ -37,10 +37,6 @@ HELD = {
     ("vitest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("vitest", "lcov.info"): ("lcov", "lines branches functions"),
 }
-#: What a file holds and the tool's terminal does not show, counted by hand in
-#: the sample project: coverage.py writes its 3 functions, 2 of them called,
-#: into its LCOV file only.
-BEYOND = {("pytest", "coverage.lcov"): {"functions": [2, 3]}}
 #: The tool's own percentage of one metric in one file, digit by digit.
 DIGITS = {
     ("bats/passed/cobertura.xml", "lines"): "57.1",
@@ -85,10 +81,10 @@ def _figures(coverage: Any) -> dict[str, list[int]]:
 
 
 def _truth(path: Path) -> dict[str, list[int]]:
-    """Return the figures the truth and the hand count give for a file."""
+    """Return the figures the truth gives for what a file holds."""
     tool, state = path.relative_to(RUNNERS).parts[:2]
     said = json.loads((RUNNERS / tool / state / "expected.json").read_text("utf-8"))
-    known = {**said["coverage"], **BEYOND.get(_kind(path), {})}
+    known = said["coverage"]
     return {name: known[name] for name in HELD[_kind(path)][1].split() if name in known}
 
 

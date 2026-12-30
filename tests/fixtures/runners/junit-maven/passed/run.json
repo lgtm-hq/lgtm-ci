@@ -1,5 +1,10 @@
 {
   "versions": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)\nMaven home: /usr/share/maven\nJava version: 21.0.13.1",
   "command": "run_mvn -Dtest=PassedTest",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "TEST-sample.PassedTest.xml": "325e2a762df52411729697929debb5f279b3cdff0d33a9e1956f0cb2681a9d88",
+    "jacoco.xml": "f03e43f716c4da6f5522933d75f71612353abc1a0100ad48b5607f564605b138",
+    "terminal.txt": "3b96098899ed5a2e2d4b9773149df5e170407f7df881c92294d754dffa48dc16"
+  }
 }

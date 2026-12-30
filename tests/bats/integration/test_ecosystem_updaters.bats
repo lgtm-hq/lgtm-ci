@@ -373,7 +373,7 @@ run_runner() {
 }
 
 # =============================================================================
-# Tests: python.sh (__init__.py only — pyproject needs tomlkit)
+# Tests: ecosystems/python.sh (__init__.py only — pyproject needs tomlkit)
 # =============================================================================
 
 @test "python: updates __init__.py __version__ (with tomlkit)" {

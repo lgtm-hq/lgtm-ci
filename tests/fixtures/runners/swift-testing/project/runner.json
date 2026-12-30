@@ -1,6 +1,5 @@
 {
-  "needs": ["swift"],
-  "image": "docker.io/library/swift:6.2.4",
+  "image": "docker.io/library/swift:6.2.4@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122",
   "setup": "swift build --build-tests --quiet --scratch-path /tmp/swift-build",
   "versions": "swift --version 2>&1 | head -1",
   "each": "run_swift() { swift test --no-parallel --skip-build --scratch-path /tmp/swift-build --xunit-output \"$OUT/junit.xml\" \"$@\"; }",

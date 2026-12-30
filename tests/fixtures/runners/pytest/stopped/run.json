@@ -1,5 +1,8 @@
 {
   "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
   "command": ".venv/bin/python -m pytest tests/test_stopped.py $REPORTS",
-  "exit_code": 137
+  "exit_code": 137,
+  "files": {
+    "terminal.txt": "d2ef6de8011f08e339deed982967290aca2707ee0adc553a03ceaaa6001643f3"
+  }
 }

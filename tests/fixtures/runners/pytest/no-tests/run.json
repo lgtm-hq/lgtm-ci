@@ -1,5 +1,10 @@
 {
   "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
   "command": ".venv/bin/python -m pytest tests/empty $REPORTS",
-  "exit_code": 5
+  "exit_code": 5,
+  "files": {
+    "junit.xml": "8668a85176dab9a84305c7b961bc29fda20f664d609180c8fb9a362edc55050a",
+    "pytest-report.json": "35294710a42a5605d3fee09d57fc7fd55099ed3dba4ec16c72cf28bb8850f3cb",
+    "terminal.txt": "2d86f341555192f506c608e6737b603e40c3d02faacc87ae08a2f3899b2c2afd"
+  }
 }

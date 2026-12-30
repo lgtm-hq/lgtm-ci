@@ -5,7 +5,7 @@
     "error: no tests to run"
   ],
   "exit_code": 4,
-  "tests": { "skipped": 2, "total": 2 },
+  "tests": { "total": 0 },
   "duration": true,
-  "note": "nextest calls the 2 tests its filter left out skipped; none ran."
+  "note": "The 2 skipped of the terminal are the tests the caller's filter left out, which are not skipped tests; junit.xml says 0."
 }

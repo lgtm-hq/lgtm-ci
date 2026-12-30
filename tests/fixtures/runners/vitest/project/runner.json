@@ -1,6 +1,5 @@
 {
-  "needs": ["node", "npm"],
-  "image": "docker.io/library/node:26.14.0-bookworm-slim",
+  "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
   "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
   "versions": "node --version && npx vitest --version",
   "each": "REPORTS=\"--reporter=default --reporter=json --outputFile.json=$OUT/vitest-report.json --reporter=junit --outputFile.junit=$OUT/junit.xml\"; COVERAGE=\"--coverage --coverage.include=calc.js --coverage.reportOnFailure --coverage.reporter=text --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.reporter=json --coverage.reporter=lcovonly --coverage.reportsDirectory=$OUT/coverage\"",
