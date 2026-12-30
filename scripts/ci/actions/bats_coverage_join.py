@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import importlib
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,6 +23,20 @@ merger = importlib.import_module("merge-cobertura")
 _RESULT = re.compile(rb"((?:not )?ok )(\d+)(.*)", re.DOTALL)
 _PLAN = re.compile(rb"1\.\.(\d+)\s*")
 _SOURCE = re.compile(r"<source>([^<>]*)</source>")
+
+
+def hits_by_place(report: Path) -> dict[str, dict[int, int]]:
+    """Return a report's line hits by full path.
+
+    kcov names files relative to the folder that holds all it saw, so two
+    processes can write the same file with different names.
+    """
+    found = _SOURCE.search(report.read_text(encoding="utf-8"))
+    source = html.unescape(found.group(1)) if found else "."
+    return {
+        os.path.normpath(os.path.join(source, name)): hits
+        for name, hits in merger.merge_line_hits([report]).items()
+    }
 
 
 def merge_reports(folders: list[Path], target: Path) -> bool:
@@ -43,16 +58,23 @@ def merge_reports(folders: list[Path], target: Path) -> bool:
     if missing := len(folders) - len(found):
         print(f"coverage not merged: {missing} of {len(folders)} reports are missing")
         return False
+    merged: dict[str, dict[int, int]] = {}
     try:
-        hits = merger.merge_line_hits(found)
+        for report in found:
+            for place, hits in hits_by_place(report).items():
+                lines = merged.setdefault(place, {})
+                for number, count in hits.items():
+                    lines[number] = max(lines.get(number, 0), count)
+        folder = os.path.commonpath(
+            [os.path.dirname(place) for place in merged] or ["."]
+        )
     except ValueError as error:
         print(f"coverage not merged: {error}")
         return False
-    source = _SOURCE.search(found[0].read_text(encoding="utf-8"))
     merger.write_cobertura(
-        merged=hits,
+        merged={os.path.relpath(k, folder): v for k, v in merged.items()},
         output_path=target,
-        source=html.unescape(source.group(1)) if source else ".",
+        source=os.path.join(folder, ""),
     )
     return True
 
@@ -81,6 +103,8 @@ def join_taps(taps: list[bytes]) -> bytes | None:
                 body.append(line)
         if plan is None:
             return None
+        if body and not body[-1].endswith(b"\n"):
+            body.append(b"\n")
         offset += plan
     return b"1..%d\n" % offset + b"".join(body)
 

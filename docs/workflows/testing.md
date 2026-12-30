@@ -450,6 +450,7 @@ not depend on each other:
 - let the system choose a free port instead of a fixed one;
 - do not look for processes by name, only by the number of one the test started.
 
+A suite with a `setup_suite.bash` always runs in one process, because that file serves all tests.
 A suite that cannot do this yet keeps the default. Before, `parallel` had no effect with
 coverage: a caller that sets a higher number and `coverage: true` now gets that many processes.
 

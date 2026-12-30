@@ -273,7 +273,7 @@ def test_process_count(
     mod: ModuleType, requested: int, files: int, expected: int
 ) -> None:
     """A caller's number wins, up to the number of files."""
-    assert_that(mod.process_count(requested, files)).is_equal_to(expected)
+    assert_that(mod.plan.process_count(requested, files)).is_equal_to(expected)
 
 
 def test_process_count_follows_the_usable_cores(
@@ -283,7 +283,7 @@ def test_process_count_follows_the_usable_cores(
     """Cores the job may not use do not count."""
     monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 3, 5}, raising=False)
 
-    assert_that(mod.process_count(0, 100)).is_equal_to(3)
+    assert_that(mod.plan.process_count(0, 100)).is_equal_to(3)
 
 
 def _suite(root: Path, tests: dict[str, int]) -> list[str]:
@@ -309,7 +309,7 @@ def test_split_spreads_the_recorded_seconds(
         encoding="utf-8",
     )
 
-    parts = mod.split(files=files, count=2, durations="seconds.json")
+    parts = mod.plan.split(files=files, count=2, durations="seconds.json")
 
     assert_that(parts).is_equal_to([["long.bats"], ["a.bats", "b.bats"]])
 
@@ -332,7 +332,7 @@ def test_split_without_usable_seconds_goes_by_the_number_of_tests(
     if snapshot is not None:
         (tmp_path / "seconds.json").write_text(snapshot, encoding="utf-8")
 
-    parts = mod.split(files=files, count=2, durations="seconds.json")
+    parts = mod.plan.split(files=files, count=2, durations="seconds.json")
 
     assert_that(parts).is_equal_to([["many.bats"], ["a.bats", "b.bats"]])
 
@@ -380,3 +380,62 @@ def test_merge_reports_refuses_a_broken_report(
     assert_that(merged).is_false()
     assert_that(capsys.readouterr().out).contains("coverage not merged: cannot parse")
     assert_that((tmp_path / "out.xml").exists()).is_false()
+
+
+def _kcov_report(folder: Path, source: str, files: dict[str, list[int]]) -> None:
+    """Write what kcov does: names relative to the folder that holds all it saw."""
+    hits = [count for counts in files.values() for count in counts]
+    covered = sum(1 for count in hits if count)
+    classes = "".join(
+        f'<class filename="{name}"><lines>'
+        + "".join(f'<line number="{n}" hits="{h}"/>' for n, h in enumerate(counts, 1))
+        + "</lines></class>"
+        for name, counts in files.items()
+    )
+    folder.mkdir()
+    (folder / "cov.xml").write_text(
+        f'<coverage line-rate="{covered / len(hits)}" branch-rate="1.0"'
+        f' lines-covered="{covered}" lines-valid="{len(hits)}">'
+        f"<sources><source>{source}</source></sources>{classes}</coverage>",
+        encoding="utf-8",
+    )
+
+
+def test_one_file_with_two_names_is_counted_once(
+    join: ModuleType, tmp_path: Path
+) -> None:
+    """Counted twice, three of four covered lines became five of six."""
+    _kcov_report(tmp_path / "a", "/w/lib/core/", {"a.sh": [1], "b.sh": [1]})
+    _kcov_report(
+        tmp_path / "b",
+        "/w/lib/",
+        {"core/a.sh": [1], "core/b.sh": [1], "extra/feature.bash": [1, 0]},
+    )
+
+    merged = join.merge_reports(
+        folders=[tmp_path / "a", tmp_path / "b"], target=tmp_path / "out.xml"
+    )
+
+    assert_that(merged).is_true()
+    report = (tmp_path / "out.xml").read_text("utf-8")
+    assert_that(report).contains(
+        'lines-covered="3" lines-valid="4"',
+        "<source>/w/lib/</source>",
+        'filename="core/a.sh"',
+        'filename="extra/feature.bash"',
+    )
+
+
+def test_a_setup_for_the_whole_suite_keeps_one_process(job: Path) -> None:
+    """The process without that file would skip or fail tests that need it."""
+    (job / "setup_suite.bash").write_text("setup_suite() { :; }\n", encoding="utf-8")
+    status, output = _run(job, 2)
+
+    assert_that(status).described_as(output).is_equal_to(0)
+    assert_that(output).contains("because of setup_suite.bash", "files=[2]")
+
+
+def test_join_taps_ends_a_line_that_was_cut_off(join: ModuleType) -> None:
+    """The next result would otherwise become part of the diagnostic."""
+    joined = join.join_taps([b"1..1\nnot ok 1 a\n# cut", b"1..1\nok 1 b\n"])
+    assert_that(joined).is_equal_to(b"1..2\nnot ok 1 a\n# cut\nok 2 b\n")
