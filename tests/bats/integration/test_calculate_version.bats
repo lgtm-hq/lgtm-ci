@@ -235,11 +235,15 @@ run_calculate_version() {
 
 @test "calculate-version: git log failure after a readable range fails the run" {
 	setup_mock_git_repo
+	git -C "$MOCK_GIT_REPO" tag v1.0.0
 	add_commit "feat: something to release"
 	export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=log.date GIT_CONFIG_VALUE_0=bad-date-format
 	run_calculate_version
 	assert_failure
 	assert_output --partial "git log"
+	assert_output --partial "v1.0.0..HEAD"
+	assert_output --partial "bad-date-format"
+	refute_output --partial "fetch-depth: 0"
 	refute_output --partial "release-needed="
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 }

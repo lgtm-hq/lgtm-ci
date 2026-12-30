@@ -1094,3 +1094,15 @@ See [docs/example.md](docs/example.md).
 	assert_output --partial "compare/v1.0.0...v1.0.1"
 	refute_output --partial "v1.0.1a1"
 }
+
+@test "update-changelog: a failed tag lookup leaves the changelog untouched" {
+	setup_changelog_repo
+	write_changelog "# Changelog"
+	export GIT_DIR="$BATS_TEST_TMPDIR/missing"
+	run_update_changelog "1.0.0" "New feature"
+	assert_failure
+	assert_output --partial "git tag"
+	assert_output --partial "not a git repository"
+	refute_output --partial "$GIT_DIR"
+	assert_equal "$(cat CHANGELOG.md)" "# Changelog"
+}

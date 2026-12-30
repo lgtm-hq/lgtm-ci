@@ -74,10 +74,11 @@ BREAKING CHANGE: old API removed")
 	assert_output "none"
 }
 
-@test "analyze_commits_for_bump: rejects an invalid range" {
-	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && analyze_commits_for_bump \"nonexistent-tag\" \"HEAD\""
-	assert_failure
-	assert_output --partial "git log"
+@test "analyze_commits_for_bump: returns none for invalid from_ref" {
+	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && analyze_commits_for_bump \"nonexistent-tag\" \"HEAD\""
+	[[ "$stderr" == *"[ERROR]"* ]]
+	assert_success
+	assert_output "none"
 }
 
 @test "analyze_commits_for_bump: major takes priority over minor and patch" {
@@ -131,10 +132,12 @@ BREAKING CHANGE: old API removed")
 	assert_output --partial "update api docs"
 }
 
-@test "get_commits_by_type: rejects an invalid range" {
-	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && get_commits_by_type \"nonexistent\" \"HEAD\""
-	assert_failure
-	assert_output --partial "git log"
+@test "get_commits_by_type: returns empty sections for invalid ref" {
+	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && get_commits_by_type \"nonexistent\" \"HEAD\""
+	[[ "$stderr" == *"[ERROR]"* ]]
+	assert_success
+	assert_output --partial "### BREAKING"
+	assert_output --partial "### FEATURES"
 }
 
 @test "get_commits_by_type: categorizes non-conventional commits as other" {
@@ -183,10 +186,15 @@ BREAKING CHANGE: old API removed")
 	assert_line "docs=1"
 }
 
-@test "count_commits_by_type: rejects an invalid range" {
-	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && count_commits_by_type \"nonexistent\" \"HEAD\""
-	assert_failure
-	assert_output --partial "git log"
+@test "count_commits_by_type: returns zeros for invalid ref" {
+	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && count_commits_by_type \"nonexistent\" \"HEAD\""
+	[[ "$stderr" == *"[ERROR]"* ]]
+	assert_success
+	assert_line "breaking=0"
+	assert_line "features=0"
+	assert_line "fixes=0"
+	assert_line "docs=0"
+	assert_line "other=0"
 }
 
 @test "count_commits_by_type: counts breaking changes" {
@@ -276,7 +284,6 @@ BREAKING CHANGE: old API removed")
 	assert_success
 	assert_output "1"
 }
-
 
 @test "release analysis: a failed commit body read cannot hide a breaking change" {
 	add_commit "fix: change" "BREAKING CHANGE: new interface"

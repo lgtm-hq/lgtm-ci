@@ -37,6 +37,7 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/release.sh
 source "$LIB_DIR/release.sh"
+require_release_history
 # shellcheck source=../lib/release/assets.sh
 source "$LIB_DIR/release/assets.sh"
 
@@ -171,13 +172,21 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 		# Generate body from changelog, ranging from the latest STABLE tag
 		# below this one; a checkpoint prerelease between them is skipped
 		# (#1012).
-		# A root commit has no previous tag. A failed read is different.
-		parents=$(release_git_log -1 --format=%P "$TAG" --)
-		FROM_REF=""
-		if [[ -n "$parents" ]]; then
-			FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
+		tag_ref="refs/tags/$TAG"
+		if git show-ref --verify --quiet "$tag_ref"; then
+			# A root commit has no previous tag. A failed read is different.
+			parents=$(_release_git "" "$tag_ref" log -1 --format=%P "$tag_ref^{commit}" --)
+			FROM_REF=""
+			if [[ -n "$parents" ]]; then
+				FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
+			fi
+			CHANGELOG=$(generate_release_notes "$FROM_REF" "$tag_ref" "${TAG#v}")
+		elif [[ $? == 1 ]] || ! git rev-parse --git-dir >/dev/null 2>&1; then
+			echo "::notice::The release tag is not in the checkout. The commit list has been left out."
+			CHANGELOG="## [${TAG#v}] - $(date +%Y-%m-%d)"
+		else
+			exit 1
 		fi
-		CHANGELOG=$(generate_release_notes "$FROM_REF" "$TAG" "${TAG#v}")
 		GH_ARGS+=("--notes" "$CHANGELOG")
 	fi
 

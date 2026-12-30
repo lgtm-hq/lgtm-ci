@@ -159,10 +159,13 @@ EOF
 
 
 @test "push.sh: a later denial names the published tag and original digest" {
-	export TAGS="registry.example/a:1.0.0,registry.example/a:denied"
+	export TAGS="registry.example/a:1.0.0,other.example/b/a:1.0.0,registry.example/a:denied"
 	_mock_push
 	run bash "$SCRIPT"
 	assert_failure
+	assert_equal "$status" 7
+	assert_output --partial "Published other.example/b/a:1.0.0"
+	assert_output --partial "other.example/b/a@$PUSH_RESULT"
 	assert_output --partial "Published registry.example/a:1.0.0"
 	assert_output --partial "registry.example/a@$PUSH_RESULT"
 	assert_output --partial "Docker push failed for registry.example/a:denied (exit 7)"

@@ -81,14 +81,9 @@ determine_next_version() {
 	local latest_tag
 	latest_tag=$(latest_stable_tag HEAD) || return 2
 
-	# Get current version
-	local current_version
-	if [[ -n "$latest_tag" ]]; then
-		current_version="${latest_tag#v}"
-	else
-		# No tags, start from 0.0.0
-		current_version="0.0.0"
-	fi
+	# No tags means the first release starts from 0.0.0.
+	local current_version="${latest_tag#v}"
+	: "${current_version:=0.0.0}"
 
 	# Analyze commits for bump type
 	local bump_type

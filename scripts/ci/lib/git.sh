@@ -74,6 +74,29 @@ get_tags() {
 	git tag -l "$pattern" --sort=-v:refname 2>/dev/null
 }
 
+# Workflow entry points need a decision based on readable history. Sourced
+# libraries retain the empty result for an unknown ref (#2148).
+require_release_history() { _release_strict=true; }
+
+# Keep git's stdout on fd 3 and capture stderr separately, even in a pipeline.
+_release_git() {
+	local from="$1" to="$2" reason ref missing=false hint=""
+	shift 2
+	reason=$(git "$@" 2>&1 >&3) && return 0
+	for ref in "$from" "$to"; do
+		[[ -z "$ref" ]] || git rev-parse --quiet --verify --end-of-options "$ref^{commit}" >/dev/null 2>&1 || missing=true
+	done
+	if [[ $(git rev-parse --is-shallow-repository 2>/dev/null) == true ]] || { $missing && git rev-parse --git-dir >/dev/null 2>&1; }; then
+		hint=" Check the refs and checkout history (fetch-depth: 0)."
+	fi
+	# Keep one line and strip addresses, local paths and runner commands.
+	printf '[ERROR] Could not read the commits with git %s (%s). %s%s\n' "$1" "${from:+${from}..}$to" "${reason%%$'\n'*}" "$hint" |
+		LC_ALL=C sed -E -e 's|[^[:space:]]*://[^[:space:]]*|[URL]|g' \
+			-e 's|[^[:space:]]+@[^[:space:]]+|[address]|g' -e 's| [[:punct:]]?/[^[:space:]]*| [path]|g' \
+			-e 's/::/: :/g; s/##\[/# [/g; s/[[:cntrl:]]/ /g' >&2
+	[[ ${_release_strict:-false} != true && $missing == true && $2 != -1 ]]
+} 3>&1
+
 # Get the highest STABLE semver among tags reachable from HEAD matching a
 # pattern. Prerelease and checkpoint tags (v1.2.3a1, v1.2.3rc1, v1.2.3-rc.1)
 # and floating tags (v1) are skipped: git's version sort ranks v1.2.3a1 above
@@ -99,10 +122,7 @@ latest_stable_tag() {
 	local merged="${1:-HEAD}"
 	local prefix="${2-v?}"
 	local tags tag re="^${prefix}[0-9]+\.[0-9]+\.[0-9]+$"
-	tags=$(git tag --merged "$merged" --sort=-v:refname --list "${3:-*}" 2>/dev/null) || {
-		echo "Could not list release tags with git tag --merged." >&2
-		return 1
-	}
+	tags=$(_release_git "" "$merged" tag --merged "$merged" --sort=-v:refname --list "${3:-*}") || return 1
 	while IFS= read -r tag; do
 		if [[ "$tag" =~ $re ]]; then
 			printf '%s\n' "$tag"

@@ -728,3 +728,6 @@ def test_tag_recovery_covers_skipping_existing_tags() -> None:
     assert_that(recovery).contains(
         "skip-if-unchanged: true", "skip-if-unchanged: false"
     )
+    assert_that(recovery).contains("caller workflow").does_not_contain(
+        "Re-run the failed job"
+    )

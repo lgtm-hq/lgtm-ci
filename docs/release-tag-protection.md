@@ -139,13 +139,14 @@ The tag stays where it is in every case. Tiers are those of the
 [release security policy](release-security-policy.md).
 
 With `skip-if-unchanged: true`, an existing tag skips both the GitHub Release and the moving
-tag. For the first two cases below, start a recovery run on the original release commit with
+tag. Re-running a job keeps the original inputs. For the first two cases below, the caller workflow
+must expose the input or change its value. Start a new run on the original release commit with
 `skip-if-unchanged: false` (the default). Verify the commit and version before starting it.
 
 | Situation                                           | What to do                                                                                           | Who             |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------- |
-| Tag pushed, job failed before the GitHub Release    | Re-run the failed job. The tag step sees the tag on the same commit and continues.                   | any maintainer  |
-| Tag pushed, moving tag not moved                    | Re-run the failed job. The move is repeated only if no newer release exists.                         | any maintainer  |
+| Tag pushed, job failed before the GitHub Release    | Start the recovery run above. The tag step accepts the existing tag on the same commit.              | any maintainer  |
+| Tag pushed, moving tag not moved                    | Start the recovery run above. The tag moves only if no newer release exists.                         | any maintainer  |
 | Some channels published, others missing             | Run [release recovery](release-recovery.md) from the default branch: dry run first, then live.       | any maintainer  |
 | Published bytes differ, or artifacts expired        | Release a new patch version. The old tag stays.                                                      | release process |
 | Tag on the wrong commit, something published        | Release a new patch version and mark the bad one (yank, deprecate, release note). The old tag stays. | release process |

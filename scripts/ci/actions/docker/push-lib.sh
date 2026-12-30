@@ -119,14 +119,22 @@ registry_log() {
 }
 
 # The mutable tag is for identification only. Recovery must use the original.
-publication_error() {
+report_publication() {
 	local tag="$1" reason="$2" digest="${3:-}" recovery
 	recovery="Recover and verify the original image from this run"
 	if valid_manifest_digest "$digest"; then
 		recovery+=" ($(image_repository "$tag")@$digest)"
 	fi
-	github_annotation "::error::Published $tag without verified signature or attestations. $reason" \
+	local message="Published $tag without verified signature or attestations. $reason"
+	if [[ ${4:-} == moved ]]; then
+		message="$tag moved, probably by a newer run. $reason"
+	fi
+	github_annotation "::error::$message" \
 		"$recovery before completing missing evidence. Do not rebuild or move tags." \
 		"If recovery or verification fails, apply tier 3. Record the incident, leave this release incomplete and cut a new patch version."
+}
+
+publication_error() {
+	report_publication "$@"
 	exit 1
 }

@@ -162,7 +162,9 @@ EOF
 	assert_output --partial "tier 3"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 	run sort -u "$CALLS"
-	assert_output "buildx imagetools inspect docker.io/org/repo:v1 --format {{.Manifest.Digest}}"
+	assert_equal "${#lines[@]}" 2
+	assert_line "buildx imagetools inspect docker.io/org/repo:v1 --format {{.Manifest.Digest}}"
+	assert_line "buildx imagetools inspect docker.io/org/repo:main --format {{.Manifest.Digest}}"
 }
 
 @test "verify-push.sh: cannot substitute a registry digest for missing or invalid push evidence" {
@@ -279,11 +281,14 @@ EOF
 
 
 @test "verify-push.sh: a moved second tag leaves no signing digest" {
-	export BUILT_TAGS="registry.example/a:1.0.0,registry.example/a:moved"
+	export BUILT_TAGS="registry.example/a:1.0.0,registry.example/a:moved,other.example/b:stable"
 	_mock_imagetools_inspect "$VALID_DIGEST"
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "registry.example/a:moved"
+	assert_output --partial "moved, probably by a newer run"
+	refute_output --partial "Published registry.example/a:moved without"
+	assert_equal "$(grep -c 'other.example/b:stable ' "$CALLS")" 1
 	assert_output --partial "registry.example/a@$VALID_DIGEST"
 	assert_equal "$(grep -c ':moved ' "$CALLS")" 3
 	[[ ! -s "$GITHUB_OUTPUT" ]]

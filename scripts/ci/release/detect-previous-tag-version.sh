@@ -20,6 +20,7 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/git.sh
 source "$LIB_DIR/git.sh"
+require_release_history
 
 : "${TAG_PREFIX:=v}"
 

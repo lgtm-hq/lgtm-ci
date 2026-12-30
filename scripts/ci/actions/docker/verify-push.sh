@@ -24,7 +24,9 @@ verify_push() {
 	if ! valid_manifest_digest "$expected"; then
 		publication_error "$tag" "Missing or invalid push digest."
 	fi
+	local state
 	for attempt in 1 2 3; do
+		state=""
 		if observed=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' 2>"$inspect_err"); then
 			if [[ "$observed" == "$expected" ]]; then
 				return 0
@@ -33,6 +35,7 @@ verify_push() {
 			# safe: only the digest of the push itself is ever accepted.
 			reason="Registry returned an invalid digest."
 			if valid_manifest_digest "$observed"; then
+				state=moved
 				reason="The tag points to another image ($observed)."
 			fi
 		else
@@ -43,7 +46,7 @@ verify_push() {
 		fi
 	done
 	registry_log "$inspect_err" >&2
-	publication_error "$tag" "After 3 attempts: $reason" "$expected"
+	publication_error "$tag" "After 3 attempts: $reason" "$expected" "$state"
 }
 
 tags=$(push_tags "${BUILT_TAGS:-}")
@@ -52,8 +55,10 @@ if [[ -z "$tags" ]]; then
 fi
 inspect_err=$(mktemp)
 trap 'rm -f "$inspect_err"' EXIT
+failed=0
 while IFS= read -r tag; do
-	verify_push "$tag" "${PUSH_DIGEST:-}"
+	(verify_push "$tag" "${PUSH_DIGEST:-}") || failed=1
 done <<<"$tags"
+((failed == 0)) || exit 1
 set_github_output digest "$PUSH_DIGEST"
 log_success "Extracted digest: $PUSH_DIGEST"

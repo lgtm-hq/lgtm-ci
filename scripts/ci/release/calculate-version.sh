@@ -22,6 +22,7 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/release.sh
 source "$LIB_DIR/release.sh"
+require_release_history
 
 : "${MAX_BUMP:=major}"
 : "${FROM_REF:=}"
@@ -37,13 +38,9 @@ fi
 
 log_info "Analyzing commits from '${FROM_REF:-beginning}' to '$TO_REF'"
 
-# Get current version
-CURRENT_VERSION=""
-if [[ -n "$FROM_REF" ]]; then
-	CURRENT_VERSION="${FROM_REF#v}"
-else
-	CURRENT_VERSION="0.0.0"
-fi
+# No tags means the first release starts from 0.0.0.
+CURRENT_VERSION="${FROM_REF#v}"
+: "${CURRENT_VERSION:=0.0.0}"
 
 log_info "Current version: $CURRENT_VERSION"
 

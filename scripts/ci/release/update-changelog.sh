@@ -30,6 +30,7 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/git.sh
 source "$LIB_DIR/git.sh"
+require_release_history
 # shellcheck source=../lib/release/changelog_merge.sh
 source "$LIB_DIR/release/changelog_merge.sh"
 
