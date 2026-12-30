@@ -50,7 +50,7 @@ uv sync --extra dev --extra test
   of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
   [tests/fixtures/runners/README.md](tests/fixtures/runners/README.md).
 
-- **Validators** (each is a CI job in `.github/workflows/ci.yml` or a bats contract test):
+- **Validators** (each is a CI job in `.github/workflows/ci.yml` or runs in a test suite):
 
   ```bash
   uv run python scripts/ci/catalog/validate.py
@@ -62,6 +62,7 @@ uv sync --extra dev --extra test
   uv run python scripts/ci/quality/validate_inline_shell.py
   uv run python scripts/ci/quality/validate_test_standard.py
   uv run python scripts/ci/quality/validate_source_standard.py
+  uv run python scripts/ci/quality/validate_bash_register.py
   uv run bash scripts/ci/quality/validate-tooling-token.sh
   ```
 

@@ -56,6 +56,8 @@ coverage.lcov
 /bats-filter-used.txt
 coverage-report/
 coverage/
+# Source folders of that name are not output
+!scripts/**/coverage/
 !tests/**/coverage/
 # Committed coverage.py sample report (#1078)
 !tests/fixtures/coverage/coverage.json

@@ -288,14 +288,37 @@ refute_github_output_key() {
 }
 
 @test "collect-coverage merge: a converter that emits a header-only LCOV is rejected, not published" {
-	# An istanbul summary has no statementMap; the manual istanbul->lcov
-	# converter falls back to a bare "TN:" file and exits 0
+	# A stand-in nyc makes the converter's result the same on every host,
+	# whether nyc is installed or not (#1199): its report is a bare "TN:"
+	# file with exit 0. A summary is passed through, never sent to nyc merge.
+	# shellcheck disable=SC2016 # expanded inside the mock
+	mock_command_multi "nyc" '
+		report\ *)
+			for arg in "$@"; do
+				case "$arg" in --report-dir=*) dir=${arg#--report-dir=} ;; esac
+			done
+			printf "%s\n" "$dir" >"$BATS_TEST_TMPDIR/nyc-report-dir"
+			printf "TN:\n" >"$dir/lcov.info"
+			;;
+		*) exit 91;;
+	'
 	echo '{"total": {"lines": {"total": 10, "covered": 8, "pct": 80}, "branches": {"total": 4, "covered": 2, "pct": 50}, "functions": {"total": 2, "covered": 2, "pct": 100}, "statements": {"total": 10, "covered": 8, "pct": 80}}}' >"$WORK/coverage-summary.json"
+	mkdir "$WORK/scratch"
 
-	run_step merge COVERAGE_FILES=coverage-summary.json INPUT_FORMAT=istanbul OUTPUT_FORMAT=lcov
+	run_step merge COVERAGE_FILES=coverage-summary.json INPUT_FORMAT=istanbul OUTPUT_FORMAT=lcov TMPDIR="$WORK/scratch"
 	assert_failure 1
 	assert_output --partial "Conversion produced no usable lcov report"
 	assert_file_not_exists "$WORK/merged-coverage.lcov"
+	refute_github_output_key "merged-coverage-file"
+	refute_github_output_key "coverage-percent"
+	# The stand-in did the conversion, and nothing of it is left behind: its
+	# report directory is gone, and so is every scratch file (GNU mktemp puts
+	# them under TMPDIR; BSD mktemp does not, so there the folder stays empty)
+	assert_file_exists "${BATS_TEST_TMPDIR}/nyc-report-dir"
+	[[ ! -e "$(cat "${BATS_TEST_TMPDIR}/nyc-report-dir")" ]] || fail "the converter's report directory was left behind"
+	run find "$WORK/scratch" -mindepth 1
+	assert_success
+	assert_output ""
 }
 
 @test "collect-coverage merge: explicit json label over a coverage.py data file fails by name" {
@@ -954,6 +977,30 @@ forbid_nyc() {
 	run_step merge COVERAGE_FILES=a.json,b.json
 	assert_failure
 	refute_output --partial "Cannot merge 2 JSON coverage reports"
+}
+
+@test "collect-coverage merge: several per-file maps reach nyc and the merged report is published (#1199)" {
+	# The step runs under errexit and calls the map merge as a plain statement,
+	# so a statement that returns non-zero inside it stops the step before nyc.
+	# shellcheck disable=SC2016 # expanded inside the mock
+	mock_command_multi "nyc" '
+		merge\ *)
+			ls "$2" >"$BATS_TEST_TMPDIR/nyc-staged"
+			jq -s add "$2"/coverage-*.json >"$3"
+			;;
+		*) exit 91;;
+	'
+	install_fixture coverage/istanbul-final-statements.json "$WORK/a.json"
+	install_fixture detect/istanbul-js.json "$WORK/b.json"
+
+	run_step merge COVERAGE_FILES=a.json,b.json
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/nyc-staged"
+	assert_output "$(printf 'coverage-0.json\ncoverage-1.json')"
+	assert_github_output "merged-coverage-file" "merged-coverage.json"
+	assert_github_output "merged-format" "istanbul"
+	run jq -c 'keys' "$WORK/merged-coverage.json"
+	assert_output '["/src/a.js","/src/app.js"]'
 }
 
 @test "collect-coverage merge: a malformed summary is refused as unreadable, never 0% (#1776)" {
