@@ -95,9 +95,10 @@ and are read back from GitHub, not stored here ([org-rulesets.md](org-rulesets.m
 ### What rulesets cannot do
 
 - **Check where a moving tag goes.** A ruleset sees who pushes, not whether the target is a
-  published, stable version of the same major line. The release workflow checks that.
-  Today the shared tag workflow moves the moving tag right after it pushes the version tag,
-  before registries have published, and it has no rollback step. Both are follow-up work.
+  published, stable version of the same major line. Today the shared tag workflow checks a part
+  of it: it stays within the major line and never moves the tag back behind a newer release, also
+  on a re-run. It does not wait until the registries have published, and it has no rollback step.
+  Both are follow-up work.
 - **Tell one workflow from another.** The bypass names the App. Any workflow in the
   repository that can read the App's key can act as the App.
 - **Limit the names the App may create.** Tag name patterns are a GitHub Enterprise feature;
