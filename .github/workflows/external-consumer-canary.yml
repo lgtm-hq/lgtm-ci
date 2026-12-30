@@ -1144,6 +1144,7 @@ jobs:
           CANARY_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_UPDATED_AT: ${{ github.event.pull_request.updated_at }}
         run: bash scripts/ci/actions/external-canary.sh "$CANDIDATE_REF"
 
       - name: Cancel unfinished fixture runs and clean up ref

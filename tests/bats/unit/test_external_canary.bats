@@ -199,7 +199,9 @@ case "$args" in
 	;;
 *"repos/lgtm-hq/lgtm-ci/pulls/"*" --jq "*)
 	if [[ "${MOCK_PR_STATE_FAIL:-}" == 1 ]] || [[ -f "$MOCK_RUNS_DIR/.count" && "${MOCK_PR_FINAL_FAIL:-}" == 1 ]]; then exit 1; fi
-	if [[ -f "$MOCK_RUNS_DIR/.count" && -n "${MOCK_PR_FINAL_STATE:-}" ]]; then
+	if [[ -n "${MOCK_PR_JSON:-}" ]]; then
+		jq -r "${@: -1}" <<<"$MOCK_PR_JSON"
+	elif [[ -f "$MOCK_RUNS_DIR/.count" && -n "${MOCK_PR_FINAL_STATE:-}" ]]; then
 		printf '%s\t%s\n' "$MOCK_PR_FINAL_STATE" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
 	else
 		printf '%s\t%s\n' "${MOCK_PR_STATE:-open}" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
@@ -2233,6 +2235,19 @@ observed_run() {
 	run cat "$GITHUB_OUTPUT"
 	assert_line 'mode=skipped'
 	assert_line 'gate-failures=0'
+}
+
+@test "external-canary: a closed state from before the event fails, a later one skips" {
+	local event=2026-01-01T10:01:00Z json='{"state":"closed","merged":false,"labels":[],"updated_at":"%s"}'
+	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_UPDATED_AT="$event" \
+		MOCK_PR_JSON="$(printf "$json" 2026-01-01T10:00:00Z)" bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'cannot read candidate pull request state; refusing to skip'
+	refute_output --partial '::notice::'
+	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_UPDATED_AT="$event" \
+		MOCK_PR_JSON="$(printf "$json" 2026-01-01T10:02:00Z)" bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	assert_output --partial '::notice::candidate pull request #1222 is closed or merged'
 }
 
 @test "external-canary: merged candidate PR exits with a notice" {
