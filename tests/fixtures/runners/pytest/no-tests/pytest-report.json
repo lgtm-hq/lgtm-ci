@@ -1,0 +1,1 @@
+{"created": 1798615775.410756, "duration": 0.005835056304931641, "exitcode": 5, "root": "/work", "environment": {}, "summary": {"total": 0, "collected": 0}, "collectors": [{"nodeid": "", "outcome": "passed", "result": [{"nodeid": "tests/empty", "type": "Dir"}]}, {"nodeid": "tests/empty", "outcome": "passed", "result": []}], "tests": []}

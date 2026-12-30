@@ -1,0 +1,26 @@
+{
+  "terminal": [
+    "1 failed, 2 passed, 1 skipped, 1 xfailed, 1 error in",
+    "FAILED tests/test_mixed.py::test_add_wrong - assert 4 == 5",
+    "ERROR tests/test_mixed.py::test_fixture_error",
+    "sample_calc.py       8      2      2      1    70%"
+  ],
+  "exit_code": 1,
+  "tests": {
+    "passed": 2,
+    "failed": 1,
+    "errors": 1,
+    "skipped": 1,
+    "expected_failures": 1,
+    "total": 6
+  },
+  "failed": [
+    { "id": "tests/test_mixed.py::test_add_wrong", "file": "tests/test_mixed.py", "line": 25 }
+  ],
+  "errors": [
+    { "id": "tests/test_mixed.py::test_fixture_error", "file": "tests/test_mixed.py", "line": 10 }
+  ],
+  "duration": true,
+  "coverage": { "lines": [6, 8], "branches": [1, 2], "functions": [2, 3], "lines_and_branches": [7, 10] },
+  "note": "The lines are the failed ones, 25 and 10 (in the fixture), as in every file. pytest-report.json also holds where the tests begin: lineno 22 and 38, which counts from 0. Only coverage.lcov counts functions (FNF, FNH); in project/sample_calc.py add and divide are called and unused is not."
+}
