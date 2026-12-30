@@ -40,6 +40,44 @@ The Python test jobs run the check. Run it alone with:
 uv run python scripts/ci/quality/validate_bash_register.py
 ```
 
+### The amount of Bash does not grow
+
+The `📉 Bash Growth` job (`.github/workflows/bash-growth.yml`) fails a pull request that adds net
+Bash code under `scripts/`. It compares the pull request with the commit it is built on, so there
+is no number to update and a smaller total is the next baseline by itself.
+
+- **What counts:** lines of code in files that end in `.sh` or `.bash`, or that start like a shell
+  script. Comments and blank lines do not count, so write as many as the reader needs. A moved
+  file is no growth. A template `x.sh.in` does not count beside the `x.sh` generated from it.
+- **The way out is Python:** move the logic, or remove as much Bash elsewhere.
+- **The exception is the label `bash-growth-approved`.** Whether growth is acceptable is a decision
+  of the owner or a maintainer. An agent never sets the label for its own pull request; it asks.
+  GitHub lets everyone with triage access set a label, so this is a rule, not a lock. After setting
+  it, re-run the failed job: the job reads the labels as they are then. A new run would not clear
+  the failed one in the all-checks gate. Removing the label takes effect with the next run.
+- **Not judged:** a push to `main` and a merge group, because the pull request already was. The job
+  summary on `main` shows the total and the change.
+- **It fails with a reason** when the base commit is not in the checkout or the labels of a pull
+  request with growth cannot be read.
+- **Known gap:** two open pull requests that remove the same Bash lines and each add as many new
+  ones both pass, and Git merges the second without a conflict, so the total grows. The next pull
+  request is compared with that larger total. The summary on `main` shows the change.
+
+A private copy of this repository gets the job with its files, under any repository name. Create
+the label there. A pull request that brings in an upstream version usually adds Bash: give it the
+label. To do without the check, switch the workflow off; that changes no file, so later updates
+merge cleanly:
+
+```bash
+gh workflow disable "Bash Growth"
+```
+
+Compare your own commits with the base before pushing:
+
+```bash
+uv run python scripts/ci/quality/validate_bash_growth.py --base-ref origin/main
+```
+
 ## Shell logging and workflow commands
 
 In CI shell scripts and sources of generated inline blocks, the source standard rejects
