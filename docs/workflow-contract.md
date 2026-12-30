@@ -210,6 +210,14 @@ steps:
 
 ## [Python on the runner](contract/python.md)
 
+## [Readers of test results for the record (#2123)](contract/results-v2-readers.md)
+
+### [When a test counts as retried](contract/results-v2-readers.md#when-a-test-counts-as-retried)
+
+### [What is a failed test and what is an error](contract/results-v2-readers.md#what-is-a-failed-test-and-what-is-an-error)
+
+### [What a file does not say](contract/results-v2-readers.md#what-a-file-does-not-say)
+
 ## [Related docs](contract/related.md)
 
 ## [Release failure reporting](contract/release-reporting.md)

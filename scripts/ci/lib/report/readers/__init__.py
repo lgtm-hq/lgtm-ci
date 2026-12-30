@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 
 from ..declare import TestsState, Word, bounded
 from ..tested import Tests
-from . import go_json, jest_json, playwright_json, pytest_json, tap
+from . import go_json, jest_json, junit, playwright_json, pytest_json, tap
 from .gather import Found, Report, report
 from .values import Unreadable
 
@@ -21,6 +21,7 @@ class Format(Word):
     """The formats that can be read."""
 
     PYTEST = "pytest-json"
+    JUNIT = "junit"
     JEST = "jest-json"
     PLAYWRIGHT = "playwright-json"
     TAP = "tap"
@@ -29,6 +30,7 @@ class Format(Word):
 
 READERS: dict[Format, Callable[[bytes, str | None], Found]] = {
     Format.PYTEST: pytest_json.read,
+    Format.JUNIT: junit.read,
     Format.JEST: jest_json.read,
     Format.PLAYWRIGHT: playwright_json.read,
     Format.TAP: tap.read,
