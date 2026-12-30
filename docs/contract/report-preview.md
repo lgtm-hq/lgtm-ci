@@ -31,7 +31,8 @@ report. The record is also written on other events and for forks, and by the rea
 post nothing. When a job before the tests could not prepare the matrix, there is no preview.
 `reusable-test-node-custom.yml` has none yet.
 
-`reusable-test-e2e-playwright.yml` and `reusable-coverage.yml` have the preview too.
+`reusable-test-e2e-playwright.yml` and `reusable-coverage.yml` have the preview too, and so have
+the tests of `reusable-site-quality.yml` when `vitest-json-path` is set.
 `reusable-test-e2e-matrix.yml` posts no comment, so its report goes to the summary of the merge
 job, on every event, unless `upload-report: false` turns that job off. Every job of the matrix has
 a row of its own, and the shards of one browser are not added up yet.
@@ -73,6 +74,7 @@ needs.
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-rust-test`](../reference/reusable-rust-test.md)
 - [`reusable-rust-test-run`](../reference/reusable-rust-test-run.md)
+- [`reusable-site-quality`](../reference/reusable-site-quality.md)
 - [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)
 - [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 - [`reusable-test-node`](../reference/reusable-test-node.md)

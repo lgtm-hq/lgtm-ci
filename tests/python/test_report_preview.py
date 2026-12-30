@@ -25,7 +25,7 @@ from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
 RUST, SHELL = "reusable-rust-test.yml", "reusable-test-shell.yml"
-COVERAGE = "reusable-coverage.yml"
+COVERAGE, SITE = "reusable-coverage.yml", "reusable-site-quality.yml"
 E2E, E2E_MATRIX = "reusable-test-e2e-playwright.yml", "reusable-test-e2e-matrix.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
 RUNNERS = {
@@ -36,6 +36,7 @@ RUNNERS = {
     "reusable-test-shell-run.yml": "test",
     E2E: "test",
     COVERAGE: "coverage",
+    SITE: "site-test",
     RUST: "test",
     "reusable-rust-test-run.yml": "test",
 }
@@ -151,6 +152,14 @@ LANGUAGES = {
         {"coverage.json": "coverage.json"},
         ("Line and branch coverage 70.00% is below the threshold of 80%", "/job/99"),
     ),
+    "site": Language(
+        SITE,
+        Matrix(first="site-test"),
+        "site",
+        report_run.samples.RUNNERS / "vitest" / "failed",
+        {"vitest-report.json": "vitest-results.json"},
+        ("adds wrongly", "mixed.test.js:13", "/job/99", "Node.js v22.21.0"),
+    ),
 }
 
 
@@ -209,6 +218,12 @@ def _context(
         "inputs.threshold": 80.0,
         "steps.collect.outcome": "success",
         "steps.collect.outputs.merged-coverage-file": "coverage.json",
+        "inputs.vitest-json-path": "vitest-results.json",
+        "inputs.publish-test-summary": True,
+        "steps.test-run.outcome": "failure",
+        "needs.site-test.outputs.tests-passed": "2",
+        "needs.site-test.outputs.tests-failed": "1",
+        "needs.site-test.outputs.tests-total": "3",
         "steps.test.outcome": "failure",
         "steps.test.outputs.exit-code": "1",
         "steps.run.outcome": "failure",

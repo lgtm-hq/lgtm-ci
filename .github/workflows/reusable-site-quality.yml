@@ -1142,6 +1142,8 @@ jobs:
       contents: read
     outputs:
       passed: ${{ steps.record.outputs.passed }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       # The parsed Vitest counts for the PR comment (#1787): empty when the
       # parse step never ran, so the comment says the counts are unavailable
       # instead of rendering zeroes.
@@ -1630,6 +1632,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
           install-dependencies: ${{ inputs.install-python-dependencies }}
       - name: Setup Node.js
+        id: node-setup
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -1727,6 +1730,7 @@ jobs:
             bun-${{ runner.os }}-${{ inputs.node-version }}-
             bun-${{ runner.os }}-
       - name: Install dependencies
+        id: deps
         shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
@@ -1759,6 +1763,7 @@ jobs:
           path: ${{ steps.pm-cache.outputs.path }}
           key: ${{ steps.pm-cache.outputs.key }}
       - name: Run check command
+        id: check-command
         if: inputs.check-command != ''
         shell: bash
         env:
@@ -1766,12 +1771,21 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
       - name: Run Python test hook
+        id: python-hook
         if: inputs.python-version != '' && inputs.python-test-command != ''
         shell: bash
         env:
           COMMAND: ${{ inputs.python-test-command }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.vitest-json-path != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run site tests
         id: test-run
         shell: bash
@@ -1789,6 +1803,56 @@ jobs:
           RESULTS_FILE: ${{ inputs.working-directory }}/${{ inputs.vitest-json-path }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
 
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job. The
+        # command gives no exit code, so a failure is told by the step and the tests.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.vitest-json-path != ''
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: site-tests
+          REPORT_CALL_ID: ${{ job.check_run_id }}
+          RESULTS_RUNNER: run-command
+          TOOL: vitest
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: jest-json
+          TESTS_FILES: ${{ inputs.working-directory }}/${{ inputs.vitest-json-path }}
+          EXIT_CODE: ${{ steps.test-run.outcome == 'success' && '0' || '' }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Run check command | ${{ steps.check-command.outcome }}
+            before-tests | Run Python test hook | ${{ steps.python-hook.outcome }}
+            tests | Run site tests | ${{ steps.test-run.outcome }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-tests-report-${{ job.check_run_id }}-tests
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
+          overwrite: true
       # Re-fail after always() Vitest parse so test-run failures are not masked.
       - name: Fail on site test errors
         if: steps.test-run.outcome == 'failure'
@@ -1939,5 +2003,10 @@ jobs:
         ${{ needs.site-test.outputs.tests-total == ''
         || needs.site-test.outputs.results-status == 'error' }}
       coverage-enabled: false
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: ${{ needs.site-test.outputs.call-id != '' && 'site-tests' || '' }}
+      report-tool: vitest
+      report-job-result: ${{ needs.site-test.result }}
+      report-call-id: ${{ needs.site-test.outputs.call-id }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
