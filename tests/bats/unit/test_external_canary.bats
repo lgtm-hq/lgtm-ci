@@ -1950,6 +1950,47 @@ _two_sweep_refs() {
 	assert_output 1
 }
 
+@test "external-canary: sends unrecorded workflows first, then the longest recorded one" {
+	# rust-release-build has a longer record than python; the other three have none.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/rust-release-build.yml"
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/zz-new.yml"
+	# A name jq must not take for an option.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/-odd.yml"
+	{
+		run_row python.yml completed success 11
+		run_row rust-release-build.yml completed success 12
+		run_row verify-negative.yml completed failure 13
+		run_row zz-new.yml completed success 14
+		run_row -odd.yml completed success 15
+	} >"$MOCK_RUNS_DIR/runs.1"
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	run grep -oE '[a-z-]+\.yml/dispatches' "$MOCK_CALLS"
+	assert_line --index 0 -- '-odd.yml/dispatches'
+	assert_line --index 1 'verify-negative.yml/dispatches'
+	assert_line --index 2 'zz-new.yml/dispatches'
+	assert_line --index 3 'rust-release-build.yml/dispatches'
+	assert_line --index 4 'python.yml/dispatches'
+	assert_equal "${#lines[@]}" 5
+}
+
+@test "external-canary: a broken order step stops the canary before it sends anything" {
+	{
+		run_row python.yml completed success 11
+		run_row verify-negative.yml completed failure 13
+	} >"$MOCK_RUNS_DIR/runs.1"
+	# A jq that fails for the order alone; the script needs it elsewhere too.
+	mkdir -p "$BATS_TEST_TMPDIR/no-order"
+	printf '#!/usr/bin/env bash\n[[ "$*" != *durations.json* ]] || exit 5\nexec %q "$@"\n' "$(command -v jq)" \
+		>"$BATS_TEST_TMPDIR/no-order/jq"
+	chmod +x "$BATS_TEST_TMPDIR/no-order/jq"
+	run env PATH="$BATS_TEST_TMPDIR/no-order:$PATH" bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'cannot order the fixture workflows'
+	run grep -c '/dispatches' "$MOCK_CALLS"
+	assert_output 0
+}
+
 @test "external-canary: rejects an invalid in-flight limit before creating a ref" {
 	run env CANARY_MAX_IN_FLIGHT=0 bash "$SCRIPT" "$CANDIDATE"
 	assert_failure
