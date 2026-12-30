@@ -74,6 +74,10 @@ def test_equal_documents_are_equal(folder: Path) -> None:
         ("| Passed | 2 |", "| Passed | 3 |", "Passed: today 3, new 2"),
         ("| Skipped | 1 |\n", "", "Skipped: not shown today, new 1"),
         ("❌ FAILED", "✅ PASSED", "result: today PASSED, new failed"),
+        ("❌ FAILED", "⏭️ CANCELLED", "result: today CANCELLED, new failed"),
+        ("❌ FAILED", "⏭️ SKIPPED", "result: today SKIPPED, new failed"),
+        ("❌ FAILED", "⚠️ UNKNOWN", "result: today UNKNOWN, new failed"),
+        ("❌ FAILED", "⚠️ NO COUNTS", "result: today NO COUNTS, new failed"),
         ("75.00%", "🟡 70%", "Lines: today 70%, new 75.00%"),
         ("**Lines** | 75.00%", "**Line Coverage** | 7%", "Lines: today 7%, new"),
         ("| n/a |", "| 12% |", "Functions: today 12%, new None"),
@@ -92,6 +96,31 @@ def test_each_difference_of_the_comment(
     lines = _lines(folder, COMMENT.replace(old, new))
     assert_that(lines).is_length(2)
     assert_that(lines[1]).contains(said)
+
+
+def test_a_percentage_without_decimals_is_the_same_figure(folder: Path) -> None:
+    """75% and 75.00% are no difference."""
+    lines = _lines(folder, COMMENT.replace("75.00%", "75%"))
+    assert_that(lines).is_equal_to(["equal", "equal"])
+
+
+def test_a_missed_threshold_is_a_failure_in_both(folder: Path) -> None:
+    """Today says so in words of its own."""
+    said = COMMENT.replace("❌ FAILED", "⚠️ Below target (<80%)")
+    assert_that(_lines(folder, said)).is_equal_to(["equal", "equal"])
+
+
+def test_a_record_that_cannot_be_used_is_a_line(folder: Path) -> None:
+    """A damaged file or one without a job stops nothing."""
+    good = json.loads(next(folder.rglob("results.v2.json")).read_text("utf-8"))
+    del good["leg"]
+    for name, text in (("damaged", "{"), ("no-leg", json.dumps(good))):
+        (folder / name).mkdir()
+        (folder / name / "results.v2.json").write_text(text)
+    lines = _lines(folder)
+    assert_that(lines[0]).starts_with("the record cannot be read")
+    assert_that(lines[1]).contains("does not say which job")
+    assert_that(lines[2:]).is_equal_to(["equal", "equal"])
 
 
 def test_an_older_run_in_the_archive_does_not_count(folder: Path) -> None:

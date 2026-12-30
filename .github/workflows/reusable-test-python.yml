@@ -1908,6 +1908,7 @@ jobs:
           INSTALLER: ${{ needs.prepare.outputs.package-manager }}
           TESTS_FORMAT: pytest-json
           TESTS_FILES: ${{ inputs.working-directory }}/pytest-results.json
+          JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
           JOB_STATUS: ${{ job.status }}

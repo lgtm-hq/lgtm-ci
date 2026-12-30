@@ -3,7 +3,8 @@
 
 The file has one entry per test with the outcome of its set-up, call and
 tear-down, and one per collected module. What it leaves out stays out: the
-attempts before a rerun, and the reason of an ``xfail`` mark.
+attempts before a rerun, and the reason of an ``xfail`` mark. pytest's JUnit file has
+that reason; ``with_reasons`` takes it from there.
 
 Known difference to the file's own totals: a module skipped as a whole is a
 skipped test for pytest's terminal and JUnit file, and here, but is not in
@@ -16,10 +17,13 @@ import ast
 import posixpath
 import re
 from collections import Counter
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
 from ..declare import Clock
+from ..tested import Tests
+from . import junit
 from .gather import About, Found, Outcome, tool
 from .values import (
     agree,
@@ -274,3 +278,39 @@ def _environment(about: About, data: dict[str, Any]) -> None:
     python = data.get("Python")
     if isinstance(python, str) and python:
         about.runtime = tool("Python", python)
+
+
+def with_reasons(tests: Tests, raw: bytes) -> Tests:
+    """Return the tests with the reasons of their ``xfail`` marks.
+
+    Args:
+        tests: What the JSON report of a run says.
+        raw: The JUnit file of the same run.
+
+    Returns:
+        The tests. A reason is taken only when the file has one for this very test;
+        two tests of one name with different reasons get none.
+    """
+    listed = tests.expected_failures
+    if listed is None:
+        return tests
+    reasons: dict[str, set[str | None]] = {}
+    for case in junit.read(raw).cases:
+        if case.outcome is Outcome.EXPECTED_FAILURE:
+            reasons.setdefault(case.test.id, set()).add(case.test.reason)
+    named = []
+    for test in listed.tests:
+        found = reasons.get(_junit_id(test.id), set())
+        reason = next(iter(found)) if len(found) == 1 else None
+        named.append(replace(test, reason=reason) if reason else test)
+    return replace(tests, expected_failures=replace(listed, tests=tuple(named)))
+
+
+def _junit_id(nodeid: str) -> str:
+    """Return the name pytest gives a test in JUnit XML: a/b.py::C::t is a.b.C::t."""
+    path, bracket, parameters = nodeid.partition("[")
+    file, *names = path.split("::")
+    if not names:
+        return nodeid
+    module = file.replace("/", ".").removesuffix(".py")
+    return f"{'.'.join([module, *names[:-1]])}::{names[-1]}{bracket}{parameters}"

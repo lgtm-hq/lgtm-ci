@@ -26,6 +26,11 @@ FENCE = re.compile(r"^(`{3,})[a-z]*\n.*?^\1$", re.MULTILINE | re.DOTALL)
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 LINK = re.compile(r"\[((?:`[^`]*`|[A-Za-z0-9.: ])+)\]\((https://[^\s()]+)\)")
 TAG = re.compile(r"</?(?:details|summary|b|br|code|sub)(?: open)?>")
+#: Where runners keep a job: hosted ones, containers and people's own machines.
+RUNNER = re.compile(
+    r"(?<![\w.])(?:/(?:home|Users|root|private|tmp|__w|var/folders|opt/hostedtoolcache)/"
+    r"|[A-Za-z]:\\{1,2}a\\)[^\s\"'`<|]*"
+)
 EMPTY = {"", "-", "–", "—", "n/a", "N/A", "None", "null"}
 
 
@@ -54,7 +59,13 @@ def faults(report: str, limit: int = 60_000) -> list[str]:
         *_box(text),
         *(fault for head, rows in tables(report) for fault in _table(head, rows)),
         *_inert(text),
+        *(f"a folder of the runner: {found}" for found in folders(report)),
     ]
+
+
+def folders(text: str) -> list[str]:
+    """Return every folder of a runner in a record or a report, code included."""
+    return RUNNER.findall(text)
 
 
 def _shape(report: str, text: str, limit: int) -> list[str]:

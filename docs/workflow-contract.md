@@ -312,6 +312,8 @@ steps:
 
 ### [Variables of `write`](contract/results-v2-commands.md#variables-of-write)
 
+### [Paths](contract/results-v2-commands.md#paths)
+
 ### [Variables of `report`](contract/results-v2-commands.md#variables-of-report)
 
 ### [What comes from GitHub](contract/results-v2-commands.md#what-comes-from-github)

@@ -15,6 +15,7 @@ from pathlib import Path
 from . import evidence, github, limits
 from .codec import RecordError, dumps
 from .declare import (
+    SHORT,
     CoverageState,
     FlakyTests,
     Group,
@@ -24,6 +25,7 @@ from .declare import (
     instant,
 )
 from .figures import judge_flaky
+from .folders import Folders
 from .given import OWN_NAME, Given, Misuse
 from .measured import Coverage, Tool
 from .model import (
@@ -41,7 +43,6 @@ from .readers.gather import Report
 from .tested import FlakyRule, Tests
 
 MAX_CODE = 2**32 - 1
-OUTCOMES = ("success", "failure", "cancelled", "skipped", "")
 JOB_STATES = ("success", "failure", "cancelled", "")
 
 
@@ -61,12 +62,13 @@ def record(given: Given) -> Record:
             "give the thresholds to the job that reports all shards"
         )
     exit_code = given.whole("EXIT_CODE", MAX_CODE)
-    found = evidence.find(given, "TESTS_FILES")
+    since, unknown = evidence.began(given)
+    found = evidence.find(given, "TESTS_FILES", since, unknown)
     got = Report(tests=Tests(state=TestsState.NOT_A_TEST_JOB))
     if form is not None:
         got = evidence.tests(given, found, form, exit_code)
         got = replace(got, tests=_judged(given, got, form, exit_code))
-    coverage, covered = evidence.coverage(given)
+    coverage, covered = evidence.coverage(given, since, unknown)
     whole = Record(
         schema="results.v2",
         source=Source(
@@ -83,10 +85,10 @@ def record(given: Given) -> Record:
         failed_step=_failed_step(given, exit_code),
         tests=got.tests,
         coverage=coverage,
-        artifacts=_artifacts(given),
+        artifacts=_artifacts(given, found, covered),
         disagreements=_exit_codes(exit_code, got.exit_code),
     )
-    return _writable(whole)
+    return _writable(whole, Folders(given))
 
 
 def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> Tests:
@@ -155,26 +157,21 @@ def _failed_step(given: Given, exit_code: int | None) -> FailedStep | None:
 
     The step of the tests is told by the exit code of the tool when there is one.
     """
-    rows = given.columns("STEPS", "'before-tests | name of the step | its outcome'")
-    failed = None
-    for phase, name, outcome in rows:
-        if phase not in list(Phase) or outcome not in OUTCOMES or not name:
-            raise Misuse(
-                f"STEPS: {phase[:20]!r} must be one of {', '.join(Phase)}, "
-                f"and {outcome[:20]!r} the step's outcome"
-            )
-        told = phase == Phase.TESTS and exit_code is not None
-        if outcome == "failure" and not told and failed is None:
-            failed = FailedStep(name=bounded(name, 200)[0], phase=Phase(phase))
-    return failed
+    for phase, name, outcome in evidence.steps(given):
+        told = phase is Phase.TESTS and exit_code is not None
+        if outcome == "failure" and not told:
+            return FailedStep(name=bounded(name, SHORT)[0], phase=phase)
+    return None
 
 
-def _artifacts(given: Given) -> tuple[Artifact, ...]:
-    """Return the files of the run: those in the job and the uploaded ones."""
+def _artifacts(
+    given: Given, tests: evidence.Found, coverage: evidence.Found
+) -> tuple[Artifact, ...]:
+    """Return the files of the run: those that were read and the uploaded ones."""
     local = [
         Artifact(kind=kind, path=path)
-        for kind, name in (("report", "TESTS_FILES"), ("coverage", "COVERAGE_FILES"))
-        for path in evidence.relative(given, given.files(name))[:50]
+        for kind, found in (("report", tests), ("coverage", coverage))
+        for path, _ in found.files[:50]
     ]
     rows = given.columns("ARTIFACTS", "'kind | name | artifact-url'")
     sent = [Artifact(kind=k, name=n or None, url=url) for k, n, url in rows if url]
@@ -192,11 +189,12 @@ def _exit_codes(given: int | None, own: int | None) -> tuple[Disagreement, ...]:
     return (Disagreement(about="exit_code", claims=claims),)
 
 
-def _writable(whole: Record) -> Record:
-    """Return the record, or one that says why this one cannot be written."""
+def _writable(whole: Record, folders: Folders) -> Record:
+    """Return the record without the runner's folders, or one that says why not."""
     try:
-        dumps(whole)
-        return whole
+        clean = folders.clean(whole)
+        dumps(clean)
+        return clean
     except RecordError as error:
         why = bounded(f"what was read does not fit into a record: {error}")[0]
     tests, coverage = whole.tests, whole.coverage
@@ -207,10 +205,9 @@ def _writable(whole: Record) -> Record:
         coverage = Coverage(state=CoverageState.UNREADABLE, reason=why).judged(wanted)
     bare = replace(whole, tests=tests, coverage=coverage, timing=None, disagreements=())
     try:
-        dumps(bare)
+        return folders.clean(bare)
     except RecordError as error:
         raise Misuse(f"a value of the workflow does not fit: {error}") from error
-    return bare
 
 
 def save(path: Path, text: str) -> None:

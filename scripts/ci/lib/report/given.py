@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .declare import MAX_MEMBERS, SHORT, Group, Word
+from .declare import MAX_MEMBERS, SHORT, Group, Word, bounded
 from .model import Leg
 
 Kind = TypeVar("Kind", bound=Word)
@@ -52,9 +54,7 @@ class Given:
     def name(self, name: str) -> str | None:
         """Return a short name or version, or None."""
         value = " ".join(self.text(name).split())
-        if len(value) > SHORT:
-            raise Misuse(f"{name} is longer than {SHORT} characters")
-        return value or None
+        return bounded(value, SHORT)[0] or None  # a tool may give a long version
 
     def pick(self, name: str, kind: type[Kind]) -> Kind | None:
         """Return a word of a closed list, or None when it is not set."""
@@ -85,7 +85,7 @@ class Given:
         """Return a percentage in plain digits, or None when it is not set."""
         value = self.text(name)
         match = NUMBER.fullmatch(value)
-        if value and (match is None or float(match[1]) > 100):
+        if value and (match is None or Decimal(match[1]) > 100):
             raise Misuse(f"{name} must be a number from 0 to 100, not {value[:40]!r}")
         return match[1] if match else None
 
@@ -105,9 +105,14 @@ class Given:
         """Return the job's workspace."""
         return Path(self.text("GITHUB_WORKSPACE") or ".").resolve()
 
-    def files(self, name: str) -> list[Path]:
-        """Return the files that paths or globs name, from the workspace."""
+    def files(self, name: str) -> tuple[list[Path], list[str]]:
+        """Return the regular files that paths or globs name, from the workspace.
+
+        The second list says which line names no such file. A folder or a pipe is
+        never opened: it would be no report, or never end.
+        """
         found: dict[Path, None] = {}
+        empty = []
         for line in self.lines(name):
             path = self.root / line
             names = (
@@ -115,13 +120,26 @@ class Given:
                 if path.exists()
                 else sorted(glob.glob(line, root_dir=self.root, recursive=True))
             )
-            found |= dict.fromkeys(self.root / item for item in names)
-        return list(found)
+            files = [self.root / item for item in names if (self.root / item).is_file()]
+            if not files:
+                why = "is not a regular file" if names else "does not exist"
+                if any(sign in line for sign in "*?["):
+                    why = "matches no file"
+                empty.append(f"{self.shown(path)} {why}")
+            found |= dict.fromkeys(files)
+        return list(found), empty
 
     def shown(self, path: Path) -> str:
-        """Return a path in the workspace; of any other only the file's name."""
-        inside = path.is_relative_to(self.root)
-        return path.relative_to(self.root).as_posix() if inside else path.name
+        """Return a path from the workspace; of any other only the last part.
+
+        The workspace may be reached through a link: both forms are taken off.
+        """
+        whole = Path(os.path.normpath(self.root / path))
+        given = Path(os.path.normpath(self.text("GITHUB_WORKSPACE") or self.root))
+        for root in (self.root, given):
+            if whole.is_relative_to(root):
+                return whole.relative_to(root).as_posix()
+        return whole.name
 
     def call(self) -> str:
         """Return the name of this call of a workflow, with its id when known.

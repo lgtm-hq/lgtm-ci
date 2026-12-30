@@ -56,12 +56,19 @@ def put(given: Any, values: Mapping[str, str]) -> None:
             file.writelines(f"{k}={' '.join(v.split())}\n" for k, v in values.items())
 
 
+def append(path: Path, text: str) -> None:
+    """Add to a file; its folder is made when it is not there."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as file:
+        file.write(text)
+
+
 def write_record(given: Any) -> None:
     """Write the record, results.v1, the outputs and the job summary."""
     path = given.root / given.need("RESULTS_V2_OUTPUT", "where to write the record")
     record = write.record(given)
     write.save(path, codec.dumps(record))
-    values = gate.outputs(record) | {"results-v2-json": given.shown(path)}
+    values = gate.outputs(record) | {"results-v2-json": str(path)}
     old = given.text("RESULTS_OUTPUT")
     if old:
         write.save(given.root / old, to_v1(record))
@@ -77,8 +84,7 @@ def write_record(given: Any) -> None:
         except evidence.UNFORESEEN as error:
             say("warning", "no job summary", f"{type(error).__name__} in the renderer")
             return
-        with (given.root / summary).open("a", encoding="utf-8") as file:
-            file.write(text)
+        append(given.root / summary, text)
 
 
 def _summary(given: Any, record: Any) -> str:
@@ -99,16 +105,17 @@ def write_report(given: Any) -> None:
     """Write the text of the comment and its line for the history."""
     path = given.root / given.need("COMMENT_OUTPUT", "where to write the comment")
     entries, overall, refused = publish.entries(given)
-    for why in refused[:MOST_WARNINGS]:
-        say("warning", "test record not used", why)
+    for number, why in enumerate(refused):
+        # GitHub shows ten of a step's warnings; the log has every one.
+        kind = "warning" if number < MOST_WARNINGS else "debug"
+        say(kind, "test record not used", why)
     address = github.address(given)
     text = renderer.render(entries, publish.options(given), overall, address)
     write.save(path, text)
     if given.flag("REPORT_PREVIEW") and (summary := given.text("GITHUB_STEP_SUMMARY")):
-        with Path(summary).open("a", encoding="utf-8") as file:
-            file.write(f"{PREVIEW}{text}")
+        append(Path(summary), f"{PREVIEW}{text}")
     line = renderer.history_line(entries, overall)
-    put(given, {"history-summary": line, "comment-file": given.shown(path)})
+    put(given, {"history-summary": line, "comment-file": str(path)})
     records = [entry.record for entry in entries if entry.record]
     used = sum(record.source != publish.STAND_IN for record in records)
     print(f"Report: {given.shown(path)} (jobs: {len(entries)}, with a record: {used})")

@@ -62,14 +62,18 @@ def test_parse_step_reads_the_run_steps_junit_report(steps: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "steps",
-    [_action_steps, _workflow_steps],
+    ("steps", "wanted"),
+    [(_action_steps, ["parse"]), (_workflow_steps, ["parse", "record"])],
     ids=["action", "reusable"],
 )
-def test_only_the_parse_step_reads_the_report(steps: Any) -> None:
-    """No other step takes the report, so it is not uploaded or published."""
+def test_only_the_parse_step_reads_the_report(steps: Any, wanted: list[str]) -> None:
+    """No other step takes the report, so it is not uploaded or published.
+
+    The record of the preview (#2123) takes the same from it as the parse step: the
+    reasons of the expected failures.
+    """
     readers = [step.get("id") for step in steps() if JUNIT_OUTPUT in _text(step)]
-    assert_that(readers).is_equal_to(["parse"])
+    assert_that(readers).is_equal_to(wanted)
 
 
 def _inputs(path: Path) -> dict[str, Any]:

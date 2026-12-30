@@ -62,6 +62,7 @@ def _context(variable: str | None = "true", **more: Any) -> dict[str, Any]:
         "needs.test.result": "failure",
         "needs.aggregate.result": "failure",
         "steps.egress.outcome": "success",
+        "steps.tests-start.outputs.started-at": "1",
         "steps.run.outcome": "failure",
         "steps.run.outputs.exit-code": "1",
         "steps.run.outputs.coverage-file": "coverage.json",

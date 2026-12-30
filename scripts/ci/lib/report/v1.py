@@ -118,7 +118,8 @@ def _list(named: Named, *, reasons: bool) -> dict[str, Any]:
     for test in named.tests:
         entry = {"id": _shortened(test.id)}
         if reasons:
-            entry["reason"] = _shortened(test.reason or "")
+            # Without a reason today's reader gives what the test raised.
+            entry["reason"] = _shortened(test.reason or test.message or "")
         entries.append(entry)
     return {"tests": entries, "omitted": named.omitted}
 

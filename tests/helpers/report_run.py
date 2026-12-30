@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import report_build
+import report_rules
 import report_samples as samples
 
 ACTIONS = report_build.ROOT / "scripts" / "ci" / "actions"
@@ -87,6 +88,7 @@ class Workflow:
             "TOOL": "sample",
             "RESULTS_DIR": "records",
             "COMMENT_OUTPUT": "comment.md",
+            "STARTED_AT": "1",
         } | env
 
     def run(self, name: str, **env: str) -> int:
@@ -101,7 +103,10 @@ class Workflow:
         code = self.run("write", RESULTS_V2_OUTPUT=path, **env)
         if code:
             raise AssertionError(f"write ended with {code}")
-        return codec.loads((self.root / path).read_bytes())
+        raw = (self.root / path).read_bytes()
+        if folders := report_rules.folders(raw.decode()):
+            raise AssertionError(f"the record holds folders of the runner: {folders}")
+        return codec.loads(raw)
 
     def write_case(self, case: Path, job: str = "job", **env: str) -> Any:
         """Write the record of a real run of a tool."""
@@ -125,7 +130,8 @@ class Workflow:
         code = self.run("report", **env)
         if code:
             raise AssertionError(f"report ended with {code}")
-        return (self.root / "comment.md").read_text("utf-8")
+        name = env.get("COMMENT_OUTPUT", "comment.md")
+        return (self.root / name).read_text("utf-8")
 
     def outputs(self) -> dict[str, str]:
         """Return the outputs of the last command."""

@@ -7,22 +7,24 @@ the job fail, and an old file is never taken for one of this run.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from fractions import Fraction
-from pathlib import Path
 from typing import TypeVar
 
-from .declare import CoverageState, MetricName, OnEmpty, TestsState, bounded
-from .given import Given
+from .declare import CoverageState, MetricName, OnEmpty, Phase, TestsState, bounded
+from .folders import Folders
+from .given import Given, Misuse
 from .measured import Coverage, Tool
-from .readers import Format, coverage_read, read
+from .readers import Format, coverage_read, pytest_json, read
 from .readers.gather import Report
-from .readers.values import MAX_JSON_BYTES
+from .readers.values import MAX_JSON_BYTES, Unreadable
 from .tested import Tests
 
 Part = TypeVar("Part")
+OUTCOMES = ("success", "failure", "cancelled", "skipped", "")
+MOST_LOST = 3
 # What a reader could stumble over; a new kind of file must not stop the job.
 UNFORESEEN = (
     ArithmeticError,
@@ -44,28 +46,68 @@ METRICS = {
 
 @dataclass(frozen=True)
 class Found:
-    """The files of this run, those that are older, and why one cannot be read."""
+    """The files of this run, why there are none, and why one cannot be read."""
 
     files: tuple[tuple[str, bytes], ...] = ()
-    old: tuple[str, ...] = ()
+    lost: tuple[str, ...] = ()
     broken: str = ""
     written: float | None = None
 
 
-def find(given: Given, name: str) -> Found:
+def steps(given: Given) -> list[tuple[Phase, str, str]]:
+    """Return phase, name and outcome of the steps the workflow lists."""
+    rows = given.columns("STEPS", "'before-tests | name of the step | its outcome'")
+    for phase, name, outcome in rows:
+        if phase not in list(Phase) or outcome not in OUTCOMES or not name:
+            raise Misuse(
+                f"STEPS: {phase[:20]!r} must be one of {', '.join(Phase)}, "
+                f"and {outcome[:20]!r} the step's outcome"
+            )
+    return [(Phase(phase), name, outcome) for phase, name, outcome in rows]
+
+
+def began(given: Given) -> tuple[float, str]:
+    """Return when the tests began, or why no file can be theirs.
+
+    ``STARTED_AT`` is that time in whole seconds since 1970. A file from before is
+    left over from another run, as on a runner that keeps its workspace. Without the
+    time nobody knows which run a file is from.
+    """
+    ran = [outcome for phase, _, outcome in steps(given) if phase is Phase.TESTS]
+    if ran and not given.text("EXIT_CODE") and set(ran) <= {"skipped", ""}:
+        return 0, "the tests did not start"
+    started = given.whole("STARTED_AT", 10**11, least=1)
+    if started is None:
+        return 0, "the time the tests started is not known"
+    return started, ""
+
+
+def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:
     """Return the content of the files a variable names.
 
-    ``STARTED_AT`` is when the tests began, in whole seconds since 1970. A file from
-    before is left over from another run, as on a runner that keeps its workspace.
+    Args:
+        given: The environment.
+        name: The variable with paths and globs.
+        since: The time before which a file is not of this run.
+        unknown: Why no file can be trusted; none is opened then.
+
+    Returns:
+        The files. When one line of several finds nothing, the others alone would
+        hide what is missing, so this is a file that cannot be read.
     """
-    started = given.whole("STARTED_AT", 10**11) or 0
+    paths, empty = given.files(name)
+    if unknown:
+        named = [f"{given.shown(path)} is not read: {unknown}" for path in paths[:1]]
+        return Found(lost=tuple(named or [unknown]))
+    if paths and empty:
+        return Found(broken=empty[0])
     files, old, times = [], [], []
-    for path in given.files(name):
+    for path in paths:
         shown = given.shown(path)
         try:
             about = path.stat()
-            if about.st_mtime < started:
-                old.append(shown)
+            if about.st_mtime < since:
+                old.append(f"{shown} is older than this run")
                 continue
             if about.st_size > MAX_JSON_BYTES:
                 return Found(broken=f"{shown}: larger than {MAX_JSON_BYTES} bytes")
@@ -73,12 +115,13 @@ def find(given: Given, name: str) -> Found:
             times.append(about.st_mtime)
         except OSError as error:
             return Found(broken=f"{shown}: {error.strerror or 'cannot be read'}")
-    return Found(tuple(files), tuple(old), written=max(times, default=None))
+    lost = tuple([*empty, *old][:MOST_LOST])
+    return Found(tuple(files), lost, written=max(times, default=None))
 
 
 def tests(given: Given, found: Found, form: Format, exit_code: int | None) -> Report:
     """Return what the test files say."""
-    root = given.text("TESTS_ROOT") or str(given.root)
+    root = Folders(given).root_in(raw for _, raw in found.files)
     got = _read(
         found,
         lambda why: Report(tests=Tests(state=TestsState.UNREADABLE, reason=why)),
@@ -89,23 +132,46 @@ def tests(given: Given, found: Found, form: Format, exit_code: int | None) -> Re
             [got.tests.reason or "", *_why_missing(given, found, exit_code)]
         )
         got = replace(got, tests=replace(got.tests, reason=bounded(why)[0]))
+    if form is Format.PYTEST and got.tests.expected_failures:
+        got = replace(got, tests=_reasons(given, got.tests))
     return got
 
 
-def coverage(given: Given) -> tuple[Coverage, Found]:
+def _reasons(given: Given, found: Tests) -> Tests:
+    """Return the tests with the reasons of pytest's marks, from ``JUNIT_FILE``.
+
+    Its JSON report does not have them. A JUnit file that is missing, old or broken
+    changes nothing: the reason stays unknown.
+    """
+    since, unknown = began(given)
+    beside = find(given, "JUNIT_FILE", since, unknown)
+    try:
+        for _, raw in beside.files:
+            found = pytest_json.with_reasons(found, raw)
+    except (Unreadable, *UNFORESEEN):
+        print(
+            "The reasons of expected failures are not known: JUNIT_FILE is unreadable"
+        )
+    return found
+
+
+def coverage(
+    given: Given, since: float = 0, unknown: str = ""
+) -> tuple[Coverage, Found]:
     """Return what the coverage files say, with the caller's thresholds judged."""
     if not given.flag("COVERAGE"):
         return Coverage(state=CoverageState.NOT_REQUESTED), Found()
     form = given.pick("COVERAGE_FORMAT", coverage_read.Format)
-    found = find(given, "COVERAGE_FILES")
-    root = given.text("TESTS_ROOT") or str(given.root)
+    found = find(given, "COVERAGE_FILES", since, unknown)
+    root = Folders(given).root_in(raw for _, raw in found.files)
     got = _read(
         found,
         lambda why: Coverage(state=CoverageState.UNREADABLE, reason=why),
         lambda: coverage_read.read(found.files, form, root),
     )
-    if got.state is CoverageState.MISSING and found.old:
-        got = replace(got, reason=bounded(f"{got.reason}; {_older(found)}")[0])
+    if got.state is CoverageState.MISSING and found.lost:
+        why = "; ".join([got.reason or "", *found.lost])
+        got = replace(got, reason=bounded(why)[0])
     measured_by = given.name("COVERAGE_TOOL")
     got = replace(
         got,
@@ -160,11 +226,6 @@ def moment(seconds: float) -> str:
     return f"{datetime.fromtimestamp(seconds, tz=timezone.utc):%Y-%m-%dT%H:%M:%S}Z"
 
 
-def relative(given: Given, paths: Sequence[Path]) -> list[str]:
-    """Return the paths of files that exist, as the record names them."""
-    return [given.shown(path) for path in paths if path.is_file()]
-
-
 def _read(
     found: Found, broken: Callable[[str], Part], reader: Callable[[], Part]
 ) -> Part:
@@ -179,14 +240,9 @@ def _read(
         return broken(bounded(why)[0])
 
 
-def _older(found: Found) -> str:
-    """Name a file that is left over from an earlier run."""
-    return f"{found.old[0]} is older than this run"
-
-
 def _why_missing(given: Given, found: Found, exit_code: int | None) -> list[str]:
     """Say what is known about a test report that is not there."""
-    reasons = [_older(found)] if found.old else []
+    reasons = list(found.lost)
     status = given.text("JOB_STATUS")
     if exit_code is None and status == "cancelled":
         reasons.append("the job was cancelled before the tests ended")

@@ -63,6 +63,76 @@ def test_an_old_file_is_not_this_run(workflow: run.Workflow) -> None:
     assert_that(record.tests.reason).contains("report.json is older than this run")
 
 
+def test_without_the_time_of_the_start_no_file_is_trusted(
+    workflow: run.Workflow,
+) -> None:
+    """Nobody knows then which run it is from; tests and coverage say so."""
+    shutil.copy(PYTEST / "passed" / "pytest-report.json", workflow.root / "report.json")
+    shutil.copy(PYTEST / "passed" / "coverage.json", workflow.root / "cov.json")
+    covered = {"COVERAGE": "true", "COVERAGE_FILES": "cov.json"}
+    record = workflow.write(**READ, **covered, STARTED_AT="")
+    unknown = "is not read: the time the tests started is not known"
+    assert_that(record.tests.reason).contains(f"report.json {unknown}")
+    assert_that(record.coverage.reason).contains(f"cov.json {unknown}")
+    assert_that(record.tests.counts).is_none()
+
+
+def test_tests_that_did_not_start_have_no_result(workflow: run.Workflow) -> None:
+    """A file from an earlier run never stands for tests a broken set-up prevented."""
+    shutil.copy(PYTEST / "passed" / "pytest-report.json", workflow.root / "report.json")
+    steps = "before-tests | Install | failure\ntests | Run | skipped"
+    for started in ("", "1"):
+        record = workflow.write(**READ, STEPS=steps, STARTED_AT=started)
+        assert_that(record.tests.reason).ends_with("the tests did not start")
+        assert_that(record.artifacts).is_empty()
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("The run did not finish", "Install")
+    assert_that(report).does_not_contain("passed")
+
+
+def test_only_regular_files_are_read(workflow: run.Workflow) -> None:
+    """A folder among the files changes nothing, and a pipe is never opened."""
+    (workflow.root / "cov" / "html").mkdir(parents=True)
+    shutil.copy(PYTEST / "passed" / "coverage.json", workflow.root / "cov" / "a.json")
+    os.mkfifo(workflow.root / "report.json")
+    covered = {"COVERAGE": "true", "COVERAGE_FILES": "cov/*"}
+    record = workflow.write(**READ, **covered)
+    assert_that(str(record.coverage.state)).is_equal_to("measured")
+    assert_that(record.tests.reason).contains("report.json is not a regular file")
+
+
+def test_a_pattern_that_finds_nothing_is_named(workflow: run.Workflow) -> None:
+    """Alone it is a missing report; beside others it would hide what is missing."""
+    shutil.copy(PYTEST / "passed" / "junit.xml", workflow.root / "a.xml")
+    junit = {"TESTS_FORMAT": "junit"}
+    alone = workflow.write(**junit, TESTS_FILES="b/*.xml").tests
+    assert_that((str(alone.state), alone.reason)).is_equal_to(
+        ("missing", "There is no junit file; b/*.xml matches no file")
+    )
+    beside = workflow.write(**junit, TESTS_FILES="a.xml\nb/*.xml").tests
+    assert_that((str(beside.state), beside.reason)).is_equal_to(
+        ("unreadable", "b/*.xml matches no file")
+    )
+
+
+def test_the_reason_of_a_mark_comes_from_the_junit_file(workflow: run.Workflow) -> None:
+    """pytest's JSON file lacks it; an old or broken JUnit file changes nothing."""
+    case = PYTEST / "failed"
+    given = {"JUNIT_FILE": "files/job/junit.xml", "RESULTS_OUTPUT": "old.json"}
+    record = workflow.write_case(case, **given)
+    assert_that(record.tests.expected_failures.tests[0].reason).is_equal_to(
+        "known rounding bug"
+    )
+    old = json.loads((workflow.root / "old.json").read_text("utf-8"))
+    assert_that(old["expected_failures"]["tests"][0]["reason"]).is_equal_to(
+        "known rounding bug"
+    )
+    (workflow.root / "broken.xml").write_text("<testsuite>")
+    for name in ("broken.xml", "gone.xml"):
+        record = workflow.write_case(case, name, JUNIT_FILE=name)
+        assert_that(record.tests.expected_failures.tests[0].reason).is_none()
+
+
 def test_the_step_that_stopped_the_job_is_named(workflow: run.Workflow) -> None:
     """The first failed step counts, and the report names it."""
     steps = "before-tests | Set up | success\nbefore-tests | Install | failure\n"
@@ -146,6 +216,10 @@ WRONG: dict[str, tuple[dict[str, str], str]] = {
     "format": ({"TESTS_FORMAT": "xml"}, "TESTS_FORMAT must be one of"),
     "nothing": ({"TESTS_FORMAT": ""}, "set TESTS_FORMAT, COVERAGE: true, or both"),
     "threshold": ({"COVERAGE_THRESHOLD": "101", "COVERAGE": "true"}, "from 0 to 100"),
+    "hair": (
+        {"COVERAGE_THRESHOLD": "100.00000000000000001", "COVERAGE": "true"},
+        "from 0 to 100",
+    ),
     "choice": ({"FLAKY_TESTS": "maybe"}, "FLAKY_TESTS must be one of pass, fail"),
     "steps": ({"STEPS": "Install failed"}, "STEPS: each line must be"),
     "shard limit": (
@@ -211,6 +285,46 @@ def test_two_calls_with_one_name(tmp_path: Path) -> None:
     report = first.report(JOB_RESULT="success")
     assert_that(report).contains("another call, named", "artifact-prefix")
     assert_that(report).does_not_contain("1 test failed")
+
+
+def test_a_single_job_refuses_the_record_of_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The name in the record is checked, and the report says why it is not used."""
+    workflow = run.Workflow(tmp_path)
+    workflow.write_case(PYTEST / "passed")
+    path = tmp_path / "records" / "job" / "results.v2.json"
+    _changed(path, lambda value: value["leg"].update(leg_id="lint"))
+    said = "it is from the job 'lint', which this report does not expect"
+    assert_that(workflow.report(JOB_RESULT="success")).contains(said)
+    assert_that(capsys.readouterr().out).contains(said)
+
+
+def test_shards_that_do_not_fit_stand_for_nothing(tmp_path: Path) -> None:
+    """Neither the link nor the exit code of one shard is that of all."""
+    workflow = run.Workflow(tmp_path, SHARD_TOTAL="2")
+    for index, tool in ((1, "pytest"), (2, "vitest")):
+        case, more = run.samples.RUNNERS / tool / "passed", {"COVERAGE": "false"}
+        more |= {"SHARD_INDEX": str(index), "JOB_CHECK_RUN_ID": str(90 + index)}
+        workflow.write_case(case, str(index), **more)
+    report = workflow.report(TOOL="pytest", JOB_RESULT="success")
+    assert_that(report).contains("The shards do not fit together", "different tools")
+    assert_that(report).does_not_contain("/job/9")
+
+
+def test_outputs_name_files_outside_the_workspace_in_full(tmp_path: Path) -> None:
+    """A later step finds them, and folders that are missing are made."""
+    (tmp_path / "work").mkdir()
+    workflow = run.Workflow(tmp_path / "work")
+    record, summary = tmp_path / "temp" / "r.json", tmp_path / "new" / "summary.md"
+    more = {"RESULTS_V2_OUTPUT": str(record), "SUMMARY_OUTPUT": str(summary)}
+    version = {"TOOL_VERSION": "1" * 999, "RUNTIME": "x", "RUNTIME_VERSION": "2" * 999}
+    assert_that(workflow.run("write", **READ, **more, **version)).is_equal_to(0)
+    assert_that(workflow.outputs()["results-v2-json"]).is_equal_to(str(record))
+    assert_that(summary.is_file() and record.is_file()).is_true()
+    comment = str(tmp_path / "temp" / "comment.md")
+    workflow.report(COMMENT_OUTPUT=comment, SUMMARY_OUTPUT="")
+    assert_that(workflow.outputs()["comment-file"]).is_equal_to(comment)
 
 
 def test_a_repeated_and_a_newer_record(tmp_path: Path) -> None:

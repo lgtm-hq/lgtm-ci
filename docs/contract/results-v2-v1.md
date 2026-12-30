@@ -55,6 +55,8 @@ The numbers:
   coverage at all. LCOV and kcov keep their 0% of lines.
 - **No expected failures.** pytest's `xfailed` and `xpassed` are left out when they
   are 0. Today they are written as 0. The outputs of the job are 0 in both.
+- **Expected failures without a reason** have the first line of what the test raised. Today they
+  have all of it.
 - **Tiny percentages.** coverage.py writes them with an exponent, which today's
   reader refuses as unreadable. v1 has plain digits.
 

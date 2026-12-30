@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
+from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,19 @@ ROWS = {
     "Total": "tests-total",
 }
 ROW = re.compile(r"^\| \**([A-Za-z ]+?)\** \| \**([^|]+?)\** \|", re.MULTILINE)
-STATUS = re.compile(r"Status: \W*([A-Z][A-Z ]+)$", re.MULTILINE)
+STATUS = re.compile(r"^### \W*Status: \W*(.+)$", re.MULTILINE)
+#: Today's words for a state of results.v1. Any other word is a state of its own.
+STATES = {
+    "PASSED": "passed",
+    "RECORDED": "passed",
+    "FAILED": "failed",
+    "RUN FAILED": "failed",
+    "BELOW TARGET": "failed",
+    "NO TESTS": "no-tests",
+    "NO COUNTS": "error",
+    "UNREADABLE": "error",
+}
+WORST = ("error", "failed", "no-tests", "passed")
 COMMIT = re.compile(r"/commit/([0-9a-f]{40})")
 ARCHIVE = "<summary>🕘 Previous runs"
 
@@ -110,10 +123,10 @@ def with_comment(records: Sequence[Any], comment: str) -> Iterator[str]:
         elif label not in rows and number:
             yield f"comment, {label}: not shown today, new {number}"
     said = STATUS.search(comment)
-    passed = all(gate.passes(record) for record in records)
-    if said is None or passed is ("FAIL" in said[1]):
-        word = said[1].strip() if said else "nothing"
-        yield f"comment, result: today {word}, new {'passed' if passed else 'failed'}"
+    word = said[1].strip() if said else "nothing"
+    state = min((one["status"] for one in outputs), key=WORST.index)
+    if STATES.get(word.partition(" (")[0].upper()) != state:
+        yield f"comment, result: today {word}, new {state}"
     yield from _coverage(records, rows)
     heads = {record.run.head_commit for record in records if record.run}
     shown = set(COMMIT.findall(comment))
@@ -145,8 +158,13 @@ def _coverage(records: Sequence[Any], rows: dict[str, str]) -> Iterator[str]:
         )
         figure = re.search(r"[0-9.]+%|n/a", cell or "")
         today = figure[0] if figure else None
-        if today != new and (new or today not in (None, "n/a")):
+        if _figure(today) != _figure(new):
             yield f"comment, {label}: today {today or 'not shown'}, new {new}"
+
+
+def _figure(shown: str | None) -> Decimal | None:
+    """Return a percentage as a number: 60% and 60.00% are one figure."""
+    return None if shown in (None, "n/a") else Decimal(str(shown).rstrip("%"))
 
 
 def _words(commits: set[str | None]) -> str:
@@ -157,15 +175,23 @@ def _words(commits: set[str | None]) -> str:
 def compare(folder: Path, call: str, comment: str | None) -> list[str]:
     """Return the comparison of one call as lines of Markdown."""
     calls: dict[str, list[Any]] = {}
+    parts: dict[str, list[str]] = {}
     for path in sorted(folder.rglob("results.v2.json")):
-        record = codec.loads(path.read_bytes())
+        shown = f"{path.relative_to(folder).as_posix()}, not compared"
+        try:
+            record = codec.loads(path.read_bytes())
+        except codec.RecordError as error:
+            parts[shown] = [f"the record cannot be read: {error}"]
+            continue
+        if record.leg is None or not record.leg.group_name:
+            parts[shown] = ["the record does not say which job and call it is from"]
+            continue
         calls.setdefault(record.leg.group_name, []).append(record)
     chosen = [name for name in calls if call in ("", name, name.partition("#")[0])]
-    if not chosen:
+    if not chosen and not parts:
         raise NothingToCompare("no record; was LGTM_CI_REPORT_SHADOW true in this run?")
     if len(chosen) > 1 and comment is not None:
         raise NothingToCompare(f"choose one with --call: {', '.join(chosen)}")
-    parts: dict[str, list[str]] = {}
     for name in chosen:
         for record in calls[name]:
             title = f"{name}, job {record.leg.leg_id}"

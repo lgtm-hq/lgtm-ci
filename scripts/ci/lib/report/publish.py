@@ -16,6 +16,7 @@ from pathlib import Path
 from . import evidence, github
 from .codec import MAX_BYTES, RecordError, loads
 from .declare import CoverageState, Group, TestsState, bounded
+from .folders import Folders
 from .given import OWN_NAME, Given, Misuse
 from .measured import Coverage, Tool
 from .merge import MergeError, shards
@@ -43,7 +44,7 @@ def entries(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
     tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
     ended, overall = _ended(given, jobs)
     folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
-    arrived = _arrived(folder, jobs, run)
+    arrived = _arrived(folder, jobs, run, Folders(given))
     names = jobs.members or (jobs.leg_id,)
     lost = [name for name in names if name not in arrived.records]
     nothing = Record(
@@ -107,11 +108,11 @@ def _ended(given: Given, jobs: Leg) -> tuple[Mapping[str, Job], Job | None]:
     return ended, None
 
 
-def _arrived(folder: Path, jobs: Leg, run: Run) -> Arrived:
+def _arrived(folder: Path, jobs: Leg, run: Run, folders: Folders) -> Arrived:
     """Read every record in a folder and keep the latest of each expected job."""
     arrived, twice = Arrived(), set()
     for path in sorted(folder.rglob(RECORD)):
-        found = _loaded(path)
+        found = _loaded(path, folders)
         wrong = found if isinstance(found, str) else _foreign(found, jobs, run)
         if wrong or isinstance(found, str) or found.leg is None or found.run is None:
             arrived.refused.append(f"{path.relative_to(folder).as_posix()}: {wrong}")
@@ -133,12 +134,12 @@ def _arrived(folder: Path, jobs: Leg, run: Run) -> Arrived:
     return arrived
 
 
-def _loaded(path: Path) -> Record | str:
+def _loaded(path: Path, folders: Folders) -> Record | str:
     """Return a record, or why its file holds none."""
     try:
         if path.stat().st_size > MAX_BYTES:
             return f"the record is larger than {MAX_BYTES} bytes"
-        return loads(path.read_bytes())
+        return folders.clean(loads(path.read_bytes()))
     except OSError as error:
         return error.strerror or "it cannot be read"
     except RecordError as error:
@@ -151,16 +152,27 @@ def _foreign(found: Record, jobs: Leg, run: Run) -> str:
     if own is None or leg is None:
         return "it does not say which job it is from"
     same = ("id", "server_url", "repository", "head_commit")
-    if any(getattr(own, name) != getattr(run, name) for name in same):
-        return "it is from another run"
-    if own.attempt > run.attempt:
-        return "it is from a later attempt"
-    if leg.group_name != jobs.group_name:
-        theirs = (leg.group_name or "").partition("#")[0]
-        return f"it is from another call, named {theirs!r}. {OWN_NAME}"
-    if (leg.group, leg.key, leg.members) != (jobs.group, jobs.key, jobs.members):
-        return "it was written for other jobs than this report expects"
-    return ""
+    theirs = (leg.group_name or "").partition("#")[0]
+    checks = (
+        (
+            any(getattr(own, name) != getattr(run, name) for name in same),
+            "it is from another run",
+        ),
+        (own.attempt > run.attempt, "it is from a later attempt"),
+        (
+            leg.group_name != jobs.group_name,
+            f"it is from another call, named {theirs!r}. {OWN_NAME}",
+        ),
+        (
+            (leg.group, leg.key, leg.members) != (jobs.group, jobs.key, jobs.members),
+            "it was written for other jobs than this report expects",
+        ),
+        (
+            leg.leg_id not in (jobs.members or (jobs.leg_id,)),
+            f"it is from the job {leg.leg_id!r}, which this report does not expect",
+        ),
+    )
+    return next((why for wrong, why in checks if wrong), "")
 
 
 def _why(refused: list[str]) -> str:
@@ -181,10 +193,9 @@ def _whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
         whole = shards(list(arrived.records.values()), coverage if asked else None)
     except MergeError as error:
         arrived.refused.append(str(error))
-        first = next(iter(arrived.records.values()))
-        reason = _why(arrived.refused)
+        reason = bounded(f"The shards do not fit together: {error}")[0]
         tests = Tests(state=TestsState.UNREADABLE, reason=reason)
-        return replace(first, leg=None, tests=tests, coverage=coverage, timing=None)
+        return replace(nothing, leg=None, tests=tests, coverage=coverage)
     whole = replace(whole, coverage=evidence.marked(given, whole.coverage))
     if whole.tests.reason and arrived.refused:
         reason = "; ".join([whole.tests.reason, *arrived.refused[:MOST_NAMED]])

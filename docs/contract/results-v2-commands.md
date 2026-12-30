@@ -57,10 +57,13 @@ files of all shards and judges the whole.
 - `MATRIX_VALUE` or `SHARD_INDEX`: which of the jobs this is.
 - `TESTS_FORMAT` and `TESTS_FILES`: the format, and the files. A job without tests has neither.
 - `TESTS_ROOT`: the workspace as the tool saw it, when it ran in a container of its own.
+- `JUNIT_FILE`: for pytest, the JUnit file of the same run. It has the reasons of expected
+  failures, which the JSON report lacks.
 - `EXIT_CODE`: the tool's exit code, empty when it never ran.
-- `STARTED_AT`: when the tests began, in seconds since 1970. The command `start` gives it as the
-  output `started-at`. An older file is left over from
-  another run and is not read.
+- `STARTED_AT`, needed to trust a file: when the tests began, in seconds since 1970. The command
+  `start` gives it as the output `started-at`. An older file is left over from another run and is
+  not read. Without the time, or when the tests did not start, no file is read, and the report
+  says so.
 - `JOB_STATUS`: `job.status`.
 - `STEPS`: one line for each step, `before-tests | Install dependencies | failure`. The phases are
   `before-tests`, `tests` and `after-tests`, the last part is the step's `outcome`.
@@ -72,6 +75,17 @@ files of all shards and judges the whole.
 
 The outputs are those of today's parse steps (`tests-passed` and the like, `status`,
 `duration-ms`, `coverage-percent`, `results-json`), and `passed` and `results-v2-json`.
+
+## Paths
+
+No record and no report holds a folder of the runner. A file is named by its path from the
+workspace, also when the workspace is reached through a link, and a file outside it by its last
+part. In messages the folders the runner has are taken away: `…` stands for a temporary folder or
+the tool cache and `~` for the home folder. Everything else stays as the tool wrote it. The
+outputs `results-v2-json` and `comment-file` are full paths, for the next steps of the job.
+
+Only regular files are read. A path or pattern that finds none is named; beside others that do, it
+makes the result unreadable, because the others alone would hide what is missing.
 
 ## Variables of `report`
 
