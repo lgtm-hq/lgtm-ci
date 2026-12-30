@@ -62,7 +62,8 @@ class Counts:
             total = sum(value or 0 for value in found)
             known = whole or item.name in ("passed", "failed", "skipped")
             sums[item.name] = total if total or (known and None not in found) else None
-        return cls(**sums)
+        passed, failed = sums.pop("passed"), sums.pop("failed")
+        return cls(passed=passed, failed=failed, **sums)
 
 
 @dataclass(frozen=True, kw_only=True)
