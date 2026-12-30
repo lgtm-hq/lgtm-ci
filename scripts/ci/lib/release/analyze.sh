@@ -44,7 +44,7 @@ analyze_commits_for_bump() {
 
 		# Check for breaking changes (full commit message)
 		local full_message
-		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
+		full_message=$(_release_git "" "$sha" log -1 --no-show-signature --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			has_breaking=true
@@ -106,7 +106,7 @@ get_commits_by_type() {
 
 		# Get full commit for breaking change detection
 		local full_message
-		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
+		full_message=$(_release_git "" "$sha" log -1 --no-show-signature --format='%B' "$sha" --) || return 1
 
 		local is_breaking=false
 		if is_breaking_change "$full_message"; then
@@ -178,7 +178,7 @@ count_commits_by_type() {
 		local subject="${commit_line#* }"
 
 		local full_message
-		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
+		full_message=$(_release_git "" "$sha" log -1 --no-show-signature --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			breaking=$((breaking + 1))

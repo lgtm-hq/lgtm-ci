@@ -808,7 +808,7 @@ def load_rows(
     text = read_at(repo_root=repo_root, ref=ref, relpath=relpath)
     try:
         data = yaml.safe_load(text) if text else None
-    except ValueError:
+    except (ValueError, KeyError, AttributeError, TypeError):
         # Python's own text would quote the value, before any visibility check.
         raise ValueError(f"{relpath}: a value does not fit its YAML tag") from None
     rows = data.get(list_key) if isinstance(data, dict) else None

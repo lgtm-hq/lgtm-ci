@@ -298,12 +298,12 @@ POSTER_ID=""
 OWN_COMMENTS_JSON="[]"
 
 # One display line for a warning: control characters become spaces, so the
-# text cannot start a workflow command on a line of its own; at most 200
+# text cannot start a workflow command on a line of its own; at most 303
 # characters.
 one_line() {
 	local text="$1"
 	text="$(printf '%s' "$text" | tr '\000-\037\177' ' ')"
-	printf '%s' "${text:0:200}"
+	printf '%s' "${text:0:303}"
 }
 
 resolve_poster() {

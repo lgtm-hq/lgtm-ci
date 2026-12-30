@@ -186,7 +186,7 @@ installer_download_binary() {
 					if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
 						log_warn "Could not parse checksum, skipping verification (ALLOW_UNVERIFIED=1)"
 					else
-						log_error "Could not parse checksum from $checksum_url"
+						log_error "Could not parse checksum from $(download_display_url "$checksum_url")"
 						exit 1
 					fi
 				fi
@@ -194,7 +194,7 @@ installer_download_binary() {
 				if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
 					log_warn "Could not download checksum, skipping verification (ALLOW_UNVERIFIED=1)"
 				else
-					log_error "Could not download checksum from $checksum_url"
+					log_error "Could not download checksum from $(download_display_url "$checksum_url")"
 					exit 1
 				fi
 			fi

@@ -278,7 +278,13 @@ def scan_file(
     """
     try:
         document = catalog_lib.yaml.safe_load(text)
-    except (catalog_lib.yaml.YAMLError, ValueError) as exc:
+    except (
+        catalog_lib.yaml.YAMLError,
+        ValueError,
+        KeyError,
+        AttributeError,
+        TypeError,
+    ) as exc:
         # Skipping the file would under-report usage and still mark the row
         # verified; fail the repository's rescan instead, keeping its old row.
         raise RuntimeError(f"{path}: not valid YAML ({yaml_problem(exc)})") from None
@@ -289,7 +295,7 @@ def scan_file(
         scan_steps(usage=usage, steps=(runs or {}).get("steps"), text=text)
         return
     jobs = document.get("jobs")
-    for job_id, job in (jobs.items() if isinstance(jobs, dict) else []):
+    for job_id, job in jobs.items() if isinstance(jobs, dict) else []:
         if not isinstance(job, dict):
             continue
         if isinstance(job.get("uses"), str):

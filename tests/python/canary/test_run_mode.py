@@ -78,6 +78,7 @@ class GitHub:
         return {
             "pulls/42": {
                 "state": self.state,
+                "updated_at": CREATED,
                 "changed_files": len(self.files or []),
                 "head": {"sha": self.head, "ref": self.ref},
                 "base": {"sha": BASE},
@@ -130,10 +131,12 @@ def env(**changes: str) -> dict[str, str]:
         "EVENT_ACTION": "synchronize",
         "HEAD_SHA": HEAD,
         "PR_NUMBER": "42",
+        "PR_UPDATED_AT": CREATED,
     } | changes
 
 
 LABELED = {"EVENT_ACTION": "labeled"}
+WATCHED = [{"filename": ".github/workflows/ci.yml"}]
 
 
 def test_dispatch_runs_in_full_without_api_calls(mode: ModuleType) -> None:
@@ -602,6 +605,47 @@ def test_a_rename_without_its_old_name_runs_in_full(
     }
 
     assert_that(mode.decide(GitHub(files=[moved]), env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("fresh_after", [1, 3, 4])
+def test_a_state_from_before_the_event_decides_nothing(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, fresh_after: int
+) -> None:
+    """A reopened pull request that still reads as closed must not skip (#2148)."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Answer with the state before the reopening for a while."""
+        response = GitHub(files=WATCHED)(url)
+        if len(waits) < fresh_after and "state" in response:
+            response |= {"state": "closed", "updated_at": BEFORE}
+        return response
+
+    if fresh_after < mode.STALE_POLLS:
+        assert_that(mode.decide(api, env(EVENT_ACTION="reopened"))[0]).is_equal_to(
+            "full"
+        )
+    else:
+        with pytest.raises(ValueError, match="older pull request"):
+            mode.decide(api, env(EVENT_ACTION="reopened"))
+
+
+def test_a_new_run_without_jobs_gets_the_wait(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub lists a run before it lists the run's jobs."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Show the jobs of the queued newer run after one wait."""
+        response = replacement((42,), RUNNING if waits else [])(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["status"] = "queued"
+        return response
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to("skip")
 
 
 def test_ignored_label_cannot_replace_the_run(mode: ModuleType) -> None:

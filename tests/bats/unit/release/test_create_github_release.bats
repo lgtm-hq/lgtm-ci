@@ -517,6 +517,11 @@ _sha256() {
 	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
 	assert_failure
 	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	mv .git/HEAD .git/HEAD.lost
+	TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	mv .git/HEAD.lost .git/HEAD
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
 	BROKEN=tag TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
 	assert_failure
 	assert_output --partial "Could not read the commits with git tag"

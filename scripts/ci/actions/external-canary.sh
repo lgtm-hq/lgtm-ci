@@ -307,7 +307,7 @@ lgtm_ci_api() {
 }
 
 # Look up the candidate PR and its labels afresh; errors/unknown states must
-# never mean closed.
+# never mean closed, nor may a state from before the event (#2148).
 check_candidate_pr() {
 	CANDIDATE_PR_INACTIVE=false
 	[[ "$EVENT_NAME" == pull_request ]] || return 0
@@ -315,7 +315,7 @@ check_candidate_pr() {
 	[[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || return 1
 	local answer state
 	answer="$(lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
-		--jq '"\(if .merged == true then "merged" else .state end)\t\([.labels[].name] | join(","))"')" || return 1
+		--jq '"\(if .updated_at < env.PR_UPDATED_AT then "outdated" elif .merged == true then "merged" else .state end)\t\([.labels[].name] | join(","))"')" || return 1
 	IFS=$'\t' read -r state PR_LABELS <<<"$answer"
 	case "$state" in
 	open) ;;
