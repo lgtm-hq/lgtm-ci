@@ -15,9 +15,9 @@ stdout and written to ``GITHUB_OUTPUT`` as ``coverage-percent`` when that
 file is set.
 
 Every input goes through the validated reader (``cobertura_rates.py``, #1720),
-which declares and fetches no entity. One malformed or inconsistent input stops
-the merge with a message that names the file. Do not pass ``kcov --merge``; it
-yields empty bash coverage.
+which declares and fetches no entity. One malformed input, or one whose lines do
+not add up to its root counts, stops the merge and the message names it. Do not
+pass ``kcov --merge``; it yields empty bash coverage.
 
 Usage:
     python3 scripts/ci/actions/merge-cobertura.py \\
@@ -36,6 +36,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "testing"))
 cobertura = importlib.import_module("cobertura_rates")
+
+
+def _shown(path: Path) -> str:
+    """Return the end of a path, fit for one log line without a runner command."""
+    shown: str = cobertura.safe_name(str(path)[-200:])
+    return shown
 
 
 def _escape_xml(value: str) -> str:
@@ -75,7 +81,9 @@ def merge_line_hits(input_paths: list[Path]) -> dict[str, dict[int, int]]:
         try:
             report = cobertura.read_kcov(path)
         except (cobertura.Unreadable, OSError) as exc:
-            raise ValueError(f"cannot parse Cobertura XML {path}: {exc}") from exc
+            reason = exc.strerror if isinstance(exc, OSError) else exc
+            message = f"cannot parse Cobertura XML {_shown(path)}: {reason}"
+            raise ValueError(message) from exc
         for filename, hits in report.hits.items():
             file_hits = merged.setdefault(filename, {})
             for number, count in hits.items():
@@ -263,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     input_paths = [Path(raw) for raw in args.inputs]
     missing = [path for path in input_paths if not path.is_file()]
     if missing:
-        names = ", ".join(str(path) for path in missing)
+        names = ", ".join(_shown(path) for path in missing)
         print(
             f"[ERROR] input file(s) not found: {names}",
             file=sys.stderr,

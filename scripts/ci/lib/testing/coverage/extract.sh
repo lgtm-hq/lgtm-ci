@@ -227,13 +227,13 @@ def coverage_py_branches_ok:
 # COVERAGE_INVALID when jq fails or prints anything but one line. An empty
 # file prints nothing and a file of two documents prints two values; neither
 # is a report, and neither may pass as a percentage (#1776). jq prints a
-# number below 0.0001 as 1e-05, which no consumer reads, so it counts as 0
-# (#2110, #1720).
+# number below 0.0001 as 1e-05, which no consumer reads, so one from 0 up
+# counts as 0 (#2110, #1720); a negative number stays as it is.
 # Usage: _json_one_value JQ_PROGRAM FILE [JQ_OPTION ...]
 _json_one_value() {
 	local program="$1" file="$2" value
 	shift 2
-	program+=' | if type == "number" and . < 0.0001 then 0 else . end'
+	program+=' | if type == "number" and . >= 0 and . < 0.0001 then 0 else . end'
 	value=$(jq -r "$@" "$program" "$file" 2>/dev/null) || value=""
 	if [[ -z "$value" || "$value" == *$'\n'* ]]; then
 		value="$COVERAGE_INVALID"

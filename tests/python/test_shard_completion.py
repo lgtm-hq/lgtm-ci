@@ -25,7 +25,9 @@ COBERTURA = (
     '<?xml version="1.0" ?>\n'
     '<coverage line-rate="0.5" lines-covered="3" lines-valid="6" '
     'branch-rate="1.0" version="1">\n'
-    "</coverage>\n"
+    '<class filename="a.sh"><lines>'
+    + "".join(f'<line number="{n}" hits="{n % 2}"/>' for n in range(1, 7))
+    + "</lines></class>\n</coverage>\n"
 )
 SHA = "0123abcd"
 REASON = (

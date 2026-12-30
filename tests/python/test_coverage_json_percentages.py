@@ -9,7 +9,6 @@ reads: such a line coverage counts as 0, as a branch coverage already did
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -78,28 +77,35 @@ def test_the_pytest_parsers_read_a_tiny_line_percentage_as_zero(tmp_path: Path) 
     assert_that(lines).is_equal_to(["0", "0"])
 
 
-def test_the_coverage_comment_shows_a_tiny_line_percentage_as_zero(
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(-5, "invalid", id="negative"),
+        pytest.param(-1e-07, "invalid", id="tiny-negative"),
+        pytest.param(500, "invalid", id="above-100"),
+        pytest.param("oops", "invalid", id="text"),
+        pytest.param(None, "0", id="absent-stays-0"),
+    ],
+)
+def test_the_older_pytest_parser_never_turns_an_invalid_percentage_into_zero(
     tmp_path: Path,
+    value: object,
+    expected: str,
 ) -> None:
-    """The comment shows 0%, not an unreadable value."""
-    report = tmp_path / "coverage.json"
-    report.write_text(json.dumps(_totals(percent_covered=1e-07)), encoding="utf-8")
-    output = tmp_path / "output"
-    env = {
-        "COVERAGE_FILE": str(report),
-        "FORMAT": "coverage-py",
-        "GITHUB_OUTPUT": str(output),
-    }
-    subprocess.run(
-        ["bash", str(ROOT / "scripts/ci/actions/generate-coverage-comment.sh")],
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=tmp_path,
-        env={**os.environ, **env},
+    """Only a missing percentage is 0, as before."""
+    program = (
+        'source "$1/parse/pytest.sh"; parse_pytest_coverage "$2"; '
+        'echo "$COVERAGE_PERCENT"'
     )
-    body = output.read_text(encoding="utf-8")
-    assert_that(body).contains(" 0%").does_not_contain("not a number")
+    report = {"totals": {"percent_covered": value}}
+    assert_that(_bash(program, tmp_path, report)).is_equal_to(expected)
+
+
+def test_the_shared_reader_keeps_a_negative_number(tmp_path: Path) -> None:
+    """It rounds only a tiny number from 0 up, whatever its callers check."""
+    program = 'source "$1/coverage/extract.sh"; _json_one_value .value "$2"'
+    assert_that(_bash(program, tmp_path, {"value": -5})).is_equal_to("-5")
+    assert_that(_bash(program, tmp_path, {"value": 1e-07})).is_equal_to("0")
 
 
 @pytest.mark.parametrize(

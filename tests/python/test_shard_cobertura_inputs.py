@@ -12,6 +12,8 @@ recomputed. ``merged-*.xml`` is what the merge wrote for them before #1720.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -19,7 +21,8 @@ from types import ModuleType
 import pytest
 from assertpy import assert_that
 
-SHARDS = Path(__file__).resolve().parents[1] / "fixtures" / "coverage" / "kcov-shards"
+REPOSITORY = Path(__file__).resolve().parents[2]
+SHARDS = REPOSITORY / "tests" / "fixtures" / "coverage" / "kcov-shards"
 ROOT = (
     '<coverage line-rate="0.500" lines-covered="1" lines-valid="2" '
     'branch-rate="1.0" branches-covered="0" branches-valid="0">'
@@ -27,6 +30,10 @@ ROOT = (
 LINES = '<line number="1" hits="3"/><line number="2" hits="0"/>'
 CLASS = f'<class filename="a.sh"><lines>{LINES}</lines></class>'
 REPORT = f"{ROOT}{CLASS}</coverage>"
+UNCOVERED = '<line number="2" hits="0"/>'
+EMPTY_ROOT = ROOT.replace("0.500", "0.000").replace("1", "0", 1).replace('"2"', '"0"')
+IMAGE = "&lt;img src=https://evil.example/x&gt; @someone"
+RUN = ["--run-id", "42", "--sha", "abc"]
 
 #: Each case replaces a part of REPORT; the last value is the reason given.
 MALFORMED = {
@@ -51,6 +58,16 @@ MALFORMED = {
         "outside a <class>",
     ),
     "nested-class": (LINES, f"{LINES}{CLASS}", "inside another <class>"),
+    "no-hits": (' hits="0"', "", "no whole-number number/hits"),
+    "line-left-out": (UNCOVERED, "", "root counts 1 of 2 lines, the classes 1 of 1"),
+    "line-in-comment": (UNCOVERED, f"<!--{UNCOVERED}-->", "the classes 1 of 1"),
+    "no-classes": (CLASS, "", "the classes 0 of 0"),
+    "zero-root": (ROOT, EMPTY_ROOT, "root counts 0 of 0 lines"),
+    "class-twice": (CLASS, CLASS + CLASS.replace('"2"', '"4"'), "the classes 1 of 3"),
+    "covered-elsewhere": (UNCOVERED, UNCOVERED.replace('"0"', '"7"'), "2 of 2"),
+    "prefixed-line": ('<line number="2"', '<c:line number="2"', "a prefixed name"),
+    "prefixed-class": ("class", "c:class", "a prefixed name"),
+    "prefixed-hits": ('hits="0"', 'c:hits="0" hits="0"', "a prefixed name"),
 }
 
 
@@ -170,17 +187,99 @@ def test_the_completion_check_names_the_unreadable_report(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The aggregate says which report was unreadable, not only which shard."""
-    run = ["--run-id", "42", "--sha", "abc"]
     good = _shard(tmp_path, 1, REPORT)
-    assert_that(completion.main([*_write_args(good.parent), *run])).is_zero()
+    assert_that(completion.main([*_write_args(good.parent), *RUN])).is_zero()
     _shard(tmp_path, 0, REPORT.replace("0.500", "0.900"))
     capsys.readouterr()
-    check = ["check", "--dir", str(tmp_path), "--expected", "2", *run]
+    check = ["check", "--dir", str(tmp_path), "--expected", "2", *RUN]
     assert_that(completion.main(check)).is_equal_to(1)
     assert_that(capsys.readouterr().out).contains(
         "shard(s) 0 did not finish",
         "; unreadable: cov-shard-0/cov.xml (rate disagrees with lines counts)",
     ).does_not_contain("cov-shard-1")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "named"),
+    [
+        pytest.param({}, False, id="accepted"),
+        pytest.param({"run_id": "41"}, True, id="other-run"),
+        pytest.param({"sha": "def"}, True, id="other-commit"),
+        pytest.param(None, True, id="broken-json"),
+    ],
+)
+def test_only_an_accepted_manifest_vouches_for_a_report(
+    completion: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    manifest: dict[str, str] | None,
+    named: bool,
+) -> None:
+    """A rejected manifest beside an unreadable report hides nothing."""
+    report = _shard(tmp_path, 1, REPORT)
+    assert_that(completion.main([*_write_args(report.parent), *RUN])).is_zero()
+    path = report.parent / "shard-complete.json"
+    written = path.read_text(encoding="utf-8")
+    changed = json.dumps({**json.loads(written), **(manifest or {})})
+    path.write_text("{" if manifest is None else changed, encoding="utf-8")
+    report.write_text("<coverage", encoding="utf-8")
+    capsys.readouterr()
+    check = ["check", "--dir", str(tmp_path), "--expected", "2", *RUN]
+    assert_that(completion.main(check)).is_equal_to(1)
+    shown = "unreadable: cov-shard-1/cov.xml" in capsys.readouterr().out
+    assert_that(shown).is_equal_to(named)
+
+
+def test_report_text_is_inert_in_the_log_and_the_job_summary(tmp_path: Path) -> None:
+    """A class, an element or a folder name shows no image, mention or link."""
+    shards = tmp_path / "shards"
+    bad_class = REPORT.replace("a.sh", IMAGE).replace('hits="0"', 'hits="x"')
+    _shard(shards, 0, bad_class)
+    _shard(shards, 1, REPORT.replace("coverage", "details"))
+    summary = tmp_path / "summary.md"
+    env = {
+        "STEP": "merge-coverage",
+        "SHARD_COVERAGE_DIR": str(shards),
+        "EXPECTED_SHARDS": "2",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_SHA": "abc",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "MERGED_COVERAGE_FILE": str(tmp_path / "merged.xml"),
+    }
+    result = subprocess.run(
+        ["bash", str(REPOSITORY / "scripts/ci/actions/run-bats-tests.sh")],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **env},
+    )
+    assert_that(result.returncode).is_equal_to(1)
+    shown = summary.read_text(encoding="utf-8")
+    assert_that(shown).contains("cov-shard-0/cov.xml", "cov-shard-1/cov.xml")
+    assert_that(shown).does_not_contain("<")
+    for active in ("<img", "evil.example", "@someone"):
+        assert_that(shown).does_not_contain(active)
+        assert_that(result.stdout + result.stderr).does_not_contain(active)
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["malformed", "missing"])
+def test_a_path_in_the_merge_error_starts_no_runner_command(
+    merge: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exists: bool,
+) -> None:
+    """A line break or ``##[`` in a file name stays on the one error line."""
+    path = tmp_path / "a\n::error::forged ##[error]forged" / "cov.xml"
+    if exists:
+        path.parent.mkdir()
+        path.write_text("<coverage", encoding="utf-8")
+    assert_that(merge.main(["--output", str(tmp_path / "m.xml"), str(path)])).is_true()
+    captured = capsys.readouterr().err
+    assert_that(captured.splitlines()).is_length(1)
+    assert_that(captured).starts_with("[ERROR] ").contains("/cov.xml")
+    assert_that(captured).does_not_contain("##[")
 
 
 def test_markup_inside_a_comment_is_not_coverage(

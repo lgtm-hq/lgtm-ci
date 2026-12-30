@@ -70,13 +70,14 @@ parse_pytest_coverage() {
 		return 1
 	fi
 
-	# coverage.py JSON format. bc cannot read jq's 1e-05, so that is 0 (#1720).
-	COVERAGE_PERCENT=$(jq -r '.totals.percent_covered // 0 | if type == "number" and . < 0.0001 then 0 else . end' "$file" 2>/dev/null || echo "0")
+	# coverage.py JSON format. A missing percentage is 0; one that is not a
+	# number from 0 to 100 is COVERAGE_INVALID, never 0 (#1720).
+	COVERAGE_PERCENT=$(_json_percent "$file" '.totals.percent_covered // 0')
 	COVERAGE_LINES=$(jq -r '.totals.covered_lines // 0' "$file" 2>/dev/null || echo "0")
 	COVERAGE_BRANCHES=$(jq -r '.totals.covered_branches // 0' "$file" 2>/dev/null || echo "0")
 
 	# Round to 2 decimal places
-	if command -v bc &>/dev/null; then
+	if [[ "$COVERAGE_PERCENT" != "$COVERAGE_INVALID" ]] && command -v bc &>/dev/null; then
 		COVERAGE_PERCENT=$(echo "scale=2; $COVERAGE_PERCENT / 1" | bc 2>/dev/null || echo "$COVERAGE_PERCENT")
 	fi
 

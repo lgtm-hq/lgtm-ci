@@ -36,8 +36,8 @@ The manifest records the run that wrote it: ``GITHUB_RUN_ID``,
 
 ``check`` (run on the aggregate) lists the expected shard indexes that have
 no valid manifest under the downloaded coverage artifacts. It prints the
-incomplete reason on stdout, with any unreadable report found beside a missing
-manifest, and exits 1 when any is missing. It needs a
+incomplete reason on stdout, with any unreadable report that no accepted manifest
+vouches for, and exits 1 when any is missing. It needs a
 non-empty ``--run-id`` and ``--sha`` (exit 2 otherwise): without them any
 run's manifests would pass. A manifest from
 another run ID or commit counts as missing.
@@ -324,11 +324,13 @@ def incomplete_reason(missing: list[int]) -> str:
     return f"incomplete coverage: shard(s) {shards} {tail}"
 
 
-def unreadable_reports(root: Path) -> str:
-    """Name each malformed report of an artifact without a manifest (#1720).
+def unreadable_reports(root: Path, expected: int, run: RunIdentity) -> str:
+    """Name each malformed report no accepted manifest vouches for (#1720).
 
     Args:
         root: Directory holding the downloaded shard coverage artifacts.
+        expected: Number of shards in the run.
+        run: The aggregate's run, as for ``missing_shards``.
 
     Returns:
         ``; unreadable: <file> (<reason>)`` per report, or an empty string.
@@ -336,7 +338,9 @@ def unreadable_reports(root: Path) -> str:
     named = ""
     for shard in sorted(path for path in root.glob("*") if path.is_dir()):
         report = find_cobertura(shard)
-        if report is None or (shard / MANIFEST_NAME).is_file():
+        manifests = shard.rglob(MANIFEST_NAME)
+        accepted = (_manifest_index(path, expected, run) for path in manifests)
+        if report is None or any(index is not None for index in accepted):
             continue
         try:
             cobertura.read_kcov(report)
@@ -408,7 +412,8 @@ def _write_command(args: argparse.Namespace) -> int:
 
 def _check_command(args: argparse.Namespace) -> int:
     """Run ``check``; 0 when every shard finished, 1 with the reason if not."""
-    missing = missing_shards(Path(args.dir), args.expected, _run_identity(args))
+    root, run = Path(args.dir), _run_identity(args)
+    missing = missing_shards(root, args.expected, run)
     if download_failed(args.download_outcome):
         print(
             download_failure_reason(
@@ -419,7 +424,8 @@ def _check_command(args: argparse.Namespace) -> int:
         )
         return 1
     if missing:
-        print(incomplete_reason(missing) + unreadable_reports(Path(args.dir)))
+        unreadable = unreadable_reports(root, args.expected, run)
+        print(incomplete_reason(missing) + unreadable)
         return 1
     print(f"shard-complete all {args.expected} shard(s) finished", file=sys.stderr)
     return 0

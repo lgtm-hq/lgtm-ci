@@ -21,8 +21,9 @@ invalid`` and a reason on stderr. The exit status is 0 whenever a line was
 printed, 2 on a usage error. With ``--kcov`` the shell gate gets
 ``LINE BRANCH LINES_VALID LINES_COVERED`` with both rates as written, or
 ``invalid`` if any required field is missing or the report is inconsistent.
-The shard scripts import ``read_kcov``, which applies the same rules and also
-returns the hits of every line (#1720).
+The shard scripts import ``read_kcov`` (#1720): the same rules, and the lines
+the classes list must add up to the root's two line counts, as they do in every
+kcov report. An element or attribute with a namespace prefix is refused.
 
 Safety: the text checks of ``junit_cases.py`` (strict UTF-8, no NUL byte, no
 other declared encoding) and its expat setup (parameter entities never read,
@@ -158,16 +159,12 @@ class _Root:  # pylint: disable=too-few-public-methods
         self.depth -= 1
 
 
-def _local_name(name: str) -> str:
-    """Return a tag without prefix, in lower case, as the merge always read it."""
-    return name.rpartition(":")[2].lower()
-
-
 class _LineHits(_Root):  # pylint: disable=too-few-public-methods
     """Also keep the hits of every line (#1720).
 
     A line that cannot be placed or read is refused: leaving an uncovered line
-    out would raise the merged percentage (#1692).
+    out would raise the merged percentage (#1692). No message quotes a file
+    name: it is free text, and messages reach logs and job summaries.
     """
 
     def __init__(self) -> None:
@@ -178,30 +175,28 @@ class _LineHits(_Root):  # pylint: disable=too-few-public-methods
     def start(self, name: str, attrs: dict[str, str]) -> None:
         """Handle an element start."""
         super().start(name, attrs)
-        tag = _local_name(name)
-        if tag == "class":
+        if ":" in name or any(":" in key for key in attrs):
+            raise Unreadable("an element or attribute has a prefixed name")
+        if name == "class":
             if self.filename is not None:
                 raise Unreadable("a <class> inside another <class>")
             if not attrs.get("filename"):
                 raise Unreadable("a <class> has no filename")
             self.filename = attrs["filename"]
             self.hits.setdefault(self.filename, {})
-        elif tag == "line":
+        elif name == "line":
             if self.filename is None:
                 raise Unreadable("a <line> outside a <class>")
-            number, count = attrs.get("number", ""), attrs.get("hits", "0")
+            number, count = attrs.get("number", ""), attrs.get("hits", "")
             if not (_WHOLE.fullmatch(number) and _WHOLE.fullmatch(count)):
-                where = safe_name(self.filename)
-                raise Unreadable(
-                    f"a <line> in '{where}' has no whole-number number/hits",
-                )
+                raise Unreadable("a <line> has no whole-number number/hits")
             lines = self.hits[self.filename]
             lines[int(number)] = max(lines.get(int(number), 0), int(count))
 
     def end(self, name: str) -> None:
         """Handle an element end."""
         super().end(name)
-        if _local_name(name) == "class":
+        if name == "class":
             self.filename = None
 
 
@@ -318,6 +313,12 @@ def read_kcov(path: Path) -> KcovReport:
     """Read a whole kcov or merged report; raise Unreadable if any part is bad."""
     root = _LineHits()
     valid, covered = _kcov_counts(_read(path, root))
+    listed = sum(len(lines) for lines in root.hits.values())
+    hit = sum(count > 0 for lines in root.hits.values() for count in lines.values())
+    if (listed, hit) != (valid, covered):
+        raise Unreadable(
+            f"root counts {covered} of {valid} lines, the classes {hit} of {listed}",
+        )
     return KcovReport(lines_valid=valid, lines_covered=covered, hits=root.hits)
 
 
