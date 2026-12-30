@@ -119,6 +119,21 @@ def test_blocking_flaky_tests_and_a_silent_tool_are_one_sentence(
     assert_that(report).does_not_contain("does not say")
 
 
+@pytest.mark.parametrize(("code", "place"), [("1", "details"), ("", "box")])
+def test_an_exit_code_tells_whether_an_error_was_not_caught(
+    tmp_path: Path, code: str, place: str
+) -> None:
+    """Known, it says so itself and the gap goes into the details."""
+    workflow = run.Workflow(tmp_path)
+    workflow.write_case(run.samples.RUNNERS / "vitest" / "failed", EXIT_CODE=code)
+    report = workflow.report(JOB_RESULT="failure")
+    box = report.split("\n\n")[1]
+    said = "whether an error was not caught"
+    assert_that(said in box).is_equal_to(place == "box")
+    assert_that(report.count(said)).is_equal_to(1)
+    assert_that(report_rules.faults(report)).is_empty()
+
+
 def test_shards_and_a_matrix_keep_it() -> None:
     """One shard that leaves something out is enough; a matrix counts its jobs."""
     tests = sample.replace(sample.counted(3), unreported=(KINDS.SKIPPED,))

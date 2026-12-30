@@ -32,6 +32,8 @@ STOPS = ("cancelled", "timed_out")
 # What a file leaves out and a reader must know beside the result, because "passed"
 # means less then. Everything else it leaves out is a detail.
 CHANGES = {"skipped", "flaky", "load-errors", "uncaught-errors"}
+#: The exit code tells whether there was one; without it nobody knows.
+TOLD_BY_CODE = {"load-errors", "uncaught-errors"}
 QUIET = tuple(gap for gap in declare.Unreported if str(gap) not in CHANGES)
 
 
@@ -80,6 +82,12 @@ def broke_off(record: Any) -> bool:
     return record.tests.state == "missing" and step is not None and not after
 
 
+def loud(record: Any) -> set[str]:
+    """Return what the tool's file leaves out and must stand beside the result."""
+    gaps = CHANGES.intersection(map(str, record.tests.unreported))
+    return gaps if record.exit_code is None else gaps - TOLD_BY_CODE
+
+
 def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
     """Return what can be true of the tests, and whether it is."""
     tests, state = record.tests, str(record.tests.state)
@@ -101,10 +109,7 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "retried": (bool(counts.flaky) and not blocks, ""),
         "undetected": (undetected, ""),
         "unsaid": (
-            bool(
-                CHANGES.intersection(map(str, tests.unreported))
-                - ({"flaky"} if undetected else set())
-            ),
+            bool(loud(record) - ({"flaky"} if undetected else set())),
             "",
         ),
         "surprising": (bool(counts.unexpected_passes), ""),

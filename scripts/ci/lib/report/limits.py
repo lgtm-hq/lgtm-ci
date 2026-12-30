@@ -25,7 +25,8 @@ SAID = {
     Unreported.LOAD_ERRORS: "which files did not load",
     Unreported.UNCAUGHT_ERRORS: "whether an error was not caught",
 }
-# These make the tool fail. When it ended well, there was none.
+# These make the tool fail, so its exit code tells whether there was one. They stand
+# beside the result only when nobody knows that code.
 FAILING = (Unreported.LOAD_ERRORS, Unreported.UNCAUGHT_ERRORS)
 # With these "passed" means less than it says, so they stand beside the result. The
 # others only leave out a name or a kind of pass, and stand in the details.
@@ -186,9 +187,17 @@ def of(
     return tuple(kind for kind in Unreported if kind in found and not told[kind])
 
 
-def quiet(kinds: Iterable[Unreported]) -> list[Unreported]:
-    """Return the gaps that do not change how the result is read."""
-    return [kind for kind in kinds if kind not in BESIDE]
+def beside(kinds: Iterable[Unreported], exit_code: int | None) -> list[Unreported]:
+    """Return the gaps that change how the result is read, given the exit code."""
+    told = FAILING if exit_code is not None else ()
+    return [kind for kind in kinds if kind in BESIDE and kind not in told]
+
+
+def quiet(kinds: Iterable[Unreported], exit_code: int | None) -> list[Unreported]:
+    """Return the other gaps, for the details."""
+    every = list(kinds)
+    loud = beside(every, exit_code)
+    return [kind for kind in every if kind not in loud]
 
 
 def said(kinds: Iterable[Unreported], word: str = "or") -> str:

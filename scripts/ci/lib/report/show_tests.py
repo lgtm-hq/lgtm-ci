@@ -235,6 +235,9 @@ def _evidence(test: Named, *, named: bool = False) -> Safe:
         parts.append(block(test.message))
     if test.cut:
         parts.append(Safe(f"✂️ Not complete here: {text(', '.join(test.cut))}"))
+    if test.hidden:
+        names = text(", ".join(test.hidden))
+        parts.append(Safe(f"🔒 Without the runner's folders here: {names}"))
     return joined(parts, "\n\n")
 
 

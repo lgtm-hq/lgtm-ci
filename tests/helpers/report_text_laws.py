@@ -20,7 +20,6 @@ from report_build import declare, model, tested
 from report_laws import (
     AT_LEAST,
     BLUE,
-    CHANGES,
     GREEN,
     PASSES,
     RED,
@@ -30,6 +29,7 @@ from report_laws import (
     One,
     contradicted,
     facts,
+    loud,
     names_of,
     said_alone,
     wrong_alone,
@@ -321,11 +321,12 @@ def _wrong_words(
 def _wrong_gaps(one: One, report: str, *, whole: bool) -> Iterator[str]:
     """Check that the details name what the file leaves out and the box does not."""
     more = details_of(report, "🔍 **Not in the file**")
-    kinds = set(one.record.tests.unreported) if one.record else set()
-    quiet = {str(kind) for kind in kinds} - CHANGES
+    kinds = set(map(str, one.record.tests.unreported)) if one.record else set()
+    beside = loud(one.record) if one.record else set()
+    quiet = kinds - beside
     if whole and quiet and "sample does not say" not in more:
         yield f"nowhere said that the file leaves out {sorted(quiet)}"
-    if CHANGES & {str(kind) for kind in kinds} and not quiet and more:
+    if beside and not quiet and more:
         yield f"said beside the result and again in the details: {more}"
 
 

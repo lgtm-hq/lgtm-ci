@@ -90,7 +90,9 @@ A reader cannot report what its file leaves out. These are the known gaps:
 
 The record names these gaps in `tests.unreported`, but only for a tool the workflow or the
 file names, and only what this run leaves open: a tool that ended with 0 had no file that did
-not load. The colour of the box stays.
+not load. When the tool ended with another exit code, that code says whether something else
+failed, so files that did not load and errors that nobody caught stand in the details then. They
+stand beside the result only when the exit code is not known. The colour of the box stays.
 
 - **Beside the result** stands what makes "passed" mean less: skipped tests, retries, files that
   did not load and errors nobody caught. "All tests passed · XCTest does not say which tests

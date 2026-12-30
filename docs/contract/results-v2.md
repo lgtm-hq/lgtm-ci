@@ -139,7 +139,9 @@ uv run python scripts/ci/lib/report/generate.py --check
 - **Limits.** 8 MiB for a file, 1,000 skipped tests and 50 in every other list, with
   the number left out in `omitted`, 2,000 characters for an id, path, message or
   reason, 200 for a name. A text that was cut, or held half a character no file can
-  keep, is named in the test's `cut`. Text comes from the tested project and is untrusted: a report
+  keep, is named in the test's `cut`.
+  A text a folder of the runner was taken out of is named in `hidden`, and the report says so.
+  Text comes from the tested project and is untrusted: a report
   passes it through the [sanitiser](../comment-sanitize.md).
 - **Room to grow.** A reader ignores fields it does not know.
 

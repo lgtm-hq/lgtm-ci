@@ -48,7 +48,7 @@ def free_texts(kind: Any) -> dict[str, Any]:
     for item in fields(kind):
         inner, says = get_args(hints[item.name])
         text = str in (inner, *get_args(inner))
-        if text and not says.pattern and item.name != "cut":
+        if text and not says.pattern and item.name not in ("cut", "hidden"):
             found[item.name] = says
     return found
 

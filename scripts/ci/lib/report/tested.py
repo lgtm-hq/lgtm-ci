@@ -61,13 +61,19 @@ class Entry:
         tuple[str, ...],
         Say("Fields whose text was cut or could not be kept", items=10, max=SHORT),
     ] = ()
+    hidden: Annotated[
+        tuple[str, ...],
+        Say("Fields a folder of the runner was taken out of", items=10, max=SHORT),
+    ] = ()
 
     def __post_init__(self) -> None:
-        """Check that only a text of this entry is said to be cut."""
-        refuse(len(set(self.cut)) < len(self.cut), "cut names a field twice")
-        for name in self.cut:
-            text = getattr(self, name, None)
-            refuse(not isinstance(text, str), f"cut: {name!r} is no text of the entry")
+        """Check that only a text of this entry is said to be changed."""
+        for about in ("cut", "hidden"):
+            names = getattr(self, about)
+            refuse(len(set(names)) < len(names), f"{about} names a field twice")
+            for name in names:
+                known = isinstance(getattr(self, name, None), str)
+                refuse(not known, f"{about}: {name!r} is no text of the entry")
 
 
 @dataclass(frozen=True, kw_only=True)

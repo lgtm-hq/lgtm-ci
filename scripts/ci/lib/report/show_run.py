@@ -268,7 +268,7 @@ def _better(view: View) -> list[tuple[str, Safe]]:
     gaps = [
         f"{record.tool.name} does not say {limits.said(quiet)}"
         for record in view.records
-        if (quiet := limits.quiet(record.tests.unreported))
+        if (quiet := limits.quiet(record.tests.unreported, record.exit_code))
     ]
     lines = [
         line

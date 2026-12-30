@@ -296,6 +296,16 @@
             "minLength": 1,
             "maxLength": 200
           }
+        },
+        "hidden": {
+          "description": "Fields a folder of the runner was taken out of",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
         }
       }
     },
@@ -641,6 +651,16 @@
         },
         "cut": {
           "description": "Fields whose text was cut or could not be kept",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "hidden": {
+          "description": "Fields a folder of the runner was taken out of",
           "type": "array",
           "maxItems": 10,
           "items": {

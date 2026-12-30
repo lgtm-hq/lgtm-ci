@@ -33,6 +33,7 @@ def full() -> Any:
         reason="  see #1\nand #2",
         attempts=2,
         cut=("message", "reason"),
+        hidden=("message",),
     )
     error = tested.Entry(id="tests/b.py", message="no module")
     named = tested.Named(tests=(test,), omitted=1)

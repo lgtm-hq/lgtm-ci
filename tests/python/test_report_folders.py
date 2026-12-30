@@ -123,6 +123,35 @@ def test_a_text_keeps_everything_else(
     assert_that(own.text(written.format(**words))).is_equal_to(shown.format(**words))
 
 
+def test_a_changed_text_says_so(tmp_path: Path) -> None:
+    """The record names it, the report says it, and equal failures stay one."""
+    names = run.matrix(["a", "b"])
+    workflow = run.Workflow(tmp_path, HOME=HOME, **names)
+    for job, home in (("a", HOME), ("b", "/home/other")):
+        lost = f"no file {home}/.cache/x"
+        case = (
+            f'<testcase name="t" classname="c"><failure message="{lost}"/></testcase>'
+        )
+        (tmp_path / f"{job}.xml").write_text(f"<testsuite>{case}</testsuite>")
+        more = {"TESTS_FORMAT": "junit", "TESTS_FILES": f"{job}.xml", "HOME": home}
+        record = workflow.write(job, MATRIX_VALUE=job, EXIT_CODE="1", **more)
+        failed = record.tests.failed.tests[0]
+        assert_that(failed.message).is_equal_to("no file ~/.cache/x")
+        assert_that(failed.hidden).is_equal_to(("message",))
+        assert_that(failed.cut).is_empty()
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("Without the runner's folders here: message")
+    assert_that(report).contains("the same test everywhere")
+    assert_that(report.count("no file ~/.cache/x")).is_equal_to(1)
+
+
+def test_an_unchanged_text_says_nothing(tmp_path: Path) -> None:
+    """A place that became relative is no changed text."""
+    case = run.samples.RUNNERS / "pytest" / "failed"
+    record = run.Workflow(tmp_path).write_case(case)
+    assert_that(record.tests.failed.tests[0].hidden).is_empty()
+
+
 def test_a_path_the_workflow_names_outside_the_workspace(tmp_path: Path) -> None:
     """Neither the reason nor the list of files shows where it lies."""
     workflow = run.Workflow(tmp_path)

@@ -7,6 +7,8 @@ says it has are taken away and the rest stays as the tool wrote it: ``…`` stan
 a temporary folder or the tool cache and ``~`` for the home folder. The workspace may
 be reached through a link, so each folder counts in the form that is given and in the
 one it resolves to.
+
+A test names in ``hidden`` which of its texts were changed.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ HIDDEN = {
     "RUNNER_WORKSPACE": "…",
     "HOME": "~",
 }
+# A test's own words. Its file and suite are places, which are always relative.
+TEXTS = ("id", "message", "name", "variant", "reason")
 _OUTSIDE = re.compile(r"/|[A-Za-z]:/|\.\.(/|$)|…|~/")
 _CLIMBS = re.compile(r"(?:\.\.[/\\])+(?:[^\s:/\\]+[/\\])*")
 
@@ -106,6 +110,9 @@ class Folders:
                     found[name] = (
                         found["file"] if same else kept if climbs else found[name]
                     )
+            changed = [name for name in TEXTS if found.get(name) != value.get(name)]
+            if changed and isinstance(value.get("id"), str):
+                found["hidden"] = changed
             return found
         if isinstance(value, list):
             return [self._walk(one, key) for one in value]
