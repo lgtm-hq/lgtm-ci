@@ -13,8 +13,34 @@ setup() {
 }
 
 teardown() {
+	if [[ -n "${PORT_HOLDER:-}" ]]; then
+		kill "$PORT_HOLDER" 2>/dev/null || true
+	fi
 	restore_path
 	teardown_temp_dir
+}
+
+# Get a port from the system and keep it until teardown; sets PORT. Other test
+# files run on this machine at the same time (#1431), and none of them can get
+# the port meanwhile. "bound" does not listen, so every check reads the port as
+# free; "listening" accepts connections. Reading the pipe waits for the port.
+# Usage: reserve_port bound|listening
+reserve_port() {
+	local pipe="$BATS_TEST_TMPDIR/port"
+	mkfifo "$pipe"
+	python3 -c '
+import signal, socket, sys
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+if sys.argv[1] == "listening":
+    s.listen()
+with open(sys.argv[2], "w", encoding="utf-8") as pipe:
+    print(s.getsockname()[1], file=pipe)
+signal.pause()
+' "$1" "$pipe" >/dev/null 2>&1 3>&- &
+	PORT_HOLDER=$!
+	read -r PORT <"$pipe"
+	export PORT
 }
 
 # =============================================================================
@@ -22,8 +48,8 @@ teardown() {
 # =============================================================================
 
 @test "port_available: returns true for valid high port" {
-	# Use a random high port that's likely free
-	run bash -c 'source "$LIB_DIR/network/port.sh" && port_available 49999 && echo "available"'
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && port_available "$PORT" && echo "available"'
 	assert_success
 	assert_output --partial "available"
 }
@@ -75,22 +101,25 @@ teardown() {
 # =============================================================================
 
 @test "wait_for_port: succeeds when port is already free" {
-	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port 49998 1 0.1 2>&1'
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port "$PORT" 1 0.1 2>&1'
 	assert_success
-	assert_output --partial "Port 49998 is now free"
+	assert_output --partial "Port ${PORT} is now free"
 }
 
 @test "wait_for_port: uses default timeout of 5 seconds" {
-	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port 49997 2>&1'
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port "$PORT" 2>&1'
 	assert_success
 	# Should complete quickly since port is free
-	assert_output --partial "Waiting for port 49997"
+	assert_output --partial "Waiting for port ${PORT}"
 }
 
 @test "wait_for_port: logs waiting message" {
-	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port 49996 1 0.1 2>&1'
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port "$PORT" 1 0.1 2>&1'
 	assert_success
-	assert_output --partial "Waiting for port 49996 to be released"
+	assert_output --partial "Waiting for port ${PORT} to be released"
 }
 
 # =============================================================================
@@ -98,87 +127,23 @@ teardown() {
 # =============================================================================
 
 @test "wait_for_port_listen: succeeds when a listener is already bound" {
-	run bash -c '
-		source "$LIB_DIR/network/port.sh"
-		nc -l 127.0.0.1 49995 >/dev/null 2>&1 &
-		listener_pid=$!
-		trap "kill ${listener_pid} 2>/dev/null || true" EXIT
-		sleep 0.2
-		wait_for_port_listen 49995 2 0.1
-	'
+	reserve_port listening
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port_listen "$PORT" 2 0.1 2>&1'
 	assert_success
+	assert_output --partial "Port ${PORT} is accepting connections"
 }
 
 @test "wait_for_port_listen: fails when no listener is bound" {
-	# Hold an exclusive bind WITHOUT listen() so nothing else can steal the port,
-	# while nc/tcp probes still fail (no accepting listener).
-	run bash -c '
-		source "$LIB_DIR/network/port.sh"
-		declare -F wait_for_port_listen >/dev/null || { echo "wait_for_port_listen missing" >&2; exit 1; }
-		holder="$(mktemp)"
-		python3 - "$holder" <<'"'"'PY'"'"' &
-import socket, sys, time
-path = sys.argv[1]
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-port = s.getsockname()[1]
-open(path, "w", encoding="utf-8").write(str(port))
-time.sleep(60)
-PY
-		py_pid=$!
-		trap "kill ${py_pid} 2>/dev/null || true; rm -f ${holder}" EXIT
-		for _ in $(seq 1 50); do
-			[[ -s "$holder" ]] && break
-			sleep 0.05
-		done
-		port="$(cat "$holder")"
-		out="$(wait_for_port_listen "${port}" 1 0.1 2>&1)" && {
-			echo "unexpected listen success on bound-but-not-listening port ${port}" >&2
-			echo "$out" >&2
-			exit 1
-		}
-		printf "%s\n" "$out"
-		case "$out" in
-			*"Port ${port} not ready after"*) ;;
-			*) echo "missing timeout diagnostic: $out" >&2; exit 1 ;;
-		esac
-	'
-	assert_success
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port_listen "$PORT" 1 0.1 2>&1'
+	assert_failure
+	assert_output --partial "Port ${PORT} not ready after"
 }
 
 @test "wait_for_port_listen: logs waiting message" {
-	run bash -c '
-		source "$LIB_DIR/network/port.sh"
-		declare -F wait_for_port_listen >/dev/null || { echo "wait_for_port_listen missing" >&2; exit 1; }
-		holder="$(mktemp)"
-		python3 - "$holder" <<'"'"'PY'"'"' &
-import socket, sys, time
-path = sys.argv[1]
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-port = s.getsockname()[1]
-open(path, "w", encoding="utf-8").write(str(port))
-time.sleep(60)
-PY
-		py_pid=$!
-		trap "kill ${py_pid} 2>/dev/null || true; rm -f ${holder}" EXIT
-		for _ in $(seq 1 50); do
-			[[ -s "$holder" ]] && break
-			sleep 0.05
-		done
-		port="$(cat "$holder")"
-		out="$(wait_for_port_listen "${port}" 1 0.1 2>&1)" || true
-		printf "%s\n" "$out"
-		case "$out" in
-			*"Waiting for port ${port} to accept connections"*) ;;
-			*) echo "missing waiting log: $out" >&2; exit 1 ;;
-		esac
-		case "$out" in
-			*"Port ${port} not ready after"*) ;;
-			*) echo "missing timeout diagnostic: $out" >&2; exit 1 ;;
-		esac
-	'
-	assert_success
+	reserve_port bound
+	run bash -c 'source "$LIB_DIR/network/port.sh" && wait_for_port_listen "$PORT" 1 0.1 2>&1'
+	assert_output --partial "Waiting for port ${PORT} to accept connections"
 }
 
 # =============================================================================
