@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "ok | 1 passed | 0 failed",
+    "| lists.js  |    100.0 |       50.0 |   66.7 |",
+    "cover file:///work/lists.js ... 66.667% (6/9)"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 1, "total": 1 },
+  "duration": true,
+  "coverage": { "lines": [6, 9], "functions": [1, 2] },
+  "note": "project/lists.js holds four functions, and two of them have no name. Deno leaves those out: it names doubled and positive and counts 2 functions, of which positive is not called. It counts every line of the file, 9 for its 8 lines, and the three lines of positive are not run. There is no branch, which Deno prints as 100.0 %."
+}

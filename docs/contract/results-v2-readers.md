@@ -176,29 +176,42 @@ JaCoCo's own elements.
 ### Where a real tool counts differently
 
 The readers are tried on real files of the tools below (`tests/fixtures/runners`), each with
-figures counted by hand. Where a tool counts differently from its own lines, exactly that
-difference is accepted and nothing else.
+figures counted by hand. An allowance has three parts: the tool, what in the file proves that
+tool, and the exact range its way of counting can give. Outside that range the file is refused,
+and the damage run changes files inside these ranges on purpose.
 
-| Tool                   | Format    | What the tool does                                                                         | What the reader does                                                                                       |
-| ---------------------- | --------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| cargo-llvm-cov         | LCOV      | counts a line in `LF` and `LH` once for every function it lies in: a closure's lines twice | the lines named are the figure; `LF` and `LH` may be larger, by no more hit lines than lines               |
-| cargo-llvm-cov, lcov 2 | LCOV      | names one function once for each test binary, each type it is used with, each alias        | counts functions by the line they begin on, where the record's `FNF` and `FNH` say so                      |
-| Istanbul               | LCOV      | counts two functions that begin on one line as two                                         | counts functions by name, where the record's counts say so                                                 |
-| cargo-llvm-cov         | LCOV      | does both in one record: two closures begin on one line, each with a name per test binary  | no count of names fits, so the record's count stands when it lies between the two; shards cannot be merged |
-| lcov 2                 | LCOV      | names functions by `FNL` and `FNA`                                                         | reads them like `FN` and `FNDA`                                                                            |
-| gcovr                  | Cobertura | names the DTD by its address in Cobertura's repository                                     | accepts that one address beside Cobertura's own, and never fetches it                                      |
-| coverlet               | Cobertura | cuts its rate to four decimals and writes the binary fraction, `0.5832999999999999`        | drops the digits past the fifteenth where the rate does not fit as written: 58.33                          |
-| gocover-cobertura      | Cobertura | counts every line a block of Go touches                                                    | reads lines; Go's own profile gives statements                                                             |
-| Go with `-coverpkg`    | profile   | names every block once for each package's tests                                            | a block named again is the same block                                                                      |
-| Kotlin with JaCoCo     | JaCoCo    | compiles a default argument into a method of its own                                       | counts it, as JaCoCo does                                                                                  |
+| Tool                   | Format    | What proves it                                                                          | What its way of counting can give                                                                                                                                                 | What the reader does                                                            |
+| ---------------------- | --------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| llvm-cov               | LCOV      | a function name as rustc writes it                                                      | `LF` and `LH` count a line once for every function it lies in: at most once for each function that begins on the line or above it, and a line that did not run never as run       | the lines named are the figure                                                  |
+| llvm-cov               | LCOV      | a function name as rustc writes it                                                      | functions by line and column: on each line at least one and at most its names, those that ran and the others apart                                                                | `FNF` and `FNH` stand; shards cannot be merged for functions                    |
+| llvm-cov, lcov 2       | LCOV      | `FNF` and `FNH` are exactly the count by line                                           | the names that begin on one line are one function                                                                                                                                 | counts functions by line                                                        |
+| Istanbul               | LCOV      | `FNF` and `FNH` are exactly the count by name                                           | two functions that begin on one line are two                                                                                                                                      | counts functions by name and line                                               |
+| lcov 2                 | LCOV      | `FNL` and `FNA` lines                                                                   | names a function by an index                                                                                                                                                      | reads them like `FN` and `FNDA`                                                 |
+| coverlet               | Cobertura | the rate is, digit for digit, the binary fraction of its percentage cut to two decimals | `0.5832999999999999` for 7 of 12                                                                                                                                                  | reads 58.33                                                                     |
+| Istanbul, older        | Cobertura | `NaN` as a rate                                                                         | 0 divided by 0, and only that                                                                                                                                                     | no rate and no figure                                                           |
+| gcovr                  | Cobertura | the DTD named by its address in Cobertura's repository                                  | nothing differs                                                                                                                                                                   | accepts that one address and never fetches it                                   |
+| coverage.py before 6.5 | JSON      | `meta.version`                                                                          | a file counts its branches and lists none                                                                                                                                         | reads them as totals that must fit the report's totals; shards cannot be merged |
+| coverage.py up to 7.13 | JSON      | `meta.version`                                                                          | lines that ran and are no statements, as the docstring of a module, stand among the executed lines: more lines ran than the summary counts, and the missing lines are all of them | the lines of the summary are the figure, as totals; shards cannot be merged     |
+| gocover-cobertura      | Cobertura | nothing needed                                                                          | every line a block of Go touches is a line                                                                                                                                        | reads lines; Go's own profile gives statements                                  |
+| Go with `-coverpkg`    | profile   | nothing needed                                                                          | every block once for each package's tests                                                                                                                                         | a block named again is the same block                                           |
+| Kotlin with JaCoCo     | JaCoCo    | nothing needed                                                                          | a default argument is a method of its own                                                                                                                                         | counts it, as JaCoCo does                                                       |
 
 Nothing differs in the Cobertura reports of PHPUnit, Istanbul, SimpleCov and cargo-llvm-cov,
 the LCOV files of Deno, Dart and coverage.py, the aggregated JaCoCo report of Gradle, and
 coverage.py's combined parallel data with `# pragma: no cover`.
 
+- How often a line, a branch or a block ran may be a number of twenty digits. Only whether it
+  ran matters.
+- A function of LCOV is its name and its line: one name that begins on two lines is two
+  functions, and its hit counts belong to them in the order of the file.
 - Two shards that name the functions of one source file in two ways, by line and by name, are
   refused together.
-- Not tried on a real file: llvm-cov with branch coverage, and Flutter.
+- `gcovr --jacoco` names its lines without saying which of them ran, so its totals cannot be
+  checked. The report is refused, with the advice to use gcovr's Cobertura report.
+- Deno (1.46 and 2.9) leaves functions without a name out of its report.
+- Not tried on a real file: llvm-cov on C, C++ or Swift, whose names prove nothing, so a record
+  that counts more lines than it names is refused there; llvm-cov with branch coverage;
+  Flutter; and Istanbul's `NaN`, which Vitest 5 no longer writes.
 
 <!-- End guidance -->
 

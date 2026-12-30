@@ -31,6 +31,7 @@ HELD = {
     ("coverage-py", "coverage.json"): ("coverage.py", PY),
     ("coverage-py", "coverage.lcov"): ("lcov", "lines branches functions"),
     ("coverage-py", "coverage.xml"): ("cobertura", "lines branches"),
+    ("coverage-py-6", "coverage.json"): ("coverage.py", PY),
     ("coverlet", "cobertura.xml"): ("cobertura", "lines branches"),
     ("dart", "lcov.info"): ("lcov", "lines"),
     ("deno", "lcov.info"): ("lcov", "lines branches functions"),
@@ -76,6 +77,7 @@ DIGITS = {
 TOTALS_ONLY = {
     ("bun-test", "lcov.info"): "functions",
     ("coverage-py", "coverage.xml"): "branches",
+    ("coverage-py-6", "coverage.json"): "lines, branches, lines and branches",
     ("coverlet", "cobertura.xml"): "branches",
     ("gcov", "cobertura.xml"): "branches",
     ("istanbul-cobertura", "cobertura.xml"): "branches",
@@ -170,7 +172,7 @@ def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
     """The same file twice is the same coverage, or it is refused: never a sum."""
     twice = sample.coverage_read.read([(path.name, path.read_bytes())] * 2)
     lone = TOTALS_ONLY.get(_kind(path), "")
-    if not set(lone.split(", ")) <= _truth(path).keys():
+    if not set(lone.replace(" and ", "_and_").split(", ")) <= _truth(path).keys():
         assert_that(_figures(twice)).is_equal_to(_truth(path))
         return
     assert_that(twice.state).is_equal_to(sample.STATE.UNREADABLE)

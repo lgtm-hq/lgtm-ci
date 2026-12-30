@@ -3,6 +3,7 @@
   "setup": "true",
   "versions": "deno --version | head -1",
   "cases": {
-    "passed": "deno test --coverage=cov calc_test.js && deno coverage cov --lcov --output=\"$OUT/lcov.info\" && deno coverage cov --detailed"
+    "passed": "deno test --coverage=cov calc_test.js && deno coverage cov --lcov --output=\"$OUT/lcov.info\" && deno coverage cov --detailed",
+    "anonymous": "deno test --coverage=cov2 lists_test.js && deno coverage cov2 --lcov --output=\"$OUT/lcov.info\" && deno coverage cov2 --detailed"
   }
 }

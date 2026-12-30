@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "Ran 2 tests in",
+    "sample_marks.py       6      2      2      1    62%   8, 13",
+    "TOTAL                 6      2      2      1    62%"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [4, 6], "branches": [1, 2], "lines_and_branches": [5, 8] },
+  "note": "coverage.py 6.2, as Ubuntu 22.04 ships it. Counted in project/sample_marks.py: 6 statements, of which the return for too few points and the body of unused are not run; the check of the points has two branches, of which one is taken. The report lists line 1, the docstring of the module, among the lines that ran although it is no statement, and it counts the branches of the file without listing them."
+}

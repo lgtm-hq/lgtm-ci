@@ -1,0 +1,8 @@
+{
+  "terminal": ["Tests  1 passed (1)", " plain.js |      50 |      100 |      50 |      50 | 7"],
+  "exit_code": 0,
+  "tests": { "passed": 1, "total": 1 },
+  "duration": true,
+  "coverage": { "lines": [1, 2] },
+  "note": "project/plain.js has two lines with a statement, of which the body of unused (line 7) is not run, and no branch. The report says 0 of 0 branches with a branch-rate of 1, which is no figure; the terminal prints 100 for it."
+}
