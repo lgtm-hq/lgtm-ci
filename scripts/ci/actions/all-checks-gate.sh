@@ -71,9 +71,10 @@
 #     trigger on merge_group, a vacuous pass would merge unchecked.
 #
 # Request budget: while a workflow run is still in progress only the runs
-# list is fetched (one request per poll, more past 100 runs), and while that
-# pending set stays unchanged the interval grows by half up to 4x
-# POLL_INTERVAL; check runs and statuses are fetched once no run is pending.
+# list is fetched (one request per poll, more past 100 runs), every
+# POLL_INTERVAL. Check runs and statuses are fetched once no run is pending
+# (three requests); while those stay pending the pause grows by half up to
+# twice POLL_INTERVAL.
 # A rate-limited poll (primary or secondary limit) waits instead of counting
 # as an API error, so a persistent rate limit runs into the timeout rather
 # than MAX_API_ERRORS.
@@ -526,8 +527,8 @@ quiet_fp=""
 last_eval='{"pending":[],"failed":[],"passed":[],"fingerprint":""}'
 last_report=""
 
-# Poll interval while workflow runs are pending: back to POLL_INTERVAL when
-# the pending set changes, else grows by half up to 4x POLL_INTERVAL.
+# Pause while only checks or statuses are pending: back to POLL_INTERVAL when
+# the pending set changes, else grows by half up to 2x POLL_INTERVAL (#2140).
 pending_interval="$POLL_INTERVAL"
 
 report_pending() {
@@ -539,7 +540,7 @@ report_pending() {
 		pending_interval="$POLL_INTERVAL"
 	else
 		pending_interval=$((pending_interval + pending_interval / 2))
-		((pending_interval <= POLL_INTERVAL * 4)) || pending_interval=$((POLL_INTERVAL * 4))
+		((pending_interval <= POLL_INTERVAL * 2)) || pending_interval=$((POLL_INTERVAL * 2))
 	fi
 }
 
@@ -554,7 +555,6 @@ while :; do
 			last_eval="$runs_eval"
 			report_pending "$(jq '.pending | length' <<<"$last_eval")" \
 				"$(jq -r '.pending | join("; ")' <<<"$last_eval")" "$(now)"
-			sleep_for="$pending_interval"
 		elif fetch_checks_and_statuses && eval_json="$(evaluate_snapshot)"; then
 			poll_ok=1
 			last_eval="$eval_json"
