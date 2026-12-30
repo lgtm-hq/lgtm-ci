@@ -153,6 +153,8 @@ def test_the_report_says_that_there_are_none() -> None:
     text = render.render(view.line_up([build.record(coverage=asked)]))
     assert_that(text).contains("no branches in this code", "✅ met (80%)")
     assert_that(text).contains("no functions in this code", "✅ met (90%)")
-    assert_that(text).does_not_contain("0 / 0", "not measured")
+    assert_that(text).does_not_contain("0 / 0")
+    assert_that(text).does_not_contain("not measured")
     silent = render.render(view.line_up([build.record(coverage=coverage)]))
-    assert_that(silent).does_not_contain("in this code", "Branches", "0 / 0")
+    for words in ("in this code", "Branches", "0 / 0"):
+        assert_that(silent).does_not_contain(words)

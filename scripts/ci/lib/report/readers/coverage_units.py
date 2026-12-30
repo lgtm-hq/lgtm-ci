@@ -65,7 +65,11 @@ class Held:
     none: set[MetricName] = field(default_factory=set)
     #: How the units of a source file are named, where a format knows two ways.
     ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
-    size: int = 0
+
+    @property
+    def size(self) -> int:
+        """Return how many units are held."""
+        return sum(map(len, self.units.values()))
 
     def way(self, metric: MetricName, source: str, name: str) -> None:
         """Keep how a source file's units are named; two ways do not add up."""
@@ -85,8 +89,7 @@ class Held:
         """Add the hits of one unit; a unit named twice is one unit."""
         units = self.units.setdefault(metric, {})
         if key not in units:
-            self.size += 1
-            self.room()
+            self.room(1)
             if weight != 1:
                 self.weights[key] = weight
         elif self.weights.get(key, 1) != weight:
