@@ -383,7 +383,7 @@ _writes() {
 	_post "new result"
 
 	assert_success
-	assert_output --partial "(GraphQL viewer: HTTP 401: Bad credentials (https://api.github.com/graphql) ::error::forged)"
+	assert_output --partial "(GraphQL viewer: HTTP 401: Bad credentials (https://api.github.com/…) ::error::forged)"
 	refute_line "::error::forged"
 }
 

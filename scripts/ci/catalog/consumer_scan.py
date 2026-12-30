@@ -16,6 +16,7 @@ entry points it calls. Needs a token that can read the consumers.
 from __future__ import annotations
 
 import datetime as dt
+import importlib
 import json
 import re
 import subprocess
@@ -40,6 +41,9 @@ from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     load_rows,
     snapshot,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+request_failure = importlib.import_module("workflow_command").request_failure
 
 LGTM_CI_USES = re.compile(
     r"^lgtm-hq/lgtm-ci/\.github/(?:workflows/(?P<workflow>[\w.-]+)\.ya?ml"
@@ -92,7 +96,9 @@ def gh(
     """
     result = subprocess.run(["gh", *args], capture_output=True, check=False, text=True)
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or f"gh exit {result.returncode}")
+        raise RuntimeError(
+            request_failure(code=result.returncode, stderr=result.stderr)
+        )
     return result.stdout
 
 
@@ -243,6 +249,15 @@ def scan_steps(
             )
 
 
+def yaml_problem(error: Exception) -> str:
+    """Describe a YAML failure without quoting the caller's source excerpt."""
+    problem = getattr(error, "problem", None) or "invalid YAML"
+    mark = getattr(error, "problem_mark", None)
+    if mark is None:
+        return str(problem)
+    return f"{problem} at line {mark.line + 1}, column {mark.column + 1}"
+
+
 def scan_file(
     usage: Usage,
     path: str,
@@ -262,7 +277,7 @@ def scan_file(
     except catalog_lib.yaml.YAMLError as exc:
         # Skipping the file would under-report usage and still mark the row
         # verified; fail the repository's rescan instead, keeping its old row.
-        raise RuntimeError(f"{path}: not valid YAML ({exc})") from exc
+        raise RuntimeError(f"{path}: not valid YAML ({yaml_problem(exc)})") from None
     if not isinstance(document, dict):
         return
     if ACTION_FILE.search(path):

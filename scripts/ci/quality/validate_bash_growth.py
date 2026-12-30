@@ -49,7 +49,8 @@ from bash_files import is_bash  # noqa: E402
 from standard_ratchet import git, has_commit  # noqa: E402
 
 gh_api = importlib.import_module("tool_pin_api").gh_api
-escape_command_data = importlib.import_module("workflow_command").escape_command_data
+commands = importlib.import_module("workflow_command")
+escape_command_data = commands.escape_command_data
 
 SOURCE = "scripts"
 LABEL = "bash-growth-approved"
@@ -169,7 +170,8 @@ def has_label(api: Api) -> bool:
         # GitHub answers 403 to a rate limit too.
         if re.search(r"HTTP 40[34]", detail) and "rate limit" not in detail:
             what = "the job's token needs the permission pull-requests: read"
-        raise ValueError(f"could not read the labels, {what}: {detail}") from error
+        reason = commands.request_error(error)
+        raise ValueError(f"could not read the labels, {what}: {reason}") from error
 
 
 def report(text: str) -> None:

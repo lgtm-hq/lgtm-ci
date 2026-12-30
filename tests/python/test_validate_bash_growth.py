@@ -233,7 +233,12 @@ def refused(answer: str) -> Exception:
 @pytest.mark.parametrize(
     ("error", "advice"),
     [
-        (refused("gh: Resource not accessible (HTTP 403)\n::warning::x"), "permission"),
+        (
+            refused(
+                "gh: https://cdn.invalid/labels?sig=hidden (HTTP 403)\n::warning::x"
+            ),
+            "permission",
+        ),
         (
             refused("gh: Not Found (HTTP 404)"),
             "needs the permission pull-requests: read",
@@ -253,7 +258,7 @@ def test_unreadable_labels_fail(
     code, printed = run(repo, labels=error)
     assert_that(code).is_equal_to(1)
     assert_that(printed).contains("could not read the labels", advice)
-    assert_that(printed).does_not_contain("\n::warning")
+    assert_that(printed).does_not_contain("\n::warning").does_not_contain("sig=hidden")
     other = "permission" if advice == "re-run" else "re-run"
     assert_that(printed).does_not_contain(other)
 

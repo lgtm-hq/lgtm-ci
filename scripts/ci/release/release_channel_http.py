@@ -9,16 +9,22 @@ registry gave no usable answer. Only the second may count against a channel.
 from __future__ import annotations
 
 import http.client
+import importlib
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import IO, Any, NamedTuple, Protocol
 
 from release_channel_text import plain
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+network_detail = importlib.import_module("workflow_command").network_detail
 
 GITHUB_API = "https://api.github.com"
 TIMEOUT_SECONDS = 30.0
@@ -93,7 +99,7 @@ class Deadline(urllib.request.BaseHandler):
 
 def _reason(exc: Exception, detail: object) -> str:
     """Describe a transport error in characters safe for Markdown and logs."""
-    return f"{type(exc).__name__}: {plain(detail)[:200]}"
+    return f"{type(exc).__name__}: {plain(network_detail(str(detail)))}"
 
 
 def fetch(
@@ -120,7 +126,7 @@ def fetch(
         ValueError: When ``url`` is not an ``https://`` URL.
     """
     if not url.startswith("https://"):
-        raise ValueError(f"Refusing to fetch non-HTTPS URL: {url}")
+        raise ValueError("Refusing to fetch non-HTTPS URL")
     request = urllib.request.Request(  # noqa: S310 - scheme asserted above
         url,
         headers={"User-Agent": "release-channel-check", **(headers or {})},

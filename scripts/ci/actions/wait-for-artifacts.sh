@@ -345,7 +345,7 @@ while :; do
 		if ((status == 124 || status == 137)); then
 			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
 		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
-			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(tr '\n' ' ' <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
+			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(request_detail <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
 		elif answer="$(retryable_answer listing)"; then
 			# A transient server error on the listing waits like an
 			# under-count, within the same budget (#1606).
@@ -359,7 +359,7 @@ while :; do
 			fi
 			github_annotation "::error::Artifact listing still answered HTTP ${answer} after ${polls} polls over ${now}s (answers seen: $(answers_seen "${listing_answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
 		else
-			github_annotation "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
+			github_annotation "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(request_detail <"$STDERR_FILE")"
 		fi
 		exit 1
 	fi
@@ -465,7 +465,7 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 			# Anything else is a real error and fails at once, and so does a
 			# diagnostic that mixes one of them with another `gh:` error line.
 			if ! answer="$(retryable_answer download)"; then
-				github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(tr '\n' ' ' <"$STDERR_FILE")"
+				github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(request_detail <"$STDERR_FILE")"
 				exit 1
 			fi
 			if [[ "$answer" == 404 ]]; then

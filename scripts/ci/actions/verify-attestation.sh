@@ -16,6 +16,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
 source "$SCRIPT_DIR/../lib/actions.sh"
+# shellcheck source=../lib/annotation.sh
+source "$SCRIPT_DIR/../lib/annotation.sh"
 
 case "$STEP" in
 verify)
@@ -62,11 +64,8 @@ verify)
 	log_info "Owner: $OWNER"
 
 	# Run verification (separate stdout JSON from stderr errors)
-	stderr_file="${VERIFICATION_OUTPUT}.err"
-	set +e
-	gh "${GH_ARGS[@]}" >"$VERIFICATION_OUTPUT" 2>"$stderr_file"
-	verify_exit_code=$?
-	set -e
+	verify_exit_code=0
+	with_request_errors gh "${GH_ARGS[@]}" >"$VERIFICATION_OUTPUT" || verify_exit_code=$?
 
 	verified="false"
 	signer_identity=""
@@ -81,11 +80,7 @@ verify)
 		fi
 	else
 		log_error "Attestation verification failed"
-		if [[ -f "$stderr_file" && -s "$stderr_file" ]]; then
-			cat "$stderr_file" >&2
-		fi
 	fi
-	rm -f "$stderr_file"
 
 	# Set outputs
 	set_github_output "verified" "$verified"

@@ -314,7 +314,7 @@ resolve_poster() {
 		POSTER_ID=$(jq -r '.data.viewer.databaseId // empty' <<<"$viewer_json" 2>/dev/null || true)
 		reason="unexpected viewer answer: $(one_line "$viewer_json")"
 	else
-		reason="$(one_line "$(cat "$viewer_err")")"
+		reason="$(one_line "$(request_detail <"$viewer_err")")"
 		[[ -n "$reason" ]] || reason="gh api graphql failed with no message"
 	fi
 	rm -f "$viewer_err"
@@ -790,7 +790,7 @@ if body_is_empty; then
 			elif [[ "$DELETE_ERROR" == *"HTTP 404"* ]]; then
 				echo "Comment $comment_id was already deleted"
 			else
-				echo "$DELETE_ERROR" >&2
+				printf '%s\n' "$(one_line "$(request_detail <<<"$DELETE_ERROR")")" >&2
 				exit 1
 			fi
 		done <<<"$EXISTING_COMMENT_IDS"
@@ -951,9 +951,9 @@ if [[ "${DELETE_DUPLICATES:-false}" == "true" ]]; then
 			"/repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" 2>&1 >/dev/null); then
 			echo "Deleted duplicate comment $comment_id"
 		elif [[ "$DELETE_ERROR" == *"HTTP 404"* || "$DELETE_ERROR" == *"HTTP 403"* ]]; then
-			github_annotation "::warning::Could not delete duplicate comment ${comment_id}: ${DELETE_ERROR}"
+			github_annotation "::warning::Could not delete duplicate comment ${comment_id}: $(request_detail <<<"$DELETE_ERROR")"
 		else
-			echo "$DELETE_ERROR" >&2
+			printf '%s\n' "$(one_line "$(request_detail <<<"$DELETE_ERROR")")" >&2
 			exit 1
 		fi
 	done <<<"$EXISTING_COMMENT_IDS"

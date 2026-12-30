@@ -837,3 +837,15 @@ EOF
 	assert_success
 	assert_output "1"
 }
+
+@test "download_with_retries: no python, keeps scoped names and curl diagnostics" {
+	mock_command python3 "" 127
+	mock_command_multi curl '*) echo "curl: (60) certificate has expired" >&2; exit 60 ;;'
+	local login="user:pass"
+	run bash -c 'source "$LIB_DIR/network/download.sh" && download_with_retries "$1" "$BATS_TEST_TMPDIR/out" 1' _ 		"https://${login}@example.invalid/@scope/pkg@1.tgz?sig=hidden#frag"
+	assert_failure
+	assert_output --partial "curl: (60) certificate has expired"
+	assert_output --partial "https://example.invalid/@scope/pkg@1.tgz"
+	refute_output --partial "$login"
+	refute_output --partial "hidden"
+}

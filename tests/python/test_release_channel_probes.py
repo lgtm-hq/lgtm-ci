@@ -404,7 +404,10 @@ def _http_error(code: int) -> urllib.error.HTTPError:
         (_http_error(404), NotFound),
         (_http_error(403), Unreachable),
         (_http_error(503), Unreachable),
-        (urllib.error.URLError("no <route>|"), Unreachable),
+        (
+            urllib.error.URLError("no <route>| https://cdn.invalid/file?sig=secret"),
+            Unreachable,
+        ),
         (TimeoutError("timed out"), Unreachable),
         (http.client.IncompleteRead(b""), Unreachable),
     ],
@@ -420,7 +423,7 @@ def test_only_a_404_means_not_found(
     with pytest.raises(raised) as caught:
         fetch("https://pypi.org/pypi/tool/json")
 
-    assert_that(str(caught.value)).does_not_match(r"[<|]")
+    assert_that(str(caught.value)).does_not_match(r"[<|]").does_not_contain("secret")
 
 
 @pytest.mark.parametrize(

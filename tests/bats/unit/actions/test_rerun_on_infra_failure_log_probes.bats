@@ -295,10 +295,7 @@ load "../../../helpers/rerun_on_infra_failure"
 	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "probe time budget spent"
 }
 
-@test "rerun-on-infra-failure: a failing probe records a sanitized stderr tail" {
-	# An egress block and a genuine 404 both surface as a non-zero gh exit. The
-	# first line of stderr is what tells them apart, and #794's evidence is
-	# worthless if it cannot.
+@test "rerun-on-infra-failure: a failing probe withholds the signed redirect" {
 	_mock_gh_attempts "0:"
 	_mock_sleep
 	export LOG_FETCH_ATTEMPTS="1"
@@ -311,6 +308,7 @@ load "../../../helpers/rerun_on_infra_failure"
 case "\$*" in
 	run\ view\ *--log-failed*)
 		echo "\$*" >> '${FETCH_CALLS}'
+		echo 'warning: https://cdn.invalid/a?sig=secret' >&2
 		exit 0
 		;;
 	"api "*"/attempts/"*"/jobs"*)
@@ -319,7 +317,7 @@ case "\$*" in
 		;;
 	"api "*"/actions/jobs/"*"/logs"*)
 		echo "\$*" >> '${API_CALLS}'
-		echo 'dial tcp 20.150.0.1:443: i/o timeout' >&2
+		echo 'Get "https://example.invalid/log?sig=secret": dial tcp 192.0.2.1:443: i/o timeout' >&2
 		exit 1
 		;;
 	*)
@@ -330,8 +328,12 @@ EOF
 	chmod +x "${mock_bin}/gh"
 	run bash "$SCRIPT"
 	assert_success
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "dial tcp 20.150.0.1:443: i/o timeout"
-	assert_output --partial "dial tcp 20.150.0.1:443: i/o timeout"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "unavailable (gh exit 1"
+	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "i/o timeout"
+	assert_output --partial "https://example.invalid/…"
+	refute_output --partial "sig=secret"
+	run cat "$GITHUB_STEP_SUMMARY"
+	refute_output --partial "sig=secret"
 }
 
 @test "rerun-on-infra-failure: LOG_PROBE_MAX_JOBS of zero disables the probe" {

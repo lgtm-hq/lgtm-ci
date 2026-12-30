@@ -77,7 +77,13 @@ case "$1 $2" in
 	fi
 	cat "${GH_STUB_DIR}/assets.json"
 	;;
-"api -H") cat "${GH_STUB_DIR}/asset-${4##*/}" ;;
+"api -H")
+	if [[ ! -f "${GH_STUB_DIR}/asset-${4##*/}" ]]; then
+		echo 'gh: Get "https://assets.example.invalid/missing?sig=secret" (HTTP 404)' >&2
+		exit 1
+	fi
+	cat "${GH_STUB_DIR}/asset-${4##*/}"
+	;;
 "attestation verify")
 	# Accepts only a GitHub attestation bundle that names the file's digest,
 	# and only without the public-good instance (#1960). Like gh 2.108, it
@@ -122,7 +128,7 @@ print(json.dumps([{"verificationResult": result}]))
 	if [[ " $* " == *" --clobber "* ]]; then
 		[[ -z "${GH_STUB_FAIL_CLOBBER:-}" ]] || exit 1
 	else
-		[[ -z "${GH_STUB_FAIL_NEW:-}" ]] || exit 1
+		[[ -z "${GH_STUB_FAIL_NEW:-}" ]] || { echo "https://cdn.invalid/file?sig=secret" >&2; exit 1; }
 	fi
 	;;
 *)
@@ -771,6 +777,7 @@ assert_no_gh_call() {
 	_default_artifact
 	_existing_asset "sbom.spdx.json" 7 "$(printf '%064d' 1)"
 	run env REPLACE_EXISTING_ASSETS=true GH_STUB_FAIL_NEW=1 bash "$SCRIPT"
+	refute_output --partial "sig=secret"
 	assert_failure
 	refute_output --partial "Uploaded"
 	run grep -c '^release upload -- ' "${GH_CALLS}"
@@ -930,6 +937,7 @@ except plan.CheckError:
 	run env REPLACE_EXISTING_ASSETS=true bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "gh api -H failed (exit 1)"
+	refute_output --partial "sig=secret"
 	assert_no_upload
 }
 

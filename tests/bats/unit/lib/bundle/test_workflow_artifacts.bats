@@ -411,3 +411,12 @@ EOF
 	assert_success
 	assert_file_exists "${SITE_ROOT}/coverage/index.html"
 }
+
+@test "bundle_download_artifact: retain the error but never a signed redirect" {
+	mock_command_multi gh '*) echo "Get https://cdn.invalid/a?sig=hidden failed" >&2; exit 7 ;;'
+	run bundle_download_artifact 99 "$BATS_TEST_TMPDIR/dest"
+	assert_failure
+	assert_output --partial "exit 7"
+	assert_output --partial "https://cdn.invalid/… failed"
+	refute_output --partial "hidden"
+}
