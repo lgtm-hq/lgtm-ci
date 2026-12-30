@@ -47,12 +47,6 @@ uv sync --extra dev --extra test
   | `docs/catalog.md` and the README component index                                          | `uv run python scripts/ci/catalog/render.py --check`               |
   | `schemas/results.v2.json` and the tables in `docs/contract/results-v2-{rules,readers}.md` | `uv run python scripts/ci/lib/report/generate.py --check`          |
   | `docs/test-reports.md`, the page of example reports                                       | the same command                                                   |
-  | Generated output                                                                          | Check                                                              |
-  | -------------------------------------------------------------------------------           | ------------------------------------------------------------------ |
-  | Inline blocks and server stops ([inline-shell.md](docs/inline-shell.md))                  | `uv run python scripts/ci/bootstrap/sync_inline_blocks.py --check` |
-  | Egress presets in workflows                                                               | `bash scripts/ci/egress/sync-workflow-presets.sh --check`          |
-  | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`)           | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
-  | `docs/catalog.md` and the README component index                                          | `uv run python scripts/ci/catalog/render.py --check`               |
   | `docs/internal/bash-audit.md`, a decision for each shell script                           | `uv run python scripts/ci/quality/render_bash_audit.py --check`    |
 
   Drop `--check` to write (`--write` for the catalog and the Bash audit). The real result
