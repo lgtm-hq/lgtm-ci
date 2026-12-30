@@ -18,11 +18,10 @@ import json
 import random
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any
 from xml.etree import ElementTree
 
+import report_changes as changes
 import report_coverage as sample
 import report_coverage_scan as counter
 import report_damage
@@ -73,30 +72,16 @@ def broken_law(form: str, raw: bytes) -> str:
     return ""
 
 
-def _shuffle(items: list[Any], dice: random.Random) -> str:
-    """Delete, double or swap one item of a list that is not empty."""
-    index, other = dice.randrange(len(items)), dice.randrange(len(items))
-    what = dice.choice(["del", "double", "swap"])
-    if what == "del":
-        del items[index]
-    elif what == "double":
-        items.insert(other, items[index])
-    else:
-        items[index], items[other] = items[other], items[index]
-    return f"{what} {index} {other}"
-
-
 def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
     """Change one element or attribute of an XML coverage report."""
     root = ElementTree.fromstring(text)
     node, what = dice.choice(list(root.iter())), dice.randrange(5)
     if what == 0 and len(node):
         items = list(node)
-        said = f"{_shuffle(items, dice)} in {node.tag}"
+        said = f"{changes.shuffled(items, dice)} in {node.tag}"
         node[:] = items
     elif what == 1 and node is not root:
-        node.tag = dice.choice(TAGS)
-        said = f"tag {node.tag}"
+        said = changes.renamed(node, TAGS, dice)
     elif what == 2 and node.attrib:
         name = dice.choice(list(node.attrib))
         said = f"no {name} in {node.tag}"
@@ -108,21 +93,20 @@ def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
         node.set(name, dice.choice([*NUMBERS, *more]))
         said = f"{node.tag} {name}={node.get(name)}"
     else:
-        added = ElementTree.SubElement(node, dice.choice(TAGS))
-        said = f"{added.tag} in {node.tag}"
+        said = changes.grown(node, TAGS, dice)
     return said, ElementTree.tostring(root, encoding="unicode")
 
 
 def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
     """Change one value of a JSON report: a number, a list, a choice or a key."""
     data = json.loads(text)
-    places = [(item, key) for item in counter.objects(data) for key in item]
+    places = [(item, key) for item in changes.objects(data) for key in item]
     if not places:
         return "nothing", text
     item, key = dice.choice(places)
     value = item[key]
     if isinstance(value, list) and value and dice.random() < 0.9:
-        return f"{key}: {_shuffle(value, dice)}", json.dumps(data)
+        return f"{key}: {changes.shuffled(value, dice)}", json.dumps(data)
     if isinstance(value, bool):
         item[key] = not value
     elif isinstance(value, (int, float)) and dice.random() < 0.9:
@@ -141,12 +125,12 @@ def damaged(form: str, raw: bytes, dice: random.Random) -> tuple[str, bytes]:
     if dice.random() < 0.08:
         end = dice.randrange(1, max(2, len(raw)))
         return f"cut at {end}", raw[:end].decode("utf-8", "ignore").encode("utf-8")
-    text, changes = raw.decode("utf-8"), []
+    text, done = raw.decode("utf-8"), []
     change = _damage_xml if form in ("cobertura", "jacoco") else _damage_json
     for _ in range(1 if dice.random() < 0.7 else 2):
         what, text = change(text, dice)
-        changes.append(what)
-    return ", ".join(changes), text.encode("utf-8")
+        done.append(what)
+    return ", ".join(done), text.encode("utf-8")
 
 
 def real_files() -> list[tuple[str, Path]]:
@@ -178,17 +162,11 @@ def violations(
 
 def main(arguments: list[str]) -> int:
     """Damage every real file as often as asked and print what broke the law."""
-    number, seed = int(arguments[0]), int(arguments[1]) if arguments[1:] else 0
-    files = real_files()
-    with ProcessPoolExecutor(4) as pool:
-        jobs = [
-            pool.submit(violations, form, path, number, seed) for form, path in files
-        ]
-        done = [job.result() for job in jobs]
+    number, done = changes.on_every_file(violations, real_files(), arguments)
     found = [why for broken, _ in done for why in broken]
     print("\n".join(found[:200]))
     read = sum(count for _, count in done)
-    print(f"{len(files)} files, {number} changes each: {read} still read")
+    print(f"{len(done)} files, {number} changes each: {read} still read")
     print(f"{len(found)} broke the law")
     return bool(found)
 

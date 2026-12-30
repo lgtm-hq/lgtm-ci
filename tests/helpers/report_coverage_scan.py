@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from xml.etree import ElementTree
@@ -51,18 +51,6 @@ class Said:
     figures: dict[str, Pair] = field(default_factory=dict)
     #: Metrics the file gives as a rate only, which no counter can check.
     rates: set[str] = field(default_factory=set)
-
-
-def objects(value: Any) -> Iterator[dict[str, Any]]:
-    """Give every object in a JSON value."""
-    waiting = [value]
-    while waiting:
-        item = waiting.pop()
-        if isinstance(item, dict):
-            yield item
-            waiting += item.values()
-        elif isinstance(item, list):
-            waiting += item
 
 
 def whole(value: Any) -> int:
@@ -387,6 +375,14 @@ def _final(data: dict[str, Any]) -> Said | None:
     return Said({metric: tally(named) for metric, named in units.items()})
 
 
+def _classes(root: ElementTree.Element) -> list[ElementTree.Element]:
+    """Return every class of a report; none may lie inside another."""
+    classes = list(root.iter("class"))
+    if any(len(list(one.iter("class"))) > 1 for one in classes):
+        raise Wrong("a class inside a class")
+    return classes
+
+
 def _cobertura(root: ElementTree.Element) -> Said | None:
     """Count a Cobertura report: each line of a source file once."""
     if root.tag != "coverage" or "line-rate" not in root.attrib:
@@ -395,7 +391,7 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
         return None
     lines: Units = {}
     ways: dict[Any, Pair] = {}
-    for one in root.iter("class"):
+    for one in _classes(root):
         source = one.get("filename") or one.get("name") or ""
         for line in (line for group in one.findall("lines") for line in group):
             if line.tag != "line":

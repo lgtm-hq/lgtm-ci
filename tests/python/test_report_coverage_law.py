@@ -88,7 +88,7 @@ def test_the_counter_gives_the_figures_of_a_real_file() -> None:
     forms = {form: path for form, path in FILES if "passed" in path.parts}
     assert_that(set(forms)).is_equal_to(set(damage.FORMS.values()))
     for form, path in forms.items():
-        said = counter.scan(form, path.read_bytes())
+        said = counter.scan(form, path.read_bytes()) or counter.Said()
         read = sample.figures(sample.read(path.read_text("utf-8")))
         counted = {name: found for name, found in said.figures.items() if found[1]}
         assert_that(counted).is_equal_to(

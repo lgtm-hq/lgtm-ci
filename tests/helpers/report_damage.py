@@ -19,13 +19,13 @@ import random
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+import report_changes as changes
 import report_samples as samples
 
 SECONDS = 2.0
@@ -146,18 +146,6 @@ def _scan_go(events: list[dict[str, Any]]) -> Signals:
     return found
 
 
-def _walk(value: Any) -> Iterator[dict[str, Any]]:
-    """Give every object in a JSON value."""
-    waiting = [value]
-    while waiting:
-        item = waiting.pop()
-        if isinstance(item, dict):
-            yield item
-            waiting += item.values()
-        elif isinstance(item, list):
-            waiting += item
-
-
 def _bad(items: Any, key: str) -> int:
     """Count the objects of a list that a word calls failed."""
     items = items if isinstance(items, list) else []
@@ -176,7 +164,7 @@ def _scan_pytest(data: dict[str, Any]) -> Signals:
     found = Signals(failed=_bad(data.get("tests"), "outcome"))
     found.failed += _bad(data.get("collectors"), "outcome")
     found.others = _positive(data.get("summary"), "failed", "error")
-    found.others += [str(x) for x in _walk(data) if x.get("outcome") in BAD]
+    found.others += [str(x) for x in changes.objects(data) if x.get("outcome") in BAD]
     return found
 
 
@@ -196,11 +184,11 @@ def _scan_jest(data: dict[str, Any]) -> Signals:
 
 def _scan_playwright(data: dict[str, Any]) -> Signals:
     """Look for failures in the report of Playwright."""
-    tests = [test for item in _walk(data) for test in item.get("tests") or []]
+    tests = [test for item in changes.objects(data) for test in item.get("tests") or []]
     found = Signals(failed=_bad(tests, "status"))
     found.others = _positive(data.get("stats"), "unexpected")
-    found.others += [str(x) for x in _walk(data) if x.get("ok") is False]
-    found.others += [str(x) for x in _walk(data) if x.get("status") in BAD]
+    found.others += [str(x) for x in changes.objects(data) if x.get("ok") is False]
+    found.others += [str(x) for x in changes.objects(data) if x.get("status") in BAD]
     errors = data.get("errors") or []
     if "No tests found" not in str(errors):
         found.others += map(str, errors)
@@ -260,21 +248,6 @@ def damaged(form: str, raw: bytes, dice: random.Random) -> tuple[str, bytes]:
     return ", ".join(said), text.encode("utf-8")
 
 
-def _damage_list(items: list[Any], dice: random.Random) -> str:
-    """Delete, double, swap or move one item of a list."""
-    if not items:
-        return "nothing"
-    index, what = dice.randrange(len(items)), dice.choice(["del", "double", "swap"])
-    other = dice.randrange(len(items))
-    if what == "del":
-        del items[index]
-    elif what == "double":
-        items.insert(other, items[index])
-    else:
-        items[index], items[other] = items[other], items[index]
-    return f"{what} {index} {other}"
-
-
 def _damage_key(item: dict[str, Any], key: str, dice: random.Random) -> str:
     """Remove or empty one key of an object, whatever it holds."""
     empty = {str: "", list: [], dict: {}, int: 0, float: 0.0}.get(type(item[key]))
@@ -321,7 +294,7 @@ def _damage_lines(text: str, dice: random.Random) -> tuple[str, str]:
         said = f"line {index}: {_damage_key(event, dice.choice(list(event)), dice)}"
         lines[index] = json.dumps(event)
     elif dice.random() < 0.5:
-        said = _damage_list(lines, dice)
+        said = changes.shuffled(lines, dice)
     else:
         index = dice.randrange(len(lines))
         lines[index] = _reword(lines[index], dice)
@@ -340,11 +313,10 @@ def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
     elif what == 6:
         said = _move_total(nodes, dice)
     elif what == 0 and len(node):
-        said = _damage_list(items := list(node), dice)
+        said = changes.shuffled(items := list(node), dice)
         node[:] = items
     elif what == 1 and node is not root:
-        node.tag = dice.choice(TAGS)
-        said = f"tag {node.tag}"
+        said = changes.renamed(node, TAGS, dice)
     elif what == 2 and node.attrib:
         said = _damage_key(node.attrib, dice.choice(list(node.attrib)), dice)
         node.attrib.update({k: "" for k, v in node.attrib.items() if v is None})
@@ -355,8 +327,7 @@ def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
         node.set(name, dice.choice(["0", "1", "2", "7", "failed", "passed"]))
         said = f"{node.tag} {name}={node.get(name)}"
     else:
-        added = ElementTree.SubElement(node, dice.choice(TAGS))
-        said = f"{added.tag} in {node.tag}"
+        said = changes.grown(node, TAGS, dice)
     return said, ElementTree.tostring(root, encoding="unicode")
 
 
@@ -393,7 +364,7 @@ def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
     """Change one value of a JSON file."""
     data = json.loads(text)
     places: list[tuple[Any, Any]] = [
-        (item, key) for item in _walk(data) for key in item if key != "config"
+        (item, key) for item in changes.objects(data) for key in item if key != "config"
     ]
     item, key = dice.choice(places)
     value, said = item[key], str(key)
@@ -403,7 +374,7 @@ def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
         dice.choice(places)[0].setdefault(key, item.pop(key))
         return f"{key} to another object", json.dumps(data)
     if isinstance(value, list) and value:
-        said += f": {_damage_list(value, dice)}"
+        said += f": {changes.shuffled(value, dice)}"
     elif isinstance(value, bool):
         item[key] = not value
     elif isinstance(value, int):
@@ -440,15 +411,10 @@ def violations(form: str, path: Path, number: int, seed: int = 0) -> list[str]:
 
 def main(arguments: list[str]) -> int:
     """Damage every real file as often as asked and print what broke the law."""
-    number, seed = int(arguments[0]), int(arguments[1]) if arguments[1:] else 0
-    files = real_files()
-    with ProcessPoolExecutor(4) as pool:
-        jobs = [
-            pool.submit(violations, form, path, number, seed) for form, path in files
-        ]
-        found = [why for job in jobs for why in job.result()]
+    number, done = changes.on_every_file(violations, real_files(), arguments)
+    found = [why for broken in done for why in broken]
     print("\n".join(found[:200]))
-    print(f"{len(files)} files, {number} changes each: {len(found)} broke the law")
+    print(f"{len(done)} files, {number} changes each: {len(found)} broke the law")
     return bool(found)
 
 

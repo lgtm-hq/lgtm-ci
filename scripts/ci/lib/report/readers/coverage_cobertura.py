@@ -63,6 +63,8 @@ def read(raw: bytes) -> Held:
                 raise Unreadable("no Cobertura report: <coverage> with a line-rate")
             root.update(attributes)
         elif path[-1] == "class":
+            if "class" in path[:-1]:
+                raise Unreadable("a class inside a class, so whose lines are these")
             source[0] = attributes.get("filename") or attributes.get("name") or ""
         elif path[-3:] == ["class", "lines", "line"]:
             key = (source[0], count(attributes.get("number"), "number of a line"))
