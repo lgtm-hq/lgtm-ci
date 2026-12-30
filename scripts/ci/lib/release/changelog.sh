@@ -180,7 +180,7 @@ generate_changelog() {
 
 	# Get commits grouped by type
 	local commits_output
-	commits_output=$(get_commits_by_type "$from_ref" "$to_ref")
+	commits_output=$(get_commits_by_type "$from_ref" "$to_ref") || return 1
 
 	# Parse sections
 	local current_section=""
@@ -242,7 +242,7 @@ generate_release_notes() {
 
 	# Counts - parse key=value output safely
 	local counts
-	counts=$(count_commits_by_type "$from_ref" "$to_ref")
+	counts=$(count_commits_by_type "$from_ref" "$to_ref") || return 1
 
 	local breaking=0 features=0 fixes=0 docs=0 other=0
 	while IFS='=' read -r key value; do

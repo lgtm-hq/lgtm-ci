@@ -112,3 +112,13 @@ run_detect() {
 	assert_output --partial "version=1.2.3"
 	assert_output --partial "found=true"
 }
+
+
+@test "detect-previous-tag-version: a failed tag lookup is not a first release" {
+	setup_mock_git_repo
+	export GIT_DIR="$BATS_TEST_TMPDIR/missing"
+	run_detect
+	assert_failure
+	assert_output --partial "git tag"
+	refute_output --partial "found=false"
+}

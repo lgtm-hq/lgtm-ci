@@ -74,6 +74,32 @@ get_tags() {
 	git tag -l "$pattern" --sort=-v:refname 2>/dev/null
 }
 
+# Workflow entry points need a decision based on readable history. Sourced
+# libraries retain the empty result for an unknown ref (#2148).
+require_release_history() { _release_strict=true; }
+
+# Keep git's stdout on fd 3 and capture stderr separately, even in a pipeline.
+_release_git() {
+	local from="$1" to="$2" reason ref missing=false hint=""
+	shift 2
+	reason=$(git "$@" 2>&1 >&3) && return 0
+	for ref in "$from" "$to"; do
+		[[ -z "$ref" ]] || git rev-parse --quiet --verify "$ref^{commit}" >/dev/null 2>&1 || missing=true
+	done
+	[[ ${_release_strict:-false} == true || $missing != true || $2 == -1 ]] || return 0
+	if [[ $(git rev-parse --is-shallow-repository 2>/dev/null) == true ]] || { $missing && git rev-parse --git-dir >/dev/null 2>&1; }; then
+		hint=" Check the refs and checkout history (fetch-depth: 0)."
+	fi
+	# Keep the line with the cause, not a warning before it, and strip
+	# addresses, local paths and runner commands.
+	[[ "$reason" != *fatal:* ]] || reason="fatal:${reason#*fatal:}"
+	printf '[ERROR] Could not read the commits with git %s (%s). %s%s\n' "$1" "${from:+${from}..}$to" "${reason%%$'\n'*}" "$hint" |
+		LC_ALL=C sed -E -e 's|[^[:space:]]*://[^[:space:]]*|[URL]|g' \
+			-e 's|[^[:space:]]+@[^[:space:]]+|[address]|g' -e 's| [[:punct:]]?/[^[:space:]]*| [path]|g' \
+			-e 's/::/: :/g; s/##\[/# [/g; s/[[:cntrl:]]/ /g' >&2
+	return 1
+} 3>&1
+
 # Get the highest STABLE semver among tags reachable from HEAD matching a
 # pattern. Prerelease and checkpoint tags (v1.2.3a1, v1.2.3rc1, v1.2.3-rc.1)
 # and floating tags (v1) are skipped: git's version sort ranks v1.2.3a1 above
@@ -87,9 +113,7 @@ get_latest_reachable_tag() {
 	local prefix="${pattern%%[*?[]*}"
 	local prefix_re
 	prefix_re="$(printf '%s' "$prefix" | sed -e 's/[][\\.^$*+?(){}|/]/\\&/g')"
-	git tag -l "$pattern" --sort=-v:refname --merged HEAD 2>/dev/null |
-		grep -E "^${prefix_re}[0-9]+\.[0-9]+\.[0-9]+$" |
-		head -1
+	latest_stable_tag HEAD "$prefix_re" "$pattern"
 }
 
 # Get the highest stable semver tag reachable from a ref (default HEAD),
@@ -100,9 +124,14 @@ get_latest_reachable_tag() {
 latest_stable_tag() {
 	local merged="${1:-HEAD}"
 	local prefix="${2-v?}"
-	git tag --merged "$merged" --sort=-v:refname 2>/dev/null |
-		grep -E "^${prefix}[0-9]+\.[0-9]+\.[0-9]+$" |
-		head -n1
+	local tags tag re="^${prefix}[0-9]+\.[0-9]+\.[0-9]+$"
+	tags=$(_release_git "" "$merged" tag --merged "$merged" --sort=-v:refname --list "${3:-*}") || return 1
+	while IFS= read -r tag; do
+		if [[ "$tag" =~ $re ]]; then
+			printf '%s\n' "$tag"
+			return 0
+		fi
+	done <<<"$tags"
 }
 
 # Check if a tag exists
@@ -117,4 +146,4 @@ tag_exists() {
 # =============================================================================
 export -f get_git_root get_current_branch get_commit_sha get_short_sha
 export -f is_git_repo is_git_clean get_git_remote_url
-export -f get_latest_tag get_tags get_latest_reachable_tag latest_stable_tag tag_exists
+export -f get_latest_tag get_tags get_latest_reachable_tag latest_stable_tag tag_exists _release_git
