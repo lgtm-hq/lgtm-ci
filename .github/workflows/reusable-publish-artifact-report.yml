@@ -221,12 +221,20 @@ jobs:
           # sync_inline_blocks.py: edit the source, not this copy. Inline because it is
           # the first step, before any checkout.
           # github.com and Enterprise Cloud (*.ghe.com) pass. So does an empty address,
-          # which says nothing: the runner of a server always sets its own.
-          server="${GITHUB_SERVER_URL:-}"
-          case "${server%/}" in
-            "" | https://github.com | https://*.ghe.com) ;;
+          # which says nothing: the runner of a server always sets its own. Only the host
+          # counts, in any case; a job that waits reads `stopped` instead of asking again.
+          host="${GITHUB_SERVER_URL:-}"
+          host="${host#*://}"
+          host="${host%%[/?#]*}"
+          shopt -s nocasematch
+          case "${host%:443}" in
+            "" | github.com | ?*.ghe.com) ;;
             *)
-              echo "::error title=Not available on GitHub Enterprise Server::${SERVER_LACKS//%/%25}"
+              text="${SERVER_LACKS:-This does not run on GitHub Enterprise Server.}"
+              text="${text//%/%25}"
+              text="${text//$'\r'/%0D}"
+              echo "::error title=Not available on GitHub Enterprise Server::${text//$'\n'/%0A}"
+              [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "stopped=true" >> "$GITHUB_OUTPUT"
               exit 1
               ;;
           esac

@@ -369,6 +369,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="exit 1 on drift")
+    parser.add_argument("--server-stops", action="store_true", help="only list them")
     args = parser.parse_args(argv)
     workflows_dir = Path(os.environ.get("WORKFLOWS_DIR") or DEFAULT_WORKFLOWS_DIR)
     examples_dir = Path(os.environ.get("EXAMPLES_DIR") or DEFAULT_EXAMPLES_DIR)
@@ -378,6 +379,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # First: it writes whole steps, each with a copy of its inline block (#2102).
     stop = generated_body(server_stop.BLOCK)
+    if args.server_stops:
+        print(*server_stop.exact(ROOT, workflows_dir, stop), sep="\n")
+        return 0
     stale = server_stop.sync(ROOT, workflows_dir, stop, check=args.check)
     return sync([workflows_dir, examples_dir], check=args.check) or stale
 

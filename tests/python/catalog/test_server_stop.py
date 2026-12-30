@@ -83,7 +83,9 @@ def run_step(name: str, address: str | None) -> subprocess.CompletedProcess[str]
     [
         "https://github.com",
         "https://github.com/",
+        "https://GitHub.com:443/",
         "https://octo-example.ghe.com",
+        "https://Octo-Example.GHE.com:443/",
         "",
         None,
     ],
@@ -104,6 +106,9 @@ def test_github_com_and_enterprise_cloud_pass(name: str, address: str | None) ->
         "https://github.com.example.test",
         "https://notghe.com",
         "https://octo-example.ghe.com.example.test",
+        "https://github.example.test/.ghe.com",
+        "https://github.example.test?.ghe.com",
+        "https://github.com:8443",
         "made up",
     ],
 )
@@ -122,6 +127,38 @@ def test_a_server_gets_one_message_and_a_red_result(name: str, address: str) -> 
     ).does_not_contain(
         address
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("50%\r\nmore", "::50%25%0D%0Amore\n"),
+        (None, "::This does not run on GitHub Enterprise Server.\n"),
+    ],
+)
+def test_any_message_stays_one_annotation(
+    tmp_path: Path,
+    message: str | None,
+    expected: str,
+) -> None:
+    """Line breaks are escaped, an unset text has a fallback, later jobs are told."""
+    output = tmp_path / "output"
+    env = {"PATH": os.environ["PATH"], "GITHUB_SERVER_URL": SERVER}
+    env["GITHUB_OUTPUT"] = str(output)
+    if message is not None:
+        env["SERVER_LACKS"] = message
+    script = PROJECT_ROOT / "scripts/ci/bootstrap/stop-on-enterprise-server.sh"
+    result = subprocess.run(
+        ["bash", str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(result.stdout).ends_with(expected)
+    assert_that(result.stdout.splitlines()).is_length(1)
+    assert_that(output.read_text(encoding="utf-8")).is_equal_to("stopped=true\n")
 
 
 def test_the_message_names_the_first_server_version(
@@ -180,6 +217,15 @@ def fails_by_itself(steps: list[dict[str, Any]], context: dict[str, Value]) -> b
     return any(evaluate(str(step.get("if", "success()")), context) for step in gates)
 
 
+def stop_outputs(job_id: str, job: dict[str, Any], stopped: bool) -> dict[str, Value]:
+    """Return what a job hands on from its stop step: `true`, or an empty output."""
+    return {
+        f"needs.{job_id}.outputs.{name}": "true" if stopped else ""
+        for name, value in (job.get("outputs") or {}).items()
+        if "steps.server-stop.outputs.stopped" in str(value)
+    }
+
+
 def inputs_of(workflow: dict[str, Any], everything: bool) -> dict[str, Value]:
     """Return the inputs at their defaults, or with every switch turned on."""
     context: dict[str, Value] = {}
@@ -194,17 +240,22 @@ def inputs_of(workflow: dict[str, Any], everything: bool) -> dict[str, Value]:
     return context
 
 
-def walk(name: str, event: str, everything: bool) -> tuple[set[str], list[str]]:
+def walk(
+    name: str,
+    event: str,
+    everything: bool,
+    shards: float = 1.0,
+) -> tuple[set[str], list[str]]:
     """Start a workflow on a server; return its red jobs and what else ran."""
     workflow = document(name)
     context: dict[str, Value] = {
-        "github.server_url": SERVER,
         "github.event_name": event,
         "github.event.pull_request.head.repo.fork": False,
         "github.event.pull_request.draft": False,
         "runner.os": "Linux",
     }
     context.update(inputs_of(workflow, everything))
+    context["inputs.coverage-shards"] = shards
     red: set[str] = set()
     problems = []
     for job_id, job in workflow["jobs"].items():
@@ -217,13 +268,12 @@ def walk(name: str, event: str, everything: bool) -> tuple[set[str], list[str]]:
             continue
         context[f"needs.{job_id}.result"] = "failure"
         red.add(job_id)
-        steps = job.get("steps") or []
-        if needs and not fails_by_itself(steps, context):
-            problems.append(f"{job_id} starts after the stop and does not fail")
-        elif not needs and steps[0].get("id") != "server-stop":
-            problems.append(f"{job_id} starts without the stop")
-        elif not needs:
+        steps = job.get("steps") or [{}]
+        if steps[0].get("id") == "server-stop":
+            context.update(stop_outputs(job_id, job, stopped=True))
             problems += [f"{job_id}: {step}" for step in leftovers(steps, context)]
+        elif not needs or not fails_by_itself(steps, context):
+            problems.append(f"{job_id} starts and neither stops nor fails")
     return red, problems
 
 
@@ -235,6 +285,67 @@ def test_nothing_but_the_stop_runs(name: str, event: str, everything: bool) -> N
     red, problems = walk(name=name, event=event, everything=everything)
     assert_that(red).is_not_empty()
     assert_that(problems).is_empty()
+
+
+# The job behind each documented required check (docs/contract/rulesets.md) that
+# waits for another job: a ruleset counts it as passed when it is skipped.
+REQUIRED = {
+    "reusable-rust-test": "aggregate",
+    "reusable-rust-test-run": "aggregate",
+    "reusable-test-node": "aggregate-tests",
+    "reusable-test-node-run": "aggregate-tests",
+    "reusable-test-python": "aggregate-gate",
+    "reusable-test-shell": "aggregate",
+    "reusable-test-shell-run": "aggregate",
+}
+
+
+@pytest.mark.parametrize(("name", "job_id"), REQUIRED.items())
+def test_a_required_check_is_red_and_not_skipped(name: str, job_id: str) -> None:
+    """The fan-in job runs and fails, with four coverage shards too."""
+    red, problems = walk(name=name, event="push", everything=True, shards=4.0)
+    assert_that(red).contains(job_id)
+    assert_that(problems).is_empty()
+
+
+def test_every_fan_in_job_is_known() -> None:
+    """A new always() job that others may require is added to REQUIRED."""
+    fan_in = {
+        name: job_id
+        for name in WORKFLOWS
+        for job_id, job in document(name)["jobs"].items()
+        if job_id.startswith("aggregate") and "always()" in str(job.get("if"))
+        if job_id != "aggregate" or name != "reusable-test-python"
+    }
+    assert_that(fan_in).is_equal_to(REQUIRED)
+
+
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_only_the_stop_itself_holds_a_later_job_back(name: str) -> None:
+    """No job compares the address again, so none can disagree with the script."""
+    jobs = document(name)["jobs"]
+    conditions = [str(job.get("if")) for job in jobs.values()]
+    assert_that([text for text in conditions if "server_url" in text]).is_empty()
+
+
+@pytest.mark.parametrize("shards", [1.0, 4.0])
+@pytest.mark.parametrize("result", ["success", "failure", "cancelled", "skipped"])
+def test_the_sharded_check_is_unchanged_without_a_stop(
+    result: str,
+    shards: float,
+) -> None:
+    """On github.com it still waits for a green shard-setup and nothing else."""
+    context: dict[str, Value] = {
+        "github.event_name": "push",
+        "inputs.coverage": True,
+        "inputs.coverage-shards": shards,
+        "needs.shard-setup.result": result,
+        "job.status": "success" if result == "success" else "failure",
+    }
+    jobs = document("reusable-test-shell")["jobs"]
+    context.update(stop_outputs("shard-setup", jobs["shard-setup"], stopped=False))
+    runs = evaluate(jobs["aggregate"]["if"], context)
+    assert_that(runs).is_equal_to(shards > 1 and result == "success")
 
 
 @pytest.mark.parametrize("name", ACTIONS)
@@ -251,6 +362,14 @@ def test_nothing_in_an_action_runs_after_the_stop(name: str) -> None:
         ({"steps": [{"run": "work"}]}, True),
         ({"steps": [{"run": "work"}], "needs": "a"}, False),
         ({"steps": [{"run": "work"}], "needs": ["a"], "if": "always()"}, False),
+        (
+            {
+                "steps": [{"run": "work"}],
+                "needs": "a",
+                "if": "always() && (x || needs.a.outputs.server-stop == 'true')",
+            },
+            True,
+        ),
         ({"uses": "./made-up.yml"}, False),
     ],
 )
@@ -259,8 +378,8 @@ def test_which_jobs_stop(
     job: dict[str, Any],
     expected: bool,
 ) -> None:
-    """A job with steps that waits for no other stops."""
-    assert_that(server_stop.starts_first(job)).is_equal_to(expected)
+    """A job that waits for no other stops, and one that a stop starts."""
+    assert_that(server_stop.stops(job)).is_equal_to(expected)
 
 
 def test_the_step_is_written_replaced_and_removed(server_stop: ModuleType) -> None:
@@ -273,11 +392,61 @@ def test_the_step_is_written_replaced_and_removed(server_stop: ModuleType) -> No
     assert_that(server_stop.rewrite(text=written, step=[])).is_equal_to(MADE_UP)
 
 
-def test_a_marker_in_another_place_is_an_error(server_stop: ModuleType) -> None:
-    """A stop that is not the first step would come too late."""
-    moved = MADE_UP + "".join(f"      {line}\n" for line in STEP)
-    with pytest.raises(ValueError, match="outside a job's first step"):
-        server_stop.rewrite(text=moved, step=STEP)
+CALL_FIRST = "jobs:\n  a:\n    uses: ./x.yml\n  b:\n    needs: a\n    steps:\n"
+BROKEN = {
+    "another-place": (
+        MADE_UP + "".join(f"      {line}\n" for line in STEP),
+        "outside a job's first step",
+    ),
+    "no-end": (
+        MADE_UP.replace("      # why\n", f"      {STEP[0]}\n"),
+        "without `# lgtm-ci-server-stop:end`",
+    ),
+    "end-of-the-next-step-only": (
+        "jobs:\n  a:\n    steps:\n"
+        + "".join(f"      {line}\n" for line in [STEP[0], "- run: a"])
+        + "  b:\n    steps:\n"
+        + "".join(f"      {line}\n" for line in STEP),
+        "without `# lgtm-ci-server-stop:end`",
+    ),
+    "only-calls-start": (
+        f"{CALL_FIRST}      - run: work\n",
+        "give one of its first jobs steps",
+    ),
+    "steps-in-brackets": (
+        "jobs:\n  a:\n    steps: [{run: work}]\n",
+        "write each step of `a` on its own line",
+    ),
+}
+
+
+@pytest.mark.parametrize(("text", "message"), BROKEN.values(), ids=BROKEN)
+def test_what_cannot_be_written_is_an_error(
+    server_stop: ModuleType,
+    text: str,
+    message: str,
+) -> None:
+    """The generator says what to do instead of passing a missing stop."""
+    with pytest.raises(ValueError, match=re.escape(message)):
+        server_stop.rewrite(text=text, step=STEP)
+
+
+@pytest.mark.parametrize(
+    "leftover",
+    [
+        "    if: needs.a.outputs.server-stop != 'true'\n",
+        "    outputs:\n      server-stop: ${{ steps.server-stop.outputs.stopped }}\n",
+        "    if: always() && steps.server-stop.outcome != 'failure'\n",
+    ],
+)
+def test_an_entry_that_no_longer_stops_keeps_no_condition(
+    server_stop: ModuleType,
+    leftover: str,
+) -> None:
+    """Hand-written conditions on the stop are reported when the value changes."""
+    text = MADE_UP.replace("    needs: a\n", f"    needs: a\n{leftover}")
+    with pytest.raises(ValueError, match="remove what still names `server-stop`"):
+        server_stop.rewrite(text=text, step=[])
 
 
 def test_check_names_a_changed_step_and_a_new_run_repairs_it(
@@ -299,8 +468,49 @@ def test_check_names_a_changed_step_and_a_new_run_repairs_it(
 
     checked = server_stop.sync(PROJECT_ROOT, tmp_path, body, check=True)
     assert_that(checked).is_equal_to(1)
-    assert_that(capsys.readouterr().err).contains(name)
+    assert_that(capsys.readouterr().err).contains(
+        name,
+        "uv run python scripts/ci/bootstrap/sync_inline_blocks.py",
+    )
     assert_that(copy.read_text(encoding="utf-8")).is_equal_to(changed)
     written = server_stop.sync(PROJECT_ROOT, tmp_path, body, check=False)
     assert_that(written).is_equal_to(0)
     assert_that(copy.read_text(encoding="utf-8")).is_equal_to(committed)
+
+
+def test_a_scratch_directory_leaves_the_repository_alone(
+    server_stop: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The actions belong to the workflows' directory, not to the repository's."""
+    action = tmp_path / ".github/actions/attest-build/action.yml"
+    action.parent.mkdir(parents=True)
+    workflows = tmp_path / ".github/workflows"
+    workflows.mkdir()
+    committed = source("attest-build").read_text(encoding="utf-8")
+    action.write_text(committed.replace("does not run", "never runs"), encoding="utf-8")
+    body = ["made up"]
+    assert_that(
+        server_stop.sync(PROJECT_ROOT, workflows, body, check=True)
+    ).is_equal_to(1)
+    assert_that(
+        server_stop.sync(PROJECT_ROOT, workflows, body, check=False)
+    ).is_equal_to(0)
+    assert_that(action.read_text(encoding="utf-8")).is_equal_to(committed)
+
+
+@pytest.mark.parametrize(
+    "name", ["reusable-test-node-publish", "reusable-test-python-publish"]
+)
+def test_a_publisher_with_nothing_to_upload_runs_on_a_server(name: str) -> None:
+    """`upload-coverage: false` reaches nothing a server lacks, so no stop."""
+    steps = document(name)["jobs"]["publish"]["steps"]
+    context: dict[str, Value] = {"inputs.upload-coverage": False}
+    lacking = [
+        step
+        for step in steps
+        if re.search("artifact@|publish-test-results", str(step.get("uses")))
+    ]
+    assert_that(lacking).is_not_empty()
+    assert_that([s["name"] for s in lacking if evaluate(s["if"], context)]).is_empty()
+    assert_that(STOPPED).does_not_contain(name)

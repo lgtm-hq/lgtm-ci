@@ -160,11 +160,12 @@ jobs:
   - Every step before the mint is a reviewed shape: an action on a short list,
     at its exact pin, with no `env:` (harden-runner, the caller checkout, the
     release App mint); a generated block on a short list with its reviewed
-    body (the harden-runner verification, the release App credential
-    selection); or one of four hand-written scripts that only print a message
-    and exit, exactly as written. Only `shell: bash` or no `shell:`, and no
-    `working-directory`, `continue-on-error` or other key. Anything else is
-    refused, whatever its text says.
+    body (the stop on GitHub Enterprise Server, the harden-runner
+    verification, the release App credential selection); or one of four
+    hand-written scripts that only print a message and exit, exactly as
+    written. Only `shell: bash` or no `shell:`, and no `working-directory`,
+    `continue-on-error` or other key. Anything else is refused, whatever its
+    text says.
 - **Who can read the token.** Only the tooling checkout's `token:` and
   `checkout-and-harden`'s `tooling-token:` read it; the validator rejects any
   other reference. The checkout does not persist it: with
