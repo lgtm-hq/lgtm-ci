@@ -1,0 +1,18 @@
+{
+  "needs": [
+    "uv"
+  ],
+  "image": "ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim",
+  "setup": "uv venv --quiet --python 3.13 .venv && uv pip install --quiet --python .venv -r requirements.txt",
+  "versions": ".venv/bin/python --version && .venv/bin/python -m pytest --version && .venv/bin/python -m coverage --version | head -1",
+  "each": "REPORTS=\"--junitxml=$OUT/junit.xml --json-report --json-report-file=$OUT/pytest-report.json\"; COVERAGE=\"--cov=sample_calc --cov-report=term-missing --cov-report=json:$OUT/coverage.json --cov-report=xml:$OUT/coverage.xml --cov-report=lcov:$OUT/coverage.lcov\"",
+  "cases": {
+    "passed": ".venv/bin/python -m pytest tests/test_passed.py $REPORTS $COVERAGE --cov-branch",
+    "passed-lines-only": ".venv/bin/python -m pytest tests/test_passed.py $REPORTS $COVERAGE",
+    "failed": ".venv/bin/python -m pytest tests/test_mixed.py $REPORTS $COVERAGE --cov-branch",
+    "flaky": ".venv/bin/python -m pytest tests/test_flaky.py $REPORTS --reruns 1 -rR",
+    "import-error": ".venv/bin/python -m pytest tests/test_import_error.py tests/test_passed.py $REPORTS",
+    "no-tests": ".venv/bin/python -m pytest tests/empty $REPORTS",
+    "stopped": ".venv/bin/python -m pytest tests/test_stopped.py $REPORTS"
+  }
+}

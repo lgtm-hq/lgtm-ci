@@ -1,0 +1,5 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": ".venv/bin/python -m pytest tests/test_import_error.py tests/test_passed.py $REPORTS",
+  "exit_code": 2
+}
