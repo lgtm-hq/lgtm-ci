@@ -73,6 +73,10 @@ class Threshold:
     metric: Annotated[MetricName, Say("The metric it is for")]
     minimum: Annotated[str, Say("Percentage from 0 to 100", max=40, pattern=PERCENT)]
     verdict: Annotated[Verdict, Say("The gate's verdict")]
+    replaces: Annotated[
+        str | None,
+        Say("The general threshold it took the place of", max=40, pattern=PERCENT),
+    ] = None
 
 
 @dataclass(frozen=True, kw_only=True)

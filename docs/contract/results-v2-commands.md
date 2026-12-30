@@ -39,7 +39,8 @@ with its reason.
   does not tell.
 - `COVERAGE_ON_EMPTY`: `fail` or `not-applicable`.
 - `COVERAGE_THRESHOLD`: for the figure the tool calls its coverage. That is coverage.py's
-  combined figure where its file has one, else the lines. 0 means that there is none.
+  combined figure where its file has one, else the lines. 0 means that there is none. A
+  threshold for lines takes its place, and the details of the report say so.
 - `COVERAGE_THRESHOLD_LINES`, `_BRANCHES`, `_FUNCTIONS` and `_STATEMENTS`: for that metric alone.
   Here 0 is a threshold.
 

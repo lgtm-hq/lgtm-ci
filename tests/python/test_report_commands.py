@@ -86,6 +86,14 @@ def test_flaky_tests_block_only_by_choice(workflow: run.Workflow) -> None:
         ({"COVERAGE_THRESHOLD": "70.01"}, {"lines_and_branches": "missed"}),
         ({"COVERAGE_THRESHOLD_LINES": "75"}, {"lines": "met"}),
         ({"COVERAGE_THRESHOLD": "0"}, {}),
+        (
+            {"COVERAGE_THRESHOLD": "99", "COVERAGE_THRESHOLD_LINES": "70"},
+            {"lines": "met"},
+        ),
+        (
+            {"COVERAGE_THRESHOLD": "70", "COVERAGE_THRESHOLD_BRANCHES": "51"},
+            {"branches": "missed", "lines_and_branches": "met"},
+        ),
         ({"COVERAGE_THRESHOLD_BRANCHES": "0"}, {"branches": "met"}),
         ({"COVERAGE_THRESHOLD_FUNCTIONS": "1"}, {"functions": "not-measured"}),
     ],
@@ -97,6 +105,25 @@ def test_thresholds(
     record = workflow.write_case(PYTEST / "failed", **limits)
     found = {str(one.metric): str(one.verdict) for one in record.coverage.thresholds}
     assert_that(found).is_equal_to(judged)
+
+
+@pytest.mark.parametrize("tool", ["pytest", "vitest", "node-test", "bats"])
+def test_a_threshold_for_lines_takes_the_place_of_the_general_one(
+    tmp_path: Path, tool: str
+) -> None:
+    """In every language one threshold counts for lines, and the report says which."""
+    case = run.samples.RUNNERS / tool / "passed"
+    both = {"COVERAGE_THRESHOLD": "99", "COVERAGE_THRESHOLD_LINES": "50"}
+    for name, given, passed in (
+        ("both", both, "true"),
+        ("old", {**both, "COVERAGE_THRESHOLD_LINES": ""}, "false"),
+    ):
+        (tmp_path / name).mkdir()
+        workflow = run.Workflow(tmp_path / name)
+        workflow.write_case(case, **given)
+        assert_that(workflow.outputs()["passed"]).is_equal_to(passed)
+        words = "the one for lines, in place of the general one of 99%"
+        assert_that(words in workflow.report()).is_equal_to(name == "both")
 
 
 def test_summary_and_v1(workflow: run.Workflow) -> None:

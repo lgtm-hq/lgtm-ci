@@ -185,6 +185,7 @@ def _whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
         reason = _why(arrived.refused)
         tests = Tests(state=TestsState.UNREADABLE, reason=reason)
         return replace(first, leg=None, tests=tests, coverage=coverage, timing=None)
+    whole = replace(whole, coverage=evidence.marked(given, whole.coverage))
     if whole.tests.reason and arrived.refused:
         reason = "; ".join([whole.tests.reason, *arrived.refused[:MOST_NAMED]])
         whole = replace(whole, tests=replace(whole.tests, reason=bounded(reason)[0]))

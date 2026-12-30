@@ -181,7 +181,8 @@ def rare(view: View, room: Room, more: Sequence[str] = ()) -> list[Safe]:
     """
     most = room.of("details")
     rows = [("➕ **Also**", text(" · ".join(more)))] if more else []
-    rows += [*_technical(view), *_better(view), *_unknown_extras(view)]
+    rows += [*_technical(view), *_limit(view), *_better(view)]
+    rows += _unknown_extras(view)
     if view.several and most:
         rows += _jobs(view, room)
     parts = [pairs(rows[:most]), rest(most, len(rows), "line")] if most else []
@@ -243,6 +244,20 @@ def _technical(view: View) -> list[tuple[str, Safe]]:
         words = f"{plan.planned} announced, {plan.reported} reported"
         rows.append(("🧮 **Tests in the plan**", Safe(words)))
     return rows
+
+
+def _limit(view: View) -> list[tuple[str, Safe]]:
+    """Say which coverage threshold counted when the caller set two for lines."""
+    replaced = {
+        one.replaces for record in view.records for one in record.coverage.thresholds
+    }
+    return [
+        (
+            "📏 **Threshold that counted**",
+            Safe(f"the one for lines, in place of the general one of {one}%"),
+        )
+        for one in sorted(filter(None, replaced))
+    ]
 
 
 def _better(view: View) -> list[tuple[str, Safe]]:

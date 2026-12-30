@@ -114,7 +114,7 @@ def coverage(given: Given) -> tuple[Coverage, Found]:
         # kcov writes Cobertura; results.v1 keeps its whole numbers.
         format="kcov" if got.format and measured_by == "kcov" else got.format,
     )
-    return got.judged(minimums(given, got)), found
+    return marked(given, got.judged(minimums(given, got))), found
 
 
 def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:
@@ -122,20 +122,37 @@ def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:
 
     ``COVERAGE_THRESHOLD`` is for the figure the tool calls its coverage:
     coverage.py's combined one where the file has it, else the lines. Its 0 means
-    that there is none; a threshold for one metric can be 0.
+    that there is none; a threshold for one metric can be 0. One for lines takes its
+    place in every language, as the workflows' inputs have always promised.
     """
     wanted = {
         metric: value
         for name, metric in METRICS.items()
         if (value := given.percent(f"COVERAGE_THRESHOLD_{name}")) is not None
     }
-    single = given.percent("COVERAGE_THRESHOLD")
-    if single and Fraction(single):
+    single = _general(given)
+    if single and MetricName.LINES not in wanted:
         combined = MetricName.LINES_AND_BRANCHES
-        wanted.setdefault(
-            combined if found.figure(combined) else MetricName.LINES, single
-        )
+        wanted[combined if found.figure(combined) else MetricName.LINES] = single
     return wanted
+
+
+def marked(given: Given, found: Coverage) -> Coverage:
+    """Return the coverage; its threshold for lines names the one it replaced."""
+    general = _general(given) if given.text("COVERAGE_THRESHOLD_LINES") else None
+    marks = {MetricName.LINES: general}
+    return replace(
+        found,
+        thresholds=tuple(
+            replace(one, replaces=marks.get(one.metric)) for one in found.thresholds
+        ),
+    )
+
+
+def _general(given: Given) -> str | None:
+    """Return the threshold that is for no metric in particular; 0 is none."""
+    single = given.percent("COVERAGE_THRESHOLD")
+    return single if single and Fraction(single) else None
 
 
 def moment(seconds: float) -> str:

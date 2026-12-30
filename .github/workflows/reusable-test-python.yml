@@ -31,8 +31,10 @@ on:
         default: "json"
       coverage-threshold:
         description: >-
-          Minimum line coverage percentage to pass (0: no line threshold from
-          this input)
+          Minimum coverage percentage to pass (0: no threshold from this
+          input). It is for the total coverage.py gives: with branches measured
+          that is lines and branches together, not lines alone.
+          coverage-threshold-lines, when set, takes its place
         required: false
         type: number
         default: 0

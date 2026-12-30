@@ -33,7 +33,7 @@
 - `test-path` (string, optional, default `"tests"`) — Path to test files or directory
 - `coverage` (boolean, optional, default `false`) — Whether to collect coverage
 - `coverage-format` (string, optional, default `"json"`) — Coverage output format: xml, json, lcov
-- `coverage-threshold` (number, optional, default `0`) — Minimum line coverage percentage to pass (0: no line threshold from this input)
+- `coverage-threshold` (number, optional, default `0`) — Minimum coverage percentage to pass (0: no threshold from this input). It is for the total coverage.py gives: with branches measured that is lines and branches together, not lines alone. coverage-threshold-lines, when set, takes its place
 - `coverage-threshold-lines` (string, optional, default `""`) — Minimum line coverage percentage to pass, as a string. Empty: not configured, and coverage-threshold applies. "0": a threshold of 0%, shown as 0% and met by any measured value. When set, it is the line threshold whatever coverage-threshold says. With any coverage-threshold-&lt;metric&gt; input set, the gate reads every metric from the run's coverage report, the report the PR comment reads, and the comment states each threshold and whether it was met (#1775). A metric the report does not measure never meets its threshold. Anything but a number from 0 to 100 fails the gate
 - `coverage-threshold-branches` (string, optional, default `""`) — Minimum branch coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)
 - `coverage-threshold-functions` (string, optional, default `""`) — Minimum function coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)

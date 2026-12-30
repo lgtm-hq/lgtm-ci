@@ -773,6 +773,13 @@
         "verdict": {
           "description": "The gate's verdict",
           "$ref": "#/$defs/Verdict"
+        },
+        "replaces": {
+          "description": "The general threshold it took the place of",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^((100(\\.0{1,30})?|[1-9]?[0-9](\\.[0-9]{1,30})?))$(?!\\n)"
         }
       }
     },
