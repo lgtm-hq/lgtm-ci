@@ -122,10 +122,10 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
         outside.append(set())
         for name, units in part.units.items():
             for key, hits in units.items():
-                first = str(key[0]) if key else ""
-                source = short.get(first)
-                if source is None:
-                    source = short[first] = inside(first, root)
+                source = str(key[0]) if key else ""
+                if source not in short:
+                    short[source] = inside(source, root)
+                source = short[source]
                 if _ABSOLUTE.match(source):
                     outside[-1].add(source)
                 merged.hit(name, (source, *key[1:]), hits)
