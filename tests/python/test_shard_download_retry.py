@@ -211,6 +211,10 @@ def test_check_passes_when_downloaded_and_complete(
 # --- workflow: bounded retry steps and outcome wiring ---------------------
 
 
+# Always, except right after the stop on GitHub Enterprise Server (#2102).
+ALWAYS = "always() && steps.server-stop.outcome != 'failure'"
+
+
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES)
 @pytest.mark.parametrize("kind", sorted(KINDS))
 def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
@@ -221,7 +225,7 @@ def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
     ids = [first, f"{first}-retry-1", f"{first}-retry-2"]
     pattern = _pattern(infix)
 
-    assert_that(by_id[first]["if"]).is_equal_to("always()")
+    assert_that(by_id[first]["if"]).is_equal_to(ALWAYS)
     for previous, attempt in zip(ids, ids[1:], strict=False):
         assert_that(by_id[attempt]["if"]).is_equal_to(
             f"always() && steps.{previous}.outcome == 'failure'",
@@ -261,7 +265,7 @@ def test_finalize_step_folds_attempts_once(workflow: str, kind: str) -> None:
     by_id = _by_id(steps)
     final = by_id[f"{first}-final"]
 
-    assert_that(final["if"]).is_equal_to("always()")
+    assert_that(final["if"]).is_equal_to(ALWAYS)
     assert_that(final["env"]).contains_entry(
         {"DOWNLOAD_DIR": f"${{{{ runner.temp }}}}/{path}"},
         {"DOWNLOAD_OUTCOME": f"${{{{ steps.{first}.outcome }}}}"},

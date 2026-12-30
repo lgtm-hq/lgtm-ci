@@ -75,7 +75,8 @@ with `--union reusable-test-python.yml`.
 **fresh workspace** (separate reusable-workflow job from the test matrix). The
 caller repository checkout must initialize `.git` before tooling is added:
 
-1. Harden runner (`uses: step-security/harden-runner@<pinned SHA>` — first step;
+1. Harden runner (`uses: step-security/harden-runner@<pinned SHA>` — first step
+   after the [Enterprise Server stop](../governance.md#platforms);
    allowlist composed from inputs and the workflow's preset map, see
    [Egress allowlists](egress-allowlists.md#egress-allowlists))
 2. Checkout repository (caller repo at workspace root)

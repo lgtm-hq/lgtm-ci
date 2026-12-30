@@ -464,6 +464,9 @@ shared = ["Harden runner", "Fail on unknown egress-preset", "Checkout repository
           "Checkout lgtm-ci tooling", "Free disk space",
           "Start resource monitor", "Setup QEMU", "Setup Docker Buildx",
           "Extract metadata", "Summarize blocked egress", "Dump resource monitor"]
+# Only publish has the Enterprise Server stop (#2102), and steps that heed it.
+guard = " && steps.server-stop.outcome != \x27failure\x27"
+p = {name: step.replace(guard, "") for name, step in p.items()}
 bad = [n for n in shared if v.get("      - name: " + n) != p.get("      - name: " + n)]
 print(bad)
 sys.exit(1 if bad else 0)

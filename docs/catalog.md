@@ -55,15 +55,16 @@ Enterprise Cloud account on github.com or a tenant with data residency
 (`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
 says how well it is proven. `untested`: no run there is recorded; an entry
 also stays here when it uses something Enterprise Server lacks only in some
-runs, or when the effect on a server is not proven. `no`: it does not do
-its work there: a run fails, or ends green without it. The **On Enterprise
-Server** line of an entry names what it needs, with the source.
+runs, or when the effect on a server is not proven. `no`: it cannot do its
+work there. On Enterprise Server it stops in its first step and says what is
+missing ([what happens on a server](governance.md#platforms)). The **On
+Enterprise Server** line of an entry names what it needs, with the source.
 
 | Platform | `yes` | `untested` | `no` |
 | -------- | ----- | ---------- | ---- |
 | github.com | 124 | 0 | 0 |
 | Enterprise Cloud | 0 | 124 | 0 |
-| Enterprise Server | 0 | 92 | 32 |
+| Enterprise Server | 0 | 94 | 30 |
 
 ### What GitHub Enterprise Server lacks
 
@@ -1316,7 +1317,7 @@ Node.js Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-node-publish.yml`](../.github/workflows/reusable-test-node-publish.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
@@ -1333,7 +1334,7 @@ Python Test Publish Workflow
 
 - **Path:** [`.github/workflows/reusable-test-python-publish.yml`](../.github/workflows/reusable-test-python-publish.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`publish-test-results`](#publish-test-results), which is `no` there
 - **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`

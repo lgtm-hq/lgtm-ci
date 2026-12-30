@@ -270,6 +270,7 @@ jobs:
       contents: read
 
     outputs:
+      server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Read back from the results.v1 document this job writes (#1080).
       coverage-percent: ${{ steps.results.outputs.coverage-percent }}
       merged-coverage-file: ${{ steps.collect.outputs.merged-coverage-file }}
@@ -288,6 +289,43 @@ jobs:
       # lgtm-ci-inline:end tooling-app-flags
 
     steps:
+      # lgtm-ci-server-stop:begin
+      # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+      - name: Stop on GitHub Enterprise Server
+        id: server-stop
+        shell: bash
+        env:
+          SERVER_LACKS: >-
+            This workflow does not run on GitHub Enterprise Server. It uses
+            actions/upload-artifact and actions/download-artifact v4 and later, which no
+            server version up to 3.23 has
+            (https://github.com/actions/upload-artifact#ghes-support). Read more:
+            docs/catalog.md, Platforms, in the repository of this workflow.
+        run: |
+          # lgtm-ci-inline:begin stop-on-enterprise-server
+          # Generated from scripts/ci/bootstrap/stop-on-enterprise-server.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it is
+          # the first step, before any checkout.
+          # github.com and Enterprise Cloud (*.ghe.com) pass. So does an empty address,
+          # which says nothing: the runner of a server always sets its own. Only the host
+          # counts, in any case; a job that waits reads `stopped` instead of asking again.
+          host="${GITHUB_SERVER_URL:-}"
+          host="${host#*://}"
+          host="${host%%[/?#]*}"
+          shopt -s nocasematch
+          case "${host%:443}" in
+            "" | github.com | ?*.ghe.com) ;;
+            *)
+              text="${SERVER_LACKS:-This does not run on GitHub Enterprise Server.}"
+              text="${text//%/%25}"
+              text="${text//$'\r'/%0D}"
+              echo "::error title=Not available on GitHub Enterprise Server::${text//$'\n'/%0A}"
+              [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "stopped=true" >> "$GITHUB_OUTPUT"
+              exit 1
+              ;;
+          esac
+          # lgtm-ci-inline:end stop-on-enterprise-server
+      # lgtm-ci-server-stop:end
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # Pinned to SHA for supply chain security
@@ -939,8 +977,10 @@ jobs:
   publish-test-summary:
     name: Publish test summary
     needs: coverage
+    # Not on Enterprise Server: the jobs above stopped, nothing to report (#2102).
     if: >-
       always()
+      && needs.coverage.outputs.server-stop != 'true'
       && inputs.publish-test-summary
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false

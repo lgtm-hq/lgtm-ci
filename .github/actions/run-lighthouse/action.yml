@@ -105,6 +105,20 @@ outputs:
 runs:
   using: "composite"
   steps:
+    # lgtm-ci-server-stop:begin
+    # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+    - name: Stop on GitHub Enterprise Server
+      id: server-stop
+      shell: bash
+      env:
+        SERVER_LACKS: >-
+          This action does not run on GitHub Enterprise Server. It uses
+          actions/upload-artifact and actions/download-artifact v4 and later, which no
+          server version up to 3.23 has
+          (https://github.com/actions/upload-artifact#ghes-support). Read more:
+          docs/catalog.md, Platforms, in the repository of this action.
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/bootstrap/stop-on-enterprise-server.sh"
+    # lgtm-ci-server-stop:end
     - name: Resolve scripts directory
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/export-action-scripts-dir.sh"
@@ -195,7 +209,7 @@ runs:
       run: $SCRIPTS_DIR/ci/actions/run-lighthouse.sh
 
     - name: Upload results
-      if: always()
+      if: always() && steps.server-stop.outcome != 'failure'
       # Pinned to SHA for supply chain security
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

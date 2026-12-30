@@ -141,8 +141,39 @@ the one dated list of what a server lacks, with a source for each row:
 A row is `fails` only when its source shows that the run stops; a feature the
 server merely lacks is `unproven` and keeps an entry at `"untested"`. Scripts
 that a step runs are not read: a row names such entries under `entries`
-(every run) or `some-runs`. `"no"` means that the entry does not do its work
-on a server: a run fails, or ends green without it.
+(every run) or `some-runs`. `"no"` means that the entry cannot do its work
+on a server.
+
+**What happens on a server.** A workflow or action marked `"no"` stops there
+in its first step, red, with one message: what it uses that a server lacks,
+the first server version that has it, and the source. The step compares
+`GITHUB_SERVER_URL`: the hosts github.com and `*.ghe.com` pass, and so does an
+empty value. It needs no network, token or checkout, and takes about 20 ms
+where it passes.
+
+- Every job that waits for no other gets the step; the jobs after it are
+  skipped. The aggregate jobs meant for required checks still run and fail.
+  GitHub counts a skipped required check as passed, so require the first job
+  or the aggregate. No pull request comment is posted.
+- Reports that used to end green without their work on a server are red too.
+- A job that its own `if:` skips, for a draft pull request for example, stays
+  skipped.
+- The message cannot appear when the server refuses the workflow file, or
+  cannot download an action, before the first step.
+- The step does not know the version of the server. When a row gets a `since`,
+  the entry stays stopped on every server until its value is changed.
+- Any other value has no such step and runs as before. An entry that does its
+  work on a server with some inputs is `"untested"`, not `"no"`.
+- A later job that must not start after a stop, or must, reads the stopped job's
+  output `server-stop`; these conditions are written by hand.
+
+`sync_inline_blocks.py` writes the step from the catalogue and the list, and
+its `--check` fails when one is missing, stale or in the wrong place, or when
+a condition on `server-stop` stays behind in an entry that no longer stops. After a
+change to either file run it, then `sync-readonly-variants.sh` and
+`render.py --write`. When the number of steps changes, correct `copies` of
+`stop-on-enterprise-server` in `inline_block_registry.py`.
+
 A copy with entries of its own adds the line to each; the validator and the
 renderer print the expected line with the entry's name. When a new server
 version appears, re-read the sources and update `checked`, `server-version`
