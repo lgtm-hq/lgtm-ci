@@ -779,7 +779,7 @@ assert_cancellation_policy() {
 
 # limit_in_settle <poll at which the last status resolves (4 or later)> [state]
 # TIMEOUT_MINUTES=5 on the fake clock: polls at 1000, 1030, 1060, 1090 and 1120
-# (the limit); the extra time ends at 1240 and the job limit is 1300.
+# (the limit); the extra time ends at 1210 and the job limit is 1300.
 limit_in_settle() {
 	unset TIMEOUT_SECONDS
 	export TIMEOUT_MINUTES=5
@@ -842,24 +842,25 @@ limit_in_settle() {
 	assert_failure
 	assert_output --partial "Still pending"
 	assert_output --partial "check late / Report (in_progress)"
-	assert_output --partial "Timed out after 220s waiting for checks to finish"
+	assert_output --partial "Timed out after 190s waiting for checks to finish"
 	run cat "$GITHUB_OUTPUT"
 	assert_output --partial "status=failed"
 	run cat "$CLOCK_FILE"
-	assert_output "1220"
+	assert_output "1190"
 }
 
 @test "all-checks-gate: a check that finishes in the extra time gets a full quiet period" {
-	limit_in_settle 4
+	limit_in_settle 5 # quiet from 1120
+	export SETTLE_SECONDS=30
 	poll 6 checks "$(check 12 'late / Report' completed success)"
 	poll 6 statuses "$(status_ CodeRabbit success)"
 
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "All 2 other check(s) passed"
-	# changed at 1150, quiet until 1210
+	# changed at 1150, quiet until 1180
 	run cat "$CLOCK_FILE"
-	assert_output "1210"
+	assert_output "1180"
 }
 
 @test "all-checks-gate: changes in the extra time cannot extend it again" {
@@ -871,9 +872,9 @@ limit_in_settle() {
 
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "Timed out after 220s while settling"
+	assert_output --partial "Timed out after 190s while settling"
 	run cat "$CLOCK_FILE"
-	assert_output "1220"
+	assert_output "1190"
 }
 
 @test "all-checks-gate: a check still pending at the limit gets no extra time" {
@@ -928,9 +929,9 @@ limit_in_settle() {
 
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "Timed out after 220s: the last API poll failed"
+	assert_output --partial "Timed out after 190s: the last API poll failed"
 	run cat "$CLOCK_FILE"
-	assert_output "1220"
+	assert_output "1190"
 }
 
 # log_timeouts <seconds each call takes after the limit> — records
@@ -947,18 +948,54 @@ exec "$@"
 EOF
 }
 
+@test "all-checks-gate: a quiet period that is over just after a poll is polled again at once" {
+	limit_in_settle 4 # quiet from 1090
+	export SETTLE_SECONDS=31
+	# From the limit on, the clock moves by one second after every read: the poll
+	# at 1120 is one second early, and the period is over when the sleep is chosen.
+	cat >"${BATS_TEST_TMPDIR}/bin/date" <<'EOF'
+#!/usr/bin/env bash
+clock="$(cat "$CLOCK_FILE")"
+echo "$clock"
+((clock < 1120)) || echo $((clock + 1)) >"$CLOCK_FILE"
+EOF
+
+	run bash "$SCRIPT"
+	assert_success
+	# A full poll interval would end after 1150.
+	run cat "$CLOCK_FILE"
+	((output < 1140))
+}
+
+@test "all-checks-gate: a runner without the timeout command gets no extra time" {
+	limit_in_settle 4
+	# A PATH with everything the gate needs except timeout.
+	local dir="${BATS_TEST_TMPDIR}/no-timeout" tool
+	mkdir -p "$dir"
+	rm "${BATS_TEST_TMPDIR}/bin/timeout"
+	for tool in awk bash basename cat cp cut dirname env grep head jq mkdir mktemp mv python3 rm sed sort tail tee tr uniq wc; do
+		ln -s "$(command -v "$tool")" "$dir/$tool"
+	done
+
+	PATH="${BATS_TEST_TMPDIR}/bin:$dir" run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 120s while settling"
+	refute_output --partial "time limit reached with nothing pending"
+	refute_output --partial "command not found"
+}
+
 @test "all-checks-gate: API calls in the extra time are cut at its hard end" {
 	limit_in_settle 4
 	export GH_CMD_TIMEOUT=30
 	mkdir -p "$FIXTURES/6" "$FIXTURES/7"
 	touch "$FIXTURES/6/fail" "$FIXTURES/7/fail"
-	log_timeouts 25
+	log_timeouts 10
 
 	run bash "$SCRIPT"
 	assert_failure
-	# The last call starts at 1235 and may take only the 5s left until 1240.
+	# The last call starts at 1190 and may take only the 20s left until 1210.
 	run tail -n 1 "$TIMEOUT_LOG"
-	assert_output "1235 5 gh"
+	assert_output "1190 20 gh"
 }
 
 @test "all-checks-gate: retry reconciliation in the extra time is cut at its hard end" {
@@ -971,7 +1008,7 @@ EOF
 	run bash "$SCRIPT"
 	assert_success
 	run grep python3 "$TIMEOUT_LOG"
-	assert_output "1150 90 python3"
+	assert_output "1150 60 python3"
 }
 
 @test "all-checks-gate: times out and names what is still pending" {

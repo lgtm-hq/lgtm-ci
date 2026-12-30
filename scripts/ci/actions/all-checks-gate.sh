@@ -101,9 +101,9 @@
 #   TIMEOUT_MARGIN_SECONDS - Room left for setup steps and one last slow poll
 #                           inside the job timeout (default: 180, floor of 60s
 #                           for the wait). When TIMEOUT_MINUTES set the budget
-#                           and nothing is pending at its end, up to 120s of
+#                           and nothing is pending at its end, up to 90s of
 #                           this room finish the quiet period, once, ending
-#                           at least 60s before the job timeout
+#                           at least 90s before the job timeout
 #   SETTLE_SECONDS        - Quiet period with no pending check and no change
 #                           before the verdict (default: 60)
 #   POLL_INTERVAL         - Seconds between polls (default: 60)
@@ -170,9 +170,12 @@ if [[ -z "${TIMEOUT_SECONDS:-}" && -n "$TIMEOUT_MINUTES" ]]; then
 	# so the gate reports what it was waiting on instead of being killed.
 	TIMEOUT_SECONDS=$((TIMEOUT_MINUTES * 60 - TIMEOUT_MARGIN_SECONDS))
 	((TIMEOUT_SECONDS >= 60)) || TIMEOUT_SECONDS=60
-	# 60s stay free for the job's steps before and after this script.
-	extra_seconds=$((TIMEOUT_MINUTES * 60 - TIMEOUT_SECONDS - 60))
-	((extra_seconds <= 120)) || extra_seconds=120
+	# 90s stay free for the job's steps before and after this script. Without the
+	# timeout command nothing bounds a slow call, so there is no extra time.
+	if command -v timeout >/dev/null 2>&1; then
+		extra_seconds=$((TIMEOUT_MINUTES * 60 - TIMEOUT_SECONDS - 90))
+		((extra_seconds <= 90)) || extra_seconds=90
+	fi
 fi
 : "${TIMEOUT_SECONDS:=3300}"
 : "${SETTLE_SECONDS:=60}"
@@ -633,7 +636,8 @@ while :; do
 	if [[ -n "$hard_end" && -n "$quiet_since" ]] && ((poll_ok)); then
 		# Poll when the quiet period ends, however long the poll interval is.
 		quiet_left=$((quiet_since + SETTLE_SECONDS - t))
-		((quiet_left <= 0 || sleep_for <= quiet_left)) || sleep_for="$quiet_left"
+		((quiet_left >= 1)) || quiet_left=1
+		((sleep_for <= quiet_left)) || sleep_for="$quiet_left"
 	fi
 	((sleep_for <= remaining)) || sleep_for="$remaining"
 	sleep "$sleep_for"

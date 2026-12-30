@@ -119,8 +119,9 @@ Choose `timeout-minutes` above the longest dependency path plus setup, queue,
 settle time and the three-minute reporting margin. A caller with a 120-minute
 Docker job needs a larger gate budget, for example 130 minutes; the reducer
 derives its wait budget from that input rather than imposing a one-hour cap.
-When the wait ends with nothing pending, the gate uses up to two of the three
-minutes, once, to finish the quiet period. A new or changed check restarts that
+When the wait ends with nothing pending, the gate uses up to 90 seconds of that
+margin, once, to finish the quiet period; a runner without the `timeout` command
+gets no extra time. A new or changed check restarts that
 period as usual, but the end does not move; a check still pending then fails the
 gate by name. A `settle-seconds` that does not fit fails at the limit.
 
