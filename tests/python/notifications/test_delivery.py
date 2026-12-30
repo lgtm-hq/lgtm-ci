@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -58,6 +58,19 @@ def fixture_hook(
     """Replace only the TLS connection with a local socket and record sleeps."""
     hook = Webhook(output=output)
     finished = threading.Event()
+    received = threading.Event()
+
+    class TimeoutConnection(HTTPConnection):
+        """Start the short socket timeout only after the POST has arrived."""
+
+        def getresponse(self) -> HTTPResponse:
+            """Give DNS and connection setup the ordinary test budget."""
+            assert_that(received.wait(timeout=LONG)).is_true()
+            received.clear()
+            if self.sock is None:
+                raise AssertionError("POST did not open a socket")
+            self.sock.settimeout(0.1)
+            return super().getresponse()
 
     class Handler(BaseHTTPRequestHandler):
         """Record POSTs and answer from the scripted sequence."""
@@ -72,7 +85,8 @@ def fixture_hook(
             hook.requests.append((self.path, self.headers["Content-Type"], data))
             status = hook.statuses.pop(0)
             if not status:
-                finished.wait(timeout=5)
+                received.set()
+                finished.wait(timeout=LONG)
                 return
             if status == 203:
                 finished.wait(timeout=1.5)
@@ -104,7 +118,10 @@ def fixture_hook(
             assert_that(host).is_equal_to("example.invalid")
             activity.workers.append(threading.current_thread())
             hook.timeouts.append(timeout)
-            return HTTPConnection("127.0.0.1", server.server_port, timeout=timeout)
+            connection = (
+                TimeoutConnection if hook.statuses[:1] == [0] else HTTPConnection
+            )
+            return connection("127.0.0.1", server.server_port, timeout=timeout)
 
         monkeypatch.setenv("WEBHOOK_URL", URL)
         monkeypatch.setattr(cli.deliver, "HTTPSConnection", connect)
@@ -237,7 +254,7 @@ def test_exhaustion(
     """Exhaust retries on persistent 503s or real socket timeouts."""
     hook.statuses = [status] * 3
     if not status:
-        monkeypatch.setenv("NOTIFY_MAX_TIME", "0.1")
+        monkeypatch.setenv("NOTIFY_MAX_TIME", str(LONG))
     assert_that(cli.deliver.send(url=URL, payload="{}")).is_false()
     assert_that(hook.sleeps).is_equal_to([2, 4])
     assert_that(hook.requests).is_length(3)

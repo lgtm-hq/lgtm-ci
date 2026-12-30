@@ -170,7 +170,7 @@ def parse(page: str) -> list[Row]:
     for line in page.splitlines():
         match = _ROW.fullmatch(line.strip())
         if not match:
-            if line.lstrip().startswith("|") and f"](../../{SOURCE}/" in line:
+            if "|" in line and f"](../../{SOURCE}/" in line:
                 raise ValueError(f"{PAGE}: unreadable row: {line.strip()[:80]}")
             continue
         cells = [cell.strip() for cell in match["cells"].split("|")]

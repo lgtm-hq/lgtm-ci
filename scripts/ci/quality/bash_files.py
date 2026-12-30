@@ -47,8 +47,26 @@ _OTHER = {
     ".yaml",
     ".yml",
 }
-_SHELL = re.compile(rb"#!.*\b(?:bash|dash|ksh|zsh|sh)\b")
+# Also bash-static, bash-5.2 and ksh93, but not shfmt.
+_SHELL = re.compile(r"\b(?:bash|dash|ksh|zsh|sh)(?![a-z_])")
+# Programs that take a script of their own: a shell named after one of them is
+# its argument. Everything else (env, sudo, nice, ...) only starts the next one.
+_OTHER_PROGRAM = re.compile(
+    r"(?:python|pypy|ipython|uv|uvx|pipx|poetry|node|deno|bun|bunx|npx|tsx|ts-node|ruby"
+    r"|perl|php|lua|Rscript|awk|gawk|sed|make|just|pwsh|osascript|expect|tclsh)[\d.]*",
+)
 _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
+
+
+def _shell_interpreter(line: bytes) -> bool:
+    """Return whether a shebang starts a shell, directly or through a wrapper."""
+    for word in re.split(r"[\s'\"=]+", line[2:].decode("utf-8", errors="replace")):
+        name = PurePosixPath(word.removeprefix("-S")).name
+        if _OTHER_PROGRAM.fullmatch(name):
+            return False
+        if _SHELL.search(name):
+            return True
+    return False
 
 
 def is_bash(path: str, text: bytes) -> bool:
@@ -72,6 +90,6 @@ def is_bash(path: str, text: bytes) -> bool:
     stripped = map(bytes.strip, text.removeprefix(codecs.BOM_UTF8).splitlines())
     lines = [line for line in stripped if line]
     if lines and lines[0].startswith(b"#!"):
-        return bool(_SHELL.match(lines[0]))
+        return _shell_interpreter(lines[0])
     comments = takewhile(lambda line: line.startswith(b"#"), lines)
     return ending not in _OTHER and any(_DIRECTIVE.match(line) for line in comments)

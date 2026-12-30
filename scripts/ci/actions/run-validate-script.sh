@@ -56,7 +56,7 @@ cat "$OUTPUT_FILE"                                                              
 } >>"$GITHUB_OUTPUT"
 
 if [[ "$exit_code" -ne 0 ]]; then
-	name_text="$(printf '%s' "$VALIDATION_NAME" | comment_sanitize text)"
+	name_text="$(printf '%s' "$VALIDATION_NAME" | comment_sanitize report-text)"
 	path_code="$(printf '%s' "$SCRIPT_PATH" | comment_sanitize code)"
 	output_block="$(comment_sanitize fence <"$OUTPUT_FILE")"
 	# No <!-- lgtm-ci: line here: post-pr-comment writes the marker and

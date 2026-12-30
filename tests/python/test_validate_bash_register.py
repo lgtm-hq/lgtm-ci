@@ -108,6 +108,9 @@ def test_tested_or_listed_bash_passes(
     ("tree", "file", "rule"),
     [
         ({GLUE: ""}, GLUE, "untested-script"),
+        ({GLUE: "", BATS: "glue.sh:443"}, GLUE, "untested-script"),
+        ({GLUE: "", BATS: "https://glue.sh"}, GLUE, "untested-script"),
+        ({GLUE: "", BATS: "https://example.invalid/glue.sh"}, GLUE, "untested-script"),
         ({"scripts/ci/lib/x.sh": ""}, "scripts/ci/lib/x.sh", "untested-script"),
         ({"scripts/ci/x": "#!/bin/sh\n"}, "scripts/ci/x", "untested-script"),
         ({"scripts/ci/x.SH": ""}, "scripts/ci/x.SH", "untested-script"),
@@ -267,3 +270,37 @@ def test_check_fails_where_the_shell_check_fails(
     """Where the older shell check fails with good reason, this one fails too."""
     code, _ = run(tree)
     assert_that([shell_check(tmp_path), code]).is_equal_to([1, 1])
+
+
+@pytest.mark.parametrize(
+    ("command", "shell"),
+    [
+        ("/bin/sh -eu", True),
+        ("/usr/bin/env bash", True),
+        ("/usr/bin/env -S bash -eu", True),
+        ("/usr/bin/env -S -u HOME LANG=C /bin/dash", True),
+        ("/bin/busybox sh", True),
+        ("/bin/bash-static", True),
+        ("/opt/bin/bash-5.2", True),
+        ("/usr/bin/ksh93", True),
+        ("/usr/bin/env --split-string=bash -eu", True),
+        ("/usr/bin/env -S 'bash -eu'", True),
+        ("/usr/bin/env -Sbash", True),
+        ("/usr/bin/sudo -u root bash", True),
+        ("/usr/bin/env -S sudo -E bash", True),
+        ("/usr/bin/env -S FOO='a b' bash", True),
+        ("/usr/bin/sudo -g wheel bash", True),
+        ("/usr/bin/env -S nice -n 5 stdbuf -oL bash", True),
+        ("/usr/bin/git-bash", True),
+        ("/opt/bash/bin/python3.12", False),
+        ("/usr/bin/env -S sudo python3 bash", False),
+        ("/usr/bin/shfmt", False),
+        ("/usr/bin/env", False),
+        ("/usr/bin/env -S uv run --with sh --script", False),
+        ("/usr/bin/env -S python3 bash", False),
+        ("/usr/bin/python3 /tmp/bash", False),
+    ],
+)
+def test_shell_interpreter(check: ModuleType, command: str, shell: bool) -> None:
+    """Only the interpreter decides, even for an env command with options."""
+    assert_that(check.is_bash("job", f"#!{command}".encode())).is_equal_to(shell)

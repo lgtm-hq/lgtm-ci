@@ -8,6 +8,7 @@ Modes (the full contract is in ``docs/comment-sanitize.md``):
 - ``text`` / ``cell``: inert inline text on one line. Control, ANSI and
   ``Cf`` characters removed, line breaks flattened, length capped, HTML and
   markdown punctuation escaped, mentions, references, URLs, formulas broken.
+- ``report-text``: inline text for a report that will be sanitised again.
 - ``code`` / ``cell-code``: one inline code span, backticks included.
 - ``fence``: a fenced code block longer than any backtick run inside.
 - ``markdown``: trusted-producer markdown; hidden content removed only.
@@ -144,16 +145,19 @@ def _escape_char(value: str, index: int) -> str:
     return escaped
 
 
-def text(value: str, *, max_chars: int = MAX_TEXT_CHARS) -> str:
+def text(
+    value: str, *, max_chars: int = MAX_TEXT_CHARS, for_report: bool = False
+) -> str:
     """Render untrusted text as inert inline markdown on one line.
 
     Args:
         value: Untrusted text.
         max_chars: Cap applied before escaping.
+        for_report: Use report-mode breaks around dollars instead of span tags.
 
     Returns:
         Text with no line break, no working mention, link, reference or
-        formula, and no tag but the ``<span>`` around each ``$``. It is
+        formula. Only ordinary inline mode wraps each dollar in a span. It is
         markdown: never put it into a log, a title or a plain text file.
     """
     flat = cap(strip_invisible(value, keep_tabs=False).replace("\n", " "), max_chars)
@@ -161,8 +165,9 @@ def text(value: str, *, max_chars: int = MAX_TEXT_CHARS) -> str:
     escaped = _SCHEME.sub(r"\1" + _ZWSP_ENTITY + ":", escaped)
     escaped = _WWW.sub(r"\1" + _ZWSP_ENTITY, escaped)
     escaped = _GH_REF.sub(r"\1" + _ZWSP_ENTITY, escaped)
-    broken: str = plain_dollars(break_references(escaped))
-    return broken
+    broken = break_references(escaped)
+    rendered: str = report(broken) if for_report else plain_dollars(broken)
+    return rendered
 
 
 def cell(value: str, *, max_chars: int = MAX_TEXT_CHARS) -> str:
@@ -314,6 +319,7 @@ def _optional(func: Callable[[str], str | None]) -> Callable[[str], str]:
 #: Mode name to function; the capped ones also take ``max_chars``.
 MODES: dict[str, Callable[..., str]] = {
     "text": text,
+    "report-text": partial(text, for_report=True),
     "cell": cell,
     "code": code,
     "cell-code": cell_code,
@@ -325,7 +331,7 @@ MODES: dict[str, Callable[..., str]] = {
     "link": link,
     "html": html,
 }
-_CAPPED = {"text", "cell", "code", "cell-code", "fence", "markdown", "report", "html"}
+_CAPPED = MODES.keys() - {"url", "host", "link"}
 _USAGE = "usage: comment_sanitize.py MODE [--env NAME] [--nul | --json] [--max N]\n"
 
 
@@ -357,14 +363,7 @@ def _encode(value: str) -> bytes:
 
 
 def main(argv: list[str]) -> int:
-    """Run the command line; see the module docstring.
-
-    Args:
-        argv: Arguments after the program name.
-
-    Returns:
-        The exit status.
-    """
+    """Run the command line described above and return its exit status."""
     options = _parse(argv)
     if options is None:
         sys.stderr.write(_USAGE)
