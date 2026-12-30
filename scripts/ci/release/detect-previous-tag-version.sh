@@ -20,11 +20,12 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/git.sh
 source "$LIB_DIR/git.sh"
+require_release_history
 
 : "${TAG_PREFIX:=v}"
 
 pattern="${TAG_PREFIX}*"
-tag="$(get_latest_reachable_tag "$pattern" || true)"
+tag="$(get_latest_reachable_tag "$pattern")"
 
 if [[ -z "$tag" ]]; then
 	log_info "No tag found matching pattern: $pattern"

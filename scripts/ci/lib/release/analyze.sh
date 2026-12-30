@@ -13,32 +13,26 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=./conventional.sh
 source "$SCRIPT_DIR/conventional.sh"
 
+# shellcheck source=../git.sh
+source "$SCRIPT_DIR/../git.sh"
+
+# Ask git to resolve both ends as commits. A tree is not an empty history.
+_release_commits() {
+	local start="$1^{commit}"
+	_release_git "$1" "$2" log --oneline --end-of-options "${1:+$start..}$2^{commit}" --
+}
+
 # Analyze commits between two refs to determine version bump
 # Usage: analyze_commits_for_bump "v1.0.0" "HEAD"
 # Returns: major, minor, patch, or none
-# Note: Returns "none" for invalid refs (indistinguishable from no releasable commits)
+# Note: Returns "none" for invalid refs when sourced as a library.
 analyze_commits_for_bump() {
-	local from_ref="${1:-}"
-	local to_ref="${2:-HEAD}"
+	local from_ref="${1:-}" to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - return "none" for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "none"
-		return 0
-	fi
+	local has_breaking=false has_feat=false has_fix=false
 
-	local bump="none"
-	local has_breaking=false
-	local has_feat=false
-	local has_fix=false
-
-	# Get commit range
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
+	local commits
+	commits=$(_release_commits "$from_ref" "$to_ref") || return 1
 
 	# Analyze each commit
 	while IFS= read -r commit_line; do
@@ -49,7 +43,7 @@ analyze_commits_for_bump() {
 
 		# Check for breaking changes (full commit message)
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			has_breaking=true
@@ -71,7 +65,7 @@ analyze_commits_for_bump() {
 				has_fix=true
 			fi
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	# Determine final bump
 	if $has_breaking; then
@@ -93,34 +87,15 @@ readonly FIELD_SEP=$'\x1F'
 # Output: Sections separated by markers for changelog generation
 # Fields are delimited by ASCII unit separator (0x1F) to handle | in descriptions
 # Note: Empty sections will have only the marker with no commits between them
-# Note: Returns empty sections for invalid refs
+# Note: Returns empty sections for invalid refs when sourced as a library.
 get_commits_by_type() {
-	local from_ref="${1:-}"
-	local to_ref="${2:-HEAD}"
+	local from_ref="${1:-}" to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - output empty sections for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "### BREAKING"
-		echo "### FEATURES"
-		echo "### FIXES"
-		echo "### DOCS"
-		echo "### OTHER"
-		return 0
-	fi
-
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
+	local commits
+	commits=$(_release_commits "$from_ref" "$to_ref") || return 1
 
 	# Arrays for different types
-	local -a breaking_commits=()
-	local -a feat_commits=()
-	local -a fix_commits=()
-	local -a docs_commits=()
-	local -a other_commits=()
+	local -a breaking_commits=() feat_commits=() fix_commits=() docs_commits=() other_commits=()
 
 	while IFS= read -r commit_line; do
 		[[ -z "$commit_line" ]] && continue
@@ -130,7 +105,7 @@ get_commits_by_type() {
 
 		# Get full commit for breaking change detection
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
 
 		local is_breaking=false
 		if is_breaking_change "$full_message"; then
@@ -168,7 +143,7 @@ get_commits_by_type() {
 				other_commits+=("${sha}${FIELD_SEP}other${FIELD_SEP}${FIELD_SEP}${subject}")
 			fi
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	# Output as simple format (one commit per line, sections separated by markers)
 	# Use length check to avoid unbound variable with set -u on empty arrays
@@ -186,33 +161,14 @@ get_commits_by_type() {
 
 # Count commits by type between refs
 # Usage: count_commits_by_type "v1.0.0" "HEAD"
-# Note: Returns all zeros for invalid refs
+# Note: Returns all zeros for invalid refs when sourced as a library.
 count_commits_by_type() {
-	local from_ref="${1:-}"
-	local to_ref="${2:-HEAD}"
+	local from_ref="${1:-}" to_ref="${2:-HEAD}"
 
-	# Validate refs exist before processing - output zeros for invalid refs
-	if [[ -n "$from_ref" ]] && ! git rev-parse --verify "$from_ref" >/dev/null 2>&1; then
-		echo "breaking=0"
-		echo "features=0"
-		echo "fixes=0"
-		echo "docs=0"
-		echo "other=0"
-		return 0
-	fi
+	local commits
+	commits=$(_release_commits "$from_ref" "$to_ref") || return 1
 
-	local range
-	if [[ -n "$from_ref" ]]; then
-		range="${from_ref}..${to_ref}"
-	else
-		range="$to_ref"
-	fi
-
-	local breaking=0
-	local feat=0
-	local fix=0
-	local docs=0
-	local other=0
+	local breaking=0 feat=0 fix=0 docs=0 other=0
 
 	while IFS= read -r commit_line; do
 		[[ -z "$commit_line" ]] && continue
@@ -221,7 +177,7 @@ count_commits_by_type() {
 		local subject="${commit_line#* }"
 
 		local full_message
-		full_message=$(git log -1 --format='%B' "$sha" 2>/dev/null)
+		full_message=$(_release_git "" "$sha" log -1 --format='%B' "$sha" --) || return 1
 
 		if is_breaking_change "$full_message"; then
 			breaking=$((breaking + 1))
@@ -238,7 +194,7 @@ count_commits_by_type() {
 		else
 			other=$((other + 1))
 		fi
-	done < <(git log --oneline "$range" 2>/dev/null)
+	done <<<"$commits"
 
 	echo "breaking=$breaking"
 	echo "features=$feat"
@@ -250,11 +206,10 @@ count_commits_by_type() {
 # Check if there are releasable commits
 # Usage: has_releasable_commits "v1.0.0" "HEAD"
 has_releasable_commits() {
-	local from_ref="${1:-}"
-	local to_ref="${2:-HEAD}"
+	local from_ref="${1:-}" to_ref="${2:-HEAD}"
 
 	local bump
-	bump=$(analyze_commits_for_bump "$from_ref" "$to_ref")
+	bump=$(analyze_commits_for_bump "$from_ref" "$to_ref") || return 2
 
 	[[ "$bump" != "none" ]]
 }

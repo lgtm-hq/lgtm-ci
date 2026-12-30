@@ -41,21 +41,25 @@ if (( $(wc -l <"$CALLS") <= FAIL_COUNT )); then
 	printf '%s\n' "$PUSH_DIGEST"
 	exit 1
 fi
+if [[ "$4" == *:moved ]]; then INSPECT_RESULT="${INSPECT_RESULT%?}a"; fi
 printf '%s\n' "$INSPECT_RESULT"
 EOF
 	chmod +x "$BATS_TEST_TMPDIR/bin/docker"
 	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
-@test "verify-push.sh: extracts digest from first built tag" {
-	export BUILT_TAGS=$'ghcr.io/org/repo:sha-abc\nghcr.io/org/repo:main'
+@test "verify-push.sh: verifies each distinct tag before returning one digest" {
+	export BUILT_TAGS=$'ghcr.io/org/repo:sha-abc\nghcr.io/org/repo:main\nghcr.io/org/repo:sha-abc'
 	_mock_imagetools_inspect "$VALID_DIGEST"
 
 	run bash "$SCRIPT"
 	assert_success
 	assert_github_output "digest" "$VALID_DIGEST"
 	assert_output --partial "Extracted digest"
-	assert_equal "$(wc -l <"$CALLS" | tr -d ' ')" 1
+	assert_equal "$(wc -l <"$CALLS" | tr -d ' ')" 2
+	assert_equal "$(grep -c '^digest=' "$GITHUB_OUTPUT")" 1
+	run grep -F "imagetools inspect ghcr.io/org/repo:main " "$CALLS"
+	assert_success
 	run grep -F "imagetools inspect ghcr.io/org/repo:sha-abc" "${BATS_TEST_TMPDIR}/mock_calls_docker"
 	assert_success
 }
@@ -158,7 +162,9 @@ EOF
 	assert_output --partial "tier 3"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 	run sort -u "$CALLS"
-	assert_output "buildx imagetools inspect docker.io/org/repo:v1 --format {{.Manifest.Digest}}"
+	assert_equal "${#lines[@]}" 2
+	assert_line "buildx imagetools inspect docker.io/org/repo:v1 --format {{.Manifest.Digest}}"
+	assert_line "buildx imagetools inspect docker.io/org/repo:main --format {{.Manifest.Digest}}"
 }
 
 @test "verify-push.sh: cannot substitute a registry digest for missing or invalid push evidence" {
@@ -271,4 +277,19 @@ EOF
 	run bash "$BATS_TEST_TMPDIR/runner.sh" "${SCRIPT%/*}/push-lib.sh" "$BATS_TEST_TMPDIR/err"
 	assert_success
 	assert_equal "${#lines[@]}" 12
+}
+
+
+@test "verify-push.sh: a moved second tag leaves no signing digest" {
+	export BUILT_TAGS="registry.example/a:1.0.0,registry.example/a:moved,other.example/b:stable"
+	_mock_imagetools_inspect "$VALID_DIGEST"
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "registry.example/a:moved"
+	assert_output --partial "moved, probably by a newer run"
+	refute_output --partial "Published registry.example/a:moved without"
+	assert_equal "$(grep -c 'other.example/b:stable ' "$CALLS")" 1
+	assert_output --partial "registry.example/a@$VALID_DIGEST"
+	assert_equal "$(grep -c ':moved ' "$CALLS")" 3
+	[[ ! -s "$GITHUB_OUTPUT" ]]
 }

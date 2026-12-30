@@ -260,3 +260,13 @@ run_generate_changelog_catalog() {
 	run cat "$GITHUB_OUTPUT"
 	assert_output ""
 }
+
+@test "generate-changelog: an unknown end ref cannot produce a changelog" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	TO_REF=missing OUTPUT_FILE=notes run bash "$PROJECT_ROOT/scripts/ci/release/generate-changelog.sh"
+	assert_failure
+	assert_output --partial "git log"
+	assert_output --partial "fetch-depth: 0"
+	[[ ! -e notes ]]
+}

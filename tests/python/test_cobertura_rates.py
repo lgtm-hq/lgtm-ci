@@ -389,3 +389,16 @@ def test_kcov_rejects_bad_root_data(
     assert_that(result.returncode).is_equal_to(0)
     assert_that(result.stdout.strip()).is_equal_to("invalid")
     assert_that(result.stderr).contains("Cobertura report unreadable")
+
+
+def test_kcov_rejects_inflated_totals(tmp_path: Path) -> None:
+    """A single gate and a shard must both check class totals."""
+    path = tmp_path / "cov.xml"
+    path.write_text(
+        '<coverage line-rate="1" branch-rate="1" lines-valid="1" lines-covered="1">'
+        '<class filename="demo.sh"><line number="1" hits="0"/></class></coverage>',
+        encoding="utf-8",
+    )
+    result = _run(path, "--kcov")
+    assert_that(result.stdout.strip()).is_equal_to("invalid")
+    assert_that(result.stderr).contains("root counts")

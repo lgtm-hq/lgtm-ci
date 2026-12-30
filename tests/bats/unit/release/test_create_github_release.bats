@@ -462,3 +462,59 @@ _sha256() {
 	assert_output --partial "my package.tar.gz (published sha256:0000"
 	refute_gh_called_with "release upload"
 }
+
+@test "create-github-release: depth one without tags keeps the heading and gives one notice" {
+	setup_mock_git_repo
+	git -C "$MOCK_GIT_REPO" tag v1.0.0
+	add_commit "feat: unrelated"
+	git clone -q --depth 1 --no-tags "file://$MOCK_GIT_REPO" "$BATS_TEST_TMPDIR/shallow"
+	cd "$BATS_TEST_TMPDIR/shallow"
+	TAG=v1.0.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_success
+	assert_equal "$(grep -c '^::notice::' <<<"$output")" 1
+	assert_output --partial "not in the checkout"
+	assert_gh_called_with "--notes ## [1.0.0] - "
+	refute_gh_called_with "unrelated"
+}
+
+@test "create-github-release: a tag in another repository needs no local history" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git branch v1.0.0
+	TAG=v1.0.0 REPO=other/repo run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_success
+	assert_output --partial "not in the checkout"
+	assert_gh_called_with "release create v1.0.0 --repo other/repo"
+	assert_gh_called_with "--notes ## [1.0.0] - "
+}
+
+@test "create-github-release: a local tag must resolve to a readable commit" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git tag v1.0.0 HEAD^{tree}
+	TAG=v1.0.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "v1.0.0"
+	refute_gh_called_with "release create"
+}
+
+@test "create-github-release: a failed look at a tag stops the release with a reason" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git tag v1.0.0
+	add_commit "feat: change"
+	git tag v1.1.0
+	export REAL_GIT
+	REAL_GIT="$(command -v git)"
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" != "$BROKEN" ]] || exit 128' 'exec "$REAL_GIT" "$@"' >"$BATS_TEST_TMPDIR/bin/git"
+	chmod +x "$BATS_TEST_TMPDIR/bin/git"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	BROKEN=show-ref TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	BROKEN=tag TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not read the commits with git tag"
+	refute_gh_called_with "release create"
+}
