@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .case import Case, Fact, Job
-from .declare import CoverageState, FlakyTests, Phase, TestsState, Verdict, Word
+from .declare import CoverageState, FlakyTests, TestsState, Verdict, Word
 
 __all__ = ["GOOD", "ROWS", "STRENGTH", "Among", "Box", "Case", "Fact", "Job", "Row"]
 
@@ -142,7 +142,7 @@ GAPS = (
     ),
     Row(
         "not-finished",
-        "there is no test report, and the step that stopped the job is known",
+        "there is no test report, because a step before the tests failed",
         Box.ATTENTION,
         "The run did not finish",
         "the run did not finish",
@@ -151,7 +151,7 @@ GAPS = (
     ),
     Row(
         "no-report",
-        "there is no test report, and nothing says why",
+        "there is no test report, and no step before the tests failed",
         Box.ATTENTION,
         "There is no test report",
         "there is no test report",
@@ -282,9 +282,7 @@ NOTES = (
         "the run broke off before the tests",
         "no test ran",
         Among("", "", _part),
-        lambda c: c.unfinished
-        and c.step is not None
-        and c.step.phase is Phase.BEFORE_TESTS,
+        lambda c: c.unfinished,
     ),
     _note(
         "a step or the tool failed, and the job was stopped or has no readable report",

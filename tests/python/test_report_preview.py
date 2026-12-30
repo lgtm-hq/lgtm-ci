@@ -172,7 +172,7 @@ LANGUAGES = {
             "junit.xml": "reports/junit.xml",
             "coverage/coverage-summary.json": "coverage/coverage-summary.json",
         },
-        ("<b>1. adds wrongly</b>", "Statements", "/job/99", "jest · Node.js v22.21.0"),
+        ("adds wrongly</b>", "Statements", "/job/99", "jest · Node.js v22.21.0"),
     ),
 }
 

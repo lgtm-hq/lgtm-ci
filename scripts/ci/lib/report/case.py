@@ -112,10 +112,13 @@ class Case:
 
     @property
     def unfinished(self) -> bool:
-        """Tell whether the job broke off before it had a test report."""
-        step = self.step
-        after = step is not None and step.phase is Phase.AFTER_TESTS
-        return self.tests is TestsState.MISSING and step is not None and not after
+        """Tell whether the job broke off before the tests.
+
+        A failed step of the tests proves nothing: a command that ran to its end and
+        left no file fails in the same way.
+        """
+        before = self.step is not None and self.step.phase is Phase.BEFORE_TESTS
+        return self.tests is TestsState.MISSING and before
 
     @property
     def dark(self) -> bool:

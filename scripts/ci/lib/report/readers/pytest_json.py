@@ -37,6 +37,7 @@ from .values import (
     need,
     objects,
     timing,
+    within,
 )
 
 OUTCOMES = {
@@ -110,7 +111,7 @@ class _Places:
 
     def path(self, name: str) -> str:
         """Return a path of the report as a path in the repository."""
-        return inside(posixpath.join(self.base, name), self.root or self.base)
+        return within(posixpath.join(self.base, name), self.root, self.base)
 
     def of(
         self, nodeid: str, stage: dict[str, Any], start: int | None

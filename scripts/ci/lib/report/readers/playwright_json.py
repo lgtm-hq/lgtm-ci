@@ -35,6 +35,7 @@ from .values import (
     objects,
     timing,
     utc,
+    within,
     xml,
 )
 
@@ -99,7 +100,7 @@ class _Places:
 
     def path(self, file: str) -> str:
         """Return a path in the repository."""
-        return inside(posixpath.join(self.tests, file), self.root or self.project)
+        return within(posixpath.join(self.tests, file), self.root, self.project)
 
 
 def _specs(data: dict[str, Any]) -> Iterator[tuple[tuple[str, ...], dict[str, Any]]]:

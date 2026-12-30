@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, merge, model, tested
+from report import codec, declare, limits, measured, merge, model, render, tested, view
 
 THREE = ("1", "2", "3")
 
@@ -80,6 +80,29 @@ def test_an_outcome_a_shard_does_not_know_stays_unknown() -> None:
     known = [shard(name, sample.counted(1, flaky=0)) for name in THREE]
     assert_that(shards(known).tests.counts.flaky).is_equal_to(0)
     assert_that(shards(known[:2]).tests.counts.flaky).is_none()
+
+
+def test_what_one_shard_does_not_know_is_not_known_in_the_sum() -> None:
+    """The number and the names of the other shard would look like all there are."""
+    known = replace(
+        sample.counted(3, skipped=2),
+        skipped=tested.Named(
+            tests=(tested.Test(id="a"), tested.Test(id="b")), omitted=0
+        ),
+    )
+    gap = (declare.Unreported.SKIPPED,)
+    silent = limits.without_unknown(sample.counted(3), gap)
+    for order in ((known, silent), (silent, known)):
+        merged = shards(
+            [shard(str(i), part) for i, part in enumerate((*order, known), 1)]
+        )
+        assert_that(merged.tests.counts.passed).is_equal_to(9)
+        assert_that(merged.tests.counts.skipped).is_none()
+        assert_that(merged.tests.skipped).is_none()
+        report = render.render([view.Entry(record=merged, name="shards")])
+        assert_that(report).contains("🧮 Counted", "does not say which tests were skip")
+        for word in ("Skipped |", "Total"):
+            assert_that(report).does_not_contain(word)
 
 
 def test_a_missing_shard_makes_the_result_partial_and_is_named() -> None:

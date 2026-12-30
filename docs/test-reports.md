@@ -219,7 +219,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`not-finished`**: there is no test report, and the step that stopped the job is known
+**`not-finished`**: there is no test report, because a step before the tests failed
 
 ## 🧪 The set-up failed
 
@@ -238,7 +238,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`no-report`**: there is no test report, and nothing says why
+**`no-report`**: there is no test report, and no step before the tests failed
 
 ## 🧪 There is no report
 

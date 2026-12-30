@@ -93,8 +93,8 @@ def shows(value: str | None) -> bool:
 
 
 def bold(value: Safe) -> Safe:
-    """Return bold text."""
-    return Safe(f"**{value}**")
+    """Return bold text; a blank inside the stars would show them."""
+    return Safe(f"**{value.strip()}**")
 
 
 def joined(parts: Sequence[Safe], between: str = " · ") -> Safe:

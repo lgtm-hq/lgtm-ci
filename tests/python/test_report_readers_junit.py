@@ -305,3 +305,18 @@ def test_a_skip_after_a_rerun_keeps_its_reason() -> None:
     totals = {"tests": 1, "failures": 0, "errors": 0, "skipped": 1}
     test = _read(_case("a"), _case("a", skip), **totals).tests.skipped.tests[0]
     assert_that((test.reason, test.attempts)).is_equal_to(("no database", 2))
+
+
+def test_a_name_is_kept_as_the_tool_wrote_it() -> None:
+    """Two tests can differ by a space alone; without it they would be one."""
+    found = []
+    for name in ("foo", "foo ", " foo"):
+        case = f'<testcase classname=" c" name="{name}"><failure message="boom"/>'
+        text = f'<testsuite tests="1" failures="1">{case}</testcase></testsuite>'
+        read = samples.readers.read(
+            samples.readers.Format.JUNIT, [("a.xml", text.encode())], exit_code=1
+        )
+        found += [(test.id, test.name) for test in read.tests.failed.tests]
+    assert_that(found).is_equal_to(
+        [(" c::foo", "foo"), (" c::foo ", "foo "), (" c:: foo", " foo")]
+    )

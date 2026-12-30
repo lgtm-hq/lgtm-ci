@@ -18,6 +18,7 @@ from assertpy import assert_that
 
 PYTEST = run.samples.RUNNERS / "pytest"
 TWO = run.matrix(["a", "b"])
+MIXED = "tests/mixed.spec.js"
 READ = {"TESTS_FORMAT": "pytest-json", "TESTS_FILES": "report.json"}
 
 
@@ -89,8 +90,9 @@ def test_the_start_of_the_job_can_stand_for_the_start_of_the_tests(
         record = workflow.write(**READ, STARTED_AT="job")
         assert_that(str(record.tests.state)).is_equal_to(state)
         assert_that(record.timing.started).is_none()
-    gone = workflow.write(**READ, STARTED_AT="job", GITHUB_EVENT_PATH="gone")
-    assert_that(gone.tests.reason).contains("started is not known")
+    for path in ("gone", "", "."):
+        gone = workflow.write(**READ, STARTED_AT="job", GITHUB_EVENT_PATH=path)
+        assert_that(gone.tests.reason).contains("started is not known")
 
 
 def test_tests_that_did_not_start_have_no_result(workflow: run.Workflow) -> None:
@@ -194,6 +196,41 @@ def test_a_failed_step_of_the_tests_without_an_exit_code(
     assert_that(workflow.outputs()["passed"]).is_equal_to("false")
     report = workflow.report(JOB_RESULT="failure")
     assert_that("the step “Run nextest” failed" in report).is_equal_to(said)
+
+
+def test_a_command_that_ended_without_a_file_has_no_report(
+    workflow: run.Workflow,
+) -> None:
+    """It did finish; the reader learns which file was looked for."""
+    looked = {"TESTS_FORMAT": "junit", "TESTS_FILES": "out/junit.xml", "EXIT_CODE": ""}
+    for step, says, silent in (
+        ("tests | Run the tests", "There is no test report", "did not finish"),
+        ("before-tests | Install", "The run did not finish", "There is no test"),
+    ):
+        steps = f"{step} | failure"
+        record = workflow.write(**looked, STEPS=steps, JOB_STATUS="failure")
+        report = workflow.report(JOB_RESULT="failure")
+        assert_that(report).contains(says, step.partition(" | ")[2])
+        assert_that(report).does_not_contain(silent)
+    workflow.write(**looked, STEPS="tests | Run | failure", JOB_STATUS="failure")
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("out/junit.xml does not exist")
+    assert_that(report).does_not_contain("before the tests ended")
+    assert_that(str(record.tests.state)).is_equal_to("missing")
+
+
+def test_a_report_made_under_another_root_keeps_its_folders(
+    workflow: run.Workflow,
+) -> None:
+    """The tests ran in a container; each file names the root it was made under."""
+    for tool, name, form, file in (
+        ("pytest", "pytest-report.json", "pytest-json", "tests/test_mixed.py"),
+        ("playwright", "playwright-report.json", "playwright-json", MIXED),
+    ):
+        case = run.samples.RUNNERS / tool / "failed" / name
+        shutil.copy(case, workflow.root / name)
+        record = workflow.write(TESTS_FORMAT=form, TESTS_FILES=name)
+        assert_that([test.file for test in record.tests.failed.tests]).contains(file)
 
 
 def test_flaky_tests_block_only_by_choice(workflow: run.Workflow) -> None:

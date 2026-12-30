@@ -210,14 +210,14 @@ def _tests(jobs: Jobs) -> Tests:
     if states == {TestsState.NOT_A_TEST_JOB}:
         fine = states
     reason = _gaps(jobs, parts, fine)
-    counted = [part.counts for part in tests if part.counts]
-    state = TestsState.COUNTED if counted else tests[0].state
+    unknown = {name for part in tests for name in part.unknown}
+    counts = _counts(tests, unknown, whole=reason is None)
+    state = TestsState.COUNTED if counts else tests[0].state
     if reason:
         state = TestsState.PARTIAL
         if states <= {TestsState.MISSING, TestsState.UNREADABLE}:
             state = max(states, key=[TestsState.MISSING, TestsState.UNREADABLE].index)
     plans = [part.plan for part in tests if part.plan]
-    counts = Counts.added(counted, whole=reason is None) if counted else None
     choice = _one(
         "flaky-tests",
         {part.flaky_tests.choice if part.flaky_tests else None for part in tests},
@@ -240,8 +240,16 @@ def _tests(jobs: Jobs) -> Tests:
         errors=_errors(tests),
         plan=plan,
         unreported=Tests.gaps(tests),
-        **{kind: _named(tests, kind) for kind in NAMED},
+        **{kind: _named(tests, kind) for kind in NAMED if kind not in unknown},
     )
+
+
+def _counts(
+    parts: list[Tests], unknown: Collection[str], *, whole: bool
+) -> Counts | None:
+    """Add the counts of the shards that have some."""
+    counted = [part.counts for part in parts if part.counts]
+    return Counts.added(counted, whole=whole, unknown=unknown) if counted else None
 
 
 def _named(parts: list[Tests], kind: str) -> Named | None:

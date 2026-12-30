@@ -76,10 +76,10 @@ def worked_out(one: One) -> dict[str, str]:
 
 
 def broke_off(record: Any) -> bool:
-    """Tell whether a step stopped the job before it had a test report."""
+    """Tell whether a step before the tests failed; nothing else proves it."""
     step = record.failed_step
-    after = step is not None and str(step.phase) == "after-tests"
-    return record.tests.state == "missing" and step is not None and not after
+    before = step is not None and str(step.phase) == "before-tests"
+    return record.tests.state == "missing" and before
 
 
 def loud(record: Any) -> set[str]:
@@ -115,7 +115,7 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "surprising": (bool(counts.unexpected_passes), ""),
         "other": (bool(counts.other), ""),
         "expected": (bool(counts.expected_failures) and (bad or bool(fine_ones)), ""),
-        "none ran": (unfinished and record.failed_step.phase == "before-tests", ""),
+        "none ran": (unfinished, ""),
     }
 
 

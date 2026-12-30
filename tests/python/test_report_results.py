@@ -28,8 +28,7 @@ def decided(
 
 def test_every_row_of_the_table_is_reached() -> None:
     """No row is hidden behind an earlier one."""
-    step = model.FailedStep(name="Install")
-    reached = {decided("missing", failed_step=step).state}
+    reached = {decided("missing", failed_step=INSTALL).state}
     for tests, coverage, job in product(TESTS, COVERAGE, JOBS):
         reached.add(decided(tests, coverage, job).state)
     assert_that(reached).is_equal_to({row.state for row in table.ROWS} - {""})
@@ -217,7 +216,7 @@ RETRY = model.FailedStep(
             "missing",
             None,
             {"failed_step": INSIDE},
-            "The run did not finish",
+            "There is no test report · the step “Test” failed",
         ),
         (
             "passed",
@@ -230,7 +229,8 @@ RETRY = model.FailedStep(
             "missing",
             Job.FAILURE,
             {"failed_step": RETRY},
-            "The run did not finish",
+            "There is no test report · GitHub shows the job as failed · the step "
+            "“Retry failed tests in the step” failed with exit code 1",
         ),
         (
             "missing",
@@ -256,7 +256,7 @@ RETRY = model.FailedStep(
             "missing",
             Job.SUCCESS,
             {"failed_step": INSIDE},
-            "The run did not finish · GitHub shows the job as passed",
+            "There is no test report · the step “Test” failed",
         ),
         (
             "flaky-allowed",
@@ -277,7 +277,7 @@ RETRY = model.FailedStep(
 def test_what_stopped_a_run_is_named_as_far_as_it_is_known(
     tests: str, job: Job | None, more: dict[str, Any], headline: str
 ) -> None:
-    """A run is unfinished only when the record says so."""
+    """A run is unfinished only when a step before the tests failed."""
     assert_that(decided(tests, job=job, **more).headline).is_equal_to(headline)
 
 

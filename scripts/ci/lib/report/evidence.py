@@ -90,8 +90,9 @@ def began(given: Given) -> tuple[float, str]:
 
 def _job_began(given: Given) -> int | None:
     """Return when the job began: the runner writes the event's file before any step."""
+    path = Path(given.text("GITHUB_EVENT_PATH"))  # not set, it would be this folder
     try:
-        return int(Path(given.text("GITHUB_EVENT_PATH")).stat().st_mtime)
+        return int(path.stat().st_mtime) if path.is_file() else None
     except OSError:
         return None
 
@@ -258,6 +259,9 @@ def _why_missing(given: Given, found: Found, exit_code: int | None) -> list[str]
     """Say what is known about a test report that is not there."""
     reasons = list(found.lost)
     status = given.text("JOB_STATUS")
+    ended = {out for phase, _, out in steps(given) if phase is Phase.TESTS}
+    if ended & {"success", "failure"}:
+        return reasons
     if exit_code is None and status == "cancelled":
         reasons.append("the job was cancelled before the tests ended")
     elif exit_code is None and status == "failure":

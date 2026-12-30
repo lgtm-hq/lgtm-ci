@@ -136,6 +136,19 @@ def inside(path: str, root: str | None) -> str:
     return posixpath.normpath(path) if path else ""
 
 
+def within(path: str, *roots: str | None) -> str:
+    """Return a path relative to the first of several folders it is in.
+
+    A tool that ran in a container names other folders than the job's own, so the
+    root its file names comes after the workspace.
+    """
+    for root in roots:
+        short = inside(path, root)
+        if short != inside(path, None):
+            return short
+    return inside(path, None)
+
+
 def installed(path: str) -> bool:
     """Tell whether a path belongs to an installed package, not to the project."""
     return _INSTALLED.search(path) is not None

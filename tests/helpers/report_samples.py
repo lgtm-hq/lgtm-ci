@@ -157,7 +157,7 @@ SAMPLES = {
         skipped=2,
         named=(
             *(("hooked one", 1), ("hooked two", 1), (CALC[0], 3)),
-            *((CALC[1], 7), ("never", 13)),
+            *((CALC[1], 7), (" never", 13)),
         ),
     ),
     "mocha.tap": truth(
