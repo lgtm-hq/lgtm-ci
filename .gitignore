@@ -50,6 +50,8 @@ coverage.lcov
 *.tap
 # Committed real bats --timing reports (#1422)
 !tests/fixtures/bats-durations/*.tap
+# Real result files for the readers of test reports (#2123).
+!tests/fixtures/report-readers/**
 /bats-files.txt
 /bats-durations-shard.json
 /bats-version.txt

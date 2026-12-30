@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="rspec" tests="9" skipped="3" failures="4" errors="0" time="0.004308" timestamp="2026-12-30T08:27:15+00:00" hostname="host">
+<properties>
+<property name="seed" value="57256"/>
+</properties>
+<testcase classname="spec.calc_spec" name="calc adds" file="./spec/calc_spec.rb" time="0.000268"></testcase>
+<testcase classname="spec.calc_spec" name="calc adds wrongly" file="./spec/calc_spec.rb" time="0.002731"><failure message="
+expected: 5
+     got: 4
+
+(compared using ==)
+" type="RSpec::Expectations::ExpectationNotMetError">Failure/Error: it(&quot;adds wrongly&quot;) { expect(2 + 2).to eq(5) }
+
+  expected: 5
+       got: 4
+
+  (compared using ==)
+./spec/calc_spec.rb:3:in &apos;block (2 levels) in &lt;top (required)&gt;&apos;</failure></testcase>
+<testcase classname="spec.calc_spec" name="calc raises" file="./spec/calc_spec.rb" time="0.000038"><failure message="boom" type="RuntimeError">Failure/Error: it(&quot;raises&quot;) { raise &quot;boom&quot; }
+
+RuntimeError:
+  boom
+./spec/calc_spec.rb:4:in &apos;block (2 levels) in &lt;top (required)&gt;&apos;</failure></testcase>
+<testcase classname="spec.calc_spec" name="calc is skipped" file="./spec/calc_spec.rb" time="0.000007"><skipped/></testcase>
+<testcase classname="spec.calc_spec" name="calc is still to be written" file="./spec/calc_spec.rb" time="0.000002"><skipped/></testcase>
+<testcase classname="spec.calc_spec" name="calc fails as declared" file="./spec/calc_spec.rb" time="0.000099"><skipped/></testcase>
+<testcase classname="spec.calc_spec" name="calc declared to fail, passes" file="./spec/calc_spec.rb" time="0.000035"><failure message="Expected example to fail since it is pending, but it passed." type="RSpec::Core::Pending::PendingExampleFixedError">Expected pending &apos;fixed&apos; to fail. No error was raised.
+./spec/calc_spec.rb:8</failure></testcase>
+<testcase classname="spec.calc_spec" name="calc same title" file="./spec/calc_spec.rb" time="0.000024"></testcase>
+<testcase classname="spec.calc_spec" name="calc same title" file="./spec/calc_spec.rb" time="0.000115"><failure message="
+expected: 1
+     got: 2
+
+(compared using ==)
+" type="RSpec::Expectations::ExpectationNotMetError">Failure/Error: [1, 2].each { |n| it(&quot;same title&quot;) { expect(n).to eq(1) } }
+
+  expected: 1
+       got: 2
+
+  (compared using ==)
+./spec/calc_spec.rb:9:in &apos;block (3 levels) in &lt;top (required)&gt;&apos;</failure></testcase>
+</testsuite>

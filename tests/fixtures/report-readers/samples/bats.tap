@@ -1,0 +1,16 @@
+1..6
+ok 1 a # hash and \ back in 2ms
+not ok 2 in a helper in 2ms
+# (from function `helper' in file more.bats, line 1,
+#  in test file more.bats, line 4)
+#   `helper' failed
+ok 3 second try in 2ms
+ok 4 skipped without reason in 2ms # skip
+# a note
+not ok 5 prints in 5ms
+# (in test file more.bats, line 11)
+#   `@test "prints" { echo "# a note" >&3; run false; [ "$status" -eq 0 ]; }' failed
+not ok 6 setup_file failed
+# (from function `setup_file' in test file setup.bats, line 1)
+#   `setup_file() { echo "no set-up"; false; }' failed
+# no set-up

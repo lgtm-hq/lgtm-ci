@@ -1,0 +1,58 @@
+<testsuites>
+  <testsuite name="Calc.dll" tests="6" skipped="1" failures="3" errors="0" time="0.0095213" timestamp="2026-12-30T08:37:44" hostname="host" id="0" package="Calc.dll">
+    <properties />
+    <testcase classname="Sample.CalcTests" name="Data(v: 1)" time="0.0055680" />
+    <testcase classname="Sample.CalcTests" name="Data(v: 2)" time="0.0025358">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 1&#xA;Actual:   2">at Sample.CalcTests.Data(Int32 v) in /work/CalcTests.cs:line 9
+   at InvokeStub_CalcTests.Data(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</failure>
+    </testcase>
+    <testcase classname="Sample.CalcTests" name="Adds" time="0.0000635" />
+    <testcase classname="Sample.CalcTests" name="Raises" time="0.0002312">
+      <failure type="failure" message="System.InvalidOperationException : boom">at Sample.CalcTests.Raises() in /work/CalcTests.cs:line 7
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</failure>
+    </testcase>
+    <testcase classname="Sample.CalcTests" name="AddsWrongly" time="0.0001228">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 5&#xA;Actual:   4">at Sample.CalcTests.AddsWrongly() in /work/CalcTests.cs:line 6
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</failure>
+    </testcase>
+    <testcase classname="Sample.CalcTests" name="IsSkipped" time="0.0010000">
+      <skipped />
+    </testcase>
+    <system-out>
+Test Framework Informational Messages:
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 9.0.23)
+[xUnit.net 00:00:00.07]   Discovering: Calc
+[xUnit.net 00:00:00.11]   Discovered:  Calc
+[xUnit.net 00:00:00.11]   Starting:    Calc
+[xUnit.net 00:00:00.16]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.16]       Expected: 1
+[xUnit.net 00:00:00.16]       Actual:   2
+[xUnit.net 00:00:00.16]       Stack Trace:
+[xUnit.net 00:00:00.16]         /work/CalcTests.cs(9,0): at Sample.CalcTests.Data(Int32 v)
+[xUnit.net 00:00:00.16]            at InvokeStub_CalcTests.Data(Object, Span`1)
+[xUnit.net 00:00:00.16]            at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[xUnit.net 00:00:00.16]       System.InvalidOperationException : boom
+[xUnit.net 00:00:00.16]       Stack Trace:
+[xUnit.net 00:00:00.16]         /work/CalcTests.cs(7,0): at Sample.CalcTests.Raises()
+[xUnit.net 00:00:00.16]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.16]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.16]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.16]       Expected: 5
+[xUnit.net 00:00:00.16]       Actual:   4
+[xUnit.net 00:00:00.16]       Stack Trace:
+[xUnit.net 00:00:00.16]         /work/CalcTests.cs(6,0): at Sample.CalcTests.AddsWrongly()
+[xUnit.net 00:00:00.16]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.16]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.16]       not on this platform
+[xUnit.net 00:00:00.16]   Finished:    Calc
+</system-out>
+    <system-err>Error - [xUnit.net 00:00:00.16]     Sample.CalcTests.Data(v: 2) [FAIL]
+Error - [xUnit.net 00:00:00.16]     Sample.CalcTests.Raises [FAIL]
+Error - [xUnit.net 00:00:00.16]     Sample.CalcTests.AddsWrongly [FAIL]
+Warning - [xUnit.net 00:00:00.16]     Sample.CalcTests.IsSkipped [SKIP]
+</system-err>
+  </testsuite>
+</testsuites>

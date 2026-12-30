@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+"""The reader of the JSON report of Jest and Vitest (#2123)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+import report_samples as samples
+from assertpy import assert_that
+from report import declare
+
+Change = Callable[[dict[str, Any]], object]
+
+
+def _jest(change: Change) -> Any:
+    """Read the mixed Jest report after one change."""
+    return samples.changed("jest", "failed/jest-report.json", change)
+
+
+def test_jest_time_runs_from_the_start_to_the_last_file() -> None:
+    """Neither Jest nor Vitest writes an end; without a file there is no time."""
+    timing = samples.read(samples.RUNNERS / "jest/failed/jest-report.json").timing
+    assert_that(timing.started).is_equal_to("2026-12-30T07:47:03.805000Z")
+    assert_that(timing.duration_ms).is_equal_to(559)
+    assert_that(timing.finished).is_none()
+
+
+def test_jest_takes_the_line_of_a_test_from_its_location() -> None:
+    """``--testLocationInResults`` places a test that has no stack."""
+
+    def locate(data: dict[str, Any]) -> None:
+        """Give the skipped test its place."""
+        tests = data["testResults"][0]["assertionResults"]
+        tests[3]["location"] = {"line": 15, "column": 1}
+
+    skipped = _jest(locate).tests.skipped.tests
+    assert_that((skipped[0].line, skipped[1].line)).is_equal_to((15, None))
+    assert_that(skipped[1].reason).is_equal_to("todo")
+
+
+def test_an_interrupted_jest_run_is_partial() -> None:
+    """What was counted until then stays."""
+    tests = _jest(lambda data: data.update(wasInterrupted=True)).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.counts.failed).is_equal_to(1)
+
+
+def test_a_file_that_failed_without_a_failed_test_is_an_error() -> None:
+    """Vitest marks only the file when a hook outside a test fails."""
+    errors = samples.read(samples.FOLDER / "vitest.json", "/work/js").tests.errors
+    ids = [error.id for error in errors.tests]
+    assert_that(ids).is_equal_to(["vitest/broken.test.js", "vitest/hook.test.js"])
+    jest = samples.read(samples.FOLDER / "jest.json", "/work/js").tests.errors
+    assert_that(jest.tests[0].message).starts_with("Must use import to load ES Module")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda d: d.update(numTotalTests=9), "numTotalTests=9"),
+        (lambda d: d.update(numPassedTests=3), "numPassedTests=3"),
+        (lambda d: d.pop("testResults"), "testResults is missing"),
+    ],
+)
+def test_a_report_that_contradicts_itself_is_refused(
+    change: Change, reason: str
+) -> None:
+    """The reason names the file and the total that does not fit."""
+    tests = _jest(change).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
+    assert_that(tests.reason).starts_with("made-up: ").contains(reason)

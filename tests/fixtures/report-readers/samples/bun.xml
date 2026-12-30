@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="8" assertions="4" failures="2" skipped="2" time="0.022093">
+  <testsuite name="bun/a.test.js" file="bun/a.test.js" tests="8" assertions="4" failures="2" skipped="2" time="0.005128" hostname="host">
+    <testsuite name="calc" file="bun/a.test.js" line="2" tests="7" assertions="3" failures="2" skipped="2" time="0.001" hostname="host">
+      <testcase name="adds" classname="calc" time="0.000467" file="bun/a.test.js" line="3" assertions="1" />
+      <testcase name="adds" classname="calc" time="0.001145" file="bun/a.test.js" line="4" assertions="1">
+        <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 5&#10;Received: 4&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 5&#10;Received: 4&#10;&#10;</failure>
+      </testcase>
+      <testcase name="later" classname="calc" time="0" file="bun/a.test.js" line="5" assertions="0">
+        <skipped message="TODO" />
+      </testcase>
+      <testcase name="is skipped" classname="calc" time="0" file="bun/a.test.js" line="6" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="fails as declared" classname="calc" time="0.000011" file="bun/a.test.js" line="7" assertions="1" />
+      <testcase name="declared to fail, passes" classname="calc" time="0.000002" file="bun/a.test.js" line="8" assertions="0">
+        <failure message="test marked with .failing() did not throw" type="AssertionError"/>
+      </testcase>
+      <testsuite name="nested" file="bun/a.test.js" line="9" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host">
+        <testcase name="deep" classname="nested &gt; calc" time="0.000004" file="bun/a.test.js" line="9" assertions="0" />
+      </testsuite>
+    </testsuite>
+    <testcase name="second try" classname="" time="0.000009" file="bun/a.test.js" line="12" assertions="1" />
+  </testsuite>
+</testsuites>

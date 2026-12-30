@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+	<testsuite name="test_unit.Calc-20261230092259" tests="7" file="test_unit.py" time="0.001" timestamp="2026-12-30T09:22:59" failures="2" errors="2" skipped="2">
+		<testcase classname="test_unit.Calc" name="test_adds" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="5"/>
+		<testcase classname="test_unit.Calc" name="test_adds_wrongly" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="8">
+			<failure type="AssertionError" message="4 != 5"><![CDATA[Traceback (most recent call last):
+  File "/work/py/test_unit.py", line 9, in test_adds_wrongly
+    self.assertEqual(2 + 2, 5)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^
+AssertionError: 4 != 5
+]]></failure>
+		</testcase>
+		<testcase classname="test_unit.Calc" name="test_subtests (value=2)" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="26">
+			<failure type="AssertionError" message="0 != 1"><![CDATA[Traceback (most recent call last):
+  File "/work/py/test_unit.py", line 29, in test_subtests
+    self.assertEqual(value % 2, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1
+]]></failure>
+		</testcase>
+		<testcase classname="test_unit.Calc" name="test_raises" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="11">
+			<error type="RuntimeError" message="boom"><![CDATA[Traceback (most recent call last):
+  File "/work/py/test_unit.py", line 12, in test_raises
+    raise RuntimeError("boom")
+RuntimeError: boom
+]]></error>
+		</testcase>
+		<testcase classname="test_unit.Calc" name="test_is_skipped" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="14">
+			<skipped type="skip" message="not on this platform"/>
+		</testcase>
+		<testcase classname="test_unit.Calc" name="test_expected_failure" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="18">
+			<skipped type="XFAIL" message="expected failure: (&lt;class 'AssertionError'&gt;, AssertionError('1 != 2'), &lt;traceback object at 0x108c5f0c0&gt;)"/>
+		</testcase>
+		<testcase classname="test_unit.Calc" name="test_unexpected_pass" time="0.000" timestamp="2026-12-30T09:22:59" file="test_unit.py" line="22">
+			<error type="UnexpectedSuccess" message="Unexpected success: This test was marked as expected failure but passed, please review it"/>
+		</testcase>
+	</testsuite>
+	<testsuite name="unittest.loader._FailedTest-20261230092259" tests="1" file="unittest/loader.py" time="0.000" timestamp="2026-12-30T09:22:59" failures="0" errors="1" skipped="0">
+		<testcase classname="unittest.loader._FailedTest" name="test_broken_import" time="0.000" timestamp="2026-12-30T09:22:59" file="/usr/local/lib/python3.13/unittest/loader.py" line="33">
+			<error type="ImportError" message="Failed to import test module: test_broken_import&#10;Traceback (most recent call last):&#10;  File &quot;/usr/local/lib/python3.13/unittest/loader.py&quot;, line 403, in _find_test_path&#10;    module = self._get_module_from_name(name)&#10;  File &quot;/usr/local/lib/python3.13/unittest/loader.py&quot;, line 346, in _get_module_from_name&#10;    __import__(name)&#10;    ~~~~~~~~~~^^^^^^&#10;  File &quot;/work/py/test_broken_import.py&quot;, line 1, in &lt;module&gt;&#10;    import nope_missing&#10;ModuleNotFoundError: No module named 'nope_missing'&#10;"><![CDATA[ImportError: Failed to import test module: test_broken_import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/unittest/loader.py", line 403, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/usr/local/lib/python3.13/unittest/loader.py", line 346, in _get_module_from_name
+    __import__(name)
+    ~~~~~~~~~~^^^^^^
+  File "/work/py/test_broken_import.py", line 1, in <module>
+    import nope_missing
+ModuleNotFoundError: No module named 'nope_missing'
+
+]]></error>
+		</testcase>
+	</testsuite>
+	<testsuite name="unittest.suite._ErrorHolder-20261230092259" tests="1" file="unittest/suite.py" time="0.000" timestamp="0001-01-01T00:00:00" failures="0" errors="1" skipped="0">
+		<testcase classname="" name="setUpClass (test_unit.Broken)" time="0.000" timestamp="0001-01-01T00:00:00" file="/usr/local/lib/python3.13/unittest/loader.py" line="33">
+			<error type="RuntimeError" message="no set-up"><![CDATA[Traceback (most recent call last):
+  File "/work/py/test_unit.py", line 35, in setUpClass
+    raise RuntimeError("no set-up")
+RuntimeError: no set-up
+]]></error>
+		</testcase>
+	</testsuite>
+</testsuites>

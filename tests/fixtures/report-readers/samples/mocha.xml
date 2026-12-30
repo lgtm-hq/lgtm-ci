@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="0.004" tests="6" failures="2" skipped="2">
+  <testsuite name="Root Suite" timestamp="2026-12-30T08:26:40" tests="0" time="0.000" failures="0">
+  </testsuite>
+  <testsuite name="calc" timestamp="2026-12-30T08:26:40" tests="4" file="/work/js/mocha/a.js" time="0.000" failures="1">
+    <testcase name="calc adds" time="0.000" classname="adds">
+    </testcase>
+    <testcase name="calc adds wrongly" time="0.000" classname="adds wrongly">
+      <failure message="4 == 5" type="AssertionError"><![CDATA[AssertionError [ERR_ASSERTION]: 4 == 5
+    at Context.<anonymous> (/work/js/mocha/a.js:4:35)
+    at process.processImmediate (node:internal/timers:574:21)
+
+      + expected - actual
+
+      -4
+      +5
+      ]]></failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="nested" timestamp="2026-12-30T08:26:40" tests="1" file="/work/js/mocha/a.js" time="0.001" failures="0">
+    <testcase name="calc nested adds" time="0.000" classname="adds">
+    </testcase>
+  </testsuite>
+  <testsuite name="broken hook" timestamp="2026-12-30T08:26:40" tests="1" file="/work/js/mocha/a.js" time="0.000" failures="1">
+    <testcase name="broken hook &quot;before all&quot; hook for &quot;never runs&quot;" time="0.000" classname="&quot;before all&quot; hook for &quot;never runs&quot;">
+      <failure message="hook boom" type="Error"><![CDATA[Error: hook boom
+    at Context.<anonymous> (/work/js/mocha/a.js:10:24)
+    at process.processImmediate (node:internal/timers:574:21)]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>

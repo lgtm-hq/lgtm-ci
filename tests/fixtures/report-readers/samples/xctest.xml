@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<testsuites>
+<testsuite name="TestResults" errors="0" tests="3" failures="1" time="0.28455450699999996">
+<testcase classname="CalcTests.XTests" name="testAddsWrongly" time="0.126237303">
+<failure message="failure"></failure>
+</testcase>
+<testcase classname="CalcTests.XTests" name="testAdds" time="0.126595783">
+</testcase>
+<testcase classname="CalcTests.XTests" name="testSkipped" time="0.031721421">
+</testcase>
+</testsuite>
+</testsuites>

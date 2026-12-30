@@ -1,0 +1,18 @@
+ok 1 calc adds
+not ok 2 calc adds wrongly
+  4 == 5
+  AssertionError [ERR_ASSERTION]: 4 == 5
+      at Context.<anonymous> (mocha/a.js:4:35)
+      at process.processImmediate (node:internal/timers:574:21)
+ok 3 calc is skipped # SKIP -
+ok 4 calc is still to be written # SKIP -
+ok 5 calc nested adds
+not ok 6 broken hook "before all" hook for "never runs"
+  hook boom
+  Error: hook boom
+      at Context.<anonymous> (mocha/a.js:10:24)
+      at process.processImmediate (node:internal/timers:574:21)
+# tests 4
+# pass 2
+# fail 2
+1..6

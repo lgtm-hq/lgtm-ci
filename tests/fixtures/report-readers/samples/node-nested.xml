@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="outer" time="0.001359" disabled="0" errors="0" tests="2" failures="1" skipped="1" timestamp="2026-12-30T08:37:27.993Z" hostname="host">
+		<testcase name="own" time="0.000321" classname="outer" file="/work/js/node2/nested.test.js"/>
+		<testsuite name="inner" time="0.000455" disabled="0" errors="0" tests="4" failures="2" skipped="1" timestamp="2026-12-30T08:37:27.992Z" hostname="host">
+			<testcase name="one" time="0.000063" classname="outer.inner" file="/work/js/node2/nested.test.js"/>
+			<testcase name="two" time="0.000104" classname="outer.inner" file="/work/js/node2/nested.test.js" failure="two boom">
+				<failure type="testCodeFailure" message="two boom">
+Error [ERR_TEST_FAILURE]: two boom
+    at async Promise.all (index 0) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: two boom
+      at TestContext.&lt;anonymous> (/work/js/node2/nested.test.js:6:29)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1950:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1019:7)
+}
+				</failure>
+			</testcase>
+			<testcase name="three" time="0.000046" classname="outer.inner" file="/work/js/node2/nested.test.js" failure="three boom">
+				<failure type="testCodeFailure" message="three boom">
+[Error [ERR_TEST_FAILURE]: three boom] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: three boom
+      at TestContext.&lt;anonymous> (/work/js/node2/nested.test.js:7:31)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1019:7)
+}
+				</failure>
+			</testcase>
+			<testcase name="four" time="0.000027" classname="outer.inner" file="/work/js/node2/nested.test.js">
+				<skipped type="skipped" message="not now"/>
+			</testcase>
+		</testsuite>
+	</testsuite>
+	<!-- tests 5 -->
+	<!-- suites 2 -->
+	<!-- pass 2 -->
+	<!-- fail 2 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 1 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 107.819042 -->
+</testsuites>
