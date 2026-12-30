@@ -41,15 +41,6 @@ TESTS: dict[str, Any] = {
     "missing": sample.without_counts("missing"),
     "unreadable": sample.without_counts("unreadable"),
 }
-RED = ("failed", "failed-and-flaky", "error", "partial-failed", "flaky-blocks")
-GREEN = (
-    "passed",
-    "mixed",
-    "interrupted",
-    "flaky",
-    "flaky-allowed",
-    "retries-unknown",
-)
 
 
 def no_figure(state: str, on_empty: str | None = None, *, judged: bool = False) -> Any:
@@ -76,7 +67,6 @@ COVERAGE: dict[str, Any] = {
     "nothing-judged": no_figure("nothing-to-measure", "fail", judged=True),
     "nothing-skipped": no_figure("nothing-to-measure", "not-applicable", judged=True),
 }
-UNMET = ("missed", "unjudged", "unreadable-judged", "missing-judged", "nothing-judged")
 
 
 def made(tests: str, coverage: str = "off", **more: Any) -> Any:

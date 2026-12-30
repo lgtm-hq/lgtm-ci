@@ -89,9 +89,9 @@ def collect(records: Sequence[Record]) -> Jobs:
 def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Record:
     """Add the shards of one test run up to one record.
 
-    Joining never makes a run better. The worst state and the first exit code that
-    is not 0 win, and a 0, "met" or "measured" needs the word of every shard: with
-    one shard missing or silent it is unknown.
+    What one shard does not know, the whole does not know: a 0, "met", "measured",
+    a time or a plan needs the word of every shard. What is known to be bad stays:
+    the worst state and the first exit code that is not 0 win.
 
     Args:
         records: The records of the shards, all attempts.
@@ -123,15 +123,16 @@ def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Recor
         name: _same_tool(name, parts, notes)
         for name in ("tool", "runtime", "package_manager")
     }
+    tests = _tests(jobs)
     whole = replace(
         first,
         **tools,
-        run=_run(parts),
+        run=_run(jobs),
         leg=Leg(leg_id=leg.group_name, key=leg.key) if leg.group_name else None,
-        timing=None if jobs.missing else _timing(parts),
+        timing=None if tests.reason else _timing(parts),
         exit_code=_exit_code(jobs),
         failed_step=next((p.failed_step for p in parts if p.failed_step), None),
-        tests=_tests(jobs),
+        tests=tests,
         coverage=_coverage(jobs, coverage),
         artifacts=tuple(item for part in parts for item in part.artifacts),
         disagreements=tuple(notes),
@@ -215,7 +216,7 @@ def _tests(jobs: Jobs) -> Tests:
         state = TestsState.PARTIAL
         if states <= {TestsState.MISSING, TestsState.UNREADABLE}:
             state = max(states, key=[TestsState.MISSING, TestsState.UNREADABLE].index)
-    plans = [] if jobs.missing else [part.plan for part in tests if part.plan]
+    plans = [part.plan for part in tests if part.plan]
     counts = _add(counted, whole=reason is None) if counted else None
     choice = _one(
         "flaky-tests",
@@ -226,7 +227,7 @@ def _tests(jobs: Jobs) -> Tests:
         verdict = judge_flaky(choice, counts.flaky if counts else None)
         rule = FlakyRule(choice=choice, verdict=verdict)
     plan = None
-    if plans:
+    if len(plans) == len(tests) and reason is None:
         plan = Plan(
             planned=sum(item.planned for item in plans),
             reported=sum(item.reported for item in plans),
@@ -300,19 +301,25 @@ def _figures(
 ) -> Coverage:
     """Return the figures of the whole run, or the worst reason for having none."""
     states = {part.state for part in parts.values()}
+    given = merged.state if merged else CoverageState.NOT_REQUESTED
     fine = {CoverageState.MEASURED, CoverageState.NOTHING_TO_MEASURE}
     if states == {CoverageState.NOT_REQUESTED}:
-        if merged is None:
-            return Coverage(state=CoverageState.NOT_REQUESTED)
+        if given in states:
+            return Coverage(state=given)
         fine = states  # only the merging job was asked for coverage
-    reason = _gaps(jobs, parts, fine)
-    if reason and CoverageState.UNREADABLE in states:
-        return Coverage(state=CoverageState.UNREADABLE, reason=reason)
-    if merged and not reason:
+    reasons = [_gaps(jobs, parts, fine)]
+    if merged and given in (CoverageState.MISSING, CoverageState.UNREADABLE):
+        reasons.append(f"the merged files: {merged.reason}")
+    reason = "; ".join(filter(None, reasons))
+    if reason:
+        unreadable = CoverageState.UNREADABLE in {*states, given}
+        state = CoverageState.UNREADABLE if unreadable else CoverageState.MISSING
+        return Coverage(state=state, reason=bounded(reason)[0])
+    if merged and (given is CoverageState.MEASURED or fine is states):
         return merged
-    if states == {CoverageState.NOTHING_TO_MEASURE} and not reason:
+    if states == {CoverageState.NOTHING_TO_MEASURE}:
         return Coverage(state=CoverageState.NOTHING_TO_MEASURE)
-    reason = reason or "The coverage files of the shards were not merged"
+    reason = "The coverage files of the shards were not merged"
     return Coverage(state=CoverageState.MISSING, reason=reason)
 
 
@@ -344,12 +351,12 @@ def _same_tool(name: str, parts: Sequence[Record], notes: list[Any]) -> Tool | N
     return Tool(name=names.pop()) if len(names) == 1 else None
 
 
-def _run(parts: Sequence[Record]) -> Run | None:
+def _run(jobs: Jobs) -> Run | None:
     """Return the run with its latest attempt; the link of one shard is not its."""
-    latest = max(parts, key=_attempt).run
-    if latest is None or len(parts) == 1:
+    latest = max(jobs.records, key=_attempt).run
+    if latest is None or len(jobs.records) + len(jobs.missing) == 1:
         return latest
-    commits = {part.run.tested_commit for part in parts if part.run}
+    commits = {part.run.tested_commit for part in jobs.records if part.run}
     commit = latest.tested_commit if len(commits) == 1 else None
     return replace(latest, job_url=None, tested_commit=commit)
 
