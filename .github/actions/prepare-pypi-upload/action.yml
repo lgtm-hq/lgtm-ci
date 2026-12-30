@@ -110,6 +110,22 @@ outputs:
 runs:
   using: "composite"
   steps:
+    # lgtm-ci-server-stop:begin
+    # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+    - name: Stop on GitHub Enterprise Server
+      id: server-stop
+      shell: bash
+      env:
+        SERVER_LACKS: >-
+          This action does not run on GitHub Enterprise Server. It uses
+          actions/upload-artifact and actions/download-artifact v4 and later, which no
+          server version up to 3.23 has
+          (https://github.com/actions/upload-artifact#ghes-support); artifact
+          attestations, which no server version up to 3.23 has
+          (https://github.com/actions/attest#readme). Read more: docs/catalog.md,
+          Platforms, in the repository of this action.
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/bootstrap/stop-on-enterprise-server.sh"
+    # lgtm-ci-server-stop:end
     # The runner has already downloaded this action's whole repository at the
     # pinned ref. Its .github/actions, scripts and schemas are copied from
     # there into .lgtm-ci-tooling in the workspace, so no repository is named

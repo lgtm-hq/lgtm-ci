@@ -17,7 +17,9 @@ Do **not** use `lgtm-hq/lgtm-ci/.github/actions/...@\${{ }}` in `steps[*].uses` 
 GitHub does not allow expressions in action `@ref` segments
 ([runner#895](https://github.com/actions/runner/issues/895)).
 
-Most reusable workflows call step-security directly as the first step, then use
+Most reusable workflows call step-security directly as the first step (after
+the [Enterprise Server stop](../governance.md#platforms), where there is one;
+harden-runner's `pre` hook has installed the agent before either), then use
 the shared `checkout-and-harden` composite (#379) to check out tooling:
 
 ```yaml

@@ -372,7 +372,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     workflows_dir = Path(os.environ.get("WORKFLOWS_DIR") or DEFAULT_WORKFLOWS_DIR)
     examples_dir = Path(os.environ.get("EXAMPLES_DIR") or DEFAULT_EXAMPLES_DIR)
-    return sync([workflows_dir, examples_dir], check=args.check)
+    # Imported here: it needs PyYAML, which importers of this module may lack.
+    sys.path.insert(0, str(ROOT / "scripts" / "ci" / "catalog"))
+    import server_stop  # pylint: disable=import-outside-toplevel
+
+    # First: it writes whole steps, each with a copy of its inline block (#2102).
+    stop = generated_body(server_stop.BLOCK)
+    stale = server_stop.sync(ROOT, workflows_dir, stop, check=args.check)
+    return sync([workflows_dir, examples_dir], check=args.check) or stale
 
 
 if __name__ == "__main__":

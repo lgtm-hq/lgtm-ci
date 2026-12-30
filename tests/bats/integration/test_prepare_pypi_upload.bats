@@ -139,16 +139,20 @@ YAML
 }
 
 @test "prepare-pypi-upload: every script step runs from the staged SCRIPTS_DIR" {
-	# Shape, not count: the first run: step stages the tooling through the
-	# action's own path, and every later one runs a script of the staged tree.
+	# Shape, not count: after the Enterprise Server stop (#2102) a run: step
+	# stages the tooling through the action's own path, and every later one
+	# runs a script of the staged tree.
 	local action="${PROJECT_ROOT}/.github/actions/prepare-pypi-upload/action.yml"
 	local stage='bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"'
+	local stop='bash "$GITHUB_ACTION_PATH/../../../scripts/ci/bootstrap/stop-on-enterprise-server.sh"'
 	local entry value index=0 staged_scripts=0
 
 	while IFS= read -r entry; do
 		value="${entry#*:}"
 		if [[ "$index" -eq 0 ]]; then
-			[[ "$value" == "$stage" ]] || fail "first run: step is not the staging step: ${entry}"
+			[[ "$value" == "$stop" ]] || fail "first run: step is not the server stop: ${entry}"
+		elif [[ "$index" -eq 1 ]]; then
+			[[ "$value" == "$stage" ]] || fail "second run: step is not the staging step: ${entry}"
 		elif [[ "$value" =~ ^\"\$SCRIPTS_DIR/ci/actions/[a-z-]+\.sh\"$ ]]; then
 			staged_scripts=$((staged_scripts + 1))
 		else
@@ -172,7 +176,7 @@ YAML
 	cp -R "${PROJECT_ROOT}/scripts" "${root}/scripts"
 
 	local command
-	command="$(_run_values "$action_yml" | head -n 1)"
+	command="$(_run_values "$action_yml" | sed -n 2p)"
 	command="${command#*:}"
 	[[ "$command" == *stage-action-tooling.sh* ]]
 

@@ -41,7 +41,7 @@ uv sync --extra dev --extra test
 
   | Generated output                                                                | Check                                                              |
   | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-  | Inline blocks ([inline-shell.md](docs/inline-shell.md))                         | `uv run python scripts/ci/bootstrap/sync_inline_blocks.py --check` |
+  | Inline blocks and server stops ([inline-shell.md](docs/inline-shell.md))        | `uv run python scripts/ci/bootstrap/sync_inline_blocks.py --check` |
   | Egress presets in workflows                                                     | `bash scripts/ci/egress/sync-workflow-presets.sh --check`          |
   | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`) | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |

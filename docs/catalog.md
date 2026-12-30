@@ -55,9 +55,10 @@ Enterprise Cloud account on github.com or a tenant with data residency
 (`*.ghe.com`). `yes`: built for the setup and uses nothing it lacks; the tier
 says how well it is proven. `untested`: no run there is recorded; an entry
 also stays here when it uses something Enterprise Server lacks only in some
-runs, or when the effect on a server is not proven. `no`: it does not do
-its work there: a run fails, or ends green without it. The **On Enterprise
-Server** line of an entry names what it needs, with the source.
+runs, or when the effect on a server is not proven. `no`: it cannot do its
+work there. On Enterprise Server it stops in its first step and says what is
+missing ([what happens on a server](governance.md#platforms)). The **On
+Enterprise Server** line of an entry names what it needs, with the source.
 
 | Platform | `yes` | `untested` | `no` |
 | -------- | ----- | ---------- | ---- |

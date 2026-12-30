@@ -234,6 +234,37 @@ jobs:
       # lgtm-ci-inline:end tooling-app-flags
 
     steps:
+      # lgtm-ci-server-stop:begin
+      # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+      - name: Stop on GitHub Enterprise Server
+        id: server-stop
+        shell: bash
+        env:
+          SERVER_LACKS: >-
+            This workflow does not run on GitHub Enterprise Server. It uses
+            actions/upload-pages-artifact v3 and later, which no server version up to 3.23
+            has
+            (https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml);
+            actions/deploy-pages v4 and later, which no server version up to 3.23 has
+            (https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js).
+            Read more: docs/catalog.md, Platforms, in the repository of this workflow.
+        run: |
+          # lgtm-ci-inline:begin stop-on-enterprise-server
+          # Generated from scripts/ci/bootstrap/stop-on-enterprise-server.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it is
+          # the first step, before any checkout.
+          # github.com and Enterprise Cloud (*.ghe.com) pass. So does an empty address,
+          # which says nothing: the runner of a server always sets its own.
+          server="${GITHUB_SERVER_URL:-}"
+          case "${server%/}" in
+            "" | https://github.com | https://*.ghe.com) ;;
+            *)
+              echo "::error title=Not available on GitHub Enterprise Server::${SERVER_LACKS//%/%25}"
+              exit 1
+              ;;
+          esac
+          # lgtm-ci-inline:end stop-on-enterprise-server
+      # lgtm-ci-server-stop:end
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # Pinned to SHA for supply chain security

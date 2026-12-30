@@ -320,6 +320,35 @@ jobs:
       # lgtm-ci-inline:end tooling-app-flags
 
     steps:
+      # lgtm-ci-server-stop:begin
+      # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+      - name: Stop on GitHub Enterprise Server
+        id: server-stop
+        shell: bash
+        env:
+          SERVER_LACKS: >-
+            This workflow does not run on GitHub Enterprise Server. It uses
+            actions/upload-artifact and actions/download-artifact v4 and later, which no
+            server version up to 3.23 has
+            (https://github.com/actions/upload-artifact#ghes-support). Read more:
+            docs/catalog.md, Platforms, in the repository of this workflow.
+        run: |
+          # lgtm-ci-inline:begin stop-on-enterprise-server
+          # Generated from scripts/ci/bootstrap/stop-on-enterprise-server.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it is
+          # the first step, before any checkout.
+          # github.com and Enterprise Cloud (*.ghe.com) pass. So does an empty address,
+          # which says nothing: the runner of a server always sets its own.
+          server="${GITHUB_SERVER_URL:-}"
+          case "${server%/}" in
+            "" | https://github.com | https://*.ghe.com) ;;
+            *)
+              echo "::error title=Not available on GitHub Enterprise Server::${SERVER_LACKS//%/%25}"
+              exit 1
+              ;;
+          esac
+          # lgtm-ci-inline:end stop-on-enterprise-server
+      # lgtm-ci-server-stop:end
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
         # Pinned to SHA for supply chain security
@@ -902,7 +931,7 @@ jobs:
       # (results.v1, #1080); every tests-* output is read back from it.
       - name: Parse results
         id: parse
-        if: always()
+        if: always() && steps.server-stop.outcome != 'failure'
         shell: bash
         env:
           STEP: parse
@@ -912,7 +941,7 @@ jobs:
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-playwright-tests.sh
       - name: Generate summary
-        if: always()
+        if: always() && steps.server-stop.outcome != 'failure'
         shell: bash
         env:
           STEP: summary
@@ -940,7 +969,7 @@ jobs:
           overwrite: true
       - name: Evaluate report upload gate
         id: upload-gate
-        if: always()
+        if: always() && steps.server-stop.outcome != 'failure'
         shell: bash
         env:
           STEP: upload-gate
@@ -1093,8 +1122,10 @@ jobs:
 
   publish-test-summary:
     needs: test
+    # Not on Enterprise Server: the jobs above stopped, nothing to report (#2102).
     if: >-
       always()
+      && (github.server_url == 'https://github.com' || endsWith(github.server_url, '.ghe.com'))
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
       && inputs.publish-test-summary

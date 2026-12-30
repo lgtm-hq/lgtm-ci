@@ -42,6 +42,8 @@ HARDENING_STEPS = (
     "Verify harden-runner agent",
     "Fail on unknown egress-preset",
 )
+# First in a job that waits for no other (#2102): reads no input, no checkout.
+STOP_STEP = "Stop on GitHub Enterprise Server"
 RUNNER_FILES = (
     "GITHUB_OUTPUT",
     "GITHUB_ENV",
@@ -97,7 +99,7 @@ def placement(workflow: dict[str, Any]) -> list[str]:
     """Check that each job judges the trigger before anything else it could.
 
     The step must be unconditional, able to fail the job, and preceded only
-    by the hardening steps; in particular no checkout and no caller input
+    by the server stop and the hardening steps; no checkout and no caller input
     runs before it.
 
     Args:
@@ -120,7 +122,8 @@ def placement(workflow: dict[str, Any]) -> list[str]:
         if step.get("shell") != "bash":
             raise SystemExit(f"{job_id}: the trigger check must run under bash")
         before = [str(earlier.get("name")) for earlier in steps[:index]]
-        if tuple(before) != HARDENING_STEPS:
+        first = [] if job.get("needs") else [STOP_STEP]
+        if before != [*first, *HARDENING_STEPS]:
             raise SystemExit(f"{job_id}: steps before the trigger check: {before}")
         after = steps[index + 1 :]
         checkouts = [
@@ -131,7 +134,7 @@ def placement(workflow: dict[str, Any]) -> list[str]:
         if not checkouts:
             raise SystemExit(f"{job_id}: no checkout follows the trigger check")
         lines.append(
-            f"{job_id}: trigger check after {len(before)} hardening steps,"
+            f"{job_id}: trigger check after {len(HARDENING_STEPS)} hardening steps,"
             f" before {len(after)} steps, first checkout '{checkouts[0]}'",
         )
     return lines
