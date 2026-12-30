@@ -3,5 +3,6 @@
   "exit_code": 0,
   "tests": { "passed": 2, "total": 2 },
   "duration": true,
-  "coverage": { "lines": [6, 8] }
+  "coverage": { "lines": [6, 8], "functions": [2, 3] },
+  "note": "Only coverage.lcov counts functions (FNF, FNH); in project/sample_calc.py add and divide are called and unused is not."
 }

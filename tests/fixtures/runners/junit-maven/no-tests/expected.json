@@ -2,6 +2,6 @@
   "terminal": ["Skipping JaCoCo execution due to missing execution data file.", "BUILD SUCCESS"],
   "exit_code": 0,
   "tests": { "total": 0 },
-  "duration": true,
-  "note": "With failIfNoSpecifiedTests=false Maven succeeds without running a test and writes no result file."
+  "duration": false,
+  "note": "With failIfNoSpecifiedTests=false Maven succeeds without running a test and writes no result file. The total time in the terminal is that of the build."
 }

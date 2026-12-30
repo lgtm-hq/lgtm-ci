@@ -1,5 +1,13 @@
 {
   "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
   "command": ".venv/bin/python -m pytest tests/test_mixed.py $REPORTS $COVERAGE --cov-branch",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "coverage.json": "f39a80200d86942536b4f56e684ff6f7d066d1e83b98df2a7ee1793cc069894f",
+    "coverage.lcov": "e2dcb800d6afe501b2b1f87cb6d8c87f4f5e1ad9a38256959e8d6fa58c77581a",
+    "coverage.xml": "4a31328d7de3d455e2cf5d3cbbab3ac2f42d5961b9ad42094dc8e51fe4751db3",
+    "junit.xml": "65c4f3d350b90f356c20e324719eaf3c84ebdd5c557331a3380afcf07ba1b3ba",
+    "pytest-report.json": "f8a07a83cddc41a73df7af02681c408c4782b114cdfdd26c2b8ec788f23d1211",
+    "terminal.txt": "8e25e4c6714f4ef87f54b0a4abbbe22600792167b752374d78a66b93c64c9d56"
+  }
 }

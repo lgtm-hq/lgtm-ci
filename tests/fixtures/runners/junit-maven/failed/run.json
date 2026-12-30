@@ -1,5 +1,9 @@
 {
   "versions": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)\nMaven home: /usr/share/maven\nJava version: 21.0.13.1",
   "command": "run_mvn -Dtest=MixedTest",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "TEST-sample.MixedTest.xml": "d38f7ac1b49ae05e3babc6c2bbefd7748cfb123d715d5b793ce48f140fc94a52",
+    "terminal.txt": "f0b9e28d8515884d8329b9947191e9ef86dc6c3b45faef8b23878b91b0dec1fc"
+  }
 }

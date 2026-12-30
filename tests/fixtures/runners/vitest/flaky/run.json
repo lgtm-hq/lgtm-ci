@@ -1,5 +1,10 @@
 {
   "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
   "command": "npx vitest run tests/flaky.test.js $REPORTS",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "ffbd470d0adabd541c20c647460486de47042fd1cb70cc7550e8b35a63594791",
+    "terminal.txt": "a6b8dbcbcf21d0c0c909397bab547bd5c01f93fa47278a104aa1c31fd7334429",
+    "vitest-report.json": "667c39d1ed0d7d8f4ca721bcaabf1a3c5943f033565bf743cebbeeb912e63bdc"
+  }
 }

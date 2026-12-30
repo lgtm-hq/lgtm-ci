@@ -27,6 +27,9 @@ READER_PATH = "scripts/ci/lib/testing/junit_reader.py"
 FIXTURES = PROJECT_ROOT / "tests/fixtures"
 JUNIT = FIXTURES / "junit"
 HOSTILE = JUNIT / "reader"
+#: Folders of tests/fixtures that need no verdict here: each has a truth written by
+#: hand and tests of its own (runners: test_runner_fixtures.py, #2123).
+OWN_TRUTH = ("runners",)
 #: The reason of the hostile pytest fixture, as pytest wrote it.
 HOSTILE_REASON = " ".join(
     [
@@ -429,11 +432,13 @@ def _attribute_reader_counts(path: Path) -> dict[str, int]:
 
 
 def test_every_junit_fixture_has_a_verdict() -> None:
-    """A new JUnit fixture outside the hostile set must be added to the table."""
+    """A new JUnit fixture without a truth of its own must be added to the table."""
     found = {
         str(path.relative_to(FIXTURES))
         for path in FIXTURES.rglob("*.xml")
-        if b"<testsuite" in path.read_bytes() and path.parent != HOSTILE
+        if b"<testsuite" in path.read_bytes()
+        and path.parent != HOSTILE
+        and path.relative_to(FIXTURES).parts[0] not in OWN_TRUTH
     }
     listed = {key for key in FIXTURE_VERDICTS if not key.startswith("junit/reader/")}
     assert_that(found).is_equal_to(listed)

@@ -1,5 +1,9 @@
 {
   "versions": "bun 1.4.4",
   "command": "bun test ./tests/mixed.test.js $REPORTS",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "0ff3a6ef28905d5bb1482df391c2df6a9c0a4a318d650791ececd7062b04d59f",
+    "terminal.txt": "65b0de41255c3ee99b58f8eecfb1886383e5f22b79c916fbc39e53aaaf069e3a"
+  }
 }

@@ -1,5 +1,10 @@
 {
   "versions": "go version go1.27.4 linux/arm64\ngotestsum version v1.13.0",
   "command": "run_go -- -run TestNone ./...",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "go-test.json": "9af4aae0437d822575a5db6e27034592e7b66e34a093a3784e5ea1e43078da12",
+    "junit.xml": "1ef5525b480e6dd0f0fdd2ddb6aedb22aecb2718271d682a23697734596ad1e3",
+    "terminal.txt": "e112bf5abed91a1604b9afbe506b5d533b85cbe0309fedb72809c4beafbbe545"
+  }
 }
