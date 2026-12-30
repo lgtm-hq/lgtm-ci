@@ -36,12 +36,12 @@ def test_every_name_goes_out_and_into_the_plan(
     order: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A dropped name would be a check that silently never ran."""
-    names = [*order.read_durations(), "new.yml"]
+    names = [*order.read_durations(), "new.yml", " two words.yml"]
     plan = tmp_path / "plan.json"
 
     code = order.main([str(plan), "canary/x"], [f"{name}\n" for name in names])
 
-    printed = capsys.readouterr().out.split()
+    printed = capsys.readouterr().out.splitlines()
     written = json.loads(plan.read_text(encoding="utf-8"))
     assert_that(code).is_equal_to(0)
     assert_that(sorted(printed)).is_equal_to(sorted(names))
@@ -62,6 +62,20 @@ def test_malformed_record_is_refused(
 
     with pytest.raises(ValueError):
         order.read_durations(path)
+
+
+def test_release_workflows_stay_in_front_in_their_order(
+    order: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """They share one lane, and the plan has to name them too."""
+    plan = tmp_path / "plan.json"
+
+    order.main([str(plan), "canary/x", "z-release.yml", "a-release.yml"], ["new.yml"])
+
+    expected = ["z-release.yml", "a-release.yml", "new.yml"]
+    assert_that(capsys.readouterr().out.splitlines()).is_equal_to(expected)
+    written = json.loads(plan.read_text(encoding="utf-8"))
+    assert_that(written["workflows"]).is_equal_to(expected)
 
 
 def test_unwritable_plan_fails(order: ModuleType, tmp_path: Path) -> None:

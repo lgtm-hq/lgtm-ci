@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Put the canary's fixture workflows in the order to send them: longest first (#2080).
 
-Usage: dispatch_order.py PLAN BRANCH < names > ordered names
+Usage: dispatch_order.py PLAN BRANCH [FIRST ...] < names > ordered names
 
 The canary ends with its last workflow, so a long one must not start late.
 ``durations.json`` holds the seconds each workflow took from its dispatch to
 its last job, the median of ten canaries. A workflow without a record
 goes first: it may be a long one. The order changes nothing else, and every
-name that comes in goes out.
+name that comes in goes out. The FIRST names, the manual release workflows, stay
+in front in the order given.
 
 PLAN receives the branch and the names, for reports after the run. A missing or
 malformed record fails: the canary then stops before it sends anything.
@@ -47,11 +48,10 @@ def longest_first(names: Iterable[str], seconds: Mapping[str, int]) -> list[str]
 def main(argv: list[str], names: Iterable[str]) -> int:
     """Write the plan and print the names in order."""
     try:
-        plan, branch = argv
-        ordered = longest_first(
-            [name for line in names if (name := line.strip())],
-            read_durations(),
-        )
+        plan, branch, *first = argv
+        # Only the line end goes: a blank is part of a file name.
+        rest = [name for line in names if (name := line.rstrip("\r\n"))]
+        ordered = [*first, *longest_first(rest, read_durations())]
         Path(plan).write_text(
             json.dumps({"branch": branch, "workflows": ordered}),
             encoding="utf-8",

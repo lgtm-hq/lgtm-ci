@@ -139,6 +139,8 @@
 #   CANARY_STATE_DIR         owned-ref journal shared with the always-run cleanup step
 #   CANARY_CLEANUP_POLL_SECONDS  cancellation settle interval, default 5
 #   CANARY_POLL_SECONDS      poll interval, default 10
+#   CANARY_JOB_LOOK_SECONDS  least time between two job lookups of a run that
+#                            has not started, default 30
 #   CANARY_SINCE_SLACK_SECONDS  clock slack subtracted from the run-list
 #                            `created>=` filter, default 120
 #   CANARY_WRITE_RETRY_SECONDS  pause before the single retry of a failed write, default 10
@@ -1126,8 +1128,6 @@ main() {
 			to_dispatch+=("$file")
 		fi
 	done
-	ordered="$(printf '%s\n' "${to_dispatch[@]}" | python3 -I "$SCRIPT_DIR/../canary/dispatch_order.py" "$CANARY_STATE_DIR/plan.json" "$CANARY_BRANCH")" || die "cannot order the fixture workflows; refusing to dispatch"
-	[[ -z "$ordered" ]] || mapfile -t to_dispatch <<<"$ordered"
 	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
 		for file in "${CANARY_RELEASE_FILES[@]}"; do
 			case "${ref_state[$file]:-}" in
@@ -1135,10 +1135,12 @@ main() {
 			"") extra_rows+=("$(printf '%s\tnot_dispatchable\t\t' "$file")") ;;
 			esac
 		done
-		# Give the first release a slot immediately. Its successors share
-		# the same queue deadline, alongside the ordinary gates.
-		to_dispatch=("${releases[@]}" "${to_dispatch[@]}")
 	fi
+	# The releases come first, in their own order: the first one gets a slot
+	# immediately, and its successors share the same queue deadline, alongside
+	# the ordinary gates.
+	ordered="$(printf '%s\n' "${to_dispatch[@]}" | python3 -I "$SCRIPT_DIR/../canary/dispatch_order.py" "$CANARY_STATE_DIR/plan.json" "$CANARY_BRANCH" "${releases[@]}")" || die "cannot order the fixture workflows; refusing to dispatch"
+	[[ -z "$ordered" ]] || mapfile -t to_dispatch <<<"$ordered"
 	if ((${#to_dispatch[@]} == 0)); then
 		github_annotation "::warning title=external canary::no fixture workflow was dispatched against ${sha}; nothing was exercised"
 		_write_summary "> ⚠️ No fixture workflow was dispatched against this candidate (see the not_applicable rows); nothing was exercised."

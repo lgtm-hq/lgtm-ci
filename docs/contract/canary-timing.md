@@ -16,19 +16,37 @@ before it sends anything.
 ## Limits
 
 Ten workflows are in flight at once (`CANARY_MAX_IN_FLIGHT`), with a look every
-10 seconds (`CANARY_POLL_SECONDS`). Evidence of 30 December 2026:
+10 seconds (`CANARY_POLL_SECONDS`). A run that has not started is asked for its
+jobs at most every 30 seconds (`CANARY_JOB_LOOK_SECONDS`), and at every look once
+the queue deadline is reached. A lookup that fails counts only when the next one
+fails too. Evidence of 30 December 2026:
 
 - **Runners.** The fixture is a public repository of a personal account. The
   smallest [GitHub plan](https://docs.github.com/en/actions/reference/limits)
   runs 20 standard jobs at once, for all repositories of the account. Ten real
-  canaries were replayed against 20 runners. With ten in flight, one canary uses
-  at most 20 and no job waits. With two canaries at once a job waits at most 50
-  seconds for a runner, with four at once 2:15. The queue budget is 25 minutes.
-  A higher limit would make jobs wait even with one canary.
+  canaries were replayed against 20 runners. The probes start further runs and
+  delete them when they pass, so the jobs of those were added by estimate.
+
+  | Canaries at once | Most jobs wanted | Longest wait of a job |
+  | ---------------- | ---------------- | --------------------- |
+  | 1                | 23 to 26         | 31 seconds            |
+  | 2                | 41 to 46         | 85 seconds            |
+  | 4                | 76 to 82         | 3:38                  |
+
+  The queue budget is 25 minutes, so a wait costs time and never a verdict. With the
+  Windows SDK in the cache, ten in flight take about 9 minutes and eight about 11.
+
 - **API.** The fixture token has
   [5,000 requests an hour](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
-  shared by all canaries. By count of the calls in the script, one canary makes
-  about 350. A minute has at most about 120 of the 900 points GitHub allows.
+  shared by all canaries, and 900 points a minute (a read is 1, a write 5). By
+  count of the calls in the script:
+
+  | Case                                      | Requests per canary | Points per minute          |
+  | ----------------------------------------- | ------------------- | -------------------------- |
+  | Calm: no retry, no old branch to sweep    | about 230           | about 125 in the first one |
+  | Ten runs wait for a runner for 25 minutes | about 730           | about 26 while they wait   |
+
+  Retries and the sweep of old branches come on top, together up to about 200.
 
 <!-- End guidance -->
 
