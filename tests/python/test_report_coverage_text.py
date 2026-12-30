@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: MIT
+"""Rare and broken coverage files in text: LCOV and Go's cover profile (#2123).
+
+The real files are in ``test_report_coverage_readers.py``. Here are the shapes
+no sample run writes, made up and small: empty, cut off, foreign and
+contradictory files, a total of 0, and how shards are merged by their paths.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+
+import pytest
+import report_coverage as sample
+from assertpy import assert_that
+
+lines, END = sample.lines, "end_of_record"
+#: One LCOV record: a function with a comma in its name and an end line.
+RECORD = ("SF:a.c", "FN:1,3,f(int, int)", "FNDA:2,f(int, int)", "FN:5,g", "FNDA:0,g")
+UNREADABLE = [
+    ("", "the file is empty"),
+    (" \n\t", "the file is empty"),
+    ("3 passed in 0.1s", "no coverage report: the formats are LCOV"),
+    ("[1, 2]", "no coverage report: the formats are LCOV"),
+    (lines("SF:a.c", "DA:1,1"), "cut off: its last record has no end_of_record"),
+    (lines("TN:"), "no record of a source file (SF:)"),
+    (lines("SF:a.c", "SF:b.c"), "line 2: a record starts inside another one"),
+    (lines("SF:a.c", "DA:1,many"), "line 2: DA is not a whole number"),
+    (lines("SF:a.c", "DA:1"), "line 2: DA:1 has too few fields"),
+    (
+        lines("SF:a.c", "DA:1,1", "LF:2", "LH:1", END),
+        "line 5: a.c: the record counts 1 of 2 lines and holds 1 of 1",
+    ),
+    (lines("SF:a.c", "LF:2", END), "line 3: a.c: half a count of lines"),
+    (lines("SF:a.c", "LF:1", "LH:2", END), "lines: 2 covered of 1"),
+    (lines("mode: set", "a.go:1.1,2.2 1"), "line 2 is no block of a cover profile"),
+    (
+        lines("mode: set", "a.go:1.1,2.2 1 1", "a.go:1.1,2.2 2 1"),
+        "line 3 gives a block another size than before",
+    ),
+    (lines("mode: maybe"), "a cover profile starts with mode: set, count or atomic"),
+]
+NOTHING = [
+    (lines("SF:a.c", END), "lcov"),
+    (lines("SF:a.c", "LF:0", "LH:0", END), "lcov"),
+    (lines("mode: atomic"), "go-cover"),
+]
+COUNTED: list[tuple[str, sample.Figures]] = [
+    # The function g never ran; f's name holds a comma.
+    (lines(*RECORD, END), {"functions": (1, 2, None)}),
+    # A branch that never ran is "-"; a line named twice is one line.
+    (
+        lines(*RECORD, "DA:2,3", "DA:2,0", "BRDA:2,0,a,b,-", "BRDA:2,0,1,4", END),
+        {"lines": (1, 1, None), "branches": (1, 2, None), "functions": (1, 2, None)},
+    ),
+    # The same source file in two records is one file.
+    (
+        lines("SF:a.c", "DA:1,0", END, "SF:a.c", "DA:1,2", "DA:2,0", END),
+        {"lines": (1, 2, None)},
+    ),
+    # A record that only counts is kept beside one that names its lines.
+    (
+        lines("SF:a.c", "LF:4", "LH:1", END, "SF:b.c", "DA:1,1", END),
+        {"lines": (2, 5, None)},
+    ),
+    # A block named twice is the same statements; a second profile may follow.
+    (
+        lines(
+            *("mode: count", "a.go:1.1,2.2 3 0", "a.go:1.1,2.2 3 7"),
+            *("mode: count", "b.go:1.1,2.2 1 0"),
+        ),
+        {"statements": (3, 4, None)},
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "reason"), UNREADABLE)
+def test_a_text_file_that_cannot_be_trusted_gives_a_reason_and_no_number(
+    text: str, reason: str
+) -> None:
+    """Empty, cut off, foreign and contradictory files are unreadable, and say why."""
+    sample.refused(text, reason)
+
+
+@pytest.mark.parametrize(("text", "form"), NOTHING)
+def test_a_text_file_of_no_code_is_nothing_to_measure(text: str, form: str) -> None:
+    """A report without a line or a statement says so, and gives no percentage."""
+    sample.nothing(text, form)
+
+
+@pytest.mark.parametrize(("text", "expected"), COUNTED)
+def test_lcov_and_go_are_counted_as_they_define_themselves(
+    text: str, expected: sample.Figures
+) -> None:
+    """Every figure is read or counted from what the file says, and nothing else."""
+    sample.counted(text, expected)
+
+
+def _record(source: str, *hits: int) -> str:
+    """Return an LCOV file of one source file with these hits on its lines."""
+    data = [f"DA:{line},{count}" for line, count in enumerate(hits, start=1)]
+    text: str = lines(f"SF:{source}", *data, END)
+    return text
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "root", "merged"),
+    [
+        # Relative paths need no root: the same name is the same file.
+        ("src/a.c", "src/a.c", None, (2, 2)),
+        ("src/a.c", "./src//a.c", None, (2, 2)),
+        ("src/a.c", "src/b.c", None, (2, 4)),
+        # Below the root, two shards name a file alike wherever each of them ran.
+        ("/w/src/a.c", "/w/src/a.c", "/w", (2, 2)),
+        ("/w/src/a.c", "/w/src/b.c", "/w/", (2, 4)),
+        ("/w/src/a.c", "src/a.c", "/w", (2, 2)),
+        ("C:\\w\\src\\a.c", "C:\\w\\src\\a.c", "C:\\w", (2, 2)),
+        # The same absolute path in every shard is the same file.
+        ("/w/src/a.c", "/w/src/a.c", None, (2, 2)),
+        ("/opt/lib/a.c", "/opt/lib/a.c", "/w", (2, 2)),
+    ],
+)
+def test_shards_are_merged_by_the_path_of_each_source_file(
+    first: str, second: str, root: str | None, merged: tuple[int, int]
+) -> None:
+    """One shard covers line 1 and the other line 2; a file is never counted twice."""
+    coverage = sample.shards(_record(first, 1, 0), _record(second, 0, 1), root=root)
+    assert_that(coverage.reason).is_none()
+    assert_that(sample.figures(coverage)).is_equal_to({"lines": (*merged, None)})
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "root", "odd", "named"),
+    [
+        # Two machines, two names for one file: adding them would count it twice.
+        ("/r1/src/a.c", "/r2/src/a.c", None, "2 absolute paths", "/r1/src/a.c"),
+        ("/r1/src/a.c", "/r2/src/a.c", "/r1", "1 absolute path", "/r2/src/a.c"),
+        # Without the root nobody can tell two files from one file named twice.
+        ("/w/src/a.c", "/w/src/b.c", None, "2 absolute paths", "/w/src/a.c"),
+        ("C:\\w\\a.c", "D:\\w\\a.c", None, "2 absolute paths", "C:/w/a.c"),
+    ],
+)
+def test_shards_that_name_absolute_paths_differently_are_refused(
+    first: str, second: str, root: str | None, odd: str, named: str
+) -> None:
+    """An absolute path that is not in every shard gives a reason and no sum."""
+    coverage = sample.shards(_record(first, 1, 0), _record(second, 0, 1), root=root)
+    assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(coverage.metrics).is_none()
+    assert_that(coverage.reason).is_equal_to(
+        f"2 files: 2 lcov files cannot be merged: {odd} not named by every file, "
+        f"such as {named}, so one source file could count twice. Hand in the "
+        "workspace of the job, so that paths can be compared."
+    )
+
+
+def test_a_file_over_a_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The size limit of the test readers holds, and so does one for the units."""
+    monkeypatch.setattr(sample.coverage_read, "MAX_JSON_BYTES", 8)
+    sample.refused("mode: set\n", "larger than 8 bytes")
+    monkeypatch.undo()
+    units = import_module("report.readers.coverage_units")
+    monkeypatch.setattr(units, "MAX_UNITS", 1)
+    sample.refused(
+        lines("mode: set", "a.go:1.1,2.2 2 1"), "more than 1 lines, branches"
+    )

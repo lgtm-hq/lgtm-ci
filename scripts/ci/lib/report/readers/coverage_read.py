@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: MIT
+"""Readers of coverage: from a tool's own file to the record's coverage (#2123).
+
+The format is told from the content of a file, never from its name:
+
+- text that starts with ``TN:`` or ``SF:`` is an LCOV tracefile, with ``mode:``
+  Go's cover profile.
+
+Anything else is unreadable and gives no number. So does a file that is not of
+the format the caller named: a name is a promise, and a broken one is said.
+
+Several files are the shards of one run. They are merged unit by unit
+(``coverage_units``), never by adding their totals. No workflow uses the readers
+yet.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from ..declare import CoverageState, Word, bounded
+from ..measured import Coverage
+from . import coverage_go, coverage_lcov
+from .coverage_units import Held, coverage
+from .values import MAX_JSON_BYTES, Unreadable
+
+FORMATS = "LCOV and Go's cover profile"
+
+
+class Format(Word):
+    """The formats that can be read."""
+
+    LCOV = "lcov"
+    GO = "go-cover"
+
+
+def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
+    """Tell the format of a file from its content.
+
+    Args:
+        raw: The content of the file.
+
+    Returns:
+        The format, and the reader that reads this file.
+    """
+    if len(raw) > MAX_JSON_BYTES:
+        raise Unreadable(f"larger than {MAX_JSON_BYTES} bytes")
+    head = raw[:4096].removeprefix(b"\xef\xbb\xbf").lstrip()
+    if not head:
+        raise Unreadable("the file is empty")
+    if head.startswith((b"TN:", b"SF:")):
+        return Format.LCOV, lambda: coverage_lcov.read(raw)
+    if head.startswith(b"mode:"):
+        return Format.GO, lambda: coverage_go.read(raw)
+    raise Unreadable(f"no coverage report: the formats are {FORMATS}")
+
+
+def read(
+    files: Sequence[tuple[str, bytes]],
+    form: Format | None = None,
+    root: str | None = None,
+) -> Coverage:
+    """Read the coverage files of one run.
+
+    Args:
+        files: Name and content of each: one file, or one per shard.
+        form: The format the caller named, when it named one.
+        root: The job's workspace. Paths below it become relative to it, so
+            that the shards of one run name a source file alike.
+
+    Returns:
+        The coverage part of a record. Without a file the state is ``missing``.
+        A file that cannot be trusted makes it ``unreadable``, and the reason
+        names the file; there is no figure then.
+    """
+    if not files:
+        reason = f"There is no {form or 'coverage'} file"
+        return Coverage(state=CoverageState.MISSING, reason=reason)
+    parts, found = [], form
+    for name, raw in files:
+        try:
+            kind, reader = recognise(raw)
+            if found not in (None, kind):
+                raise Unreadable(f"this is a {kind} file, not {found}")
+            found = kind
+            parts.append(reader())
+        except Unreadable as error:
+            return _unreadable(name, error)
+    try:
+        return coverage(parts, str(found), root)
+    except Unreadable as error:
+        several = f"{len(files)} files" if len(files) > 1 else files[0][0]
+        return _unreadable(several, error)
+
+
+def _unreadable(name: str, error: Exception) -> Coverage:
+    """Return coverage that says which file cannot be read, and why."""
+    why = ". ".join(filter(None, (str(error), getattr(error, "cause", ""))))
+    reason = bounded(f"{name}: {why}")[0]
+    return Coverage(state=CoverageState.UNREADABLE, reason=reason)
