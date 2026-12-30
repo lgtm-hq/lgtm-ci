@@ -10,5 +10,5 @@
     }
   ],
   "duration": true,
-  "note": "pytest counts the retried test among its 2 passed; the terminal names it without a line. The line is where the test begins: lineno 12 in pytest-report.json, which counts from 0."
+  "note": "pytest counts the retried test among its 2 passed; the terminal names it without a line. No file holds the line of the failure, so the line is where the test begins: lineno 12 in pytest-report.json, which counts from 0."
 }

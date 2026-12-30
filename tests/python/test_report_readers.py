@@ -81,13 +81,14 @@ def test_named_tests_are_the_truth(path: Path) -> None:
     changes = samples.DIFFERENCES.get(name, ({}, ""))[0]
     if changes.get("flaky") == 0:
         wanted = [item for item in wanted if item not in truth["flaky"]]
-    for item in wanted + truth.get("outside", []):
+    wanted += truth.get("outside", [])
+    lines = samples.LINES.get(name) or [item.get("line") for item in wanted]
+    for item, line in zip(wanted, lines, strict=True):
         title = item["id"].replace("::", " ").split()[-1].rpartition(".")[2]
         found = [test for test in listed if test.id.rstrip().endswith(title)]
         if name.startswith("pytest/import-error"):
             found = listed
         assert_that(found).described_as(item["id"]).is_length(1)
-        line = samples.LINES.get(name, item["line"])
         assert_that(found[0].line).described_as(item["id"]).is_equal_to(line)
         if line is not None:
             own = posixpath.basename(item["file"])

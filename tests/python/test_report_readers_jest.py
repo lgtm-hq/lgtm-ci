@@ -71,3 +71,24 @@ def test_a_report_that_contradicts_itself_is_refused(
     tests = _jest(change).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("made-up: ").contains(reason)
+
+
+def test_a_start_before_1970_is_no_time() -> None:
+    """The time between it and the end of a file would be made up."""
+    timing = _jest(lambda data: data.update(startTime=-5)).timing
+    assert_that(timing).is_none()
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "state"), [(1, "counted"), (0, "partial"), (None, "partial")]
+)
+def test_the_exit_code_explains_a_failure_of_the_tool_itself(
+    exit_code: int | None, state: str
+) -> None:
+    """After a missed threshold every test was counted; Jest ended with 1."""
+    path = samples.FOLDER / "jest-threshold.json"
+    tests = samples.read(path, exit_code=exit_code).tests
+    assert_that(str(tests.state)).is_equal_to(state)
+    assert_that(tests.counts.passed).is_equal_to(1)
+    reason = "the tool reports a failure that the file does not explain"
+    assert_that(tests.reason).is_equal_to(None if exit_code else reason)

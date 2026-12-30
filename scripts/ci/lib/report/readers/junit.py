@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from ..declare import LONG
 from ..model import Timing
 from ..tested import Test
 from .gather import About, Case, Found, Outcome, entry, settle, tool
@@ -58,7 +59,7 @@ from .places import (
     where,
     without_place,
 )
-from .values import agree, first_words, installed, number, suite_words, timing, utc
+from .values import first_words, installed, number, suite_words, timing, utc
 
 XFAILED = ("pytest.xfail", "XFAIL")
 #: Marks whose message is the author's reason; unittest writes the failure there.
@@ -97,12 +98,12 @@ def read(raw: bytes, root: str | None = None) -> Found:
     if checked.unwritten:
         found.unnamed[Outcome.SKIPPED] = checked.unwritten
     _Suite(found, checked, root).add()
-    flakes = [suite.count("flakes") for suite in tree.walk()]
-    if any(value is not None for value in flakes):
-        found.about.retries = True
-        marked = [case for case in found.cases if not case.repeats]
-        flaky = sum(case.outcome is Outcome.FLAKY for case in marked)
-        agree("flakes", sum(value or 0 for value in flakes), flaky)
+    found.about.retries = any("flakes" in suite.attrs for suite in tree.walk())
+    totals = [tree.comments.get(name, "0") for name in ("fail", "cancelled")]
+    for suite in tree.walk():
+        totals += [suite.attrs.get(name, "0") for name in ("failures", "errors")]
+    if any(total.strip(" 0") for total in totals):
+        found.must_show("the totals count a failed test that is not in the file")
     for name, language in RUNTIMES.items():
         versions = {s.properties[name] for s in tree.walk() if name in s.properties}
         if len(versions) == 1 and "" not in versions:
@@ -123,12 +124,16 @@ class _Suite:
         self.groups = {
             case.name[: match.start()]
             for case in checked.suite.cases
-            for match in re.finditer(" > ", case.name)
+            for match in re.finditer(" > ", case.name[:LONG])
         }
 
     def add(self) -> None:
         """Add all of them in the order of the file."""
         inner, tests = iter(self.checked.inner), self.tests()
+        for result in self.checked.suite.loose:
+            if result.kind != SKIPPED:
+                name = self.checked.suite.attrs.get("name")
+                self.found.outside(id=name, message=first_words(result.message))
         for item in self.checked.suite.items:
             if isinstance(item, Suite):
                 _Suite(self.found, next(inner), self.root).add()
@@ -171,6 +176,10 @@ class _Suite:
     def _add(self, test: _Attempts) -> None:
         """Add one test, or what is written like one."""
         case, settled = test.cases[-1], settle(test.read)
+        ended = test.read[-1]
+        if not test.by_name and ended.outcome is not Outcome.PASSED:
+            # The suite counts these as one test, so its last attempt is its end.
+            settled = Case(ended.outcome, settled.test)
         if test.by_name:
             settled = replace(settled, repeats=tuple(test.read))
         reading = self.checked.reading
@@ -191,7 +200,8 @@ class _Suite:
 
     def _is_outside(self, case: TestCase) -> bool:
         """Tell whether a failed case is no test but a file or a set-up."""
-        said = case.of(*FAILURES)[-1].message
+        failures = case.of(*FAILURES, *FAILED_AGAIN)
+        said = failures[-1].message if failures else ""
         return (
             is_outside(case, self.checked.suite)
             or case.classname == LOADER
@@ -205,7 +215,7 @@ class _Suite:
         suite = self.checked.suite
         kind, results = _outcome(case)
         place, texts = None, _reasons(case, kind)
-        if case.of(*FAILURES) or (results and "reason" not in texts):
+        if failed(case) or (results and "reason" not in texts):
             place, texts["message"] = _failure(results[0], case, suite)
         named = _file(case, suite)
         if place is None and named and "line" in case.attrs:
@@ -249,7 +259,8 @@ def _id(case: TestCase) -> str:
 
 def _outcome(case: TestCase) -> tuple[Outcome, list[Result]]:
     """Return how a test case ended and the results that say so."""
-    skipped, failures = case.of(SKIPPED), case.of(*FAILURES)
+    skipped = case.of(SKIPPED)
+    failures = case.of(*FAILURES) or case.of(*FAILED_AGAIN)
     if failures:
         if any(result.attrs.get("type") == "todo" for result in skipped):
             # A test marked as to do may fail: the run does not fail with it.
@@ -322,8 +333,9 @@ def _time(tree: Suite) -> Timing | None:
     suites = tree.suites
     holder = suites[0] if len(suites) == 1 and "time" not in tree.attrs else tree
     seconds, reported = number(holder.attrs.get("time", "")), holder.attrs.get("time")
-    if tree.comment_ms:
-        milliseconds, reported = number(tree.comment_ms), tree.comment_ms
+    if "duration_ms" in tree.comments:
+        reported = tree.comments["duration_ms"]
+        milliseconds = number(reported)
         seconds = None if milliseconds is None else milliseconds / 1000
     started = utc(tree.attrs.get("timestamp"))
     known = {id(suite): utc(suite.attrs.get("timestamp")) for suite in suites}

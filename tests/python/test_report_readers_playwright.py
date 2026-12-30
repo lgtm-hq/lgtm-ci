@@ -104,3 +104,55 @@ def test_a_report_that_contradicts_itself_is_refused(
     tests = _playwright(change).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("made-up: ").contains(reason)
+
+
+def test_a_spec_that_is_not_ok_needs_a_failed_test() -> None:
+    """Else the test that failed is not in the file."""
+
+    def doubt(data: dict[str, Any]) -> None:
+        """Say that the spec of the passed test is not ok."""
+        data["suites"][0]["specs"][0]["ok"] = False
+
+    tests = _playwright(doubt).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).contains("adds is not ok, and no test of it failed")
+
+
+def test_the_line_is_where_the_test_failed_even_in_a_helper() -> None:
+    """The stack names the line of the test; without it the test's start is left."""
+
+    def helper(data: dict[str, Any]) -> None:
+        """Move the place of the error into another file."""
+        for result in data["suites"][0]["specs"][1]["tests"][0]["results"]:
+            for error in (result["error"], *result["errors"]):
+                error["location"] = {"file": "/work/helper.js", "line": 3, "column": 1}
+            calls = ("/work/helper.js:3:1", "/work/tests/mixed.spec.js:8:3")
+            stack = "\n at ".join(("Error: x", *calls))
+            result["error"]["stack"] = stack
+
+    def bare(data: dict[str, Any]) -> None:
+        """Leave no place at all."""
+        for result in data["suites"][0]["specs"][1]["tests"][0]["results"]:
+            result["error"], result["errors"] = {}, [{"message": "Error: x"}]
+
+    for change, line in ((helper, 8), (bare, 7)):
+        test = _playwright(change).tests.failed.tests[0]
+        assert_that((test.file, test.line)).is_equal_to(("tests/mixed.spec.js", line))
+
+
+@pytest.mark.parametrize(("status", "line"), [("unexpected", 9), ("flaky", 8)])
+def test_the_line_belongs_to_the_attempt_that_is_shown(status: str, line: int) -> None:
+    """A failed test shows its last failure, a flaky one its first."""
+
+    def differ(data: dict[str, Any]) -> None:
+        """Let the second attempt fail one line further down."""
+        test = data["suites"][0]["specs"][1]["tests"][0]
+        test["results"][1]["errors"][0]["location"]["line"] = 9
+        test["status"] = status
+        data["suites"][0]["specs"][1]["ok"] = status == "flaky"
+        data["stats"].update(unexpected=int(status != "flaky"))
+        data["stats"].update(flaky=1 + int(status == "flaky"))
+
+    tests = _playwright(differ).tests
+    named = (tests.flaky if status == "flaky" else tests.failed).tests[0]
+    assert_that((named.name, named.line)).is_equal_to(("adds wrongly", line))

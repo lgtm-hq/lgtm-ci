@@ -62,8 +62,11 @@ class About:
     tool: Tool | None = None
     runtime: Tool | None = None
     exit_code: int | None = None
+    plan: Plan | None = None
     #: Whether the file says when a test passed on a retry.
     retries: bool = False
+    #: The tool says that it failed as a whole, and nothing in the file says why.
+    unexplained: str = ""
 
 
 @dataclass
@@ -73,12 +76,12 @@ class Found:
     cases: list[Case] = field(default_factory=list)
     #: Errors outside a test, each with whether the tool counts it as a test.
     errors: list[tuple[Entry, bool]] = field(default_factory=list)
-    #: Tests the file counts and does not name.
+    #: Tests the file counts and does not name, and such errors outside a test.
     unnamed: Counter[Outcome] = field(default_factory=Counter)
+    unnamed_errors: int = 0
     #: Why the results are not complete, or why there are none.
     gap: str = ""
     nothing: str = ""
-    plan: Plan | None = None
     about: About = field(default_factory=About)
 
     def add(self, outcome: Outcome, **texts: Any) -> None:
@@ -88,6 +91,31 @@ class Found:
     def outside(self, *, counted: bool = False, **texts: Any) -> None:
         """Add an error outside a test, and whether the tool counts it as a test."""
         self.errors.append((entry(Entry, **texts), counted))
+
+    def missing(self, why: str) -> None:
+        """Say why the results are not complete; the same reason is said once."""
+        gaps = self.gap.split("; ") if self.gap else []
+        if why not in gaps and len(gaps) < MAX_LISTED:
+            self.gap = "; ".join([*gaps, why])
+
+    def must_show(self, why: str) -> None:
+        """Hold the law: a file that says something failed never looks complete.
+
+        Args:
+            why: Where the file says so. It becomes the reason why the results
+                are incomplete when no failure and no error was found.
+        """
+        self._hold(why, Outcome.FAILED, Outcome.FLAKY, Outcome.EXPECTED_FAILURE)
+
+    def must_fail(self, why: str) -> None:
+        """Hold the law where only a failure at the end explains what is said."""
+        self._hold(why, Outcome.FAILED)
+
+    def _hold(self, why: str, *kinds: Outcome) -> None:
+        """Say why the results are not complete, unless one of the kinds is there."""
+        found = any(case.outcome in kinds for case in self.cases)
+        if not found and not self.errors and not self.unnamed_errors:
+            self.missing(why)
 
     def no_test(self, test: Test, *, counted: bool) -> None:
         """Add what a file writes like a test and is an error outside one."""
@@ -188,7 +216,8 @@ def report(found: Sequence[Found], exit_code: int | None = None) -> Report:
     )
     errors = [error for item in found for error, _ in item.errors]
     counted = sum(counted for item in found for _, counted in item.errors)
-    state, reason = _state(found, some=bool(counts.total or counted))
+    unnamed = sum(item.unnamed_errors for item in found)
+    state, reason = _state(found, exit_code, some=bool(counts.total or counted))
     lists: dict[str, Any] = {
         kind: Named(
             tests=tuple(named.get(Outcome(kind), ())),
@@ -202,14 +231,14 @@ def report(found: Sequence[Found], exit_code: int | None = None) -> Report:
             state=state,
             reason=reason,
             counts=None if state is TestsState.NONE_FOUND else counts,
-            plan=found[0].plan if len(found) == 1 else None,
+            plan=found[0].about.plan if len(found) == 1 else None,
             errors=(
                 Errors(
                     tests=tuple(errors[:MAX_LISTED]),
-                    omitted=max(0, len(errors) - MAX_LISTED),
+                    omitted=max(0, len(errors) - MAX_LISTED) + unnamed,
                     counted=counted,
                 )
-                if errors
+                if errors or unnamed
                 else None
             ),
             **lists,
@@ -231,14 +260,26 @@ def _cases(found: Sequence[Found], exit_code: int | None) -> list[Case]:
     cases = [case for item in found for case in item.cases]
     code = _exit_code(found) if exit_code is None else exit_code
     failed = any(case.outcome is Outcome.FAILED for case in cases)
-    if code == 0 or (code is not None and (failed or any(i.errors for i in found))):
+    if code == 0 or (
+        code is not None
+        and (failed or any(i.errors or i.unnamed_errors for i in found))
+    ):
         return cases
     return [part for case in cases for part in case.repeats or (case,)]
 
 
-def _state(found: Sequence[Found], *, some: bool) -> tuple[TestsState, str | None]:
-    """Return what is known about the tests, and why it is not everything."""
+def _state(
+    found: Sequence[Found], exit_code: int | None, *, some: bool
+) -> tuple[TestsState, str | None]:
+    """Return what is known about the tests, and why it is not everything.
+
+    A tool can fail although every test passed, as with a missed coverage threshold.
+    An exit code that is not 0 says so in the record; without one this is a gap.
+    """
     gaps = [item.gap for item in found if item.gap]
+    code = _exit_code(found) if exit_code is None else exit_code
+    if not code:
+        gaps += [item.about.unexplained for item in found if item.about.unexplained]
     if gaps:
         return TestsState.PARTIAL, bounded("; ".join(gaps))[0]
     if some:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from .values import Unreadable, xml
 
@@ -20,11 +21,17 @@ FAILURES = ("failure", "error")
 #: Attempts before the last one, as Surefire and nextest write them.
 PASSED_LATER = ("flakyFailure", "flakyError")
 FAILED_AGAIN = ("rerunFailure", "rerunError")
+RETRIED = (*PASSED_LATER, *FAILED_AGAIN)
 RESULTS = (SKIPPED, *FAILURES, *PASSED_LATER, *FAILED_AGAIN)
 #: Output inside a result; it is not the message.
 OUTPUT = ("system-out", "system-err")
 _COUNT = re.compile(r"\s*([0-9]{1,9})\s*")
-_NODE_TIME = re.compile(r"\s*duration_ms ([0-9.]{1,30})\s*")
+_NODE_TOTAL = re.compile(
+    r"\s*(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)"
+    r" ([0-9.]{1,30})\s*"
+)
+#: Words in ``status`` or ``result`` of a test case that say that it failed.
+FAILED_WORDS = {"fail", "failed", "failure", "error", "broken"}
 
 
 @dataclass
@@ -33,7 +40,12 @@ class Result:
 
     kind: str
     attrs: dict[str, str]
-    text: str = ""
+    parts: list[str] = field(default_factory=list)
+
+    @cached_property
+    def text(self) -> str:
+        """Return the text, which is not asked for before the file is read."""
+        return "".join(self.parts)
 
     @property
     def message(self) -> str:
@@ -49,6 +61,11 @@ class TestCase:
     __test__ = False
     attrs: dict[str, str]
     results: list[Result] = field(default_factory=list)
+
+    def close(self) -> None:
+        """Take what the attributes say about a failure that has no element."""
+        if not self.of(*FAILURES, *RETRIED):
+            self.results += list(_said_failed(self.attrs))[:1]
 
     @property
     def name(self) -> str:
@@ -77,8 +94,10 @@ class Suite:
     attrs: dict[str, str]
     items: list[TestCase | Suite] = field(default_factory=list)
     properties: dict[str, str] = field(default_factory=dict)
-    #: The duration node:test writes as a comment, in milliseconds.
-    comment_ms: str = ""
+    #: Failures written into the suite itself, outside a test case.
+    loose: list[Result] = field(default_factory=list)
+    #: The totals and the duration that node:test writes as comments.
+    comments: dict[str, str] = field(default_factory=dict)
 
     @property
     def cases(self) -> list[TestCase]:
@@ -141,8 +160,13 @@ class _Builder:
         elif parent == "testcase" and name in RESULTS and self.case:
             self.result = Result(name, attrs)
             self.case.results.append(self.result)
-        elif self.result and (name in OUTPUT or self.muted):
+        elif self.result is None and parent in SUITES and name in RESULTS:
+            self.result = Result(name, attrs)
+            self.suites[-1].loose.append(self.result)
+        elif self.muted or name in OUTPUT:
             self.muted += 1
+        elif name in RESULTS:
+            raise Unreadable(f"a <{name}> where no tool writes one")
         elif name == "property" and self.case is None:
             self.suites[-1].properties[attrs.get("name", "")] = attrs.get("value", "")
 
@@ -160,13 +184,13 @@ class _Builder:
     def text(self, data: str) -> None:
         """Keep the text of a result, without output captured inside it."""
         if self.result and not self.muted:
-            self.result.text += data
+            self.result.parts.append(data)
 
     def comment(self, data: str) -> None:
-        """Keep the duration that node:test writes as a comment."""
-        match = _NODE_TIME.fullmatch(data)
+        """Keep the totals that node:test writes as comments."""
+        match = _NODE_TOTAL.fullmatch(data)
         if match and self.suites and self.case is None:
-            self.suites[-1].comment_ms = match.group(1)
+            self.suites[-1].comments[match.group(1)] = match.group(2)
 
     def end(self, name: str) -> None:
         """Handle an element end."""
@@ -174,11 +198,26 @@ class _Builder:
         if self.muted:
             self.muted -= 1
         elif name == "testcase":
+            if self.case:
+                self.case.close()
             self.case = None
         elif self.result and name == self.result.kind:
             self.result = None
         elif name in SUITES:
             self.suites.pop()
+
+
+def _said_failed(attrs: dict[str, str]) -> Iterator[Result]:
+    """Give the failures that the attributes of a test case speak of.
+
+    node:test repeats the message there, other tools have a word for the end.
+    """
+    for kind in FAILURES:
+        if kind in attrs:
+            yield Result(kind, {"message": attrs[kind]})
+    for name in ("status", "result"):
+        if attrs.get(name, "").lower() in FAILED_WORDS:
+            yield Result("failure", {})
 
 
 def parse(raw: bytes) -> Suite:

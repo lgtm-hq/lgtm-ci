@@ -135,6 +135,20 @@ SAMPLES = {
         errors=1,
         named=(("one", 1), ("two", 1), ("adds", 3), (CALC[1][5:], 7), ("never", 13)),
     ),
+    "jest-hooks.json": truth(
+        said="Test Suites: 2 failed, 1 skipped, 1 passed; Tests: 1 failed, "
+        "1 skipped, 4 passed, 6 total; afterAll broke in both failed files",
+        passed=4,
+        failed=1,
+        skipped=1,
+        errors=2,
+        named=(("b", 1),),
+    ),
+    "jest-threshold.json": truth(
+        said="Tests: 1 passed, 1 total; coverage threshold for lines (100%) not met",
+        passed=1,
+    ),
+    "vitest-names.json": truth(said="Tests 3 passed (3)", passed=3),
     "jest.xml": truth(
         said="as jest.json; jest-junit writes neither the retry, nor test.failing, "
         "nor (by default) the suite that failed to run",
@@ -335,21 +349,12 @@ DIFFERENCES: dict[str, tuple[dict[str, int], str]] = {
         {"skipped": 0},
         "nextest does not write the tests it leaves out",
     ),
-    "nextest/no-tests/junit.xml": (
-        {"skipped": 0},
-        "nextest does not write the tests it leaves out",
-    ),
 }
-#: The line of a failure where the file has another one than the terminal.
-LINES = {
-    "node-test/failed/junit.xml": 14,  # the assertion; the terminal: the test
-    "node-test/failed/results.tap": 14,
-    "pytest/flaky/pytest-report.json": 13,  # the test; the failure is not in it
-    "pytest/flaky/junit.xml": None,
-    "jest/flaky/jest-report.json": None,  # Jest does not write the failure
-    "vitest/flaky/vitest-report.json": 12,  # the assertion; the truth: the test
-    # Swift Testing writes no place at all.
-    "swift-testing/failed/junit-swift-testing.xml": None,
+#: The lines a reader gives where only another file of the case has the one of the
+#: truth: the line of the failure, else the one where the test begins.
+LINES: dict[str, tuple[int | None, ...]] = {
+    "pytest/flaky/junit.xml": (None,),  # the file has no line at all
+    "swift-testing/failed/junit-swift-testing.xml": (None,),  # nor has this one
 }
 
 
@@ -387,6 +392,20 @@ def text(form_name: str, content: Any, root: str | None = None) -> Any:
     raw = content if isinstance(content, str) else json.dumps(content)
     files = [("made-up", raw.encode("utf-8"))]
     return readers.read(readers.Format(form_name), files, root)
+
+
+def why_open(form_name: str, content: Any) -> str:
+    """Return why a result is not complete, or that it is."""
+    tests = text(form_name, content).tests
+    unfinished = str(tests.state) in ("partial", "unreadable")
+    return str(tests.reason) if unfinished else f"complete: {tests.state}"
+
+
+def failures(form_name: str, content: Any) -> tuple[int, int]:
+    """Return how many tests failed and how many errors were outside one."""
+    tests = text(form_name, content).tests
+    failed = tests.counts.failed if tests.counts else 0
+    return failed or 0, tests.errors.number if tests.errors else 0
 
 
 def changed(tool: str, name: str, change: Callable[[dict[str, Any]], object]) -> Any:

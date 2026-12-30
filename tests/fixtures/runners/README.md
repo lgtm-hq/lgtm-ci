@@ -15,9 +15,9 @@ and names the command of every state.
 ## What a truth says
 
 - **Counts.** A test the caller filtered out is not a skipped test, whatever the tool calls it.
-- **Failed and flaky tests** with file and line. The line is where the test begins if any file of
-  the case, `terminal.txt` included, gives it; else the line of the failure; else there is no
-  `line`. It is never a line that no file gives. An excerpt of the source that a tool prints
+- **Failed and flaky tests** with file and line. The line is the line of the failure if any
+  file of the case, `terminal.txt` included, gives it; else where the test begins; else there is
+  no `line`. It is never a line that no file gives. An excerpt of the source that a tool prints
   around a failure gives no line. When the files differ, the `note` says where the line is from.
 - **Duration:** whether a file of the tool, or its terminal output, gives one for the test run.
   The time of a whole build is not one.

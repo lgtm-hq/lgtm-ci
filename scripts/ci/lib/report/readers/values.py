@@ -31,6 +31,7 @@ Unreadable: Any = xml.Unreadable
 
 #: Go and Jest files can be large: they hold all output, or the coverage.
 MAX_JSON_BYTES = 256 * 1024 * 1024
+MAX_SHIFT = timedelta(hours=14)  # the farthest zone from UTC
 _COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 _TIME = re.compile(
     r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:Z|([+-])(\d\d):?(\d\d))"
@@ -77,6 +78,14 @@ def may(item: dict[str, Any], key: str, kind: type) -> Any:
         raise Unreadable(f"{key} is out of range")
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         raise Unreadable(f"{key} is not {_KINDS[kind]}")
+    return value
+
+
+def count(item: dict[str, Any], key: str) -> int | None:
+    """Return one of a file's own totals, which is never below 0."""
+    value: int | None = may(item, key, int)
+    if value is not None and value < 0:
+        raise Unreadable(f"{key} is below 0")
     return value
 
 
@@ -149,9 +158,11 @@ def utc(text: str | None) -> str | None:
         return None
     base, decimals, sign, hours, minutes = match.groups()
     try:
-        when = datetime.strptime(base, "%Y-%m-%dT%H:%M:%S")
+        when = datetime.fromisoformat(base)
         if sign:
             shift = timedelta(hours=int(hours), minutes=int(minutes))
+            if shift > MAX_SHIFT or int(minutes) > 59:
+                return None
             when = when - shift if sign == "+" else when + shift
     except (ValueError, OverflowError):
         return None

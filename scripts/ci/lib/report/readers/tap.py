@@ -7,6 +7,7 @@
   but a suite whose own hook failed is an error outside a test.
 - The plan says how many tests there should be. When the stream has fewer or
   more, no plan, or ``Bail out!``, the results are incomplete.
+- node:test and Mocha end with their totals. They must fit what was read.
 
 TAP has no mark for a retry. Vitest nests its tests in braces, which is no TAP;
 such a file is refused, and its JSON report has everything.
@@ -15,7 +16,7 @@ such a file is refused, and its JSON report has everything.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -24,32 +25,16 @@ from ..declare import Clock
 from ..tested import Plan
 from .gather import Found, Outcome
 from .places import is_file, outside, spot, where, without_place
+from .tap_stream import Point, Stream
 from .values import Unreadable, agree, first_words, number, plain, timing, xml
 
 MAX_BYTES = 64 * 1024 * 1024
-_POINT = re.compile(r"( *)(not )?ok\b(?: +(\d{1,9}))?( +-)?(?: +(.*))?")
-_PLAN = re.compile(r"( *)1\.\.(\d{1,9})[ \t]*(?:#[ \t]*(.*))?")
-_BAIL = re.compile(r" *Bail out!\s*(.*)")
 _DIRECTIVE = re.compile(r"(?:^|\s)# ?((?i:skip)|TODO)\b\S*[ \t]*(.*)")
 _TIME_MARK = re.compile(r" # in (\d{1,9}) ms$")
 _TIME_WORDS = re.compile(r" in (\d{1,9})ms(?= #|$)")
-_FIELD = re.compile(r"\s+(\w+): ?(.*)")
-_SUMMARY = re.compile(
-    r"# (tests|suites|pass|fail|cancelled|duration_ms) ([0-9.]{1,30})"
-)
-
-
-@dataclass
-class _Point:
-    """One line ``ok`` or ``not ok`` with what follows it."""
-
-    depth: int
-    passed: bool
-    text: str
-    dashed: bool
-    notes: list[str] = field(default_factory=list)
-    block: dict[str, str] = field(default_factory=dict)
-    inner: list[_Point] = field(default_factory=list)
+_INNER = re.compile(r"(\d{1,9}) subtests? failed")
+#: Totals that only node:test writes; Mocha has tests, pass and fail.
+NODE = {"suites", "cancelled", "skipped", "todo"}
 
 
 def read(raw: bytes, root: str | None = None) -> Found:
@@ -64,31 +49,31 @@ def read(raw: bytes, root: str | None = None) -> Found:
     """
     if len(raw) > MAX_BYTES:
         raise Unreadable(f"larger than {MAX_BYTES} bytes")
-    stream = _Stream()
-    for line in plain(xml.decode_strict(raw)).split("\n"):
+    stream = Stream()
+    lines = plain(xml.decode_strict(raw)).split("\n")
+    for line in lines:
         stream.line(line.rstrip("\r"))
-    points = stream.points.get(0, [])
-    if not points and stream.plan is None and stream.bail is None:
+    if not stream.points and stream.plan is None and not stream.gaps:
         raise Unreadable("no TAP: neither a plan nor a test")
+    stream.end()
     found = Found()
-    words = all(_TIME_WORDS.search(p.text) for p in points if p.passed) and any(
-        p.passed for p in points
-    )
+    passed = [point.text for point in stream.points if point.passed]
+    words = bool(passed) and all(map(_TIME_WORDS.search, passed))
     adder = _Adder(found=found, root=root, words=words)
-    adder.points(points, ())
-    summary = stream.summary
-    if {"tests", "suites", "cancelled"} <= set(summary):
-        held = len(found.cases) + sum(counted for _, counted in found.errors)
-        agree("# tests", int(number(summary["tests"]) or 0), held)
+    for point in stream.points:
+        adder.add(point)
+    for why in [*stream.gaps, *adder.lost(stream)]:
+        found.missing(why)
+    totals = _totals(stream)
+    _check(found, totals, sum(map(_is_suite, stream.points)))
     if stream.plan is not None:
-        found.plan = Plan(planned=stream.plan, reported=len(points))
-    found.gap = stream.gap(len(points))
-    found.nothing = stream.plan_note
-    whole = number(summary.get("duration_ms", ""))
-    if whole is not None:
-        found.about.timing = timing(
-            seconds=whole / 1000, reported=summary["duration_ms"]
-        )
+        reported = len(stream.waiting.get(0, ()))
+        found.about.plan = Plan(planned=stream.plan[0], reported=reported)
+        found.nothing = stream.plan[1]
+    whole = (stream.summary or {}).get("duration_ms", "")
+    milliseconds = number(whole)
+    if milliseconds is not None:
+        found.about.timing = timing(seconds=milliseconds / 1000, reported=whole)
     elif adder.times and None not in adder.times:
         found.about.timing = timing(
             seconds=Decimal(sum(time or 0 for time in adder.times)) / 1000,
@@ -97,107 +82,40 @@ def read(raw: bytes, root: str | None = None) -> Found:
     return found
 
 
-class _Stream:
-    """The lines of a stream, sorted into tests by their depth."""
+def _totals(stream: Stream) -> dict[str, int]:
+    """Return the totals at the end of the stream."""
+    totals = {}
+    for name, value in (stream.summary or {}).items():
+        if name != "duration_ms":
+            if not value.isdigit() or len(value) > 9:
+                raise Unreadable(f"# {name} is not a whole number of nine digits")
+            totals[name] = int(value)
+    return totals
 
-    def __init__(self) -> None:
-        self.points: dict[int, list[_Point]] = {}
-        self.plan: int | None = None
-        self.plan_note = ""
-        self.bail: str | None = None
-        self.summary: dict[str, str] = {}
-        self.last: _Point | None = None
-        #: The open field of a YAML block; empty before the first one.
-        self.key: str | None = None
 
-    def line(self, line: str) -> None:
-        """Take the next line."""
-        if self.key is not None:
-            self._block(line)
-            return
-        point = _POINT.fullmatch(line)
-        if point:
-            self._point(point)
-            return
-        if self.last and line.strip() == "---":
-            self.key = ""
-            return
-        plan = _PLAN.fullmatch(line)
-        if plan:
-            self._plan(plan)
-            return
-        bail = _BAIL.fullmatch(line)
-        if bail:
-            self.bail = bail.group(1)
-            return
-        summary = _SUMMARY.fullmatch(line)
-        if summary:
-            self.summary[summary.group(1)] = summary.group(2)
-        elif self.last and line.startswith(("# ", "  ")):
-            # BATS comments on a failure, Mocha indents what it says about it.
-            self.last.notes.append(line[2:])
+def _check(found: Found, totals: dict[str, int], suites: int) -> None:
+    """Compare the totals of node:test or Mocha with what was read."""
+    ends = Counter(case.outcome for case in found.cases)
+    counted = sum(counted for _, counted in found.errors)
+    failed = ends[Outcome.FAILED] + counted
+    node = bool(NODE & totals.keys())
+    agree("# suites", totals.get("suites"), suites)
+    agree("# pass", totals.get("pass"), ends[Outcome.PASSED])
+    ran = len(found.cases) + counted if node else ends[Outcome.PASSED] + failed
+    agree("# tests", totals.get("tests"), ran)
+    if "fail" in totals and (not node or "cancelled" in totals):
+        whole = totals["fail"] + totals.get("cancelled", 0)
+        agree("# fail" + " and # cancelled" * node, whole, failed)
+    if {"skipped", "todo"} <= totals.keys():
+        left = ends[Outcome.SKIPPED] + ends[Outcome.EXPECTED_FAILURE]
+        agree("# skipped and # todo", totals["skipped"] + totals["todo"], left)
+    if totals.get("fail") or totals.get("cancelled"):
+        found.must_show("the totals count a failed test that is not in the stream")
 
-    def gap(self, reported: int) -> str:
-        """Return why the results are not complete, or an empty text."""
-        if self.bail is not None:
-            return f"the tests stopped early: {self.bail or 'Bail out!'}"
-        if self.plan is None:
-            return "the stream has no plan, so it may have been cut off"
-        if self.plan != reported:
-            return f"{self.plan} tests were planned and {reported} reported"
-        return ""
 
-    def _point(self, match: re.Match[str]) -> None:
-        """Open a test; the deeper ones before it are its own."""
-        text = match.group(5) or ""
-        if text.endswith("{"):
-            raise Unreadable("tests nested in braces are not TAP; use the JSON report")
-        depth = len(match.group(1))
-        point = _Point(
-            depth=depth,
-            passed=not match.group(2),
-            text=text,
-            dashed=match.group(4) is not None,
-        )
-        deeper = [level for level in self.points if level > depth]
-        if deeper:
-            point.inner = self.points[min(deeper)]
-            for level in deeper:
-                del self.points[level]
-        self.points.setdefault(depth, []).append(point)
-        self.last = point
-
-    def _plan(self, match: re.Match[str]) -> None:
-        """Take the plan of the stream; an inner one must fit its tests."""
-        depth, planned = len(match.group(1)), int(match.group(2))
-        self.last = None
-        if depth:
-            held = len(self.points.get(depth, []))
-            if held and held != planned:
-                raise Unreadable(f"an inner plan of {planned} with {held} tests")
-        elif self.plan is not None:
-            raise Unreadable("the stream has two plans")
-        else:
-            self.plan, self.plan_note = planned, match.group(3) or ""
-
-    def _block(self, line: str) -> None:
-        """Take a line of the YAML block below a test: its simple fields."""
-        point = self.last
-        if point is None or line.strip() == "...":
-            self.key = None
-            return
-        match = _FIELD.fullmatch(line)
-        indent = len(line) - len(line.lstrip())
-        if match and indent <= point.depth + 2:
-            self.key, value = match.group(1), match.group(2)
-            if value in ("|-", "|", ">-", ">"):
-                value = ""
-            elif len(value) > 1 and value[0] == value[-1] == "'":
-                value = value[1:-1].replace("''", "'")
-            point.block[self.key] = value
-        elif self.key:
-            text = point.block[self.key]
-            point.block[self.key] = f"{text}\n{line.strip()}" if text else line.strip()
+def _is_suite(point: Point) -> bool:
+    """Tell whether node:test calls a test a suite."""
+    return point.said("type") == "suite"
 
 
 @dataclass
@@ -208,44 +126,47 @@ class _Adder:
     root: str | None
     #: Whether every passed test has a time that could be part of its title.
     words: bool
+    titles: dict[int, str] = field(default_factory=dict)
+    #: How many of the tests in a test failed.
+    failed: Counter[int] = field(default_factory=Counter)
     #: The milliseconds of each test that ran.
     times: list[int | None] = field(default_factory=list)
 
-    def points(self, points: Sequence[_Point], titles: tuple[str, ...]) -> None:
-        """Add tests, each after the tests in it, as the stream has them."""
-        for point in points:
-            text, milliseconds = _timed(point.text, words=self.words)
-            directive = _directive(point, text)
-            title = (text[: directive.start()] if directive else text).strip()
-            if "type" in point.block:  # node:test escapes these two, BATS does not
-                title = re.sub(r"\\([\\#])", r"\1", title)
-            self.points(point.inner, (*titles, title))
-            if directive is None:
-                self.times.append(milliseconds)
-            self._point(point, (*titles, title), directive)
+    def title(self, point: Point) -> str:
+        """Return the title without time and directive."""
+        text, _ = _timed(point.text, words=self.words)
+        directive = _directive(point, text)
+        title = (text[: directive.start()] if directive else text).strip()
+        if "type" in point.block:  # node:test escapes these two, BATS does not
+            title = re.sub(r"\\([\\#])", r"\1", title)
+        return title
 
-    def _point(
-        self,
-        point: _Point,
-        titles: tuple[str, ...],
-        directive: re.Match[str] | None,
-    ) -> None:
+    def add(self, point: Point) -> None:
         """Add one test, or the error of a suite or a file."""
-        title = titles[-1]
+        text, milliseconds = _timed(point.text, words=self.words)
+        directive = _directive(point, text)
+        if directive is None:
+            self.times.append(milliseconds)
+            if not point.passed and point.parent:
+                self.failed[id(point.parent)] += 1
+        titles, around = [self.title(point)], point.parent
+        while around:
+            titles.insert(0, self.title(around))
+            around = around.parent
         texts: dict[str, Any] = {"id": " > ".join(titles)}
         if not point.passed:
             texts |= _failure(point, self.root)
-        if point.block.get("type") == "suite":
-            broken = point.block.get("failureType") != "subtestsFailed"
-            if broken and not point.passed:
+        if _is_suite(point):
+            inner = point.said("failureType") == "subtestsFailed"
+            if not point.passed and not (inner and self.failed[id(point)]):
                 self.found.outside(**texts)
             return
         if not point.passed and directive is None:
-            file = point.block.get("location", "").rsplit(":", 2)[0]
-            if outside(title) or is_file(title, file):
+            file = point.said("location").rsplit(":", 2)[0]
+            if outside(titles[-1]) or is_file(titles[-1], file):
                 self.found.outside(counted=True, **texts)
                 return
-        texts |= {"suite": " > ".join(titles[:-1]), "name": title}
+        texts |= {"suite": " > ".join(titles[:-1]), "name": titles[-1]}
         kind = Outcome.PASSED if point.passed else Outcome.FAILED
         if directive:
             todo = "todo" if directive.group(1) == "TODO" else ""
@@ -253,8 +174,18 @@ class _Adder:
             kind = Outcome.SKIPPED if point.passed else Outcome.EXPECTED_FAILURE
         self.found.add(kind, **texts)
 
+    def lost(self, stream: Stream) -> list[str]:
+        """Say where a test counts more failed tests in it than there are."""
+        gaps = []
+        for point in stream.points:
+            said = _INNER.fullmatch(point.said("error"))
+            held = self.failed[id(point)]
+            if said and int(said.group(1)) != held:
+                gaps.append(f"a test says {said.group()!r} and has {held} of them")
+        return gaps
 
-def _directive(point: _Point, text: str) -> re.Match[str] | None:
+
+def _directive(point: Point, text: str) -> re.Match[str] | None:
     """Return the directive of a test, unless it can only be part of the title.
 
     BATS writes ``not ok 3 title`` and leaves a ``#`` in the title as it is. So a
@@ -268,15 +199,15 @@ def _directive(point: _Point, text: str) -> re.Match[str] | None:
     return match if (point.dashed if todo else point.passed) else None
 
 
-def _failure(point: _Point, root: str | None) -> dict[str, Any]:
-    """Return place and message of a failure: from its block, else its notes."""
-    location = re.fullmatch(r"(.+):(\d{1,9}):\d+", point.block.get("location", ""))
+def _failure(point: Point, root: str | None) -> dict[str, Any]:
+    """Return place and message of a failure: from its details, else its notes."""
+    location = re.fullmatch(r"(.+):(\d{1,9}):\d+", point.said("location"))
     file = location.group(1) if location else ""
     notes = "\n".join(point.notes)
-    place = spot(point.block.get("stack") or notes, file)
+    place = spot(point.said("stack") or notes, file)
     if place is None and location:
         place = (file, int(location.group(2)))
-    message = point.block.get("error") or point.block.get("message")
+    message = point.said("error") or point.said("message")
     text = message or without_place(f"{notes}\n")
     return where(place, root) | {"message": first_words(text)}
 

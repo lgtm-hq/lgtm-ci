@@ -40,6 +40,12 @@ class _Attempt:
     errors: list[str] = field(default_factory=list)
     end: Outcome | None = None
 
+    def close(self, action: str) -> None:
+        """Take the end of the test; a failure stays one, whatever follows it."""
+        end = ENDS.get(action)
+        if end and self.end is not Outcome.FAILED:
+            self.end = end
+
 
 @dataclass
 class _Package:
@@ -58,27 +64,40 @@ class _Stream:
     packages: dict[str, list[_Package]] = field(default_factory=dict)
     #: The output of each build, by the import path the events name.
     builds: dict[str, list[str]] = field(default_factory=dict)
+    #: The builds that failed.
+    failed: list[str] = field(default_factory=list)
+    #: The first and the last time.
     times: list[str] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
 
     def take(self, event: dict[str, Any]) -> None:
         """Take one event."""
         action = need(event, "Action", str)
         when = utc(may(event, "Time", str))
         if when:
-            self.times.append(when)
+            self.times = [
+                min([when, *self.times], key=_order),
+                max([when, *self.times], key=_order),
+            ]
         if action.startswith("build-"):
-            path = may(event, "ImportPath", str) or ""
+            names = (may(event, name, str) for name in ("ImportPath", "Package"))
+            path = next(filter(None, names), "(no name)")
             output = may(event, "Output", str) or ""
             self.builds.setdefault(path, []).append(output)
+            if action == "build-fail":
+                self.failed.append(path)
         elif may(event, "Package", str):
             runs = self.packages.setdefault(event["Package"], [])
-            _event(runs, event, action)
+            if _event(runs, event, action):
+                self.gaps.append(f"{event['Test']} ended twice in one run")
+        if "fail" in action and action not in ("fail", "build-fail"):
+            self.gaps.append(f"an event says {action[:80]!r}")
 
     def timing(self) -> Timing | None:
         """Return the time from the first event to the last."""
         if not self.times:
             return None
-        first, last = min(self.times, key=instant), max(self.times, key=instant)
+        first, last = self.times
         spent = (instant(last) - instant(first)).total_seconds()
         return timing(
             seconds=number(f"{spent:.6f}"),
@@ -111,20 +130,35 @@ def read(raw: bytes, root: str | None = None) -> Found:
     if not stream.packages:
         raise Unreadable("no event of a package")
     found = Found(about=About(timing=stream.timing()))
-    open_ones = [name for name, runs in stream.packages.items() if not runs[-1].end]
-    found.gap = "; ".join(f"{name} did not finish" for name in open_ones)
     for name, runs in stream.packages.items():
         _package(found, name, runs, root)
-        last = runs[-1]
-        if last.end is Outcome.FAILED and not _failures(last):
-            output = stream.builds.get(last.build, []) if last.build else last.output
-            place, message = go_broken("".join(output))
-            found.outside(id=name, message=message, **where(place, root))
+        for run in runs:
+            if run.end is Outcome.FAILED and not _failures(run):
+                output = stream.builds.get(run.build, []) if run.build else run.output
+                _broken(found, name, output, root)
+    # A build that no package names as the reason of its own failure.
+    named = {run.build for runs in stream.packages.values() for run in runs}
+    for build in dict.fromkeys(stream.failed):
+        if build not in named:
+            _broken(found, build, stream.builds[build], root)
+    for why in stream.gaps:
+        found.missing(why)
     return found
 
 
-def _event(runs: list[_Package], event: dict[str, Any], action: str) -> None:
-    """Take one event of a package."""
+def _order(time: str) -> tuple[str, str]:
+    """Return what sorts times of the record, which can have decimals or none."""
+    return time[:19], time[19:-1]
+
+
+def _broken(found: Found, name: str, output: list[str], root: str | None) -> None:
+    """Add a package or a build that failed outside a test."""
+    place, message = go_broken("".join(output))
+    found.outside(id=name, message=message, **where(place, root))
+
+
+def _event(runs: list[_Package], event: dict[str, Any], action: str) -> bool:
+    """Take one event of a package; return whether a test ended a second time."""
     if action == "start" or not runs or runs[-1].end:
         runs.append(_Package())
     run, name = runs[-1], may(event, "Test", str)
@@ -133,7 +167,7 @@ def _event(runs: list[_Package], event: dict[str, Any], action: str) -> None:
         run.output.append(output)
         run.end = ENDS.get(action, run.end)
         run.build = may(event, "FailedBuild", str) or run.build
-        return
+        return False
     attempts = run.tests.setdefault(name, [])
     if action == "run" or not attempts:
         attempts.append(_Attempt())
@@ -141,7 +175,9 @@ def _event(runs: list[_Package], event: dict[str, Any], action: str) -> None:
     attempt.output.append(output)
     if (may(event, "OutputType", str) or "").startswith("error"):
         attempt.errors.append(output)
-    attempt.end = ENDS.get(action, attempt.end)
+    twice = attempt.end is not None and action in ENDS
+    attempt.close(action)
+    return twice
 
 
 def _failures(run: _Package) -> bool:
@@ -154,11 +190,15 @@ def _package(found: Found, name: str, runs: list[_Package], root: str | None) ->
     """Add the tests of a package, each with all its attempts."""
     tests: dict[str, list[Case]] = {}
     number_of: Counter[str] = Counter()
+    if not all(run.end for run in runs):
+        found.missing(f"{name} did not finish")
     for run in runs:
         for test, attempts in run.tests.items():
             names = {"id": test, "suite": name, "name": test}
             read_ones = [_case(names, attempt, run, root) for attempt in attempts]
             cases = [case for case in read_ones if case is not None]
+            if len(cases) < len(attempts) and run.end:
+                found.missing(f"{test} did not end")
             if cases:
                 number_of[test] += len(cases)
                 failed = [case for case in cases if case.outcome is Outcome.FAILED]

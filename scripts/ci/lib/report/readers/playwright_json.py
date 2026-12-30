@@ -22,9 +22,11 @@ from typing import Any
 
 from ..declare import SHORT, Clock
 from .gather import About, Found, Outcome, tool
+from .places import spot
 from .values import (
     Unreadable,
     agree,
+    count,
     first_words,
     inside,
     load,
@@ -33,9 +35,12 @@ from .values import (
     objects,
     timing,
     utc,
+    xml,
 )
 
 STATUSES = ("expected", "unexpected", "flaky", "skipped")
+#: How an attempt can end that is neither passed nor skipped.
+BROKEN = ("failed", "timedOut", "interrupted")
 NO_TESTS = "Error: No tests found"
 REASONS = ("skip", "fixme", "fail")
 
@@ -58,10 +63,14 @@ def read(raw: bytes, root: str | None = None) -> Found:
     places = _Places(config, root)
     seen: Counter[str] = Counter()
     for titles, spec in _specs(data):
-        for test in objects(spec, "tests"):
-            seen[_test(found, titles, spec, test, places)] += 1
+        verdicts = [
+            _test(found, titles, spec, test, places) for test in objects(spec, "tests")
+        ]
+        seen.update(verdicts)
+        if may(spec, "ok", bool) is False and "unexpected" not in verdicts:
+            found.missing(f"{spec.get('title')} is not ok, and no test of it failed")
     for status in STATUSES:
-        agree(f"stats.{status}", may(stats, status, int), seen[status])
+        agree(f"stats.{status}", count(stats, status), seen[status])
     _errors(found, objects(data, "errors"), places)
     version = may(config, "version", str)
     found.about.tool = tool("Playwright", version)
@@ -100,6 +109,8 @@ def _specs(data: dict[str, Any]) -> Iterator[tuple[tuple[str, ...], dict[str, An
     ]
     while waiting:
         titles, suite = waiting.pop()
+        if len(titles) > xml.MAX_DEPTH:
+            raise Unreadable(f"suites nested deeper than {xml.MAX_DEPTH}")
         for spec in objects(suite, "specs"):
             yield titles, spec
         waiting += [
@@ -142,12 +153,38 @@ def _test(
         name=title,
         variant=may(test, "projectName", str),
         file=places.path(file),
-        line=line,
+        line=_line(results, places.shown(file), places, first=kind is Outcome.FLAKY)
+        or line,
         message=message,
         reason=_reason(objects(test, "annotations")),
         attempts=len(results) if kind in (Outcome.FAILED, Outcome.FLAKY) else None,
     )
+    if kind in (Outcome.PASSED, Outcome.SKIPPED) and (
+        failures or any(need(r, "status", str) in BROKEN for r in results)
+    ):
+        found.missing(f"{title} is {status}, and an attempt of it failed")
     return status
+
+
+def _line(
+    results: list[dict[str, Any]], file: str, places: _Places, *, first: bool
+) -> int | None:
+    """Return the line of the test's file where the failure that is shown happened.
+
+    An error in another file, such as a helper, has that line in its stack.
+    """
+    lines = []
+    for result in results:
+        error = next(iter(objects(result, "errors")), {})
+        location = may(error, "location", dict) or {}
+        line = may(location, "line", int)
+        if places.shown(may(location, "file", str) or "") != file:
+            whole = may(result, "error", dict) or error
+            place = spot(may(whole, "stack", str) or "", file)
+            line = place[1] if place else None
+        if line:
+            lines.append(line)
+    return lines[0 if first else -1] if lines else None
 
 
 def _message(result: dict[str, Any]) -> str:
