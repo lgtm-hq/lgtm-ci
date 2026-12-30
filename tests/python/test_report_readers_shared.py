@@ -23,10 +23,15 @@ def _found(*outcomes: Any, gap: str = "", **about: Any) -> Any:
     return found
 
 
+def _report(files: list[Any]) -> Any:
+    """Return what these files say together."""
+    return gather.report(files)
+
+
 def test_lists_are_cut_at_the_limit_and_the_rest_is_counted() -> None:
     """50 failed and 1,000 skipped tests are named; every one is counted."""
     skipped = gather.Outcome.SKIPPED
-    tests = gather.report([_found(*[FAILED] * 60, *[skipped] * 1100)]).tests
+    tests = _report([_found(*[FAILED] * 60, *[skipped] * 1100)]).tests
     assert_that((len(tests.failed.tests), tests.failed.omitted)).is_equal_to((50, 10))
     assert_that((len(tests.skipped.tests), tests.skipped.omitted)).is_equal_to(
         (1000, 100)
@@ -35,10 +40,10 @@ def test_lists_are_cut_at_the_limit_and_the_rest_is_counted() -> None:
 
 def test_a_kind_that_did_not_happen_is_absent() -> None:
     """No list is empty, and only a file that marks retries can say 0 flaky."""
-    tests = gather.report([_found(PASSED)]).tests
+    tests = _report([_found(PASSED)]).tests
     assert_that(tests.counts.flaky).is_none()
     assert_that(tests.failed or tests.skipped or tests.errors).is_none()
-    marked = gather.report([_found(PASSED, retries=True)]).tests
+    marked = _report([_found(PASSED, retries=True)]).tests
     assert_that(marked.counts.flaky).is_zero()
 
 
@@ -57,7 +62,7 @@ def test_attempts_are_settled_by_the_last_one() -> None:
 
 def test_a_text_that_does_not_fit_is_cut_and_said_to_be() -> None:
     """Long texts and half characters are changed, and ``cut`` names the field."""
-    found = gather.Found()
+    found: Any = gather.Found()
     found.add(FAILED, id="x" * 3000, message="\ud800 broken\nmore", variant="v" * 300)
     test = found.cases[0].test
     assert_that(test.cut).is_equal_to(("id", "message", "variant"))
@@ -85,17 +90,17 @@ def test_several_files_are_added_and_their_time_is_a_sum() -> None:
         return _found(PASSED, timing=values.timing(seconds=number, started=start))
 
     late, early = "2026-12-30T10:00:00Z", "2026-12-30T09:00:00Z"
-    got = gather.report([part(late, "1.5"), part(early, "0.25")])
+    got = _report([part(late, "1.5"), part(early, "0.25")])
     assert_that(got.tests.counts.passed).is_equal_to(2)
     assert_that(got.timing.started).is_equal_to(early)
     assert_that(got.timing.duration_ms).is_equal_to(1750)
     assert_that(got.timing.measures).is_equal_to(declare.Clock.SUM_OF_TESTS)
-    assert_that(gather.report([part(late, "1"), part(early, None)]).timing).is_none()
+    assert_that(_report([part(late, "1"), part(early, None)]).timing).is_none()
 
 
 def test_a_gap_makes_the_results_partial() -> None:
     """The reason names each gap, and what was counted stays."""
-    tests = gather.report([_found(PASSED, gap="a stopped"), _found(FAILED)]).tests
+    tests = _report([_found(PASSED, gap="a stopped"), _found(FAILED)]).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
     assert_that(tests.reason).is_equal_to("a stopped")
     assert_that(tests.counts.failed).is_equal_to(1)
@@ -121,7 +126,7 @@ def test_times_become_utc_or_stay_unknown(written: str, expected: str | None) ->
 
 def test_a_duration_is_rounded_and_keeps_the_tools_digits() -> None:
     """0 is no measurement, and nothing impossible is kept."""
-    timing = values.timing(seconds=Decimal("0.0296"), reported="0.0296")
+    timing: Any = values.timing(seconds=Decimal("0.0296"), reported="0.0296")
     assert_that((timing.duration_ms, timing.reported)).is_equal_to((30, "0.0296"))
     for seconds in ("0", "-1", "9999999999"):
         assert_that(values.timing(seconds=Decimal(seconds), reported="x")).is_none()
