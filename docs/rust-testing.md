@@ -24,8 +24,13 @@ JUnit for result parsing and PR summaries and reports. Copy or merge from
 retries = 0
 
 [profile.ci.junit]
-path = "target/nextest/ci/junit.xml"
+path = "junit.xml"
+report-skipped = "ignored"
 ```
+
+The path starts at the profile's own folder, `target/nextest/ci/`. A path with folders in it lands
+below that folder, and the workflow reports that it found no JUnit file. `report-skipped` needs
+nextest 0.9.143 or newer. Without it a report cannot say which tests were skipped.
 
 ## Fast tests vs coverage (one job, one mode)
 
