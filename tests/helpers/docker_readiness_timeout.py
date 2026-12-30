@@ -6,9 +6,13 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from bats_subprocess import trace_fds
+
+# Upper bound for a wait that ends on an event; reached only when a test fails.
+GIVE_UP_SECONDS = 30
 
 
 def owned_groups(session: int) -> dict[int, int]:
@@ -24,6 +28,14 @@ def owned_groups(session: int) -> dict[int, int]:
                 groups[os.getpgid(pid)] = pid
         except (FileNotFoundError, ProcessLookupError):
             continue
+    return groups
+
+
+def surviving_groups(session: int) -> dict[int, int]:
+    """Return the groups that stay; a killed process is listed until its exit ends."""
+    give_up = time.monotonic() + GIVE_UP_SECONDS
+    while (groups := owned_groups(session)) and time.monotonic() < give_up:
+        time.sleep(0.01)
     return groups
 
 
@@ -58,7 +70,7 @@ def check_deadline(script: str) -> None:
             print(output, end="")
             if process.returncode != 1:
                 raise AssertionError(f"setup exit 1 expected, got {process.returncode}")
-            survivors = owned_groups(process.pid)
+            survivors = surviving_groups(process.pid)
             if survivors:
                 raise AssertionError(f"live fixture groups: {survivors}")
             print("bounded setup failure; no live fixture groups")

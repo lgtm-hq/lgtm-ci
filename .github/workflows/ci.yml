@@ -80,6 +80,8 @@ jobs:
       # 12 keeps each shard well under the 15-minute kcov ceiling.
       coverage-shards: 12
       shard-strategy: duration
+      # One kcov process per core of each shard's machine (#1431).
+      parallel: 0
       upload-coverage: true
       # Keep earlier runs of the test summary under the latest one (#1346).
       comment-history: true

@@ -350,7 +350,8 @@ jobs:
 `tests/bats`), `coverage` (default false), `coverage-threshold` (default
 0), `coverage-shards` (default 1), `shard-strategy` (default `hash`),
 `upload-coverage` (default false),
-`parallel` (default 1; ignored under kcov), `comment-marker` (default
+`parallel` (default 1; see
+[Test files at the same time](#test-files-at-the-same-time)), `comment-marker` (default
 `shell-test-results`; unique per invocation in the same run so the PR
 comments do not mix), `artifact-prefix` (default `shell`; unique per
 invocation in the same run so artifacts do not mix), plus standard
@@ -433,11 +434,36 @@ allows the Actions cache storage host itself (its pre step logs
 `Adding cacheHost: ...` under the `shell-test` preset), as it does for the
 Playwright browser cache (#1433).
 
+#### Test files at the same time
+
+With `coverage: true` and `parallel: 0`, a job starts one kcov process per processor core and
+spreads its test files over them, the longest first (#1431). This holds for the single job and
+for every shard. `parallel: 4` starts four processes; the default `1` runs one file after
+another. Without coverage, `parallel` is the number of `bats --jobs`, and `0` means one.
+
+Each process has its own `TMPDIR` and its own `HOME`. That home links to everything in the
+real one; `.gitconfig` is a copy, so `git config --global` in two tests does not collide. All
+processes share the working directory, the network ports and the machine. So test files must
+not depend on each other:
+
+- write below `BATS_TEST_TMPDIR`, never to a fixed path or into the checkout;
+- let the system choose a free port instead of a fixed one;
+- do not look for processes by name, only by the number of one the test started.
+
+A suite that cannot do this yet keeps the default. Before, `parallel` had no effect with
+coverage: a caller that sets a higher number and `coverage: true` now gets that many processes.
+
+The seconds per file come from `.github/<artifact-prefix>-bats-durations.json` in the checkout
+when it exists, else the number of tests in a file stands in for them. The job's artifacts keep
+their form: one `cov.xml`, one `bats-report.tap` with continuous numbers. In the job log the
+numbers start again for every process.
+
 #### Choosing a coverage shard strategy
 
 `shard-strategy` accepts `hash` (default) or `duration`. It only affects sharded
 coverage. This repository sets `duration` for its twelve shards. Each nonempty shard
-still runs one serial kcov process with a 15-minute suite limit.
+has a 15-minute suite limit and, with `parallel: 0`, uses every core of its machine, see
+[Test files at the same time](#test-files-at-the-same-time).
 
 With `duration`, the matrix setup job reads one reviewed
 `.github/<artifact-prefix>-bats-durations.json` from the **calling repository**.
@@ -728,10 +754,11 @@ JUnit report's per-file time is the same sum. So the sum leaves out
 `setup_file` and `teardown_file` and a fixed cost of about a second per
 file (bats starting the file, and kcov). That is why each shard's wall time
 and the test counts are recorded too: a consumer can fit the per-file and
-per-test cost from them. A file gets no value when any of its tests has no
-result line: its `setup_file` failed, or the shard was cut short before the
-file finished. Such a file is listed under `missing`, as is any `.bats` file
-under `test-path` that no kept shard reported. No value is made up.
+per-test cost from them when the shard ran one file after another
+(`parallel: 1`). With several processes the wall time is shorter than the sum. A file
+gets no value when any of its tests has no result line: its `setup_file` failed, or the
+shard was cut short before the file finished. Such a file is listed under `missing`, as
+is any `.bats` file under `test-path` that no kept shard reported. No value is made up.
 
 Schema of `bats-durations.json` (`schema_version` 1; keys sorted, output
 deterministic):

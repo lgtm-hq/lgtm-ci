@@ -132,6 +132,7 @@ def _coverage_header(
     line_rate: str,
     lines_covered: int,
     lines_valid: int,
+    source: str,
 ) -> list[str]:
     """Build the XML preamble up to the opening ``<classes>`` element.
 
@@ -139,6 +140,7 @@ def _coverage_header(
         line_rate: Formatted overall line rate.
         lines_covered: Total number of covered lines.
         lines_valid: Total number of valid lines.
+        source: Folder the filenames are relative to.
 
     Returns:
         The opening XML chunks.
@@ -156,7 +158,7 @@ def _coverage_header(
                 ">",
             ],
         ),
-        "<sources><source>.</source></sources>",
+        f"<sources><source>{_escape_xml(source)}</source></sources>",
         "<packages>",
         "".join(
             [
@@ -207,12 +209,17 @@ def _class_chunk(filename: str, file_hits: dict[int, int]) -> list[str]:
     return chunks
 
 
-def write_cobertura(merged: dict[str, dict[int, int]], output_path: Path) -> None:
+def write_cobertura(
+    merged: dict[str, dict[int, int]],
+    output_path: Path,
+    source: str = ".",
+) -> None:
     """Write a Cobertura document for the merged hit map.
 
     Args:
         merged: Filename → line-number → hits mapping.
         output_path: Destination XML path.
+        source: Folder the filenames are relative to.
     """
     lines_covered, lines_valid = _coverage_counts(merged)
     line_rate = f"{(lines_covered / lines_valid) if lines_valid else 0:.4f}"
@@ -221,6 +228,7 @@ def write_cobertura(merged: dict[str, dict[int, int]], output_path: Path) -> Non
         line_rate=line_rate,
         lines_covered=lines_covered,
         lines_valid=lines_valid,
+        source=source,
     )
     for filename in sorted(merged):
         chunks.extend(_class_chunk(filename, merged[filename]))
