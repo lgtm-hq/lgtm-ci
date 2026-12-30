@@ -20,12 +20,13 @@ single files and the parts for functions and classes are not compared.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
 
 from ..declare import SHORT, MetricName, bounded
 from ..measured import Tool
-from .coverage_units import Held, digits, whole
+from .coverage_units import Held, Key, digits, whole
 from .values import Unreadable, may, need
 
 LINES, BRANCHES, BOTH = (
@@ -115,24 +116,31 @@ def _file(found: Held, path: str, entry: dict[str, Any], branching: bool) -> Non
         _no_branches(summary or {}, path[:80])
     for metric in (LINES, BRANCHES) if branching else (LINES,):
         ran, all_of_them = set(), set()
-        for key, hits in zip(LISTS[metric], (1, 0), strict=True):
-            for unit in may(entry, key, list) or []:
-                pair = isinstance(unit, list) and len(unit) == 2
-                if metric is BRANCHES and not pair:
-                    raise Unreadable(f"{key} of {path[:80]} holds no pair of lines")
-                parts = unit if metric is BRANCHES else [unit]
-                place = (path, *map(_whole, parts))
-                all_of_them.add(place)
-                if hits:
-                    ran.add(place)
-                for name in (metric, BOTH) if branching else (metric,):
-                    found.hit(name, place, hits)
+        for place, hits in _listed(path, entry, metric):
+            all_of_them.add(place)
+            if hits:
+                ran.add(place)
+            for name in (metric, BOTH) if branching else (metric,):
+                found.hit(name, place, hits)
         own = (len(ran), len(all_of_them))
         if summary is not None and _count(summary, metric, path[:80]) != own:
             raise Unreadable(
                 f"{path[:80]}: its summary does not fit the {own[0]} of {own[1]} "
                 f"{metric} that it names"
             )
+
+
+def _listed(
+    path: str, entry: dict[str, Any], metric: MetricName
+) -> Iterator[tuple[Key, int]]:
+    """Give every line or branch a file lists: with 1 when it ran, 0 when not."""
+    for key, hits in zip(LISTS[metric], (1, 0), strict=True):
+        for unit in may(entry, key, list) or []:
+            pair = isinstance(unit, list) and len(unit) == 2
+            if metric is BRANCHES and not pair:
+                raise Unreadable(f"{key} of {path[:80]} holds no pair of lines")
+            parts = unit if metric is BRANCHES else [unit]
+            yield (path, *map(_whole, parts)), hits
 
 
 def _whole(value: Any) -> int:

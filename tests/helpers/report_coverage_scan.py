@@ -95,6 +95,11 @@ def fits(percent: Any, figure: Pair | None) -> None:
         raise Wrong(f"{percent}% for {figure}")
 
 
+def integer(value: Any) -> bool:
+    """Tell whether a JSON value is a whole number; true and false are none."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def tally(units: Units) -> Pair:
     """Count units: covered are those that ran."""
     return sum(1 for hits in units.values() if hits), len(units)
@@ -111,16 +116,19 @@ def scan(form: str, raw: bytes) -> Said | None:
     """
     try:
         text = raw.decode("utf-8")
-        if form == "lcov":
-            return _lcov(text)
-        if form == "go-cover":
-            return _go(text)
+        if form in ("lcov", "go-cover"):
+            return _lcov(text) if form == "lcov" else _go(text)
         if form in ("cobertura", "jacoco"):
             root = ElementTree.fromstring(text)
             return _cobertura(root) if form == "cobertura" else _jacoco(root)
         data = json.loads(text)
     except (ValueError, ElementTree.ParseError):
         return None
+    return _json(form, data)
+
+
+def _json(form: str, data: Any) -> Said | None:
+    """Count a JSON report: coverage.py's, or one of Istanbul's two."""
     if not isinstance(data, dict):
         return None
     if form == "coverage.py":
@@ -327,7 +335,7 @@ def _py_file(path: str, entry: Any, kinds: tuple[str, ...]) -> dict[str, Units]:
                 size = 2 if kind == "branches" else 1
                 if not isinstance(parts, list) or len(parts) != size:
                     raise Wrong("no pair")
-                if any(type(part) is not int for part in parts):
+                if not all(map(integer, parts)):
                     raise Wrong("no line number")
                 own[(path, *parts)] = max(own.get((path, *parts), 0), ran)
         if summary is not None:
@@ -356,20 +364,25 @@ def _coverage_py(data: dict[str, Any]) -> Said | None:
             same(said or pair(None, None), figures[kind])
         elif said:
             raise Wrong("branches without branch coverage")
-    percents = {"percent_statements_covered": figures["lines"]}
-    percents["percent_covered"] = figures["lines"]
     if branching:
         figures["lines_and_branches"] = added(figures.values())
+    _py_percents(totals, figures)
+    return Said(figures)
+
+
+def _py_percents(totals: dict[str, Any], figures: dict[str, Pair]) -> None:
+    """Check the percentages of coverage.py's totals against its figures."""
+    percents = {"percent_statements_covered": figures["lines"]}
+    percents["percent_covered"] = figures["lines"]
+    if "lines_and_branches" in figures:
         percents["percent_branches_covered"] = figures["branches"]
         percents["percent_covered"] = figures["lines_and_branches"]
-        whole_number = isinstance(totals.get("percent_covered"), (int, float))
-        if not whole_number:
+        if not isinstance(totals.get("percent_covered"), (int, float)):
             raise Wrong("no percent_covered")
     for key, figure in percents.items():
         fits("" if isinstance(totals.get(key), str) else totals.get(key), figure)
         if isinstance(totals.get(key), str):
             raise Wrong(f"{key} is text")
-    return Said(figures)
 
 
 def _istanbul_figure(item: Any, metric: str) -> Pair | None:
@@ -403,9 +416,9 @@ def _summary(data: dict[str, Any]) -> Said | None:
 
 def _hits(value: Any) -> int:
     """Return how often something ran."""
-    if type(value) is not int or value < 0:
+    if not integer(value) or value < 0:
         raise Wrong("no hits")
-    return value
+    return int(value)
 
 
 def _final(data: dict[str, Any]) -> Said | None:
@@ -418,30 +431,39 @@ def _final(data: dict[str, Any]) -> Said | None:
         return None
     units: dict[str, Units] = {metric: {} for metric in FOUR}
     for path, entry in entries:
-        for hit, mapped in MAPS:
-            both = (entry.get(hit), entry.get(mapped))
-            if not all(isinstance(part, dict) for part in both) or set(both[0]) != set(
-                both[1]
-            ):
-                raise Wrong(f"{hit} and {mapped} differ")
-        for name, ran in entry["s"].items():
-            units["statements"][(path, name)] = _hits(ran)
-            place = entry["statementMap"][name]
-            start = place.get("start") if isinstance(place, dict) else None
-            line = start.get("line") if isinstance(start, dict) else None
-            if type(line) is int:
-                units["lines"][(path, line)] = units["lines"].get((path, line), 0) + ran
-        for name, ran in entry["f"].items():
-            units["functions"][(path, name)] = _hits(ran)
-        for name, arms in entry["b"].items():
-            places = entry["branchMap"][name]
-            places = places.get("locations") if isinstance(places, dict) else None
-            fitting = not isinstance(places, list) or len(places) == len(arms or [])
-            if not isinstance(arms, list) or not fitting:
-                raise Wrong("arms and locations differ")
-            for index, ran in enumerate(arms):
-                units["branches"][(path, name, index)] = _hits(ran)
+        _final_file(path, entry, units)
     return Said({metric: tally(named) for metric, named in units.items()})
+
+
+def _final_file(path: str, entry: Any, units: dict[str, Units]) -> None:
+    """Add the statements, lines, functions and branches of one source file."""
+    for hit, mapped in MAPS:
+        both = (entry.get(hit), entry.get(mapped))
+        if not all(isinstance(part, dict) for part in both) or set(both[0]) != set(
+            both[1]
+        ):
+            raise Wrong(f"{hit} and {mapped} differ")
+    for name, ran in entry["s"].items():
+        units["statements"][(path, name)] = _hits(ran)
+        line = _first_line(entry["statementMap"][name])
+        if integer(line):
+            units["lines"][(path, line)] = units["lines"].get((path, line), 0) + ran
+    for name, ran in entry["f"].items():
+        units["functions"][(path, name)] = _hits(ran)
+    for name, arms in entry["b"].items():
+        places = entry["branchMap"][name]
+        places = places.get("locations") if isinstance(places, dict) else None
+        fitting = not isinstance(places, list) or len(places) == len(arms or [])
+        if not isinstance(arms, list) or not fitting:
+            raise Wrong("arms and locations differ")
+        for index, ran in enumerate(arms):
+            units["branches"][(path, name, index)] = _hits(ran)
+
+
+def _first_line(place: Any) -> Any:
+    """Return the line a statement starts on, as the map of statements gives it."""
+    start = place.get("start") if isinstance(place, dict) else None
+    return start.get("line") if isinstance(start, dict) else None
 
 
 def _classes(root: ElementTree.Element) -> list[ElementTree.Element]:
@@ -458,21 +480,7 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
         return None
     if "clover" in root.attrib:
         return None
-    lines: Units = {}
-    ways: dict[Any, Pair] = {}
-    for one in _classes(root):
-        source = one.get("filename") or one.get("name") or ""
-        for line in (line for group in one.findall("lines") for line in group):
-            if line.tag != "line":
-                continue
-            key = (source, whole(line.get("number")))
-            lines[key] = lines.get(key, 0) + whole(line.get("hits"))
-            said = _WAYS.search(line.get("condition-coverage", "(0/0)"))
-            if said is None:
-                raise Wrong("no conditions")
-            if "condition-coverage" in line.attrib:
-                ways[key] = (int(said.group(1)), int(said.group(2)))
-    named = {"lines": tally(lines), "branches": added(ways.values())}
+    named = _cobertura_lines(root)
     found = Said()
     for metric, (covered, total, rate) in ROOT.items():
         has = covered in root.attrib or total in root.attrib
@@ -488,6 +496,25 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
         elif rate in root.attrib and 0 < float(text) < 1:
             found.rates.add(metric)
     return found
+
+
+def _cobertura_lines(root: ElementTree.Element) -> dict[str, Pair]:
+    """Count the lines of the classes, and the branches that lines say they have."""
+    lines: Units = {}
+    ways: dict[Any, Pair] = {}
+    for one in _classes(root):
+        source = one.get("filename") or one.get("name") or ""
+        for line in (line for group in one.findall("lines") for line in group):
+            if line.tag != "line":
+                continue
+            key = (source, whole(line.get("number")))
+            lines[key] = lines.get(key, 0) + whole(line.get("hits"))
+            said = _WAYS.search(line.get("condition-coverage", "(0/0)"))
+            if said is None:
+                raise Wrong("no conditions")
+            if "condition-coverage" in line.attrib:
+                ways[key] = (int(said.group(1)), int(said.group(2)))
+    return {"lines": tally(lines), "branches": added(ways.values())}
 
 
 def _counter(item: ElementTree.Element) -> Pair:

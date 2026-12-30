@@ -180,6 +180,29 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     if len(parts) == 1:
         return parts[0]
     start = f"{len(parts)} {form} files cannot be merged: "
+    _mergeable(parts, start)
+    merged = Held(
+        measures=parts[0].measures,
+        tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
+    )
+    outside: list[set[str]] = []
+    short: dict[str, str] = {}
+    for part in parts:
+        outside.append(_taken(merged, part, short, root))
+        _ways(merged, part, short, start)
+    odd = set.union(*outside) - set.intersection(*outside)
+    if odd:
+        raise Unreadable(
+            f"{start}{figures.number(len(odd), 'absolute path')} not named by "
+            f"every file, such as {min(odd)[:200]}, so one source file could count "
+            "twice",
+            "Hand in the workspace of the job, so that paths can be compared.",
+        )
+    return merged
+
+
+def _mergeable(parts: Sequence[Held], start: str) -> None:
+    """Refuse shards that give a metric only as a total, or measure differently."""
     lone = {
         name
         for part in parts
@@ -200,34 +223,27 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
             f"{start}they do not measure the same. One measures "
             f"{', another '.join(told)}"
         )
-    merged = Held(
-        measures=parts[0].measures,
-        tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
-    )
-    outside: list[set[str]] = []
-    short: dict[str, str] = {}
-    for part in parts:
-        outside.append(set())
-        for name, units in part.units.items():
-            for key, hits in units.items():
-                source = str(key[0]) if key else ""
-                if source not in short:
-                    short[source] = inside(source, root)
-                source = short[source]
-                if _ABSOLUTE.match(source):
-                    outside[-1].add(source)
-                unit = (source, *key[1:])
-                merged.hit(name, unit, hits, part.weights.get(key, 1))
-        _ways(merged, part, short, start)
-    odd = set.union(*outside) - set.intersection(*outside)
-    if odd:
-        raise Unreadable(
-            f"{start}{figures.number(len(odd), 'absolute path')} not named by "
-            f"every file, such as {min(odd)[:200]}, so one source file could count "
-            "twice",
-            "Hand in the workspace of the job, so that paths can be compared.",
-        )
-    return merged
+
+
+def _taken(
+    merged: Held, part: Held, short: dict[str, str], root: str | None
+) -> set[str]:
+    """Add the units of one shard, each under the short path of its source file.
+
+    Returns:
+        The paths of this shard that stay absolute.
+    """
+    outside = set()
+    for name, units in part.units.items():
+        for key, hits in units.items():
+            source = str(key[0]) if key else ""
+            if source not in short:
+                short[source] = inside(source, root)
+            source = short[source]
+            if _ABSOLUTE.match(source):
+                outside.add(source)
+            merged.hit(name, (source, *key[1:]), hits, part.weights.get(key, 1))
+    return outside
 
 
 def _ways(merged: Held, part: Held, short: dict[str, str], start: str) -> None:

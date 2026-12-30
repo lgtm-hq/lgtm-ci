@@ -19,6 +19,7 @@ import random
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 import report_changes as changes
@@ -58,6 +59,12 @@ def broken_law(form: str, raw: bytes) -> str:
     state = str(coverage.state)
     if state == "unreadable":
         return "" if coverage.reason else "unreadable without a reason"
+    return _differs(form, raw, coverage)
+
+
+def _differs(form: str, raw: bytes, coverage: Any) -> str:
+    """Return how the figures a reader gave differ from what the file says."""
+    state = str(coverage.state)
     try:
         said = counter.scan(form, raw)
     except counter.Wrong as error:

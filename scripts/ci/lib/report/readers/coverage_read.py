@@ -64,12 +64,16 @@ def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
     raise Unreadable(f"JSON that is no coverage report: the formats are {FORMATS}")
 
 
+#: What may stand before the root element, by how it starts and how it ends.
+_SKIPPED = {b"<?": b"?>", b"<!--": b"-->", b"<!": b">"}
+
+
 def _root(head: bytes) -> str:
     """Return the name of the root element, after declarations and comments."""
     at = head.find(b"<")
     while at >= 0:
-        ends = {b"<?": b"?>", b"<!--": b"-->", b"<!": b">"}
-        end = next((ends[start] for start in ends if head.startswith(start, at)), b"")
+        ends = _SKIPPED.items()
+        end = next((end for start, end in ends if head.startswith(start, at)), b"")
         if not end:
             name = _NAME.match(head, at + 1)
             return name.group().decode("ascii") if name else ""
