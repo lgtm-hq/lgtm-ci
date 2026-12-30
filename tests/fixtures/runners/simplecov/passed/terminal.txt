@@ -1,0 +1,13 @@
+test_calc.rb:6:in 'block in <main>': [DEPRECATION] `SimpleCov.add_filter` is deprecated. Replace with `SimpleCov.skip` (same arguments, same behavior). Example: `SimpleCov.skip "test_"`.
+Run options: --seed 1
+
+# Running:
+
+..
+
+Finished in 0.000484s, 4131.5739 runs/s, 4131.5739 assertions/s.
+
+2 runs, 2 assertions, 0 failures, 0 errors, 0 skips
+Coverage report generated for Minitest to /work/coverage/coverage.xml.
+Line Coverage: 77.78% (7 / 9)
+Branch Coverage: 50.0% (1 / 2)

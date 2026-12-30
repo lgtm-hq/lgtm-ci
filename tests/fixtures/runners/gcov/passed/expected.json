@@ -1,0 +1,16 @@
+{
+  "terminal": [
+    "2 passed, 0 failed",
+    "lines: 66.7% (6 out of 9)",
+    "functions: 66.7% (2 out of 3)",
+    "branches: 50.0% (1 out of 2)",
+    "lines.......: 66.7% (6 of 9 lines)",
+    "functions...: 66.7% (2 of 3 functions)",
+    "branches....: 50.0% (1 of 2 branches)"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": false,
+  "coverage": { "lines": [6, 9], "branches": [1, 2], "functions": [2, 3] },
+  "note": "The test program prints its own two results. gcovr (cobertura.xml) and lcov 2 (lcov.info) read the same gcov data and print the same figures. In project/calc.c the first line of each function and its statements are 9 lines; the return for a zero divisor and the two lines of unused are not run. Cobertura has no functions."
+}

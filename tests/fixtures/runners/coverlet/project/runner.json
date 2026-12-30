@@ -1,0 +1,9 @@
+{
+  "image": "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60",
+  "setup": "export DOTNET_CLI_HOME=/tmp/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 && dotnet restore Calc.Tests --verbosity quiet",
+  "versions": "export DOTNET_CLI_HOME=/tmp/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 && echo dotnet $(dotnet --version) && echo coverlet.msbuild 10.1.1",
+  "each": "export DOTNET_CLI_HOME=/tmp/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1",
+  "cases": {
+    "passed": "dotnet test Calc.Tests --no-restore /p:CollectCoverage=true /p:CoverletOutputFormat=cobertura /p:CoverletOutput=/tmp/cov/ && cp /tmp/cov/coverage.cobertura.xml \"$OUT/cobertura.xml\""
+  }
+}

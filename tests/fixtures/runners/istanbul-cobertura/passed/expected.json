@@ -1,0 +1,11 @@
+{
+  "terminal": [
+    "Tests  2 passed (2)",
+    " calc.js  |      60 |       50 |   66.66 |      60 | 7,13"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [3, 5], "branches": [1, 2] },
+  "note": "The terminal gives percentages only. Counted in project/calc.js: 5 lines with a statement, of which the throw (line 7) and the body of unused (line 13) are not run; the zero check has two branches, of which one is taken. Istanbul's Cobertura report holds no statements and no functions at its root."
+}

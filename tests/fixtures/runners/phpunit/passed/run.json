@@ -1,0 +1,9 @@
+{
+  "versions": "PHP 8.5.14 (cli) (built: Dec 19 2026 02:23:46) (NTS)\nPHPUnit 13.5.7 by Sebastian Bergmann and contributors.\nPCOV version => 1.0.12",
+  "command": "php phpunit.phar --coverage-cobertura \"$OUT/cobertura.xml\" --coverage-text",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "f784c3755787365a5572631165d837b308cc9c265fc06c85a2e98f0d95440452",
+    "terminal.txt": "2776821f164175e90c0080ab864327680642a991417983ffd1bdde73f238c21b"
+  }
+}

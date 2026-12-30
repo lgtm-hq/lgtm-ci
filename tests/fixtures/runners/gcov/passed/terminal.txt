@@ -1,0 +1,27 @@
+ok adds
+ok divides
+2 passed, 0 failed
+------------------------------------------------------------------------------
+                           GCC Code Coverage Report
+Directory: .
+------------------------------------------------------------------------------
+File                                         Lines     Exec  Cover   Missing
+------------------------------------------------------------------------------
+calc.c                                           9        6    66%   9,15-16
+------------------------------------------------------------------------------
+TOTAL                                            9        6    66%
+------------------------------------------------------------------------------
+lines: 66.7% (6 out of 9)
+functions: 66.7% (2 out of 3)
+branches: 50.0% (1 out of 2)
+lcov: WARNING: using JSON module "JSON::PP" - which is much slower than some alternatives.  Consider installing one of JSON::XS or Cpanel::JSON::XS
+Message summary:
+  no messages were reported
+Reading tracefile /work/out/passed/lcov.info.
+Summary coverage rate:
+  source files: 1
+  lines.......: 66.7% (6 of 9 lines)
+  functions...: 66.7% (2 of 3 functions)
+  branches....: 50.0% (1 of 2 branches)
+Message summary:
+  no messages were reported

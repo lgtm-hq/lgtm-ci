@@ -1,0 +1,8 @@
+{
+  "image": "docker.io/library/ruby:3.4.13-slim@sha256:99bc83f8c9df265e93b92afda71c3a01af9e826b51208383c48619c1e57ef109",
+  "setup": "gem install --no-document simplecov:1.4.0 simplecov-cobertura:4.0.0 minitest:6.1.0",
+  "versions": "ruby --version && gem list --exact simplecov simplecov-cobertura minitest | grep -v '^$'",
+  "cases": {
+    "passed": "ruby test_calc.rb --seed 1 && cp coverage/coverage.xml \"$OUT/cobertura.xml\""
+  }
+}

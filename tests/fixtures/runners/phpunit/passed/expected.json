@@ -1,0 +1,8 @@
+{
+  "terminal": ["OK (2 tests, 2 assertions)", "Lines:     60.00% (3/5)"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [3, 5] },
+  "note": "In project/src/Calc.php the three methods have 5 statements; the throw and the body of unused are not run. The terminal also counts methods (1 of 3: a method counts only when all its lines ran) and classes, which the root of the Cobertura report does not hold."
+}

@@ -1,0 +1,11 @@
+{
+  "terminal": [
+    "Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2",
+    "| Calc   | 58.33% | 50%    | 66.66% |"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [7, 12], "branches": [1, 2] },
+  "note": "The terminal gives percentages only. Counted in project/Calc/Calc.cs: coverlet counts the braces of a method as lines, so Add has 3 lines, Divide 6 (the brace after the throw cannot be reached and is no line) and Unused 3; the two lines of the throw block and the three of Unused are not run. The report writes its line rate as 0.5832999999999999: 58.33 %, cut to two decimals and kept as a binary fraction. Methods are not in the root of the report."
+}

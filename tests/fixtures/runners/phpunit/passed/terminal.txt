@@ -1,0 +1,24 @@
+PHPUnit 13.5.7 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.5.14 with PCOV 1.0.12
+Configuration: /work/phpunit.xml
+
+..                                                                  2 / 2 (100%)
+
+Time: 00:00.002, Memory: 35.27 MB
+
+OK (2 tests, 2 assertions)
+
+Generating code coverage report in Cobertura XML format ... done [00:00]
+
+
+Code Coverage Report:
+  2026-12-30 11:12:03
+
+ Summary:
+  Classes:    0.00% (0/1)
+  Methods:   33.33% (1/3)
+  Lines:     60.00% (3/5)
+
+Calc
+  Methods:  33.33% ( 1/ 3)   Lines:  60.00% (  3/  5)

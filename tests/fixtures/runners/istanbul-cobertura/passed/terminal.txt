@@ -1,0 +1,18 @@
+
+ RUN  v5.1.2 /work
+      Coverage enabled with istanbul
+
+ ✓ calc.test.js (2 tests) 2ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  11:12:13
+   Duration  180ms (transform 71%, import 17%, worker 10%, tests 3%)
+
+ % Coverage report from istanbul
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |      60 |       50 |   66.66 |      60 |                   
+ calc.js  |      60 |       50 |   66.66 |      60 | 7,13              
+----------|---------|----------|---------|---------|-------------------

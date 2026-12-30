@@ -1,0 +1,8 @@
+{
+  "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
+  "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
+  "versions": "node --version && npx vitest --version",
+  "cases": {
+    "passed": "npx vitest run --coverage --coverage.provider=istanbul --coverage.include=calc.js --coverage.reporter=text --coverage.reporter=cobertura --coverage.reportsDirectory=/tmp/cov && cp /tmp/cov/cobertura-coverage.xml \"$OUT/cobertura.xml\""
+  }
+}

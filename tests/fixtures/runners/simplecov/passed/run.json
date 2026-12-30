@@ -1,0 +1,9 @@
+{
+  "versions": "ruby 3.4.13 (2026-11-19 revision 48857d6f2e) +PRISM [aarch64-linux]\nsimplecov (1.4.0)\nsimplecov-cobertura (4.0.0)\nminitest (6.1.0, 5.25.4)",
+  "command": "ruby test_calc.rb --seed 1 && cp coverage/coverage.xml \"$OUT/cobertura.xml\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "2c77a7e387fbc2255ad4793b3c29fc20f651285094fc520fc1141081da7139e7",
+    "terminal.txt": "28666f1bdd04b2eb6eae2bf6a359e45bc501660196f4a2c0aec1a9679cdf8aaf"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "image": "docker.io/denoland/deno:debian-2.9.10@sha256:1a0ab94dea00a082299e85063c19ffb821ab797f3c5f7539212a866bb1ebe34c",
+  "setup": "true",
+  "versions": "deno --version | head -1",
+  "cases": {
+    "passed": "deno test --coverage=cov calc_test.js && deno coverage cov --lcov --output=\"$OUT/lcov.info\" && deno coverage cov --detailed"
+  }
+}

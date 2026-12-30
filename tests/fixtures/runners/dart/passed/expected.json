@@ -1,0 +1,8 @@
+{
+  "terminal": ["test/calc_test.dart: adds", "test/calc_test.dart: divides", "+2: All tests passed!"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": false,
+  "coverage": { "lines": [5, 8] },
+  "note": "Dart prints no coverage. Counted in project/lib/calc.dart: the first line of each of the three functions and their five statements are 8 lines; the throw and the two lines of unused are not run. The clock before each terminal line counts whole seconds and is no duration of the run."
+}

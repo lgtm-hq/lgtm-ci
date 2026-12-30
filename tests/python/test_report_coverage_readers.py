@@ -20,19 +20,33 @@ from assertpy import assert_that
 
 RUNNERS = report_build.ROOT / "tests" / "fixtures" / "runners"
 ALL_FOUR = "lines branches functions statements"
+PY, JACOCO = (
+    "lines branches lines_and_branches",
+    "lines branches functions instructions",
+)
 #: Tool and file name: the format, and the metrics such a file can hold.
 HELD = {
     ("bats", "cobertura.xml"): ("cobertura", "lines"),
     ("bun-test", "lcov.info"): ("lcov", "lines functions"),
+    ("coverlet", "cobertura.xml"): ("cobertura", "lines branches"),
+    ("dart", "lcov.info"): ("lcov", "lines"),
+    ("deno", "lcov.info"): ("lcov", "lines branches functions"),
+    ("gcov", "cobertura.xml"): ("cobertura", "lines branches"),
+    ("gcov", "lcov.info"): ("lcov", "lines branches functions"),
     ("go", "cover.out"): ("go-cover", "statements"),
+    ("istanbul-cobertura", "cobertura.xml"): ("cobertura", "lines branches"),
     ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("jest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("jest", "lcov.info"): ("lcov", "lines branches functions"),
-    ("junit-maven", "jacoco.xml"): ("jacoco", "lines branches functions instructions"),
+    ("junit-maven", "jacoco.xml"): ("jacoco", JACOCO),
+    ("llvm-cov", "cobertura.xml"): ("cobertura", "lines"),
+    ("llvm-cov", "lcov.info"): ("lcov", "lines functions"),
     ("node-test", "lcov.info"): ("lcov", "lines branches functions"),
-    ("pytest", "coverage.json"): ("coverage.py", "lines branches lines_and_branches"),
+    ("phpunit", "cobertura.xml"): ("cobertura", "lines"),
+    ("pytest", "coverage.json"): ("coverage.py", PY),
     ("pytest", "coverage.lcov"): ("lcov", "lines branches functions"),
     ("pytest", "coverage.xml"): ("cobertura", "lines branches"),
+    ("simplecov", "cobertura.xml"): ("cobertura", "lines branches"),
     ("vitest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("vitest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("vitest", "lcov.info"): ("lcov", "lines branches functions"),
@@ -40,7 +54,11 @@ HELD = {
 #: The tool's own percentage of one metric in one file, digit by digit.
 DIGITS = {
     ("bats/passed/cobertura.xml", "lines"): "57.1",
+    ("coverlet/passed/cobertura.xml", "lines"): "58.33",
+    ("gcov/passed/cobertura.xml", "lines"): "66.66666666666666",
     ("go/passed/cover.out", "statements"): None,
+    ("llvm-cov/passed/lcov.info", "lines"): None,
+    ("simplecov/passed/cobertura.xml", "lines"): "77.78",
     ("jest/passed/coverage/lcov.info", "lines"): None,
     ("pytest/passed/coverage.json", "lines"): "75.0",
     ("pytest/passed/coverage.json", "lines_and_branches"): "70.0",
@@ -51,9 +69,14 @@ DIGITS = {
 #: with these, the files of two shards cannot be merged.
 TOTALS_ONLY = {
     ("bun-test", "lcov.info"): "functions",
+    ("coverlet", "cobertura.xml"): "branches",
+    ("gcov", "cobertura.xml"): "branches",
+    ("istanbul-cobertura", "cobertura.xml"): "branches",
     ("jest", "coverage-summary.json"): "lines, branches, functions, statements",
     ("junit-maven", "jacoco.xml"): "branches, instructions",
+    ("llvm-cov", "lcov.info"): "functions",
     ("pytest", "coverage.xml"): "branches",
+    ("simplecov", "cobertura.xml"): "branches",
     ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
 }
 FILES = sorted(

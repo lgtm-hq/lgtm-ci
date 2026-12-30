@@ -1,0 +1,9 @@
+{
+  "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
+  "command": "npx vitest run --coverage --coverage.provider=istanbul --coverage.include=calc.js --coverage.reporter=text --coverage.reporter=cobertura --coverage.reportsDirectory=/tmp/cov && cp /tmp/cov/cobertura-coverage.xml \"$OUT/cobertura.xml\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "3c8626f938b2039cf54db8dd4e50670522596e57b58ede525de45afaef5cfe01",
+    "terminal.txt": "52d9a4cbba78e3de5bc11f57c72b7a545531718b302e9effa90f7678ee7f92ee"
+  }
+}

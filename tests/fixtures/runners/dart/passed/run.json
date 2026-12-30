@@ -1,0 +1,9 @@
+{
+  "versions": "Dart SDK version: 3.14.5",
+  "command": "dart test --reporter expanded --coverage=/tmp/cov && dart run coverage:format_coverage --lcov --in=/tmp/cov --out=\"$OUT/lcov.info\" --report-on=lib",
+  "exit_code": 0,
+  "files": {
+    "lcov.info": "5cc608a53c94a918d8c5ec97655df4b3aeb2b426c17d9296faf1b9027053323a",
+    "terminal.txt": "1f68e81b3d3fdb3f42cc2f4360fd2f638c770b4f108853f6a35157913ceadcef"
+  }
+}
