@@ -171,7 +171,12 @@ def play(mode: ModuleType, events: list[tuple[int, str, str, str]]) -> Jobs:
         if path.startswith("actions/runs/"):
             return {"created_at": "2026-12-29T04:11:40Z"}
         head_of = {"sha": head, "ref": "release/v0.131.1"}
-        return {"state": "open", "head": head_of, "labels": []}
+        return {
+            "state": "open",
+            "head": head_of,
+            "labels": [],
+            "updated_at": "2026-12-29T04:11:40Z",
+        }
 
     for run, action, sha, head in events:
         if action == "ignored":
@@ -185,6 +190,7 @@ def play(mode: ModuleType, events: list[tuple[int, str, str, str]]) -> Jobs:
             "EVENT_ACTION": action,
             "HEAD_SHA": sha,
             "PR_NUMBER": "2073",
+            "PR_UPDATED_AT": "2026-12-29T04:11:40Z",
         }
         full = mode.decide(lambda url, now=head: api(url, now), env)[0] == "full"
         # A canary at work carries its own name as conclusion until the end.

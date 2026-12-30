@@ -56,6 +56,8 @@ def test_escape_command_data(
         ("https://[fe80::1%25eth0]:443/a?sig=x", "https://[fe80::1%25eth0]/…"),
         ("https://[bad?sig=x", "https://[bad/…"),
         ("https://user:pa/ss?sig=x", "https://user/…"),
+        ("https://" + "user:p@ss" + "@h.invalid/a", "https://h.invalid/…"),
+        ("https://h.invalid/@scope/pkg@1.2 and a@b", "https://h.invalid/… and a@b"),
         ("https://h.invalid&sig=x", "https://h.invalid/…"),
         ("https://h.invalid%2Fa%3Fsig%3Dx", "https://h.invalid/…"),
         ("https://h.invalid\\u003fsig=x", "https://h.invalid/…"),

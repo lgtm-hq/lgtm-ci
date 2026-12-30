@@ -15,7 +15,7 @@ request_detail() {
 	local text
 	# env: setting LC_ALL inside Bash itself can crash its child on macOS.
 	text=$(env LC_ALL=C sed -E \
-		-e 's,([A-Za-z][A-Za-z0-9+.-]*://)([^[:space:]"/?#@<>]*@)?(\[[0-9A-Fa-f:.]*(%[A-Za-z0-9]*)?\]?|([A-Za-z0-9._-]|[^ -~[:cntrl:]])+)([^[:space:]"<>]*[^][:space:]"<>:)'"'"'])?,\1\3/…,g' \
+		-e 's,([A-Za-z][A-Za-z0-9+.-]*://)([^[:space:]"/?#<>]*@)?(\[[0-9A-Fa-f:.]*(%[A-Za-z0-9]*)?\]?|([A-Za-z0-9._-]|[^ -~[:cntrl:]])+)([^[:space:]"<>]*[^][:space:]"<>:)'"'"'])?,\1\3/…,g' \
 		-e 's%((gh[a-z]_|github_pat_)[A-Za-z0-9_]+|([Bb]earer|[Bb]asic)[[:blank:]]+[^[:space:],]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)%***%g' 2>/dev/null) || text=""
 	if ((${#text} > 300)); then text="${text:0:100} … ${text: -200}"; fi
 	printf '%s' "$text"

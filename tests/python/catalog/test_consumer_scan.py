@@ -711,6 +711,8 @@ def test_review_auth_uncertain_selection(
         ("example/hidden-demo: typo", ("mapping values are not", "line 2, column 36")),
         ("!example/hidden-demo", ("could not determine", "line 2, column 17")),
         ("!!int example/hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
+        ("!!bool example/hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
+        ("!!timestamp hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
         ("*hidden-demo", ("undefined alias", "line 2, column 17")),
     ],
 )

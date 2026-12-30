@@ -23,6 +23,7 @@ Environment variables:
     EVENT_ACTION           github.event.action (pull_request)
     HEAD_SHA               pull request head of the event
     PR_NUMBER              pull request number
+    PR_UPDATED_AT          when the event's pull request was last updated
     CANARY_FORCE_LABEL     label forcing a full run (default needs-external-canary)
     CANARY_RELEVANT_PATHS  space-separated path prefixes that need the canary
     GITHUB_OUTPUT          receives mode=full|skip
@@ -61,6 +62,8 @@ POLLS = 20
 POLL_SECONDS = 15.0
 # Two minutes for a newer run to start deciding, instead of a needless full run.
 NEWER_POLLS = 9
+# GitHub can answer with a state from before the event, such as "closed" (#2148).
+STALE_POLLS = 4
 
 Api = Callable[[str], Any]
 
@@ -209,13 +212,26 @@ def takes_over(api: Api, repo: str, run: dict[str, Any], number: str) -> bool | 
     jobs = verdict.jobs_of(api, repo, run["id"])
     decision = jobs.get(DECIDE_JOB.format(number))
     if not decision:
-        return False
-    if decision.get("status") in ("queued", "waiting", "pending"):
+        # GitHub lists a new run before its jobs.
+        return False if jobs or run.get("status") == "completed" else None
+    if decision.get("status") in ("queued", "waiting", "pending", "requested"):
         return None
     return (decision.get("status"), decision.get("conclusion")) in {
         ("in_progress", None),
         ("completed", "success"),
     }
+
+
+def current_pull(api: Api, pull: str, env: Mapping[str, str]) -> dict[str, Any]:
+    """Return the pull request, never older than the event that started the run."""
+    for poll in range(STALE_POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        found: dict[str, Any] = api(pull)
+        # Both are UTC in one format, so their text sorts by time.
+        if found["updated_at"] >= env["PR_UPDATED_AT"]:
+            return found
+    raise ValueError("GitHub keeps answering with an older pull request")
 
 
 def replaced(api: Api, env: Mapping[str, str], head: str) -> bool:
@@ -245,7 +261,7 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] in SAME_COMMIT:
         at_work = run_at_work(api, env)
     pull = f"repos/{repo}/pulls/{number}"
-    found = api(pull)
+    found = current_pull(api, pull, env)
     if found["state"] not in ("open", "closed"):
         raise ValueError(f"unknown state of pull request #{number}")
     skip = None

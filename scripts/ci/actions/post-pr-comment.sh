@@ -303,7 +303,7 @@ OWN_COMMENTS_JSON="[]"
 one_line() {
 	local text="$1"
 	text="$(printf '%s' "$text" | tr '\000-\037\177' ' ')"
-	printf '%s' "${text:0:200}"
+	printf '%s' "${text:0:303}"
 }
 
 resolve_poster() {

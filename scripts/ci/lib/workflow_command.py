@@ -5,7 +5,7 @@ import re
 
 # Keep these two substitutions in sync with request_detail in annotation.sh.
 _ADDRESS = re.compile(
-    r'([A-Za-z][A-Za-z0-9+.-]*://)([^\s"/?#@<>]*@)?'
+    r'([A-Za-z][A-Za-z0-9+.-]*://)([^\s"/?#<>]*@)?'
     r"(\[[0-9A-Fa-f:.]*(?:%[A-Za-z0-9]*)?\]?|[\w.\u0080-\U0010ffff-]+)"
     r"""([^\s"<>]*[^\s"<>:)'\]])?""",
     re.ASCII,
