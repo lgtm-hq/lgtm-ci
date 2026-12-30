@@ -76,13 +76,13 @@ def _figure(
     if figure is None:
         return None
     name = f"{metric} of {where}"
-    percent = figure.get("pct")
-    if isinstance(percent, str):  # "Unknown" when there is nothing to count
-        percent = None
-    elif percent is not None:
-        percent = may(figure, "pct", Decimal)
     covered = whole(figure.get("covered"), f"covered of {name}")
     total = whole(figure.get("total"), f"total of {name}")
+    percent = figure.get("pct")
+    if percent == "Unknown" and not total:  # Istanbul's word for 0 of 0
+        percent = None
+    elif percent is not None:
+        percent = need(figure, "pct", Decimal)
     found = (covered, total, digits(percent, f"pct of {name}"))
     Held().say(metric, *found, where)  # the percentage must fit also in a file
     return found

@@ -38,7 +38,19 @@ def coverage_py(branch: bool, files: Any = None, **totals: Any) -> str:
     return json.dumps({"meta": meta, "totals": totals, "files": files or {}})
 
 
+def aged(report: str, version: str) -> str:
+    """Return a made-up coverage.py report as another version wrote it."""
+    data = json.loads(report)
+    data["meta"]["version"] = version
+    return json.dumps(data)
+
+
 SMALL = {"covered_lines": 1, "num_statements": 2}
+#: Line 1 ran and is no statement: the docstring of a module, up to 7.13.
+DOCSTRING = {"a.py": {"executed_lines": [1, 4], "missing_lines": [5], "summary": SMALL}}
+#: Before 6.5 a file counts its branches and lists none.
+COUNTS = {**SMALL, "covered_branches": 1, "num_branches": 2}
+UNLISTED = {"a.py": {"executed_lines": [4], "missing_lines": [5], "summary": COUNTS}}
 HALF = {"a.py": {"executed_lines": [1], "missing_lines": [2]}}
 EMPTY = {"covered_lines": 0, "num_statements": 0, "percent_covered": 100.0}
 OLD = {"covered_lines": 9, "num_statements": 10, "percent_covered": 71.42857142857143}
@@ -66,6 +78,9 @@ UNREADABLE = [
         "lines: the sum of the files says 1 of 3, and elsewhere the file says 1 of 4",
     ),
     (summary(3, 1, 33.33, **{"a.js": ONE_FILE}), "the files have branches, and the"),
+    # Istanbul writes "Unknown" for 0 of 0, and nothing else as text.
+    (summary(4, 1, "Unknown"), "pct"),
+    (summary(0, 0, "x"), "pct"),
     (final({"s": {"0": -1}}), "a hit count is not a whole number"),
     (final({"s": {}, "b": None}), "b is missing"),
     (final({"b": {"0": 1}}), "branch 0 of a.js does not fit its map"),
@@ -106,6 +121,30 @@ UNREADABLE = [
         "a.py holds executed_branches, and the report says that it measured no",
     ),
     (coverage_py(False, {"a.py": {"executed_lines": ["1"]}}, **SMALL), "a line number"),
+    (
+        coverage_py(
+            False, {"a.py": {"executed_lines": [1, 2], "missing_lines": [2]}}, **SMALL
+        ),
+        "a.py: one of its lines is both executed and missing",
+    ),
+    # From 7.14 on the lines that ran are statements, and from 6.5 branches are listed.
+    (
+        aged(coverage_py(False, DOCSTRING, **SMALL), "7.14.0"),
+        "a.py: its summary does not fit the 2 of 3 lines that it names",
+    ),
+    (
+        aged(coverage_py(True, UNLISTED, percent_covered=50.0, **COUNTS), "6.5"),
+        "a.py: its summary does not fit the 0 of 0 branches that it names",
+    ),
+    # Lines that are no statements can only be more, never fewer.
+    (
+        coverage_py(
+            False,
+            {"a.py": {"executed_lines": [], "missing_lines": [], "summary": SMALL}},
+            **SMALL,
+        ),
+        "a.py: its summary does not fit the 0 of 0 lines that it names",
+    ),
     (coverage_py(False, HALF, **SMALL)[:-1], "not readable JSON"),
 ]
 NOTHING = [
@@ -135,6 +174,20 @@ COUNTED: list[tuple[str, sample.Figures]] = [
             percent_covered=33.33,
         ),
         {"lines": (1, 3, "33.33")},
+    ),
+    # Up to 7.13 the docstring of a module ran and is no statement.
+    (
+        coverage_py(False, DOCSTRING, percent_covered=50.0, **SMALL),
+        {"lines": (1, 2, "50.0")},
+    ),
+    # Before 6.5 a file counts its branches and lists none.
+    (
+        aged(coverage_py(True, UNLISTED, percent_covered=50.0, **COUNTS), "6.2"),
+        {
+            "lines": (1, 2, None),
+            "branches": (1, 2, None),
+            "lines_and_branches": (2, 4, "50.0"),
+        },
     ),
     # With branches that percentage is the combined figure, and lines have none.
     (
@@ -193,6 +246,18 @@ def test_shards_of_coverage_py_merge_lines_and_branches_one_by_one() -> None:
     assert_that(mixed.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(mixed.reason).is_equal_to(
         "shard-2: this is a go-cover file, not coverage.py"
+    )
+
+
+def test_shards_of_an_older_coverage_py_are_refused_with_the_way_out() -> None:
+    """What a file only counts is a total, and the totals of shards overlap."""
+    old = aged(coverage_py(True, UNLISTED, percent_covered=50.0, **COUNTS), "6.2")
+    twice = sample.shards(old, old)
+    assert_that(twice.metrics).is_none()
+    assert_that(twice.reason).is_equal_to(
+        "2 files: 2 coverage.py files cannot be merged: they give branches, lines "
+        "and branches only as totals, and the totals of shards overlap. Merge the "
+        "tool's own data and hand in one report."
     )
 
 

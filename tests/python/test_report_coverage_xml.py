@@ -24,6 +24,14 @@ GCOVR = (
 HIT, MISSED = '<line number="{}" hits="1"/>', '<line number="{}" hits="0"/>'
 #: 7 of 12 lines with the rate as coverlet writes it.
 SEVEN = 'lines-valid="12" lines-covered="7" line-rate="0.5832999999999999"'
+TEN = 'lines-valid="11" lines-covered="10" line-rate="{}"'
+TEN_LINES = "".join(
+    (HIT if number <= 10 else MISSED).format(number) for number in range(1, 12)
+)
+GCOVR_JACOCO = (
+    "<!DOCTYPE report SYSTEM 'https://www.jacoco.org/jacoco/trunk/coverage/"
+    'report.dtd\'><report name="GCOVR report"/>'
+)
 SEVEN_LINES = "".join(
     (HIT if number <= 7 else MISSED).format(number) for number in range(1, 13)
 )
@@ -104,7 +112,25 @@ UNREADABLE = [
     # Only the noise of a binary fraction is dropped, never a rate that is wrong.
     (
         cobertura(SEVEN.replace("0.58", "0.68"), SEVEN_LINES),
-        "lines: 68.33% does not fit 7 of 12",
+        "lines: 68.32999999999999% does not fit 7 of 12",
+    ),
+    # What looks like a binary fraction and is not coverlet's is a wrong rate.
+    (
+        cobertura(TEN.format("0.9000000000000001"), TEN_LINES),
+        "lines: 90.00000000000001% does not fit 10 of 11",
+    ),
+    (
+        cobertura(ALL.format(1), WAYS.replace("(1/2)", "(5/2)")),
+        "condition-coverage of a line is not like 50% (1/2)",
+    ),
+    # Istanbul's NaN is 0 divided by 0, and nothing else.
+    (
+        cobertura('line-rate="NaN" lines-valid="1" lines-covered="1"', HIT.format(1)),
+        "line-rate is NaN for 1 of 1",
+    ),
+    (
+        GCOVR_JACOCO,
+        "gcovr's JaCoCo report does not say which lines ran. Use gcovr's Cobertura",
     ),
     (jacoco('<counter type="LINE" missed="x" covered="1"/>'), "missed LINE is not"),
     # JaCoCo's totals are compared with its lines and its methods.
@@ -143,6 +169,17 @@ COUNTED: list[tuple[str, sample.Figures]] = [
             HIT.format(1) + HIT.format(2) + MISSED.format(3),
         ),
         {"lines": (2, 3, "66.66666666666666")},
+    ),
+    # Older versions of Istanbul divide 0 branches by 0.
+    (
+        cobertura(ALL.format(1) + NO_BRANCHES.replace('"1.0"', '"NaN"'), HIT.format(1)),
+        {"lines": (1, 1, "100")},
+    ),
+    # A rate that is cut to one decimal is that of 10 of 11.
+    (cobertura(TEN.format("0.9"), TEN_LINES), {"lines": (10, 11, "90")}),
+    (
+        cobertura(ALL.format(1), HIT.format(1).replace('"1"/>', '"9999999999"/>')),
+        {"lines": (1, 1, "100")},
     ),
     # kcov's 0 branches of 0 are no figure beside real lines.
     (

@@ -26,6 +26,22 @@ ALL_OF_100 = 'line-rate="1" lines-valid="100" lines-covered="100"'
 RECORD = "SF:a.c\nLF:2\nLH:1\nend_of_record\n"
 TWINS = "FN:1,f\nFN:1,g\n"
 NESTED = ONE_MISSED.replace("<lines>", '<class filename="b"/><lines>')
+RUSTC = "FN:1,_RNvCs1a2b3c_4calc1f\nFN:1,_RNvCs1a2b3c_4calc1g\n"
+#: One function on line 1 and two on line 3 ran, the two on line 2 did not.
+UNHIT = "".join(
+    f"FN:{line},_RNvCs1a2b3c_4calc1{name}\nFNDA:{line % 2},_RNvCs1a2b3c_4calc1{name}\n"
+    for line, name in ((1, "f"), (2, "g"), (2, "h"), (3, "i"), (3, "j"))
+)
+TEN_OF_11 = 'line-rate="0.9000000000000001" lines-valid="11" lines-covered="10"'
+TEN_LINES = ONE_MISSED.replace(
+    "<lines>",
+    "<lines>" + "".join(f'<line number="{n}" hits="1"/>' for n in range(2, 12)),
+)
+CONDITIONS = ONE_MISSED.replace('hits="0"', 'hits="0" condition-coverage="100% (5/2)"')
+BOTH_LISTS = (
+    '{"meta": {"version": "7.18.1"}, "files": {"a.py": {"executed_lines": [1], '
+    '"missing_lines": [1]}}, "totals": {"covered_lines": 1, "num_statements": 1}}'
+)
 SUMMARY = '{"total": {"lines": %s}, "a.js": {"lines": {"total": 3, "covered": 1}}}'
 REPORT = '<report name="r"><counter type="%s" missed="0" covered="3"/></report>'
 TOTALS = (
@@ -47,6 +63,16 @@ CONTRADICTIONS = [
     ("lcov", f"SF:a.c\n{TWINS}FNDA:1,f\nFNF:3\nFNH:1\nend_of_record\n"),
     ("lcov", f"SF:a.c\n{TWINS}DA:1,1\nLF:3\nLH:1\nend_of_record\n"),
     ("cobertura", f"<coverage {ALL_OF_100}>{NESTED}</coverage>"),
+    # Round 6, what a review found inside an allowance: lines cut from a file
+    # that is not llvm-cov's, a hit line nobody names, an unhit function, a rate
+    # beside its counts, more conditions covered than there are, a pct in words.
+    ("lcov", f"SF:a.js\n{TWINS}FNF:2\nFNH:0\nDA:1,1\nLF:3\nLH:2\nend_of_record\n"),
+    ("lcov", f"SF:a.rs\n{RUSTC}FNF:2\nFNH:0\nDA:1,0\nLF:2\nLH:1\nend_of_record\n"),
+    ("lcov", f"SF:a.rs\n{UNHIT}FNF:3\nFNH:3\nend_of_record\n"),
+    ("cobertura", f"<coverage {TEN_OF_11}>{TEN_LINES}</coverage>"),
+    ("cobertura", f"<coverage {ALL_OF_100}>{CONDITIONS}</coverage>"),
+    ("istanbul", SUMMARY % '{"total": 3, "covered": 1, "pct": "Unknown"}'),
+    ("coverage.py", BOTH_LISTS),
     ("istanbul", SUMMARY % '{"total": 4, "covered": 1}'),
     ("istanbul", '{"total": {"lines": {"total": 1000000000000000, "covered": 1}}}'),
     ("go-cover", "mode: set\na.go:1.1,2.2 1 1\na.go:1.1,2.2 2 1\n"),

@@ -27,13 +27,13 @@ compared.
 
 from __future__ import annotations
 
+import math
 import re
-from decimal import Context, Decimal
+from decimal import Decimal
 
-from .. import figures
 from ..declare import MetricName
 from ..measured import Metric
-from .coverage_units import Held, Key, count, digits
+from .coverage_units import Held, Key, count, digits, times
 from .coverage_xml import COBERTURA, walk
 from .values import Unreadable, number
 
@@ -43,7 +43,7 @@ ROOT = {
     LINES: ("lines-covered", "lines-valid", "line-rate"),
     BRANCHES: ("branches-covered", "branches-valid", "branch-rate"),
 }
-#: The digits a binary fraction gives exactly; what follows them is noise.
+#: The digits a binary fraction gives exactly: a rate with more is one written out.
 EXACT = 15
 CLASSES = "the lines of the classes"
 _CONDITIONS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
@@ -75,9 +75,9 @@ def read(raw: bytes) -> Held:
             source[0] = attributes.get("filename") or attributes.get("name") or ""
         elif path[-3:] == ["class", "lines", "line"]:
             key = (source[0], count(attributes.get("number"), "number of a line"))
-            held.hit(LINES, key, count(attributes.get("hits"), "hits"))
+            held.hit(LINES, key, times(attributes.get("hits"), "hits"))
             said = _CONDITIONS.search(attributes.get("condition-coverage", "(0/0)"))
-            if said is None:
+            if said is None or int(said.group(1)) > int(said.group(2)):
                 raise Unreadable("condition-coverage of a line is not like 50% (1/2)")
             if "condition-coverage" in attributes:
                 conditions[key] = (int(said.group(1)), int(said.group(2)))
@@ -91,34 +91,51 @@ def read(raw: bytes) -> Held:
         ),
     }
     for metric, (covered, total, rate) in ROOT.items():
-        percent, own = _percent(root.get(rate), rate), named[metric]
+        own = named[metric]
         figure = (own.covered or 0, own.total or 0)
         if covered in root or total in root:
             said = count(root.get(covered), covered), count(root.get(total), total)
-            held.say(metric, *said, _fitted(percent, said), "the root")
+            held.say(metric, *said, _rate(root, rate, said), "the root")
             held.say(metric, *figure, None, CLASSES)
-        elif own.total:
-            held.say(metric, *figure, _fitted(percent, figure), CLASSES)
+            continue
+        percent = _rate(root, rate, figure)
+        if own.total:
+            held.say(metric, *figure, percent, CLASSES)
         elif percent is not None and 0 < Decimal(percent) < 100:
             held.said[metric] = Metric(percent=percent)
     return held
 
 
-def _fitted(percent: str | None, said: tuple[int, int]) -> str | None:
-    """Return a percentage without the noise of a binary fraction.
+def _rate(root: dict[str, str], name: str, counts: tuple[int, int]) -> str | None:
+    """Return a rate of the root as a percentage that fits its counts.
 
-    coverlet cuts its rate to four decimals and writes the binary fraction that
-    comes out: ``0.5832999999999999`` for 58.33 %. Digits past the fifteenth are
-    such noise. They go only where the rate does not fit its counts as written.
+    Istanbul divides 0 by 0 and writes ``NaN``: no rate, and only for 0 of 0.
+    """
+    text = root.get(name)
+    if text is None or text.strip() != "NaN":
+        return _fitted(_percent(text, name), counts)
+    if counts != (0, 0):
+        raise Unreadable(f"{name} is NaN for {counts[0]} of {counts[1]}")
+    return None
+
+
+def _fitted(percent: str | None, said: tuple[int, int]) -> str | None:
+    """Return a rate that coverlet wrote as the percentage coverlet meant.
+
+    coverlet cuts its percentage to two decimals, divides it by 100 and writes
+    the binary fraction that comes out: ``0.5832999999999999`` for 58.33 % of 7
+    of 12. Only a rate that is this very fraction, digit for digit, is read as
+    that percentage; every other rate must fit its counts as it is written.
     """
     covered, total = said
-    if percent is None or len(Decimal(percent).as_tuple().digits) <= EXACT:
+    if percent is None or not 0 <= covered <= total or not total:
         return percent
-    if covered > total:
-        return percent  # refused where the figure is kept
-    if figures.agrees(Metric(covered=covered, total=total, percent=percent)):
+    if len(Decimal(percent).as_tuple().digits) <= EXACT:
         return percent
-    return digits(Decimal(percent).normalize(Context(prec=EXACT)), "a rate")
+    cut = math.floor(covered / total * 10000) / 100
+    if float(Decimal(percent).scaleb(-2)) != cut / 100:
+        return percent
+    return digits(Decimal(repr(cut)), "a rate")
 
 
 def _percent(rate: str | None, name: str) -> str | None:

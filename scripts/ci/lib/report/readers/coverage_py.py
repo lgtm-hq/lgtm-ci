@@ -16,11 +16,24 @@ Every count is compared with what the files name: the totals, the ``summary``
 of each file, and the number of missing lines and branches. A report that holds
 branches and says that it measured none contradicts itself. The percentages of
 single files and the parts for functions and classes are not compared.
+
+Two older ways of coverage.py are read, each only from a report whose
+``meta.version`` is one of those versions:
+
+- before 6.5 a file counts its branches and does not list them;
+- up to 7.13 the lines that ran also hold lines that are no statements, as the
+  docstring of a module. The missing lines must still be all of them, and the
+  lines that ran can only be more than the summary counts.
+
+What a file only counts is a total: it is compared with the totals of the
+report, and reports of several shards cannot be merged for it.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -39,11 +52,43 @@ KEYS = {
     LINES: ("covered_lines", "num_statements", "missing_lines"),
     BRANCHES: ("covered_branches", "num_branches", "missing_branches"),
 }
+#: coverage.py lists the branches of each file from 6.5 on. Before, a file only
+#: counts them.
+BRANCHES_LISTED = (6, 5)
+#: Up to 7.13 ``executed_lines`` also holds lines that ran and are no statements,
+#: as the docstring of a module: more lines ran than the summary counts.
+ONLY_STATEMENTS = (7, 14)
+NEWEST = (9999, 0)
 #: The lists of a file: what ran and what did not.
 LISTS = {
     LINES: ("executed_lines", "missing_lines"),
     BRANCHES: ("executed_branches", "missing_branches"),
 }
+
+
+@dataclass
+class _Report:
+    """A report while it is read."""
+
+    found: Held
+    branching: bool
+    #: The first two numbers of the version of coverage.py that wrote it.
+    version: tuple[int, int]
+    #: Covered and total of what files count and do not name, by metric.
+    loose: dict[MetricName, list[int]] = field(
+        default_factory=lambda: {LINES: [0, 0], BRANCHES: [0, 0]}
+    )
+
+    def settled(self) -> Held:
+        """Return what the report holds; what is only counted cannot be merged."""
+        for metric, (covered, total) in self.loose.items():
+            if total:
+                named = self.found.count(metric)
+                figure = ((named.covered or 0) + covered, (named.total or 0) + total)
+                for name in (metric, BOTH):
+                    self.found.units.pop(name, None)
+                self.found.say(metric, *figure, None, "the summaries of the files")
+        return self.found
 
 
 def held(data: dict[str, Any]) -> Held:
@@ -59,12 +104,18 @@ def held(data: dict[str, Any]) -> Held:
     version = bounded(may(meta, "version", str) or "", SHORT)[0] or None
     branching = bool(may(meta, "branch_coverage", bool))
     names = (LINES, BRANCHES, BOTH) if branching else (LINES,)
-    found = Held(tool=Tool(name="coverage.py", version=version), measures=names)
-    found.units = {name: {} for name in names}
+    tool = Tool(name="coverage.py", version=version)
+    report = _Report(Held(tool=tool, measures=names), branching, _numbers(version))
+    report.found.units = {name: {} for name in names}
     for path, entry in need(data, "files", dict).items():
         if not isinstance(entry, dict):
             raise Unreadable(f"files: {path[:80]} is not an object")
-        _file(found, path, entry, branching)
+        _file(report, path, entry)
+    return _with_totals(report.settled(), totals, branching)
+
+
+def _with_totals(found: Held, totals: dict[str, Any], branching: bool) -> Held:
+    """Add the totals of a report to what its files hold; both must agree."""
     lines = _count(totals, LINES, "totals")
     percents = ["percent_statements_covered"]
     percents += [] if branching else ["percent_covered"]  # the same without branches
@@ -80,6 +131,12 @@ def held(data: dict[str, Any]) -> Held:
     percent = digits(need(totals, "percent_covered", Decimal), "percent_covered")
     found.say(BOTH, *both, percent, "totals")
     return found
+
+
+def _numbers(version: str | None) -> tuple[int, int]:
+    """Return the first two numbers of a version; without one it is a new one."""
+    parts = re.match(r"([0-9]{1,4})\.([0-9]{1,4})", version or "")
+    return (int(parts.group(1)), int(parts.group(2))) if parts else NEWEST
 
 
 def _count(summary: dict[str, Any], metric: MetricName, where: str) -> tuple[int, int]:
@@ -108,26 +165,49 @@ def _no_branches(item: dict[str, Any], where: str) -> None:
         )
 
 
-def _file(found: Held, path: str, entry: dict[str, Any], branching: bool) -> None:
+def _file(report: _Report, path: str, entry: dict[str, Any]) -> None:
     """Add the lines and branches of one source file, checked with its summary."""
-    summary = may(entry, "summary", dict)
-    if not branching:
-        _no_branches(entry, path[:80])
-        _no_branches(summary or {}, path[:80])
-    for metric in (LINES, BRANCHES) if branching else (LINES,):
-        ran, all_of_them = set(), set()
-        for place, hits in _listed(path, entry, metric):
-            all_of_them.add(place)
-            if hits:
-                ran.add(place)
-            for name in (metric, BOTH) if branching else (metric,):
-                found.hit(name, place, hits)
-        own = (len(ran), len(all_of_them))
-        if summary is not None and _count(summary, metric, path[:80]) != own:
+    summary, where = may(entry, "summary", dict), path[:80]
+    if not report.branching:
+        _no_branches(entry, where)
+        _no_branches(summary or {}, where)
+    listed = report.version >= BRANCHES_LISTED or any(
+        key in entry for key in LISTS[BRANCHES]
+    )
+    if report.branching and not listed:
+        _add(report.loose[BRANCHES], _count(summary or {}, BRANCHES, where))
+    for metric in (LINES, BRANCHES) if report.branching and listed else (LINES,):
+        seen = _seen(path, entry, metric)
+        own = (sum(seen.values()), len(seen))
+        said = own if summary is None else _count(summary, metric, where)
+        more = own[0] - said[0] if own[1] - said[1] == own[0] - said[0] else 0
+        if said == own:
+            for place, hits in seen.items():
+                for name in (metric, BOTH) if report.branching else (metric,):
+                    report.found.hit(name, place, hits)
+        elif metric is LINES and report.version < ONLY_STATEMENTS and more > 0:
+            _add(report.loose[LINES], said)  # lines that ran and are no statements
+        else:
             raise Unreadable(
-                f"{path[:80]}: its summary does not fit the {own[0]} of {own[1]} "
+                f"{where}: its summary does not fit the {own[0]} of {own[1]} "
                 f"{metric} that it names"
             )
+
+
+def _add(total: list[int], more: tuple[int, int]) -> None:
+    """Add covered and total to a running sum."""
+    total[0], total[1] = total[0] + more[0], total[1] + more[1]
+
+
+def _seen(path: str, entry: dict[str, Any], metric: MetricName) -> dict[Key, int]:
+    """Return every line or branch a file lists: 1 when it ran, 0 when not."""
+    seen: dict[Key, int] = {}
+    for place, hits in _listed(path, entry, metric):
+        if seen.setdefault(place, hits) != hits:
+            raise Unreadable(
+                f"{path[:80]}: one of its {metric} is both executed and missing"
+            )
+    return seen
 
 
 def _listed(

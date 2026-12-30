@@ -36,6 +36,7 @@ Key = tuple[Any, ...]
 #: Units of all files together, looked at while reading: memory stays bounded.
 MAX_UNITS = 5_000_000
 _COUNT = re.compile(r"[0-9]{1,9}")
+_HITS = re.compile(r"[0-9]{1,20}")
 _ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
 
 
@@ -83,11 +84,13 @@ class Held:
     def count(self, metric: MetricName) -> Metric:
         """Count the units of a metric: covered are those with a hit."""
         units = self.units.get(metric, {})
-        sizes = [(self.weights.get(key, 1), hits) for key, hits in units.items()]
-        total = sum(size for size, _ in sizes)
+        covered = total = 0
+        for key, ran in units.items():
+            size = self.weights.get(key, 1)
+            covered, total = covered + (size if ran else 0), total + size
         if total > MAX_COUNT:
             raise Unreadable(f"more than {MAX_COUNT} {words(metric)}")
-        return Metric(covered=sum(size for size, hits in sizes if hits), total=total)
+        return Metric(covered=covered, total=total)
 
     def say(
         self,
@@ -148,6 +151,17 @@ def count(text: str | None, name: str) -> int:
     if text is None or not _COUNT.fullmatch(text.strip()):
         raise Unreadable(f"{name} is not a whole number of at most nine digits")
     return int(text)
+
+
+def times(text: str | None, name: str) -> int:
+    """Return how often something ran: only whether it is above 0 matters.
+
+    A hot loop runs more often than there may be lines, so a counter of 64 bits
+    is read in full and kept at the largest count.
+    """
+    if text is None or not _HITS.fullmatch(text.strip()):
+        raise Unreadable(f"{name} is not a whole number of at most twenty digits")
+    return min(int(text), MAX_COUNT)
 
 
 def whole(value: Any, name: str) -> int:

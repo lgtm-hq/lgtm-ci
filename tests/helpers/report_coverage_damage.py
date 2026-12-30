@@ -24,6 +24,7 @@ from xml.etree import ElementTree
 
 import report_changes as changes
 import report_coverage as sample
+import report_coverage_inside as inside
 import report_coverage_scan as counter
 import report_damage
 
@@ -125,7 +126,16 @@ def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
 
 
 def damaged(form: str, raw: bytes, dice: random.Random) -> tuple[str, bytes]:
-    """Return a real file with one or two changes, and what was changed."""
+    """Return a real file with a few changes, and what was changed.
+
+    Four times in ten the changes aim at what a reader allows a tool.
+    """
+    if form in inside.FORMS and dice.random() < 0.4:
+        text, done = raw.decode("utf-8"), []
+        for _ in range(dice.randrange(1, 4)):
+            what, text = inside.change(form, text, dice)
+            done.append(what)
+        return ", ".join(done), text.encode("utf-8")
     if form in ("lcov", "go-cover"):
         said, changed = report_damage.damaged("tap", raw, dice)
         return str(said), bytes(changed)
@@ -138,6 +148,15 @@ def damaged(form: str, raw: bytes, dice: random.Random) -> tuple[str, bytes]:
         what, text = change(text, dice)
         done.append(what)
     return ", ".join(done), text.encode("utf-8")
+
+
+def _measured(raw: bytes) -> bool:
+    """Tell whether a file is still read; a reader that crashes reads nothing."""
+    try:
+        state = sample.coverage_read.read([("damaged", raw)]).state
+    except report_damage.CRASHES:
+        return False
+    return str(state) == "measured"
 
 
 def real_files() -> list[tuple[str, Path]]:
@@ -160,8 +179,7 @@ def violations(
     for _ in range(number):
         said, changed = damaged(form, raw, dice)
         why = broken_law(form, changed)
-        state = sample.coverage_read.read([("damaged", changed)]).state
-        read += str(state) == "measured"
+        read += _measured(changed)
         if why:
             found.append(f"{path.parent.name}/{path.name}: {said}: {why}")
     return [why for why in found if why], read

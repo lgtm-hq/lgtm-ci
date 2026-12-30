@@ -36,6 +36,8 @@ COUNTERS = {
 }
 #: Elements whose name is part of where a line or a method is.
 NAMED = ("group", "package", "sourcefile", "class", "method")
+#: The DTD gcovr names in its JaCoCo report, whose lines have no hits.
+GCOVR = b"//www.jacoco.org/jacoco/trunk/coverage/report.dtd"
 #: What stands directly in a report.
 PARTS = ("sessioninfo", "group", "package", "counter")
 
@@ -49,6 +51,11 @@ def read(raw: bytes) -> Held:
     Returns:
         JaCoCo's totals, and every line and method.
     """
+    if GCOVR in raw[:2000]:
+        raise Unreadable(
+            "gcovr's JaCoCo report does not say which lines ran",
+            "Use gcovr's Cobertura report.",
+        )
     held = Held()
     names: list[str] = []
     #: Covered and total: of all methods by metric, and of classes without lines.

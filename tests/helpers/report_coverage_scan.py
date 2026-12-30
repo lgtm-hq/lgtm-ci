@@ -10,16 +10,31 @@ the readers compare this counter with them (``report_coverage_damage.py``).
 from __future__ import annotations
 
 import json
+import math
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 from xml.etree import ElementTree
 
-MAX = 999_999_999
+from report_coverage_count import (
+    Pair,
+    Said,
+    Units,
+    Wrong,
+    added,
+    fits,
+    integer,
+    near,
+    pair,
+    same,
+    tally,
+    times,
+    whole,
+)
+from report_coverage_scan_lcov import lcov
+
+__all__ = ["Said", "Wrong", "scan"]
 FOUR = ("lines", "branches", "functions", "statements")
-SUMS = {"lines": ("LH", "LF"), "branches": ("BRH", "BRF"), "functions": ("FNH", "FNF")}
-UNITS = ("DA", "BRDA", "FN", "FNDA", "FNL", "FNA")
 KEYS = {
     "lines": ("covered_lines", "num_statements", "missing_lines"),
     "branches": ("covered_branches", "num_branches", "missing_branches"),
@@ -32,77 +47,9 @@ ROOT = {
 JACOCO = {"LINE": "lines", "BRANCH": "branches", "METHOD": "functions"}
 JACOCO["INSTRUCTION"] = "instructions"
 NAMED = ("group", "package", "sourcefile", "class", "method")
-_BLOCK = re.compile(r"(.+):(\d{1,9}\.\d{1,9},\d{1,9}\.\d{1,9}) (\d{1,9}) (\d{1,18})")
+_BLOCK = re.compile(r"(.+):(\d{1,9}\.\d{1,9},\d{1,9}\.\d{1,9}) (\d{1,9}) (\d{1,20})")
 _RATE = re.compile(r"[0-9]{1,12}(\.[0-9]{1,40})?([eE][-+]?[0-9]{1,2})?")
 _WAYS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
-Pair = tuple[int, int]
-Units = dict[Any, int]
-
-
-class Wrong(Exception):
-    """The file contradicts itself or holds a number that cannot be one."""
-
-
-@dataclass
-class Said:
-    """What a file says about its coverage."""
-
-    #: Covered and total of each metric; a total of 0 is no figure.
-    figures: dict[str, Pair] = field(default_factory=dict)
-    #: Metrics the file gives as a rate only, which no counter can check.
-    rates: set[str] = field(default_factory=set)
-
-
-def whole(value: Any) -> int:
-    """Return a count of a file, or say that it is none."""
-    text = value.strip() if isinstance(value, str) else value
-    if isinstance(text, str) and re.fullmatch(r"[0-9]{1,9}", text):
-        return int(text)
-    if isinstance(text, bool) or not isinstance(text, int) or not 0 <= text <= MAX:
-        raise Wrong(f"{value!r} is no count")
-    return text
-
-
-def pair(covered: Any, total: Any) -> Pair:
-    """Return covered and total, which must be possible."""
-    found = (whole(covered), whole(total))
-    if found[0] > found[1]:
-        raise Wrong(f"{found[0]} covered of {found[1]}")
-    return found
-
-
-def added(pairs: Iterable[Pair]) -> Pair:
-    """Return the sum of figures that do not overlap."""
-    parts = list(pairs)
-    return pair(sum(part[0] for part in parts), sum(part[1] for part in parts))
-
-
-def same(*pairs: Pair | None) -> Pair | None:
-    """Return the one figure that all places give, or say that they differ."""
-    given = {found for found in pairs if found is not None}
-    if len(given) > 1:
-        raise Wrong(f"the file says {sorted(given)}")
-    return given.pop() if given else None
-
-
-def fits(percent: Any, figure: Pair | None) -> None:
-    """Say that a percentage is no number or far from its counts."""
-    if isinstance(percent, (bool, list, dict)):
-        raise Wrong(f"{percent!r} is no percentage")
-    if not isinstance(percent, (int, float)) or not figure or not figure[1]:
-        return
-    if abs(percent - 100 * figure[0] / figure[1]) >= 1 or not 0 <= percent <= 100:
-        raise Wrong(f"{percent}% for {figure}")
-
-
-def integer(value: Any) -> bool:
-    """Tell whether a JSON value is a whole number; true and false are none."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def tally(units: Units) -> Pair:
-    """Count units: covered are those that ran."""
-    return sum(1 for hits in units.values() if hits), len(units)
 
 
 def scan(form: str, raw: bytes) -> Said | None:
@@ -117,7 +64,7 @@ def scan(form: str, raw: bytes) -> Said | None:
     try:
         text = raw.decode("utf-8")
         if form in ("lcov", "go-cover"):
-            return _lcov(text) if form == "lcov" else _go(text)
+            return lcov(text) if form == "lcov" else _go(text)
         if form in ("cobertura", "jacoco"):
             root = ElementTree.fromstring(text)
             return _cobertura(root) if form == "cobertura" else _jacoco(root)
@@ -136,152 +83,6 @@ def _json(form: str, data: Any) -> Said | None:
     return _summary(data) if "total" in data else _final(data)
 
 
-def _lcov_unit(
-    tag: str, parts: list[str], begins: dict[str, Any]
-) -> tuple[str, Any, int]:
-    """Return the metric, the key and the hits of one line of a record.
-
-    Args:
-        tag: The kind of line.
-        parts: Its fields.
-        begins: Where each function begins, which this line may say: a line, or
-            as text the index of the ``FNL`` line that gives it.
-    """
-    if len(parts) < {"BRDA": 4, "FNA": 3}.get(tag, 2):
-        raise Wrong(f"a short {tag}")
-    if tag == "FNA":
-        name = ",".join(parts[2:])
-        begins[name] = parts[0].strip()
-        return "functions", name, whole(parts[1])
-    first = whole(parts[0])
-    if tag == "DA":
-        return "lines", first, whole(parts[1])
-    if tag == "BRDA":
-        taken = 0 if parts[-1].strip() == "-" else whole(parts[-1])
-        return "branches", (first, parts[1], ",".join(parts[2:-1])), taken
-    if tag == "FNDA":
-        return "functions", ",".join(parts[1:]), first
-    ended = len(parts) > 2 and parts[1].strip().isdigit()
-    name = ",".join(parts[2 if ended else 1 :])
-    begins[name] = first
-    return "functions", name, 0
-
-
-def _lcov_functions(record: dict[str, Any]) -> str:
-    """Count the functions as the record's own count does.
-
-    Several names on one line are one function to lcov 2 and llvm-cov and
-    several to Istanbul; with both in one record the count lies between.
-
-    Returns:
-        How the functions are named now: by line, by name, or only counted.
-    """
-    names, sums = record["functions"], record["sums"]
-    lines: Units = {}
-    for name, hits in names.items():
-        at = record["begins"].get(name)
-        line = record["spots"].get(at) if isinstance(at, str) else at
-        if line is None or "FNF" not in sums or "FNH" not in sums:
-            return "name"
-        lines[line] = lines.get(line, 0) + hits
-    if not names:
-        return "name"
-    said, low, high = (sums["FNH"], sums["FNF"]), tally(lines), tally(names)
-    if said == low:
-        record["functions"] = lines
-        return "line"
-    if said != high and all(low[at] <= said[at] <= high[at] for at in (0, 1)):
-        record["functions"] = {}
-        return "count"
-    return "name"
-
-
-def _lcov(text: str) -> Said | None:
-    """Count an LCOV tracefile: units by source file, counts once for each."""
-    units: dict[str, Units] = {metric: {} for metric in SUMS}
-    counts: dict[tuple[str, str], Pair | None] = {}
-    ways: dict[str, str] = {}
-    record: dict[str, Any] | None = None
-    sources = 0
-    for line in text.splitlines():
-        tag, _, rest = line.strip().partition(":")
-        if tag == "SF" and record is None:
-            record = {"source": rest.strip(), "sums": {}, "begins": {}, "spots": {}}
-            record |= {metric: {} for metric in SUMS}
-            sources += 1
-        elif tag == "SF" or (record is None and tag in (*UNITS, "end_of_record")):
-            raise Wrong(f"{tag} in the wrong place")
-        elif record is None and any(tag in tags for tags in SUMS.values()):
-            raise Wrong(f"{tag} outside a record")
-        elif record is not None and tag == "end_of_record":
-            _lcov_close(record, units, counts, ways)
-            record = None
-        elif record is not None:
-            _lcov_line(record, tag, rest)
-    if not sources:
-        return None
-    if record is not None:
-        raise Wrong("cut off")
-    said = Said()
-    for metric, named in units.items():
-        only = [
-            found for (_, name), found in counts.items() if name == metric and found
-        ]
-        said.figures[metric] = added([tally(named), *only])
-    return said
-
-
-def _lcov_line(record: dict[str, Any], tag: str, rest: str) -> None:
-    """Take one line of an open record."""
-    parts = rest.split(",")
-    if tag == "FNL":
-        if len(parts) < 2:
-            raise Wrong("a short FNL")
-        record["spots"][parts[0].strip()] = whole(parts[1])
-    elif tag in UNITS:
-        metric, key, hits = _lcov_unit(tag, parts, record["begins"])
-        record[metric][key] = record[metric].get(key, 0) + hits
-    elif any(tag in tags for tags in SUMS.values()):
-        record["sums"][tag] = whole(rest)
-
-
-def _lcov_close(
-    record: dict[str, Any],
-    units: dict[str, Units],
-    counts: dict[tuple[str, str], Pair | None],
-    ways: dict[str, str],
-) -> None:
-    """Check one record's own counts and add its units."""
-    source, sums = record["source"], record["sums"]
-    way = _lcov_functions(record)
-    if record["functions"] and ways.setdefault(source, way) != way:
-        raise Wrong("functions by line and by name")
-    for metric, (hit, found) in SUMS.items():
-        named = record[metric]
-        if (hit in sums) != (found in sums):
-            raise Wrong("half a count")
-        said = pair(sums[hit], sums[found]) if hit in sums else None
-        if named:
-            same(None if _per_function(metric, said, record) else said, tally(named))
-            said = None
-        elif not (said and said[1]):
-            continue
-        if (source, metric) in counts and (said or counts[(source, metric)]):
-            raise Wrong("a source file is counted twice")
-        counts[(source, metric)] = said
-        for key, hits in named.items():
-            units[metric][(source, key)] = units[metric].get((source, key), 0) + hits
-
-
-def _per_function(metric: str, said: Pair | None, record: dict[str, Any]) -> bool:
-    """Tell whether lines are counted once for each function, as llvm-cov does."""
-    functions = len(record["begins"])
-    if metric != "lines" or said is None or functions < 2:
-        return False
-    hit, found = tally(record["lines"])
-    return 0 <= said[0] - hit <= said[1] - found <= found * (functions - 1)
-
-
 def _go(text: str) -> Said | None:
     """Count a cover profile: each block once, weighing its statements."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -298,8 +99,8 @@ def _go(text: str) -> Said | None:
         if blocks.setdefault(place, (0, size))[1] != size:
             raise Wrong("two sizes")
         blocks[place] = (blocks[place][0] + int(block.group(4)), size)
-    ran = [(size if runs else 0, size) for runs, size in blocks.values()]
-    return Said({"statements": added(ran)})
+    sizes = [(size if runs else 0, size) for runs, size in blocks.values()]
+    return Said({"statements": added(sizes)})
 
 
 def _py_counts(summary: dict[str, Any], kind: str) -> Pair | None:
@@ -313,35 +114,81 @@ def _py_counts(summary: dict[str, Any], kind: str) -> Pair | None:
     return found
 
 
-def _py_file(path: str, entry: Any, kinds: tuple[str, ...]) -> dict[str, Units]:
-    """Return the lines and branches of one file, checked with its summary."""
+def _py_listed(path: str, entry: dict[str, Any], kind: str) -> Units:
+    """Return what one file lists as run and as missing; nothing is both."""
+    own: Units = {}
+    for word, ran in (("executed", 1), ("missing", 0)):
+        listed = entry.get(f"{word}_{kind}")
+        if not isinstance(listed, (list, type(None))):
+            raise Wrong("no list")
+        for unit in listed or []:
+            parts = unit if kind == "branches" else [unit]
+            if not isinstance(parts, list) or len(parts) != len(kind) // 4:
+                raise Wrong("no pair")
+            if not all(map(integer, parts)):
+                raise Wrong("no line number")
+            if own.setdefault((path, *parts), ran) != ran:
+                raise Wrong("both executed and missing")
+    return own
+
+
+def _py_file(
+    path: str, entry: Any, kinds: tuple[str, ...], version: tuple[int, int]
+) -> tuple[dict[str, Units], dict[str, Pair]]:
+    """Return the lines and branches of one file, checked with its summary.
+
+    Two older ways of coverage.py are let through, each for its versions only:
+    before 6.5 a file counts its branches and lists none, and up to 7.13 lines
+    that are no statements stand among those that ran.
+
+    Returns:
+        What the file names, and what it only counts, by metric.
+    """
     summary = entry.get("summary") if isinstance(entry, dict) else None
     if not isinstance(entry, dict) or not isinstance(summary, (dict, type(None))):
         raise Wrong(f"{path} is no file")
     found: dict[str, Units] = {}
+    counted: dict[str, Pair] = {}
     for kind in KEYS:
-        lists = [entry.get(f"{word}_{kind}") for word in ("executed", "missing")]
+        lists = [f"{word}_{kind}" in entry for word in ("executed", "missing")]
         said = _py_counts(summary or {}, kind)
         if kind not in kinds:
-            if said or f"executed_{kind}" in entry or f"missing_{kind}" in entry:
+            if said or any(lists):
                 raise Wrong(f"{kind} without branch coverage")
-            continue
-        own: Units = {}
-        for listed, ran in zip(lists, (1, 0), strict=True):
-            if not isinstance(listed, (list, type(None))):
-                raise Wrong("no list")
-            for unit in listed or []:
-                parts = unit if kind == "branches" else [unit]
-                size = 2 if kind == "branches" else 1
-                if not isinstance(parts, list) or len(parts) != size:
-                    raise Wrong("no pair")
-                if not all(map(integer, parts)):
-                    raise Wrong("no line number")
-                own[(path, *parts)] = max(own.get((path, *parts), 0), ran)
-        if summary is not None:
-            same(said or pair(None, None), tally(own))
-        found[kind] = own
-    return found
+        elif kind == "branches" and version < (6, 5) and not any(lists):
+            counted[kind] = said or pair(None, None)
+        else:
+            own = _py_listed(path, entry, kind)
+            more = (tally(own)[0] - (said or (0, 0))[0], len(own) - (said or (0, 0))[1])
+            if summary is None or said == tally(own):
+                found[kind] = own
+            elif (
+                said
+                and kind == "lines"
+                and version < (7, 14)
+                and more[0] == more[1] > 0
+            ):
+                counted[kind] = said
+            else:
+                raise Wrong(f"the summary of {path} does not fit its {kind}")
+    return found, counted
+
+
+def _py_figures(
+    files: dict[str, Any], kinds: tuple[str, ...], version: str
+) -> dict[str, Pair]:
+    """Return covered and total of what the files name and of what they count."""
+    numbers = re.match(r"([0-9]{1,4})\.([0-9]{1,4})", version)
+    wrote = (int(numbers.group(1)), int(numbers.group(2))) if numbers else (9999, 0)
+    units: dict[str, Units] = {kind: {} for kind in kinds}
+    loose: dict[str, list[Pair]] = {kind: [] for kind in kinds}
+    for path, entry in files.items():
+        named, counted = _py_file(path, entry, kinds, wrote)
+        for kind, own in named.items():
+            units[kind] |= own
+        for kind, figure in counted.items():
+            loose[kind].append(figure)
+    return {kind: added([tally(units[kind]), *loose[kind]]) for kind in kinds}
 
 
 def _coverage_py(data: dict[str, Any]) -> Said | None:
@@ -353,11 +200,7 @@ def _coverage_py(data: dict[str, Any]) -> Said | None:
     if not isinstance(files, dict) or not isinstance(branching, (bool, type(None))):
         raise Wrong("no files, or no choice of branch coverage")
     kinds = tuple(KEYS) if branching else ("lines",)
-    units: dict[str, Units] = {kind: {} for kind in kinds}
-    for path, entry in files.items():
-        for kind, own in _py_file(path, entry, kinds).items():
-            units[kind] |= own
-    figures = {kind: tally(named) for kind, named in units.items()}
+    figures = _py_figures(files, kinds, str(meta.get("version", "")))
     for kind in KEYS:
         said = _py_counts(totals, kind)
         if kind in kinds:
@@ -393,7 +236,11 @@ def _istanbul_figure(item: Any, metric: str) -> Pair | None:
     if not isinstance(figure, dict):
         raise Wrong("no figure")
     found = pair(figure.get("covered"), figure.get("total"))
-    fits(None if isinstance(figure.get("pct"), str) else figure.get("pct"), found)
+    if isinstance(figure.get("pct"), str):
+        if figure["pct"] != "Unknown" or found[1]:  # Istanbul's word for 0 of 0
+            raise Wrong("pct is text")
+        return found
+    fits(figure.get("pct"), found)
     return found
 
 
@@ -487,15 +334,34 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
         own = named[metric] if has or named[metric][1] else None
         figure = same(pair(root.get(covered), root.get(total)) if has else None, own)
         text = root.get(rate, "0").strip()
+        if text == "NaN" and (figure or (0, 0)) == (0, 0):
+            continue  # Istanbul divides 0 by 0
         if not _RATE.fullmatch(text) or float(text) > 1:
             raise Wrong(f"{rate} is no rate")
-        if rate in root.attrib:
-            fits(float(text) * 100, figure)
+        if (
+            rate in root.attrib
+            and figure
+            and figure[1]
+            and not _rate_fits(text, figure)
+        ):
+            raise Wrong(f"{rate} {text} for {figure}")
         if figure is not None:
             found.figures[metric] = figure
         elif rate in root.attrib and 0 < float(text) < 1:
             found.rates.add(metric)
     return found
+
+
+def _rate_fits(text: str, figure: Pair) -> bool:
+    """Tell whether a rate is its counts, cut or rounded where it ends.
+
+    coverlet cuts its percentage to two decimals, divides it by 100 and writes
+    the binary fraction: only that very fraction is let through beside.
+    """
+    percent = format(Decimal(text).scaleb(2), "f")
+    cut_off = math.floor(figure[0] / figure[1] * 10000) / 100
+    written_out = len(Decimal(percent).as_tuple().digits) > 15
+    return near(percent, figure) or (written_out and float(text) == cut_off / 100)
 
 
 def _cobertura_lines(root: ElementTree.Element) -> dict[str, Pair]:
@@ -508,9 +374,9 @@ def _cobertura_lines(root: ElementTree.Element) -> dict[str, Pair]:
             if line.tag != "line":
                 continue
             key = (source, whole(line.get("number")))
-            lines[key] = lines.get(key, 0) + whole(line.get("hits"))
+            lines[key] = lines.get(key, 0) + times(line.get("hits"))
             said = _WAYS.search(line.get("condition-coverage", "(0/0)"))
-            if said is None:
+            if said is None or int(said.group(1)) > int(said.group(2)):
                 raise Wrong("no conditions")
             if "condition-coverage" in line.attrib:
                 ways[key] = (int(said.group(1)), int(said.group(2)))

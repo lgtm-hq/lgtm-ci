@@ -15,17 +15,12 @@ its units are merged. Counts cannot be merged, so a source file whose metric is
 only counted may have one record that says so. A line of a record that stands
 outside every record makes the file unreadable: its numbers would be lost.
 
-A function is named by ``FN`` and ``FNDA``, or as lcov 2 writes it by ``FNL``
-and ``FNA``. Several names that begin on one line are one function to lcov 2 and
-to llvm-cov (the instances of a generic function, one name for each test
-binary) and several functions to Istanbul. The record's own count says which:
-functions are counted by line where that fits, else by name. Where both happen
-in one record the count lies between the two and stands as the record gives it.
+A function is its name and its line; how records count them, and what
+llvm-cov may count beyond the lines it names, is in ``coverage_lcov_functions``.
+Where ``LF`` and ``LH`` are larger for that reason, the lines named are the
+figure.
 
-llvm-cov counts a line once for every function it lies in, so with a closure
-inside a function its ``LF`` and ``LH`` are larger than the lines it names. The
-lines named are the figure then.
-
+How often a line ran may be a very large number; only whether it ran matters.
 LCOV has no statements. Lines it does not know (``TN``, ``VER``) are passed over.
 """
 
@@ -33,8 +28,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..declare import MetricName
-from .coverage_units import Held, Key, count
+from ..declare import MAX_COUNT, MetricName
+from .coverage_lcov_functions import Functions, tally
+from .coverage_units import Held, Key, count, times
 from .values import Unreadable, xml
 
 LINES, BRANCHES, FUNCTIONS = (
@@ -68,10 +64,7 @@ class _Record:
     units: dict[MetricName, dict[Key, int]] = field(default_factory=dict)
     #: [hit, found] as the record says, for each metric it sums up.
     sums: dict[MetricName, list[int | None]] = field(default_factory=dict)
-    #: Where each function begins: its line, or the index of its ``FNL`` line.
-    begins: dict[str, int | str] = field(default_factory=dict)
-    #: The line each ``FNL`` line gives, by its index.
-    spots: dict[str, int] = field(default_factory=dict)
+    functions: Functions = field(default_factory=Functions)
     size: int = 0
 
     def take(self, tag: str, rest: str) -> None:
@@ -81,36 +74,44 @@ class _Record:
             metric, place = SUMS[tag]
             self.sums.setdefault(metric, [None, None])[place] = count(rest, tag)
         elif tag == "DA" and len(parts) >= 2:
-            self._hit(LINES, (count(parts[0], tag),), count(parts[1], tag))
+            self._hit(LINES, (count(parts[0], tag),), times(parts[1], tag))
         elif tag == "BRDA" and len(parts) >= 4:
-            taken = 0 if parts[-1].strip() == "-" else count(parts[-1], tag)
+            taken = 0 if parts[-1].strip() == "-" else times(parts[-1], tag)
             key = (count(parts[0], tag), parts[1], ",".join(parts[2:-1]))
             self._hit(BRANCHES, key, taken)
-        elif tag == "FN" and len(parts) >= 2:
-            ended = len(parts) > 2 and parts[1].strip().isdigit()
-            name = ",".join(parts[2 if ended else 1 :])
-            self.begins[name] = count(parts[0], tag)
-            self._hit(FUNCTIONS, (name,), 0)
-        elif tag == "FNDA" and len(parts) >= 2:
-            self._hit(FUNCTIONS, (",".join(parts[1:]),), count(parts[0], tag))
-        elif tag == "FNL" and len(parts) >= 2:
-            self.size += parts[0].strip() not in self.spots
-            self.held.room(self.size)
-            self.spots[parts[0].strip()] = count(parts[1], tag)
-        elif tag == "FNA" and len(parts) >= 3:
-            name = ",".join(parts[2:])
-            self.begins[name] = parts[0].strip()
-            self._hit(FUNCTIONS, (name,), count(parts[1], tag))
+        elif tag in ("FN", "FNDA", "FNL", "FNA"):
+            self._function(tag, parts, rest)
         elif tag in DATA:
             raise Unreadable(f"{tag}:{rest[:40]} has too few fields")
 
-    def _hit(self, metric: MetricName, key: Key, hits: int) -> None:
+    def _function(self, tag: str, parts: list[str], rest: str) -> None:
+        """Take a line that names a function, its place or its hits."""
+        if len(parts) < (3 if tag == "FNA" else 2):
+            raise Unreadable(f"{tag}:{rest[:40]} has too few fields")
+        if tag == "FN":
+            ended = len(parts) > 2 and parts[1].strip().isdigit()
+            name = ",".join(parts[2 if ended else 1 :])
+            self._room(self.functions.begin(name, count(parts[0], tag)))
+        elif tag == "FNDA":
+            self._room(self.functions.hit(",".join(parts[1:]), times(parts[0], tag)))
+        elif tag == "FNL":
+            self._room(parts[0].strip() not in self.functions.spots)
+            self.functions.spots[parts[0].strip()] = count(parts[1], tag)
+        else:
+            name = ",".join(parts[2:])
+            self._room(self.functions.begin(name, parts[0].strip()))
+            self.functions.hit(name, times(parts[1], tag))
+
+    def _room(self, more: bool) -> None:
+        """Count what the record holds, so that a file cannot take all memory."""
+        self.size += more
+        self.held.room(self.size)
+
+    def _hit(self, metric: MetricName, key: Key, ran: int) -> None:
         """Add the hits of one unit of this source file."""
         units = self.units.setdefault(metric, {})
-        if key not in units:
-            self.size += 1
-            self.held.room(self.size)
-        units[key] = units.get(key, 0) + hits
+        self._room(key not in units)
+        units[key] = min(units.get(key, 0) + ran, MAX_COUNT)
 
     def close(self, once: Once) -> None:
         """Check the record's counts against its units and hand both on.
@@ -121,7 +122,6 @@ class _Record:
         """
         source = self.source[:80]
         self._functions()
-        self._lines()
         for metric, (hit, found) in self.sums.items():
             if hit is None or found is None:
                 raise Unreadable(f"{source}: half a count of {metric}")
@@ -138,41 +138,27 @@ class _Record:
                 self._once(once, metric, (hit, found))
         for metric, units in self.units.items():
             self._once(once, metric, None)
-            for key, hits in units.items():
-                self.held.hit(metric, (self.source, *key), hits)
+            for key, ran in units.items():
+                self.held.hit(metric, (self.source, *key), ran)
 
     def _functions(self) -> None:
-        """Count the functions the way the record's own count does."""
-        names = self.units.get(FUNCTIONS)
-        if not names:
+        """Count the functions as the record does, and its lines as llvm-cov may."""
+        named = self.functions.named()
+        said = [part for part in self.sums.get(FUNCTIONS, []) if part is not None]
+        if named:
+            way, units = self.functions.counted(named, said if len(said) == 2 else None)
+            if units is not None:
+                self.units[FUNCTIONS] = units
+                self.held.way(FUNCTIONS, self.source, way)
+        counts, lines = self.sums.get(LINES), self.units.get(LINES)
+        if len(said) != 2 or lines is None or counts is None or None in counts:
             return
-        said = [count for count in self.sums.get(FUNCTIONS, []) if count is not None]
-        lines: dict[Key, int] = {}
-        for (name,), hits in names.items():
-            begin = self.begins.get(name)
-            line = self.spots.get(begin) if isinstance(begin, str) else begin
-            if line is None or len(said) != 2:
-                self.held.way(FUNCTIONS, self.source, "name")
-                return
-            lines[(line,)] = lines.get((line,), 0) + hits
-        low, high = _tally(lines), _tally(names)
-        if said == low:
-            self.units[FUNCTIONS] = lines
-            self.held.way(FUNCTIONS, self.source, "line")
-        elif said != high and all(map(_between, low, said, high)):
-            del self.units[FUNCTIONS]  # neither way fits: the count stands
-        else:
-            self.held.way(FUNCTIONS, self.source, "name")
-
-    def _lines(self) -> None:
-        """Let a line count once for every function it lies in, as llvm-cov does."""
-        said, lines = self.sums.get(LINES), self.units.get(LINES)
-        if lines is None or said is None or None in said or len(self.begins) < 2:
-            return
-        hit, found = _tally(lines)
-        more = (said[0] or 0) - hit, (said[1] or 0) - found
-        if 0 <= more[0] <= more[1] <= found * (len(self.begins) - 1):
-            del self.sums[LINES]
+        most = self.functions.beyond(named, lines, said[1])
+        more = [
+            (given or 0) - own for given, own in zip(counts, tally(lines), strict=True)
+        ]
+        if most and 0 <= more[0] <= most[0] and more[0] <= more[1] <= most[1]:
+            del self.sums[LINES]  # the lines named are the figure
 
     def _once(
         self, once: Once, metric: MetricName, counts: tuple[int, int] | None
@@ -185,16 +171,6 @@ class _Record:
                 "them only counts, so they cannot be merged"
             )
         once[place] = counts
-
-
-def _between(low: int, value: int, high: int) -> bool:
-    """Tell whether a count lies between two ways of counting."""
-    return low <= value <= high
-
-
-def _tally(units: dict[Key, int]) -> list[int]:
-    """Return how many units ran and how many there are, as a record sums up."""
-    return [sum(map(bool, units.values())), len(units)]
 
 
 def read(raw: bytes) -> Held:

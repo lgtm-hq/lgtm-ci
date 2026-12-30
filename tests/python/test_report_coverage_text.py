@@ -20,6 +20,15 @@ RECORD = ("SF:a.c", "FN:1,3,f(int, int)", "FNDA:2,f(int, int)", "FN:5,g", "FNDA:
 #: Two names that begin on line 1, of which one ran; one name on line 1.
 TWINS = ("FN:1,f", "FN:1,g", "FNDA:1,f", "FNDA:0,g")
 ONE, BOTH = ("FN:1,f", "FNDA:1,f"), ("FNF:2", "FNH:1")
+#: Names as rustc writes them: they prove llvm-cov, which counts in its own way.
+F, G, H = (f"_RNvCs1a2b3c_4calc1{name}" for name in "fgh")
+RUSTC = (f"FN:1,{F}", f"FN:1,{G}", f"FNDA:1,{F}", f"FNDA:0,{G}")
+#: One function on line 1 that ran, two on line 2 that did not, two on line 3.
+THREE_LINES = (
+    *(f"FN:1,{F}", f"FN:2,{G}", f"FN:2,{G}2", f"FN:3,{H}", f"FN:3,{H}2"),
+    *(f"FNDA:1,{F}", f"FNDA:0,{G}", f"FNDA:0,{G}2", f"FNDA:1,{H}", f"FNDA:1,{H}2"),
+)
+ANONYMOUS = ("FN:3,<anonymous>", "FN:7,<anonymous>", "FNDA:2,<anonymous>")
 UNREADABLE = [
     ("", "the file is empty"),
     (" \n\t", "the file is empty"),
@@ -68,6 +77,35 @@ UNREADABLE = [
         lines("SF:a.c", *ONE, "FNF:1", "FNH:1", END, "SF:a.c", *TWINS, *BOTH, END),
         "a.c: its functions are named by line here and by name there",
     ),
+    # Only names of rustc prove llvm-cov: with other names nothing is let through.
+    (
+        lines("SF:a.js", *TWINS, "FN:1,h", "FNDA:1,h", "FNF:2", "FNH:2", END),
+        "a.js: the record counts 2 of 2 functions and holds 2 of 3",
+    ),
+    (
+        lines("SF:a.js", *TWINS, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        "a.js: the record counts 2 of 3 lines and holds 1 of 2",
+    ),
+    # llvm-cov counts a line that ran once more, never one that did not run.
+    (
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,0", "DA:2,0", "LF:2", "LH:1", END),
+        "a.rs: the record counts 1 of 2 lines and holds 0 of 2",
+    ),
+    # One function begins above line 1, so line 1 counts once.
+    (
+        lines("SF:a.rs", *RUSTC, "FNF:1", "FNH:1", "DA:1,1", "LF:2", "LH:1", END),
+        "a.rs: the record counts 1 of 2 lines and holds 1 of 1",
+    ),
+    # No name on line 2 ran, so at least one function did not run.
+    (
+        lines("SF:a.rs", *THREE_LINES, "FNF:3", "FNH:3", END),
+        "a.rs: the record counts 3 of 3 functions and holds 3 of 5",
+    ),
+    (
+        lines("SF:a.js", *ANONYMOUS, "FNDA:0,<anonymous>", "FNDA:1,<anonymous>", END),
+        "<anonymous> begins on 2 lines and has more hit counts than that",
+    ),
+    (lines("SF:a.c", "DA:1," + "9" * 21, END), "DA is not a whole number of at most"),
     (lines("mode: set", "a.go:1.1,2.2 1"), "line 2 is no block of a cover profile"),
     (
         lines("mode: set", "a.go:1.1,2.2 1 1", "a.go:1.1,2.2 2 1"),
@@ -102,10 +140,24 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     (lines("SF:a.rs", *TWINS, "FNF:1", "FNH:1", END), {"functions": (1, 1, None)}),
     # Istanbul: two functions that begin on one line are two.
     (lines("SF:a.js", *TWINS, *BOTH, END), {"functions": (1, 2, None)}),
-    # Both in one record: no count of names fits, so the record's count stands.
+    # Both in one record of rustc: no count of names fits, so the count stands.
     (
-        lines("SF:a.rs", *TWINS, "FN:1,h", "FNDA:1,h", "FNF:2", "FNH:2", END),
+        lines("SF:a.rs", *RUSTC, f"FN:1,{H}", f"FNDA:1,{H}", "FNF:2", "FNH:2", END),
         {"functions": (2, 2, None)},
+    ),
+    (
+        lines("SF:a.rs", *THREE_LINES, "FNF:4", "FNH:3", END),
+        {"functions": (3, 4, None)},
+    ),
+    # One name that begins on two lines is two functions, in the order of the file.
+    (
+        lines("SF:a.js", *ANONYMOUS, "FNDA:0,<anonymous>", "FNF:2", "FNH:1", END),
+        {"functions": (1, 2, None)},
+    ),
+    # A hot loop: how often a line ran may be more than there may be lines.
+    (
+        lines("SF:a.c", "DA:1,18446744073709551615", "BRDA:1,0,0,9999999999", END),
+        {"lines": (1, 1, None), "branches": (1, 1, None)},
     ),
     # lcov 2 names a function by FNL and FNA; a second FNA is another name of it.
     (
@@ -117,7 +169,7 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     ),
     # llvm-cov counts line 1 for f and for g: the lines named are the figure.
     (
-        lines("SF:a.rs", *TWINS, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
         {"lines": (1, 2, None), "functions": (1, 2, None)},
     ),
     # A block named twice is the same statements; a second profile may follow.
