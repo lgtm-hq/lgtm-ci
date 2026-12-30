@@ -23,7 +23,8 @@ SCRIPT_PATH = "scripts/ci/actions/shard-completion.py"
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 COBERTURA = (
     '<?xml version="1.0" ?>\n'
-    '<coverage line-rate="0.5" lines-covered="3" lines-valid="6" version="1">\n'
+    '<coverage line-rate="0.5" lines-covered="3" lines-valid="6" '
+    'branch-rate="1.0" version="1">\n'
     "</coverage>\n"
 )
 SHA = "0123abcd"
@@ -119,7 +120,7 @@ def test_write_manifest_for_a_finished_shard(
         pytest.param(
             0,
             '<coverage line-rate="0"',
-            "no lines-covered",
+            "not well-formed XML",
             id="truncated-report",
         ),
     ],

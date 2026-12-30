@@ -183,8 +183,10 @@ _cobertura_rates() {
 #             missing_branches add up to num, partial is at most the
 #             branches not covered, and a branch percentage is
 #             within 0.5 of covered / num * 100 (room for a rounded display
-#             value; 100 when the code has no branch). A report without branch keys
-#             passes: it did not measure branches.
+#             value; 100 when the code has no branch). Two branch
+#             percentages are within 0.5 of each other, counts or not
+#             (#1720). A report without branch keys passes: it did not
+#             measure branches.
 # shellcheck disable=SC2016,SC2089 # a jq program: its quotes are jq's, not shell's
 _COVERAGE_JQ_DEFS='
 def pct_ok: type == "number" and . >= 0 and . <= 100;
@@ -207,6 +209,8 @@ def coverage_py_branches_ok:
 	(present(["num_branches", "covered_branches", "missing_branches", "num_partial_branches"])
 		| all(count_ok))
 	and (present(["percent_covered_branches", "percent_branches_covered"]) | all(pct_ok))
+	and (present(["percent_covered_branches", "percent_branches_covered"])
+		| length < 2 or (.[0] - .[1] | (if . < 0 then -. else . end) <= 0.5))
 	and (has("num_branches") == has("covered_branches"))
 	and (has("num_branches") or ((has("missing_branches") or has("num_partial_branches")) | not))
 	and (if has("num_branches") and (.num_branches | count_ok) and (.covered_branches | count_ok)
@@ -222,11 +226,14 @@ def coverage_py_branches_ok:
 # Internal: the one value a jq program prints for a JSON report, or
 # COVERAGE_INVALID when jq fails or prints anything but one line. An empty
 # file prints nothing and a file of two documents prints two values; neither
-# is a report, and neither may pass as a percentage (#1776).
+# is a report, and neither may pass as a percentage (#1776). jq prints a
+# number below 0.0001 as 1e-05, which no consumer reads, so it counts as 0
+# (#2110, #1720).
 # Usage: _json_one_value JQ_PROGRAM FILE [JQ_OPTION ...]
 _json_one_value() {
 	local program="$1" file="$2" value
 	shift 2
+	program+=' | if type == "number" and . < 0.0001 then 0 else . end'
 	value=$(jq -r "$@" "$program" "$file" 2>/dev/null) || value=""
 	if [[ -z "$value" || "$value" == *$'\n'* ]]; then
 		value="$COVERAGE_INVALID"
@@ -258,8 +265,7 @@ _summary_percent() {
 # Internal: validate all branch fields before choosing a percentage (#1719).
 # Older coverage.py versions write only counts. Code without any branch is
 # 100%, which is what coverage.py 7.18 writes for it. Other branch data
-# without a rate is unreadable. Only absent data is n/a. jq prints a number
-# below 0.0001 as 1e-05, which no consumer reads, so it counts as 0 (#2110).
+# without a rate is unreadable. Only absent data is n/a.
 # Usage: _coverage_py_branches "coverage.json"
 _coverage_py_branches() {
 	_json_one_value "${_COVERAGE_JQ_DEFS}"' .totals
@@ -268,8 +274,7 @@ _coverage_py_branches() {
 		elif has("percent_covered_branches") then .percent_covered_branches
 		elif .num_branches == 0 then 100
 		elif has("num_branches") then 100 * .covered_branches / .num_branches
-		else "n/a" end
-		| if type == "number" and . < 0.0001 then 0 else . end' "$1"
+		else "n/a" end' "$1"
 }
 
 # jq: the weighted percentage of a per-file istanbul metric (lines, branches,

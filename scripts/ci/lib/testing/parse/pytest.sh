@@ -70,8 +70,8 @@ parse_pytest_coverage() {
 		return 1
 	fi
 
-	# coverage.py JSON format
-	COVERAGE_PERCENT=$(jq -r '.totals.percent_covered // 0' "$file" 2>/dev/null || echo "0")
+	# coverage.py JSON format. bc cannot read jq's 1e-05, so that is 0 (#1720).
+	COVERAGE_PERCENT=$(jq -r '.totals.percent_covered // 0 | if type == "number" and . < 0.0001 then 0 else . end' "$file" 2>/dev/null || echo "0")
 	COVERAGE_LINES=$(jq -r '.totals.covered_lines // 0' "$file" 2>/dev/null || echo "0")
 	COVERAGE_BRANCHES=$(jq -r '.totals.covered_branches // 0' "$file" 2>/dev/null || echo "0")
 
@@ -110,7 +110,7 @@ pytest_coverage_metrics() {
 	[[ -f "$file" ]] || return 1
 
 	if jq -e '.totals.percent_covered' "$file" >/dev/null 2>&1; then
-		COVERAGE_LINES=$(jq -r '.totals.percent_covered' "$file")
+		COVERAGE_LINES=$(_json_percent "$file" '.totals.percent_covered')
 		COVERAGE_BRANCHES=$(_coverage_py_branches "$file")
 		[[ "$COVERAGE_BRANCHES" != "$COVERAGE_NOT_MEASURED" ]] || COVERAGE_BRANCHES=""
 		_pytest_coverage_verdict "$file"

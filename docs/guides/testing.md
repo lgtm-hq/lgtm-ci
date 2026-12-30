@@ -90,6 +90,8 @@ not-applicable` when it has no library) instead of relying on a 0% result.
   and the PR summary shows `n/a` with no percent sign or threshold verdict.
   A kcov report without line totals is unreadable, not empty: with a
   `coverage-threshold` above 0 the job fails, whatever this input says.
+  In a sharded run one malformed or inconsistent shard report stops the merge,
+  and the error names the file (#1720).
 
 `reusable-publish-test-summary.yml` is the shared internal workflow used by
 language test reusables to publish test summaries (rich coverage table when

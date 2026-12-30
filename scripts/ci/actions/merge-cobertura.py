@@ -14,11 +14,10 @@ covered when hits > 0). The integer percent (rounded half-up) is printed to
 stdout and written to ``GITHUB_OUTPUT`` as ``coverage-percent`` when that
 file is set.
 
-Parsing is regex-based on the Cobertura schema kcov emits (``class`` /
-``line`` tags). That keeps this script stdlib-only and avoids
-``xml.etree.ElementTree``, which bandit B314/B405 and semgrep XXE rules
-flag even for trusted CI artifacts. Do not pass ``kcov --merge``; it yields
-empty bash coverage.
+Every input goes through the validated reader (``cobertura_rates.py``, #1720),
+which declares and fetches no entity. One malformed or inconsistent input stops
+the merge with a message that names the file. Do not pass ``kcov --merge``; it
+yields empty bash coverage.
 
 Usage:
     python3 scripts/ci/actions/merge-cobertura.py \\
@@ -30,37 +29,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
-import re
 import sys
 from pathlib import Path
 
-_CLASS_BLOCK = re.compile(
-    r"<((?:[\w.-]+:)?class)\b([^>]*)>(.*?)</\1\s*>",
-    flags=re.DOTALL | re.IGNORECASE,
-)
-_LINE_TAG = re.compile(
-    r"<(?:[\w.-]+:)?line\b([^>]*)/?>",
-    flags=re.IGNORECASE,
-)
-_ATTR = re.compile(r'([\w:.-]+)\s*=\s*"([^"]*)"')
-
-
-def _unescape_xml(value: str) -> str:
-    """Decode the XML predefined entities in ``value``.
-
-    Args:
-        value: Attribute text that may contain ``&amp;`` / ``&lt;`` / etc.
-
-    Returns:
-        The unescaped string. ``&amp;`` is decoded last so ``&amp;lt;``
-        stays ``&lt;``.
-    """
-    unescaped = value.replace("&quot;", '"')
-    unescaped = unescaped.replace("&apos;", "'")
-    unescaped = unescaped.replace("&lt;", "<")
-    unescaped = unescaped.replace("&gt;", ">")
-    return unescaped.replace("&amp;", "&")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "testing"))
+cobertura = importlib.import_module("cobertura_rates")
 
 
 def _escape_xml(value: str) -> str:
@@ -78,61 +53,6 @@ def _escape_xml(value: str) -> str:
     return escaped.replace('"', "&quot;")
 
 
-def _attrs(raw: str) -> dict[str, str]:
-    """Parse ``name="value"`` pairs from a tag's attribute blob.
-
-    Args:
-        raw: Text between the tag name and ``>``.
-
-    Returns:
-        Local attribute name (prefix stripped) to unescaped value.
-    """
-    found: dict[str, str] = {}
-    for match in _ATTR.finditer(raw):
-        name = match.group(1)
-        if ":" in name:
-            name = name.rsplit(":", 1)[1]
-        found[name] = _unescape_xml(match.group(2))
-    return found
-
-
-def _whole(raw: str) -> bool:
-    """Tell whether ``raw`` is a whole number in ASCII digits."""
-    return raw.isascii() and raw.isdigit()
-
-
-def _iter_class_hits(text: str) -> list[tuple[str, list[tuple[int, int]]]]:
-    """Return ``(filename, [(line, hits), ...])`` from a Cobertura document.
-
-    Args:
-        text: Raw Cobertura XML.
-
-    Returns:
-        Class entries that carry a ``filename`` attribute.
-
-    Raises:
-        ValueError: When a ``<line>`` has no ``number``, or a ``number`` or
-            ``hits`` that is not a whole number (#1692): skipping it would
-            leave its uncovered line out and raise the merged percentage.
-    """
-    classes: list[tuple[str, list[tuple[int, int]]]] = []
-    for class_match in _CLASS_BLOCK.finditer(text):
-        filename = _attrs(class_match.group(2)).get("filename")
-        if filename is None or filename == "":
-            continue
-        hits: list[tuple[int, int]] = []
-        for line_match in _LINE_TAG.finditer(class_match.group(3)):
-            line_attrs = _attrs(line_match.group(1))
-            raw_number = line_attrs.get("number", "")
-            raw_hits = line_attrs.get("hits", "0")
-            if not all(_whole(raw) for raw in (raw_number, raw_hits)):
-                message = f"a <line> in {filename!r} has no whole-number number/hits"
-                raise ValueError(message)
-            hits.append((int(raw_number), int(raw_hits)))
-        classes.append((filename, hits))
-    return classes
-
-
 def merge_line_hits(input_paths: list[Path]) -> dict[str, dict[int, int]]:
     """Union per-file line hits across Cobertura documents.
 
@@ -147,17 +67,18 @@ def merge_line_hits(input_paths: list[Path]) -> dict[str, dict[int, int]]:
         Mapping of filename to line-number → max hits.
 
     Raises:
-        ValueError: When a path cannot be read as text.
+        ValueError: When a report cannot be read or is malformed; the message
+            names the file.
     """
     merged: dict[str, dict[int, int]] = {}
     for path in input_paths:
         try:
-            text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+            report = cobertura.read_kcov(path)
+        except (cobertura.Unreadable, OSError) as exc:
             raise ValueError(f"cannot parse Cobertura XML {path}: {exc}") from exc
-        for filename, hits in _iter_class_hits(text):
+        for filename, hits in report.hits.items():
             file_hits = merged.setdefault(filename, {})
-            for number, count in hits:
+            for number, count in hits.items():
                 file_hits[number] = max(file_hits.get(number, 0), count)
     return merged
 

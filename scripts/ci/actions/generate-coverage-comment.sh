@@ -336,7 +336,7 @@ else
 		STATEMENTS_RAW=$(_pct '.total.statements.pct')
 		;;
 	coverage-py)
-		LINES_RAW=$(_pct '.totals.percent_covered')
+		LINES_RAW=$(_json_percent "$COVERAGE_FILE" '.totals.percent_covered')
 		BRANCHES_RAW=$(_coverage_py_branches "$COVERAGE_FILE")
 		FUNCTIONS_RAW=$LINES_RAW # Python coverage doesn't track functions separately
 		STATEMENTS_RAW=$LINES_RAW

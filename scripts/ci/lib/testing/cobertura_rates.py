@@ -21,6 +21,8 @@ invalid`` and a reason on stderr. The exit status is 0 whenever a line was
 printed, 2 on a usage error. With ``--kcov`` the shell gate gets
 ``LINE BRANCH LINES_VALID LINES_COVERED`` with both rates as written, or
 ``invalid`` if any required field is missing or the report is inconsistent.
+The shard scripts import ``read_kcov``, which applies the same rules and also
+returns the hits of every line (#1720).
 
 Safety: the text checks of ``junit_cases.py`` (strict UTF-8, no NUL byte, no
 other declared encoding) and its expat setup (parameter entities never read,
@@ -42,7 +44,7 @@ import struct
 import sys
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 HERE = str(Path(__file__).resolve().parent)
 if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
@@ -75,6 +77,7 @@ _DOCTYPE = re.compile(
     rf"<!DOCTYPE{_XML_SPACE}+coverage{_XML_SPACE}+SYSTEM{_XML_SPACE}+"
     rf"""(["'])([^"'<>\[\]]*)\1{_XML_SPACE}*>""",
 )
+_WHOLE = re.compile(r"[0-9]{1,20}")
 _ATTRIBUTES = ("line-rate", "branch-rate")
 _ROOT_FIELDS = (
     *_ATTRIBUTES,
@@ -155,8 +158,60 @@ class _Root:  # pylint: disable=too-few-public-methods
         self.depth -= 1
 
 
+def _local_name(name: str) -> str:
+    """Return a tag without prefix, in lower case, as the merge always read it."""
+    return name.rpartition(":")[2].lower()
+
+
+class _LineHits(_Root):  # pylint: disable=too-few-public-methods
+    """Also keep the hits of every line (#1720).
+
+    A line that cannot be placed or read is refused: leaving an uncovered line
+    out would raise the merged percentage (#1692).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hits: dict[str, dict[int, int]] = {}
+        self.filename: str | None = None
+
+    def start(self, name: str, attrs: dict[str, str]) -> None:
+        """Handle an element start."""
+        super().start(name, attrs)
+        tag = _local_name(name)
+        if tag == "class":
+            if self.filename is not None:
+                raise Unreadable("a <class> inside another <class>")
+            if not attrs.get("filename"):
+                raise Unreadable("a <class> has no filename")
+            self.filename = attrs["filename"]
+            self.hits.setdefault(self.filename, {})
+        elif tag == "line":
+            if self.filename is None:
+                raise Unreadable("a <line> outside a <class>")
+            number, count = attrs.get("number", ""), attrs.get("hits", "0")
+            if not (_WHOLE.fullmatch(number) and _WHOLE.fullmatch(count)):
+                where = safe_name(self.filename)
+                raise Unreadable(
+                    f"a <line> in '{where}' has no whole-number number/hits",
+                )
+            lines = self.hits[self.filename]
+            lines[int(number)] = max(lines.get(int(number), 0), int(count))
+
+    def end(self, name: str) -> None:
+        """Handle an element end."""
+        super().end(name)
+        if _local_name(name) == "class":
+            self.filename = None
+
+
 def read_rates(path: Path) -> dict[str, str]:
     """Return the root's rates and counts as written; raise Unreadable otherwise."""
+    return _read(path, _Root())
+
+
+def _read(path: Path, root: _Root) -> dict[str, str]:
+    """Parse ``path`` into ``root`` and return the root element's fields."""
     with path.open("rb") as handle:
         raw = handle.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES:
@@ -164,7 +219,6 @@ def read_rates(path: Path) -> dict[str, str]:
     text = junit_cases.decode_strict(raw)
     inert = _InertDoctype()
     junit_cases.check_prolog(text, inert)
-    root = _Root()
     doctype: Any = _doctype
     parser = junit_cases.safe_parser(root.start, root.end, doctype)
     junit_cases.parse_strict(parser, _blanked(text, inert.spans))
@@ -186,7 +240,7 @@ def percent(rate: str | None) -> str:
 def _count(attrs: dict[str, str], name: str) -> int:
     """Read an unsigned count, bounding conversion even for untrusted input."""
     value = attrs.get(name, "")
-    if not re.fullmatch(r"[0-9]{1,20}", value):
+    if not _WHOLE.fullmatch(value):
         raise Unreadable(f"missing or invalid {name}")
     return int(value)
 
@@ -234,8 +288,8 @@ def _matches_rate(rate: Decimal, covered: int, valid: int) -> bool:
     return abs(rate - Decimal(covered) / valid) <= tolerance
 
 
-def kcov_fields(attrs: dict[str, str]) -> str:
-    """Validate the entire kcov root before exposing even its empty status."""
+def _kcov_counts(attrs: dict[str, str]) -> tuple[int, int]:
+    """Validate the entire kcov root; return its valid and covered lines."""
     line = _rate(attrs, "line-rate")
     branch = _rate(attrs, "branch-rate")
     valid, covered = _check_counts(attrs, "lines", line)
@@ -249,6 +303,27 @@ def kcov_fields(attrs: dict[str, str]) -> str:
         )
         if not legacy:
             _check_counts(attrs, "branches", branch)
+    return valid, covered
+
+
+class KcovReport(NamedTuple):
+    """One validated kcov report: its line counts and every file's line hits."""
+
+    lines_valid: int
+    lines_covered: int
+    hits: dict[str, dict[int, int]]
+
+
+def read_kcov(path: Path) -> KcovReport:
+    """Read a whole kcov or merged report; raise Unreadable if any part is bad."""
+    root = _LineHits()
+    valid, covered = _kcov_counts(_read(path, root))
+    return KcovReport(lines_valid=valid, lines_covered=covered, hits=root.hits)
+
+
+def kcov_fields(attrs: dict[str, str]) -> str:
+    """Return the shell gate's line; even an empty report must be valid."""
+    valid, covered = _kcov_counts(attrs)
     return f"{attrs['line-rate']} {attrs['branch-rate']} {valid} {covered}"
 
 
