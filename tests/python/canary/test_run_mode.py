@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """When the external consumer canary has work to do (#1339)."""
 
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,13 +57,19 @@ class GitHub:
             runs = self.runs.get(query["head_sha"], {})
             return {
                 "workflow_runs": [
-                    {"id": run, "status": status, "updated_at": AFTER}
+                    {
+                        "id": run,
+                        "status": status,
+                        "updated_at": AFTER,
+                        "pull_requests": [{"number": 42}],
+                    }
                     for run, status in sorted(runs.items(), reverse=True)
                 ]
             }
         return {
             "pulls/42": {
                 "state": self.state,
+                "changed_files": len(self.files or []),
                 "head": {"sha": self.head, "ref": self.ref},
                 "labels": [{"name": name} for name in self.labels],
             },
@@ -145,14 +152,14 @@ def test_changed_files_decide(
 ) -> None:
     """A relevant file counts on any page, also when it was moved away."""
     moved = {"filename": "docs/moved.md"} | {key: path}
-    github = GitHub(files=[{"filename": "README.md"}] * 101 + [moved])
+    github = GitHub(files=[{"filename": f"docs/{i}"} for i in range(101)] + [moved])
 
     assert_that(mode.decide(github, env())[0]).is_equal_to(expected)
 
 
 def test_more_files_than_github_lists_run_in_full(mode: ModuleType) -> None:
     """A cut listing cannot prove that no relevant file changed."""
-    github = GitHub(files=[{"filename": "README.md"}] * 3000)
+    github = GitHub(files=[{"filename": f"docs/{i}"} for i in range(3000)])
 
     assert_that(mode.decide(github, env())[0]).is_equal_to("full")
 
@@ -429,3 +436,80 @@ def test_main_writes_the_mode_and_the_reason_for_a_skip(
     assert_that(summary.read_text(encoding="utf-8")).contains(
         "Skipped: no adoption-relevant changes"
     )
+
+
+def replacement(
+    associated: tuple[int, ...], jobs: list[dict[str, Any]]
+) -> Callable[[str], Any]:
+    """Return a newer run for the commit in a possibly stale PR response."""
+    github = GitHub(
+        head=NEWER, runs={NEWER: {OWN + 1: "completed"}}, jobs={OWN + 1: jobs}
+    )
+
+    def api(url: str) -> Any:
+        """Override only the links on the newer run."""
+        response = github(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["pull_requests"] = [
+                {"number": n} for n in associated
+            ]
+        return response
+
+    return api
+
+
+@pytest.mark.parametrize("associated", [(), (43,), (42, 43)])
+def test_wrong_or_ambiguous_pull_request_runs_in_full(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+) -> None:
+    """A newer run of the same commit need not belong to this PR (#2148)."""
+    github = replacement(associated=associated, jobs=[])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize(("reported", "listed"), [(2, 1), (0, 1), (2, 2)])
+def test_inconsistent_file_list_runs_in_full(
+    mode: ModuleType,
+    reported: int,
+    listed: int,
+) -> None:
+    """A short, long or duplicate page cannot rule out a relevant path."""
+
+    def github(url: str) -> Any:
+        """Let the PR and its file list disagree."""
+        response = GitHub(files=[{"filename": "README.md"}] * listed)(url)
+        if isinstance(response, dict):
+            response["changed_files"] = reported
+        return response
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+def test_failed_read_names_command_without_response(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Name the failing command without copying API responses into annotations."""
+
+    def broken(url: str) -> None:
+        """Simulate a failed API request."""
+        raise subprocess.CalledProcessError(
+            1, ["gh", "api", url], stderr=b"private response"
+        )
+
+    for key, value in env().items():
+        monkeypatch.setenv(key, value)
+    assert_that(mode.main(broken)).is_equal_to(1)
+    assert_that(capsys.readouterr().out).contains("gh api").does_not_contain(
+        "private response"
+    )
+
+
+def test_missing_association_can_be_proved_by_decide_job(mode: ModuleType) -> None:
+    """GitHub can omit the linked PR even when its numbered job ran."""
+    github = replacement(associated=(), jobs=RUNNING)
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("skip")
