@@ -239,6 +239,7 @@ def _tests(jobs: Jobs) -> Tests:
         flaky_tests=rule,
         errors=_errors(tests),
         plan=plan,
+        unreported=Tests.gaps(tests),
         **{kind: _named(tests, kind) for kind in NAMED},
     )
 

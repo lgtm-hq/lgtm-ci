@@ -84,6 +84,7 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
     fine_ones = counts.passed + (counts.flaky or 0) + (counts.unexpected_passes or 0)
     blocks = tests.flaky_tests is not None and tests.flaky_tests.choice == "fail"
     counted, unfinished = state == "counted", broke_off(record)
+    undetected = counted and blocks and counts.flaky is None
     return {
         "failed": (bad, RED),
         "blocked": (bool(counts.flaky) and blocks, RED),
@@ -94,7 +95,11 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "no tests": (state == "none-found" and not bad, YELLOW),
         "none passed": (counted and not bad and not fine_ones, YELLOW),
         "retried": (bool(counts.flaky) and not blocks, ""),
-        "undetected": (counted and blocks and counts.flaky is None, ""),
+        "undetected": (undetected, ""),
+        "unsaid": (
+            bool(set(tests.unreported) - ({"flaky"} if undetected else set())),
+            "",
+        ),
         "surprising": (bool(counts.unexpected_passes), ""),
         "other": (bool(counts.other), ""),
         "expected": (bool(counts.expected_failures) and (bad or bool(fine_ones)), ""),
@@ -225,6 +230,7 @@ ALONE = {
     "no code": r"there was no code to measure",
     "retried": r"passed on a retry(?!, which counts)",
     "undetected": r"flaky tests cannot be detected",
+    "unsaid": r"sample does not say wh",
     "surprising": r"expected to fail passed",
     "other": r"with another outcome",
     "no limit": r"the coverage threshold was skipped, as configured",
@@ -254,6 +260,7 @@ AMONG = {
     "no code": "no code to measure",
     "retried": "tests passed on a retry",
     "undetected": "flaky tests cannot be detected",
+    "unsaid": "the tool leaves out some results",
     "surprising": "tests expected to fail passed",
     "other": "tests with another outcome",
     "no limit": "coverage threshold skipped, as configured,",
@@ -492,6 +499,12 @@ def all_tests() -> dict[str, Any]:
             tests = sample.counted(failed=failed, **counts, **more)
             tests = sample.flaky_rule(tests, choice) if choice else tests
             found[f"{name}, {failed} failed, {flaky} flaky, {choice}"] = tests
+    gaps = tuple(declare.Unreported)
+    for failed, choice in product((0, 5), (None, "pass", "fail")):
+        silent = found[f"good, {failed} failed, None flaky, {choice}"]
+        for some in (gaps[:1], gaps, (declare.Unreported.FLAKY,)):
+            name = f"good, {failed} failed, {choice}, unsaid {len(some)} {some[0]}"
+            found[name] = replace(silent, unreported=some)
     partial = found["good, 5 failed, None flaky, None"]
     found["partial, failed"] = replace(
         partial, state=declare.TestsState.PARTIAL, reason="why"

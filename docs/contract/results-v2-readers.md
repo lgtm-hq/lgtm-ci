@@ -70,18 +70,29 @@ A test still to be written (`todo`) did not run and counts as skipped.
 
 A reader cannot report what its file leaves out. These are the known gaps:
 
+<!-- Begin table of limits: scripts/ci/lib/report/generate.py -->
+
 | Tool and file              | What is missing                                    | What shows it                                              |
 | -------------------------- | -------------------------------------------------- | ---------------------------------------------------------- |
 | XCTest, JUnit XML          | a skipped test is written as a passed one          | the `.xcresult` bundle of `xcodebuild -resultBundlePath`   |
 | bun, JUnit XML             | a file that did not load                           | only the terminal and the exit code                        |
 | jest-junit                 | a file that did not load                           | its option `reportTestSuiteErrors: "true"`, or Jest's JSON |
-| jest-junit, Vitest JUnit   | a retry                                            | the JSON report                                            |
-| Playwright, JUnit XML      | a retry: a flaky test is written as a passed one   | the JSON report                                            |
+| jest-junit                 | a retry                                            | Jest's JSON report                                         |
+| Vitest, JUnit XML          | a retry                                            | Vitest's JSON report                                       |
+| Playwright, JUnit XML      | a retry: a flaky test is written as a passed one   | Playwright's JSON report                                   |
 | nextest                    | skipped tests                                      | its option `report-skipped`, from 0.9.143                  |
 | mocha-junit-reporter       | the names of skipped tests; their number is there  | Mocha's TAP or xunit reporter                              |
 | pytest, JUnit XML          | an unexpected pass is written as a passed test     | the JSON report                                            |
 | Vitest, JSON and JUnit XML | an expected failure is written as a passed test    | only the terminal                                          |
 | Vitest, JSON and JUnit XML | an error that nobody caught; the file says success | the terminal and the exit code                             |
+
+<!-- End table of limits -->
+
+The record names these gaps in `tests.unreported`, but only for a tool the workflow or the
+file names, and only what this run leaves open: a tool that ended with 0 had no file that did
+not load. The report says them beside the result, as in "All tests passed · XCTest does not
+say which tests were skipped", and its details name the better source where there is one. The
+colour of the box stays.
 
 ## Coverage files
 

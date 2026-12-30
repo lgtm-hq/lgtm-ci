@@ -128,6 +128,8 @@ uv run python scripts/ci/lib/report/generate.py --check
 - **Errors outside a test stay apart.** A broken import or a crashed set-up is
   listed under `errors` and is in none of the counts. `errors.counted` says how
   many of them the tool itself counts as tests.
+- **What the tool's file cannot say is said.** `tests.unreported` names it, such as
+  `skipped` for XCTest, from [one table](results-v2-readers.md#what-a-file-does-not-say).
 - **No silent choice.** When two sources of one run differ, `disagreements` names
   the value and what each source says. A percentage that does not fit its own
   counts is refused unless it is recorded there.

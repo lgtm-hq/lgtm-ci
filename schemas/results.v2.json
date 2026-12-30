@@ -708,6 +708,14 @@
           "description": "TAP plan",
           "$ref": "#/$defs/Plan"
         },
+        "unreported": {
+          "description": "What the tool's file is known not to say",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "$ref": "#/$defs/Unreported"
+          }
+        },
         "failed": {
           "description": "Failed tests",
           "$ref": "#/$defs/Named"
@@ -823,6 +831,19 @@
           "maxLength": 200
         }
       }
+    },
+    "Unreported": {
+      "description": "What the file of a tool is known not to say (``limits.py``).",
+      "type": "string",
+      "enum": [
+        "skipped",
+        "skipped-names",
+        "flaky",
+        "expected-failures",
+        "unexpected-passes",
+        "load-errors",
+        "uncaught-errors"
+      ]
     },
     "Verdict": {
       "description": "What a gate says about a rule of the caller.",

@@ -72,6 +72,7 @@ COUNTS = some(
     "good, 5 failed, None flaky, fail",
     "none good, 0 failed, None flaky, fail",
     "odd, 0 failed, None flaky, None",
+    "good, 0 failed, fail, unsaid 7 skipped",
 )
 NO_TESTS = some("not-a-test-job")
 FEW = [COVERAGE[name] for name in ("not-requested", "missed", "missing", "unreadable")]

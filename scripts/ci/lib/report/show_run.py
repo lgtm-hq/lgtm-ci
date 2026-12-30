@@ -8,7 +8,7 @@ from itertools import islice
 
 import comment_fields
 
-from . import figures
+from . import figures, limits
 from .declare import instant
 from .markup import (
     LEFT,
@@ -187,7 +187,7 @@ def rare(view: View, room: Room, more: Sequence[str] = ()) -> list[Safe]:
     """
     most = room.of("details")
     rows = [("➕ **Also**", text(" · ".join(more)))] if more else []
-    rows += [*_technical(view), *_unknown_extras(view)]
+    rows += [*_technical(view), *_better(view), *_unknown_extras(view)]
     if view.several and most:
         rows += _jobs(view, room)
     parts = [pairs(rows[:most]), rest(most, len(rows), "line")] if most else []
@@ -249,6 +249,19 @@ def _technical(view: View) -> list[tuple[str, Safe]]:
         words = f"{plan.planned} announced, {plan.reported} reported"
         rows.append(("🧮 **Tests in the plan**", Safe(words)))
     return rows
+
+
+def _better(view: View) -> list[tuple[str, Safe]]:
+    """Name the source that has what the tool's file leaves out."""
+    lines = [
+        line
+        for record in view.records
+        for line in limits.sources(record.tool.name, record.tests.unreported)
+    ]
+    return [
+        ("🔍 **Better source**", Safe(f"{line[:1].upper()}{line[1:]}"))
+        for line in dict.fromkeys(lines)
+    ]
 
 
 def _unknown_extras(view: View) -> list[tuple[str, Safe]]:

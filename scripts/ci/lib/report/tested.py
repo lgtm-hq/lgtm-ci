@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from typing import Annotated
 
@@ -16,6 +17,7 @@ from .declare import (
     FlakyTests,
     Say,
     TestsState,
+    Unreported,
     Verdict,
     refuse,
 )
@@ -150,6 +152,10 @@ class Counted:
         None
     )
     plan: Annotated[Plan | None, Say("TAP plan")] = None
+    unreported: Annotated[
+        tuple[Unreported, ...],
+        Say("What the tool's file is known not to say", items=len(Unreported)),
+    ] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -196,12 +202,22 @@ class Tests(Counted):
                 listed is not None and listed.number != (count or 0),
                 f"{kind}: the list and the count disagree",
             )
+        refuse(
+            len(set(self.unreported)) < len(self.unreported),
+            "unreported names something twice",
+        )
         rule, flaky = self.flaky_tests, counts.flaky if counts else None
         refuse(
             rule is not None
             and rule.verdict is not figures.judge_flaky(rule.choice, flaky),
             "flaky_tests: the verdict contradicts the count",
         )
+
+    @staticmethod
+    def gaps(parts: Sequence[Tests]) -> tuple[Unreported, ...]:
+        """Return what the files of any part leave out, in the order of the list."""
+        found = {kind for part in parts for kind in part.unreported}
+        return tuple(kind for kind in Unreported if kind in found)
 
 
 NAMED = ("failed", "skipped", "flaky", "expected_failures", "unexpected_passes")

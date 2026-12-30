@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MIT
+"""What a tool's file cannot say is said in the report, never guessed (#2123)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+import report_build as sample
+import report_rules
+import report_run as run
+from assertpy import assert_that
+from report import declare, limits, merge, readers
+from report import render as renderer
+from report.view import line_up
+
+KINDS = declare.Unreported
+
+
+def _xctest(tmp_path: Path, **env: str) -> tuple[Any, str]:
+    """Return record and report of a real run of XCTest."""
+    workflow = run.Workflow(tmp_path, TOOL="XCTest")
+    shutil.copy(run.samples.FOLDER / "xctest.xml", tmp_path / "tests.xml")
+    given = {"TESTS_FORMAT": "junit", "TESTS_FILES": "tests.xml", "EXIT_CODE": "1"}
+    return workflow.write(**(given | env)), workflow.report(JOB_RESULT="failure")
+
+
+def test_the_report_says_it_and_names_the_better_source(tmp_path: Path) -> None:
+    """Once beside the result, once in the details, and the box stays."""
+    record, report = _xctest(tmp_path)
+    assert_that(record.tests.unreported).is_equal_to((KINDS.SKIPPED,))
+    assert_that(report).contains(
+        "[!CAUTION]", "· XCTest does not say which tests were skipped"
+    )
+    assert_that(report).contains("🔍 **Better source**", "`.xcresult`")
+    assert_that(report.count("does not say")).is_equal_to(1)
+    assert_that(report_rules.faults(report)).is_empty()
+
+
+def test_an_unknown_tool_adds_nothing(tmp_path: Path) -> None:
+    """The same file under a name nobody knows is not guessed about."""
+    record, report = _xctest(tmp_path, TOOL="my-runner")
+    assert_that(record.tests.unreported).is_empty()
+    assert_that(report).does_not_contain("does not say")
+    assert_that(report).does_not_contain("Better source")
+
+
+def test_every_gap_of_the_real_files_is_in_the_table() -> None:
+    """Where a real file counts less than the run, the table says so."""
+    gaps = {"flaky": KINDS.FLAKY, "skipped": KINDS.SKIPPED}
+    checked = 0
+    for name, (counts, _) in run.samples.DIFFERENCES.items():
+        for kind in (gaps[count] for count in counts if count in gaps):
+            path = run.samples.RUNNERS / name
+            tests = run.samples.read(path, exit_code=0).tests
+            tool = name.partition("/")[0]
+            found = limits.of(tool, "junit", tests, 0)
+            assert_that(found).described_as(name).contains(kind)
+            checked += 1
+    assert_that(checked).is_greater_than(4)
+
+
+def test_the_table_uses_the_names_of_the_formats() -> None:
+    """Each limit can apply, and each gap has its words."""
+    forms = {str(form) for form in readers.Format}
+    for limit in limits.LIMITS:
+        assert_that(forms).contains(*limit.forms)
+        assert_that(limit.tools).is_equal_to(tuple(map(str.casefold, limit.tools)))
+    assert_that(set(limits.SAID)).is_equal_to(set(KINDS))
+
+
+@pytest.mark.parametrize(
+    ("tests", "code", "wanted"),
+    [
+        (sample.counted(3), 0, (KINDS.FLAKY,)),
+        (sample.counted(3), 1, (KINDS.FLAKY, KINDS.LOAD_ERRORS)),
+        (sample.counted(3), None, (KINDS.FLAKY, KINDS.LOAD_ERRORS)),
+        (sample.counted(3, flaky=0), 0, ()),
+        (sample.without_counts("unreadable"), 1, ()),
+    ],
+)
+def test_only_what_this_run_leaves_open(
+    tests: Any, code: int | None, wanted: tuple[Any, ...]
+) -> None:
+    """What the file or the exit code does tell is no gap."""
+    assert_that(limits.of("Jest", "junit", tests, code)).is_equal_to(wanted)
+
+
+def test_blocking_flaky_tests_and_a_silent_tool_are_one_sentence(
+    tmp_path: Path,
+) -> None:
+    """The words for ``flaky-tests: fail`` stand for the gap; it is not said twice."""
+    case = run.samples.RUNNERS / "jest" / "flaky"
+    workflow = run.Workflow(tmp_path)
+    more = {"TESTS_FORMAT": "junit", "TESTS_FILES": "files/job/junit.xml"}
+    workflow.write_case(case, FLAKY_TESTS="fail", **more)
+    report = workflow.report(JOB_RESULT="success")
+    assert_that(report).contains("jest does not report retries", "Jest's JSON report")
+    assert_that(report).does_not_contain("does not say")
+
+
+def test_shards_and_a_matrix_keep_it() -> None:
+    """One shard that leaves something out is enough; a matrix counts its jobs."""
+    tests = sample.replace(sample.counted(3), unreported=(KINDS.SKIPPED,))
+    names = ("1", "2")
+    parts = [
+        sample.leg("1", names, tests, group="shards"),
+        sample.leg("2", names, sample.counted(1), group="shards"),
+    ]
+    assert_that(merge.shards(parts).tests.unreported).is_equal_to((KINDS.SKIPPED,))
+    jobs = [sample.leg(name, names, tests) for name in names]
+    report = renderer.render(line_up(jobs))
+    assert_that(report).contains("the tool leaves out some results in both jobs")
+    assert_that(report).contains("sample does not say which tests were skipped")

@@ -5,13 +5,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import figures
+from . import figures, limits
 from .declare import (
     CoverageState,
     FlakyTests,
     MetricName,
     Phase,
     TestsState,
+    Unreported,
     Verdict,
     Word,
 )
@@ -163,6 +164,13 @@ class Case:
         return counted and blocks and self.counts.flaky is None
 
     @property
+    def unsaid(self) -> list[Unreported]:
+        """Return what the tool's file leaves out and no other fact says."""
+        gaps = self.record.tests.unreported if self.record else ()
+        told = {Unreported.FLAKY} if self.undetected else set()
+        return [kind for kind in gaps if kind not in told]
+
+    @property
     def broke(self) -> bool:
         """Tell whether a step failed or the tool left an exit code."""
         return bool(self.exit_code or (self.step and not self.unfinished))
@@ -221,6 +229,7 @@ class Case:
             "done": "No test failed" if counts.other else "Passed",
             "again": str(flaky),
             "surprise": str(surprising),
+            "unsaid": limits.said(self.unsaid),
         }
 
     def _failures(self, *, short: bool = False) -> str:

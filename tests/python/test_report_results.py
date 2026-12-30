@@ -509,7 +509,7 @@ def test_the_table_on_the_page_is_generated(tmp_path: Path) -> None:
     assert_that(text).contains("| failed (red) ").contains("| note (blue) ")
     assert_that(generate.main(["--check"], tmp_path, files)).is_equal_to(0)
     page.write_text("no markers", "utf-8")
-    with pytest.raises(ValueError, match="markers of the result table are missing"):
+    with pytest.raises(ValueError, match="markers of a table are missing"):
         generate.main([], tmp_path, files)
 
 

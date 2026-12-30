@@ -60,6 +60,7 @@ def full() -> Any:
             unexpected_passes=named,
             errors=tested.Errors(tests=(error,), omitted=0, counted=1),
             plan=tested.Plan(planned=9, reported=8),
+            unreported=(declare.Unreported.UNCAUGHT_ERRORS,),
         ),
         runtime=tool,
         package_manager=tool,

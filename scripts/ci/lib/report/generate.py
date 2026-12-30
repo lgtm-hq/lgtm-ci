@@ -21,6 +21,7 @@ if str(LIB) not in sys.path:
 
 codec = import_module("report.codec")
 examples = import_module("report.examples")
+limits = import_module("report.limits")
 table = import_module("report.table")
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -28,6 +29,9 @@ SCHEMA = "schemas/results.v2.json"
 PAGE = "docs/contract/results-v2-rules.md"
 START = "<!-- Begin result table: scripts/ci/lib/report/generate.py -->"
 END = "<!-- End result table -->"
+READERS = "docs/contract/results-v2-readers.md"
+GAPS = "<!-- Begin table of limits: scripts/ci/lib/report/generate.py -->"
+GAPS_END = "<!-- End table of limits -->"
 COLOURS = {"failed": "red", "attention": "yellow", "passed": "green", "note": "blue"}
 
 
@@ -41,10 +45,6 @@ def schema(current: str) -> str:
 
 def page(current: str) -> str:
     """Return the page with the result table between its markers."""
-    before, _, rest = current.partition(START)
-    _, found, after = rest.partition(END)
-    if not found:
-        raise ValueError(f"{PAGE}: the markers of the result table are missing")
     rows: list[tuple[str, ...]] = [
         (
             "State",
@@ -68,15 +68,34 @@ def page(current: str) -> str:
         )
         for row in table.ROWS
     ]
+    return _between(current, START, END, rows)
+
+
+def readers(current: str) -> str:
+    """Return the page of the readers with the table of what a file leaves out."""
+    rows: list[tuple[str, ...]] = [
+        ("Tool and file", "What is missing", "What shows it")
+    ]
+    rows += [(one.label, one.missing, one.shown_by) for one in limits.LIMITS]
+    return _between(current, GAPS, GAPS_END, rows)
+
+
+def _between(current: str, start: str, end: str, rows: list[tuple[str, ...]]) -> str:
+    """Return a page with a table between its two markers."""
+    before, _, rest = current.partition(start)
+    _, found, after = rest.partition(end)
+    if not found:
+        raise ValueError(f"the markers of a table are missing: {start}")
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     rows.insert(1, tuple("-" * width for width in widths))
     lines = [f"| {' | '.join(map(str.ljust, row, widths))} |" for row in rows]
-    return f"{before}{START}\n\n{chr(10).join(lines)}\n\n{END}{after}"
+    return f"{before}{start}\n\n{chr(10).join(lines)}\n\n{end}{after}"
 
 
 FILES: dict[str, Callable[[str], str]] = {
     SCHEMA: schema,
     PAGE: page,
+    READERS: readers,
     examples.PAGE: examples.page,
 }
 

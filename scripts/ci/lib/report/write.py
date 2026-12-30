@@ -12,7 +12,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import evidence, github
+from . import evidence, github, limits
 from .codec import RecordError, dumps
 from .declare import (
     CoverageState,
@@ -65,10 +65,7 @@ def record(given: Given) -> Record:
     got = Report(tests=Tests(state=TestsState.NOT_A_TEST_JOB))
     if form is not None:
         got = evidence.tests(given, found, form, exit_code)
-        choice = given.pick("FLAKY_TESTS", FlakyTests) or FlakyTests.ALLOW
-        flaky = got.tests.counts.flaky if got.tests.counts else None
-        rule = FlakyRule(choice=choice, verdict=judge_flaky(choice, flaky))
-        got = replace(got, tests=replace(got.tests, flaky_tests=rule))
+        got = replace(got, tests=_judged(given, got, form, exit_code))
     coverage, covered = evidence.coverage(given)
     whole = Record(
         schema="results.v2",
@@ -90,6 +87,16 @@ def record(given: Given) -> Record:
         disagreements=_exit_codes(exit_code, got.exit_code),
     )
     return _writable(whole)
+
+
+def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> Tests:
+    """Return the tests with the caller's choice and what their file leaves out."""
+    choice = given.pick("FLAKY_TESTS", FlakyTests) or FlakyTests.ALLOW
+    flaky = got.tests.counts.flaky if got.tests.counts else None
+    rule = FlakyRule(choice=choice, verdict=judge_flaky(choice, flaky))
+    code = got.exit_code if exit_code is None else exit_code
+    gaps = limits.of(_tool(given, got).name, form, got.tests, code)
+    return replace(got.tests, flaky_tests=rule, unreported=gaps)
 
 
 def place(given: Given) -> Leg:
@@ -196,8 +203,8 @@ def _writable(whole: Record) -> Record:
     if tests.state is not TestsState.NOT_A_TEST_JOB:
         tests = Tests(state=TestsState.UNREADABLE, reason=why)
     if coverage.state is not CoverageState.NOT_REQUESTED:
-        limits = {item.metric: item.minimum for item in coverage.thresholds}
-        coverage = Coverage(state=CoverageState.UNREADABLE, reason=why).judged(limits)
+        wanted = {item.metric: item.minimum for item in coverage.thresholds}
+        coverage = Coverage(state=CoverageState.UNREADABLE, reason=why).judged(wanted)
     bare = replace(whole, tests=tests, coverage=coverage, timing=None, disagreements=())
     try:
         dumps(bare)

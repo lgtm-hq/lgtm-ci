@@ -87,6 +87,18 @@ class Phase(Word):
     AFTER_TESTS = "after-tests"
 
 
+class Unreported(Word):
+    """What the file of a tool is known not to say (``limits.py``)."""
+
+    SKIPPED = "skipped"
+    SKIPPED_NAMES = "skipped-names"
+    FLAKY = "flaky"
+    EXPECTED_FAILURES = "expected-failures"
+    UNEXPECTED_PASSES = "unexpected-passes"
+    LOAD_ERRORS = "load-errors"
+    UNCAUGHT_ERRORS = "uncaught-errors"
+
+
 class Group(Word):
     """How jobs of one group belong together."""
 
