@@ -127,7 +127,7 @@ def test_a_changed_text_says_so(tmp_path: Path) -> None:
     """The record names it, the report says it, and equal failures stay one."""
     names = run.matrix(["a", "b"])
     workflow = run.Workflow(tmp_path, HOME=HOME, **names)
-    for job, home in (("a", HOME), ("b", "/home/other")):
+    for job, home in (("a", HOME), ("b", "/home/b")):
         lost = f"no file {home}/.cache/x"
         case = (
             f'<testcase name="t" classname="c"><failure message="{lost}"/></testcase>'
