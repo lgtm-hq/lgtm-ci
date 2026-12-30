@@ -28,6 +28,7 @@ STAGE_RUN = (
     'bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"'
 )
 CHECK_RUN = 'bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"'
+PREVIEW_RUN = 'python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write'
 PARSE_RUN = 'bash "$SCRIPTS_DIR/ci/actions/run-pytest.sh"'
 INPUT = re.compile(r"^\$\{\{ inputs\.([\w-]+) \}\}$")
 ASSIGNMENT = re.compile(r'\b([A-Z][A-Z_]*)=("[^"]*"|\S+)')
@@ -69,7 +70,7 @@ def _driver_env(step: str, script: str) -> dict[str, str]:
 
 
 def test_steps_stage_check_parse_and_verify_in_order() -> None:
-    """Four bash steps: stage, check, the shared parse step, verify."""
+    """Four bash steps: stage, check, parse and verify; then the preview."""
     steps = _steps()
     assert_that([step.get("name") for step in steps]).is_equal_to(
         [
@@ -77,10 +78,11 @@ def test_steps_stage_check_parse_and_verify_in_order() -> None:
             "Check the report",
             "Write results",
             "Verify results",
+            "Preview the new report",
         ],
     )
     assert_that([step["run"] for step in steps]).is_equal_to(
-        [STAGE_RUN, CHECK_RUN, PARSE_RUN, CHECK_RUN],
+        [STAGE_RUN, CHECK_RUN, PARSE_RUN, CHECK_RUN, PREVIEW_RUN],
     )
     assert_that({step.get("shell") for step in steps}).is_equal_to({"bash"})
 

@@ -77,6 +77,22 @@ def test_without_the_time_of_the_start_no_file_is_trusted(
     assert_that(record.tests.counts).is_none()
 
 
+def test_the_start_of_the_job_can_stand_for_the_start_of_the_tests(
+    workflow: run.Workflow,
+) -> None:
+    """The runner writes the event's file before any step; older files are not read."""
+    report, event = workflow.root / "report.json", workflow.root / "event.json"
+    shutil.copy(PYTEST / "passed" / "pytest-report.json", report)
+    os.utime(event, (2000, 2000))
+    for written, state in ((3000, "counted"), (1000, "missing")):
+        os.utime(report, (written, written))
+        record = workflow.write(**READ, STARTED_AT="job")
+        assert_that(str(record.tests.state)).is_equal_to(state)
+        assert_that(record.timing.started).is_none()
+    gone = workflow.write(**READ, STARTED_AT="job", GITHUB_EVENT_PATH="gone")
+    assert_that(gone.tests.reason).contains("started is not known")
+
+
 def test_tests_that_did_not_start_have_no_result(workflow: run.Workflow) -> None:
     """A file from an earlier run never stands for tests a broken set-up prevented."""
     shutil.copy(PYTEST / "passed" / "pytest-report.json", workflow.root / "report.json")

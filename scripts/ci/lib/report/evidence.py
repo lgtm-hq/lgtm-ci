@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from fractions import Fraction
+from pathlib import Path
 from typing import TypeVar
 
 from .declare import CoverageState, MetricName, OnEmpty, Phase, TestsState, bounded
@@ -25,6 +26,7 @@ from .tested import Tests
 Part = TypeVar("Part")
 OUTCOMES = ("success", "failure", "cancelled", "skipped", "")
 MOST_LOST = 3
+JOB = "job"  # as STARTED_AT
 # What a reader could stumble over; a new kind of file must not stop the job.
 UNFORESEEN = (
     ArithmeticError,
@@ -71,15 +73,27 @@ def began(given: Given) -> tuple[float, str]:
 
     ``STARTED_AT`` is that time in whole seconds since 1970. A file from before is
     left over from another run, as on a runner that keeps its workspace. Without the
-    time nobody knows which run a file is from.
+    time nobody knows which run a file is from. ``job`` stands for the time the job
+    began, for a caller who does not know when its own step ran the tests.
     """
     ran = [outcome for phase, _, outcome in steps(given) if phase is Phase.TESTS]
     if ran and not given.text("EXIT_CODE") and set(ran) <= {"skipped", ""}:
         return 0, "the tests did not start"
-    started = given.whole("STARTED_AT", 10**11, least=1)
+    if given.text("STARTED_AT") == JOB:
+        started = _job_began(given)
+    else:
+        started = given.whole("STARTED_AT", 10**11, least=1)
     if started is None:
         return 0, "the time the tests started is not known"
     return started, ""
+
+
+def _job_began(given: Given) -> int | None:
+    """Return when the job began: the runner writes the event's file before any step."""
+    try:
+        return int(Path(given.text("GITHUB_EVENT_PATH")).stat().st_mtime)
+    except OSError:
+        return None
 
 
 def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:

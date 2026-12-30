@@ -21,6 +21,7 @@ from typing import Any
 import publisher_run as publisher
 import pytest
 import report_run
+import yaml
 from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
@@ -630,6 +631,62 @@ def test_the_merge_job_never_takes_a_record_for_a_report() -> None:
         "pattern"
     ]
     assert_that(pattern).is_equal_to("${{ inputs.artifact-prefix }}-*")
+
+
+def action_preview(root: Path, variable: str | None = "true") -> str:
+    """Run the last step of the pytest-results action; return the job's summary."""
+    (root / "work").mkdir(parents=True)
+    for name in ("pytest-report.json", "junit.xml", "coverage.json"):
+        shutil.copy(CASE / name, root / "work" / name)
+    action = publisher.PROJECT_ROOT / ".github/actions/pytest-results/action.yml"
+    step = yaml.safe_load(action.read_text("utf-8"))["runs"]["steps"][-1]
+    context = {
+        "env.LGTM_CI_REPORT_SHADOW": variable,
+        "env.SCRIPTS_DIR": str(report_run.ACTIONS.parents[1]),
+        "github.action_ref": "abc",
+        "inputs.report": "pytest-report.json",
+        "inputs.junit": "junit.xml",
+        "inputs.coverage": "coverage.json",
+        "inputs.exit-code": "",
+        "inputs.matrix-value": "3.13",
+        "job.check_run_id": 99.0,
+        "job.status": "failure",
+        "runner.temp": str(root / "temp"),
+        "steps.check.outputs.exit-code": "1",
+    }
+    assert_that(step["continue-on-error"]).is_true()
+    if not publisher.admitted(step["if"], context):
+        return ""
+    env = {
+        key: publisher.string(publisher.render(value, context))
+        for key, value in step["env"].items()
+    }
+    fixed = publisher.github_environment(root / "work", root / "out")
+    event = Path(fixed["GITHUB_EVENT_PATH"])
+    os.utime(event, (event.stat().st_atime, event.stat().st_mtime - 60))
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        env=env
+        | fixed
+        | {
+            "GITHUB_STEP_SUMMARY": str(root / "summary.md"),
+            "PATH": os.environ["PATH"],
+            "SCRIPTS_DIR": context["env.SCRIPTS_DIR"],
+        },
+        capture_output=True,
+        check=True,
+    )
+    return (root / "summary.md").read_text("utf-8")
+
+
+def test_the_action_previews_only_when_the_job_says_so(tmp_path: Path) -> None:
+    """An action cannot read repository variables; the job passes this one on."""
+    for number, variable in enumerate((None, "", "false")):
+        assert_that(action_preview(tmp_path / str(number), variable)).is_empty()
+    report = action_preview(tmp_path / "on")
+    assert_that(report).starts_with("**Preview of the new test report")
+    assert_that(report).contains("Pytest \\(3.13\\)" if "\\(" in report else "(3.13)")
+    assert_that(report).contains("1 test failed", "known rounding bug", "/job/99")
 
 
 def test_without_a_matrix_there_is_no_preview() -> None:

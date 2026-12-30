@@ -37,6 +37,14 @@ the tests of `reusable-site-quality.yml` when `vitest-json-path` is set.
 job, on every event, unless `upload-report: false` turns that job off. Every job of the matrix has
 a row of its own, and the shards of one browser are not added up yet.
 
+The action `pytest-results` writes the preview into the summary of the job that uses it. An action
+cannot read repository variables, so that job passes this one on:
+
+```yaml
+env:
+  LGTM_CI_REPORT_SHADOW: ${{ vars.LGTM_CI_REPORT_SHADOW }}
+```
+
 ## Compare a run
 
 ```bash

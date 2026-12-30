@@ -69,7 +69,8 @@ measure.
 - `STARTED_AT`, needed to trust a file: when the tests began, in seconds since 1970. The command
   `start` gives it as the output `started-at`. An older file is left over from another run and is
   not read. Without the time, or when the tests did not start, no file is read, and the report
-  says so.
+  says so. `job` stands for the time the job began; a file that came with the checkout is newer
+  than that and is trusted then.
 - `INTERRUPTED`: `true` when the tool was stopped before it ended. Its files hold only a part
   then, so the tests are incomplete and there is no coverage.
 - `JOB_STATUS`: `job.status`.

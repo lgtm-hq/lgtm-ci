@@ -204,7 +204,8 @@ def _timing(given: Given, own: Timing | None, written: float | None) -> Timing |
     and this command runs next, so it is now. A duration only comes from the tool.
     """
     timing = own or Timing()
-    started = given.whole("STARTED_AT", 10**11)
+    known = given.text("STARTED_AT") != evidence.JOB  # else only the job's own start
+    started = given.whole("STARTED_AT", 10**11) if known else None
     start = timing.started or (evidence.moment(started) if started else None)
     end = timing.finished or evidence.moment(written or time.time())
     if start and instant(end) < instant(start):

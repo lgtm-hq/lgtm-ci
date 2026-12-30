@@ -138,6 +138,34 @@ runs:
         RESULTS_JSON: ${{ steps.parse.outputs.results-json }}
       run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
 
+    # Preview of the new report (#2123), in the summary of the caller's job. An action
+    # cannot read repository variables, so the job passes it on:
+    # `env: LGTM_CI_REPORT_SHADOW: ${{ vars.LGTM_CI_REPORT_SHADOW }}`. A mistake in it
+    # never changes the result. See docs/contract/report-preview.md.
+    - name: Preview the new report
+      if: always() && env.LGTM_CI_REPORT_SHADOW == 'true' && env.SCRIPTS_DIR != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        REPORT_PREVIEW: "true"
+        REPORT_CALL: pytest-results
+        REPORT_CALL_ID: ${{ job.check_run_id }}
+        JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+        RESULTS_RUNNER: pytest-results
+        RESULTS_SOURCE_VERSION: ${{ github.action_ref }}
+        COMMENT_TITLE: ${{ inputs.matrix-value != '' && format('pytest ({0})', inputs.matrix-value) || 'pytest' }}
+        TOOL: pytest
+        TESTS_FORMAT: pytest-json
+        TESTS_FILES: ${{ inputs.report }}
+        JUNIT_FILE: ${{ inputs.junit }}
+        EXIT_CODE: ${{ inputs.exit-code || steps.check.outputs.exit-code }}
+        # The tests ran in a step of the caller, some time after the job began.
+        STARTED_AT: job
+        COVERAGE: ${{ inputs.coverage != '' }}
+        COVERAGE_FILES: ${{ inputs.coverage }}
+      run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write
+
 branding:
   icon: "check-circle"
   color: "yellow"

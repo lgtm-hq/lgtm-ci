@@ -88,7 +88,8 @@ def write_record(given: Any) -> None:
         except evidence.UNFORESEEN as error:
             say("warning", "no job summary", f"{type(error).__name__} in the renderer")
             return
-        append(given.root / summary, text)
+        note = PREVIEW if given.flag("REPORT_PREVIEW") else ""
+        append(given.root / summary, f"{note}{text}")
 
 
 def _summary(given: Any, record: Any) -> str:
