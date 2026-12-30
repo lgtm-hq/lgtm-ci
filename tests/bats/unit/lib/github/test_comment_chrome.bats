@@ -37,7 +37,7 @@ teardown() {
 	run bash -c 'source "$LIB_DIR/github/comment_chrome.sh"; comment_chrome_heading "100% %s \$(id)"'
 	assert_success
 	# The title is sanitised text (#1676): $ is escaped against GitHub math.
-	assert_output '## 100% %s \$(id)'
+	assert_output '## 100% %s <span>$</span>(id)'
 }
 
 @test "comment_chrome: title and footer name are sanitised text (#1676)" {

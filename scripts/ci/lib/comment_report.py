@@ -16,7 +16,9 @@ the whole text and never delete or reorder anything:
    after ``<`` before a letter, ``/``, ``!`` or ``?``; between ``!`` and
    ``[``; after ``]`` before ``(``, ``[`` or ``:``; before ``://``; after
    ``www`` before ``.``; after ``&`` that starts an entity other than
-   ``&amp;``, ``&lt;``, ``&gt;``, ``&quot;`` and ``&#8203;``; and before the
+   ``&amp;``, ``&lt;``, ``&gt;``, ``&quot;`` and ``&#8203;``; between three or
+   more backticks or tildes and ``math`` (a formula block, which then shows
+   as code); and before the
    number or hash in ``/issues/N``, ``/pull/N``, ``/pulls/N``,
    ``/discussions/N`` and ``/commit/SHA``, which GitHub links as references
    even when the URL's scheme is broken.
@@ -75,6 +77,7 @@ _BREAKS = (
     (re.compile(r"@"), 1),
     (re.compile(r"\$"), 0),  # before and after: GitHub math needs both
     (re.compile(r"\$"), 1),
+    (re.compile(r"(?:`{3}|~{3})[ \t]*(?=math\b)"), -1),  # a formula block
     (re.compile(r"#(?=[0-9])"), 1),
     (re.compile(r"(?i)gh(?=-[0-9])"), 2),
     (re.compile(r"<(?=[A-Za-z/!?])"), 1),
