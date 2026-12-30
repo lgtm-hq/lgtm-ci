@@ -1,0 +1,54 @@
+
+ RUN  v5.1.2 /work
+      Coverage enabled with v8
+
+ ❯ tests/mixed.test.js (5 tests | 1 failed | 1 skipped | 1 todo) 7ms
+   ✓ adds 1ms
+   ✓ divides 0ms
+   × adds wrongly 4ms
+   ↓ is skipped
+   □ is still to be written
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/mixed.test.js > adds wrongly
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ tests/mixed.test.js:13:21
+     11|
+     12| test("adds wrongly", () => {
+     13|   expect(add(2, 2)).toBe(5);
+       |                     ^
+     14| });
+     15|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed | 1 skipped | 1 todo (5)
+   Start at  07:46:36
+   Duration  179ms (transform 51%, worker 20%, import 19%, tests 11%)
+
+JSON report written to /work/out/failed/vitest-report.json
+JUNIT report written to /work/out/failed/junit.xml
+ % Coverage report from v8
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |      60 |       50 |   66.66 |      60 |                   
+ calc.js  |      60 |       50 |   66.66 |      60 | 7,13              
+----------|---------|----------|---------|---------|-------------------
+
+=============================== Coverage summary ===============================
+Statements   : 60% ( 3/5 )
+Branches     : 50% ( 1/2 )
+Functions    : 66.66% ( 2/3 )
+Lines        : 60% ( 3/5 )
+================================================================================

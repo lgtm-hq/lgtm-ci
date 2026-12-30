@@ -1,0 +1,23 @@
+(node:28) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 end listeners added to [TestsStream]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:28) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 close listeners added to [TestsStream]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:28) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 error listeners added to [TestsStream]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+✔ adds (0.483967ms)
+✔ divides (0.055459ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 42.726031
+ℹ start of coverage report
+ℹ ----------------------------------------------------------
+ℹ file      | line % | branch % | funcs % | uncovered lines
+ℹ ----------------------------------------------------------
+ℹ calc.js   |  71.43 |    75.00 |   66.67 | 7-8 13-14
+ℹ ----------------------------------------------------------
+ℹ all files |  71.43 |    75.00 |   66.67 | 
+ℹ ----------------------------------------------------------
+ℹ end of coverage report

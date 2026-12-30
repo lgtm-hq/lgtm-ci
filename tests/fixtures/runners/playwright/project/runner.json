@@ -1,0 +1,11 @@
+{
+  "needs": ["node", "npm"],
+  "image": "docker.io/library/node:26.14.0-bookworm-slim",
+  "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
+  "versions": "node --version && npx playwright --version",
+  "cases": {
+    "flaky": "npx playwright test tests/flaky.spec.js",
+    "failed": "npx playwright test tests/mixed.spec.js",
+    "no-tests": "npx playwright test tests/none"
+  }
+}

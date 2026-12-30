@@ -1,0 +1,12 @@
+
+ RUN  v5.1.2 /work
+
+ ✓ tests/flaky.test.js (2 tests) 3ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  07:46:37
+   Duration  134ms (transform 60%, import 25%, tests 8%, worker 7%)
+
+JSON report written to /work/out/flaky/vitest-report.json
+JUNIT report written to /work/out/flaky/junit.xml

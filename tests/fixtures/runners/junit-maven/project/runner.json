@@ -1,0 +1,13 @@
+{
+  "needs": ["mvn"],
+  "image": "docker.io/library/maven:3.10.3-eclipse-temurin-21",
+  "setup": "mvn --batch-mode --no-transfer-progress --quiet -DskipTests test jacoco:report",
+  "versions": "mvn --version | head -3 | cut -d, -f1",
+  "each": "run_mvn() { rm -rf target/surefire-reports target/site target/jacoco.exec; mvn --batch-mode --no-transfer-progress -Dsurefire.failIfNoSpecifiedTests=false \"$@\" test jacoco:report; code=$?; cp target/surefire-reports/TEST-*.xml \"$OUT/\" 2>/dev/null; cp target/site/jacoco/jacoco.xml \"$OUT/\" 2>/dev/null; return $code; }",
+  "cases": {
+    "passed": "run_mvn -Dtest=PassedTest",
+    "failed": "run_mvn -Dtest=MixedTest",
+    "flaky": "run_mvn -Dtest=FlakyTest -Dsurefire.rerunFailingTestsCount=1",
+    "no-tests": "run_mvn -Dtest=NoneTest"
+  }
+}

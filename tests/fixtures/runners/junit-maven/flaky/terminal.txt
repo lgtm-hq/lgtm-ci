@@ -1,0 +1,59 @@
+[INFO] Scanning for projects...
+[INFO] Loaded 25139 auto-discovered prefixes for remote repository central (prefixes-central.txt)
+[INFO] 
+[INFO] ----------------------------< sample:calc >-----------------------------
+[INFO] Building calc 0.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.16:prepare-agent (default) @ calc ---
+[INFO] argLine set to -javaagent:/root/.m2/repository/org/jacoco/org.jacoco.agent/0.8.16/org.jacoco.agent-0.8.16-runtime.jar=destfile=/work/target/jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ calc ---
+[INFO] skip non existing resourceDirectory /work/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ calc ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ calc ---
+[INFO] skip non existing resourceDirectory /work/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ calc ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.7.0:test (default-test) @ calc ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running sample.FlakyTest
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.058 s <<< FAILURE! -- in sample.FlakyTest
+[ERROR] sample.FlakyTest.passesOnSecondTry -- Time elapsed: 0.009 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: first attempt ==> expected: <true> but was: <false>
+	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:232)
+	at sample.FlakyTest.passesOnSecondTry(FlakyTest.java:19)
+
+[INFO] Running sample.FlakyTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in sample.FlakyTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[WARNING] Flakes: 
+[WARNING] sample.FlakyTest.passesOnSecondTry
+[ERROR]   Run 1: FlakyTest.passesOnSecondTry:19 first attempt ==> expected: <true> but was: <false>
+[INFO]   Run 2: PASS
+[INFO] 
+[INFO] 
+[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.16:report (default-cli) @ calc ---
+[INFO] Loading execution data file /work/target/jacoco.exec
+[INFO] Analyzed bundle 'calc' with 1 classes
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  1.728 s
+[INFO] Finished at: 2026-12-30T07:41:27Z
+[INFO] ------------------------------------------------------------------------

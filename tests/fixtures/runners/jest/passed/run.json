@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0\njest 30.5.2",
+  "command": "npx jest tests/passed.test.js $REPORTS $COVERAGE",
+  "exit_code": 0
+}

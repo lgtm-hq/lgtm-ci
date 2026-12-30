@@ -1,0 +1,6 @@
+PASS TestAdd (0.00s)
+PASS TestDivide (0.00s)
+coverage: 60.0% of statements
+PASS . (coverage: 60.0% of statements)
+
+DONE 2 tests in 0.165s

@@ -1,0 +1,5 @@
+{
+  "versions": "go version go1.27.4 linux/arm64\ngotestsum version v1.13.0",
+  "command": "run_go -- -coverprofile=$OUT/cover.out -run 'TestAdd$|TestDivide$|TestAddWrongly|TestIsSkipped' ./...",
+  "exit_code": 1
+}

@@ -1,0 +1,15 @@
+{
+  "terminal": [
+    " 2 pass",
+    " 1 skip",
+    " 1 todo",
+    " 1 fail",
+    "Ran 5 tests across 1 file.",
+    "(fail) adds wrongly",
+    "/work/tests/mixed.test.js:13:21"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "todo": 1, "total": 5 },
+  "failed": [{ "id": "adds wrongly", "file": "tests/mixed.test.js", "line": 13 }],
+  "duration": true
+}

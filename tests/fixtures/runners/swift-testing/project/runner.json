@@ -1,0 +1,12 @@
+{
+  "needs": ["swift"],
+  "image": "docker.io/library/swift:6.2.4",
+  "setup": "swift build --build-tests --quiet --scratch-path /tmp/swift-build",
+  "versions": "swift --version 2>&1 | head -1",
+  "each": "run_swift() { swift test --no-parallel --skip-build --scratch-path /tmp/swift-build --xunit-output \"$OUT/junit.xml\" \"$@\"; }",
+  "cases": {
+    "passed": "run_swift --filter CalcTests.Passed",
+    "failed": "run_swift --filter CalcTests.Mixed",
+    "no-tests": "run_swift --filter CalcTests.None"
+  }
+}

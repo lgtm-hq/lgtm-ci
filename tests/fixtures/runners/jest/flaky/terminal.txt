@@ -1,0 +1,10 @@
+PASS tests/flaky.test.js
+  ✓ adds (1 ms)
+  ✓ passes on the second try
+
+Test Suites: 1 passed, 1 total
+Tests:       2 passed, 2 total
+Snapshots:   0 total
+Time:        0.192 s
+Ran all test suites matching tests/flaky.test.js.
+Test results written to: out/flaky/jest-report.json

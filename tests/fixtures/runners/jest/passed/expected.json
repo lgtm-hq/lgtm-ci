@@ -1,0 +1,13 @@
+{
+  "terminal": [
+    "Tests:       2 passed, 2 total",
+    "Statements   : 66.66% ( 4/6 )",
+    "Branches     : 50% ( 1/2 )",
+    "Functions    : 66.66% ( 2/3 )",
+    "Lines        : 66.66% ( 4/6 )"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [4, 6], "branches": [1, 2], "functions": [2, 3], "statements": [4, 6] }
+}

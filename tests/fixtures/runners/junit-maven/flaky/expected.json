@@ -1,0 +1,20 @@
+{
+  "terminal": [
+    "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1",
+    "[WARNING] sample.FlakyTest.passesOnSecondTry",
+    "FlakyTest.passesOnSecondTry:19 first attempt",
+    "BUILD SUCCESS"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 1, "flaky": 1, "total": 2 },
+  "flaky": [
+    {
+      "id": "sample.FlakyTest.passesOnSecondTry",
+      "file": "src/test/java/sample/FlakyTest.java",
+      "line": 19
+    }
+  ],
+  "duration": true,
+  "coverage": { "lines": [1, 5], "branches": [0, 2], "functions": [1, 3], "instructions": [4, 19] },
+  "note": "Surefire counts the flaky test among its 2 tests run. Coverage: only add is called; see passed/expected.json for how it is counted."
+}

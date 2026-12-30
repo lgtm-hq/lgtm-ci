@@ -1,0 +1,13 @@
+{
+  "terminal": ["1 flaky", "tests/flaky.spec.js:7:1 › passes on the second try", "1 passed ("],
+  "exit_code": 0,
+  "tests": { "passed": 1, "flaky": 1, "total": 2 },
+  "flaky": [
+    {
+      "id": "tests/flaky.spec.js:7:1 › passes on the second try",
+      "file": "tests/flaky.spec.js",
+      "line": 7
+    }
+  ],
+  "duration": true
+}

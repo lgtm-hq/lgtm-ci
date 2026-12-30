@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0\nVersion 1.66.1",
+  "command": "npx playwright test tests/none",
+  "exit_code": 1
+}

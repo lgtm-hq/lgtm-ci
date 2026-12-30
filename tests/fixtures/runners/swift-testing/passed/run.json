@@ -1,0 +1,5 @@
+{
+  "versions": "Swift version 6.2.4 (swift-6.2.4-RELEASE)",
+  "command": "run_swift --filter CalcTests.Passed",
+  "exit_code": 0
+}

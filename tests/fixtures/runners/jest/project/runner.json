@@ -1,0 +1,13 @@
+{
+  "needs": ["node", "npm"],
+  "image": "docker.io/library/node:26.14.0-bookworm-slim",
+  "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
+  "versions": "node --version && echo jest $(npx jest --version)",
+  "each": "export JEST_JUNIT_OUTPUT_FILE=$OUT/junit.xml; REPORTS=\"--json --outputFile=$OUT/jest-report.json --reporters=default --reporters=jest-junit\"; COVERAGE=\"--coverage --collectCoverageFrom=calc.js --coverageDirectory=$OUT/coverage --coverageReporters=text --coverageReporters=text-summary --coverageReporters=json-summary --coverageReporters=json --coverageReporters=lcovonly\"",
+  "cases": {
+    "passed": "npx jest tests/passed.test.js $REPORTS $COVERAGE",
+    "failed": "npx jest tests/mixed.test.js $REPORTS $COVERAGE",
+    "flaky": "npx jest tests/flaky.test.js $REPORTS",
+    "no-tests": "npx jest tests/none $REPORTS"
+  }
+}

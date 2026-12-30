@@ -1,0 +1,28 @@
+bun test v1.4.4 (38afee6c8)
+
+tests/mixed.test.js:
+(pass) adds [0.07ms]
+(pass) divides [0.24ms]
+ 8 | test("divides", () => {
+ 9 |   expect(divide(6, 3)).toBe(2);
+10 | });
+11 | 
+12 | test("adds wrongly", () => {
+13 |   expect(add(2, 2)).toBe(5);
+                         ^
+error: expect(received).toBe(expected)
+
+Expected: 5
+Received: 4
+
+      at <anonymous> (/work/tests/mixed.test.js:13:21)
+(fail) adds wrongly [1.18ms]
+(skip) is skipped
+(todo) is still to be written
+
+ 2 pass
+ 1 skip
+ 1 todo
+ 1 fail
+ 3 expect() calls
+Ran 5 tests across 1 file. [11.00ms]

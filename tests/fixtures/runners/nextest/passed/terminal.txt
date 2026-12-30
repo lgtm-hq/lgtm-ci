@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID e7b0215d-3c21-45a2-b013-efe6a7516b76 with nextest profile: ci
+    Starting 2 tests across 1 binary
+        PASS [   0.010s] (1/2) calc::passed adds
+        PASS [   0.010s] (2/2) calc::passed divides
+────────────
+     Summary [   0.010s] 2 tests run: 2 passed, 0 skipped

@@ -1,0 +1,15 @@
+{
+  "terminal": [
+    "Tests  1 failed | 2 passed | 1 skipped | 1 todo (5)",
+    "FAIL  tests/mixed.test.js > adds wrongly",
+    "tests/mixed.test.js:13:21",
+    "Lines        : 60% ( 3/5 )"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "todo": 1, "total": 5 },
+  "failed": [
+    { "id": "tests/mixed.test.js > adds wrongly", "file": "tests/mixed.test.js", "line": 13 }
+  ],
+  "duration": true,
+  "coverage": { "lines": [3, 5], "branches": [1, 2], "functions": [2, 3], "statements": [3, 5] }
+}

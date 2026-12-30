@@ -1,0 +1,27 @@
+
+ RUN  v5.1.2 /work
+      Coverage enabled with v8
+
+ ✓ tests/passed.test.js (2 tests) 3ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  07:46:38
+   Duration  173ms (transform 54%, worker 21%, import 20%, tests 4%)
+
+JSON report written to /work/out/passed/vitest-report.json
+JUNIT report written to /work/out/passed/junit.xml
+ % Coverage report from v8
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |      60 |       50 |   66.66 |      60 |                   
+ calc.js  |      60 |       50 |   66.66 |      60 | 7,13              
+----------|---------|----------|---------|---------|-------------------
+
+=============================== Coverage summary ===============================
+Statements   : 60% ( 3/5 )
+Branches     : 50% ( 1/2 )
+Functions    : 66.66% ( 2/3 )
+Lines        : 60% ( 3/5 )
+================================================================================

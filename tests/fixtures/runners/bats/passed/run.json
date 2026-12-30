@@ -1,0 +1,5 @@
+{
+  "versions": "Bats 1.14.0\nkcov v44-12-g785f",
+  "command": "kcov_out=$(mktemp -d); kcov --include-path=\"$PWD/calc.sh\" \"$kcov_out\" bats tests/passed.bats >/dev/null 2>&1; cp \"$kcov_out/bats/cobertura.xml\" \"$OUT/cobertura.xml\"; rm -rf \"$kcov_out\"; run_bats tests/passed.bats",
+  "exit_code": 0
+}

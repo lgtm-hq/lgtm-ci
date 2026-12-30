@@ -1,0 +1,16 @@
+bun test v1.4.4 (38afee6c8)
+
+tests/passed.test.js:
+(pass) adds [0.07ms]
+(pass) divides [0.08ms]
+-----------|---------|---------|-------------------
+File       | % Funcs | % Lines | Uncovered Line #s
+-----------|---------|---------|-------------------
+All files  |   66.67 |   62.50 |
+ calc.js   |   66.67 |   62.50 | 7,12-13
+-----------|---------|---------|-------------------
+
+ 2 pass
+ 0 fail
+ 2 expect() calls
+Ran 2 tests across 1 file. [5.00ms]
