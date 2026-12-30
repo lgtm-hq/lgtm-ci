@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Tests for scripts/ci/release/create-tag.sh
+# Purpose: Tests for scripts/ci/release/create-tag.sh and the tag states of
+#          scripts/ci/lib/release/existing_tag.sh
 
 load "../../../helpers/common"
 load "../../../helpers/mocks"
