@@ -1,0 +1,13 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": ".venv/bin/python -m pytest tests/test_passed.py $REPORTS $COVERAGE",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "bb81913c7de46940fce09246a40201281927b46c47f9ff8f38646bdbae8096c2",
+    "coverage.lcov": "69ce42a7990dfa6d7f36e4e44bc3bd8b2a130ec347bc601eee5a1c7822603058",
+    "coverage.xml": "ab364a6191abb7719e95bc5c056c6a146956b1d5ea686f7fb232cda7b1528473",
+    "junit.xml": "5092ee36617f558de54064d03db563328d898cd0d15618ac18006f5d56ac523a",
+    "pytest-report.json": "07233559dcb7e44775e5c8b675d4412c224e08ba46b7b0d99e646a3f2c6dd006",
+    "terminal.txt": "8a161f6a5ce1926e6a1dacbf9e6d7722c7719bd563fd2b419ba79ed37598a4f5"
+  }
+}

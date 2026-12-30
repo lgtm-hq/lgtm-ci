@@ -46,7 +46,9 @@ uv sync --extra dev --extra test
   | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`) | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |
 
-  Drop `--check` to write (`render.py --write` for the catalog).
+  Drop `--check` to write (`render.py --write` for the catalog). The real result files
+  of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
+  [tests/fixtures/runners/README.md](tests/fixtures/runners/README.md).
 
 - **Validators** (each is a CI job in `.github/workflows/ci.yml` or runs in a test suite):
 

@@ -1,0 +1,10 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": ".venv/bin/python -m pytest tests/test_flaky.py $REPORTS --reruns 1 -rR",
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "b396806d82570498297165533b70ca1e29e37a8dd2a34811ec906f1d62a65a84",
+    "pytest-report.json": "07d17739c66e6fcfd2c23082834f38c49099410ad4487a7d57ccb8d193f2b7c9",
+    "terminal.txt": "d4faf7cffcbf9d388b7c6ace144697f75dfcbd816435c58a8e66610d5531f147"
+  }
+}
