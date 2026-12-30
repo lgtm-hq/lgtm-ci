@@ -8,7 +8,7 @@ folder does so: which one that is, and so the coverage, followed the test order.
 
 from __future__ import annotations
 
-import importlib
+import pkgutil
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -69,7 +69,7 @@ def load_member(script: str) -> bool:
     name = ".".join(path.relative_to(home).with_suffix("").parts)
     for loaded in our_modules():
         del sys.modules[loaded]
-    importlib.import_module(name)
+    pkgutil.resolve_name(name)
     return True
 
 
