@@ -72,7 +72,10 @@ class _Record:
         parts = rest.split(",")
         if tag in SUMS:
             metric, place = SUMS[tag]
-            self.sums.setdefault(metric, [None, None])[place] = count(rest, tag)
+            given, number = self.sums.setdefault(metric, [None, None]), count(rest, tag)
+            if given[place] not in (None, number):
+                raise Unreadable(f"{tag} is there twice, with two numbers")
+            given[place] = number
         elif tag == "DA" and len(parts) >= 2:
             self._hit(LINES, (count(parts[0], tag),), times(parts[1], tag))
         elif tag == "BRDA" and len(parts) >= 4:

@@ -51,6 +51,7 @@ UNREADABLE = [
         "line 5: a.c: the record counts 1 of 2 lines and holds 1 of 1",
     ),
     (lines("SF:a.c", "LF:2", END), "line 3: a.c: half a count of lines"),
+    (lines("SF:a.c", "LF:2", "LH:1", "LH:2", END), "line 4: LH is there twice"),
     (lines("SF:a.c", "LF:1", "LH:2", END), "line 4: a.c: 2 hit of 1 lines"),
     # A wrong count hides behind no other record, and none is dropped.
     (lines("SF:a.c", "LF:5", "LH:10", END, "SF:b.c", "DA:1,0", END), "10 hit of 5"),
