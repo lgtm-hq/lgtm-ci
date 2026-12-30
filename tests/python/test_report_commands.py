@@ -87,6 +87,8 @@ def test_the_start_of_the_job_can_stand_for_the_start_of_the_tests(
     os.utime(event, (2000, 2000))
     for written, state in ((3000, "counted"), (1000, "missing")):
         os.utime(report, (written, written))
+        _changed(report, lambda data: data.pop("created", None))
+        os.utime(report, (written, written))
         record = workflow.write(**READ, STARTED_AT="job")
         assert_that(str(record.tests.state)).is_equal_to(state)
         assert_that(record.timing.started).is_none()
@@ -162,13 +164,9 @@ def test_a_link_to_a_file_is_no_second_file(workflow: run.Workflow) -> None:
 def test_the_reason_of_a_mark_comes_from_the_junit_file(workflow: run.Workflow) -> None:
     """pytest's JSON file lacks it; an old or broken JUnit file changes nothing."""
     case = PYTEST / "failed"
-    given = {"JUNIT_FILE": "files/job/junit.xml", "RESULTS_OUTPUT": "old.json"}
+    given = {"JUNIT_FILE": "files/job/junit.xml"}
     record = workflow.write_case(case, **given)
     assert_that(record.tests.expected_failures.tests[0].reason).is_equal_to(
-        "known rounding bug"
-    )
-    old = json.loads((workflow.root / "old.json").read_text("utf-8"))
-    assert_that(old["expected_failures"]["tests"][0]["reason"]).is_equal_to(
         "known rounding bug"
     )
     (workflow.root / "broken.xml").write_text("<testsuite>")
@@ -287,15 +285,38 @@ def test_a_threshold_for_lines_takes_the_place_of_the_general_one(
         assert_that(words in workflow.report()).is_equal_to(name == "both")
 
 
-def test_summary_and_v1(workflow: run.Workflow) -> None:
-    """The job summary is the report of this job; results.v1 lies where it was."""
-    names = {"SUMMARY_OUTPUT": "summary.md", "RESULTS_OUTPUT": "old/results.json"}
+def test_the_page_of_the_run_has_the_report(workflow: run.Workflow) -> None:
+    """Of one job where it ran, and of all where no comment is asked for."""
+    page = workflow.root / "summary.md"
+    names = {"GITHUB_STEP_SUMMARY": str(page)}
     workflow.write_case(PYTEST / "passed", MATRIX_VALUE="b", **TWO, **names)
-    summary = (workflow.root / "summary.md").read_text("utf-8")
-    assert_that(summary).starts_with("## 🧪 Tests (b)")
-    old = json.loads((workflow.root / "old" / "results.json").read_text("utf-8"))
-    assert_that(old["status"]).is_equal_to("passed")
-    assert_that(workflow.outputs()["results-json"]).is_equal_to("old/results.json")
+    assert_that(page.read_text("utf-8")).starts_with("## 🧪 Tests (b)")
+    assert_that(workflow.outputs()["results-json"]).ends_with("/results.v2.json")
+    page.unlink()
+    ended = {"COMMENT_OUTPUT": "", "JOB_RESULT": "success"}
+    assert_that(workflow.run("report", **TWO, **ended, **names)).is_equal_to(0)
+    assert_that(page.read_text("utf-8")).contains("No report", "**b**")
+    assert_that(workflow.outputs()).contains_entry(
+        {"passed": "false"}, {"status": "error"}, {"tests-passed": "2"}
+    )
+
+
+def test_a_mistake_in_the_renderer_leaves_the_result(
+    workflow: run.Workflow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outputs are there, and the reader gets the headline."""
+
+    def broken(*_: Any) -> None:
+        raise KeyError("/private/path")
+
+    monkeypatch.setattr(run.command.renderer, "render", broken)
+    page = workflow.root / "summary.md"
+    workflow.write_case(PYTEST / "failed", GITHUB_STEP_SUMMARY=str(page))
+    report = workflow.report(JOB_RESULT="failure")
+    for text in (page.read_text("utf-8"), report):
+        assert_that(text).contains("1 test failed", "KeyError in the renderer")
+        assert_that(text).does_not_contain("private")
+    assert_that(workflow.outputs()).contains_entry({"passed": "false"})
 
 
 WRONG: dict[str, tuple[dict[str, str], str]] = {
@@ -505,13 +526,13 @@ def test_outputs_name_files_outside_the_workspace_in_full(tmp_path: Path) -> Non
     (tmp_path / "work").mkdir()
     workflow = run.Workflow(tmp_path / "work")
     record, summary = tmp_path / "temp" / "r.json", tmp_path / "new" / "summary.md"
-    more = {"RESULTS_V2_OUTPUT": str(record), "SUMMARY_OUTPUT": str(summary)}
+    more = {"RESULTS_V2_OUTPUT": str(record), "GITHUB_STEP_SUMMARY": str(summary)}
     version = {"TOOL_VERSION": "1" * 999, "RUNTIME": "x", "RUNTIME_VERSION": "2" * 999}
     assert_that(workflow.run("write", **READ, **more, **version)).is_equal_to(0)
-    assert_that(workflow.outputs()["results-v2-json"]).is_equal_to(str(record))
+    assert_that(workflow.outputs()["results-json"]).is_equal_to(str(record))
     assert_that(summary.is_file() and record.is_file()).is_true()
     comment = str(tmp_path / "temp" / "comment.md")
-    workflow.report(COMMENT_OUTPUT=comment, SUMMARY_OUTPUT="")
+    workflow.report(COMMENT_OUTPUT=comment)
     assert_that(workflow.outputs()["comment-file"]).is_equal_to(comment)
 
 

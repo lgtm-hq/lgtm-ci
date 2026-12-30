@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import evidence, github
+from . import adopt, evidence, github, rows
 from .codec import MAX_BYTES, RecordError, loads
 from .declare import CoverageState, Group, OnEmpty, TestsState, bounded
 from .folders import Folders
@@ -40,11 +40,77 @@ class Arrived:
 
 
 def entries(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
-    """Return one entry for each expected job, how all ended, and what was refused."""
-    jobs, run = given.jobs(), github.run(given)
-    tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
-    ended, overall = _ended(given, jobs)
+    """Return one entry for each expected job, how all ended, and what was refused.
+
+    A caller of its own does not say which jobs there are. The records do then, or
+    they are made from its files or numbers.
+    """
+    if not given.text("REPORT_CALL"):
+        return _others(given)
     folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
+    tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
+    return _together(given, given.jobs(), tool, folder)
+
+
+def _others(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
+    """Return the entries of a caller that is no workflow of this library."""
+    known = given.text("JOB_RESULT") != "unknown"
+    if not known:
+        given = Given({**given.env, "JOB_RESULT": ""})
+    if not given.text("RESULTS_DIR"):
+        return adopt.entries(given)
+    folder = given.root / given.text("RESULTS_DIR")
+    records, refused = _all(given, folder)
+    if not records:
+        nothing = adopt.nothing(given, _why(refused))
+        return (Entry(nothing, adopt.ended(given)),), None, refused
+    jobs, tool = adopt.jobs_of(records), next(iter(records.values())).tool
+    found, overall, more = _together(given, jobs, Tool(name=tool.name), folder)
+    return found, overall, [*refused, *more]
+
+
+def _all(given: Given, folder: Path) -> tuple[dict[str, Record], list[str]]:
+    """Return every record of this run in a folder, and why others are none."""
+    run = github.run(given)
+    records, refused = {}, []
+    for path in sorted(folder.rglob(RECORD)):
+        found = _loaded(path, Folders(given))
+        if isinstance(found, Record) and found.leg and _here(found, run):
+            records[str(path)] = found
+        else:
+            why = found if isinstance(found, str) else "it is from another run"
+            refused.append(f"{path.relative_to(folder).as_posix()}: {why}")
+    return records, refused
+
+
+def every_call(
+    given: Given,
+) -> tuple[list[tuple[tuple[Entry, ...], Job | None]], list[str]]:
+    """Return the entries of each call whose records lie in ``RESULTS_DIR``.
+
+    A pattern of the required check may name the records of several calls; each is
+    judged with the jobs it expects itself.
+    """
+    folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
+    records, refused = _all(given, folder)
+    calls: dict[str, dict[str, Record]] = {}
+    for path, record in records.items():
+        name = (record.leg.group_name if record.leg else None) or ""
+        calls.setdefault(name, {})[path] = record
+    found = []
+    for own in calls.values():
+        tool = Tool(name=next(iter(own.values())).tool.name)
+        jobs, overall, _ = _together(given, adopt.jobs_of(own), tool, folder)
+        found.append((jobs, overall))
+    return found, refused
+
+
+def _together(
+    given: Given, jobs: Leg, tool: Tool, folder: Path
+) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
+    """Return the entries of the jobs that belong together."""
+    run = github.run(given)
+    ended, overall = _ended(given, jobs)
     arrived = _arrived(folder, jobs, run, Folders(given))
     names = jobs.members or (jobs.leg_id,)
     lost = [name for name in names if name not in arrived.records]
@@ -59,21 +125,38 @@ def entries(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
     )
     if jobs.group is Group.SHARDS:
         whole_run = whole(given, arrived, nothing)
+        if whole_run:  # from here on it is the record of one job
+            alone = Leg(leg_id=given.need("REPORT_CALL", "it"), group_name=given.call())
+            whole_run = replace(whole_run, leg=alone)
         one = Entry(record=whole_run, job=overall, name=given.text("REPORT_CALL"))
         return (one,), overall, arrived.refused
     if given.flag("COVERAGE"):
         raise Misuse("only shards have coverage to merge; other jobs judge their own")
+    records = arrived.records
+    if given.text("SHARD_KEY"):
+        names, records = rows.together(given, jobs, records)
+        jobs = replace(jobs, leg_id=names[0], members=names)
+        lost = [name for name in names if name not in records]
     stand_in = {
         name: replace(nothing, leg=replace(jobs, leg_id=name))
         for name in lost
         if arrived.refused
     }
-    found = {**stand_in, **arrived.records}
+    found = {**stand_in, **records}
     return (
         tuple(Entry(found.get(name), ended.get(name), name) for name in names),
         overall,
         arrived.refused,
     )
+
+
+def alone(given: Given) -> list[Record]:
+    """Return the record of every single job of a matrix, also of each shard."""
+    if not given.text("SHARD_KEY"):
+        return []
+    jobs, folder = given.jobs(), given.root / given.text("RESULTS_DIR")
+    records = _arrived(folder, jobs, github.run(given), Folders(given)).records
+    return [records[name] for name in jobs.members if name in records]
 
 
 def options(given: Given) -> Options:
@@ -148,18 +231,23 @@ def _loaded(path: Path, folders: Folders) -> Record | str:
         return str(error)
 
 
+def _here(found: Record, run: Run) -> bool:
+    """Tell whether a record is from this run and this commit."""
+    same = ("id", "server_url", "repository", "head_commit")
+    own = found.run
+    return own is not None and all(
+        getattr(own, name) == getattr(run, name) for name in same
+    )
+
+
 def _foreign(found: Record, jobs: Leg, run: Run) -> str:
     """Say why a record is not one of this call, or return an empty text."""
     own, leg = found.run, found.leg
     if own is None or leg is None:
         return "it does not say which job it is from"
-    same = ("id", "server_url", "repository", "head_commit")
     theirs = (leg.group_name or "").partition("#")[0]
     checks = (
-        (
-            any(getattr(own, name) != getattr(run, name) for name in same),
-            "it is from another run",
-        ),
+        (not _here(found, run), "it is from another run"),
         (own.attempt > run.attempt, "it is from a later attempt"),
         (
             leg.group_name != jobs.group_name,

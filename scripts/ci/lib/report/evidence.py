@@ -7,6 +7,7 @@ the job fail, and an old file is never taken for one of this run.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -26,6 +27,9 @@ from .tested import Tests
 Part = TypeVar("Part")
 OUTCOMES = ("success", "failure", "cancelled", "skipped", "")
 MOST_LOST = 3
+HEAD = 65_536
+_CREATED = re.compile(rb'"created":\s*([0-9]{9,11}(?:\.[0-9]{1,9})?)')
+_STAMP = re.compile(rb'<testsuite\b[^>]*?\stimestamp="([^"]{10,40})"')
 JOB = "job"  # as STARTED_AT
 # What a reader could stumble over; a new kind of file must not stop the job.
 UNFORESEEN = (
@@ -121,17 +125,43 @@ def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:
         shown = given.shown(path)
         try:
             about = path.stat()
-            if about.st_mtime < since:
-                old.append(f"{shown} is older than this run")
-                continue
             if about.st_size > MAX_JSON_BYTES:
                 return Found(broken=f"{shown}: larger than {MAX_JSON_BYTES} bytes")
-            files.append((shown, path.read_bytes()))
+            raw = path.read_bytes()
+            made = _made(raw) if given.text("STARTED_AT") == JOB else None
+            if (about.st_mtime if made is None else made) < since:
+                old.append(f"{shown} is older than this run")
+                continue
+            files.append((shown, raw))
             times.append(about.st_mtime)
         except OSError as error:
             return Found(broken=f"{shown}: {error.strerror or 'cannot be read'}")
     lost = tuple([*empty, *old][:MOST_LOST])
     return Found(tuple(files), lost, written=max(times, default=None))
+
+
+def _made(raw: bytes) -> float | None:
+    """Return when a report says that it was made, or None.
+
+    A file that came with the checkout is new on the disk, whatever run it is from.
+    pytest's JSON says ``created``, and a JUnit suite has a ``timestamp``. One without
+    a zone may be local or UTC; the later one counts, so that no file of this run is
+    refused for it.
+    """
+    head = raw[:HEAD]
+    if head.lstrip().startswith(b"{"):
+        match = _CREATED.search(head)
+        return float(match[1]) if match else None
+    match = _STAMP.search(head)
+    try:
+        text = match[1].decode("ascii").replace("Z", "+00:00") if match else ""
+        found = datetime.fromisoformat(text)
+        if found.tzinfo:
+            return found.timestamp()
+        both = (found, found.replace(tzinfo=timezone.utc))
+        return max(one.timestamp() for one in both)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def tests(given: Given, found: Found, form: Format, exit_code: int | None) -> Report:
@@ -192,8 +222,6 @@ def coverage(
         got,
         on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty),
         tool=Tool(name=measured_by) if measured_by else got.tool,
-        # kcov writes Cobertura; results.v1 keeps its whole numbers.
-        format="kcov" if got.format and measured_by == "kcov" else got.format,
     )
     return marked(given, got.judged(minimums(given, got))), found
 
@@ -211,6 +239,8 @@ def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:
         for name, metric in METRICS.items()
         if (value := given.percent(f"COVERAGE_THRESHOLD_{name}")) is not None
     }
+    if given.flag("ONLY_MEASURED"):
+        wanted = {name: least for name, least in wanted.items() if found.figure(name)}
     single = _general(given)
     if single and MetricName.LINES not in wanted:
         combined = MetricName.LINES_AND_BRANCHES

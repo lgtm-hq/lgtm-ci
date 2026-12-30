@@ -15,6 +15,7 @@
 - [Org ruleset check names](../contract/rulesets.md)
 - [Org ruleset gate (`reusable-required-check.yml`)](../guides/ruleset-gate.md)
 - [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
+- [The commands that write a record and a report (#2123)](../contract/results-v2-commands.md)
 
 ## Inputs
 

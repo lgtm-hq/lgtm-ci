@@ -282,6 +282,14 @@ def examples() -> tuple[Example, ...]:
             {"state": "nothing-to-measure"},
         ),
         one(
+            "untold",
+            "A command that names no report",
+            success,
+            {"state": "untold"},
+            measured,
+            exit_code=0,
+        ),
+        one(
             "threshold-met",
             "Coverage alone",
             success,

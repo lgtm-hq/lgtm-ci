@@ -769,6 +769,7 @@
         "counted",
         "none-found",
         "not-a-test-job",
+        "untold",
         "partial",
         "missing",
         "unreadable"

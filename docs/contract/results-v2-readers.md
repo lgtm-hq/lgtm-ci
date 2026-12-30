@@ -66,6 +66,11 @@ the file has it. The rule is the same for every tool.
 
 A test still to be written (`todo`) did not run and counts as skipped.
 
+A pytest file that is skipped as a whole, such as by `pytest.importorskip` at its top, is one
+skipped test, as in the last line pytest prints and in its JUnit file. The `summary` of the JSON
+report leaves it out: pytest never got to know the tests in the file, so the report has it under
+`collectors` only. The record therefore has one more test for each such file than that `summary`.
+
 ## What a file does not say
 
 A reader cannot report what its file leaves out. These are the known gaps:

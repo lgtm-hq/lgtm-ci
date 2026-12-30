@@ -116,6 +116,7 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "other": (bool(counts.other), ""),
         "expected": (bool(counts.expected_failures) and (bad or bool(fine_ones)), ""),
         "none ran": (unfinished, ""),
+        "untold": (state == "untold", BLUE),
     }
 
 
@@ -248,6 +249,7 @@ ALONE = {
     "no limit": r"the coverage threshold was skipped, as configured",
     "expected": r"· \d+ expected failures?",
     "none ran": r"no test ran",
+    "untold": r"left no report to count",
     "met": r"· coverage threshold met",
     "broke": r"the step “.+” failed|ended with exit code",
 }
@@ -276,6 +278,7 @@ AMONG = {
     "surprising": "tests expected to fail passed",
     "other": "tests with another outcome",
     "no limit": "coverage threshold skipped, as configured,",
+    "untold": "no report of single tests",
 }
 # The good results: how each is said alone, and among several jobs.
 WELL = {
@@ -491,12 +494,15 @@ STEPS = tuple(
 )
 
 
+QUIET_STATES = ("none-found", "not-a-test-job", "untold")
+
+
 def all_tests() -> dict[str, Any]:
     """Return the tests of a job in every state, with every kind of count."""
     error = tested.Errors(tests=(tested.Entry(id="a.py"),), omitted=0, counted=0)
     found: dict[str, Any] = {}
-    for name in ("none-found", "not-a-test-job", "partial", "missing", "unreadable"):
-        open_state = name not in ("none-found", "not-a-test-job")
+    for name in (*QUIET_STATES, "partial", "missing", "unreadable"):
+        open_state = name not in QUIET_STATES
         found[name] = sample.without_counts(name, "why" if open_state else None)
     found["error"] = replace(found["none-found"], errors=error)
     rest: dict[str, dict[str, int]] = {

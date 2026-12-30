@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -131,3 +132,19 @@ def test_a_second_pytest_file_cannot_hide_a_nonzero_exit(code: int | None) -> No
     assert_that(got.tests.state).is_equal_to(declare.TestsState.PARTIAL)
     assert_that(got.tests.reason).contains("exit code 5")
     assert_that(got.tests.counts.passed).is_greater_than(0)
+
+
+@pytest.mark.parametrize(("failed", "errors"), [(1, 0), (0, 1), (0, 0)])
+def test_a_summary_without_names_explains_the_exit_code(
+    failed: int, errors: int
+) -> None:
+    """``--json-report-summary`` lists no test; only a code nobody explains is open."""
+    raw = (samples.RUNNERS / "pytest/passed/pytest-report.json").read_bytes()
+    data = json.loads(raw)
+    summary = {"passed": 1, "failed": failed, "error": errors}
+    data |= {"summary": summary | {"total": 1 + failed + errors}, "exitcode": 1}
+    del data["tests"]
+    files = [("a.json", json.dumps(data).encode()), ("b.json", raw)]
+    tests = samples.readers.read(samples.readers.Format.PYTEST, files).tests
+    state = "counted" if failed or errors else "partial"
+    assert_that((str(tests.state), tests.counts.failed)).is_equal_to((state, failed))

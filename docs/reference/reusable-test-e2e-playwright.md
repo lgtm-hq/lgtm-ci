@@ -20,6 +20,7 @@
 - [Test summary without results (#1787)](../guides/test-summary.md)
 - [Tests](../guides/testing.md)
 - [The preview of the new test report (#2123)](../contract/report-preview.md)
+- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs
 

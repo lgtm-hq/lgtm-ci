@@ -219,6 +219,15 @@ GAPS = (
 # Without a failure and without a gap, one of these leads.
 FINE = (
     Row(
+        "untold",
+        "the tests ran, and the workflow names no report of theirs",
+        Box.NOTE,
+        "{untold}",
+        "the tests left no report to count",
+        Among("No report of single tests", "No single results"),
+        lambda c: c.tests is TestsState.UNTOLD,
+    ),
+    Row(
         "skipped",
         "the job was skipped",
         Box.NOTE,
@@ -259,7 +268,7 @@ FINE = (
 )
 
 # These say that all is well, so beside a failure or a gap they are left out.
-GOOD = FINE[1:]
+GOOD = FINE[2:]
 
 
 def _note(when: str, beside: str, among: Among, fits: Callable[[Case], bool]) -> Row:

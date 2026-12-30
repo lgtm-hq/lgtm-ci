@@ -69,6 +69,7 @@ BRIEF = {
     "no code": "no code to measure",
     "retried": r"\d+ on a retry",
     "expected": r"\d+ expected failures?",
+    "untold": "no single results",
     "surprising": r"\d+ passed unexpectedly",
     "other": r"\d+ with another outcome",
 }

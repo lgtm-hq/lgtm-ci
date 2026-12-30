@@ -224,6 +224,7 @@ class Case:
             "retried": least + number(flaky, "test"),
             "own": itself if own else "",
             "tally": tally,
+            "untold": f"{self._ran()} left no report to count",
             "passed": passed,
             "well": passed[:1].lower() + passed[1:],
             "tool": self.tool,
@@ -241,6 +242,13 @@ class Case:
             "surprise": str(surprising),
             "unsaid": limits.said(self.unsaid, retries=bool(flaky)),
         }
+
+    def _ran(self) -> str:
+        """Say as much of the tests as is known without a report."""
+        ended = self.record is not None and self.record.exit_code == 0
+        if ended or self.job is Job.SUCCESS:
+            return "The test command passed and"
+        return "The tests"
 
     def _failures(self, *, short: bool = False) -> str:
         """Say what failed."""

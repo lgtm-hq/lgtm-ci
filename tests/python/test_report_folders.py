@@ -48,13 +48,13 @@ def test_a_workspace_behind_a_link(tmp_path: Path, tool: str, form: int) -> None
     )
     workflow = run.Workflow(both[0], RUNNER_TEMP=str(tmp_path), HOME=HOME)
     plain = run.Workflow(tmp_path / "disk")
-    more = {"TESTS_ROOT": "", "SUMMARY_OUTPUT": "s.md", "RESULTS_OUTPUT": "v1.json"}
+    more = {"TESTS_ROOT": "", "GITHUB_STEP_SUMMARY": str(both[1] / "s.md")}
     record = workflow.write_case(case, **more)
     wanted = plain.write_case(run.samples.RUNNERS / tool / "failed")
     assert_that(record.tests).is_equal_to(wanted.tests)
     assert_that(record.coverage).is_equal_to(wanted.coverage)
     texts = [workflow.report(TOOL=tool, JOB_RESULT="failure")]
-    texts += [(both[1] / name).read_text("utf-8") for name in ("s.md", "v1.json")]
+    texts += [(both[1] / name).read_text("utf-8") for name in ("s.md",)]
     texts += [next(both[1].rglob("results.v2.json")).read_text("utf-8")]
     for text in texts:
         for folder in (*map(str, both), str(tmp_path), "/work/"):

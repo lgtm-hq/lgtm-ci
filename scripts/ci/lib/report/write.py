@@ -8,11 +8,12 @@ docs/contract/results-v2-commands.md.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import evidence, github, limits
+from . import evidence, github, limits, strict
 from .codec import RecordError, dumps
 from .declare import (
     SHORT,
@@ -43,16 +44,20 @@ from .readers.gather import Report
 from .tested import FlakyRule, Tests
 
 MAX_CODE = 2**32 - 1
+UNTOLD = "none"  # as TESTS_FORMAT: tests ran, and nobody named their report
 JOB_STATES = ("success", "failure", "cancelled", "")
 
 
 def record(given: Given) -> Record:
     """Return the record of this job."""
+    if given.flag("STRICT"):
+        strict.check(given)
     leg, run = place(given), github.run(given)
     if given.text("JOB_STATUS") not in JOB_STATES:
         raise Misuse("JOB_STATUS must be the workflow's job.status")
-    form = given.pick("TESTS_FORMAT", Format)
-    if form is None and not given.flag("COVERAGE"):
+    untold = given.text("TESTS_FORMAT") == UNTOLD
+    form = None if untold else given.pick("TESTS_FORMAT", Format)
+    if form is None and not untold and not given.flag("COVERAGE"):
         raise Misuse("set TESTS_FORMAT, COVERAGE: true, or both")
     if leg.group is Group.SHARDS and (
         given.text("COVERAGE_ON_EMPTY")
@@ -65,11 +70,15 @@ def record(given: Given) -> Record:
     exit_code = given.whole("EXIT_CODE", MAX_CODE)
     since, unknown = evidence.began(given)
     found = evidence.find(given, "TESTS_FILES", since, unknown)
-    got = Report(tests=Tests(state=TestsState.NOT_A_TEST_JOB))
+    state = TestsState.UNTOLD if untold else TestsState.NOT_A_TEST_JOB
+    got = Report(tests=Tests(state=state))
     if form is not None:
         got = evidence.tests(given, found, form, exit_code)
+        if given.flag("STRICT"):
+            got, exit_code = _strictly(given, got, exit_code)
         got = replace(got, tests=_judged(given, got, form, exit_code))
     coverage, covered = evidence.coverage(given, since, unknown)
+    coverage = strict.covered(given, coverage)
     if (
         leg.group is Group.SHARDS
         and exit_code == 0
@@ -102,6 +111,17 @@ def record(given: Given) -> Record:
         disagreements=_exit_codes(exit_code, got.exit_code),
     )
     return _writable(whole, Folders(given))
+
+
+def _strictly(
+    given: Given, got: Report, exit_code: int | None
+) -> tuple[Report, int | None]:
+    """Return results that nothing contradicts, or that they cannot be used."""
+    if why := strict.problem(given, got, exit_code):
+        broken = Tests(state=TestsState.UNREADABLE, reason=bounded(why)[0])
+        got = replace(got, tests=broken)
+    ended = strict.ended(got, exit_code)
+    return replace(got, exit_code=ended), ended
 
 
 def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> Tests:
@@ -138,6 +158,19 @@ def _unfinished(given: Given, coverage: Coverage) -> Coverage:
         thresholds=(),
     )
     return evidence.marked(given, found.judged(evidence.minimums(given, found)))
+
+
+def each_file(given: Given, base: str) -> dict[str, Record]:
+    """Return a record of each test file alone, by its path from a folder."""
+    paths, _ = given.files("TESTS_FILES")
+    folder = Path(os.path.normpath(given.root / base))
+    found = {}
+    for path in paths:
+        whole = Path(os.path.normpath(given.root / path))
+        inside = whole.is_relative_to(folder)
+        name = whole.relative_to(folder).as_posix() if inside else given.shown(path)
+        found[name] = record(Given({**given.env, "TESTS_FILES": str(path)}))
+    return found
 
 
 def raw_coverage(given: Given) -> dict[str, bytes]:
@@ -266,7 +299,7 @@ def _writable(whole: Record, folders: Folders) -> Record:
     except RecordError as error:
         why = bounded(f"what was read does not fit into a record: {error}")[0]
     tests, coverage = whole.tests, whole.coverage
-    if tests.state is not TestsState.NOT_A_TEST_JOB:
+    if tests.state not in (TestsState.NOT_A_TEST_JOB, TestsState.UNTOLD):
         tests = Tests(state=TestsState.UNREADABLE, reason=why)
     if coverage.state is not CoverageState.NOT_REQUESTED:
         wanted = {item.metric: item.minimum for item in coverage.thresholds}

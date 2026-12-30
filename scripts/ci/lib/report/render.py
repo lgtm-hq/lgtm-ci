@@ -117,6 +117,12 @@ def history_line(entries: Sequence[Entry], overall: Job | None = None) -> str:
     return f"{ICONS[result.box]} {result.headline}"
 
 
+def plain(title: str, result: str, why: str) -> str:
+    """Return the headline alone, for when the report itself could not be written."""
+    head = text(" ".join(title.split()) or "Tests", TITLE_LIMIT)
+    return f"## {head}\n\n**{text(result)}**\n\nThere is no full report: {text(why)}.\n"
+
+
 def _smaller(room: Room, part: str, most: int) -> Room:
     """Return less room for one part."""
     if part in ("failed", "coverage", "jobs", "links"):

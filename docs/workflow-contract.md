@@ -310,13 +310,19 @@ steps:
 
 ## [The commands that write a record and a report (#2123)](contract/results-v2-commands.md)
 
-### [Variables of both](contract/results-v2-commands.md#variables-of-both)
+### [Whether a run is red](contract/results-v2-commands.md#whether-a-run-is-red)
+
+### [Variables of `write` and `report`](contract/results-v2-commands.md#variables-of-write-and-report)
 
 ### [Variables of `write`](contract/results-v2-commands.md#variables-of-write)
+
+### [Outputs of `write` and `report`](contract/results-v2-commands.md#outputs-of-write-and-report)
 
 ### [Paths](contract/results-v2-commands.md#paths)
 
 ### [Variables of `report`](contract/results-v2-commands.md#variables-of-report)
+
+### [Results of a caller's own](contract/results-v2-commands.md#results-of-a-callers-own)
 
 ### [What comes from GitHub](contract/results-v2-commands.md#what-comes-from-github)
 
@@ -333,6 +339,8 @@ steps:
 ### [When it ends](contract/report-preview.md#when-it-ends)
 
 ## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
+
+### [Where it is](contract/results-v2.md#where-it-is)
 
 ### [What it holds](contract/results-v2.md#what-it-holds)
 

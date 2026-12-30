@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -136,17 +135,18 @@ def test_an_exit_code_tells_whether_an_error_was_not_caught(
 
 
 def test_what_nobody_knows_is_not_0(tmp_path: Path) -> None:
-    """No count, no column and no total for skipped tests; v1 has its 0 as today."""
+    """No count, no column and no total for skipped tests; the output is 0."""
     workflow = run.Workflow(tmp_path)
     case = run.samples.RUNNERS / "nextest" / "failed"
-    record = workflow.write_case(case, RESULTS_OUTPUT="v1.json")
+    record = workflow.write_case(case)
     assert_that(record.tests.counts.skipped).is_none()
     report = workflow.report(JOB_RESULT="failure")
     assert_that(report).contains("| ✅ Passed | ❌ Failed | 🧮 Counted |", "| 3 |")
     assert_that(report).does_not_contain("⏭️ Skipped")
     assert_that(report).does_not_contain("🧮 Total")
-    old = json.loads((tmp_path / "v1.json").read_text("utf-8"))
-    assert_that(old["counts"]).contains_entry({"skipped": 0}, {"total": 3})
+    assert_that(workflow.outputs()).contains_entry(
+        {"tests-skipped": "0"}, {"tests-total": "3"}
+    )
 
 
 def test_a_record_cannot_hold_an_untrue_0() -> None:

@@ -117,3 +117,21 @@ def test_an_unknown_difference_is_refused(totals: dict[str, int]) -> None:
 def test_a_broken_structure_is_refused(text: str, reason: str) -> None:
     """Nothing is read from a file that is no list of suites."""
     assert_that(_refusal(text.encode())).contains(reason)
+
+
+@pytest.mark.parametrize(
+    ("limit", "least", "reason"),
+    [
+        ("MAX_FILE_BYTES", len(_suite("<testcase name='a'/>" * 2, tests=2)), "bytes"),
+        ("MAX_CASES", 2, "test cases"),
+    ],
+)
+def test_a_file_over_a_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch, limit: str, least: int, reason: str
+) -> None:
+    """At the limit it is read; one more makes the file unreadable, never shorter."""
+    raw = _suite("<testcase name='a'/>" * 2, tests=2)
+    monkeypatch.setattr(junit_tree.xml, limit, least)
+    assert_that(_check(raw).tests).is_equal_to(2)
+    monkeypatch.setattr(junit_tree.xml, limit, least - 1)
+    assert_that(_refusal(raw)).contains(f"than {least - 1} {reason}")

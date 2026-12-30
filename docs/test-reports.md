@@ -396,6 +396,33 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
+**`untold`**: the tests ran, and the workflow names no report of theirs
+
+## 🧪 A command that names no report
+
+> [!NOTE]
+> **ℹ️ The test command passed and left no report to count**
+
+### 📈 Coverage
+
+| Metric | Coverage | | Covered |
+| :-- | --: | :-- | --: |
+| **Lines** | **96.00%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 1273 / 1326 |
+| **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 |
+
+### 📋 Run details
+
+| | |
+| :-- | :-- |
+| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| ⏱️ **Duration** | 1 min 3 s |
+| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
+
+📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
+
+---
+
 **`skipped`**: the job was skipped
 
 ## 🧪 A skipped job

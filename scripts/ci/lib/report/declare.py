@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
-MAX_LISTED = 50  # tests named in one list, as in results.v1
+MAX_LISTED = 50  # tests named in one list
 MAX_SKIPPED = 1000  # skipped tests named, so that a report can group them
 MAX_MEMBERS = 256  # GitHub's limit of jobs in one matrix
 MAX_FILES = 50 * MAX_MEMBERS  # 50 for each shard of the largest group
-MAX_COUNT = 999_999_999  # the same bound as results.v1
+MAX_COUNT = 999_999_999
 MAX_ID = 2**53 - 1  # the largest whole number every JSON reader keeps exact
 SHORT, LONG = 200, 2000  # characters of a name, and of an id, path or message
 
@@ -41,6 +41,7 @@ class TestsState(Word):
     COUNTED = "counted"
     NONE_FOUND = "none-found"
     NOT_A_TEST_JOB = "not-a-test-job"
+    UNTOLD = "untold"
     PARTIAL = "partial"
     MISSING = "missing"
     UNREADABLE = "unreadable"

@@ -37,6 +37,7 @@ TESTS: dict[str, Any] = {
     "only-expected": sample.counted(expected_failures=17),
     "none-found": sample.without_counts("none-found", None),
     "not-a-test-job": sample.without_counts("not-a-test-job", None),
+    "untold": sample.without_counts("untold", None),
     "partial": sample.without_counts("partial"),
     "partial-failed": replace(sample.counted(31, 5), state=PARTIAL, reason="why"),
     "missing": sample.without_counts("missing"),

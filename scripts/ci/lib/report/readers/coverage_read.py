@@ -6,24 +6,26 @@ The format is told from the content of a file, never from its name:
 - text that starts with ``TN:`` or ``SF:`` is an LCOV tracefile, with ``mode:``
   Go's cover profile;
 - JSON with ``meta`` and ``totals`` is coverage.py's, with figures under
-  ``total`` Istanbul's summary, with a ``statementMap`` per file its full report;
+  ``total`` Istanbul's summary, with a ``statementMap`` per file its full report,
+  and with nothing but ``coverage`` a percentage that a script wrote;
 - XML with the root ``<coverage>`` is Cobertura, with ``<report>`` JaCoCo.
 
 Anything else is unreadable and gives no number. So does a file that is not of
 the format the caller named: a name is a promise, and a broken one is said.
 
 Several files are the shards of one run. They are merged unit by unit
-(``coverage_units``), never by adding their totals. No workflow uses the readers
-yet.
+(``coverage_units``), never by adding their totals.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
+from decimal import Decimal
+from typing import Any
 
-from ..declare import CoverageState, Word, bounded
-from ..measured import Coverage
+from ..declare import CoverageState, MetricName, Word, bounded
+from ..measured import Coverage, Metric
 from . import (
     coverage_cobertura,
     coverage_go,
@@ -32,7 +34,7 @@ from . import (
     coverage_lcov,
     coverage_py,
 )
-from .coverage_units import Held, coverage
+from .coverage_units import Held, coverage, digits
 from .values import MAX_JSON_BYTES, Unreadable, load
 
 FORMATS = "LCOV, Go's cover profile, coverage.py, Istanbul, Cobertura and JaCoCo"
@@ -48,6 +50,7 @@ class Format(Word):
     ISTANBUL = "istanbul"
     COBERTURA = "cobertura"
     JACOCO = "jacoco"
+    NUMBER = "json"
 
 
 def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
@@ -59,9 +62,20 @@ def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
         return Format.ISTANBUL, lambda: coverage_istanbul.summary(data)
     if coverage_istanbul.is_final(data):
         return Format.ISTANBUL, lambda: coverage_istanbul.final(data)
+    if list(data) == ["coverage"]:
+        return Format.NUMBER, lambda: _number(data["coverage"])
     if str(data.get("type", "")).startswith("llvm.coverage"):
         raise Unreadable("llvm-cov's JSON is not read yet", "Export LCOV instead.")
     raise Unreadable(f"JSON that is no coverage report: the formats are {FORMATS}")
+
+
+def _number(value: Any) -> Held:
+    """Return the one percentage of ``{"coverage": 85.5}``; any script can write it."""
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
+        raise Unreadable("coverage is not a number")
+    held = Held()
+    held.said[MetricName.LINES] = Metric(percent=digits(value, "coverage"))
+    return held
 
 
 #: What may stand before the root element, by how it starts and how it ends.
