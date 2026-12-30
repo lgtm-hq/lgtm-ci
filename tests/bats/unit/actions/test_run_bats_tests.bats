@@ -703,7 +703,7 @@ _merge_fixture() {
 	mkdir -p "$COV_DIR/cov-shard-0" "$COV_DIR/cov-shard-1"
 	cat >"$COV_DIR/cov-shard-0/cov.xml" <<'EOT'
 <?xml version="1.0" ?>
-<coverage line-rate="1" lines-covered="1" lines-valid="1" version="1">
+<coverage line-rate="1" branch-rate="1.0" lines-covered="1" lines-valid="1" version="1">
   <packages><package name="p" line-rate="1"><classes>
     <class name="a.sh" filename="a.sh" line-rate="1"><lines><line number="1" hits="1"/></lines></class>
   </classes></package></packages>
@@ -754,7 +754,7 @@ while [[ $# -gt 0 && "$1" != "bats" ]]; do
 	shift
 done
 mkdir -p "$outdir/kcov-merged"
-printf '<coverage line-rate="0.5" lines-covered="1" lines-valid="2" version="1">\n</coverage>\n' \
+printf '<coverage line-rate="0.5" branch-rate="1.0" lines-covered="1" lines-valid="2" version="1">\n<class filename="a.sh"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class>\n</coverage>\n' \
 	>"$outdir/kcov-merged/cov.xml"
 exec "$@"
 EOF
@@ -801,7 +801,7 @@ while [[ \$# -gt 0 && "\$1" != "bats" ]]; do
 	shift
 done
 mkdir -p "\$outdir/kcov-merged"
-printf '<coverage lines-covered="1" lines-valid="2">\n</coverage>\n' >"\$outdir/kcov-merged/cov.xml"
+printf '<coverage line-rate="0.5" branch-rate="1.0" lines-covered="1" lines-valid="2">\n<class filename="a.sh"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class>\n</coverage>\n' >"\$outdir/kcov-merged/cov.xml"
 echo "1..1"
 : >"${BATS_TEST_TMPDIR}/kcov-started"
 for _ in \$(seq 1 30); do sleep 0.1; done
@@ -851,7 +851,7 @@ EOF
 	for code in 0 1; do
 		rm -rf "$BATS_TEST_TMPDIR/coverage-report"
 		mkdir -p "$BATS_TEST_TMPDIR/coverage-report/kcov-merged"
-		printf '<coverage lines-covered="1" lines-valid="2">\n</coverage>\n' \
+		printf '<coverage line-rate="0.5" branch-rate="1.0" lines-covered="1" lines-valid="2">\n<class filename="a.sh"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class>\n</coverage>\n' \
 			>"$BATS_TEST_TMPDIR/coverage-report/kcov-merged/cov.xml"
 
 		run run_coverage STEP=shard-manifest EXIT_CODE="$code" SHARD_INDEX=3 SHARD_TOTAL=8
@@ -865,7 +865,7 @@ EOF
 
 @test "shard-manifest: an empty or 124 exit-code (cancel, timeout) writes no manifest (#1531)" {
 	mkdir -p "$BATS_TEST_TMPDIR/coverage-report/kcov-merged"
-	printf '<coverage lines-covered="1" lines-valid="2">\n</coverage>\n' \
+	printf '<coverage line-rate="0.5" branch-rate="1.0" lines-covered="1" lines-valid="2">\n<class filename="a.sh"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class>\n</coverage>\n' \
 		>"$BATS_TEST_TMPDIR/coverage-report/kcov-merged/cov.xml"
 	local code
 	for code in "" 124 143; do
@@ -920,8 +920,8 @@ _shard_artifacts() {
 	for ((index = 0; index < total; index++)); do
 		mkdir -p "$TAP_DIR/t-shard-$index" "$COV_DIR/c-shard-$index"
 		printf '1..1\nok 1 t%s\n' "$index" >"$TAP_DIR/t-shard-$index/bats-output.tap"
-		printf '<coverage lines-covered="%s" lines-valid="2">\n<class filename="a.sh"><lines><line number="%s" hits="1"/></lines></class>\n</coverage>\n' \
-			1 $((index % 2 + 1)) >"$COV_DIR/c-shard-$index/cov.xml"
+		printf '<coverage line-rate="0.5" branch-rate="1.0" lines-covered="%s" lines-valid="2">\n<class filename="a.sh"><lines><line number="%s" hits="1"/><line number="%s" hits="0"/></lines></class>\n</coverage>\n' \
+			1 $((index % 2 + 1)) $((2 - index % 2)) >"$COV_DIR/c-shard-$index/cov.xml"
 		if [[ " ${SKIP_MANIFESTS:-} " != *" $index "* ]]; then
 			printf '{"schema":"lgtm-ci.shard-complete.v1","shard_index":%s,"shard_total":%s,"run_id":"%s","run_attempt":"%s","sha":"%s"}\n' \
 				"$index" "$total" "${MANIFEST_RUN_ID:-42}" "${MANIFEST_RUN_ATTEMPT:-2}" "${MANIFEST_SHA:-abc123}" >"$COV_DIR/c-shard-$index/shard-complete.json"
@@ -1028,7 +1028,7 @@ DOWNLOAD_REASON+=" (${DOWNLOAD_DETAIL})"
 	assert_output --partial "::error::${DOWNLOAD_REASON}; shard(s) 2 unverified"
 	refute_output --partial "did not finish"
 	assert [ ! -e "$BATS_TEST_TMPDIR/merged.xml" ]
-	grep -qF "Coverage: incomplete, not merged (${DOWNLOAD_REASON}" "$GITHUB_STEP_SUMMARY"
+	grep -qF "Coverage: incomplete, not merged (${DOWNLOAD_REASON//\*/\\*}" "$GITHUB_STEP_SUMMARY"
 }
 
 @test "merge-coverage: a failed download fails closed even when every manifest arrived (#1562)" {
@@ -1598,6 +1598,8 @@ EOF2
 # shard-completion.py only.
 _broken_shard_checker() {
 	local real
+	# Not the shadow of an earlier call: it would run itself for ever.
+	rm -f "${MOCK_BIN}/python3"
 	real="$(command -v python3)"
 	cat >"${MOCK_BIN}/python3" <<EOF
 #!/usr/bin/env bash

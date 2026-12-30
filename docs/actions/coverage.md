@@ -232,8 +232,9 @@ The readers use `totals.percent_branches_covered`, then the legacy
 `totals.percent_covered_branches`. If neither is present, they divide
 `covered_branches` by `num_branches`. Code without any branch counts as 100%,
 as in coverage.py 7.18. Unreadable percentages, counts that contradict each
-other or the percentage, and counts without a usable rate make the report
-unreadable.
+other or the percentage, two branch percentages more than 0.5 apart, and
+counts without a usable rate make the report unreadable. A percentage below
+0.0001 counts as 0.
 
 ## generate-coverage-badge
 
