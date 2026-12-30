@@ -45,6 +45,7 @@ uv sync --extra dev --extra test
   | Egress presets in workflows                                                     | `bash scripts/ci/egress/sync-workflow-presets.sh --check`          |
   | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`) | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |
+  | `schemas/results.v2.json` and the result table in `results-v2-rules.md`         | `uv run python scripts/ci/lib/report/generate.py --check`          |
 
   Drop `--check` to write (`render.py --write` for the catalog).
 

@@ -234,6 +234,14 @@ steps:
 
 ### [Parsers and renderers](contract/results.md#parsers-and-renderers)
 
+## [Rules for numbers and results in test reports (#2123)](contract/results-v2-rules.md)
+
+### [Numbers](contract/results-v2-rules.md#numbers)
+
+### [Results](contract/results-v2-rules.md#results)
+
+### [Several jobs](contract/results-v2-rules.md#several-jobs)
+
 ## [Runner policy tiers {#runner-policy-tiers}](contract/runner-policy.md)
 
 ### [Runner policy tiers](contract/runner-policy.md)
@@ -273,6 +281,14 @@ steps:
 ### [Deprecated inputs and removal](contract/standard-inputs.md#deprecated-inputs-and-removal)
 
 ## [Supplier tool pins and digests](contract/supplier-pins.md)
+
+## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
+
+### [What it holds](contract/results-v2.md#what-it-holds)
+
+### [Promises](contract/results-v2.md#promises)
+
+### [From and to results.v1](contract/results-v2.md#from-and-to-resultsv1)
 
 ## [Tooling App credential (#1622)](contract/tooling-app.md)
 

@@ -1,0 +1,719 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lgtm-hq/lgtm-ci/schemas/results.v2.json",
+  "title": "lgtm-ci results contract v2",
+  "description": "Generated from scripts/ci/lib/report/model.py by scripts/ci/lib/report/generate.py. One document per test job. Readers ignore unknown fields. The model also refuses contradictory values, which a schema cannot say (docs/contract/results-v2.md).",
+  "type": "object",
+  "required": ["schema", "source", "tool", "tests", "coverage"],
+  "properties": {
+    "schema": {
+      "description": "Always results.v2",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10,
+      "pattern": "^(results\\.v2)$"
+    },
+    "source": {
+      "description": "Who wrote the document",
+      "$ref": "#/$defs/Source"
+    },
+    "tool": {
+      "description": "The test runner; for a coverage job the coverage tool",
+      "$ref": "#/$defs/Tool"
+    },
+    "runtime": {
+      "description": "Language runtime, such as Python 3.13",
+      "$ref": "#/$defs/Tool"
+    },
+    "package_manager": {
+      "description": "Such as uv",
+      "$ref": "#/$defs/Tool"
+    },
+    "run": {
+      "description": "Workflow run",
+      "$ref": "#/$defs/Run"
+    },
+    "leg": {
+      "description": "Place in a matrix or among shards",
+      "$ref": "#/$defs/Leg"
+    },
+    "timing": {
+      "description": "Start and duration",
+      "$ref": "#/$defs/Timing"
+    },
+    "exit_code": {
+      "description": "Exit code of the test runner",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "failed_step": {
+      "description": "Step that stopped the job",
+      "$ref": "#/$defs/FailedStep"
+    },
+    "tests": {
+      "description": "The tests",
+      "$ref": "#/$defs/Tests"
+    },
+    "coverage": {
+      "description": "The coverage",
+      "$ref": "#/$defs/Coverage"
+    },
+    "artifacts": {
+      "description": "Files of the run",
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/Artifact"
+      }
+    },
+    "disagreements": {
+      "description": "Where two sources of this run differ",
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/Disagreement"
+      }
+    }
+  },
+  "$defs": {
+    "Artifact": {
+      "description": "A file the run left behind.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "description": "Such as report or coverage",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^([a-z][a-z0-9-]*)$"
+        },
+        "path": {
+          "description": "Path in the job's workspace",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "description": "Name of the uploaded artifact",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "url": {
+          "description": "Link to it",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^(https?://[^\\s]+)$"
+        }
+      }
+    },
+    "Claim": {
+      "description": "What one source says.",
+      "type": "object",
+      "required": ["source", "value"],
+      "properties": {
+        "source": {
+          "description": "File or tool",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "value": {
+          "description": "Its value as written",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      }
+    },
+    "Clock": {
+      "description": "What a duration measures.",
+      "type": "string",
+      "enum": ["wall-clock", "sum-of-tests"]
+    },
+    "Counts": {
+      "description": "How many tests ended how; each test is in exactly one count.",
+      "type": "object",
+      "required": ["passed", "failed", "skipped"],
+      "properties": {
+        "passed": {
+          "description": "Passed at the first attempt",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "failed": {
+          "description": "Failed",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "skipped": {
+          "description": "Skipped",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "flaky": {
+          "description": "Passed on a retry",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "expected_failures": {
+          "description": "Failed as declared",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "unexpected_passes": {
+          "description": "Declared to fail, passed",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "other": {
+          "description": "Any other outcome of the tool",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "Coverage": {
+      "description": "The coverage: a state, the figures and the thresholds.",
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {
+          "description": "What is known about the coverage",
+          "$ref": "#/$defs/CoverageState"
+        },
+        "reason": {
+          "description": "Why there is no figure",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "tool": {
+          "description": "Program that measured it",
+          "$ref": "#/$defs/Tool"
+        },
+        "format": {
+          "description": "Format of the file, such as lcov",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "metrics": {
+          "description": "The figures",
+          "$ref": "#/$defs/Metrics"
+        },
+        "thresholds": {
+          "description": "Judged thresholds",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "$ref": "#/$defs/Threshold"
+          }
+        }
+      }
+    },
+    "CoverageState": {
+      "description": "What is known about the coverage.",
+      "type": "string",
+      "enum": [
+        "measured",
+        "not-requested",
+        "nothing-to-measure",
+        "missing",
+        "unreadable"
+      ]
+    },
+    "Disagreement": {
+      "description": "Two sources of one run that say different things about the same value.",
+      "type": "object",
+      "required": ["about", "claims"],
+      "properties": {
+        "about": {
+          "description": "The value, such as tests.counts.failed",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "claims": {
+          "description": "What each source says",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/Claim"
+          }
+        }
+      }
+    },
+    "Errors": {
+      "description": "Errors outside a test: a broken import, a crashed set-up.",
+      "type": "object",
+      "required": ["tests", "omitted", "counted"],
+      "properties": {
+        "tests": {
+          "description": "In report order",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/Test"
+          }
+        },
+        "omitted": {
+          "description": "How many are not listed",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "counted": {
+          "description": "How many the tool counts as tests",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "FailedStep": {
+      "description": "The step that stopped the job, when it was not the tests themselves.",
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "description": "Name of the step",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "exit_code": {
+          "description": "Its exit code",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "Group": {
+      "description": "How jobs of one group belong together.",
+      "type": "string",
+      "enum": ["matrix", "shards"]
+    },
+    "Leg": {
+      "description": "The place of this job in its matrix or among its shards.",
+      "type": "object",
+      "required": ["leg_id"],
+      "properties": {
+        "leg_id": {
+          "description": "This job, such as 3.12",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "key": {
+          "description": "Matrix field, such as python-version",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "group": {
+          "description": "Kind of group; absent for a job on its own",
+          "$ref": "#/$defs/Group"
+        },
+        "group_name": {
+          "description": "The group's name",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "members": {
+          "description": "leg_id of every job expected in the group",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "Metric": {
+      "description": "One coverage figure as the file gives it. A total of 0: not measured.",
+      "type": "object",
+      "required": [],
+      "properties": {
+        "covered": {
+          "description": "Covered",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "total": {
+          "description": "Total",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "percent": {
+          "description": "Percentage exactly as the tool wrote it",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "pattern": "^((100(\\.0{1,20})?|[0-9]{1,2}(\\.[0-9]{1,20})?))$"
+        }
+      }
+    },
+    "MetricName": {
+      "description": "The closed list of coverage metrics, in the order of every report.",
+      "type": "string",
+      "enum": [
+        "lines",
+        "branches",
+        "functions",
+        "statements",
+        "regions",
+        "instructions",
+        "lines_and_branches"
+      ]
+    },
+    "Metrics": {
+      "description": "The metrics the file holds, in the order every report shows them.",
+      "type": "object",
+      "required": [],
+      "properties": {
+        "lines": {
+          "description": "Lines",
+          "$ref": "#/$defs/Metric"
+        },
+        "branches": {
+          "description": "Branches",
+          "$ref": "#/$defs/Metric"
+        },
+        "functions": {
+          "description": "Functions or methods",
+          "$ref": "#/$defs/Metric"
+        },
+        "statements": {
+          "description": "Statements",
+          "$ref": "#/$defs/Metric"
+        },
+        "regions": {
+          "description": "Regions (LLVM)",
+          "$ref": "#/$defs/Metric"
+        },
+        "instructions": {
+          "description": "Instructions (JaCoCo)",
+          "$ref": "#/$defs/Metric"
+        },
+        "lines_and_branches": {
+          "description": "coverage.py's combined figure",
+          "$ref": "#/$defs/Metric"
+        }
+      }
+    },
+    "Named": {
+      "description": "The first tests of one kind, and how many more there were.",
+      "type": "object",
+      "required": ["tests", "omitted"],
+      "properties": {
+        "tests": {
+          "description": "In report order",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/Test"
+          }
+        },
+        "omitted": {
+          "description": "How many are not listed",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "Plan": {
+      "description": "The number of tests a TAP stream announced and the number it reported.",
+      "type": "object",
+      "required": ["planned", "reported"],
+      "properties": {
+        "planned": {
+          "description": "Announced",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "reported": {
+          "description": "Reported",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "Run": {
+      "description": "The workflow run and the commits it belongs to.",
+      "type": "object",
+      "required": ["id", "attempt"],
+      "properties": {
+        "id": {
+          "description": "Run id",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "attempt": {
+          "description": "Run attempt, from 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "job_url": {
+          "description": "Link to the job",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^(https?://[^\\s]+)$"
+        },
+        "head_commit": {
+          "description": "Commit of the branch",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$"
+        },
+        "tested_commit": {
+          "description": "Commit that was tested, on a pull request its merge commit",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$"
+        }
+      }
+    },
+    "Source": {
+      "description": "The lgtm-ci script that wrote the document.",
+      "type": "object",
+      "required": ["runner", "version"],
+      "properties": {
+        "runner": {
+          "description": "Script id, such as run-pytest",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": {
+          "description": "Revision of lgtm-ci",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "Test": {
+      "description": "One named test, or one error outside a test.",
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "description": "Exactly as the tool wrote it, ready to paste",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "suite": {
+          "description": "File, class or suite",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "description": "Name of the test alone",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "variant": {
+          "description": "Browser, parameter or project",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "file": {
+          "description": "Path in the repository",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "line": {
+          "description": "Line, from 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "message": {
+          "description": "First line of the failure as written; for an expected failure its reason",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "attempts": {
+          "description": "How often it ran",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "cut": {
+          "description": "Fields cut at their limit",
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "Tests": {
+      "description": "The tests: a state, and what was counted and named.",
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {
+          "description": "What is known about the tests",
+          "$ref": "#/$defs/TestsState"
+        },
+        "reason": {
+          "description": "Why there are no or not all results",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "counts": {
+          "description": "Present when counted, possible when partial",
+          "$ref": "#/$defs/Counts"
+        },
+        "failed": {
+          "description": "Failed tests",
+          "$ref": "#/$defs/Named"
+        },
+        "flaky": {
+          "description": "Tests that passed on a retry",
+          "$ref": "#/$defs/Named"
+        },
+        "expected_failures": {
+          "description": "Tests that failed as declared",
+          "$ref": "#/$defs/Named"
+        },
+        "unexpected_passes": {
+          "description": "Tests declared to fail that passed",
+          "$ref": "#/$defs/Named"
+        },
+        "errors": {
+          "description": "Errors outside a test; in none of the counts",
+          "$ref": "#/$defs/Errors"
+        },
+        "plan": {
+          "description": "TAP plan",
+          "$ref": "#/$defs/Plan"
+        }
+      }
+    },
+    "TestsState": {
+      "description": "What is known about the tests.",
+      "type": "string",
+      "enum": [
+        "counted",
+        "none-found",
+        "not-a-test-job",
+        "partial",
+        "missing",
+        "unreadable"
+      ]
+    },
+    "Threshold": {
+      "description": "A threshold of the caller and the verdict of the gate that judged it.",
+      "type": "object",
+      "required": ["metric", "minimum", "verdict"],
+      "properties": {
+        "metric": {
+          "description": "The metric it is for",
+          "$ref": "#/$defs/MetricName"
+        },
+        "minimum": {
+          "description": "As the caller wrote it",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "pattern": "^((100(\\.0{1,20})?|[0-9]{1,2}(\\.[0-9]{1,20})?))$"
+        },
+        "verdict": {
+          "description": "The gate's verdict",
+          "$ref": "#/$defs/Verdict"
+        }
+      }
+    },
+    "Timing": {
+      "description": "When the tests ran and for how long.",
+      "type": "object",
+      "required": [],
+      "properties": {
+        "started": {
+          "description": "Start, UTC",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z)$"
+        },
+        "duration_ms": {
+          "description": "Whole milliseconds",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "measures": {
+          "description": "What the duration measures, when known",
+          "$ref": "#/$defs/Clock"
+        },
+        "reported": {
+          "description": "Duration as the tool wrote it",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "Tool": {
+      "description": "A program and its version.",
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "description": "Name, such as pytest",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": {
+          "description": "Version as the program gives it",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "Verdict": {
+      "description": "What a gate says about a threshold.",
+      "type": "string",
+      "enum": ["met", "missed", "not-measured"]
+    }
+  }
+}
