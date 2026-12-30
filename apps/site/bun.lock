@@ -7,9 +7,9 @@
       "dependencies": {
         "@astrojs/markdown-remark": "7.4.0",
         "@astrojs/sitemap": "3.7.8",
-        "@fontsource-variable/jetbrains-mono": "6.0.0",
-        "@fontsource-variable/sora": "6.0.0",
-        "@lgtm-hq/turbo-themes": "0.44.124",
+        "@fontsource-variable/jetbrains-mono": "6.0.1",
+        "@fontsource-variable/sora": "6.0.1",
+        "@lgtm-hq/turbo-themes": "0.44.125",
         "astro": "7.5.3",
         "remark-gfm": "4.0.1",
         "remark-parse": "11.0.0",
@@ -140,9 +140,9 @@
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@2.2.0", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw=="],
 
-    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@6.0.0", "", {}, "sha512-AT+eaG6UbSPcSRfaavnNI7qQMYWUW8lZEOM88VXM5LnTjCyIcLEkQvq8SK2/tvMpSUnBB3m40Ac6WoqhVR4eXg=="],
+    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@6.0.1", "", {}, "sha512-pEUszzkFWBr/FrxImOcZTdfCiTFD1iZZzgQUfz78UpTJdCBpvJvixxseHjzBzlwPRW31JtKlJ8xT7jCurnUqOg=="],
 
-    "@fontsource-variable/sora": ["@fontsource-variable/sora@6.0.0", "", {}, "sha512-08eiY1S9OmeDFLQzVQoXTZPUG1flmip/ROv8GdSluPOxgdjqaJkmRgCmsdVL0QBcylw9wPEPQ8+NLZNoHcBG2w=="],
+    "@fontsource-variable/sora": ["@fontsource-variable/sora@6.0.1", "", {}, "sha512-2lR01TEB80A3p6GrdMnoKtjLsKVXVmaZgHQOK6ARSz0o7HJ+IWPdOIwbgRO+X+LP1508+PIUVCoa4oqBqkYOpw=="],
 
     "@formatjs/fast-memoize": ["@formatjs/fast-memoize@3.1.8", "", {}, "sha512-Y9YFFfeBDkAWmLWD3LVNHbHlyELsP2lYRNoY6+QhtPh1/ujCiX5QYBzAqe0cWdkCxKVezHLt0qjWz1veEUV7UA=="],
 
@@ -212,7 +212,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@lgtm-hq/turbo-themes": ["@lgtm-hq/turbo-themes@0.44.124", "", { "bin": { "turbo-themes": "bin/turbo-themes.js" } }, "sha512-ObkERjXafNaGWhY6i0dXtOEBHcdx56x9eJEAvzX/bsFkz7WNgsr39+nki0q+hZh1hBVX6leXwd7Dr2ISshVe0Q=="],
+    "@lgtm-hq/turbo-themes": ["@lgtm-hq/turbo-themes@0.44.125", "", { "bin": { "turbo-themes": "bin/turbo-themes.js" } }, "sha512-9lxppTdo8d5rG0G17wMy0PtPJUHRYSPsGHmE0iyC+g8nScoD0yw+HJhKkjAvsP1zWeS/Ook715aVgl/2dTPbuA=="],
 
     "@lhci/cli": ["@lhci/cli@0.18.0", "", { "dependencies": { "@lhci/utils": "0.18.0", "chrome-launcher": "^1.2.3", "compression": "^1.8.2", "debug": "^4.4.3", "express": "^4.22.3", "inquirer": "^8.2.7", "lighthouse": "13.9.0", "open": "^8.4.2", "proxy-agent": "^8.0.2", "yargs": "^15.4.1", "yargs-parser": "^13.1.2" }, "bin": { "lhci": "src/cli.js" } }, "sha512-Y6774RbOx1Dj5sNSt5GDaJAuJySTJOeqM4ec/4kKqpBh79VCXEbv2a+vSg/+A7qIGOd5wJIjXOshw7SH7CezCQ=="],
 

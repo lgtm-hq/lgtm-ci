@@ -162,10 +162,18 @@ merge_istanbul_files() {
 		local temp_dir
 		temp_dir=$(mktemp -d)
 		local i=0
+		local copy_exit_code=0
 		for file in "${files[@]}"; do
 			if [[ -f "$file" ]]; then
-				cp "$file" "$temp_dir/coverage-$i.json"
-				((i++))
+				# A failed copy must not leave the staging directory behind
+				cp "$file" "$temp_dir/coverage-$i.json" || {
+					copy_exit_code=$?
+					rm -rf "$temp_dir"
+					return "$copy_exit_code"
+				}
+				# Not ((i++)): that returns 1 while i is 0, which stops a
+				# caller running under errexit on the first file (#1199)
+				i=$((i + 1))
 			fi
 		done
 		local nyc_exit_code=0
