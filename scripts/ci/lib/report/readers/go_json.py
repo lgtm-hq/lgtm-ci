@@ -90,6 +90,9 @@ class _Stream:
             runs = self.packages.setdefault(event["Package"], [])
             if _event(runs, event, action):
                 self.gaps.append(f"{event['Test']} ended twice in one run")
+        elif action in ("start", "run", *ENDS):
+            what = may(event, "Test", str) or "a package"
+            self.gaps.append(f"{what} has {action!r}, and its package has no name")
         if "fail" in action and action not in ("fail", "build-fail"):
             self.gaps.append(f"an event says {action[:80]!r}")
 

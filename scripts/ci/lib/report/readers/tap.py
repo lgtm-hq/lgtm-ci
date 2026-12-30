@@ -103,12 +103,13 @@ def _check(found: Found, totals: dict[str, int], suites: int) -> None:
     agree("# pass", totals.get("pass"), ends[Outcome.PASSED])
     ran = len(found.cases) + counted if node else ends[Outcome.PASSED] + failed
     agree("# tests", totals.get("tests"), ran)
-    if "fail" in totals and (not node or "cancelled" in totals):
-        whole = totals["fail"] + totals.get("cancelled", 0)
-        agree("# fail" + " and # cancelled" * node, whole, failed)
-    if {"skipped", "todo"} <= totals.keys():
-        left = ends[Outcome.SKIPPED] + ends[Outcome.EXPECTED_FAILURE]
-        agree("# skipped and # todo", totals["skipped"] + totals["todo"], left)
+    left = ends[Outcome.SKIPPED] + ends[Outcome.EXPECTED_FAILURE]
+    for names, held in ((("fail", "cancelled"), failed), (("skipped", "todo"), left)):
+        # node:test writes them all, so one that is gone counts as 0 and is missed.
+        if totals.keys() & set(names):
+            whole = sum(totals.get(name, 0) for name in names)
+            there = [f"# {name}" for name in names if name in totals]
+            agree(" and ".join(there), whole, held)
     if totals.get("fail") or totals.get("cancelled"):
         found.must_show("the totals count a failed test that is not in the stream")
 

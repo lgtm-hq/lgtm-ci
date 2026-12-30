@@ -157,19 +157,25 @@ def _comments(root: Suite) -> None:
             if not value.isdigit() or len(value) > 9:
                 raise Unreadable(f"{name} is not a whole number of nine digits")
             said[name] = int(value)
-    if not {"tests", "suites", "pass", "fail", "cancelled"} <= said.keys():
-        return
     cases = [case for suite in root.walk() for case in suite.cases]
-    parents = sum(1 for _ in root.walk()) - 1 - said["suites"]
-    if parents < 0 or said["tests"] != len(cases) + parents:
-        agree("tests", said["tests"], len(cases) + max(parents, 0))
     todo = [c for c in cases if any(r.attrs.get("type") == "todo" for r in c.results)]
-    broken = sum(map(failed, cases)) - sum(map(failed, todo))
-    if not broken <= said["fail"] + said["cancelled"] <= broken + parents:
-        agree("fail and cancelled", said["fail"] + said["cancelled"], broken)
-    held = sum(not case.results for case in cases)
-    if not held <= said["pass"] <= held + parents:
-        agree("pass", said["pass"], held)
+    held = {
+        ("tests",): len(cases),
+        ("fail", "cancelled"): sum(map(failed, cases)) - sum(map(failed, todo)),
+        ("skipped", "todo"): sum(bool(case.of(SKIPPED)) for case in cases),
+        ("pass",): sum(not case.results for case in cases),
+    }
+    inner = sum(1 for _ in root.walk()) - 1
+    parents = inner - said.get("suites", 0)
+    if parents < 0:
+        agree("suites", said["suites"], inner)
+    for names, least in held.items():
+        # node:test writes them all, so one that is gone counts as 0 and is missed.
+        whole = sum(said.get(name, 0) for name in names)
+        if said.keys() & set(names) and not least <= whole <= least + parents:
+            agree(" and ".join(n for n in names if n in said), whole, least)
+    if "suites" in said and "tests" in said:
+        agree("tests", said["tests"], len(cases) + parents)
 
 
 def _part(suite: Suite) -> Checked:

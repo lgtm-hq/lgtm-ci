@@ -156,3 +156,17 @@ def test_the_line_belongs_to_the_attempt_that_is_shown(status: str, line: int) -
     tests = _playwright(differ).tests
     named = (tests.flaky if status == "flaky" else tests.failed).tests[0]
     assert_that((named.name, named.line)).is_equal_to(("adds wrongly", line))
+
+
+def test_a_thrown_value_that_is_no_error_is_the_message() -> None:
+    """``throw "no server"`` has a value and no message, in a test and outside."""
+
+    def throw(data: dict[str, Any]) -> None:
+        """Let the test and the global set-up throw a text."""
+        for result in data["suites"][0]["specs"][1]["tests"][0]["results"]:
+            result["errors"] = [{"value": "'no server'"}]
+        data["errors"] = [{"value": "'no set-up'"}]
+
+    tests = _playwright(throw).tests
+    assert_that(tests.failed.tests[0].message).is_equal_to("'no server'")
+    assert_that(tests.errors.tests[0].message).is_equal_to("'no set-up'")

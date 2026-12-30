@@ -179,7 +179,8 @@ class _Suite:
         ended = test.read[-1]
         if not test.by_name and ended.outcome is not Outcome.PASSED:
             # The suite counts these as one test, so its last attempt is its end.
-            settled = Case(ended.outcome, settled.test)
+            number_run = settled.test.attempts or ended.test.attempts
+            settled = Case(ended.outcome, replace(ended.test, attempts=number_run))
         if test.by_name:
             settled = replace(settled, repeats=tuple(test.read))
         reading = self.checked.reading

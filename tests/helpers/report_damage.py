@@ -3,7 +3,8 @@
 
 A file that says anywhere that something failed never comes out as complete and
 green. ``damaged`` changes a real file: it deletes, doubles, swaps, indents or
-re-words single lines or elements, changes numbers, or cuts the file off. ``scan``
+re-words single lines or elements, removes or empties a single key, moves a comment
+or a total to another level, changes numbers, or cuts the file off. ``scan``
 then looks for failures without using the readers, and ``broken_law`` compares.
 
 By hand, with 2,000 changes for each file::
@@ -139,8 +140,8 @@ def _scan_go(events: list[dict[str, Any]]) -> Signals:
     for event in events:
         if "fail" in str(event.get("Action")):
             found.others.append(str(event))
-            if event.get("Test") and event.get("Package"):
-                tests.add((event["Package"], event["Test"]))
+            if event.get("Test"):
+                tests.add((event.get("Package"), event["Test"]))
     found.failed = len(tests)
     return found
 
@@ -274,6 +275,16 @@ def _damage_list(items: list[Any], dice: random.Random) -> str:
     return f"{what} {index} {other}"
 
 
+def _damage_key(item: dict[str, Any], key: str, dice: random.Random) -> str:
+    """Remove or empty one key of an object, whatever it holds."""
+    empty = {str: "", list: [], dict: {}, int: 0, float: 0.0}.get(type(item[key]))
+    if dice.random() < 0.5:
+        del item[key]
+        return f"no {key}"
+    item[key] = dice.choice([empty, None])
+    return f"{key} is {item[key]!r}"
+
+
 def _reword(line: str, dice: random.Random) -> str:
     """Change how one line says that something ended, or its numbers or indent."""
     what = dice.randrange(5)
@@ -303,7 +314,13 @@ def _reword(line: str, dice: random.Random) -> str:
 def _damage_lines(text: str, dice: random.Random) -> tuple[str, str]:
     """Change one line of a stream."""
     lines = text.split("\n")
-    if dice.random() < 0.5:
+    events = [index for index, line in enumerate(lines) if line.startswith("{")]
+    if events and dice.random() < 0.3:
+        index = dice.choice(events)
+        event = json.loads(lines[index])
+        said = f"line {index}: {_damage_key(event, dice.choice(list(event)), dice)}"
+        lines[index] = json.dumps(event)
+    elif dice.random() < 0.5:
         said = _damage_list(lines, dice)
     else:
         index = dice.randrange(len(lines))
@@ -317,17 +334,20 @@ def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
     builder = ElementTree.TreeBuilder(insert_comments=True)
     root = ElementTree.fromstring(text, ElementTree.XMLParser(target=builder))
     nodes = [node for node in root.iter() if isinstance(node.tag, str)]
-    node, what = dice.choice(nodes), dice.randrange(5)
-    if what == 0 and len(node):
+    node, what = dice.choice(nodes), dice.randrange(7)
+    if what == 5:
+        said = _move_node(root, nodes, dice)
+    elif what == 6:
+        said = _move_total(nodes, dice)
+    elif what == 0 and len(node):
         said = _damage_list(items := list(node), dice)
         node[:] = items
     elif what == 1 and node is not root:
         node.tag = dice.choice(TAGS)
         said = f"tag {node.tag}"
     elif what == 2 and node.attrib:
-        name = dice.choice(list(node.attrib))
-        said = f"no {name}"
-        del node.attrib[name]
+        said = _damage_key(node.attrib, dice.choice(list(node.attrib)), dice)
+        node.attrib.update({k: "" for k, v in node.attrib.items() if v is None})
     elif what == 3:
         name = dice.choice(
             ["tests", "failures", "errors", "skipped", "flakes", "status"]
@@ -340,6 +360,35 @@ def _damage_xml(text: str, dice: random.Random) -> tuple[str, str]:
     return said, ElementTree.tostring(root, encoding="unicode")
 
 
+def _move_node(root: Any, nodes: list[Any], dice: random.Random) -> str:
+    """Move a comment, or any other element, to another level."""
+    parents = {child: node for node in root.iter() for child in node}
+    comments = [node for node in parents if not isinstance(node.tag, str)]
+    if not parents:
+        return "nothing"
+    moved = dice.choice(comments if comments and dice.random() < 0.8 else list(parents))
+    targets = [node for node in nodes if node not in set(moved.iter())]
+    target = dice.choice(targets)
+    if moved in comments and dice.random() < 0.5:
+        moved.text = re.sub(r"\d+", dice.choice("0127"), moved.text, count=1)
+    parents[moved].remove(moved)
+    target.insert(dice.randrange(len(target) + 1), moved)
+    return f"{moved.text if moved in comments else moved.tag} into {target.tag}"
+
+
+def _move_total(nodes: list[Any], dice: random.Random) -> str:
+    """Move one of the totals of a suite to another suite."""
+    suites = [node for node in nodes if node.tag in ("testsuite", "testsuites")]
+    totals = ("tests", "failures", "errors", "skipped", "flakes")
+    held = [(node, name) for node in suites for name in totals if name in node.attrib]
+    if not held:
+        return "nothing"
+    suite, name = dice.choice(held)
+    target = dice.choice(suites)
+    target.set(name, suite.attrib.pop(name))
+    return f"{name} from {suite.tag} to {target.tag}"
+
+
 def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
     """Change one value of a JSON file."""
     data = json.loads(text)
@@ -348,6 +397,11 @@ def _damage_json(text: str, dice: random.Random) -> tuple[str, str]:
     ]
     item, key = dice.choice(places)
     value, said = item[key], str(key)
+    if dice.random() < 0.3:
+        return _damage_key(item, key, dice), json.dumps(data)
+    if dice.random() < 0.1:
+        dice.choice(places)[0].setdefault(key, item.pop(key))
+        return f"{key} to another object", json.dumps(data)
     if isinstance(value, list) and value:
         said += f": {_damage_list(value, dice)}"
     elif isinstance(value, bool):

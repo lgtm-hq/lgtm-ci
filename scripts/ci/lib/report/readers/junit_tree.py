@@ -96,7 +96,8 @@ class Suite:
     properties: dict[str, str] = field(default_factory=dict)
     #: Failures written into the suite itself, outside a test case.
     loose: list[Result] = field(default_factory=list)
-    #: The totals and the duration that node:test writes as comments.
+    #: The totals and the duration that node:test writes as comments; all of a
+    #: file are kept at its root.
     comments: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -130,9 +131,10 @@ class _Builder:
     """Expat handlers that build the tree."""
 
     def __init__(self) -> None:
-        self.root: Suite | None = None
+        #: Holds the root suite, and the comments of all levels.
+        self.file = Suite({})
         self.names: list[str] = []
-        self.suites: list[Suite] = []
+        self.suites = [self.file]
         self.case: TestCase | None = None
         self.result: Result | None = None
         self.muted = 0
@@ -175,10 +177,7 @@ class _Builder:
         if parent is not None and parent not in SUITES:
             raise Unreadable("a test suite inside a test case")
         suite = Suite(attrs)
-        if self.suites:
-            self.suites[-1].items.append(suite)
-        else:
-            self.root = suite
+        self.suites[-1].items.append(suite)
         self.suites.append(suite)
 
     def text(self, data: str) -> None:
@@ -187,10 +186,12 @@ class _Builder:
             self.result.parts.append(data)
 
     def comment(self, data: str) -> None:
-        """Keep the totals that node:test writes as comments."""
+        """Keep the totals that node:test writes as comments, wherever they are."""
         match = _NODE_TOTAL.fullmatch(data)
-        if match and self.suites and self.case is None:
-            self.suites[-1].comments[match.group(1)] = match.group(2)
+        if match:
+            name, value = match.groups()
+            if self.file.comments.setdefault(name, value) != value:
+                raise Unreadable(f"{name} is there twice, with two numbers")
 
     def end(self, name: str) -> None:
         """Handle an element end."""
@@ -231,6 +232,6 @@ def parse(raw: bytes) -> Suite:
     parser.CharacterDataHandler = builder.text
     parser.CommentHandler = builder.comment
     xml.parse_strict(parser, raw)
-    if builder.root is None:
-        raise Unreadable("no test suite element")
-    return builder.root
+    root = builder.file.suites[0]  # a well-formed file has exactly one
+    root.comments = builder.file.comments
+    return root

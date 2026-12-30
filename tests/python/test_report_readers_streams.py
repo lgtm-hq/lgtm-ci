@@ -230,6 +230,7 @@ def _short(*events: str) -> str:
     return "\n".join(map(json.dumps, listed))
 
 
+PASS = '{"Action":"pass","Package":"p"}'
 #: A suite that says a test in it failed, and has none.
 SUITE = "  ---\n  type: 'suite'\n  failureType: 'subtestsFailed'\n  ...\n"
 BUILD = '{"Action":"build-fail","ImportPath":"b"}\n{"Action":"pass","Package":"p"}'
@@ -261,6 +262,22 @@ BUILD = '{"Action":"build-fail","ImportPath":"b"}\n{"Action":"pass","Package":"p
         ("go-json", _short("start", "start", "pass"), "p did not finish"),
         ("go-json", _short("run T", "fail T", "pass T", "pass"), "T ended twice"),
         ("go-json", _short("run T", "pass"), "T did not end"),
+        ("go-json", f'{PASS}\n{{"Action":"fail","Test":"T2"}}', "T2 has 'fail'"),
+        (
+            "go-json",
+            f'{PASS}\n{{"Action":"fail","Package":""}}',
+            "a package has 'fail'",
+        ),
+        (
+            "tap",
+            "not ok 1 - a\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 2\n",
+            "# fail=2 but the report holds 1",
+        ),
+        (
+            "tap",
+            "ok 1 - a # SKIP\n1..1\n# tests 1\n# suites 0\n# todo 0\n",
+            "# todo=0 but the report holds 1",
+        ),
     ],
 )
 def test_a_stream_that_hides_a_failure_is_open(

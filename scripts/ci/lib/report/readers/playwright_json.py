@@ -190,7 +190,13 @@ def _line(
 def _message(result: dict[str, Any]) -> str:
     """Return the first line of the first error of an attempt."""
     errors = objects(result, "errors") or [may(result, "error", dict) or {}]
-    text: str = first_words(may(errors[0], "message", str) or "")
+    return _said(errors[0])
+
+
+def _said(error: dict[str, Any]) -> str:
+    """Return the first line of an error, or of a thrown value that is none."""
+    said = may(error, "message", str) or may(error, "value", str) or ""
+    text: str = first_words(said)
     return text
 
 
@@ -205,7 +211,7 @@ def _reason(annotations: list[dict[str, Any]]) -> str | None:
 
 def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None:
     """Add what failed outside a test, such as a broken file or global set-up."""
-    texts = [first_words(may(error, "message", str) or "") for error in errors]
+    texts = [_said(error) for error in errors]
     if not found.cases and len(texts) == 1 and texts[0].startswith(NO_TESTS):
         found.nothing = texts[0]
         return

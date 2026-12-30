@@ -297,3 +297,11 @@ def test_a_file_that_is_not_all_there_is_refused_by_name() -> None:
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("pytest-teardown-skip.xml: tests=2")
     assert_that(tests.reason).contains("a pytest.skip() raised in fixture teardown")
+
+
+def test_a_skip_after_a_rerun_keeps_its_reason() -> None:
+    """The last attempt is the end of the test, with all it says."""
+    skip = '<skipped type="pytest.skip" message="no database"/>'
+    totals = {"tests": 1, "failures": 0, "errors": 0, "skipped": 1}
+    test = _read(_case("a"), _case("a", skip), **totals).tests.skipped.tests[0]
+    assert_that((test.reason, test.attempts)).is_equal_to(("no database", 2))

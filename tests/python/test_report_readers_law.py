@@ -111,6 +111,34 @@ def test_the_scanner_sees_failures(form: str, raw: str, expected: int) -> None:
             "<!-- pass 0 --><!-- fail 1 --><!-- cancelled 0 --></testsuites>",
             "fail and cancelled=1 but the report holds 0",
         ),
+        (
+            "junit",
+            '<testsuites><testsuite><testcase name="a"/><!-- fail 1 --></testsuite>'
+            "</testsuites>",
+            "the totals count a failed test that is not in the file",
+        ),
+        (
+            "junit",
+            '<testsuites><testcase name="a"><!-- cancelled 2 --></testcase>'
+            "</testsuites>",
+            "cancelled=2 but the report holds 0",
+        ),
+        (
+            "junit",
+            '<testsuite><testcase name="a"/></testsuite><!-- fail 1 -->',
+            "fail=1 but the report holds 0",
+        ),
+        (
+            "junit",
+            '<testsuites><testcase name="a"/><!-- skipped 1 --></testsuites>',
+            "skipped=1 but the report holds 0",
+        ),
+        (
+            "junit",
+            "<testsuites><!-- fail 0 --><testsuite><!-- fail 1 --></testsuite>"
+            "</testsuites>",
+            "fail is there twice, with two numbers",
+        ),
     ],
 )
 def test_a_hidden_failure_leaves_the_results_open(
