@@ -54,7 +54,7 @@ EOF
 		local first_line_is_version=false
 
 		while IFS= read -r line; do
-			((line_num++))
+			line_num=$((line_num + 1))
 			if [[ "$line" =~ ^##[[:space:]] ]]; then
 				if ((line_num == 1)); then
 					# First line is a version header - prepend new content

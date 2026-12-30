@@ -199,6 +199,101 @@ EOF
 	[[ "$nyc_args" == *"$outfile"* ]]
 }
 
+# Call merge_istanbul_files the way collect-coverage.sh does: as a plain
+# statement under errexit (#1199). An `if`, `&&` or `||` around the call would
+# switch errexit off inside the function and hide a statement that returns
+# non-zero.
+run_istanbul_merge_under_errexit() {
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	run bash -e -c '
+		source "$LIB_DIR/testing/coverage/merge.sh"
+		merge_istanbul_files "$@"
+		echo reached
+	' merge "$@"
+}
+
+# A stand-in nyc: `merge <dir> <out>` records the staging directory and the
+# files staged in it, then joins them into <out>.
+mock_nyc_merge() {
+	# shellcheck disable=SC2016 # expanded inside the mock
+	mock_command_multi "nyc" '
+		merge\ *)
+			printf "%s\n" "$2" >"$BATS_TEST_TMPDIR/staged-at"
+			ls "$2" >"$BATS_TEST_TMPDIR/staged-files"
+			cat "$2"/coverage-*.json >"$3"
+			;;
+		*) exit 91;;
+	'
+}
+
+# Assert the staging directory a stand-in recorded is gone. The recorded path
+# is used because BSD mktemp does not create it under TMPDIR.
+assert_staging_removed() {
+	local staged_at
+	staged_at=$(cat "${BATS_TEST_TMPDIR}/staged-at")
+	[[ -n "$staged_at" ]] || fail "no staging directory was recorded"
+	[[ ! -e "$staged_at" ]] || fail "staging directory was left behind: $staged_at"
+}
+
+@test "merge_istanbul_files: one per-file map reaches nyc under errexit (#1199)" {
+	mock_nyc_merge
+	install_fixture coverage/istanbul-final-statements.json "${BATS_TEST_TMPDIR}/first.json"
+
+	run_istanbul_merge_under_errexit "${BATS_TEST_TMPDIR}/out.json" "${BATS_TEST_TMPDIR}/first.json"
+	assert_success
+	assert_output "reached"
+	run cat "${BATS_TEST_TMPDIR}/staged-files"
+	assert_output "coverage-0.json"
+	run diff "${BATS_TEST_TMPDIR}/first.json" "${BATS_TEST_TMPDIR}/out.json"
+	assert_success
+	assert_staging_removed
+}
+
+@test "merge_istanbul_files: several per-file maps are staged apart and a missing one is skipped under errexit (#1199)" {
+	mock_nyc_merge
+	install_fixture coverage/istanbul-final-statements.json "${BATS_TEST_TMPDIR}/first.json"
+	install_fixture detect/istanbul-js.json "${BATS_TEST_TMPDIR}/second.json"
+
+	run_istanbul_merge_under_errexit "${BATS_TEST_TMPDIR}/out.json" \
+		"${BATS_TEST_TMPDIR}/first.json" "${BATS_TEST_TMPDIR}/missing.json" "${BATS_TEST_TMPDIR}/second.json"
+	assert_success
+	assert_output "reached"
+	run cat "${BATS_TEST_TMPDIR}/staged-files"
+	assert_output "$(printf 'coverage-0.json\ncoverage-1.json')"
+	assert_file_contains "${BATS_TEST_TMPDIR}/out.json" '"/src/a.js"'
+	assert_file_contains "${BATS_TEST_TMPDIR}/out.json" '"/src/app.js"'
+	assert_staging_removed
+}
+
+@test "merge_istanbul_files: a failed nyc returns its status and leaves no staging directory under errexit (#1199)" {
+	# shellcheck disable=SC2016 # expanded inside the mock
+	mock_command_multi "nyc" '
+		merge\ *) printf "%s\n" "$2" >"$BATS_TEST_TMPDIR/staged-at"; exit 42;;
+		*) exit 91;;
+	'
+	install_fixture coverage/istanbul-final-statements.json "${BATS_TEST_TMPDIR}/first.json"
+
+	run_istanbul_merge_under_errexit "${BATS_TEST_TMPDIR}/out.json" "${BATS_TEST_TMPDIR}/first.json"
+	assert_failure 42
+	refute_output --partial "reached"
+	assert_file_not_exists "${BATS_TEST_TMPDIR}/out.json"
+	assert_staging_removed
+}
+
+@test "merge_istanbul_files: a failed copy returns its status and leaves no staging directory under errexit (#1199)" {
+	mock_command_record "nyc" ""
+	install_fixture coverage/istanbul-final-statements.json "${BATS_TEST_TMPDIR}/first.json"
+	# shellcheck disable=SC2016 # expanded inside the mock
+	mock_command_multi "cp" '*) printf "%s\n" "${2%/*}" >"$BATS_TEST_TMPDIR/staged-at"; exit 37;;'
+
+	run_istanbul_merge_under_errexit "${BATS_TEST_TMPDIR}/out.json" "${BATS_TEST_TMPDIR}/first.json"
+	assert_failure 37
+	refute_output --partial "reached"
+	assert_file_not_exists "${BATS_TEST_TMPDIR}/out.json"
+	[[ ! -s "${BATS_TEST_TMPDIR}/mock_calls_nyc" ]] || fail "nyc ran after a failed copy"
+	assert_staging_removed
+}
+
 @test "merge_istanbul_files: single file fallback copies without nyc" {
 	local file1="${BATS_TEST_TMPDIR}/cov1.json"
 	local outfile="${BATS_TEST_TMPDIR}/merged.json"
