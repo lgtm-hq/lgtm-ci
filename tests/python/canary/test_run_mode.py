@@ -14,6 +14,8 @@ from assertpy import assert_that
 
 REPO = "example/repo"
 HEAD, NEWER = "a" * 40, "b" * 40
+BASE, MERGE_BASE = "c" * 40, "d" * 40
+CONTENTS = f"https://api.example/repos/{REPO}/contents/"
 FORCE, WAIVE = "needs-external-canary", "canary-informational"
 CANARY, DECIDE = "🐤 External Consumer Canary", "Decide canary run (42)"
 OLD, OWN = 77, 900
@@ -50,7 +52,14 @@ class GitHub:
         path = parts.path.removeprefix(f"repos/{REPO}/")
         if path == "pulls/42/files" and isinstance(self.files, list):
             end = int(query["page"]) * 100
-            return self.files[end - 100 : end]
+            return [
+                {
+                    "status": "modified",
+                    "contents_url": f"{CONTENTS}{item['filename']}?ref={self.head}",
+                }
+                | item
+                for item in self.files[end - 100 : end]
+            ]
         if path.endswith("/jobs"):
             return {"jobs": self.jobs[int(path.split("/")[-2])]}
         if path.endswith("/runs"):
@@ -71,6 +80,7 @@ class GitHub:
                 "state": self.state,
                 "changed_files": len(self.files or []),
                 "head": {"sha": self.head, "ref": self.ref},
+                "base": {"sha": BASE},
                 "labels": [{"name": name} for name in self.labels],
             },
             "pulls/42/files": self.files,
@@ -209,7 +219,12 @@ def test_replaced_commit_leaves_the_new_one_alone(
 
     The labels and files of that answer ask for no canary, and do not count.
     """
-    github = GitHub(files=[{"filename": "README.md"}], head=NEWER, runs={NEWER: runs})
+    github = GitHub(
+        files=[{"filename": "README.md"}],
+        head=NEWER,
+        runs={NEWER: runs},
+        jobs={OWN + 1: DECIDING},
+    )
 
     found = mode.decide(github, env(GITHUB_RUN_ATTEMPT=attempt))
 
@@ -350,6 +365,7 @@ def test_the_pull_request_is_read_after_the_wait(
         else:
             github.head = NEWER
             github.runs[NEWER] = {OWN + 1: "in_progress"}
+            github.jobs[OWN + 1] = DECIDING
 
     monkeypatch.setattr("time.sleep", sleep)
 
@@ -469,10 +485,12 @@ def test_wrong_or_ambiguous_pull_request_runs_in_full(
     assert_that(mode.decide(github, env())[0]).is_equal_to("full")
 
 
-@pytest.mark.parametrize(("reported", "listed"), [(2, 1), (0, 1), (2, 2)])
+@pytest.mark.parametrize(
+    ("reported", "listed"), [(2, 1), (0, 1), (2, 2), (1, 2), (None, 1)]
+)
 def test_inconsistent_file_list_runs_in_full(
     mode: ModuleType,
-    reported: int,
+    reported: int | None,
     listed: int,
 ) -> None:
     """A short, long or duplicate page cannot rule out a relevant path."""
@@ -481,10 +499,72 @@ def test_inconsistent_file_list_runs_in_full(
         """Let the PR and its file list disagree."""
         response = GitHub(files=[{"filename": "README.md"}] * listed)(url)
         if isinstance(response, dict):
-            response["changed_files"] = reported
+            if reported is None:
+                del response["changed_files"]
+            else:
+                response["changed_files"] = reported
         return response
 
     assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("associated", [(), (43, 42)])
+def test_numbered_decision_identifies_the_replacement(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+) -> None:
+    """GitHub can omit the PR or list every PR from one branch (#2148)."""
+    github = replacement(associated=associated, jobs=RUNNING)
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("skip")
+
+
+@pytest.mark.parametrize("associated", [(), (42,), (42, 43)])
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {"name": DECIDE, "status": "completed", "conclusion": "skipped"},
+        {
+            "name": "Decide canary run (43)",
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {"name": DECIDE, "status": "completed", "conclusion": "cancelled"},
+        {"name": DECIDE, "status": "completed", "conclusion": "failure"},
+        {"name": DECIDE, "status": "queued", "conclusion": None},
+    ],
+    ids=["skipped", "other-pr", "cancelled", "failed", "queued"],
+)
+def test_decision_must_run_for_this_pull_request(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+    decision: dict[str, str | None],
+) -> None:
+    """A fork or another PR cannot excuse a run on a possibly stale head."""
+    github = replacement(associated=associated, jobs=[decision])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("starts_after", [1, 8, 9])
+def test_queued_decision_gets_a_bounded_wait(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    starts_after: int,
+) -> None:
+    """The newer decision normally still waits for a runner; two minutes suffice."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Start the newer decision after some waits."""
+        started = len(waits) >= starts_after
+        queued = [{"name": DECIDE, "status": "queued", "conclusion": None}]
+        return replacement((42,), RUNNING if started else queued)(url)
+
+    expected = "skip" if starts_after < mode.NEWER_POLLS else "full"
+    assert_that(mode.decide(api, env())[0]).is_equal_to(expected)
+    assert_that(sum(waits)).is_less_than_or_equal_to(120)
 
 
 def test_failed_read_names_command_without_response(
@@ -508,8 +588,64 @@ def test_failed_read_names_command_without_response(
     )
 
 
-def test_missing_association_can_be_proved_by_decide_job(mode: ModuleType) -> None:
-    """GitHub can omit the linked PR even when its numbered job ran."""
-    github = replacement(associated=(), jobs=RUNNING)
+def test_ignored_label_cannot_replace_the_run(mode: ModuleType) -> None:
+    """A newer run linked to the right PR can be skipped entirely (#2148)."""
 
-    assert_that(mode.decide(github, env())[0]).is_equal_to("skip")
+    def api(url: str) -> Any:
+        """GitHub may still list the PR on an ignored label event."""
+        response = replacement((42,), [])(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["conclusion"] = "skipped"
+        return response
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("status", ["modified", "added", "renamed"])
+@pytest.mark.parametrize("ref", [NEWER, HEAD, "", None])
+def test_each_file_must_belong_to_the_head(
+    mode: ModuleType, status: str, ref: str | None
+) -> None:
+    """Even a complete second page can belong to a different commit."""
+    files = [{"filename": f"docs/{i}"} for i in range(100)]
+    last = {
+        "filename": "docs/final",
+        "status": status,
+        "contents_url": f"{CONTENTS}docs%2Ffinal?ref={ref}" if ref else ref,
+    }
+    github = GitHub(files=[*files, last])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to(
+        "skip" if ref == HEAD else "full"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ref", "deleted", "expected"),
+    [
+        (MERGE_BASE, "guide", "skip"),
+        (HEAD, "guide", "full"),
+        (MERGE_BASE, "other", "full"),
+    ],
+)
+def test_deletion_must_belong_to_this_comparison(
+    mode: ModuleType, ref: str, deleted: str, expected: str
+) -> None:
+    """Two revisions can remove different files from the same merge base."""
+    removed = {
+        "filename": "guide",
+        "status": "removed",
+        "contents_url": f"{CONTENTS}guide?ref={ref}",
+    }
+    github = GitHub(files=[removed])
+
+    def api(url: str) -> Any:
+        """A removal links to the common ancestor, which can predate the base tip."""
+        if url == f"repos/{REPO}/compare/{BASE}...{HEAD}?per_page=1":
+            return {
+                "merge_base_commit": {"sha": MERGE_BASE},
+                "files": [{"filename": deleted, "status": "removed"}],
+            }
+        return github(url)
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to(expected)
