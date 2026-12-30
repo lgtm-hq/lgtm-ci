@@ -1017,3 +1017,16 @@ ENFORCED_SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary
 		done
 	done
 }
+
+@test "generate-coverage-comment: tiny line coverage agrees with the gate" {
+	local report="$BATS_TEST_TMPDIR/coverage.json"
+	for body in '{"totals":{"percent_covered":1e-7,"num_branches":2,"covered_branches":1}}' \
+		'{"total":{"lines":{"pct":1e-7},"functions":{"pct":80},"branches":{"pct":70},"statements":{"pct":40}}}'; do
+		echo "$body" >"$report"
+		: >"$GITHUB_OUTPUT"
+		run env COVERAGE_FILE="$report" bash "$PROJECT_ROOT/scripts/ci/actions/generate-coverage-comment.sh"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^lines=0$"
+		assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🔴 0% |"
+	done
+}
