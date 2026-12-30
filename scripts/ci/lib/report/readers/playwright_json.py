@@ -25,6 +25,7 @@ from .gather import About, Found, Outcome, tool
 from .values import (
     Unreadable,
     agree,
+    count,
     first_words,
     inside,
     load,
@@ -33,9 +34,12 @@ from .values import (
     objects,
     timing,
     utc,
+    xml,
 )
 
 STATUSES = ("expected", "unexpected", "flaky", "skipped")
+#: How an attempt can end that is neither passed nor skipped.
+BROKEN = ("failed", "timedOut", "interrupted")
 NO_TESTS = "Error: No tests found"
 REASONS = ("skip", "fixme", "fail")
 
@@ -58,10 +62,14 @@ def read(raw: bytes, root: str | None = None) -> Found:
     places = _Places(config, root)
     seen: Counter[str] = Counter()
     for titles, spec in _specs(data):
-        for test in objects(spec, "tests"):
-            seen[_test(found, titles, spec, test, places)] += 1
+        verdicts = [
+            _test(found, titles, spec, test, places) for test in objects(spec, "tests")
+        ]
+        seen.update(verdicts)
+        if may(spec, "ok", bool) is False and "unexpected" not in verdicts:
+            found.missing(f"{spec.get('title')} is not ok, and no test of it failed")
     for status in STATUSES:
-        agree(f"stats.{status}", may(stats, status, int), seen[status])
+        agree(f"stats.{status}", count(stats, status), seen[status])
     _errors(found, objects(data, "errors"), places)
     version = may(config, "version", str)
     found.about.tool = tool("Playwright", version)
@@ -100,6 +108,8 @@ def _specs(data: dict[str, Any]) -> Iterator[tuple[tuple[str, ...], dict[str, An
     ]
     while waiting:
         titles, suite = waiting.pop()
+        if len(titles) > xml.MAX_DEPTH:
+            raise Unreadable(f"suites nested deeper than {xml.MAX_DEPTH}")
         for spec in objects(suite, "specs"):
             yield titles, spec
         waiting += [
@@ -147,6 +157,10 @@ def _test(
         reason=_reason(objects(test, "annotations")),
         attempts=len(results) if kind in (Outcome.FAILED, Outcome.FLAKY) else None,
     )
+    if kind in (Outcome.PASSED, Outcome.SKIPPED) and (
+        failures or any(need(r, "status", str) in BROKEN for r in results)
+    ):
+        found.missing(f"{title} is {status}, and an attempt of it failed")
     return status
 
 

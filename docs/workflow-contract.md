@@ -212,6 +212,8 @@ steps:
 
 ## [Readers of test results for the record (#2123)](contract/results-v2-readers.md)
 
+### [No failure is hidden](contract/results-v2-readers.md#no-failure-is-hidden)
+
 ### [When a test counts as retried](contract/results-v2-readers.md#when-a-test-counts-as-retried)
 
 ### [What is a failed test and what is an error](contract/results-v2-readers.md#what-is-a-failed-test-and-what-is-an-error)

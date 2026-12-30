@@ -37,12 +37,17 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from typing import Any
 
-from .junit_tree import FAILURES, SKIPPED, Suite, TestCase
+from .junit_tree import FAILED_AGAIN, FAILURES, PASSED_LATER, SKIPPED, Suite, TestCase
 from .places import is_file, outside
-from .values import Unreadable, number, xml
+from .values import Unreadable, agree, number, xml
 
 old: Any = import_module("junit_case")
-KINDS = {"failures": "failure", "errors": "error", "skipped": SKIPPED}
+KINDS = {
+    "failures": ("failure",),
+    "errors": ("error",),
+    "skipped": (SKIPPED,),
+    "flakes": PASSED_LATER,
+}
 
 
 @dataclass
@@ -89,8 +94,8 @@ def is_pair(before: TestCase, case: TestCase) -> bool:
 
 
 def failed(case: TestCase) -> bool:
-    """Tell whether a case has a failure or an error."""
-    return bool(case.of(*FAILURES))
+    """Tell whether a case has a failure or an error, of any attempt but a passed."""
+    return bool(case.of(*FAILURES, *FAILED_AGAIN))
 
 
 def is_package(case: TestCase) -> bool:
@@ -110,12 +115,12 @@ def is_outside(case: TestCase, suite: Suite) -> bool:
     return failed(case) and (named or names_file(case, suite))
 
 
-def _aside(suite: Suite, reading: Reading, kind: str = "") -> int:
+def _aside(suite: Suite, reading: Reading, *kinds: str) -> int:
     """Count the own cases of a suite, all or of one kind, that it does not count."""
     if not reading.outside_uncounted:
         return 0
     cases = [case for case in suite.cases if is_outside(case, suite)]
-    return sum(not kind or bool(case.of(kind)) for case in cases)
+    return sum(not kinds or bool(case.of(*kinds)) for case in cases)
 
 
 def check(root: Suite) -> Checked:
@@ -131,12 +136,40 @@ def check(root: Suite) -> Checked:
         Unreadable: When a total differs in no known way.
     """
     checked = _part(root)
+    _comments(root)
     missing = checked.unwritten
     if missing:
         written = sum(bool(c.of(SKIPPED)) for s in root.walk() for c in s.cases)
         if root.count("skipped") != written + missing:
             raise Unreadable(f"{missing} test(s) are counted and not in the report")
     return checked
+
+
+def _comments(root: Suite) -> None:
+    """Check the totals that node:test writes as comments.
+
+    Its XML turns a test with tests in it into a suite, so such a test is in the
+    totals and not in the file.
+    """
+    said = {}
+    for name, value in root.comments.items():
+        if name != "duration_ms":
+            if not value.isdigit() or len(value) > 9:
+                raise Unreadable(f"{name} is not a whole number of nine digits")
+            said[name] = int(value)
+    if not {"tests", "suites", "pass", "fail", "cancelled"} <= said.keys():
+        return
+    cases = [case for suite in root.walk() for case in suite.cases]
+    parents = sum(1 for _ in root.walk()) - 1 - said["suites"]
+    if parents < 0 or said["tests"] != len(cases) + parents:
+        agree("tests", said["tests"], len(cases) + max(parents, 0))
+    todo = [c for c in cases if any(r.attrs.get("type") == "todo" for r in c.results)]
+    broken = sum(map(failed, cases)) - sum(map(failed, todo))
+    if not broken <= said["fail"] + said["cancelled"] <= broken + parents:
+        agree("fail and cancelled", said["fail"] + said["cancelled"], broken)
+    held = sum(not case.results for case in cases)
+    if not held <= said["pass"] <= held + parents:
+        agree("pass", said["pass"], held)
 
 
 def _part(suite: Suite) -> Checked:
@@ -220,24 +253,25 @@ def _results(checked: Checked) -> None:
     for name, values in allowed.items():
         declared = suite.count(name)
         fits = declared is None or declared in values
-        if not fits and (name == "skipped" or not swapped):
+        if not fits and (name in ("skipped", "flakes") or not swapped):
             raise Unreadable(
                 f"{name}={declared} but the report holds {_sum(checked, name)} test"
-                f" case(s) with <{KINDS[name]}>"
+                f" case(s) with <{KINDS[name][0]}>"
             )
 
 
 def _sum(checked: Checked, name: str) -> int:
     """Return how many cases of one kind a suite and the suites in it hold."""
-    own = sum(bool(case.of(KINDS[name])) for case in checked.suite.cases)
-    return own + sum(item.totals[name] for item in checked.inner)
+    own = sum(bool(case.of(*KINDS[name])) for case in checked.suite.cases)
+    loose = sum(result.kind in KINDS[name] for result in checked.suite.loose)
+    return own + loose + sum(item.totals[name] for item in checked.inner)
 
 
 def _allowed(checked: Checked, name: str) -> set[int]:
     """Return the totals of one kind that real tools write for a suite."""
     found = _sum(checked, name)
     nested = sum(item.totals[name] for item in checked.inner)
-    elements = sum(len(case.of(KINDS[name])) for case in checked.suite.cases)
+    elements = sum(len(case.of(*KINDS[name])) for case in checked.suite.cases)
     # node:test counts a suite inside this one as one failure.
     suites = sum(bool(item.totals[name]) for item in checked.inner)
     allowed = {found, nested + elements, found - nested + suites}
@@ -245,8 +279,10 @@ def _allowed(checked: Checked, name: str) -> set[int]:
         # Mocha's xunit works its skipped tests out from its other totals.
         aside = _aside(checked.suite, checked.reading)
         return allowed | {found + checked.unwritten, found - aside}
+    if name == "flakes":
+        return {found}
     if name == "failures":
-        aside = _aside(checked.suite, checked.reading, KINDS[name])
+        aside = _aside(checked.suite, checked.reading, *KINDS[name])
         inner = sum(item.hidden for item in checked.inner)
         return allowed | {found - aside, found + inner}
     # gotestsum: a package that does not build is an error of the root.
@@ -277,8 +313,8 @@ def _known(case: TestCase) -> Any:
 def _by_element(suite: Suite) -> bool:
     """Tell whether every total is there and counts elements, as pytest's do."""
     return all(
-        suite.count(name) == sum(len(case.of(kind)) for case in suite.cases)
-        for name, kind in KINDS.items()
+        suite.count(name) == sum(len(case.of(*KINDS[name])) for case in suite.cases)
+        for name in ("failures", "errors", "skipped")
     )
 
 

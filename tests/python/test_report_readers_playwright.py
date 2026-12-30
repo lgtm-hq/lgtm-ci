@@ -104,3 +104,15 @@ def test_a_report_that_contradicts_itself_is_refused(
     tests = _playwright(change).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("made-up: ").contains(reason)
+
+
+def test_a_spec_that_is_not_ok_needs_a_failed_test() -> None:
+    """Else the test that failed is not in the file."""
+
+    def doubt(data: dict[str, Any]) -> None:
+        """Say that the spec of the passed test is not ok."""
+        data["suites"][0]["specs"][0]["ok"] = False
+
+    tests = _playwright(doubt).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).contains("adds is not ok, and no test of it failed")

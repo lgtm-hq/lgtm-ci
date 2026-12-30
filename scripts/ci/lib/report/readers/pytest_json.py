@@ -23,6 +23,7 @@ from ..declare import Clock
 from .gather import About, Found, Outcome, tool
 from .values import (
     agree,
+    count,
     epoch,
     first_words,
     inside,
@@ -42,6 +43,8 @@ OUTCOMES = {
     "xpassed": Outcome.PASSED_UNEXPECTEDLY,
 }
 STAGES = ("setup", "call", "teardown")
+#: How a stage of a test that did not fail can end; pytest has no other word.
+FINE = ("passed", "skipped", None)
 XFAILED = "_pytest.outcomes.XFailed: "
 MAX_LITERAL = 10_000
 
@@ -60,9 +63,9 @@ def read(raw: bytes, root: str | None = None) -> Found:
     summary = need(data, "summary", dict)
     tests = objects(data, "tests")
     seen = Counter(need(test, "outcome", str) for test in tests)
-    agree("summary.total", may(summary, "total", int), len(tests))
-    for outcome, count in seen.items():
-        agree(f"summary.{outcome}", may(summary, outcome, int) or 0, count)
+    agree("summary.total", count(summary, "total"), len(tests))
+    for outcome in {*seen, *OUTCOMES, "error", "rerun"}:
+        agree(f"summary.{outcome}", count(summary, outcome) or 0, seen[outcome])
     about = About(retries=True, exit_code=may(data, "exitcode", int))
     found = Found(about=about)
     places = _Places(base=may(data, "root", str) or "", root=root)
@@ -70,7 +73,9 @@ def read(raw: bytes, root: str | None = None) -> Found:
         _collector(found, collector, places)
     for test in tests:
         _Test(found, test, places).add()
-    found.gap = _not_run(summary, len(tests))
+    not_run = _not_run(summary, len(tests))
+    if not_run:
+        found.missing(not_run)
     seconds = may(data, "duration", Decimal)
     created = may(data, "created", Decimal)
     about.timing = timing(
@@ -85,8 +90,8 @@ def read(raw: bytes, root: str | None = None) -> Found:
 
 def _not_run(summary: dict[str, Any], ran: int) -> str:
     """Say how many collected tests did not run, as after an import error."""
-    collected: int = may(summary, "collected", int) or 0
-    collected -= may(summary, "deselected", int) or 0
+    collected = count(summary, "collected") or 0
+    collected -= count(summary, "deselected") or 0
     if collected <= ran:
         return ""
     return f"{collected - ran} of {collected} collected tests did not run"
@@ -137,12 +142,8 @@ class _Test:
         if self.outcome == "error":
             self.add_error()
             return
-        ends = [self._ended(name) for name in STAGES]
         if self.outcome == "rerun":
-            # Only the last attempt is in the file. It passed, or ended otherwise.
-            kinds = {"failed": Outcome.FAILED, "skipped": Outcome.SKIPPED}
-            other = [kinds[end] for end in ends if end in kinds]
-            self._add(other[0] if other else Outcome.FLAKY, "call")
+            self.add_rerun()
             return
         kind = OUTCOMES.get(self.outcome, Outcome.OTHER)
         told = [name for name in STAGES if self._ended(name) in ("failed", "skipped")]
@@ -157,6 +158,29 @@ class _Test:
             self._add(kind, stage, message=message, reason=reason)
         else:
             self._add(kind, stage, message=message)
+        if kind is not Outcome.FAILED:
+            # The file calls the test something else, and a stage failed all the same.
+            for name in STAGES:
+                if self._ended(name) not in FINE:
+                    self._outside(name, counted=False)
+
+    def add_rerun(self) -> None:
+        """Add a retried test. Only its last attempt is in the file.
+
+        It is flaky when that attempt passed. When a stage says something else,
+        or nothing, the file does not say how the test ended.
+        """
+        ends = {name: self._ended(name) for name in STAGES}
+        for end, kind in (("failed", Outcome.FAILED), ("skipped", Outcome.SKIPPED)):
+            for name in STAGES:
+                if ends[name] == end:
+                    self._add(kind, name, message=_message(self.stages[name]))
+                    return
+        if ends["call"] == "passed" and set(ends.values()) <= {"passed", None}:
+            self._add(Outcome.FLAKY, "call")
+            return
+        self._add(Outcome.OTHER, "call")
+        self.found.missing(f"the file does not say how {self.names['id']} ended")
 
     def add_error(self) -> None:
         """Add a test whose set-up or tear-down broke.
@@ -172,13 +196,17 @@ class _Test:
             name for name in ("setup", "teardown") if self._ended(name) == "failed"
         ]
         for name in broken or ([] if failed else ["setup"]):
-            self.found.outside(
-                counted=not failed,
-                id=self.names["id"],
-                message=_message(self.stages[name]),
-                **self._place(self.stages[name]),
-            )
+            self._outside(name, counted=not failed)
             failed = True
+
+    def _outside(self, stage: str, *, counted: bool) -> None:
+        """Add a stage that failed as an error outside a test."""
+        self.found.outside(
+            counted=counted,
+            id=self.names["id"],
+            message=_message(self.stages[stage]),
+            **self._place(self.stages[stage]),
+        )
 
     def _ended(self, stage: str) -> str | None:
         """Return the outcome of a stage."""
