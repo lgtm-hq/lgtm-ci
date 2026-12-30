@@ -195,13 +195,24 @@ Limitations:
 - **Request budget.** While a workflow run is in progress a poll costs one
   request, otherwise three plus one jobs listing per retried run (more when
   a list passes 100 entries). Placeholder reconciliation also fetches immutable
-  source and completed job logs once, caching them for the remaining polls. While
-  nothing changes the interval grows to 4x `poll-interval-seconds`.
-  `GITHUB_TOKEN` allows 1,000 requests per hour per repository, shared by
-  every workflow. At the default 60 s a gate waiting on workflows uses
-  about 15–60 requests an hour, one waiting on a status or another app's
-  check about 45–180 before retry lookups, so raise `poll-interval-seconds` where many PRs wait
-  at once. A rate-limited poll waits instead of failing.
+  source and completed job logs once, caching them for the remaining polls.
+  While a workflow run is pending the gate polls every `poll-interval-seconds`,
+  so it sees the end of the last run within one interval; while only checks or
+  statuses are pending, every two intervals. `GITHUB_TOKEN` allows 1,000
+  requests per hour per repository on github.com and 15,000 where an Enterprise
+  Cloud account owns it, shared by every workflow. Requests in any one hour at
+  the default 60 s, however long the gates wait and before retry lookups:
+
+  | Gates waiting at once | On a workflow run | On checks or statuses only | Fits github.com | Fits Enterprise Cloud |
+  | --------------------- | ----------------- | -------------------------- | --------------- | --------------------- |
+  | One                   | 60                | 30 × 3 = 90                | Yes             | Yes                   |
+  | Ten                   | 600               | 900                        | Yes             | Yes                   |
+  | Thirty                | 1,800             | 2,700                      | No              | Yes                   |
+
+  For thirty gates on github.com set `poll-interval-seconds: 360` (300 and 450
+  requests an hour), or use fewer tools that only set a status. A rate-limited
+  poll waits instead of failing.
+
 - **Jobs a cancelled run never started** (still waiting on `needs:`, so
   skipped or without a check run) are not compared against newer runs: if
   a newer run of the same file skips them too (say behind

@@ -71,9 +71,10 @@
 #     trigger on merge_group, a vacuous pass would merge unchecked.
 #
 # Request budget: while a workflow run is still in progress only the runs
-# list is fetched (one request per poll, more past 100 runs), and while that
-# pending set stays unchanged the interval grows by half up to 4x
-# POLL_INTERVAL; check runs and statuses are fetched once no run is pending.
+# list is fetched (one request per poll, more past 100 runs) and the pause is
+# POLL_INTERVAL, so the end of the last run is seen within one interval; check
+# runs and statuses are fetched once no run is pending (three requests), and
+# while one of those is pending the pause is twice POLL_INTERVAL.
 # A rate-limited poll (primary or secondary limit) waits instead of counting
 # as an API error, so a persistent rate limit runs into the timeout rather
 # than MAX_API_ERRORS.
@@ -526,20 +527,12 @@ quiet_fp=""
 last_eval='{"pending":[],"failed":[],"passed":[],"fingerprint":""}'
 last_report=""
 
-# Poll interval while workflow runs are pending: back to POLL_INTERVAL when
-# the pending set changes, else grows by half up to 4x POLL_INTERVAL.
-pending_interval="$POLL_INTERVAL"
-
 report_pending() {
 	local count="$1" report="$2" t="$3"
 	quiet_since=""
 	if [[ "$report" != "$last_report" ]]; then
 		echo "[$((t - start))s] waiting on ${count}: ${report}"
 		last_report="$report"
-		pending_interval="$POLL_INTERVAL"
-	else
-		pending_interval=$((pending_interval + pending_interval / 2))
-		((pending_interval <= POLL_INTERVAL * 4)) || pending_interval=$((POLL_INTERVAL * 4))
 	fi
 }
 
@@ -550,11 +543,11 @@ while :; do
 	if fetch_runs && runs_eval="$(evaluate_runs)"; then
 		if (($(jq '.pending | length' <<<"$runs_eval") > 0)); then
 			# Still running: skip the check-run and status requests this poll.
+			# One request, so the pause stays POLL_INTERVAL.
 			poll_ok=1
 			last_eval="$runs_eval"
 			report_pending "$(jq '.pending | length' <<<"$last_eval")" \
 				"$(jq -r '.pending | join("; ")' <<<"$last_eval")" "$(now)"
-			sleep_for="$pending_interval"
 		elif fetch_checks_and_statuses && eval_json="$(evaluate_snapshot)"; then
 			poll_ok=1
 			last_eval="$eval_json"
@@ -569,7 +562,8 @@ while :; do
 			t="$(now)"
 			if ((pending_count > 0)); then
 				report_pending "$pending_count" "$(jq -r '.pending | join("; ")' <<<"$eval_json")" "$t"
-				sleep_for="$pending_interval"
+				# Three requests a poll: half as often while this stays pending.
+				sleep_for=$((POLL_INTERVAL * 2))
 			elif [[ -z "$quiet_since" || "$fp" != "$quiet_fp" ]]; then
 				quiet_since="$t"
 				quiet_fp="$fp"
@@ -604,7 +598,7 @@ while :; do
 		fi
 	fi
 	# Poll once more right at the deadline rather than giving up a long
-	# (backed-off) sleep early; time out only when no time is left.
+	# (doubled) sleep early; time out only when no time is left.
 	t="$(now)"
 	remaining=$((deadline - t))
 	# Nothing pending at the deadline: move it once, so that a quiet period that
