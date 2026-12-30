@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: MIT
+"""What a workflow hands to the two report commands, read strictly (#2123).
+
+Every value comes from the environment, so no text of a caller reaches a shell.
+A value that makes no sense is the workflow's mistake: ``Misuse`` says which one
+and what to write instead. What a test tool wrote is never a reason for it.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from .declare import MAX_MEMBERS, SHORT, Group, Word
+from .model import Leg
+
+Kind = TypeVar("Kind", bound=Word)
+NUMBER = re.compile(r"0*([0-9]{1,3}(?:\.[0-9]{1,30})?)")
+NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+OWN_NAME = (
+    "Give each call in a run a name of its own, with the input artifact-prefix "
+    "where the workflow has one"
+)
+
+
+class Misuse(ValueError):
+    """The command was called wrongly; the message says how to do it right."""
+
+
+@dataclass(frozen=True)
+class Given:
+    """The environment of a command."""
+
+    env: Mapping[str, str]
+
+    def text(self, name: str) -> str:
+        """Return a value without blanks around it; empty when it is not set."""
+        return self.env.get(name, "").strip()
+
+    def need(self, name: str, about: str) -> str:
+        """Return a value the command cannot do without."""
+        value = self.text(name)
+        if not value:
+            raise Misuse(f"{name} is missing: {about}")
+        return value
+
+    def name(self, name: str) -> str | None:
+        """Return a short name or version, or None."""
+        value = " ".join(self.text(name).split())
+        if len(value) > SHORT:
+            raise Misuse(f"{name} is longer than {SHORT} characters")
+        return value or None
+
+    def pick(self, name: str, kind: type[Kind]) -> Kind | None:
+        """Return a word of a closed list, or None when it is not set."""
+        value = self.text(name)
+        if not value:
+            return None
+        if value not in list(kind):
+            raise Misuse(f"{name} must be one of {', '.join(kind)}, not {value[:40]!r}")
+        return kind(value)
+
+    def flag(self, name: str) -> bool:
+        """Return a choice of true or false; not set is false."""
+        value = self.text(name)
+        if value not in ("", "true", "false"):
+            raise Misuse(f"{name} must be true or false, not {value[:40]!r}")
+        return value == "true"
+
+    def whole(self, name: str, most: int, least: int = 0) -> int | None:
+        """Return a whole number, or None when it is not set."""
+        value = self.text(name)
+        if not value:
+            return None
+        if not re.fullmatch("[0-9]{1,18}", value) or not least <= int(value) <= most:
+            raise Misuse(f"{name} must be a whole number from {least} to {most}")
+        return int(value)
+
+    def percent(self, name: str) -> str | None:
+        """Return a percentage in plain digits, or None when it is not set."""
+        value = self.text(name)
+        match = NUMBER.fullmatch(value)
+        if value and (match is None or float(match[1]) > 100):
+            raise Misuse(f"{name} must be a number from 0 to 100, not {value[:40]!r}")
+        return match[1] if match else None
+
+    def lines(self, name: str) -> list[str]:
+        """Return the lines of a value that are not blank."""
+        return [line.strip() for line in self.text(name).splitlines() if line.strip()]
+
+    def columns(self, name: str, form: str) -> list[list[str]]:
+        """Return lines of three values with ``|`` between them."""
+        rows = [[part.strip() for part in line.split("|")] for line in self.lines(name)]
+        if any(len(row) != 3 for row in rows):
+            raise Misuse(f"{name}: each line must be {form}")
+        return rows
+
+    @property
+    def root(self) -> Path:
+        """Return the job's workspace."""
+        return Path(self.text("GITHUB_WORKSPACE") or ".").resolve()
+
+    def files(self, name: str) -> list[Path]:
+        """Return the files that paths or globs name, from the workspace."""
+        found: dict[Path, None] = {}
+        for line in self.lines(name):
+            path = self.root / line
+            names = (
+                [line]
+                if path.exists()
+                else sorted(glob.glob(line, root_dir=self.root, recursive=True))
+            )
+            found |= dict.fromkeys(self.root / item for item in names)
+        return list(found)
+
+    def shown(self, path: Path) -> str:
+        """Return a path in the workspace; of any other only the file's name."""
+        inside = path.is_relative_to(self.root)
+        return path.relative_to(self.root).as_posix() if inside else path.name
+
+    def call(self) -> str:
+        """Return the name of this call of a workflow, with its id when known.
+
+        The id is the ``job.check_run_id`` of one job every call has once, such as
+        the one that prepares the matrix. GitHub gives each its own, so two calls
+        differ even when nobody named them.
+        """
+        name = self.need("REPORT_CALL", f"the name of this call. {OWN_NAME}")
+        if not NAME.fullmatch(name):
+            raise Misuse("REPORT_CALL may hold letters, digits, '.', '_' and '-'")
+        number = self.whole("REPORT_CALL_ID", 10**18 - 1)
+        return name if number is None else f"{name}#{number}"
+
+    def jobs(self) -> Leg:
+        """Return the jobs this call has, as the place of its first one."""
+        call, shards = self.call(), self.whole("SHARD_TOTAL", MAX_MEMBERS, least=1)
+        key = self.name("MATRIX_KEY")
+        if shards and key:
+            raise Misuse("set SHARD_TOTAL or MATRIX_KEY, not both")
+        if shards:
+            members = tuple(str(number) for number in range(1, shards + 1))
+            group = Group.SHARDS
+        elif key:
+            members, group = _members(self.need("MATRIX_JSON", "the matrix"), key), (
+                Group.MATRIX
+            )
+        else:
+            return Leg(leg_id=call.partition("#")[0], group_name=call)
+        return Leg(
+            leg_id=members[0], key=key, group=group, group_name=call, members=members
+        )
+
+
+def _members(text: str, key: str) -> tuple[str, ...]:
+    """Return the value of the key in every job of a matrix.
+
+    The matrix is what ``fromJson`` gets in the workflow: ``include`` with one
+    entry for each job, the key with its values, or only the list of values.
+    """
+    try:
+        matrix: Any = json.loads(text, parse_float=str, parse_int=str)
+    except (ValueError, RecursionError) as error:
+        raise Misuse("MATRIX_JSON is not JSON") from error
+    if isinstance(matrix, dict):
+        include = matrix.get("include")
+        matrix = (
+            [item.get(key) if isinstance(item, dict) else None for item in include]
+            if isinstance(include, list)
+            else matrix.get(key)
+        )
+    usable = isinstance(matrix, list) and all(
+        isinstance(item, str) and 0 < len(item) <= SHORT for item in matrix
+    )
+    if not usable or not 0 < len(matrix) <= MAX_MEMBERS:
+        raise Misuse(f"MATRIX_JSON must give each job a text or number for {key!r}")
+    if len(set(matrix)) < len(matrix):
+        raise Misuse(
+            f"two jobs have the same {key!r}; choose a key that tells them apart"
+        )
+    return tuple(matrix)
