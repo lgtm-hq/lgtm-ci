@@ -16,6 +16,7 @@ import {
   readCatalogEntries,
   readDeprecations,
   readEgressPresets,
+  readServerGaps,
 } from "../src/lib/catalog-source.mjs";
 import { REPO_URL, TOKEN_BUDGETS, estimateTokens } from "../src/lib/contract.mjs";
 import { buildChannel, expectedChannel } from "../src/lib/provenance.mjs";
@@ -59,6 +60,22 @@ describe("catalog source", () => {
       expect(entry.title.length, entry.id).toBeGreaterThan(0);
       expect(entry.source).toMatch(/^\.github\//);
     }
+  });
+
+  it("says for every entry where it runs, and what a server lacks for each no", () => {
+    for (const entry of entries) {
+      const server = entry.platforms["enterprise-server"];
+      expect(Object.values(entry.platforms), entry.id).toHaveLength(3);
+      expect(entry.serverGaps.length > 0, entry.id).toBe(server === "no");
+    }
+    const build = entries.find((entry) => entry.id === "reusable-build-rust-binaries");
+    expect(build?.serverGaps.map((gap) => gap.name)).toEqual([
+      "actions/upload-artifact and actions/download-artifact v4 and later",
+      "artifact attestations",
+    ]);
+    expect(() => readServerGaps("reusable-all-checks-gate", "reusable-workflow")).toThrow(
+      /no Enterprise Server message/,
+    );
   });
 
   it("splits comma-separated egress-accepts markers", () => {

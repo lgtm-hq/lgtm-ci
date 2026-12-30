@@ -55,6 +55,10 @@ const catalog = defineCollection({
     reason: z.string(),
     replacement: z.string(),
     evidence: z.object({ fixture: z.string(), lastGreen: z.string(), run: z.string() }).nullable(),
+    platforms: z.record(z.string(), z.enum(["yes", "untested", "no"])),
+    serverGaps: z.array(
+      z.object({ name: z.string(), since: z.string().nullable(), source: z.string() }),
+    ),
     permissions: z.record(z.string(), z.string()),
     runners: z.array(z.string()),
     packageManagers: z.array(z.string()),
