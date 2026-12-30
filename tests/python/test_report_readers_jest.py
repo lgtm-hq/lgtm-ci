@@ -71,3 +71,9 @@ def test_a_report_that_contradicts_itself_is_refused(
     tests = _jest(change).tests
     assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
     assert_that(tests.reason).starts_with("made-up: ").contains(reason)
+
+
+def test_a_start_before_1970_is_no_time() -> None:
+    """The time between it and the end of a file would be made up."""
+    timing = _jest(lambda data: data.update(startTime=-5)).timing
+    assert_that(timing).is_none()

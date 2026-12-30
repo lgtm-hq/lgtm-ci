@@ -146,12 +146,11 @@ def go_broken(output: str) -> tuple[Place | None, str]:
 
 def go_log(text: str) -> list[tuple[Place | None, str]]:
     """Return what a Go test logged, each with its place; more lines may follow."""
-    found: list[tuple[Place | None, str]] = []
+    found: list[tuple[Place | None, list[str]]] = []
     for line in plain(text).splitlines():
         match = _GO_SAID.match(line)
         if match:
-            found.append(((match.group(1), int(match.group(2))), match.group(3)))
+            found.append(((match.group(1), int(match.group(2))), [match.group(3)]))
         elif found and line.strip() and not _GO_FRAME.match(line):
-            place, said = found[-1]
-            found[-1] = (place, f"{said}\n{line}")
-    return found
+            found[-1][1].append(line)
+    return [(place, "\n".join(lines)) for place, lines in found]

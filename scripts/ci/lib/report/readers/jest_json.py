@@ -6,6 +6,10 @@ messages of its failed attempts beside ``passed`` (Vitest). A test declared to
 fail is ``passed`` with ``failing: true`` in Jest; Vitest does not say so, and
 such a test stays passed.
 
+Jest counts files as suites, Vitest files and groups. Jest also counts the
+files with an error outside a test; one that has a failed test too does not name
+that error, so it is only counted here.
+
 The file does not name its tool or a version. It has no end time either: the
 duration runs from the start to the end of the last test file.
 """
@@ -20,7 +24,9 @@ from typing import Any
 from ..declare import Clock
 from .gather import Found, Outcome
 from .values import (
+    Unreadable,
     agree,
+    count,
     epoch,
     inside,
     load,
@@ -30,9 +36,12 @@ from .values import (
     plain,
     suite_words,
     timing,
+    xml,
 )
 
 SKIPPED = ("pending", "skipped", "disabled")
+#: How a file without a failure can end.
+FINE = ("passed", *SKIPPED, "todo", "focused", None)
 TOTALS = {
     "numPassedTests": ("passed",),
     "numFailedTests": ("failed",),
@@ -52,28 +61,63 @@ def read(raw: bytes, root: str | None = None) -> Found:
         What the file holds.
     """
     data = load(raw)
-    total = need(data, "numTotalTests", int)
+    need(data, "numTotalTests", int)
     need(data, "testResults", list)
     files = objects(data, "testResults")
     seen: Counter[str] = Counter()
     found = Found()
     for file in files:
         seen.update(_file(found, file, root))
-    agree("numTotalTests", total, sum(seen.values()))
+    agree("numTotalTests", count(data, "numTotalTests"), sum(seen.values()))
     for name, statuses in TOTALS.items():
-        agree(name, may(data, name, int), sum(seen[status] for status in statuses))
+        agree(name, count(data, name), sum(seen[status] for status in statuses))
+    _suites(found, data, files)
     if may(data, "wasInterrupted", bool):
-        found.gap = "the run was interrupted"
+        found.missing("the run was interrupted")
+    # Without a test there is nothing that could look complete.
+    if found.cases and may(data, "success", bool) is False and not seen["failed"]:
+        found.must_fail("the tool reports a failure that the file does not explain")
     start = may(data, "startTime", Decimal)
     ends = [may(file, "endTime", Decimal) for file in files]
     ends = [end for end in [may(data, "endTime", Decimal), *ends] if end is not None]
-    known = start is not None and bool(ends) and max(ends) >= start
+    known = start is not None and bool(ends) and max(ends) >= start > 0
     found.about.timing = timing(
         seconds=(max(ends) - start) / 1000 if known and start is not None else None,
         started=epoch(start),
         measures=Clock.WALL_CLOCK,
     )
     return found
+
+
+def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> None:
+    """Compare the totals of the suites with the files, and add unnamed errors."""
+    total, broken = count(data, "numTotalTestSuites"), count(
+        data, "numFailedTestSuites"
+    )
+    failed = sum(may(file, "status", str) == "failed" for file in files)
+    errors = count(data, "numRuntimeErrorTestSuites")
+    if errors is not None:  # Jest
+        agree("numTotalTestSuites", total, len(files))
+        agree("numFailedTestSuites", broken, failed)
+        named = len(found.errors)
+        if not named <= errors <= failed:
+            agree("numRuntimeErrorTestSuites", errors, named)
+        found.unnamed_errors = errors - named
+        return
+    groups = set()
+    for index, file in enumerate(files):
+        for test in objects(file, "assertionResults"):
+            titles = tuple(map(str, may(test, "ancestorTitles", list) or []))
+            if len(titles) > xml.MAX_DEPTH:
+                raise Unreadable(f"groups nested deeper than {xml.MAX_DEPTH}")
+            groups |= {(index, *titles[: depth + 1]) for depth in range(len(titles))}
+    # Two groups with one name look like one, so with groups there may be more.
+    if total is not None and (total < len(files) + len(groups) or not groups):
+        agree("numTotalTestSuites", total, len(files) + len(groups))
+    if broken is not None and (broken < failed or not groups):
+        agree("numFailedTestSuites", broken, failed)
+    if broken:
+        found.must_fail(f"{broken} suite(s) failed and none of them is in the file")
 
 
 def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
@@ -83,7 +127,7 @@ def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
     seen = Counter(need(test, "status", str) for test in tests)
     for test in tests:
         _test(found, test, path, root)
-    if may(file, "status", str) == "failed" and not seen["failed"]:
+    if may(file, "status", str) not in FINE and not seen["failed"]:
         # The file could not be loaded, or a hook outside a test failed.
         message = plain(may(file, "message", str) or "")
         found.outside(

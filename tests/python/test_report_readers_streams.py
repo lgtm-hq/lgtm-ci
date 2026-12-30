@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pytest
@@ -216,3 +217,97 @@ def test_one_very_long_line_does_not_stop_a_reader() -> None:
     for blob in ("a" * 1_000_000, "test file " * 50_000, "a." * 300_000):
         assert_that(places.spot(blob)).is_none()
         assert_that(places.without_place(f"({blob}")).is_length(len(blob) + 1)
+
+
+def _short(*events: str) -> str:
+    """Return events of the package p: an action, or an action and a test."""
+    listed = []
+    for event in events:
+        action, _, test = event.partition(" ")
+        listed.append(
+            {"Action": action, "Package": "p"} | ({"Test": test} if test else {})
+        )
+    return "\n".join(map(json.dumps, listed))
+
+
+#: A suite that says a test in it failed, and has none.
+SUITE = "  ---\n  type: 'suite'\n  failureType: 'subtestsFailed'\n  ...\n"
+BUILD = '{"Action":"build-fail","ImportPath":"b"}\n{"Action":"pass","Package":"p"}'
+
+
+@pytest.mark.parametrize(
+    ("form", "raw", "reason"),
+    [
+        (
+            "tap",
+            "1..1\nok 1 - a\n  ---\n  x: 1\nnot ok 2 - boom\nBail out! crash\n",
+            "the tests stopped early: crash",
+        ),
+        ("tap", "1..1\nok 1 - a\n    not ok 1 - sub\n", "1 inner test(s) have no test"),
+        (
+            "tap",
+            "    ok 1 - m\n        not ok 1 - d\nok 1 - t\n1..1\n",
+            "indented in a way no tool writes",
+        ),
+        ("tap", "    1..2\n    ok 1 - s\nok 1 - t\n1..1\n", "plan of 2 with 1"),
+        ("tap", "1..1\nok 1 a\n  not ok b\n", "a line that is no test says"),
+        ("tap", "ok 1 - a\n1..1\n# tests 1\n# fail 1\n", "# fail=1 but"),
+        ("tap", f"ok 1 - a\n1..1\n# tests {10**12}\n", "# tests is not a whole number"),
+        (
+            "tap",
+            "1..1\nok 1 - a\n  ---\n  not ok 2 - b\n  ...\n",
+            "details of a test say",
+        ),
+        ("go-json", _short("start", "start", "pass"), "p did not finish"),
+        ("go-json", _short("run T", "fail T", "pass T", "pass"), "T ended twice"),
+        ("go-json", _short("run T", "pass"), "T did not end"),
+    ],
+)
+def test_a_hidden_failure_leaves_the_results_open(
+    form: str, raw: str, reason: str
+) -> None:
+    """The result is partial or unreadable, and the reason says why."""
+    tests = samples.text(form, raw).tests
+    assert_that(str(tests.state)).is_in("partial", "unreadable")
+    assert_that(tests.reason).contains(reason)
+
+
+@pytest.mark.parametrize(
+    ("form", "raw", "failed", "errors"),
+    [
+        ("go-json", BUILD, 0, 1),
+        ("go-json", _short("run T", "fail T", "pass T", "pass"), 1, 0),
+        ("go-json", _short("start", "fail", "output"), 0, 1),
+        ("tap", f"not ok 1 - s\n{SUITE}1..1\n", 0, 1),
+    ],
+)
+def test_a_failure_in_an_unusual_place_is_named(
+    form: str, raw: str, failed: int, errors: int
+) -> None:
+    """It is a failed test or an error outside one, as the file has it."""
+    tests = samples.text(form, raw).tests
+    assert_that(tests.counts.failed if tests.counts else 0).is_equal_to(failed)
+    assert_that(tests.errors.number if tests.errors else 0).is_equal_to(errors)
+
+
+def test_what_mocha_says_about_a_failure_is_no_test() -> None:
+    """It is indented by two spaces and can say ``ok`` or ``not ok``."""
+    said = "  expected\n  ok\n  not ok\n"
+    tests = _tap(f"not ok 1 a\n{said}1..1\n# tests 1\n# pass 0\n# fail 1").tests
+    assert_that((str(tests.state), tests.counts.total)).is_equal_to(("counted", 1))
+
+
+def test_large_streams_take_time_in_line_with_their_size() -> None:
+    """No text is put together line by line, and nothing is read by recursion."""
+    many = 80_000
+    details = "  ---\n  error: |-\n" + "    x\n" * many + "  ...\n"
+    output = _short("start", "run T", *["output T"] * many, "fail T", "fail")
+    deep = "".join(f"{' ' * index}ok 1 a\n" for index in range(1500, -1, -1))
+    start = time.perf_counter()
+    for form, raw, state in (
+        ("tap", f"1..1\nnot ok 1 - a\n{details}", "counted"),
+        ("go-json", output, "counted"),
+        ("tap", f"{deep}1..1\n", "counted"),
+    ):
+        assert_that(str(samples.text(form, raw).tests.state)).is_equal_to(state)
+    assert_that(time.perf_counter() - start).is_less_than(10)

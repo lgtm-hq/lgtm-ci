@@ -29,7 +29,7 @@ JUNIT = FIXTURES / "junit"
 HOSTILE = JUNIT / "reader"
 #: Folders of tests/fixtures that need no verdict here: each has a truth written by
 #: hand and tests of its own (runners: test_runner_fixtures.py, #2123).
-OWN_TRUTH = ("runners",)
+OWN_TRUTH = ("runners", "report-readers")
 #: The reason of the hostile pytest fixture, as pytest wrote it.
 HOSTILE_REASON = " ".join(
     [

@@ -135,6 +135,20 @@ SAMPLES = {
         errors=1,
         named=(("one", 1), ("two", 1), ("adds", 3), (CALC[1][5:], 7), ("never", 13)),
     ),
+    "jest-hooks.json": truth(
+        said="Test Suites: 2 failed, 1 skipped, 1 passed; Tests: 1 failed, "
+        "1 skipped, 4 passed, 6 total; afterAll broke in both failed files",
+        passed=4,
+        failed=1,
+        skipped=1,
+        errors=2,
+        named=(("b", 1),),
+    ),
+    "jest-threshold.json": truth(
+        said="Tests: 1 passed, 1 total; coverage threshold for lines (100%) not met",
+        passed=1,
+    ),
+    "vitest-names.json": truth(said="Tests 3 passed (3)", passed=3),
     "jest.xml": truth(
         said="as jest.json; jest-junit writes neither the retry, nor test.failing, "
         "nor (by default) the suite that failed to run",
@@ -335,21 +349,18 @@ DIFFERENCES: dict[str, tuple[dict[str, int], str]] = {
         {"skipped": 0},
         "nextest does not write the tests it leaves out",
     ),
-    "nextest/no-tests/junit.xml": (
-        {"skipped": 0},
-        "nextest does not write the tests it leaves out",
-    ),
 }
-#: The line of a failure where the file has another one than the terminal.
-LINES = {
-    "node-test/failed/junit.xml": 14,  # the assertion; the terminal: the test
-    "node-test/failed/results.tap": 14,
-    "pytest/flaky/pytest-report.json": 13,  # the test; the failure is not in it
-    "pytest/flaky/junit.xml": None,
-    "jest/flaky/jest-report.json": None,  # Jest does not write the failure
-    "vitest/flaky/vitest-report.json": 12,  # the assertion; the truth: the test
-    # Swift Testing writes no place at all.
-    "swift-testing/failed/junit-swift-testing.xml": None,
+#: The lines a reader gives, in the order of the truth, where they are others. The
+#: truth has the line where a test begins when any file of the case has it. A reader
+#: has one file, and gives the line of the failure when that file has both.
+LINES: dict[str, tuple[int | None, ...]] = {
+    "bun-test/failed/junit.xml": (13,),
+    "node-test/failed/junit.xml": (14,),
+    "node-test/failed/results.tap": (14,),
+    "pytest/failed/junit.xml": (25, 10),
+    "pytest/failed/pytest-report.json": (25, 10),
+    "pytest/flaky/junit.xml": (None,),  # the file has no line at all
+    "swift-testing/failed/junit-swift-testing.xml": (None,),  # nor has this one
 }
 
 
