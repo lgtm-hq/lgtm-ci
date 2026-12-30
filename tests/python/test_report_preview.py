@@ -687,7 +687,7 @@ def action_preview(root: Path, variable: str | None = "true") -> str:
         | {
             "GITHUB_STEP_SUMMARY": str(root / "summary.md"),
             "PATH": os.environ["PATH"],
-            "SCRIPTS_DIR": context["env.SCRIPTS_DIR"],
+            "SCRIPTS_DIR": str(context["env.SCRIPTS_DIR"]),
         },
         capture_output=True,
         check=True,
