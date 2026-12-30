@@ -116,7 +116,10 @@ def test_a_text_keeps_everything_else(
 ) -> None:
     """Only folders the runner has are taken away, where a path begins."""
     both = {"given": tmp_path / "jobs" / "work", "real": tmp_path / "disk" / "work"}
-    words = {**both, "s": "s"}  # a longer name that begins like the runner's home
+    words: dict[str, object] = {
+        **both,
+        "s": "s",
+    }  # a longer name that begins like the runner's home
     assert_that(own.text(written.format(**words))).is_equal_to(shown.format(**words))
 
 
