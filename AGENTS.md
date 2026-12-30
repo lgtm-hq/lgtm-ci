@@ -45,9 +45,11 @@ uv sync --extra dev --extra test
   | Egress presets in workflows                                                     | `bash scripts/ci/egress/sync-workflow-presets.sh --check`          |
   | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`) | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |
+  | `schemas/results.v2.json`                                                       | `uv run python scripts/ci/lib/report/generate.py --check`          |
+  | `docs/internal/bash-audit.md`, a decision for each shell script                 | `uv run python scripts/ci/quality/render_bash_audit.py --check`    |
 
-  Drop `--check` to write (`render.py --write` for the catalog). The real result files
-  of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
+  Drop `--check` to write (`--write` for the catalog and the Bash audit). The real result
+  files of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
   [tests/fixtures/runners/README.md](tests/fixtures/runners/README.md).
 
 - **Validators** (each is a CI job in `.github/workflows/ci.yml` or runs in a test suite):
