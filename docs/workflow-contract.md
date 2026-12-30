@@ -304,6 +304,18 @@ steps:
 
 ## [Supplier tool pins and digests](contract/supplier-pins.md)
 
+## [The commands that write a record and a report (#2123)](contract/results-v2-commands.md)
+
+### [Variables of both](contract/results-v2-commands.md#variables-of-both)
+
+### [Variables of `write`](contract/results-v2-commands.md#variables-of-write)
+
+### [Variables of `report`](contract/results-v2-commands.md#variables-of-report)
+
+### [What comes from GitHub](contract/results-v2-commands.md#what-comes-from-github)
+
+### [Two calls in one run](contract/results-v2-commands.md#two-calls-in-one-run)
+
 ## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
 
 ### [What it holds](contract/results-v2.md#what-it-holds)

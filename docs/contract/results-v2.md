@@ -5,7 +5,8 @@
 Every job that runs tests or measures coverage will write one record:
 `results.v2.json`, beside today's `results.json` ([results.v1](results.md)). It
 holds everything a report may say, so that a report needs no second source.
-Nothing writes or reads it yet; that follows in later steps of #2123.
+[Two commands](results-v2-commands.md) write and read it. No workflow calls
+them yet; that follows in later steps of #2123.
 
 ## What it holds
 

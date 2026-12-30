@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: MIT
+"""How the two report commands treat bad files, bad records and wrong use (#2123)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import report_build
+import report_run as run
+from assertpy import assert_that
+
+PYTEST = run.samples.RUNNERS / "pytest"
+TWO = run.matrix(["a", "b"])
+READ = {"TESTS_FORMAT": "pytest-json", "TESTS_FILES": "report.json"}
+
+
+@pytest.fixture(name="workflow")
+def _workflow(tmp_path: Path) -> run.Workflow:
+    """Return a call of a workflow with a single job."""
+    return run.Workflow(tmp_path)
+
+
+@pytest.mark.parametrize("content", [b"", b"{", b"\xff\xfe", b"[]", b'{"tests": 1}'])
+def test_a_bad_file_is_a_result(workflow: run.Workflow, content: bytes) -> None:
+    """Both files are named with what is wrong, and the command ends well."""
+    (workflow.root / "report.json").write_bytes(content)
+    (workflow.root / "cov.json").write_bytes(content)
+    measured = {"COVERAGE": "true", "COVERAGE_FILES": "cov.json"}
+    record = workflow.write(**READ, **measured, COVERAGE_THRESHOLD="80")
+    assert_that(str(record.tests.state)).is_equal_to("unreadable")
+    assert_that(record.tests.reason).starts_with("report.json: ")
+    assert_that(record.coverage.reason).starts_with("cov.json: ")
+    assert_that(workflow.outputs()).contains_entry({"passed": "false"})
+
+
+def test_a_reader_that_breaks_is_a_result(
+    workflow: run.Workflow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error nobody thought of does not stop the job."""
+
+    def broken(*_: Any) -> None:
+        raise KeyError("/private/path")
+
+    monkeypatch.setattr(run.command.evidence, "read", broken)
+    (workflow.root / "report.json").write_text("{}")
+    reason = workflow.write(**READ).tests.reason
+    assert_that(reason).is_equal_to("report.json: the reader stopped with KeyError")
+
+
+def test_an_old_file_is_not_this_run(workflow: run.Workflow) -> None:
+    """A file from before the tests began is left over and never read."""
+    shutil.copy(PYTEST / "passed" / "pytest-report.json", workflow.root / "report.json")
+    os.utime(workflow.root / "report.json", (1000, 1000))
+    record = workflow.write(**READ, STARTED_AT="2000")
+    assert_that(str(record.tests.state)).is_equal_to("missing")
+    assert_that(record.tests.reason).contains("report.json is older than this run")
+
+
+def test_the_step_that_stopped_the_job_is_named(workflow: run.Workflow) -> None:
+    """The first failed step counts, and the report names it."""
+    steps = "before-tests | Set up | success\nbefore-tests | Install | failure\n"
+    steps += "tests | Run | skipped"
+    workflow.write(**READ, STEPS=steps, JOB_STATUS="failure")
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("The run did not finish", "no test ran", "Install")
+
+
+def test_flaky_tests_block_only_by_choice(workflow: run.Workflow) -> None:
+    """The gate and the record say the same."""
+    for choice, passed in (("pass", "true"), ("fail", "false"), ("", "true")):
+        workflow.write_case(PYTEST / "flaky", f"job{choice}", FLAKY_TESTS=choice)
+        assert_that(workflow.outputs()["passed"]).is_equal_to(passed)
+
+
+@pytest.mark.parametrize(
+    ("limits", "judged"),
+    [
+        ({"COVERAGE_THRESHOLD": "70"}, {"lines_and_branches": "met"}),
+        ({"COVERAGE_THRESHOLD": "70.01"}, {"lines_and_branches": "missed"}),
+        ({"COVERAGE_THRESHOLD_LINES": "75"}, {"lines": "met"}),
+        ({"COVERAGE_THRESHOLD": "0"}, {}),
+        ({"COVERAGE_THRESHOLD_BRANCHES": "0"}, {"branches": "met"}),
+        ({"COVERAGE_THRESHOLD_FUNCTIONS": "1"}, {"functions": "not-measured"}),
+    ],
+)
+def test_thresholds(
+    workflow: run.Workflow, limits: dict[str, str], judged: dict[str, str]
+) -> None:
+    """Lines are lines; the single threshold is for the tool's own figure."""
+    record = workflow.write_case(PYTEST / "failed", **limits)
+    found = {str(one.metric): str(one.verdict) for one in record.coverage.thresholds}
+    assert_that(found).is_equal_to(judged)
+
+
+def test_summary_and_v1(workflow: run.Workflow) -> None:
+    """The job summary is the report of this job; results.v1 lies where it was."""
+    names = {"SUMMARY_OUTPUT": "summary.md", "RESULTS_OUTPUT": "old/results.json"}
+    workflow.write_case(PYTEST / "passed", MATRIX_VALUE="b", **TWO, **names)
+    summary = (workflow.root / "summary.md").read_text("utf-8")
+    assert_that(summary).starts_with("## 🧪 Tests (b)")
+    old = json.loads((workflow.root / "old" / "results.json").read_text("utf-8"))
+    assert_that(old["status"]).is_equal_to("passed")
+    assert_that(workflow.outputs()["results-json"]).is_equal_to("old/results.json")
+
+
+WRONG: dict[str, tuple[dict[str, str], str]] = {
+    "no call": ({"REPORT_CALL": ""}, "artifact-prefix"),
+    "no job": (TWO, "MATRIX_VALUE is missing"),
+    "strange job": (TWO | {"MATRIX_VALUE": "c"}, "the jobs are a, b"),
+    "same job": (run.matrix(["a", "a"]) | {"MATRIX_VALUE": "a"}, "tells them apart"),
+    "matrix": (TWO | {"MATRIX_JSON": "{"}, "MATRIX_JSON is not JSON"),
+    "format": ({"TESTS_FORMAT": "xml"}, "TESTS_FORMAT must be one of"),
+    "nothing": ({"TESTS_FORMAT": ""}, "set TESTS_FORMAT, COVERAGE: true, or both"),
+    "threshold": ({"COVERAGE_THRESHOLD": "101", "COVERAGE": "true"}, "from 0 to 100"),
+    "choice": ({"FLAKY_TESTS": "maybe"}, "FLAKY_TESTS must be one of pass, fail"),
+    "steps": ({"STEPS": "Install failed"}, "STEPS: each line must be"),
+    "shard limit": (
+        {"SHARD_TOTAL": "2", "SHARD_INDEX": "1", "COVERAGE_THRESHOLD": "80"},
+        "give the thresholds to the job that reports all shards",
+    ),
+    "outside GitHub": ({"GITHUB_RUN_ID": ""}, "run this in GitHub Actions"),
+}
+
+
+@pytest.mark.parametrize("name", WRONG)
+def test_wrong_use_is_explained(
+    workflow: run.Workflow, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """The message says what to write; no record is left behind."""
+    given, said = WRONG[name]
+    code = workflow.run("write", **(READ | {"RESULTS_V2_OUTPUT": "r.json"} | given))
+    assert_that(code).is_equal_to(2)
+    assert_that(capsys.readouterr().out).starts_with("::error ").contains(said)
+    assert_that((workflow.root / "r.json").exists()).is_false()
+
+
+def _changed(path: Path, change: Callable[[dict[str, Any]], object]) -> None:
+    """Change a record on the way."""
+    value = json.loads(path.read_text("utf-8"))
+    change(value)
+    path.write_text(json.dumps(value))
+
+
+FOREIGN: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
+    "run": (lambda r: r["run"].update(id=41), "it is from another run"),
+    "server": (
+        lambda r: r["run"].update(server_url="https://evil.example"),
+        "it is from another run",
+    ),
+    "attempt": (lambda r: r["run"].update(attempt=2), "from a later attempt"),
+    "call": (lambda r: r["leg"].update(group_name="sample#8"), "artifact-prefix"),
+    "job": (lambda r: r["leg"].update(members=["b", "c"]), "for other jobs"),
+    "damaged": (lambda r: r.pop("tests"), "tests is missing"),
+}
+
+
+@pytest.mark.parametrize("name", FOREIGN)
+def test_a_record_that_is_not_ours_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """Its job has no report, and comment and log say why."""
+    workflow = run.Workflow(tmp_path, **TWO)
+    for job in ("a", "b"):
+        workflow.write_case(PYTEST / "passed", job, MATRIX_VALUE=job)
+    change, said = FOREIGN[name]
+    _changed(tmp_path / "records" / "b" / "results.v2.json", change)
+    report = workflow.report(JOB_RESULT="success")
+    assert_that(report).contains("No test report in 1 of 2", said)
+    assert_that(report).does_not_contain("evil")
+    assert_that(capsys.readouterr().out).contains("b/results.v2.json: ", said)
+
+
+def test_two_calls_with_one_name(tmp_path: Path) -> None:
+    """The id tells them apart, so neither shows the numbers of the other."""
+    first = run.Workflow(tmp_path)
+    first.write_case(PYTEST / "failed", REPORT_CALL_ID="8")
+    report = first.report(JOB_RESULT="success")
+    assert_that(report).contains("another call, named", "artifact-prefix")
+    assert_that(report).does_not_contain("1 test failed")
+
+
+def test_a_repeated_and_a_newer_record(tmp_path: Path) -> None:
+    """Two records of one attempt are both refused; a newer attempt replaces both."""
+    workflow = run.Workflow(tmp_path)
+    workflow.write_case(PYTEST / "failed", "one")
+    workflow.write_case(PYTEST / "passed", "two")
+    assert_that(workflow.report()).contains("two different records for 'sample'")
+    workflow.write_case(PYTEST / "passed", "three", GITHUB_RUN_ATTEMPT="2")
+    report = workflow.report(GITHUB_RUN_ATTEMPT="2", JOB_RESULT="success")
+    assert_that(report).contains("All tests passed").does_not_contain("two different")
+
+
+@pytest.mark.parametrize("result", ["skipped", "cancelled"])
+def test_a_job_that_never_ran(workflow: run.Workflow, result: str) -> None:
+    """Without a record GitHub's word is the result."""
+    assert_that(workflow.report(JOB_RESULT=result)).contains(f"The job was {result}")
+
+
+def test_each_job_can_have_its_own_result(tmp_path: Path) -> None:
+    """Where the workflow knows how each job ended, the row says it."""
+    workflow = run.Workflow(tmp_path, **TWO)
+    workflow.write_case(PYTEST / "passed", MATRIX_VALUE="a")
+    ended = json.dumps({"a": "success", "b": "cancelled"})
+    assert_that(workflow.report(JOB_RESULT=ended)).contains("⚠️ Cancelled")
+    unknown = workflow.run("report", JOB_RESULT='{"c": "success"}')
+    assert_that(unknown).is_equal_to(2)
+
+
+@pytest.mark.parametrize("python", report_build.pythons())
+def test_the_tooling_alone_is_enough(tmp_path: Path, python: str) -> None:
+    """A copy of scripts/ci under another name runs isolated, from any folder."""
+    ignored = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(run.ACTIONS.parent, tmp_path / "vendored/ci", ignore=ignored)
+    workflow = run.Workflow(tmp_path)
+    shutil.copy(PYTEST / "passed" / "pytest-report.json", tmp_path / "report.json")
+    script = tmp_path / "vendored/ci/actions/results_report.py"
+    env = workflow.env | READ | {"RESULTS_V2_OUTPUT": "records/results.v2.json"}
+    for name in ("write", "report"):
+        done = subprocess.run(
+            [python, "-I", str(script), name],
+            env=env,
+            cwd="/",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert_that((done.returncode, done.stderr)).is_equal_to((0, ""))
+        assert_that(done.stdout).does_not_contain(str(tmp_path))
+    assert_that((tmp_path / "comment.md").read_text("utf-8")).contains(
+        "All tests passed"
+    )

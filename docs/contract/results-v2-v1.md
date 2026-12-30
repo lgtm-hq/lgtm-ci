@@ -34,6 +34,8 @@ The verdict:
   code makes the status `failed`. Today it stays `passed` or `no-tests`.
 - **A broken report stays `error`.** Today a gate that fails later replaces it with
   `failed`. Neither passes.
+- **Tests that did not run**, as after an import error in pytest, make the status
+  `error`. Today it is `failed`. Neither passes.
 - **A coverage job without a coverage report** is an `error`. Today its script stops
   and writes no document.
 
@@ -51,6 +53,8 @@ The numbers:
 - **Nothing to measure.** Istanbul and Cobertura write 100 for 0 of 0, and v1 passes
   it on today. Now the figure is left out. Without a line figure, v1 has no
   coverage at all. LCOV and kcov keep their 0% of lines.
+- **No expected failures.** pytest's `xfailed` and `xpassed` are left out when they
+  are 0. Today they are written as 0. The outputs of the job are 0 in both.
 - **Tiny percentages.** coverage.py writes them with an exponent, which today's
   reader refuses as unreadable. v1 has plain digits.
 
