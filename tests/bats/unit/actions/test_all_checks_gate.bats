@@ -777,6 +777,203 @@ assert_cancellation_policy() {
 	assert_output --partial "while settling"
 }
 
+# limit_in_settle <poll at which the last status resolves (4 or later)> [state]
+# TIMEOUT_MINUTES=5 on the fake clock: polls at 1000, 1030, 1060, 1090 and 1120
+# (the limit); the extra time ends at 1240 and the job limit is 1300.
+limit_in_settle() {
+	unset TIMEOUT_SECONDS
+	export TIMEOUT_MINUTES=5
+	poll 1 statuses "$(status_ CodeRabbit pending)"
+	# Steady 30s polls: the pending set changes each time, so no back-off.
+	poll 2 statuses "$(status_ CodeRabbit pending)" "$(status_ Second pending)"
+	poll 3 statuses "$(status_ CodeRabbit pending)"
+	poll "$1" statuses "$(status_ CodeRabbit "${2:-success}")"
+}
+
+@test "all-checks-gate: a limit inside the quiet period finishes it and passes" {
+	limit_in_settle 4 # quiet from 1090, limit at 1120
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "[120s] time limit reached with nothing pending"
+	assert_output --partial "All 1 other check(s) passed"
+	# never shorter than settle-seconds: 1090 + 60
+	run cat "$CLOCK_FILE"
+	assert_output "1150"
+}
+
+@test "all-checks-gate: a quiet period that begins right at the limit is finished" {
+	limit_in_settle 5 # quiet from 1120
+
+	run bash "$SCRIPT"
+	assert_success
+	run cat "$CLOCK_FILE"
+	assert_output "1180"
+}
+
+@test "all-checks-gate: a long poll interval still polls at the end of the quiet period" {
+	unset TIMEOUT_SECONDS
+	export TIMEOUT_MINUTES=5 POLL_INTERVAL=500
+	poll 1 statuses "$(status_ CodeRabbit pending)"
+	poll 2 statuses "$(status_ CodeRabbit success)"
+
+	run bash "$SCRIPT"
+	assert_success
+	run cat "$CLOCK_FILE"
+	assert_output "1180"
+}
+
+@test "all-checks-gate: a failed check still fails after the extra time" {
+	limit_in_settle 4 failure
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "time limit reached with nothing pending"
+	assert_output --partial "status CodeRabbit: failure"
+	assert_output --partial "1 check(s) did not pass"
+}
+
+@test "all-checks-gate: a check that starts in the extra time and never finishes fails by name" {
+	limit_in_settle 4
+	poll 6 checks "$(check 12 'late / Report' in_progress null)"
+	poll 6 statuses "$(status_ CodeRabbit success)"
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Still pending"
+	assert_output --partial "check late / Report (in_progress)"
+	assert_output --partial "Timed out after 220s waiting for checks to finish"
+	run cat "$GITHUB_OUTPUT"
+	assert_output --partial "status=failed"
+	run cat "$CLOCK_FILE"
+	assert_output "1220"
+}
+
+@test "all-checks-gate: a check that finishes in the extra time gets a full quiet period" {
+	limit_in_settle 4
+	poll 6 checks "$(check 12 'late / Report' completed success)"
+	poll 6 statuses "$(status_ CodeRabbit success)"
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "All 2 other check(s) passed"
+	# changed at 1150, quiet until 1210
+	run cat "$CLOCK_FILE"
+	assert_output "1210"
+}
+
+@test "all-checks-gate: changes in the extra time cannot extend it again" {
+	limit_in_settle 4
+	local n
+	for n in 5 6 7 8 9 10 11 12; do
+		poll "$n" checks "$(check "$n" "late $n" completed success)"
+	done
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 220s while settling"
+	run cat "$CLOCK_FILE"
+	assert_output "1220"
+}
+
+@test "all-checks-gate: a check still pending at the limit gets no extra time" {
+	limit_in_settle 6
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 120s waiting for checks to finish"
+	refute_output --partial "time limit reached with nothing pending"
+	run cat "$CLOCK_FILE"
+	assert_output "1120"
+}
+
+@test "all-checks-gate: a settle period that does not fit the reserve fails at the limit" {
+	limit_in_settle 4
+	export SETTLE_SECONDS=200
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 120s while settling (nothing pending for under 200s)"
+	run cat "$CLOCK_FILE"
+	assert_output "1120"
+}
+
+@test "all-checks-gate: a job limit without a full reserve gets no extra time" {
+	unset TIMEOUT_SECONDS
+	export TIMEOUT_MINUTES=2
+	poll 1 statuses "$(status_ CodeRabbit pending)"
+	poll 2 statuses "$(status_ CodeRabbit success)"
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 60s while settling"
+}
+
+@test "all-checks-gate: a failed poll in the extra time is retried" {
+	limit_in_settle 4
+	mkdir -p "$FIXTURES/6" && touch "$FIXTURES/6/fail"
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "API poll failed (1/5)"
+	run cat "$CLOCK_FILE"
+	assert_output "1180"
+}
+
+@test "all-checks-gate: a rate limit in the extra time stops at its hard end and is named" {
+	limit_in_settle 4
+	mkdir -p "$FIXTURES/6" "$FIXTURES/7"
+	echo "gh: API rate limit exceeded (HTTP 403)" | tee "$FIXTURES/6/fail" >"$FIXTURES/7/fail"
+	echo "0 9000" >"$FIXTURES/rate_limit"
+
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "Timed out after 220s: the last API poll failed"
+	run cat "$CLOCK_FILE"
+	assert_output "1220"
+}
+
+# log_timeouts <seconds each call takes after the limit> — records
+# "<clock> <bound> <command>" for every bounded command.
+log_timeouts() {
+	export TIMEOUT_LOG="${BATS_TEST_TMPDIR}/timeouts" CALL_SECONDS="$1"
+	cat >"${BATS_TEST_TMPDIR}/bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+clock="$(cat "$CLOCK_FILE")"
+echo "$clock $1 $2" >>"$TIMEOUT_LOG"
+shift
+((clock <= 1120)) || echo $((clock + CALL_SECONDS)) >"$CLOCK_FILE"
+exec "$@"
+EOF
+}
+
+@test "all-checks-gate: API calls in the extra time are cut at its hard end" {
+	limit_in_settle 4
+	export GH_CMD_TIMEOUT=30
+	mkdir -p "$FIXTURES/6" "$FIXTURES/7"
+	touch "$FIXTURES/6/fail" "$FIXTURES/7/fail"
+	log_timeouts 25
+
+	run bash "$SCRIPT"
+	assert_failure
+	# The last call starts at 1235 and may take only the 5s left until 1240.
+	run tail -n 1 "$TIMEOUT_LOG"
+	assert_output "1235 5 gh"
+}
+
+@test "all-checks-gate: retry reconciliation in the extra time is cut at its hard end" {
+	limit_in_settle 4
+	poll 4 runs "$(run_ 1 CI .github/workflows/ci.yml completed success pull_request 2)"
+	poll 4 checks "$(check 22 'Test' completed success github-actions 1)"
+	poll 4 jobs "$(jq -cn --argjson job "$(job_ 22 Test 2 success)" '{total_count: 1, jobs: [$job]}')"
+	log_timeouts 0
+
+	run bash "$SCRIPT"
+	assert_success
+	run grep python3 "$TIMEOUT_LOG"
+	assert_output "1150 90 python3"
+}
+
 @test "all-checks-gate: times out and names what is still pending" {
 	poll 1 statuses "$(status_ CodeRabbit pending)"
 	export TIMEOUT_SECONDS=120

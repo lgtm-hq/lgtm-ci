@@ -154,7 +154,9 @@ name: Reusable All Checks Gate
       timeout-minutes:
         description: >-
           Job timeout in minutes; the wait gives up (and fails) three minutes
-          earlier so the log names what was still pending. Set above the longest
+          earlier so the log names what was still pending. With nothing pending
+          then, up to two of those minutes finish the quiet period if
+          settle-seconds fits. Set above the longest
           dependency path plus setup, queue and settle time; e.g. a 120-minute
           build needs a larger gate budget than the default 60 minutes
         required: false
