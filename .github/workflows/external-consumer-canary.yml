@@ -7,7 +7,8 @@
 # informational workflows there, waits with separate queue and execution budgets,
 # writes the table, cancels unfinished runs and deletes the ref once settled. The
 # fixture's main is never written. Shell logic lives in
-# scripts/ci/actions/external-canary.sh.
+# scripts/ci/actions/external-canary.sh. The longest workflows go first
+# (#2080, docs/contract/canary-timing.md).
 #
 # Re-dispatch a gate once after startup_failure, jobs-API-proven fixture
 # setup failure, or a failed step whose check-run annotation is a confirmed

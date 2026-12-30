@@ -84,6 +84,12 @@ steps:
 
 ## [External canary retries](contract/canary-retries.md)
 
+## [External canary timing](contract/canary-timing.md)
+
+### [Order](contract/canary-timing.md#order)
+
+### [Limits](contract/canary-timing.md#limits)
+
 ## [External verification](contract/external-verification.md)
 
 ### [The fixture](contract/external-verification.md#the-fixture)

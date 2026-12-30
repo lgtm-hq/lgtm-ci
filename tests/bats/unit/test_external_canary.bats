@@ -1950,6 +1950,42 @@ _two_sweep_refs() {
 	assert_output 1
 }
 
+@test "external-canary: sends unrecorded workflows first, then the longest recorded one" {
+	# rust-release-build has a longer record than python; the other two have none.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/rust-release-build.yml"
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/zz-new.yml"
+	{
+		run_row python.yml completed success 11
+		run_row rust-release-build.yml completed success 12
+		run_row verify-negative.yml completed failure 13
+		run_row zz-new.yml completed success 14
+	} >"$MOCK_RUNS_DIR/runs.1"
+	run bash "$SCRIPT" "$CANDIDATE"
+	run grep -oE '[a-z-]+\.yml/dispatches' "$MOCK_CALLS"
+	assert_line --index 0 'verify-negative.yml/dispatches'
+	assert_line --index 1 'zz-new.yml/dispatches'
+	assert_line --index 2 'rust-release-build.yml/dispatches'
+	assert_line --index 3 'python.yml/dispatches'
+	assert_equal "${#lines[@]}" 4
+	run jq -r '.branch, (.workflows | length)' "$CANARY_STATE_DIR/plan.json"
+	assert_output "$CANARY_TEST_BRANCH"$'\n4'
+}
+
+@test "external-canary: a broken order step stops the canary before it sends anything" {
+	{
+		run_row python.yml completed success 11
+		run_row verify-negative.yml completed failure 13
+	} >"$MOCK_RUNS_DIR/runs.1"
+	mkdir -p "$BATS_TEST_TMPDIR/no-python"
+	printf '#!/usr/bin/env bash\nexit 1\n' >"$BATS_TEST_TMPDIR/no-python/python3"
+	chmod +x "$BATS_TEST_TMPDIR/no-python/python3"
+	run env PATH="$BATS_TEST_TMPDIR/no-python:$PATH" bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'cannot order the fixture workflows'
+	run grep -c '/dispatches' "$MOCK_CALLS"
+	assert_output 0
+}
+
 @test "external-canary: rejects an invalid in-flight limit before creating a ref" {
 	run env CANARY_MAX_IN_FLIGHT=0 bash "$SCRIPT" "$CANDIDATE"
 	assert_failure
@@ -5069,8 +5105,11 @@ $gate}"
 # root $1), the arguments included. Each line must be `source "$VAR/<path>"`
 # (or `.`) where VAR is set in the same file from dirname of BASH_SOURCE;
 # print `unclassified <file>: <line>` and return 1 for any other form.
+# `python3 -I "$VAR/<path>"` with the same VAR is printed too, when that script
+# loads no other repository file (#2080).
 canary_source_closure() {
-	local root file dir line var rel target own status=0
+	local root file dir line var rel target own rest status=0
+	local own_python='python3 -I "\$([A-Za-z_][A-Za-z0-9_]*)/([A-Za-z0-9_./-]+\.py)"'
 	root="$(cd "$1" && pwd -P)" || return 1
 	shift
 	local -a queue=("$@")
@@ -5107,11 +5146,22 @@ canary_source_closure() {
 		# Other ways to run repository code are not followed, so they fail:
 		# eval, BASH_ENV, a shell or interpreter started on a file, jq -f, and
 		# exec of a command (exec {fd}... only moves a descriptor).
+		local other='(^|[;&|({`[:space:]])eval[[:space:]]|BASH_ENV|(^|[;&|({`[:space:]])(bash|sh|zsh|python3?|node|perl|ruby)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(["'\'']?\$|["'\'']?/|["'\'']?\./|["'\'']?\.\./|~|<\(|[A-Za-z0-9_.-]+/|[A-Za-z0-9_-]+\.(sh|py|bash|js|jq))|(^|[;&|({`[:space:]])jq[[:space:]](.*[[:space:]])?(-f|--from-file)[[:space:]]|(^|[;&|({`[:space:]])exec[[:space:]]+[^{[:space:]]'
 		while IFS= read -r line; do
+			if [[ "$line" =~ $own_python ]]; then
+				rest="${line/"${BASH_REMATCH[0]}"/}"
+				var="${BASH_REMATCH[1]}"
+				target="$(cd "$root/$dir/$(dirname "${BASH_REMATCH[2]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_REMATCH[2]}")"
+				if grep -qF "${var}"'="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' "$root/$file" &&
+					[[ "$target" == "$root"/* && -f "$target" ]] && ! grep -qE "$other" <<<"$rest" &&
+					! grep -qE 'sys\.path|importlib|runpy|subprocess|exec\(|eval\(' "$target"; then
+					printf '%s\n' "${target#"$root"/}"
+					continue
+				fi
+			fi
 			echo "unclassified ${file}: ${line}"
 			status=1
-		done < <(grep -vE '^[[:space:]]*#' "$root/$file" |
-			grep -E '(^|[;&|({`[:space:]])eval[[:space:]]|BASH_ENV|(^|[;&|({`[:space:]])(bash|sh|zsh|python3?|node|perl|ruby)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(["'\'']?\$|["'\'']?/|["'\'']?\./|["'\'']?\.\./|~|<\(|[A-Za-z0-9_.-]+/|[A-Za-z0-9_-]+\.(sh|py|bash|js|jq))|(^|[;&|({`[:space:]])jq[[:space:]](.*[[:space:]])?(-f|--from-file)[[:space:]]|(^|[;&|({`[:space:]])exec[[:space:]]+[^{[:space:]]' || true)
+		done < <(grep -vE '^[[:space:]]*#' "$root/$file" | grep -E "$other" || true)
 	done
 	return "$status"
 }
@@ -5127,7 +5177,8 @@ canary_source_closure() {
 	found="$output"
 	# The walker reaches the libraries the review named.
 	for file in scripts/ci/lib/annotation.sh scripts/ci/lib/log.sh scripts/ci/lib/github/output.sh scripts/ci/lib/cosign.sh \
-		scripts/ci/lib/infra-signatures.sh scripts/ci/canary/runs.sh scripts/ci/canary/prepare-gate.sh; do
+		scripts/ci/lib/infra-signatures.sh scripts/ci/canary/runs.sh scripts/ci/canary/prepare-gate.sh \
+		scripts/ci/canary/dispatch_order.py; do
 		grep -qxF "$file" <<<"$found"
 	done
 	watched="$(bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"')"
@@ -5150,6 +5201,14 @@ EOF
 	run canary_source_closure "$root" scripts/ci/actions/external-canary.sh
 	assert_success
 	assert_output $'scripts/ci/actions/external-canary.sh\nscripts/ci/new/helper.sh'
+	# A Python script of its own folder is followed, and must be watched too.
+	printf 'import json\n' >"$root/scripts/ci/new/order.py"
+	printf 'import importlib\n' >"$root/scripts/ci/new/loads.py"
+	printf '%s\n' 'x="$(echo a | python3 -I "$SCRIPT_DIR/../new/order.py" b)"' \
+		>>"$root/scripts/ci/actions/external-canary.sh"
+	run canary_source_closure "$root" scripts/ci/actions/external-canary.sh
+	assert_success
+	assert_line 'scripts/ci/new/order.py'
 	# scripts/ci/new/ is not watched.
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
 	refute_output --partial 'scripts/ci/new'
@@ -5170,6 +5229,11 @@ EOF
 		'eval "$(cat "$SCRIPT_DIR/../new/helper.sh")"' \
 		'BASH_ENV="$SCRIPT_DIR/../new/helper.sh" true' \
 		'python3 "$SCRIPT_DIR/../new/helper.py"' \
+		'python3 "$SCRIPT_DIR/../new/order.py"' \
+		'python3 -I "$SCRIPT_DIR/../new/missing.py"' \
+		'python3 -I "$SCRIPT_DIR/../new/loads.py"' \
+		'python3 -I "$OTHER_DIR/../new/order.py"' \
+		'python3 -I "$SCRIPT_DIR/../new/order.py"; bash "$SCRIPT_DIR/../new/helper.sh"' \
 		'jq -n -f "$SCRIPT_DIR/../new/helper.jq"' \
 		'jq -f "$SCRIPT_DIR/../new/helper.jq" "$response"' \
 		'jq --from-file "$SCRIPT_DIR/../new/helper.jq" "$response"' \

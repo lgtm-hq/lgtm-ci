@@ -141,8 +141,9 @@ expressions in `uses:`, the fixture cannot take the candidate as an input;
    verdict from its negative, and a negative whose probe is not dispatched
    is dispatched directly. A run that dispatches nothing at all (every
    workflow `not_applicable`) warns that nothing was exercised;
-5. admits workflows with a rolling limit of six dispatched workflows,
-   including queued ones (`CANARY_MAX_IN_FLIGHT`). A 1,500-second queue
+5. admits workflows, the longest first, with a rolling limit of ten dispatched
+   workflows, including queued ones (`CANARY_MAX_IN_FLIGHT`; order and limit:
+   [canary timing](canary-timing.md)). A 1,500-second queue
    budget (`CANARY_QUEUE_TIMEOUT_SECONDS`) starts before admission: workflows
    still awaiting admission, run discovery, or their first actual job start
    when it expires are `queued-timeout`, with an `inconclusive` verdict that

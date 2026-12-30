@@ -31,7 +31,8 @@
 #   4. dispatches every gate and informational fixture workflow that declares
 #      `workflow_dispatch` on that branch (manual ones only when asked); a
 #      negative-by-design workflow with a `<name>-probe.yml` companion is
-#      reached only through that probe (`via_probe`),
+#      reached only through that probe (`via_probe`). The longest go first
+#      (../canary/dispatch_order.py, #2080),
 #   5. polls the fixture's run list until each dispatched workflow has a
 #      completed run with separate queue and execution budgets; a gate that
 #      dies at startup, demonstrably in fixture setup, or in a step whose
@@ -98,7 +99,7 @@
 #   FIXTURE_BASE_BRANCH      default main (read only; never written)
 #   CANARY_TIMEOUT_SECONDS   execution bound from first job start, default 1500
 #   CANARY_QUEUE_TIMEOUT_SECONDS  admission/queue budget, default 1500 (blocking inconclusive for gates)
-#   CANARY_MAX_IN_FLIGHT     dispatched workflow limit (including queued), default 6
+#   CANARY_MAX_IN_FLIGHT     dispatched workflow limit (including queued), default 10
 #   CANARY_RETRY_INFRA       "true" (default) re-dispatches a gate once after
 #                            startup_failure, jobs-API-proven setup failure or
 #                            a failed step whose check-run annotation is a
@@ -137,7 +138,7 @@
 #                            (contract-tested against the workflow)
 #   CANARY_STATE_DIR         owned-ref journal shared with the always-run cleanup step
 #   CANARY_CLEANUP_POLL_SECONDS  cancellation settle interval, default 5
-#   CANARY_POLL_SECONDS      poll interval, default 30
+#   CANARY_POLL_SECONDS      poll interval, default 10
 #   CANARY_SINCE_SLACK_SECONDS  clock slack subtracted from the run-list
 #                            `created>=` filter, default 120
 #   CANARY_WRITE_RETRY_SECONDS  pause before the single retry of a failed write, default 10
@@ -175,11 +176,13 @@ CANARY_EXPECTED_GATES="${CANARY_EXPECTED_GATES:-actions-direct build-python-dire
 CANARY_INCLUDE_MANUAL="${CANARY_INCLUDE_MANUAL:-false}"
 [[ "$EVENT_NAME" == workflow_dispatch ]] || CANARY_INCLUDE_MANUAL=false
 CANARY_TIMEOUT_SECONDS="${CANARY_TIMEOUT_SECONDS:-1500}"
-CANARY_MAX_IN_FLIGHT="${CANARY_MAX_IN_FLIGHT:-6}"
+# The evidence for 10 and for the poll interval below is in
+# docs/contract/canary-timing.md (#2080).
+CANARY_MAX_IN_FLIGHT="${CANARY_MAX_IN_FLIGHT:-10}"
 CANARY_RETRY_INFRA="${CANARY_RETRY_INFRA:-true}"
 CANARY_QUEUE_TIMEOUT_SECONDS="${CANARY_QUEUE_TIMEOUT_SECONDS:-1500}"
 # A run normally has its jobs within seconds of creation, queued for a runner
-# if none is free. Ten 30-second polls with no job at all is far past that,
+# if none is free. Five minutes with no job at all is far past that,
 # and leaves at least 1,200s of the queue budget for a run dispatched at the
 # start (#1601).
 CANARY_REDISPATCH_AFTER_SECONDS="${CANARY_REDISPATCH_AFTER_SECONDS:-300}"
@@ -208,7 +211,7 @@ CANARY_SWEEP_CALL_TIMEOUT_SECONDS="${CANARY_SWEEP_CALL_TIMEOUT_SECONDS:-30}"
 CANARY_JOB_TIMEOUT_MINUTES="${CANARY_JOB_TIMEOUT_MINUTES:-55}"
 CANARY_STATE_DIR="${CANARY_STATE_DIR:-}"
 CANARY_CLEANUP_POLL_SECONDS="${CANARY_CLEANUP_POLL_SECONDS:-5}"
-CANARY_POLL_SECONDS="${CANARY_POLL_SECONDS:-30}"
+CANARY_POLL_SECONDS="${CANARY_POLL_SECONDS:-10}"
 CANARY_SINCE_SLACK_SECONDS="${CANARY_SINCE_SLACK_SECONDS:-120}"
 CANARY_WRITE_RETRY_SECONDS="${CANARY_WRITE_RETRY_SECONDS:-10}"
 CANARY_KEEP_BRANCH="${CANARY_KEEP_BRANCH:-false}"
@@ -1088,7 +1091,7 @@ main() {
 	# candidate (#1128), then split into dispatch targets and pre-filled rows.
 	local -a discovered=() to_dispatch=() extra_rows=() releases=()
 	local -A ref_state=() ref_paths=()
-	local file gate state paths negative probe key
+	local file gate state paths negative probe ordered
 	while IFS= read -r file; do
 		[[ -n "$file" ]] || continue
 		discovered+=("$file")
@@ -1101,8 +1104,7 @@ main() {
 	((${#discovered[@]})) || die "no fixture workflow declares workflow_dispatch"
 
 	for file in "${discovered[@]}"; do
-		state="${ref_state[$file]}"
-		paths="${ref_paths[$file]}"
+		state="${ref_state[$file]}" paths="${ref_paths[$file]}"
 		# A probe stands or falls with the negative it dispatches.
 		negative="${file%-probe.yml}.yml"
 		probe="${file%.yml}-probe.yml"
@@ -1124,6 +1126,8 @@ main() {
 			to_dispatch+=("$file")
 		fi
 	done
+	ordered="$(printf '%s\n' "${to_dispatch[@]}" | python3 -I "$SCRIPT_DIR/../canary/dispatch_order.py" "$CANARY_STATE_DIR/plan.json" "$CANARY_BRANCH")" || die "cannot order the fixture workflows; refusing to dispatch"
+	[[ -z "$ordered" ]] || mapfile -t to_dispatch <<<"$ordered"
 	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
 		for file in "${CANARY_RELEASE_FILES[@]}"; do
 			case "${ref_state[$file]:-}" in
@@ -1140,9 +1144,7 @@ main() {
 		_write_summary "> ⚠️ No fixture workflow was dispatched against this candidate (see the not_applicable rows); nothing was exercised."
 	fi
 	for gate in $CANARY_EXPECTED_GATES; do
-		key="${gate}.yml"
-		[[ -n "${ref_state[$key]:-}" ]] ||
-			extra_rows+=("$(printf '%s\tnot_dispatchable\t\t' "${gate}.yml")")
+		[[ -n "${ref_state["${gate}.yml"]:-}" ]] || extra_rows+=("$(printf '%s\tnot_dispatchable\t\t' "${gate}.yml")")
 	done
 
 	results="$(
