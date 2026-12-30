@@ -132,7 +132,11 @@ class Example:
         options = Options(
             title=self.title, comment_fields=self.fields, comment_extras=self.extras
         )
-        return render(line_up(self.records, self.ended), options, server=SITE)
+        return render(
+            line_up(self.records, self.ended),
+            options,
+            repository=f"{SITE}/example/project",
+        )
 
 
 def one(state: str, title: str, job: Job | None, *args: Any, **more: Any) -> Example:
@@ -335,7 +339,8 @@ workflow writes these reports yet; that is a later step of #2123.
 
 - **The coloured box says the result in words.** Red and green come only from the
   test tool or from a threshold you set. Blue means that nothing was judged.
-- **What was not measured is not shown.** There is no "n/a" and no invented 0.
+- **What was not measured is not shown.** There is no "n/a" and no invented 0. In a
+  table of several jobs the cell of a job without a report is empty.
 - **Percentages are cut to two decimals, never rounded up.** A bar has ten squares,
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.

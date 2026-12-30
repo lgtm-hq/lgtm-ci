@@ -10,7 +10,8 @@ workflow writes these reports yet; that is a later step of #2123.
 
 - **The coloured box says the result in words.** Red and green come only from the
   test tool or from a threshold you set. Blue means that nothing was judged.
-- **What was not measured is not shown.** There is no "n/a" and no invented 0.
+- **What was not measured is not shown.** There is no "n/a" and no invented 0. In a
+  table of several jobs the cell of a job without a report is empty.
 - **Percentages are cut to two decimals, never rounded up.** A bar has ten squares,
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.
@@ -534,9 +535,9 @@ Skipped: only on Windows (1)
 
 | Version | Result | ✅ Passed | ❌ Failed | ⏭️ Skipped | ⏱️ Duration | |
 | :-- | :-- | --: | --: | --: | --: | :-- |
-| **Python 3.12** | ❌ 1 test failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
-| **Python 3.13** | ❌ 1 test failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
-| **Python 3.14** | ❌ 1 test failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/3) |
+| **Python 3.12** | ❌ 1 failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
+| **Python 3.13** | ❌ 1 failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
+| **Python 3.14** | ❌ 1 failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/3) |
 
 ### ❌ Failed tests (1, on every version)
 
@@ -588,19 +589,16 @@ AssertionError: assert 90 == 89
 
 | Version | Result | ✅ Passed | ❌ Failed | ⏭️ Skipped | ⏱️ Duration | |
 | :-- | :-- | --: | --: | --: | --: | :-- |
-| **Python 3.12** | ✅ All tests passed · 1 test passed on a retry, which does not count as a failure here | 1210 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
-| **Python 3.13** | ❌ All tests passed, but line coverage 96.00% is below the threshold of 97% | 1211 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
-
-| Version | Result |
-| :-- | :-- |
-| **Python 3.14** | ⚠️ There is no test report · GitHub shows the job as failed |
+| **Python 3.12** | ✅ Passed · 1 on a retry | 1210 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
+| **Python 3.13** | ❌ Coverage too low | 1211 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
+| **Python 3.14** | ⚠️ No report · GitHub: failed | | | | | |
 
 ### 📈 Coverage
 
 | Version | Metric | Coverage | | Covered | Threshold |
 | :-- | :-- | --: | :-- | --: | :-- |
-| **Python 3.13** | **Lines** | **96.00%** | 🟥🟥🟥🟥🟥🟥🟥🟥🟥⬜ | 1273 / 1326 | ❌ missed (97%) |
-| **Python 3.13** | **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
+| **Python 3.13** | **Lines** | **96.00%** | 🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;🟥&#8288;⬜ | 1273 / 1326 | ❌ missed (97%) |
+| **Python 3.13** | **Branches** | **84.63%** | 🟦&#8288;🟦&#8288;🟦&#8288;🟦&#8288;🟦&#8288;🟦&#8288;🟦&#8288;🟦&#8288;⬜&#8288;⬜ | 303 / 358 | not set |
 
 ### 📋 Run details
 

@@ -18,9 +18,9 @@ from .markup import (
     cell_code,
     commit_link,
     fold,
+    inside,
     joined,
     link,
-    on_server,
     outside_link,
     rest,
     section,
@@ -31,8 +31,8 @@ from .markup import (
 from .measured import Tool
 from .model import Record
 from .results import Result
-from .show_tests import DURATIONS, NAME_LIMIT, counted, reasons, step_of
-from .view import EXTRAS, Room, View
+from .show_tests import DURATIONS, NAME_LIMIT, counted, reasons, step_of, stopped_at
+from .view import EXTRAS, MOST_LINKS, Entry, Room, View
 
 HEADLESS = {"label": ("", LEFT), "value": ("", LEFT)}
 STOPPED = ("not-finished", "cancelled", "timed-out")
@@ -50,7 +50,6 @@ ARTIFACTS = {
     "coverage": "📈 Coverage report",
     "files": "📦 Download all files",
 }
-MOST_LINKS = 10
 
 
 def details(view: View, result: Result) -> list[tuple[str, Safe]]:
@@ -80,7 +79,7 @@ def pairs(rows: Sequence[tuple[str, Safe]]) -> Safe:
 
 def _fields(view: View) -> list[tuple[str, Safe]]:
     """Return the caller's own fields and the notes about lines that are wrong."""
-    url = on_server(view.run.url if view.run else None, view.server)
+    url = inside(view.run.url if view.run else None, view.repository)
     parsed = comment_fields.parse(view.options.comment_fields)
     rows = []
     for head, body in comment_fields.rows(parsed, url):
@@ -117,7 +116,7 @@ def _origin(view: View) -> list[tuple[str, Safe]]:
 def _commit(view: View, commit: str) -> Safe:
     """Return a commit of the run with its link."""
     url = view.run.commit_url(commit) if view.run else None
-    return commit_link(commit, url, view.server)
+    return commit_link(commit, url, view.repository)
 
 
 def _tools(record: Record) -> list[Safe]:
@@ -165,7 +164,7 @@ def links(view: View, single: Safe = NOTHING) -> Safe:
         ).partition(" ")
         again = labels[label] = labels.get(label, 0) + 1
         own = f" ({text(name, NAME_LIMIT)})" if name and again > 1 else ""
-        found.append(Safe(f"{icon} {link(label, url, view.server)}{own}"))
+        found.append(Safe(f"{icon} {link(label, url, view.repository)}{own}"))
     return joined([*found, rest(MOST_LINKS, len(files), "file")])
 
 
@@ -178,29 +177,51 @@ def _files(record: Record) -> dict[tuple[str, str], str]:
     return files
 
 
-def rare(view: View, room: Room) -> list[Safe]:
-    """Return what few readers need: details, and where two sources differ."""
-    rows = [*_technical(view), *_unknown_extras(view)]
+def rare(view: View, room: Room, more: Sequence[str] = ()) -> list[Safe]:
+    """Return what few readers need: details, and where two sources differ.
+
+    Args:
+        view: The jobs of the report.
+        room: How much may be shown.
+        more: What is true of several jobs and found no room in the box.
+    """
     most = room.of("details")
+    rows = [("➕ **Also**", text(" · ".join(more)))] if more else []
+    rows += [*_technical(view), *_unknown_extras(view)]
     if view.several and most:
-        rows += _own_tools(view)
-    shown = pairs(rows[:most])
-    parts = [shown, rest(most, len(rows), "line")] if most else []
+        rows += _jobs(view, room)
+    parts = [pairs(rows[:most]), rest(most, len(rows), "line")] if most else []
     return [fold(Safe("🔎 Details"), joined(parts, "\n\n")), _differences(view, room)]
 
 
-def _own_tools(view: View) -> list[tuple[str, Safe]]:
-    """Return, for each job, the tools that not every job shares."""
+def _jobs(view: View, room: Room) -> list[tuple[str, Safe]]:
+    """Return, for each job, everything its row leaves out."""
     shared = _shared_tools(view)
     rows = []
-    for record in view.records:
-        name = (
-            text(view.label(record.leg.leg_id), NAME_LIMIT) if record.leg else NOTHING
-        )
-        # A job called "Python 3.12" says so already.
-        own = [tool for tool in _tools(record) if tool not in shared and tool != name]
-        rows.append((f"⚙️ {bold(name)}", joined(own)))
+    for entry in view.entries:
+        name = text(view.label(entry.name))
+        full = view.full(entry.name)
+        parts = [NOTHING if full == view.label(entry.name) else cell_code(full)]
+        if entry.record:
+            # A job called "Python 3.12" says so already.
+            tools = _tools(entry.record)
+            parts += [tool for tool in tools if tool not in shared and tool != name]
+        parts += _story(view, entry)
+        if entry.record:
+            parts.append(view.more_links(entry.record, room.links))
+        rows.append((f"⚙️ {bold(name)}", joined(parts)))
     return [row for row in rows if row[1]]
+
+
+def _story(view: View, entry: Entry) -> list[Safe]:
+    """Return the full result of a job that its row only hints at, and the reasons."""
+    parts = []
+    if not view.briefs[entry.name].whole:
+        parts.append(text(view.results[entry.name].headline))
+    if entry.record:
+        parts.append(stopped_at(entry.record))
+        parts += [Safe(f"{name}: {why}") for name, why in reasons(entry.record)]
+    return parts
 
 
 def _shared_tools(view: View) -> list[Safe]:
@@ -250,9 +271,7 @@ def _differences(view: View, room: Room) -> Safe:
         "source": ("Source", LEFT),
         "says": ("Says", LEFT),
     }
-    differing = [
-        (record, item) for record in view.records for item in record.disagreements
-    ]
+    differing = view.differing
     number = sum(len(item.claims) for _, item in differing)
     every = (
         (record, item, claim) for record, item in differing for claim in item.claims

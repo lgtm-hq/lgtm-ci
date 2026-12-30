@@ -46,7 +46,15 @@ def page(current: str) -> str:
     if not found:
         raise ValueError(f"{PAGE}: the markers of the result table are missing")
     rows: list[tuple[str, ...]] = [
-        ("State", "When", "Box", "Leading", "Beside another", "Among several jobs")
+        (
+            "State",
+            "When",
+            "Box",
+            "Leading",
+            "Beside another",
+            "Among several jobs",
+            "In a job's row",
+        )
     ]
     rows += [
         (
@@ -55,7 +63,8 @@ def page(current: str) -> str:
             f"{row.box} ({COLOURS[row.box]})" if row.box else "unchanged",
             row.headline or "not said",
             row.beside or "not said",
-            row.among.replace(" {where}", " …") or "not said",
+            row.among.box.replace(" {where}", " …") or "not said",
+            row.among.brief or "not said",
         )
         for row in table.ROWS
     ]

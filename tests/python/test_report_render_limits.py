@@ -209,7 +209,7 @@ def test_shortening_keeps_true_counts_and_the_worst_jobs() -> None:
     jobs = [sample.leg(name, names, sample.counted(1)) for name in names[:-1]]
     entries = view.line_up([*jobs, sample.leg(names[-1], names, sample.counted(1, 1))])
     report = render.render(entries, limit=2_500)
-    assert_that(report).contains("**job-059** | ❌ 1 test failed")
+    assert_that(report).contains("**job-059** | ❌ 1 failed")
     assert_that(report).contains("**and 35 more jobs**")
     assert_that(faults(report, 2_500)).is_empty()
 

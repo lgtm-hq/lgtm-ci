@@ -26,6 +26,8 @@ LEFT, RIGHT, CENTRE = ":--", "--:", ":-:"
 _SHORTCODE = re.compile(r":[a-z0-9_+-]+:")
 _KEYCAP = "\u20e3"
 ADDRESS_LIMIT = 200
+_REPOSITORY = re.compile(r"https://[^/]+/[\w.-]+/[\w.-]+/?")
+_UP = re.compile(r"/(?:\.|%2e){1,2}(?:[/?#]|$)", re.IGNORECASE)
 # What GitHub changes in a line although it holds no Markdown: a short name of an
 # emoji, a formula, a commit, and spaces it drops.
 _CHANGED = re.compile(
@@ -65,7 +67,7 @@ def block(value: str) -> Safe:
 
 def forget() -> None:
     """Drop the cleaned texts of a report that is written."""
-    for function in (text, summary_text, code, cell_code, block):
+    for function in (text, summary_text, code, cell_code, block, link):
         function.cache_clear()
 
 
@@ -84,30 +86,33 @@ def joined(parts: Sequence[Safe], between: str = " · ") -> Safe:
     return Safe(between.join(part for part in parts if part))
 
 
-def on_server(url: str | None, server: str) -> str:
-    """Return an address when it lies on the given server, else nothing.
+def inside(url: str | None, repository: str) -> str:
+    """Return an address when it lies in the given repository, else nothing.
 
     Args:
         url: An address from a record, which the tested code may have changed.
-        server: The server the report is posted on, such as https://github.com.
-            It comes from whoever posts, never from a record.
+        repository: The address of the repository the report is posted in, such as
+            https://github.com/owner/name. It comes from whoever posts, never from
+            a record.
     """
-    safe, base = comment_sanitize.url(url or ""), comment_sanitize.url(server)
-    if safe is None or base is None:
+    safe, base = comment_sanitize.url(url or ""), comment_sanitize.url(repository)
+    if safe is None or base is None or not _REPOSITORY.fullmatch(base):
         return ""
     base = base.rstrip("/").lower() + "/"
-    return safe if safe[: len(base)].lower() == base else ""
+    # A browser follows "..", also when it is encoded, and would leave again.
+    return safe if safe[: len(base)].lower() == base and not _UP.search(safe) else ""
 
 
-def link(label: str, url: str | None, server: str, *, cell: bool = False) -> Safe:
-    """Return a link into the server; any other address is shown and not linked.
+@lru_cache(maxsize=None)
+def link(label: str, url: str | None, repository: str, *, cell: bool = False) -> Safe:
+    """Return a link into the repository; another address is shown and not linked.
 
     A link to an issue, a pull request or a commit would leave a mention there, so
     an address from a record never links to one.
     """
     if not url:
         return NOTHING
-    safe = on_server(url, server)
+    safe = inside(url, repository)
     if safe and comment_sanitize.break_references(safe) == safe:
         return Safe(comment_sanitize.labelled_link(safe, label))
     shown = cell_code if cell else code
@@ -124,9 +129,9 @@ def outside_link(label: str, url: str) -> Safe:
     return Safe(comment_sanitize.labelled_link(safe, label))
 
 
-def commit_link(commit: str, url: str | None, server: str) -> Safe:
-    """Return a commit, linked when it lies on the server."""
-    short, safe = code(commit[:7]), on_server(url, server)
+def commit_link(commit: str, url: str | None, repository: str) -> Safe:
+    """Return a commit, linked when it lies in the repository."""
+    short, safe = code(commit[:7]), inside(url, repository)
     return Safe(comment_sanitize.labelled_link(safe, short)) if safe else short
 
 
@@ -143,30 +148,34 @@ def with_icon(label: str, icon: str) -> str:
 
 
 def tables(
-    columns: Mapping[str, tuple[str, str]], rows: Sequence[Mapping[str, Safe]]
+    columns: Mapping[str, tuple[str, str]],
+    rows: Sequence[Mapping[str, Safe]],
+    *,
+    one: bool = False,
 ) -> Safe:
-    """Return rows as a table without an empty cell.
-
-    A column that no row fills disappears. Rows that fill different columns
-    stand in tables of their own.
+    """Return rows as a table. A column that no row fills disappears.
 
     Args:
         columns: Heading and alignment of each column, in order.
         rows: The cells of each row; a cell that is absent or "" is empty.
+        one: Keep all rows in one table, with empty cells, as for the jobs of a
+            matrix. Else rows that fill different columns get tables of their own.
 
     Returns:
         The tables, or nothing when there is no row.
     """
     shapes: dict[tuple[str, ...], list[Mapping[str, Safe]]] = {}
+    filled = tuple(key for key in columns if any(row.get(key) for row in rows))
     for row in rows:
-        shapes.setdefault(tuple(key for key in columns if row.get(key)), []).append(row)
+        shape = filled if one else tuple(key for key in columns if row.get(key))
+        shapes.setdefault(shape, []).append(row)
     return Safe(
         "\n\n".join(
             "\n".join(
                 [
                     _line([columns[key][0] for key in shape]),
                     _line([columns[key][1] for key in shape]),
-                    *(_line([row[key] for key in shape]) for row in members),
+                    *(_line([row.get(key, "") for key in shape]) for row in members),
                 ]
             )
             for shape, members in shapes.items()
@@ -176,7 +185,7 @@ def tables(
 
 
 def _line(cells: Sequence[str]) -> str:
-    """Return one line of a table; only a heading can be empty."""
+    """Return one line of a table."""
     return "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
 
 
@@ -203,6 +212,19 @@ def rest(shown: int, number: int, noun: str, more: Safe = NOTHING) -> Safe:
     return joined([Safe(said), more])
 
 
+def middle(name: str, limit: int) -> str:
+    """Cut a long name in the middle, where names of a matrix differ the least."""
+    if len(name) <= limit:
+        return name
+    end = (limit - 1) // 2
+    return f"{name[: limit - 1 - end]}…{name[-end:]}"
+
+
 def squares(full: int, square: str) -> Safe:
     """Return a bar of ten squares."""
     return Safe(square * full + "⬜" * (SQUARES - full))
+
+
+def unbroken(bar: Safe) -> Safe:
+    """Keep a bar on one line where a table has little room (a word joiner)."""
+    return Safe("&#8288;".join(bar))

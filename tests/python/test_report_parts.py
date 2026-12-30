@@ -12,10 +12,12 @@ from assertpy import assert_that
 from report import declare, measured, model, show_coverage, show_tests, tested, view
 from report_rules import tables
 
+HOME = "https://ci.example.com/o/r"
+
 
 def shown(*records: Any, most: int = 10) -> str:
     """Return the results, the failures, the folded lists and the coverage."""
-    jobs = view.View(view.line_up(records), server="https://ci.example.com")
+    jobs = view.View(view.line_up(records), repository=HOME)
     room = view.Room(failed=most)
     parts = [
         show_tests.results(jobs, room),
@@ -95,11 +97,11 @@ def test_a_long_list_ends_with_a_true_count_and_a_link() -> None:
         counts=replace(tests.counts, failed=20),
         failed=replace(tests.failed, omitted=8),
     )
-    run = model.Run(id=7, attempt=1, job_url="https://ci.example.com/job/1")
+    run = model.Run(id=7, attempt=1, job_url="https://ci.example.com/o/r/job/1")
     report = shown(sample.record(tests, run=run), most=3)
     assert_that(report).contains("### ❌ Failed tests (20)").contains("<b>3. t2</b>")
     assert_that(report).does_not_contain("<b>4. t3</b>")
-    rest = "**and 17 more failed tests** · [job log](https://ci.example.com/job/1)"
+    rest = "**and 17 more failed tests** · [job log](https://ci.example.com/o/r/job/1)"
     assert_that(report).contains(rest)
 
 
@@ -176,3 +178,30 @@ def test_every_fold_is_closed_until_a_reader_opens_it() -> None:
     green = shown(sample.record(sample.flaky_rule(tests, "pass")))
     assert_that(red).contains(f"<details>\n{heading}")
     assert_that(green).contains(f"<details>\n{heading}")
+
+
+@pytest.mark.parametrize(
+    ("length", "row"),
+    [
+        (20, "| **{name}** | `{file}:7` |"),
+        (60, "| **{name}**<br>`{file}:7` |"),
+    ],
+)
+def test_a_long_name_has_its_place_below_it(length: int, row: str) -> None:
+    """GitHub cannot wrap either, and nobody should have to scroll a table."""
+    name, file = "t" * length, "f" * length
+    test = tested.Test(id="a", name=name, file=file, line=7)
+    listed = tested.Named(tests=(test,), omitted=0)
+    tests = replace(sample.counted(1, flaky=1), flaky=listed)
+    wanted = row.format(name=name, file=file)
+    assert_that(shown(sample.record(tests))).contains(wanted)
+
+
+def test_a_bar_stays_on_one_line_beside_the_names_of_jobs() -> None:
+    """A bar in two lines would read as less than it is."""
+    half = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    alone = shown(sample.record(coverage=half))
+    among = shown(sample.leg("1", ("1", "2"), coverage=half))
+    bar = "🟦" * 5 + "⬜" * 5
+    assert_that(alone).contains(f"| {bar} |")
+    assert_that(among).contains(f"| {'&#8288;'.join(bar)} |")

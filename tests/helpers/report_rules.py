@@ -25,7 +25,7 @@ ALERTS = {"CAUTION": "❌", "WARNING": "⚠️", "TIP": "✅", "NOTE": "ℹ️"}
 FENCE = re.compile(r"^(`{3,})[a-z]*\n.*?^\1$", re.MULTILINE | re.DOTALL)
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 LINK = re.compile(r"\[((?:`[^`]*`|[A-Za-z0-9.: ])+)\]\((https://[^\s()]+)\)")
-TAG = re.compile(r"</?(?:details|summary|b|code|sub)(?: open)?>")
+TAG = re.compile(r"</?(?:details|summary|b|br|code|sub)(?: open)?>")
 EMPTY = {"", "-", "–", "—", "n/a", "N/A", "None", "null"}
 
 
@@ -97,9 +97,11 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
         if len(row) != len(head):
             found.append(f"{len(row)} cells under {len(head)} headings: {row}")
             continue
-        found += [f"an empty cell in {row}" for cell in row if cell in EMPTY]
+        # In a table of several jobs a job may have nothing for a column.
+        free = {""} if head[1:2] in (["Result"], ["Metric"]) and all(row[:2]) else set()
+        found += [f"an empty cell in {row}" for cell in row if cell in EMPTY - free]
         cells = dict(zip(head, row, strict=True))
-        if "Covered" in cells:
+        if cells.get("Covered"):
             found += _coverage(cells)
         if "🧮 Total" in cells:
             names = list(cells)
@@ -113,12 +115,13 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
 def _coverage(cells: dict[str, str]) -> list[str]:
     """Work out percentage, bar and colour again."""
     covered, total = map(int, cells["Covered"].split(" / "))
+    bar = cells[""].replace("&#8288;", "")
     whole = covered * 10_000 // total
     found = []
     if cells["Coverage"] != f"**{whole // 100}.{whole % 100:02d}%**":
         found.append(f"{covered} of {total} is not {cells['Coverage']}")
-    full = [square for square in cells[""] if square in SQUARES]
-    if len(cells[""]) != 10 or len(full) * total > covered * 10:
+    full = [square for square in bar if square in SQUARES]
+    if len(bar) != 10 or len(full) * total > covered * 10:
         found.append(f"the bar says more than {covered} of {total}")
     if (len(full) + 1) * total <= covered * 10:
         found.append(f"the bar says less than {covered} of {total}")
@@ -179,5 +182,6 @@ def strange_numbers(report: str, records: Sequence[Any], jobs: int) -> list[str]
     known = {str(number) for number in range(1, jobs + 1)}
     for record in records:
         known |= numbers(record)
-    body = re.sub(r"\]\([^)]*\)", "]", prose(report)).partition("\n")[2]
+    seen = prose(report).replace("&#8288;", "").replace("&#8203;", "")
+    body = re.sub(r"\]\([^)]*\)", "]", seen).partition("\n")[2]
     return [number for number in re.findall(r"\d+", body) if number not in known]

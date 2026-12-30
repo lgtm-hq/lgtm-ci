@@ -211,16 +211,26 @@ class Case:
             "expected": number(counts.expected_failures or 0, "expected failure"),
             "surprising": number(surprising, "test"),
             "other": str(counts.other),
+            "broken": self._failures(short=True),
+            "low": (
+                "Coverage too low"
+                if Verdict.MISSED in self.verdicts
+                else "Coverage not measured"
+            ),
+            "done": "No test failed" if counts.other else "Passed",
+            "again": str(flaky),
+            "surprise": str(surprising),
         }
 
-    def _failures(self) -> str:
+    def _failures(self, *, short: bool = False) -> str:
         """Say what failed."""
         words = []
         if self.counts.failed:
-            words.append(f"{number(self.counts.failed, 'test')} failed")
+            failed = self.counts.failed
+            words.append(f"{failed if short else number(failed, 'test')} failed")
         if self.errors:
             words.append(f"{number(self.errors, 'error')} outside a test")
-        return ", ".join(words)
+        return (" · " if short else ", ").join(words)
 
     def _limits(self) -> str:
         """Name every threshold that is not met, with its value and limit."""

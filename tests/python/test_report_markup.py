@@ -33,6 +33,23 @@ def test_rows_that_fill_other_columns_get_their_own_table() -> None:
     assert_that(markup.tables(COLUMNS, rows)).is_equal_to(wanted)
 
 
+def test_the_rows_of_jobs_stay_in_one_table() -> None:
+    """An empty cell says that a job has nothing there: no 0 and no "n/a"."""
+    rows = [cells(a="1", c="0"), cells(a="2")]
+    wanted = "| A | C |\n| :-- | --: |\n| 1 | 0 |\n| 2 | |"
+    assert_that(markup.tables(COLUMNS, rows, one=True)).is_equal_to(wanted)
+
+
+def test_long_names_are_cut_in_the_middle_and_stay_apart() -> None:
+    """A matrix often differs only at the start or at the end."""
+    long = [f"ubuntu-24.04-with-everything-{n}-installed-chromium" for n in (1, 2)]
+    jobs = view.View(view.line_up([], dict.fromkeys(["short", *long], Job.SUCCESS)))
+    labels = [jobs.label(name) for name in ("short", *long)]
+    cut = "ubuntu-24.04-wit…talled-chromium"
+    assert_that(labels).is_equal_to(["short", cut, f"{cut} (2)"])
+    assert_that(len(cut)).is_equal_to(view.NAME_ROOM)
+
+
 @pytest.mark.parametrize(
     ("shown", "number", "words"),
     [

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """A record cannot send a reader anywhere else (#2123).
 
-The code under test may have changed the record. Links lead only to the server the
-report is posted on, which the poster names, or to a report the caller hosts.
+The code under test may have changed the record. Links lead only into the
+repository the report is posted in, which the poster names, or to a report the caller
+hosts.
 """
 
 from __future__ import annotations
@@ -16,12 +17,13 @@ from report import declare, model, render, view
 from report_rules import faults
 
 SERVER = "https://git.example.com"
+HOME = f"{SERVER}/o/r"
 
 
-def shown(*records: Any, server: str = SERVER, **options: Any) -> str:
-    """Return the report of records as posted on a server."""
+def shown(*records: Any, repository: str = HOME, **options: Any) -> str:
+    """Return the report of records as posted in a repository."""
     entries = view.line_up(records)
-    text: str = render.render(entries, view.Options(**options), server=server)
+    text: str = render.render(entries, view.Options(**options), repository=repository)
     return text
 
 
@@ -30,6 +32,15 @@ def shown(*records: Any, server: str = SERVER, **options: Any) -> str:
     [
         ("https://git.example.com/o/r/actions/runs/1/artifacts/2", True),
         ("https://GIT.example.com/o/r/actions/runs/1", True),
+        ("https://git.example.com/O/R/actions/runs/1", True),
+        ("https://git.example.com/o/r/a..b/...", True),
+        ("https://git.example.com/o/evil/actions/runs/1", False),
+        ("https://git.example.com/o/r-evil/actions/runs/1", False),
+        ("https://git.example.com/evil/r", False),
+        ("https://git.example.com/o/r/../../evil/x", False),
+        ("https://git.example.com/o/r/%2e%2E/.%2e/evil/x", False),
+        ("https://git.example.com/o/r/..", False),
+        ("https://git.example.com/o/r/..?a", False),
         ("https://git.example.com/o/r/issues/1", False),
         ("https://git.example.com/o/r/pull/1#issuecomment-1", False),
         ("https://git.example.com.evil.example/o/r", False),
@@ -40,7 +51,7 @@ def shown(*records: Any, server: str = SERVER, **options: Any) -> str:
         ("http://git.example.com/o/r", False),
     ],
 )
-def test_only_the_server_of_the_poster_is_linked(url: str, linked: bool) -> None:
+def test_only_the_repository_of_the_poster_is_linked(url: str, linked: bool) -> None:
     """Anything else is shown as it is, alone and in a table of jobs."""
     artifact = model.Artifact(kind="report", url=url)
     run = model.Run(id=1, attempt=1, job_url=url, server_url="https://evil.example")
@@ -52,10 +63,16 @@ def test_only_the_server_of_the_poster_is_linked(url: str, linked: bool) -> None
         assert_that(f"[{label}]({url})" in report).is_equal_to(linked)
         assert_that(f"{label}: `{url}`" in report).is_equal_to(not linked)
         assert_that(faults(report)).is_empty()
+    # Its row stays narrow; the details show the address.
+    row = next(line for line in among.splitlines() if line.startswith("| **1** |"))
+    assert_that("http" in row).is_equal_to(linked)
 
 
-@pytest.mark.parametrize("server", ["", "https://evil.example", "not a server"])
-def test_a_record_does_not_name_the_server_itself(server: str) -> None:
+@pytest.mark.parametrize(
+    "repository",
+    ["", SERVER, f"{SERVER}/o", f"{SERVER}/o/other", f"{HOME}/tree/main", "o/r"],
+)
+def test_a_record_does_not_name_the_repository_itself(repository: str) -> None:
     """Its own address counts for nothing, and neither does none."""
     run = model.Run(
         id=1,
@@ -65,7 +82,7 @@ def test_a_record_does_not_name_the_server_itself(server: str) -> None:
         head_commit=sample.COMMIT,
     )
     raw = "no colon"
-    report = shown(sample.record(run=run), server=server, comment_fields=raw)
+    report = shown(sample.record(run=run), repository=repository, comment_fields=raw)
     assert_that(report).contains("| `0123456` |").does_not_contain("](")
     linked = shown(sample.record(run=run), comment_fields=raw)
     assert_that(linked).contains(f"[`0123456`]({SERVER}/o/r/commit/{sample.COMMIT})")
@@ -91,9 +108,21 @@ def test_files_of_one_kind_are_told_apart() -> None:
     """The same address is one link; other files have their name beside it."""
     kinds = [("trace", "a", 1), ("trace", "b|", 2), ("trace", "c", 2), ("log", None, 3)]
     files = tuple(
-        model.Artifact(kind=kind, name=name, url=f"{SERVER}/{n}")
+        model.Artifact(kind=kind, name=name, url=f"{HOME}/{n}")
         for kind, name, n in kinds
     )
     assert_that(shown(sample.record(artifacts=files))).contains(
-        f"📦 [Trace]({SERVER}/1) · 📦 [Trace]({SERVER}/2) (b\\|) · 📦 [Log]({SERVER}/3)"
+        f"📦 [Trace]({HOME}/1) · 📦 [Trace]({HOME}/2) (b\\|) · 📦 [Log]({HOME}/3)"
     )
+
+
+def test_all_files_of_a_job_are_found_in_the_details() -> None:
+    """Its row has room for the log and two of them."""
+    files = tuple(model.Artifact(kind=f"k{n}", url=f"{HOME}/{n}") for n in range(12))
+    place = model.Leg(leg_id="1", group=declare.Group.MATRIX, members=("1", "2"))
+    run = model.Run(id=1, attempt=1, job_url=f"{HOME}/job")
+    report = shown(sample.record(leg=place, run=run, artifacts=files))
+    log = f"[log]({HOME}/job) · [k0]({HOME}/0) · [k1]({HOME}/1)"
+    assert_that(report).contains(f"{log} |\n")
+    assert_that(report).contains(f"⚙️ **1** {log} · [k2]({HOME}/2)")
+    assert_that(report).contains(f"[k8]({HOME}/8) · **and 3 more files**")

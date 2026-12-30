@@ -26,7 +26,8 @@ from .view import Entry, Options, Room, View
 LIMIT = 60_000  # bytes; the budget the publishers keep under GitHub's limit
 TITLE_LIMIT = 200
 FOOTER_LIMIT = 500
-MOST_FAILED = 500  # a comment has no room for more
+MOST_SAID = 4  # facts in the box for several jobs
+MOST_FAILED = 300  # a comment has no room for more
 ALERTS = {
     Box.FAILED: "CAUTION",
     Box.ATTENTION: "WARNING",
@@ -43,7 +44,7 @@ STEPS: tuple[tuple[str, str, int], ...] = (
     ("expected failures", "expected_failures", 0),
     ("tests expected to fail that passed", "unexpected_passes", 0),
     ("values that differ between two sources", "differences", 0),
-    ("details", "details", 0),
+    ("details", "details", 50),
     ("links to files of single jobs", "links", 1),
     ("tests that passed on a retry", "flaky", 0),
     ("failed tests", "failed", 50),
@@ -52,6 +53,7 @@ STEPS: tuple[tuple[str, str, int], ...] = (
     ("coverage", "coverage", 40),
     ("coverage", "coverage", 0),
     ("failed tests", "failed", 0),
+    ("details", "details", 0),
     ("results of single jobs", "jobs", 50),
     ("results of single jobs", "jobs", 25),
     ("results of single jobs", "jobs", 10),
@@ -64,7 +66,7 @@ def render(
     entries: Sequence[Entry],
     options: Options | None = None,
     overall: Job | None = None,
-    server: str = "",
+    repository: str = "",
     limit: int = LIMIT,
 ) -> str:
     """Return the report as Markdown.
@@ -73,9 +75,9 @@ def render(
         entries: One entry for each expected job, from ``view.line_up``.
         options: What the caller chose to show.
         overall: How all jobs ended together, when only that is known.
-        server: The server of the repository the report is posted in, such as
-            https://github.com. It comes from the environment of the job that posts.
-            Addresses of a record are linked only when they lie on it.
+        repository: The address of the repository the report is posted in, such as
+            https://github.com/owner/name. It comes from the environment of the job
+            that posts. Addresses of a record are linked only when they lie in it.
         limit: Most bytes the report may have.
 
     Returns:
@@ -85,7 +87,7 @@ def render(
     Raises:
         ValueError: When there is no entry.
     """
-    view = View(tuple(entries), overall, options or Options(), server)
+    view = View(tuple(entries), overall, options or Options(), repository)
     try:
         return _fitted(view, limit)
     finally:
@@ -137,17 +139,18 @@ def _compose(view: View, result: Result, room: Room) -> list[Safe]:
         *folded(view, room, first),
         coverage(view, room),
     ]
+    said = result.headline.split(" · ") if view.several else []
     about = details(view, result)
     single = pairs(about) if len(about) == 1 else NOTHING
     return [
         _title(view),
-        _box(result),
+        _box(result, MOST_SAID if view.several else None),
         *measured,
         NOTHING if single else headed(pairs(about), first=not any(measured)),
         links(view, single),
         *folded(view, room, [kind for kind in kinds if kind not in first]),
         skipped(view, room),
-        *rare(view, room),
+        *rare(view, room, said[MOST_SAID:]),
     ]
 
 
@@ -167,12 +170,14 @@ def _title(view: View) -> Safe:
     return Safe(f"## {text(with_icon(title, '🧪'), TITLE_LIMIT)}")
 
 
-def _box(result: Result) -> Safe:
-    """Return the coloured box; the first part of the result is bold."""
-    first, between, others = result.headline.partition(" · ")
-    line = bold(Safe(f"{ICONS[result.box]} {text(first)}"))
-    said = f"{line}{between}{text(others)}"
-    return Safe(f"> [!{ALERTS[result.box]}]\n> {said}")
+def _box(result: Result, most: int | None) -> Safe:
+    """Return the coloured box; the first part of the result is bold.
+
+    For several jobs it holds the first facts; the details have the others.
+    """
+    first, *others = result.headline.split(" · ")[:most]
+    parts = [bold(Safe(f"{ICONS[result.box]} {text(first)}")), *map(text, others)]
+    return Safe(f"> [!{ALERTS[result.box]}]\n> {joined(parts)}")
 
 
 def _footer(footer: str) -> Safe:

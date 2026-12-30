@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from . import figures, merge
 from .case import Case, Fact
@@ -57,6 +57,7 @@ FOLDS = {
 NAME_LIMIT = 200
 REASON_LIMIT = 500
 MOST_NAMES = 10
+PAGE_WIDTH = 860
 
 
 def results(view: View, room: Room) -> Safe:
@@ -66,9 +67,8 @@ def results(view: View, room: Room) -> Safe:
         row = _counts(record, alone=True) if record and counted(record) else {}
         return section("📊 Results", tables(_columns(view, CENTRE), [row]))
     entries = _strongest(view, room.jobs)
-    table = tables(
-        _columns(view, RIGHT), [_row(view, entry, room.links) for entry in entries]
-    )
+    rows = [_row(view, entry, room.links) for entry in entries]
+    table = tables(_columns(view, RIGHT), rows, one=True)
     left = rest(len(entries), len(view.entries), view.kind, view.log())
     return section("📊 Results", joined([table, left], "\n\n"))
 
@@ -88,7 +88,6 @@ def _columns(view: View, align: str) -> dict[str, tuple[str, str]]:
         "total": ("🧮 Total", align),
         "outside": ("💥 Errors outside a test", align),
         **{key: (label, align) for key, label in DURATIONS.values()},
-        "why": ("Reason", LEFT),
         "links": ("", LEFT),
     }
 
@@ -103,16 +102,15 @@ def _strongest(view: View, number: int) -> list[Entry]:
 
 
 def _row(view: View, entry: Entry, links: int) -> dict[str, Safe]:
-    """Return the row of one job; its result says what has no column of its own."""
-    result = view.results[entry.name]
+    """Return the row of one job: a few words, its counts and its log."""
+    icon = ICONS[view.results[entry.name].box]
     row = {
-        "name": bold(text(view.label(entry.name), NAME_LIMIT)),
-        "result": Safe(f"{ICONS[result.box]} {text(result.headline)}"),
+        "name": bold(text(view.label(entry.name))),
+        "result": Safe(f"{icon} {text(view.briefs[entry.name].words)}"),
     }
     if entry.record:
         row |= _counts(entry.record, alone=False)
-        why = [stopped_at(entry.record), *(why for _, why in reasons(entry.record))]
-        row |= {"why": joined(why), "links": view.job_links(entry.record, links)}
+        row["links"] = view.job_links(entry.record, links)
     return row
 
 
@@ -290,7 +288,7 @@ def blocks(view: View, kind: str) -> bool:
 
 def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) -> Safe:
     """Return tests as a table, with the jobs when they are not in all of them."""
-    columns: Mapping[str, tuple[str, str]] = {
+    columns = {
         "test": ("Test", LEFT),
         "where": ("Where", LEFT),
         "on": (f"{view.kind.capitalize()}s", LEFT),
@@ -299,12 +297,15 @@ def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) ->
         "attempts": ("Attempts", RIGHT),
     }
     spread = view.several and not all(everywhere(view, test) for test in found)
-    rows = []
+    rows: list[dict[str, Safe]] = []
+    names, places = [0], [0]
     for item in found:
         test, place = item.test, place_of(item.test)
         name = (test.name if isinstance(test, Test) and place else None) or ""
-        short = len(name) <= NAME_LIMIT and unchanged(name)
-        row = {"test": bold(text(name)) if name and short else cell_code(test.id)}
+        short = bool(name) and len(name) <= NAME_LIMIT and unchanged(name)
+        row = {"test": bold(text(name)) if short else cell_code(test.id)}
+        names.append(len(name if short else test.id))
+        places.append(len(place))
         if place:
             row["where"] = cell_code(place)
         if spread:
@@ -316,7 +317,22 @@ def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) ->
         if isinstance(test, Test) and test.attempts:
             row["attempts"] = Safe(str(test.attempts))
         rows.append(row)
+    others = len({key for row in rows for key in row} - {"test", "where"})
+    if not _fits(max(names), max(places), others):
+        columns["test"] = ("Test and place", LEFT)
+        for row in rows:
+            row["test"] = joined([row["test"], row.pop("where", NOTHING)], "<br>")
     return tables(columns, rows)
+
+
+def _fits(name: int, place: int, others: int) -> bool:
+    """Tell whether a name and its place fit side by side on GitHub's page.
+
+    Neither has a space, so GitHub cannot wrap them and the table would have to be
+    scrolled. The page is 860 pixels wide; a letter of a bold name takes about 9,
+    one of code 7.3, the edges of two cells 62 and another column at least 110.
+    """
+    return 9 * name + 7.3 * place + 62 + 110 * others <= PAGE_WIDTH
 
 
 def jobs_of(view: View, item: merge.Joined) -> Safe:

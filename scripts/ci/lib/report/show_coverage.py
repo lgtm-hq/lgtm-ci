@@ -17,6 +17,7 @@ from .markup import (
     squares,
     tables,
     text,
+    unbroken,
 )
 from .measured import Coverage, Metric, Threshold
 from .view import Room, View
@@ -32,6 +33,7 @@ def coverage(view: View, room: Room) -> Safe:
     for record in view.records:
         for row in _rows(record.coverage, judged=judged):
             if view.several and record.leg:
+                row["bar"] = unbroken(row["bar"])
                 row["name"] = bold(text(view.label(record.leg.leg_id)))
             rows.append(row)
     columns = {
@@ -44,7 +46,9 @@ def coverage(view: View, room: Room) -> Safe:
     }
     shown = rows[: room.coverage]
     left = rest(len(shown), len(rows), "figure", view.log())
-    return section("📈 Coverage", joined([tables(columns, shown), left], "\n\n"))
+    return section(
+        "📈 Coverage", joined([tables(columns, shown, one=view.several), left], "\n\n")
+    )
 
 
 def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:

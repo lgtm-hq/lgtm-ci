@@ -3,21 +3,25 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from . import merge
 from .declare import MAX_MEMBERS, Group
-from .markup import Safe, joined, link
-from .model import Record, Run
-from .results import Result, among, decide, kind_of
+from .markup import NOTHING, Safe, joined, link, middle, rest
+from .model import Disagreement, Record, Run
+from .results import Brief, Result, among, brief, decide, kind_of
 from .table import Fact, Job
 from .tested import Test, most
 
 SKIPPED = "skipped"
 EXTRAS = (SKIPPED,)
+MOST_LINKS = 10
 NO_REASON = "The tool gave no reason"
+DETAILS = MAX_MEMBERS * 2  # one line for each job, and more
+NAME_ROOM = 32  # characters of a job's name that a table has room for
 
 
 @dataclass(frozen=True)
@@ -56,11 +60,11 @@ class Room:
     failed: int = 10
     coverage: int = MAX_MEMBERS * 10
     jobs: int = MAX_MEMBERS * 2
-    links: int = 5
+    links: int = 3
 
     def of(self, part: str) -> int:
         """Return how many entries of a folded list are shown."""
-        return self.listed.get(part, most(part))
+        return self.listed.get(part, DETAILS if part == "details" else most(part))
 
 
 @dataclass(frozen=True)
@@ -101,8 +105,11 @@ class View:
     entries: tuple[Entry, ...]
     overall: Job | None = None
     options: Options = field(default_factory=Options)
-    server: str = ""
+    repository: str = ""
     _listed: dict[str, Listed] = field(default_factory=dict, compare=False, repr=False)
+    _files: dict[int, list[tuple[str, str]]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @cached_property
     def records(self) -> list[Record]:
@@ -129,6 +136,13 @@ class View:
         """Return the run; the jobs of a report share it."""
         return next((record.run for record in self.records if record.run), None)
 
+    @cached_property
+    def differing(self) -> list[tuple[Record, Disagreement]]:
+        """Return every value two sources of a job do not agree about."""
+        return [
+            (record, item) for record in self.records for item in record.disagreements
+        ]
+
     def listed(self, kind: str) -> Listed:
         """Return the tests of a kind, or the errors. Every count is made here."""
         if kind not in self._listed:
@@ -146,6 +160,11 @@ class View:
             least = max(len(found), *counts)
             self._listed[kind] = Listed(found, least, tuple(unnamed))
         return self._listed[kind]
+
+    @cached_property
+    def briefs(self) -> dict[str, Brief]:
+        """Return the result of each job in the few words of its row."""
+        return {entry.name: brief(entry, self.overall) for entry in self.entries}
 
     @cached_property
     def results(self) -> dict[str, Result]:
@@ -167,7 +186,23 @@ class View:
         first = keys.pop().lower().replace("_", "-").partition("-")[0]
         return runtime if first == runtime.lower().removesuffix(".js") else ""
 
+    @cached_property
+    def _labels(self) -> dict[str, str]:
+        """Return the name of each job as tables show it; no two are alike."""
+        labels: dict[str, str] = {}
+        seen: Counter[str] = Counter()
+        for entry in self.entries:
+            short = middle(self.full(entry.name), NAME_ROOM)
+            seen[short] += 1
+            again = f" ({seen[short]})" if seen[short] > 1 else ""
+            labels[entry.name] = short + again
+        return labels
+
     def label(self, name: str) -> str:
+        """Return a job's name for a table; the details have a long one in full."""
+        return self._labels.get(name) or middle(self.full(name), NAME_ROOM)
+
+    def full(self, name: str) -> str:
         """Return a job's name; a version gets the name of its runtime.
 
         "3.12" of the matrix key ``python-version`` is "Python 3.12", in the
@@ -182,19 +217,42 @@ class View:
         """Return the link to the job's log, else to the run."""
         job = self.alone.run if self.alone else None
         if job and job.job_url:
-            return link("job log", job.job_url, self.server)
-        return link("workflow run", self.run.url if self.run else None, self.server)
+            return link("job log", job.job_url, self.repository)
+        run = self.run.url if self.run else None
+        return link("workflow run", run, self.repository)
 
     def job_links(self, record: Record, number: int) -> Safe:
         """Return the first links of one job among several, its log before all."""
-        run = record.run
-        urls = {("log", run.job_url if run else None): None}
-        for item in record.artifacts:
-            if len(urls) >= number:
-                break
-            if item.url:
-                urls.setdefault((item.kind.replace("-", " "), item.url))
-        return joined([link(kind, url, self.server, cell=True) for kind, url in urls])
+        # An address that is not linked is long; the details show it.
+        links = self._links(record)[:number]
+        return joined([self._to(*one) for one in links if self._linked(*one)])
+
+    def more_links(self, record: Record, number: int) -> Safe:
+        """Return all links of a job when its row does not show them all."""
+        every = self._links(record)
+        if len(every) <= number and all(self._linked(*one) for one in every):
+            return NOTHING
+        found = [self._to(*one) for one in every[:MOST_LINKS]]
+        return joined([*found, rest(MOST_LINKS, len(every), "file")])
+
+    def _to(self, kind: str, url: str) -> Safe:
+        """Return a link to a file of a job, for a table."""
+        return link(kind, url, self.repository, cell=True)
+
+    def _linked(self, kind: str, url: str) -> bool:
+        """Tell whether an address is linked or only shown."""
+        return self._to(kind, url).startswith("[")
+
+    def _links(self, record: Record) -> list[tuple[str, str]]:
+        """Return kind and address of the log and of each file, each once."""
+        if id(record) not in self._files:
+            log = record.run.job_url if record.run else None
+            found = {("log", log): None} if log else {}
+            for item in record.artifacts:
+                if item.url:
+                    found[item.kind.replace("-", " "), item.url] = None
+            self._files[id(record)] = list(found)
+        return self._files[id(record)]
 
 
 def _number(record: Record, kind: str) -> int:

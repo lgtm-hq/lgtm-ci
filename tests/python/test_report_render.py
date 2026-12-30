@@ -26,7 +26,7 @@ from report_rules import faults, strange_numbers, tables
 
 APPROVED = sample.ROOT / "tests" / "fixtures" / "reports" / "approved"
 Options = view.Options
-GITHUB = "https://github.com"
+HOME = "https://github.com/example/project"
 
 
 def shown(*records: Any, overall: Job | None = None, **options: Any) -> str:
@@ -42,7 +42,8 @@ def lines(report: str) -> list[str]:
 
 # --- the approved examples ----------------------------------------------------
 
-FIRST, SECOND = (f"{file}::{name}" for file, name, _ in report_approved.FAILURES)
+FAILURES = report_approved.FAILURES
+FIRST, SECOND = (f"{file}::{name}" for file, name, _ in FAILURES)
 FOLD = ["<details>", "<summary>⏭️ Skipped tests (413)</summary>"]
 SHORT = (
     "assertpy.AssertionFailure: Expected <{'cb1e7283…'}> to be equal to "
@@ -73,34 +74,17 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
         ],
     ),
     2: ([], []),
-    # The result of a version is worded as it is alone; ids, messages and the
-    # commit are added.
+    # The place stands below the name: side by side they are wider than the page.
+    # Ids, messages and the commit are added.
     3: (
         [
-            f"| **Python {name}** | ❌ 2 failed | {passed} | 2 | {skipped} | {time} "
-            "| [log]() |"
-            for (name, (passed, skipped, _)), time in zip(
-                report_approved.VERSIONS.items(),
-                ["4 min 16 s", "6 min 12 s", "3 min 43 s", "4 min 42 s", "6 min 16 s"],
-                strict=True,
-            )
+            "| Test | Where |",
+            *(f"| **{name}** | `{file}:{line}` |" for file, name, line in FAILURES),
         ],
         [
-            *(
-                f"| **Python {name}** | ❌ 2 tests failed | {passed} | 2 | {skipped} "
-                f"| {time} | [log]() |"
-                for (name, (passed, skipped, _)), time in zip(
-                    report_approved.VERSIONS.items(),
-                    [
-                        "4 min 16 s",
-                        "6 min 12 s",
-                        "3 min 43 s",
-                        "4 min 42 s",
-                        "6 min 16 s",
-                    ],
-                    strict=True,
-                )
-            ),
+            "| Test and place |",
+            "| :-- |",
+            *(f"| **{name}**<br>`{file}:{line}` |" for file, name, line in FAILURES),
             "<details>",
             "<summary>Test ids and the first line of each error</summary>",
             f"**1.** `{FIRST}`",
@@ -114,7 +98,6 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
             "</details>",
             "### 📋 Run details",
             "| | |",
-            "| :-- | :-- |",
             "| 🐍 **Runner** | pytest · uv |",
             "| 🔖 **Commit** | [`8c03896`]() |",
             "📄 [Workflow run]()",
@@ -138,7 +121,7 @@ def test_the_approved_examples_come_out_of_records(number: int) -> None:
     """Every difference to the look the maintainer approved is listed above."""
     entries, options, overall = report_approved.approved()[number]
     old = lines((APPROVED / f"{number}.txt").read_text(encoding="utf-8"))
-    new = lines(render.render(entries, options, overall, server=GITHUB))
+    new = lines(render.render(entries, options, overall, repository=HOME))
     changes = [line for line in difflib.ndiff(old, new) if line[0] in "+-"]
     removed = [line[2:] for line in changes if line[0] == "-" and line[2:]]
     added = [line[2:] for line in changes if line[0] == "+" and line[2:]]
@@ -154,7 +137,7 @@ def test_the_approved_examples_come_out_of_records(number: int) -> None:
 def test_the_rules_hold_for_the_approved_examples(number: int) -> None:
     """No gap, no empty cell, sums that fit, and no number of its own."""
     entries, options, overall = report_approved.approved()[number]
-    report = render.render(entries, options, overall, server=GITHUB)
+    report = render.render(entries, options, overall, repository=HOME)
     records = [entry.record for entry in entries]
     assert_that(faults(report)).is_empty()
     own = strange_numbers(report.replace("**Build** | 1648", ""), records, len(entries))
