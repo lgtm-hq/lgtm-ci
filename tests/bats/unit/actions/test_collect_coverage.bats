@@ -1438,3 +1438,21 @@ refute_map_merge() {
 	assert_file_not_exists "$WORK/merged-coverage.lcov"
 	refute_github_output_key "coverage-percent"
 }
+
+@test "collect-coverage merge: the project's own nyc threshold does not stop a conversion" {
+	mock_command_multi "nyc" '
+		merge\ *) jq -s add "$2"/coverage-*.json >"$3" ;;
+		report\ *)
+			for arg in "$@"; do
+				case "$arg" in --report-dir=*) dir=${arg#--report-dir=} ;; esac
+			done
+			printf "TN:\nSF:a.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n" >"$dir/lcov.info"
+			[[ " $* " == *" --check-coverage=false "* ]] ;;
+		*) exit 91 ;;
+	'
+	install_fixture coverage/istanbul-final-statements.json "$WORK/a.json"
+	install_fixture detect/istanbul-js.json "$WORK/b.json"
+	run_step merge COVERAGE_FILES=a.json,b.json OUTPUT_FORMAT=lcov
+	assert_success
+	assert_file_exists "$WORK/merged-coverage.lcov"
+}

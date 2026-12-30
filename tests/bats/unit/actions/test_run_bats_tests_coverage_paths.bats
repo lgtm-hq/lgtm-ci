@@ -422,3 +422,11 @@ XML
 	check_parsed_threshold fail 10
 	assert_output --partial "below threshold"
 }
+
+@test "parse-coverage: a page counts beside a nested XML, which covers one part only" {
+	local dir="$BATS_TEST_TMPDIR/coverage-report"
+	mkdir -p "$dir/bats.111"
+	echo '<coverage line-rate="0.5" branch-rate="1.0" lines-valid="10" lines-covered="5"/>' >"$dir/bats.111/cov.xml"
+	echo '<td class="covered">80%</td>' >"$dir/index.html"
+	check_parsed_threshold fail 80
+}

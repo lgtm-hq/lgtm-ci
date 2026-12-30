@@ -244,12 +244,13 @@ convert_coverage() {
 		if command -v nyc &>/dev/null; then
 			# nyc report needs coverage files in a temp directory with specific naming
 			# The caller tests our status, so errexit cannot protect this chain.
+			# The project's own nyc threshold must not fail a mere conversion.
 			(
 				local temp_dir
 				temp_dir=$(mktemp -d) || exit 1
 				trap 'rm -rf "$temp_dir"' EXIT
 				cp "$input" "$temp_dir/coverage-final.json" &&
-					nyc report --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" 2>/dev/null &&
+					nyc report --check-coverage=false --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" 2>/dev/null &&
 					cp "$temp_dir/lcov.info" "$output"
 			)
 		else
