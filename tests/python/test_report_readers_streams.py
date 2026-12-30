@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: MIT
+"""Readers of TAP and of ``go test -json``, and places in a tool's text (#2123)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+import report_samples as samples
+from assertpy import assert_that
+from report import declare
+from report.readers import places
+
+PARTIAL = declare.TestsState.PARTIAL
+PACKAGE = "example.com/p"
+
+
+def _tap(*lines: str) -> Any:
+    """Read a made-up stream."""
+    return samples.text("tap", "\n".join(lines) + "\n")
+
+
+def _go(*events: tuple[str, str | None, str], end: str | None = "pass") -> Any:
+    """Read made-up events of one package: action, test and output."""
+    listed = [{"Action": "start", "Package": PACKAGE}]
+    for action, test, output in events:
+        event = {"Action": action, "Package": PACKAGE, "Test": test, "Output": output}
+        listed.append({key: value for key, value in event.items() if value})
+    if end:
+        listed.append({"Action": end, "Package": PACKAGE})
+    return samples.text("go-json", "\n".join(map(json.dumps, listed)))
+
+
+@pytest.mark.parametrize(
+    ("lines", "reason"),
+    [
+        (["1..3", "ok 1 a", "ok 2 b"], "3 tests were planned and 2 reported"),
+        (["1..1", "ok 1 a", "ok 2 b"], "1 tests were planned and 2 reported"),
+        (["ok 1 a", "ok 2 b"], "the stream has no plan"),
+        (["1..2", "ok 1 a", "Bail out! no disk"], "stopped early: no disk"),
+        (["Bail out!"], "stopped early: Bail out!"),
+        (["ok 1 - a", "  ---", "  type: 'test'"], "the stream has no plan"),
+    ],
+)
+def test_a_stream_that_ends_early_is_partial(lines: list[str], reason: str) -> None:
+    """The plan and ``Bail out!`` say that results are missing."""
+    tests = _tap(*lines).tests
+    assert_that(tests.state).is_equal_to(PARTIAL)
+    assert_that(tests.reason).contains(reason)
+
+
+def test_a_plan_is_kept_and_no_tests_have_their_reason() -> None:
+    """``1..0 # SKIP`` is a run without tests."""
+    tests = _tap("1..0 # SKIP no database").tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.NONE_FOUND)
+    assert_that(tests.reason).is_equal_to("SKIP no database")
+    plan = _tap("1..1", "ok 1 a").tests.plan
+    assert_that((plan.planned, plan.reported)).is_equal_to((1, 1))
+
+
+def test_todo_and_skip_are_no_passed_tests() -> None:
+    """A todo that fails is expected to; it fails no run."""
+    tests = _tap(
+        "ok 1 - a # SKIP later",
+        "ok 2 - b # TODO",
+        "not ok 3 - c # TODO known bug",
+        "ok 4 - d",
+        "1..4",
+    ).tests
+    counts = tests.counts
+    assert_that((counts.passed, counts.skipped)).is_equal_to((1, 2))
+    assert_that([test.reason for test in tests.skipped.tests]).is_equal_to(
+        ["later", "todo"]
+    )
+    assert_that(tests.expected_failures.tests[0].reason).is_equal_to("known bug")
+
+
+def test_a_title_never_hides_a_failure() -> None:
+    """BATS writes a ``#`` in a title as it is: these tests failed."""
+    failed = _tap(
+        "1..2", "not ok 1 parses # skip lines", "not ok 2 finds # TODO marks"
+    ).tests.failed
+    assert_that([test.name for test in failed.tests]).is_equal_to(
+        ["parses # skip lines", "finds # TODO marks"]
+    )
+
+
+def test_bats_times_are_no_part_of_the_title() -> None:
+    """Both forms are taken off; one that not every test has stays."""
+    timed = _tap("1..2", "ok 1 a in 5ms", "not ok 2 b in 7ms")
+    assert_that(timed.tests.failed.tests[0].name).is_equal_to("b")
+    assert_that(timed.timing.duration_ms).is_equal_to(12)
+    assert_that(timed.timing.measures).is_equal_to(declare.Clock.SUM_OF_TESTS)
+    title = _tap("1..2", "ok 1 a", "not ok 2 stops in 7ms")
+    assert_that(title.tests.failed.tests[0].name).is_equal_to("stops in 7ms")
+    assert_that(title.timing).is_none()
+
+
+def test_what_a_test_prints_is_not_read_as_a_result() -> None:
+    """Only whole lines of TAP count, and colours do not matter."""
+    tests = _tap("1..1", "okay then", " 1..9", "\x1b[32mok 1 a\x1b[0m").tests
+    assert_that(tests.counts.total).is_equal_to(1)
+
+
+@pytest.mark.parametrize(
+    ("lines", "reason"),
+    [
+        (["hello"], "no TAP"),
+        (["1..1", "1..1", "ok 1 a"], "two plans"),
+        (["1..1", "not ok 1 - a.test.js {", "}"], "nested in braces"),
+        (["    ok 1 - a", "    1..2", "ok 1 - b", "1..1"], "inner plan of 2 with 1"),
+    ],
+)
+def test_what_is_no_tap_is_refused(lines: list[str], reason: str) -> None:
+    """The reason says what is wrong."""
+    tests = _tap(*lines).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
+    assert_that(tests.reason).contains(reason)
+
+
+def test_node_totals_are_a_check() -> None:
+    """node:test writes how many tests there were; a cut stream is refused."""
+    stream = (samples.FOLDER / "node.tap").read_text("utf-8")
+    tests = samples.text("tap", stream.replace("# tests 9", "# tests 10")).tests
+    assert_that(tests.reason).contains("# tests=10 but the report holds 9")
+
+
+def test_go_attempts_in_one_run_and_in_a_later_one() -> None:
+    """``-count`` cannot make a failure flaky; a second run of the package can."""
+    twice = [("run", "T", ""), ("fail", "T", ""), ("run", "T", ""), ("pass", "T", "")]
+    counted = _go(*twice, end="fail").tests
+    assert_that(counted.counts.failed).is_equal_to(1)
+    assert_that(counted.failed.tests[0].attempts).is_equal_to(2)
+    retried = _go(*twice[:2], ("fail", None, ""), *twice[2:]).tests
+    assert_that(retried.counts.flaky).is_equal_to(1)
+    assert_that(retried.errors).is_none()
+
+
+def test_go_stream_that_stops_is_partial() -> None:
+    """A test without an end is not counted, and the package is named."""
+    tests = _go(("run", "A", ""), ("pass", "A", ""), ("run", "B", ""), end=None).tests
+    assert_that(tests.state).is_equal_to(PARTIAL)
+    assert_that(tests.reason).is_equal_to(f"{PACKAGE} did not finish")
+    assert_that(tests.counts.total).is_equal_to(1)
+
+
+def test_go_test_that_ended_its_package_failed() -> None:
+    """``os.Exit`` in a test leaves it without an end; it is what broke."""
+    tests = _go(("run", "A", ""), end="fail").tests
+    assert_that([test.id for test in tests.failed.tests]).is_equal_to(["A"])
+    assert_that(tests.errors).is_none()
+
+
+def test_go_message_is_what_go_marks_as_the_failure() -> None:
+    """A log line before it is not the failure; the reason of a skip is the last."""
+    events = [
+        {"Action": "run"},
+        {"Action": "output", "Output": "    a_test.go:3: just a log\n"},
+        {
+            "Action": "output",
+            "Output": "    a_test.go:4: wrong\n",
+            "OutputType": "error",
+        },
+        {"Action": "fail"},
+    ]
+    lines = [json.dumps({"Package": PACKAGE, "Test": "T"} | item) for item in events]
+    lines.append(json.dumps({"Package": PACKAGE, "Action": "fail"}))
+    test = samples.text("go-json", "\n".join(lines)).tests.failed.tests[0]
+    assert_that((test.message, test.line)).is_equal_to(("wrong", 4))
+
+
+def test_go_packages_that_broke_are_errors_with_their_place() -> None:
+    """A build error has its file and line, a broken ``TestMain`` what it said."""
+    errors = samples.read(samples.FOLDER / "go-packages.json").tests.errors.tests
+    assert_that([error.message for error in errors]).is_equal_to(
+        [
+            "main boom",
+            'cannot use "a" (untyped string constant) as int value in return statement',
+        ]
+    )
+    assert_that((errors[1].file, errors[1].line)).is_equal_to(("broken/b.go", 2))
+
+
+@pytest.mark.parametrize("line", ["# example.com/p", '{"Time": "x"}', "[]"])
+def test_go_line_that_is_no_event_is_refused(line: str) -> None:
+    """Build output mixed into the stream is named by its line."""
+    good = json.dumps({"Action": "start", "Package": PACKAGE})
+    tests = samples.text("go-json", f"{good}\n\n{line}\n").tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
+    assert_that(tests.reason).contains("line 3")
+
+
+@pytest.mark.parametrize(
+    ("text", "file", "names", "expected"),
+    [
+        ("at x (/w/src/calc.js:3:1)\nat /w/a.test.js:9:2", "", [], ("/w/a.test.js", 9)),
+        ("t/test_a.py:3: in a\nt/test_a.py:7: E", "", ["t.test_a"], ("t/test_a.py", 7)),
+        ("at s.ATest.b(ATest.java:21)", "", ["s.ATest"], ("ATest.java", 21)),
+        ("at Lib.c(Lib.java:5)", "", ["s.ATest"], None),
+        ("/w/node_modules/x/a.test.js:4:1", "", [], None),
+        ("at N.A.B() in /w/A.cs:line 8", "", ["N.A"], ("/w/A.cs", 8)),
+        ("helper.rb:2\nspec/a.rb:4", "./spec/a.rb", [], ("spec/a.rb", 4)),
+        ("nothing here", "", ["a"], None),
+    ],
+)
+def test_a_place_is_only_taken_from_the_tests_own_file(
+    text: str, file: str, names: list[str], expected: object
+) -> None:
+    """A line in a helper or a library is not said to be the test's."""
+    assert_that(places.spot(text, file, names)).is_equal_to(expected)
+
+
+def test_one_very_long_line_does_not_stop_a_reader() -> None:
+    """A test that prints a file in one line is read in no time."""
+    for blob in ("a" * 1_000_000, "test file " * 50_000, "a." * 300_000):
+        assert_that(places.spot(blob)).is_none()
+        assert_that(places.without_place(f"({blob}")).is_length(len(blob) + 1)
