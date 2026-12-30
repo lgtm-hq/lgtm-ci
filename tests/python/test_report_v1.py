@@ -28,7 +28,6 @@ set -euo pipefail
 source "$LIB/testing.sh"
 """
 Counts = tested.Counts
-COUNT = len(sample.pythons())
 
 
 @dataclass
@@ -511,7 +510,7 @@ def test_no_code_to_measure_follows_the_callers_choice(
     assert_that(value["status"]).is_equal_to("passed" if expected is None else "failed")
 
 
-@pytest.mark.parametrize("python", sample.pythons(), ids=["this", "3.10"][:COUNT])
+@pytest.mark.parametrize("python", sample.pythons())
 def test_the_whole_package_runs_isolated(python: str, tmp_path: Path) -> None:
     """Merge, decide and convert as a script on a runner does."""
     path = tmp_path / "record.json"

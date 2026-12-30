@@ -447,7 +447,6 @@ def test_nothing_to_measure_is_judged_by_the_callers_choice(
     assert_that(str(coverage.thresholds[0].verdict)).is_equal_to(verdict)
 
 
-COUNT = len(sample.pythons())
 NEWER_THAN_310 = {
     "StrEnum", "IntFlagBoundary", "UTC", "Self", "assert_never", "LiteralString",
     "NotRequired", "Required", "override", "tomllib", "TaskGroup", "ExceptionGroup",
@@ -468,7 +467,7 @@ def test_the_package_uses_only_python_310(path: Path) -> None:
     assert_that(names & NEWER_THAN_310).is_empty()
 
 
-@pytest.mark.parametrize("python", sample.pythons(), ids=["this", "3.10"][:COUNT])
+@pytest.mark.parametrize("python", sample.pythons())
 def test_the_package_runs_isolated(python: str, tmp_path: Path) -> None:
     """Read and write a full record as a script on a runner does."""
     path = tmp_path / "record.json"

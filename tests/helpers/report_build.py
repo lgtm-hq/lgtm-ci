@@ -11,6 +11,8 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "scripts" / "ci" / "lib"
 if str(LIB) not in sys.path:
@@ -98,15 +100,19 @@ def leg(
     )
 
 
-def pythons() -> list[str]:
-    """Return this Python and, where the machine has it, Python 3.10."""
+def pythons() -> list[Any]:
+    """Return this Python and Python 3.10, which a test shows as skipped if missing."""
     found = shutil.which("python3.10")
     uv = shutil.which("uv")
     if found is None and uv:
         command = [uv, "python", "find", "--no-python-downloads", "3.10"]
         done = subprocess.run(command, capture_output=True, text=True, check=False)
         found = done.stdout.strip() if done.returncode == 0 else None
-    return [sys.executable, *([found] if found else [])]
+    missing = pytest.mark.skip(reason="no Python 3.10 on this machine")
+    return [
+        pytest.param(sys.executable, id="this"),
+        pytest.param(found, id="3.10", marks=[] if found else [missing]),
+    ]
 
 
 def isolated(python: str, script: str, *arguments: str) -> str:
