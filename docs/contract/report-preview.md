@@ -2,10 +2,10 @@
 
 <!-- Begin guidance -->
 
-`reusable-test-python.yml`, `reusable-test-node.yml` and `reusable-rust-test.yml` can write [the
-new record and report](results-v2-commands.md) beside today's, so that both can be compared on
-real runs before the new one replaces the old. It is off unless a repository or organisation sets
-the variable `LGTM_CI_REPORT_SHADOW` to `true`.
+`reusable-test-python.yml`, `reusable-test-node.yml`, `reusable-rust-test.yml` and
+`reusable-test-shell.yml` can write [the new record and report](results-v2-commands.md) beside
+today's, so that both can be compared on real runs before the new one replaces the old. It is off
+unless a repository or organisation sets the variable `LGTM_CI_REPORT_SHADOW` to `true`.
 
 ## Without the variable
 
@@ -16,7 +16,8 @@ more. The steps are listed as skipped in the log of the job.
 
 - **The test job** writes its record and uploads it as
   `<artifact-prefix>-report-<id of the call>-<version>`, kept for 7 days. It holds the names of
-  failed tests and the first line of each error, as the log does.
+  failed tests and the first line of each error, as the log does. A shard of the shell tests adds
+  its coverage file.
 - **The job that posts the comment** writes the new report into its job summary, under a line
   that says that it is a preview. It never posts a comment. Today's comment, `results.json`, the
   outputs and the gates stay as they are.
@@ -25,9 +26,9 @@ more. The steps are listed as skipped in the log of the job.
   what they leave behind. A job that is red stays red.
 
 The comment is posted on pull requests of the same repository only, and so is the preview of the
-report. The record is also written on other events and for forks, and by the read-only
-`reusable-test-node-run.yml` and `reusable-rust-test-run.yml`, which post nothing. When a job
-before the tests could not prepare the matrix, there is no preview.
+report. The record is also written on other events and for forks, and by the read-only variants
+(`reusable-test-node-run.yml`, `reusable-rust-test-run.yml`, `reusable-test-shell-run.yml`), which
+post nothing. When a job before the tests could not prepare the matrix, there is no preview.
 `reusable-test-node-custom.yml` has none yet.
 
 ## Compare a run
@@ -38,6 +39,7 @@ uv run python scripts/ci/maintenance/compare_test_reports.py \
 ```
 
 It lists every difference between the record, `results.json` and the comment that was posted.
+Shards of the shell tests are compared as one; give their `coverage-threshold` as `--threshold`.
 Compare the latest run of a pull request, because each run replaces the comment. A difference
 that [is explained already](results-v2-v1.md#differences-to-today) ends in "(known)".
 
@@ -68,5 +70,7 @@ needs.
 - [`reusable-test-node-custom`](../reference/reusable-test-node-custom.md)
 - [`reusable-test-node-run`](../reference/reusable-test-node-run.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
+- [`reusable-test-shell`](../reference/reusable-test-shell.md)
+- [`reusable-test-shell-run`](../reference/reusable-test-shell-run.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)

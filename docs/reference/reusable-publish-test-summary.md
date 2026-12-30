@@ -53,6 +53,8 @@
 - `report-tool` (string, optional, default `""`) — Test tool of that call, such as pytest
 - `report-matrix-key` (string, optional, default `""`) — Matrix key its jobs differ in, such as python-version
 - `report-matrix` (string, optional, default `""`) — Its matrix as JSON; every job in it is expected to report
+- `report-shards` (boolean, optional, default `false`) — Whether the jobs of report-matrix are shards of one run: their counts are added and the coverage files that came with their records merged
+- `report-coverage-on-empty` (string, optional, default `""`) — The caller's coverage-on-empty, for shards: fail or not-applicable
 - `report-job-result` (string, optional, default `""`) — needs.&lt;job&gt;.result of its test job: success, failure, cancelled or skipped
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

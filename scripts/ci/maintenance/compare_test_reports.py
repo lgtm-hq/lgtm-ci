@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
@@ -38,6 +39,7 @@ codec: Any = import_module("report.codec")
 declare: Any = import_module("report.declare")
 figures: Any = import_module("report.figures")
 gate: Any = import_module("report.gate")
+publish: Any = import_module("report.publish")
 to_v1: Any = import_module("report.v1").to_v1
 
 COMPARED = (
@@ -174,41 +176,68 @@ def _words(commits: set[str | None]) -> str:
     return ", ".join(sorted(commit[:7] for commit in commits if commit)) or "none"
 
 
-def compare(folder: Path, call: str, comment: str | None) -> list[str]:
+def compare(
+    folder: Path, call: str, comment: str | None, threshold: str = ""
+) -> list[str]:
     """Return the comparison of one call as lines of Markdown."""
-    calls: dict[str, list[Any]] = {}
-    parts: dict[str, list[str]] = {}
-    for path in sorted(folder.rglob("results.v2.json")):
-        shown = f"{path.relative_to(folder).as_posix()}, not compared"
-        try:
-            record = codec.loads(path.read_bytes())
-        except codec.RecordError as error:
-            parts[shown] = [f"the record cannot be read: {error}"]
-            continue
-        if record.leg is None or not record.leg.group_name:
-            parts[shown] = ["the record does not say which job and call it is from"]
-            continue
-        calls.setdefault(record.leg.group_name, []).append(record)
+    calls, parts = _records(folder)
     chosen = [name for name in calls if call in ("", name, name.partition("#")[0])]
     if not chosen and not parts:
         raise NothingToCompare("no record; was LGTM_CI_REPORT_SHADOW true in this run?")
     if len(chosen) > 1 and comment is not None:
         raise NothingToCompare(f"choose one with --call: {', '.join(chosen)}")
     for name in chosen:
-        for record in calls[name]:
-            title = f"{name}, job {record.leg.leg_id}"
-            parts[title] = list(_beside(record, name.partition("#")[0], folder))
+        records = list(calls[name].values())
+        if str(records[0].leg.group) == "shards":
+            records = [_together(calls[name], threshold)]
+        for record in records:
+            job = f"job {record.leg.leg_id}" if record.leg else "all shards"
+            found = list(_beside(record, name.partition("#")[0], folder))
+            parts[f"{name}, {job}"] = found
         if comment is not None:
-            parts[f"{name}, comment"] = list(with_comment(calls[name], comment))
+            parts[f"{name}, comment"] = list(with_comment(records, comment))
     lines = []
     for title, found in parts.items():
         lines += [f"## {title}", "", *(f"- {one}" for one in found or ["equal"]), ""]
     return [*lines, f"{sum(map(len, parts.values()))} differences"]
 
 
+def _records(folder: Path) -> tuple[dict[str, dict[Path, Any]], dict[str, list[str]]]:
+    """Return the records of each call by folder, and what is wrong with others."""
+    calls: dict[str, dict[Path, Any]] = {}
+    wrong: dict[str, list[str]] = {}
+    for path in sorted(folder.rglob("results.v2.json")):
+        shown = f"{path.relative_to(folder).as_posix()}, not compared"
+        try:
+            record = codec.loads(path.read_bytes())
+        except codec.RecordError as error:
+            wrong[shown] = [f"the record cannot be read: {error}"]
+            continue
+        if record.leg is None or not record.leg.group_name:
+            wrong[shown] = ["the record does not say which job and call it is from"]
+            continue
+        calls.setdefault(record.leg.group_name, {})[path.parent] = record
+    return calls, wrong
+
+
+def _together(records: dict[Path, Any], threshold: str) -> Any:
+    """Return one record of all shards, as ``report`` makes it."""
+    first = next(iter(records.values()))
+    env = {"COVERAGE": "true", "COVERAGE_THRESHOLD": threshold}
+    if str(first.coverage.state) == "not-requested":
+        env = {}
+    arrived = publish.Arrived(
+        records={record.leg.leg_id: record for record in records.values()},
+        folders={record.leg.leg_id: place for place, record in records.items()},
+    )
+    return replace(publish.whole(publish.Given(env), arrived, first), leg=None)
+
+
 def _beside(record: Any, prefix: str, folder: Path) -> Iterator[str]:
     """Yield the differences from the ``results.json`` of the same job."""
-    artifact = f"{prefix}-results-{record.leg.leg_id}"
+    artifact = f"{prefix}-results"  # of a call with a single job, or of all shards
+    if record.leg and record.leg.group:
+        artifact = f"{artifact}-{record.leg.leg_id}"
     path = next(folder.glob(f"{artifact}/**/results.json"), None)
     if path is None:
         yield f"results.json: there is no artifact {artifact}"
@@ -228,7 +257,9 @@ def gh(*arguments: str) -> str:
 
 def fetch(repository: str, run: str, marker: str, folder: Path) -> str:
     """Download the files of a run and return the comment posted for it."""
-    patterns = ("--pattern", "*-results-*", "--pattern", "*-report-*")
+    patterns = [
+        f"--pattern={one}" for one in ("*-results", "*-results-*", "*-report-*")
+    ]
     gh("run", "download", run, "--repo", repository, "--dir", str(folder), *patterns)
     path = f"repos/{repository}"
     about = json.loads(gh("api", f"{path}/actions/runs/{run}"))
@@ -257,6 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--folder", type=Path, help="downloaded artifacts")
     parser.add_argument("--comment", type=Path, help="the text of the comment")
     parser.add_argument("--call", default="", help="artifact-prefix of the call")
+    parser.add_argument("--threshold", default="", help="coverage-threshold of shards")
     given = parser.parse_args(argv)
     if not given.folder and not (given.repo and given.run and given.marker):
         parser.error("give --folder, or --repo, --run and --marker")
@@ -266,7 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             comment = given.comment.read_text("utf-8") if given.comment else None
             if not given.folder:
                 comment = fetch(given.repo, given.run, given.marker, folder)
-            print("\n".join(compare(folder, given.call, comment)))
+            print("\n".join(compare(folder, given.call, comment, given.threshold)))
     except NothingToCompare as error:
         print(f"nothing to compare: {error}", file=sys.stderr)
         return 1

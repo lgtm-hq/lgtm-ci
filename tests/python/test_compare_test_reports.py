@@ -52,7 +52,7 @@ def _folder(tmp_path: Path) -> Path:
     folder = tmp_path / "artifacts"
     folder.mkdir()
     workflow = run.Workflow(folder)
-    old = "sample-results-sample/results.json"
+    old = "sample-results/results.json"
     workflow.write_case(CASE, RESULTS_OUTPUT=old)
     return folder
 
@@ -131,7 +131,7 @@ def test_an_older_run_in_the_archive_does_not_count(folder: Path) -> None:
 
 def test_differences_of_the_document(folder: Path) -> None:
     """Every place is named; what is explained already is marked."""
-    path = folder / "sample-results-sample" / "results.json"
+    path = folder / "sample-results" / "results.json"
     value = json.loads(path.read_text("utf-8"))
     value["duration_ms"] = 0
     value["counts"] |= {"passed": 1, "xpassed": 0}
@@ -144,7 +144,25 @@ def test_differences_of_the_document(folder: Path) -> None:
         ]
     )
     path.unlink()
-    assert_that(_lines(folder, None)[0]).contains("no artifact sample-results-sample")
+    assert_that(_lines(folder, None)[0]).contains("no artifact sample-results")
+
+
+def test_shards_are_compared_as_one(tmp_path: Path) -> None:
+    """Today has one document for all shards, and so has the comparison."""
+    folder = tmp_path / "artifacts"
+    folder.mkdir()
+    shards = run.Workflow(folder, SHARD_TOTAL="2")
+    bats = run.samples.RUNNERS / "bats"
+    for index, name in enumerate(("passed", "failed"), 1):
+        shards.write_case(bats / name, str(index), SHARD_INDEX=str(index))
+    counts = {"passed": 4, "failed": 1, "skipped": 1, "total": 6}
+    today = {"status": "failed", "counts": counts, "exit_code": 1, "duration_ms": 0}
+    (folder / "sample-results").mkdir()
+    (folder / "sample-results" / "results.json").write_text(json.dumps(today))
+    found = tool.compare(folder, "", None)
+    assert_that(found[0]).is_equal_to("## sample#7, all shards")
+    lines = [line for line in found if line.startswith("- ")]
+    assert_that([line for line in lines if "counts" in line]).is_empty()
 
 
 def test_two_calls_need_a_choice(folder: Path, tmp_path: Path) -> None:

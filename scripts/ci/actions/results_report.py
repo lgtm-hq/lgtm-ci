@@ -68,6 +68,10 @@ def write_record(given: Any) -> None:
     path = given.root / given.need("RESULTS_V2_OUTPUT", "where to write the record")
     record = write.record(given)
     write.save(path, codec.dumps(record))
+    for name, raw in write.raw_coverage(given).items():
+        beside = path.parent / publish.RAW / name
+        beside.parent.mkdir(exist_ok=True)
+        beside.write_bytes(raw)
     values = gate.outputs(record) | {"results-v2-json": str(path)}
     old = given.text("RESULTS_OUTPUT")
     if old:

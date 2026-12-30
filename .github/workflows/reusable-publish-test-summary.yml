@@ -269,6 +269,19 @@ on:
         required: false
         type: string
         default: ""
+      report-shards:
+        description: >-
+          Whether the jobs of report-matrix are shards of one run: their counts
+          are added and the coverage files that came with their records merged
+        required: false
+        type: boolean
+        default: false
+      report-coverage-on-empty:
+        description: >-
+          The caller's coverage-on-empty, for shards: fail or not-applicable
+        required: false
+        type: string
+        default: ""
       report-job-result:
         description: >-
           needs.<job>.result of its test job: success, failure, cancelled or
@@ -1201,6 +1214,15 @@ jobs:
           TOOL: ${{ inputs.report-tool }}
           MATRIX_KEY: ${{ inputs.report-matrix-key }}
           MATRIX_JSON: ${{ inputs.report-matrix }}
+          SHARDS: ${{ inputs.report-shards }}
+          # Only shards are judged here; every other job judged its own coverage.
+          COVERAGE: ${{ inputs.report-shards && inputs.coverage-enabled }}
+          COVERAGE_ON_EMPTY: ${{ inputs.report-shards && inputs.report-coverage-on-empty || '' }}
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
           JOB_RESULT: ${{ inputs.report-job-result }}
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
           COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-report.md

@@ -8,6 +8,7 @@ their real commands run on the files of a real pytest run.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,18 +24,35 @@ import report_run
 from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
-RUST = "reusable-rust-test.yml"
+RUST, SHELL = "reusable-rust-test.yml", "reusable-test-shell.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
 RUNNERS = {
     PYTHON: "test",
     NODE: "test-vitest",
     "reusable-test-node-run.yml": "test-vitest",
+    SHELL: "test",
+    "reusable-test-shell-run.yml": "test",
     RUST: "test",
     "reusable-rust-test-run.yml": "test",
 }
-JOBS = (*RUNNERS.items(), (publisher.PUBLISHER, "publish-test-summary"))
+JOBS = (
+    *RUNNERS.items(),
+    (SHELL, "test-sharded"),
+    ("reusable-test-shell-run.yml", "test-sharded"),
+    (publisher.PUBLISHER, "publish-test-summary"),
+)
 OURS = ("results_report.py", "-report-")
 CASE = report_run.samples.RUNNERS / "pytest" / "failed"
+
+
+@dataclass(frozen=True)
+class Matrix:
+    """The matrix of a workflow: its key and the one value of these runs."""
+
+    key: str = ""
+    version: str = ""
+    #: The job every call has once, whose number is the id of the call.
+    first: str = "prepare"
 
 
 @dataclass(frozen=True)
@@ -42,14 +60,18 @@ class Language:
     """How one workflow runs its tests, and a real run for it."""
 
     workflow: str
-    key: str
-    version: str
+    matrix: Matrix
     prefix: str
     case: Path
     #: Where the workflow's tool leaves each file of the case.
     files: dict[str, str]
     #: What stands in the report of this run and nowhere in today's comment.
     said: tuple[str, ...]
+
+    @property
+    def results(self) -> str:
+        """Return the name of today's artifact."""
+        return "-".join(filter(None, (self.prefix, "results", self.matrix.version)))
 
     @property
     def job(self) -> str:
@@ -65,8 +87,7 @@ class Language:
 LANGUAGES = {
     "python": Language(
         PYTHON,
-        "python-version",
-        "3.13",
+        Matrix("python-version", "3.13"),
         "python",
         CASE,
         {"pytest-report.json": "pytest-results.json", "coverage.json": "coverage.json"},
@@ -74,8 +95,7 @@ LANGUAGES = {
     ),
     "node": Language(
         NODE,
-        "node-version",
-        "22",
+        Matrix("node-version", "22"),
         "node",
         report_run.samples.RUNNERS / "vitest" / "failed",
         {
@@ -86,12 +106,19 @@ LANGUAGES = {
     ),
     "rust": Language(
         RUST,
-        "rust-toolchain",
-        "stable",
+        Matrix("rust-toolchain", "stable"),
         "rust",
         report_run.samples.RUNNERS / "nextest" / "failed",
         {"junit.xml": "target/nextest/ci/junit.xml"},
         ("adds_wrongly", "/job/99", "cargo-nextest · Rust 1.92.0", "were skipped"),
+    ),
+    "shell": Language(
+        SHELL,
+        Matrix(first="test"),
+        "shell",
+        report_run.samples.RUNNERS / "bats" / "failed",
+        {"results.tap": "bats-report.tap"},
+        ("adds wrongly", "tests/mixed.bats:15", "/job/99", "bats"),
     ),
 }
 
@@ -119,15 +146,18 @@ def _context(
     found: dict[str, Any] = publisher.facade_context(
         own.workflow, {"inputs.coverage": bool(own.coverage)}
     )
-    matrix = json.dumps({"include": [{own.key: own.version}]})
+    matrix = json.dumps({"include": [{own.matrix.key: own.matrix.version}]})
+    if own.matrix.key:
+        found |= {
+            f"matrix.{own.matrix.key}": own.matrix.version,
+            f"inputs.{own.matrix.key}": own.matrix.version,
+        }
     return found | {
         VARIABLE: variable,
         "job.check_run_id": 99.0,
         "job.status": "success",
         "job.workflow_sha": "abc",
-        f"matrix.{own.key}": own.version,
-        f"inputs.{own.key}": own.version,
-        "needs.prepare.outputs.call-id": "7",
+        f"needs.{own.matrix.first}.outputs.call-id": "7" if own.matrix.key else "99",
         "needs.prepare.outputs.matrix": matrix,
         "needs.prepare.outputs.matrix-count": "1",
         "needs.prepare.outputs.package-manager": "uv",
@@ -142,6 +172,10 @@ def _context(
         "steps.rust.outputs.rustc-version": "1.92.0",
         "steps.run-nextest.outcome": "failure",
         "steps.run-coverage.outcome": "skipped",
+        "steps.coverage-run.outcome": "skipped",
+        "needs.shard-setup.result": "skipped",
+        "steps.test.outcome": "failure",
+        "steps.test.outputs.exit-code": "1",
         "steps.run.outcome": "failure",
         "steps.run.outputs.exit-code": "1",
         "steps.run.outputs.coverage-file": own.coverage,
@@ -172,10 +206,18 @@ def test_the_only_output_of_the_preview_is_empty_without_the_variable(
     language: str,
 ) -> None:
     """An empty output is not set, so the job has the outputs it had."""
-    name = LANGUAGES[language].workflow
-    for variable, wanted in ((None, ""), ("false", ""), ("true", "99")):
-        outputs = publisher.job_outputs(name, "prepare", _context(variable, language))
-        assert_that(outputs["needs.prepare.outputs.call-id"]).is_equal_to(wanted)
+    own = LANGUAGES[language]
+    jobs = (
+        (own.matrix.first, "shard-setup")
+        if own.workflow == SHELL
+        else (own.matrix.first,)
+    )
+    for job, (variable, wanted) in product(
+        jobs, ((None, ""), ("false", ""), ("true", "99"))
+    ):
+        context = _context(variable, language)
+        outputs = publisher.job_outputs(own.workflow, job, context)
+        assert_that(outputs[f"needs.{job}.outputs.call-id"]).is_equal_to(wanted)
 
 
 def test_a_mistake_in_the_preview_changes_no_result() -> None:
@@ -202,15 +244,10 @@ def test_the_preview_needs_no_permission() -> None:
         assert_that(found).described_as(name).is_equal_to(wanted)
 
 
-def _written(root: Path, context: dict[str, Any], language: str = "python") -> Path:
-    """Run the step that writes the record and return the file it uploads."""
-    own, checkout, temp = LANGUAGES[language], root / "job", root / "job-temp"
-    temp.mkdir(parents=True)
-    for source, target in own.files.items():
-        (checkout / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(own.case / source, checkout / target)
-    context = context | {"runner.temp": str(temp)}
-    step = publisher.step(own.workflow, own.job, "Write test record")
+def _write(root: Path, workflow: str, job: str, context: dict[str, Any]) -> Path:
+    """Run the step that writes the record and return what the next one uploads."""
+    context = context | {"runner.temp": str(root / "job-temp")}
+    step = publisher.step(workflow, job, "Write test record")
     if not publisher.admitted(step["if"], context):
         raise AssertionError("the step is skipped with the variable")
     env = {
@@ -221,22 +258,30 @@ def _written(root: Path, context: dict[str, Any], language: str = "python") -> P
     done = subprocess.run(
         [sys.executable, "-I", str(script), "write"],
         env=env
-        | publisher.github_environment(checkout, root / "write.out")
+        | publisher.github_environment(root / "job", root / "write.out")
         | {"RESULTS_OUTPUT": str(root / "results.json")},
         capture_output=True,
         text=True,
         check=False,
     )
     assert_that(done.returncode).described_as(done.stdout).is_equal_to(0)
-    upload = publisher.step(own.workflow, own.job, "Upload test record")
+    upload = publisher.step(workflow, job, "Upload test record")
     return Path(publisher.string(publisher.render(upload["with"]["path"], context)))
+
+
+def _written(root: Path, context: dict[str, Any], language: str = "python") -> Path:
+    """Put the files of a real run in place and write their record."""
+    own = LANGUAGES[language]
+    (root / "job-temp").mkdir(parents=True)
+    for source, target in own.files.items():
+        (root / "job" / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(own.case / source, root / "job" / target)
+    return _write(root, own.workflow, own.job, context)
 
 
 def _artifacts(root: Path, own: Language) -> dict[str, dict[str, Path]]:
     """Return what the test job uploads today."""
-    found = {
-        f"{own.prefix}-results-{own.version}": {"results.json": root / "results.json"}
-    }
+    found = {own.results: {"results.json": root / "results.json"}}
     for name, path in own.files.items():
         if path == own.coverage:
             found[f"{own.prefix}-coverage"] = {path: own.case / name}
@@ -281,6 +326,7 @@ def test_the_report_goes_to_the_summary_and_the_comment_stays(
     assert_that(first).starts_with("**Preview of the new test report")
     assert_that(report).starts_with("## 🧪").contains("1 test failed")
     assert_that(report).contains(*LANGUAGES[language].said)
+    assert_that(report).does_not_contain("incomplete")
     assert_that([name for name in after.ran if name not in before.ran]).is_equal_to(
         ["Download test records", "Preview the new report"]
     )
@@ -291,15 +337,18 @@ def test_a_broken_preview_leaves_the_posting_job_as_it_was(
     tmp_path: Path, language: str
 ) -> None:
     """The step fails, today's comment is posted, and the job has its result."""
+    wrong = {"needs.prepare.outputs.matrix": "{"}, "MATRIX_JSON is not JSON"
+    if language == "shell":
+        wrong = {"needs.test.result": "odd"}, "JOB_RESULT must be one of"
     own, context = LANGUAGES[language], _context("true", language)
     before, _ = _published(tmp_path / "good", context, language)
     after = publisher.run_caller(
         tmp_path / "broken",
         publisher.publisher_job(own.workflow),
-        context | {"needs.prepare.outputs.matrix": "{"},
+        context | wrong[0],
         _artifacts(tmp_path / "good", own),
     )
-    assert_that(after.log).contains("MATRIX_JSON is not JSON")
+    assert_that(after.log).contains(wrong[1])
     assert_that(after.failed).is_equal_to(before.failed)
     assert_that(_dated(after.comment)).is_equal_to(_dated(before.comment))
 
@@ -321,6 +370,109 @@ def test_a_post_test_command_that_failed_is_named(tmp_path: Path) -> None:
     finally:
         del LANGUAGES["passed"]
     assert_that(summary).contains("the step “Run post-test command” failed")
+
+
+def _shard_matrix(root: Path) -> str:
+    """Return the matrix the workflow's own script makes for two shards."""
+    root.mkdir(parents=True)
+    env = {"STEP": "coverage-shards", "SHARD_TOTAL": "2", "PATH": os.environ["PATH"]}
+    subprocess.run(
+        ["bash", str(report_run.ACTIONS / "generate-matrix.sh")],
+        env=env | {"GITHUB_OUTPUT": str(root / "matrix.out")},
+        capture_output=True,
+        check=True,
+    )
+    matrix: str = publisher.read_outputs(root / "matrix.out")["matrix"]
+    return matrix
+
+
+def sharded(root: Path, variable: str | None = "true") -> dict[str, Any]:
+    """Run two shell shards and the publisher; return the run, summary and artifacts.
+
+    The tests are two real runs. kcov wrote its file for the first one; it stands for
+    both, as if both had run the same lines.
+    """
+    bats = report_run.samples.RUNNERS / "bats"
+    context = _context(variable, "shell") | {
+        "inputs.coverage": True,
+        "inputs.coverage-shards": 2.0,
+        "inputs.coverage-threshold": 60.0,
+        "needs.test.result": "skipped",
+        "needs.test.outputs.call-id": "",
+        "needs.shard-setup.result": "success",
+        "needs.shard-setup.outputs.call-id": "7",
+        "needs.shard-setup.outputs.matrix": _shard_matrix(root),
+        "needs.test-sharded.result": "failure",
+    }
+    artifacts: dict[str, dict[str, Path]] = {}
+    for index, name in enumerate(("passed", "failed")):
+        job = root / f"shard-{index}"
+        (job / "job-temp").mkdir(parents=True)
+        (job / "job" / "coverage-report" / "bats.1").mkdir(parents=True)
+        shutil.copy(bats / name / "results.tap", job / "job" / "bats-report.tap")
+        (job / "job" / "bats-output.tap").write_text("the console")
+        shutil.copy(
+            bats / "passed" / "cobertura.xml",
+            job / "job" / "coverage-report" / "bats.1",
+        )
+        own = context | {
+            VARIABLE: "true",
+            "matrix.shard": float(index),
+            "steps.coverage-run.outcome": "success" if name == "passed" else "failure",
+            "steps.coverage-run.outputs.exit-code": "0" if name == "passed" else "1",
+        }
+        folder = _write(job, SHELL, "test-sharded", own)
+        upload = publisher.upload_name(SHELL, "test-sharded", "Upload test record", own)
+        artifacts[upload] = {
+            path.relative_to(folder).as_posix(): path
+            for path in folder.rglob("*")
+            if path.is_file()
+        }
+    today = root / "results.json"
+    today.write_text((root / "shard-1" / "results.json").read_text("utf-8"))
+    artifacts["shell-results"] = {"results.json": today}
+    run = publisher.run_publisher(root / "publisher", SHELL, context, artifacts)
+    summary = root / "publisher" / "preview-summary.md"
+    text = summary.read_text("utf-8") if summary.is_file() else ""
+    return {"run": run, "summary": text, "artifacts": artifacts}
+
+
+def test_shell_shards_are_one_report(tmp_path: Path) -> None:
+    """Counts are added, kcov's files are merged, and all are judged together."""
+    found = sharded(tmp_path / "on")
+    assert_that(found["artifacts"]).contains_key("shell-report-7-0", "shell-report-7-1")
+    report = found["summary"]
+    assert_that(report).contains("line coverage 57.14% is below the threshold of 60%")
+    assert_that(report).contains("4 / 7", "adds wrongly", "| 4 | **1** | 1 | 6 |")
+    before = sharded(tmp_path / "off", None)
+    assert_that(before["summary"]).is_empty()
+    assert_that(_dated(found["run"].comment)).is_equal_to(_dated(before["run"].comment))
+    assert_that(found["run"].failed).is_equal_to(before["run"].failed)
+
+
+@pytest.mark.parametrize(
+    ("code", "interrupted", "stopped"),
+    [
+        ("0", "", False),
+        ("1", "", False),
+        ("124", "", True),
+        ("1", "true", True),
+        ("", "", True),
+    ],
+)
+def test_a_kcov_run_that_was_stopped_is_not_complete(
+    code: str, interrupted: str, stopped: bool
+) -> None:
+    """The record follows the rule of the completion manifest (#1531)."""
+    context = _context("true", "shell") | {
+        "steps.coverage-run.outcome": "failure",
+        "steps.coverage-run.outputs.exit-code": code,
+        "steps.coverage-run.outputs.interrupted": interrupted,
+    }
+    for job in ("test", "test-sharded"):
+        env = publisher.step(SHELL, job, "Write test record")["env"]
+        found = publisher.string(publisher.render(env["INTERRUPTED"], context))
+        assert_that(found).is_equal_to(str(stopped).lower())
 
 
 def test_without_a_matrix_there_is_no_preview() -> None:

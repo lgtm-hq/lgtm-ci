@@ -115,6 +115,32 @@ def test_a_pattern_that_finds_nothing_is_named(workflow: run.Workflow) -> None:
     )
 
 
+def test_the_first_name_with_a_file_counts(workflow: run.Workflow) -> None:
+    """A fallback is read only when the better file is not there."""
+    given = {"TESTS_FORMAT": "tap", "TESTS_FILES": "report.tap || *.log || output.tap"}
+    lost = workflow.write(**given).tests.reason
+    assert_that(lost).contains(
+        "report.tap does not exist and *.log matches no file and"
+    )
+    (workflow.root / "output.tap").write_text("1..1\nok 1 a\n")
+    assert_that(workflow.write(**given).tests.counts.passed).is_equal_to(1)
+    (workflow.root / "report.tap").write_text("1..2\nok 1 a\nok 2 b\n")
+    assert_that(workflow.write(**given).tests.counts.passed).is_equal_to(2)
+
+
+def test_a_link_to_a_file_is_no_second_file(workflow: run.Workflow) -> None:
+    """kcov leaves a link beside the folder of its report."""
+    (workflow.root / "bats.1").mkdir()
+    shutil.copy(
+        run.samples.RUNNERS / "bats/passed/cobertura.xml", workflow.root / "bats.1"
+    )
+    (workflow.root / "bats").symlink_to("bats.1")
+    more = {"COVERAGE": "true", "COVERAGE_FILES": "*/cobertura.xml"}
+    record = workflow.write(**more)
+    assert_that([item.path for item in record.artifacts]).is_length(1)
+    assert_that(record.coverage.metrics.lines.covered).is_equal_to(4)
+
+
 def test_the_reason_of_a_mark_comes_from_the_junit_file(workflow: run.Workflow) -> None:
     """pytest's JSON file lacks it; an old or broken JUnit file changes nothing."""
     case = PYTEST / "failed"
@@ -236,8 +262,13 @@ WRONG: dict[str, tuple[dict[str, str], str]] = {
     "steps": ({"STEPS": "Install failed"}, "STEPS: each line must be"),
     "shard limit": (
         {"SHARD_TOTAL": "2", "SHARD_INDEX": "1", "COVERAGE_THRESHOLD": "80"},
-        "give the thresholds to the job that reports all shards",
+        "to the job that reports all shards",
     ),
+    "shard empty": (
+        {"SHARD_TOTAL": "2", "SHARD_INDEX": "1", "COVERAGE_ON_EMPTY": "fail"},
+        "to the job that reports all shards",
+    ),
+    "shards of nothing": ({"SHARDS": "true"}, "needs MATRIX_KEY and MATRIX_JSON"),
     "outside GitHub": ({"GITHUB_RUN_ID": ""}, "run this in GitHub Actions"),
 }
 
@@ -322,6 +353,83 @@ def test_shards_that_do_not_fit_stand_for_nothing(tmp_path: Path) -> None:
     report = workflow.report(TOOL="pytest", JOB_RESULT="success")
     assert_that(report).contains("The shards do not fit together", "different tools")
     assert_that(report).does_not_contain("/job/9")
+
+
+BATS = run.samples.RUNNERS / "bats"
+
+
+def _shards(root: Path, *cases: str) -> run.Workflow:
+    """Write the records of shell shards, each with its coverage file."""
+    workflow = run.Workflow(root, SHARD_TOTAL=str(len(cases)), TOOL="bats")
+    for index, case in enumerate(cases, 1):
+        job, more = str(index), {"SHARD_INDEX": str(index), "TESTS_ROOT": "/work"}
+        if case == "empty":
+            (root / "empty.tap").write_text("1..0\n")
+            more |= {"TESTS_FORMAT": "tap", "TESTS_FILES": "empty.tap"}
+            more |= {"COVERAGE": "true", "COVERAGE_FILES": "none/cov.xml"}
+            workflow.write(job, EXIT_CODE="0", COVERAGE_TOOL="kcov", **more)
+        else:
+            workflow.write_case(BATS / case, job, **more)
+    return workflow
+
+
+def test_the_files_that_come_with_the_records_are_merged(tmp_path: Path) -> None:
+    """Two shards that ran the same lines cover them once; an empty one is no gap."""
+    workflow = _shards(tmp_path, "passed", "passed", "empty")
+    kept = sorted(tmp_path.glob("records/*/coverage/*"))
+    assert_that([path.name for path in kept]).is_equal_to(["1-cobertura.xml"] * 2)
+    for path in kept:
+        assert_that(path.read_text("utf-8")).does_not_contain("/work")
+    more = {"COVERAGE": "true", "COVERAGE_THRESHOLD": "57.15"}
+    report = workflow.report(JOB_RESULT="failure", **more)
+    assert_that(report).contains("**57.14%**", "4 / 7", "missed (57.15%)", "kcov")
+    assert_that(report).does_not_contain("incomplete")
+
+
+def test_a_run_that_was_stopped_is_not_complete(tmp_path: Path) -> None:
+    """Neither its counts nor its coverage are taken for the whole."""
+    workflow = run.Workflow(tmp_path)
+    limits = {"COVERAGE_THRESHOLD": "50", "INTERRUPTED": "true"}
+    record = workflow.write_case(BATS / "passed", **limits)
+    assert_that(str(record.tests.state)).is_equal_to("partial")
+    assert_that(str(record.coverage.state)).is_equal_to("missing")
+    assert_that(workflow.outputs()["passed"]).is_equal_to("false")
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains(
+        "results are incomplete", "was stopped before it ended"
+    )
+    assert_that(report).does_not_contain("57.14%")
+
+
+def test_shards_have_the_names_of_the_matrix(tmp_path: Path) -> None:
+    """Some tools count from 0, others from 1."""
+    names = {
+        "MATRIX_KEY": "shard",
+        "MATRIX_JSON": '{"shard": [0, 1]}',
+        "SHARDS": "true",
+    }
+    workflow = run.Workflow(tmp_path, **names)
+    workflow.write_case(BATS / "failed", "zero", MATRIX_VALUE="0")
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that(report).contains("1 did not report", "1 test failed")
+
+
+def test_a_coverage_file_that_did_not_arrive_is_named(tmp_path: Path) -> None:
+    """The other shards alone would give a wrong figure, so there is none."""
+    workflow = _shards(tmp_path, "passed", "passed")
+    shutil.rmtree(tmp_path / "records" / "2" / "coverage")
+    report = workflow.report(COVERAGE="true", COVERAGE_THRESHOLD="50")
+    assert_that(report).contains("The coverage file did not arrive with: 2")
+    assert_that(report).contains("line coverage was not measured (threshold 50%)")
+    assert_that(report).does_not_contain("57.14%")
+
+
+def test_only_empty_shards_have_nothing_to_measure(tmp_path: Path) -> None:
+    """The caller's choice for that counts for all of them together."""
+    workflow = _shards(tmp_path, "empty", "empty")
+    more = {"COVERAGE_ON_EMPTY": "not-applicable", "COVERAGE_THRESHOLD": "80"}
+    report = workflow.report(JOB_RESULT="success", COVERAGE="true", **more)
+    assert_that(report).contains("No tests were found", "was skipped, as configured")
 
 
 def test_outputs_name_files_outside_the_workspace_in_full(tmp_path: Path) -> None:

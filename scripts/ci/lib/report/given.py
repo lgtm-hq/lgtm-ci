@@ -109,25 +109,39 @@ class Given:
         """Return the regular files that paths or globs name, from the workspace.
 
         The second list says which line names no such file. A folder or a pipe is
-        never opened: it would be no report, or never end.
+        never opened: it would be no report, or never end. ``||`` stands between
+        names of which the first with a file counts.
         """
-        found: dict[Path, None] = {}
+        found: dict[Path, Path] = {}
         empty = []
         for line in self.lines(name):
-            path = self.root / line
-            names = (
-                [line]
-                if path.exists()
-                else sorted(glob.glob(line, root_dir=self.root, recursive=True))
-            )
-            files = [self.root / item for item in names if (self.root / item).is_file()]
-            if not files:
-                why = "is not a regular file" if names else "does not exist"
-                if any(sign in line for sign in "*?["):
-                    why = "matches no file"
-                empty.append(f"{self.shown(path)} {why}")
-            found |= dict.fromkeys(files)
-        return list(found), empty
+            options = [option.strip() for option in line.split("||")]
+            for option in options:
+                files = self._regular(option)
+                if files:
+                    break
+            else:
+                empty.append(" and ".join(map(self._why_none, options)))
+                continue
+            for file in files:
+                found.setdefault(file.resolve(), file)  # a link to it is no second one
+        return list(found.values()), empty
+
+    def _regular(self, name: str) -> list[Path]:
+        """Return the regular files that one path or glob names."""
+        if (self.root / name).exists():
+            names = [name]
+        else:
+            names = sorted(glob.glob(name, root_dir=self.root, recursive=True))
+        return [self.root / item for item in names if (self.root / item).is_file()]
+
+    def _why_none(self, name: str) -> str:
+        """Say why a path or glob names no regular file."""
+        path = self.root / name
+        why = "is not a regular file" if path.exists() else "does not exist"
+        if any(sign in name for sign in "*?["):
+            why = "matches no file"
+        return f"{self.shown(path)} {why}"
 
     def shown(self, path: Path) -> str:
         """Return a path from the workspace; of any other only the last part.
@@ -158,15 +172,15 @@ class Given:
         """Return the jobs this call has, as the place of its first one."""
         call, shards = self.call(), self.whole("SHARD_TOTAL", MAX_MEMBERS, least=1)
         key = self.name("MATRIX_KEY")
+        group = Group.SHARDS if shards or self.flag("SHARDS") else Group.MATRIX
         if shards and key:
             raise Misuse("set SHARD_TOTAL or MATRIX_KEY, not both")
         if shards:
             members = tuple(str(number) for number in range(1, shards + 1))
-            group = Group.SHARDS
         elif key:
-            members, group = _members(self.need("MATRIX_JSON", "the matrix"), key), (
-                Group.MATRIX
-            )
+            members = _members(self.need("MATRIX_JSON", "the matrix"), key)
+        elif group is Group.SHARDS:
+            raise Misuse("SHARDS: true needs MATRIX_KEY and MATRIX_JSON")
         else:
             return Leg(leg_id=call.partition("#")[0], group_name=call)
         return Leg(

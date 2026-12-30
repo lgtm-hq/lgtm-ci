@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import evidence, github
 from .codec import MAX_BYTES, RecordError, loads
-from .declare import CoverageState, Group, TestsState, bounded
+from .declare import CoverageState, Group, OnEmpty, TestsState, bounded
 from .folders import Folders
 from .given import OWN_NAME, Given, Misuse
 from .measured import Coverage, Tool
@@ -25,7 +25,7 @@ from .table import Job
 from .tested import Tests
 from .view import Entry, Options
 
-RECORD = "results.v2.json"
+RECORD, RAW = "results.v2.json", "coverage"
 STAND_IN = Source(runner="report", version="unknown")  # no job wrote such a record
 MOST_NAMED = 5
 
@@ -35,6 +35,7 @@ class Arrived:
     """The records that can be used, and why others cannot."""
 
     records: dict[str, Record] = field(default_factory=dict)
+    folders: dict[str, Path] = field(default_factory=dict)
     refused: list[str] = field(default_factory=list)
 
 
@@ -57,8 +58,8 @@ def entries(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
         coverage=Coverage(state=CoverageState.NOT_REQUESTED),
     )
     if jobs.group is Group.SHARDS:
-        whole = _whole(given, arrived, nothing)
-        one = Entry(record=whole, job=overall, name=given.text("REPORT_CALL"))
+        whole_run = whole(given, arrived, nothing)
+        one = Entry(record=whole_run, job=overall, name=given.text("REPORT_CALL"))
         return (one,), overall, arrived.refused
     if given.flag("COVERAGE"):
         raise Misuse("only shards have coverage to merge; other jobs judge their own")
@@ -124,6 +125,7 @@ def _arrived(folder: Path, jobs: Leg, run: Run, folders: Folders) -> Arrived:
             twice.add((name, attempt))
         if attempt > before:
             arrived.records[name] = found
+            arrived.folders[name] = path.parent
     for name, attempt in sorted(twice):
         latest = arrived.records[name].run
         if latest and latest.attempt == attempt:
@@ -182,22 +184,54 @@ def _why(refused: list[str]) -> str:
     return bounded("; ".join(["No usable record of this job arrived", *named]))[0]
 
 
-def _whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
+def _merged(given: Given, arrived: Arrived) -> Coverage:
+    """Return the coverage of all shards, from the files that came with their records.
+
+    ``COVERAGE_FILES`` names them where they lie somewhere else.
+    """
+    if not given.flag("COVERAGE") or given.text("COVERAGE_FILES"):
+        return evidence.coverage(given)[0]
+    files, lost, tools = [], [], set()
+    for name, record in arrived.records.items():
+        own = sorted((arrived.folders[name] / RAW).glob("*"))
+        files += [str(path) for path in own if path.is_file()]
+        if record.coverage.tool:
+            tools.add(record.coverage.tool.name)
+        if record.coverage.state is CoverageState.MEASURED and not own:
+            lost.append(name)
+    more = {"COVERAGE_FILES": "\n".join(files)}
+    if len(tools) == 1:
+        more["COVERAGE_TOOL"] = tools.pop()
+    given = Given({**given.env, **more})
+    found, _ = evidence.coverage(given)
+    states = {record.coverage.state for record in arrived.records.values()}
+    if lost:
+        why = f"The coverage file did not arrive with: {', '.join(lost)}"
+        found = Coverage(state=CoverageState.MISSING, reason=bounded(why)[0])
+    elif not files and states == {CoverageState.NOTHING_TO_MEASURE}:
+        found = Coverage(state=CoverageState.NOTHING_TO_MEASURE)
+    else:
+        return found
+    found = replace(found, on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty))
+    return evidence.marked(given, found.judged(evidence.minimums(given, found)))
+
+
+def whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
     """Return one record of all shards, with the coverage of their merged files."""
-    coverage, _ = evidence.coverage(given)
+    coverage = _merged(given, arrived)
     asked = coverage.state is not CoverageState.NOT_REQUESTED
     if not arrived.records:
         alone = replace(nothing, leg=None, coverage=coverage)
         return alone if asked or arrived.refused else None
     try:
-        whole = shards(list(arrived.records.values()), coverage if asked else None)
+        found = shards(list(arrived.records.values()), coverage if asked else None)
     except MergeError as error:
         arrived.refused.append(str(error))
         reason = bounded(f"The shards do not fit together: {error}")[0]
         tests = Tests(state=TestsState.UNREADABLE, reason=reason)
         return replace(nothing, leg=None, tests=tests, coverage=coverage)
-    whole = replace(whole, coverage=evidence.marked(given, whole.coverage))
-    if whole.tests.reason and arrived.refused:
-        reason = "; ".join([whole.tests.reason, *arrived.refused[:MOST_NAMED]])
-        whole = replace(whole, tests=replace(whole.tests, reason=bounded(reason)[0]))
-    return whole
+    found = replace(found, coverage=evidence.marked(given, found.coverage))
+    if found.tests.reason and arrived.refused:
+        reason = "; ".join([found.tests.reason, *arrived.refused[:MOST_NAMED]])
+        found = replace(found, tests=replace(found.tests, reason=bounded(reason)[0]))
+    return found

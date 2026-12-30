@@ -332,6 +332,8 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       tests-passed: ${{ steps.results.outputs.tests-passed }}
       tests-failed: ${{ steps.results.outputs.tests-failed }}
       tests-total: ${{ steps.results.outputs.tests-total }}
@@ -860,6 +862,7 @@ jobs:
       # Bounded (#886): a wedged clone or install fails here with logs
       # instead of riding until the runner is killed. git only, no apt.
       - name: Install BATS and helpers
+        id: bats-install
         shell: bash
         timeout-minutes: 10
         env:
@@ -930,6 +933,14 @@ jobs:
         with:
           path: ${{ steps.kcov-cache-key.outputs.stage-dir }}
           key: ${{ steps.kcov-cache-key.outputs.cache-key }}
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run BATS tests
         if: ${{ !inputs.coverage }}
         id: test
@@ -1075,6 +1086,77 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Coverage report upload failed; the test result is unaffected."
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ job.check_run_id }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_RUNNER: run-bats-tests
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: bats
+          TOOL_VERSION: ${{ inputs.bats-version }}
+          TESTS_FORMAT: tap
+          # The console output is counted only when BATS wrote no report (#1539).
+          TESTS_FILES: >-
+            ${{ inputs.working-directory }}/bats-report.tap
+            || ${{ inputs.working-directory }}/bats-output.tap
+          EXIT_CODE: ${{ steps.test.outputs.exit-code || steps.coverage-run.outputs.exit-code }}
+          # As for the completion manifest (#1531): kcov did not come to its end.
+          INTERRUPTED: >-
+            ${{ steps.coverage-run.outcome != 'skipped'
+            && (steps.coverage-run.outputs.exit-code == ''
+            || steps.coverage-run.outputs.exit-code == '124'
+            || steps.coverage-run.outputs.interrupted == 'true') }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Install BATS and helpers | ${{ steps.bats-install.outcome }}
+            before-tests | Install kcov for coverage | ${{ steps.install-kcov.outcome }}
+            tests | Run BATS tests | ${{ steps.test.outcome }}
+            tests | Run BATS tests with coverage | ${{ steps.coverage-run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          # kcov's report of the whole run, else the one of its only part.
+          COVERAGE_FILES: >-
+            ${{ inputs.working-directory }}/coverage-report/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
+            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cobertura.xml
+            || ${{ inputs.working-directory }}/coverage-report/*/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/*/cobertura.xml
+          COVERAGE_TOOL: kcov
+          COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          ARTIFACTS: >-
+            coverage | ${{ inputs.artifact-prefix }}-coverage
+            | ${{ steps.upload-coverage-report.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a prefix.
+          name: ${{ inputs.artifact-prefix }}-report-${{ job.check_run_id }}-tests
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
+          overwrite: true
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -1188,6 +1270,8 @@ jobs:
       contents: read
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       plan: ${{ steps.assignment.outputs.plan }}
     env:
@@ -2330,6 +2414,7 @@ jobs:
       # Bounded (#886): a wedged clone or install fails here with logs
       # instead of riding until the runner is killed. git only, no apt.
       - name: Install BATS and helpers
+        id: bats-install
         shell: bash
         timeout-minutes: 10
         env:
@@ -2397,6 +2482,14 @@ jobs:
         with:
           path: ${{ steps.kcov-cache-key.outputs.stage-dir }}
           key: ${{ steps.kcov-cache-key.outputs.cache-key }}
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run BATS tests with coverage
         id: coverage-run
         timeout-minutes: 20
@@ -2519,6 +2612,80 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Shard coverage upload failed; aggregate merge may miss this shard."
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.shard-setup.outputs.call-id }}
+          SHARDS: "true"
+          MATRIX_KEY: shard
+          MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.shard }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_RUNNER: run-bats-tests
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: bats
+          TOOL_VERSION: ${{ inputs.bats-version }}
+          TESTS_FORMAT: tap
+          # The console output is counted only when BATS wrote no report (#1539).
+          TESTS_FILES: >-
+            ${{ inputs.working-directory }}/bats-report.tap
+            || ${{ inputs.working-directory }}/bats-output.tap
+          EXIT_CODE: ${{ steps.coverage-run.outputs.exit-code }}
+          # As for the completion manifest (#1531): kcov did not come to its end.
+          INTERRUPTED: >-
+            ${{ steps.coverage-run.outcome != 'skipped'
+            && (steps.coverage-run.outputs.exit-code == ''
+            || steps.coverage-run.outputs.exit-code == '124'
+            || steps.coverage-run.outputs.interrupted == 'true') }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Install BATS and helpers | ${{ steps.bats-install.outcome }}
+            before-tests | Install kcov for coverage | ${{ steps.install-kcov.outcome }}
+            tests | Run BATS tests with coverage | ${{ steps.coverage-run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          # kcov's report of the whole run, else the one of its only part.
+          COVERAGE_FILES: >-
+            ${{ inputs.working-directory }}/coverage-report/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
+            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cobertura.xml
+            || ${{ inputs.working-directory }}/coverage-report/*/cov.xml
+            || ${{ inputs.working-directory }}/coverage-report/*/cobertura.xml
+          COVERAGE_TOOL: kcov
+          # The thresholds are for all shards together: the report judges them.
+          ARTIFACTS: >-
+            coverage | ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-${{ matrix.shard }}
+            | ${{ steps.upload-coverage-report.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a prefix. A shard's
+          # record travels with its coverage file, which the report merges.
+          name: ${{ inputs.artifact-prefix }}-report-${{ needs.shard-setup.outputs.call-id }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/lgtm-ci-record
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
+          overwrite: true
       - name: Dump resource monitor
         if: always()
         continue-on-error: true
@@ -3626,6 +3793,21 @@ jobs:
       results-expected-count: "1"
       coverage-enabled: ${{ inputs.coverage }}
       coverage-threshold: ${{ inputs.coverage-threshold }}
+      # Preview of the new report (#2123); read only with the variable set.
+      # Without an id no job of this call began, so there is nothing to report.
+      report-call: >-
+        ${{ (needs.test.outputs.call-id || needs.shard-setup.outputs.call-id) != ''
+        && inputs.artifact-prefix || '' }}
+      report-call-id: ${{ needs.test.outputs.call-id || needs.shard-setup.outputs.call-id }}
+      report-tool: bats
+      report-shards: ${{ needs.shard-setup.result != 'skipped' }}
+      report-matrix-key: ${{ needs.shard-setup.result != 'skipped' && 'shard' || '' }}
+      report-matrix: ${{ needs.shard-setup.outputs.matrix }}
+      report-coverage-on-empty: ${{ inputs.coverage-on-empty }}
+      report-job-result: >-
+        ${{ needs.shard-setup.result == 'skipped' && needs.test.result
+        || needs.shard-setup.result != 'success' && needs.shard-setup.result
+        || needs.test-sharded.result }}
       # The producer's own result (#1787). Without shards (shard-setup
       # skipped) the test job's result. With shards, in order: a failed or
       # cancelled shard-setup; a failed shard, ahead of a cancelled or skipped

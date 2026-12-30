@@ -2,8 +2,8 @@
 
 <!-- Begin guidance -->
 
-Two commands stand between a test tool and its report. The Python, Node and Rust workflows call them in
-[a preview](report-preview.md).
+Two commands stand between a test tool and its report. The Python, Node, Rust and shell workflows
+call them in [a preview](report-preview.md).
 
 ```bash
 python3 -I scripts/ci/actions/results_report.py write
@@ -30,7 +30,8 @@ with its reason.
 - `REPORT_CALL_ID`: `job.check_run_id` of a job that each call has once. It tells two calls apart.
 - `MATRIX_KEY` and `MATRIX_JSON`: the matrix, as `include`, as the key with its values, or as the
   values alone.
-- `SHARD_TOTAL`: the number of shards, in place of a matrix.
+- `SHARDS`: `true` when the jobs of the matrix are shards of one run. Without a matrix,
+  `SHARD_TOTAL` gives their number; they are called 1, 2 and so on.
 - `TOOL`, needed: the test tool, such as `pytest`.
 - `COMMENT_TITLE`, `COMMENT_FIELDS`, `COMMENT_EXTRAS`, `MAX_FAILED_TESTS`, `REPORT_URL` and
   `COMMENT_FOOTER`: what the caller chose to show.
@@ -44,8 +45,11 @@ with its reason.
 - `COVERAGE_THRESHOLD_LINES`, `_BRANCHES`, `_FUNCTIONS` and `_STATEMENTS`: for that metric alone.
   Here 0 is a threshold.
 
-A shard has only a part of the coverage. `write` refuses thresholds for it; `report` merges the
-files of all shards and judges the whole.
+A shard has only a part of the coverage, so `write` refuses thresholds and `COVERAGE_ON_EMPTY` for
+it. It puts the shard's coverage files into the folder `coverage` beside the record, with paths
+from the workspace. Upload the whole folder: `report` merges these files and judges the whole.
+When one of them did not arrive, there is no figure. A shard to which no test fell has nothing to
+measure.
 
 ## Variables of `write`
 
@@ -64,6 +68,8 @@ files of all shards and judges the whole.
   `start` gives it as the output `started-at`. An older file is left over from another run and is
   not read. Without the time, or when the tests did not start, no file is read, and the report
   says so.
+- `INTERRUPTED`: `true` when the tool was stopped before it ended. Its files hold only a part
+  then, so the tests are incomplete and there is no coverage.
 - `JOB_STATUS`: `job.status`.
 - `STEPS`: one line for each step, `before-tests | Install dependencies | failure`. The phases are
   `before-tests`, `tests` and `after-tests`, the last part is the step's `outcome`.
@@ -84,8 +90,9 @@ part. In messages the folders the runner has are taken away: `…` stands for a 
 the tool cache and `~` for the home folder. Everything else stays as the tool wrote it. The
 outputs `results-v2-json` and `comment-file` are full paths, for the next steps of the job.
 
-Only regular files are read. A path or pattern that finds none is named; beside others that do, it
-makes the result unreadable, because the others alone would hide what is missing.
+Only regular files are read. `||` between names on one line means the first that has a file. A
+path or pattern that finds none is named; beside others that do, it makes the result unreadable,
+because the others alone would hide what is missing.
 
 ## Variables of `report`
 

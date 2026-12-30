@@ -51,7 +51,8 @@ _input_block() {
 		run grep -c 'COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}' "$workflow"
 		assert_output "3"
 		run grep -c 'COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}' "$workflow"
-		assert_output "4"
+		# and the preview's record of the single job (#2123)
+		assert_output "5"
 	done
 }
 

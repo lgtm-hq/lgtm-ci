@@ -54,12 +54,13 @@ def record(given: Given) -> Record:
     form = given.pick("TESTS_FORMAT", Format)
     if form is None and not given.flag("COVERAGE"):
         raise Misuse("set TESTS_FORMAT, COVERAGE: true, or both")
-    if leg.group is Group.SHARDS and evidence.minimums(
-        given, Coverage(state=CoverageState.NOT_REQUESTED)
+    if leg.group is Group.SHARDS and (
+        given.text("COVERAGE_ON_EMPTY")
+        or evidence.minimums(given, Coverage(state=CoverageState.NOT_REQUESTED))
     ):
         raise Misuse(
-            "a shard has only a part of the coverage; "
-            "give the thresholds to the job that reports all shards"
+            "a shard has only a part of the coverage; give the thresholds and "
+            "COVERAGE_ON_EMPTY to the job that reports all shards"
         )
     exit_code = given.whole("EXIT_CODE", MAX_CODE)
     since, unknown = evidence.began(given)
@@ -69,6 +70,18 @@ def record(given: Given) -> Record:
         got = evidence.tests(given, found, form, exit_code)
         got = replace(got, tests=_judged(given, got, form, exit_code))
     coverage, covered = evidence.coverage(given, since, unknown)
+    if (
+        leg.group is Group.SHARDS
+        and exit_code == 0
+        and not covered.files
+        and coverage.state is CoverageState.MISSING
+        and got.tests.state is TestsState.NONE_FOUND
+    ):
+        # No test fell to this shard, so it ran no code and measured none.
+        coverage = Coverage(state=CoverageState.NOTHING_TO_MEASURE)
+    if given.flag("INTERRUPTED"):
+        got = replace(got, tests=_stopped(got.tests))
+        coverage = _unfinished(given, coverage)
     whole = Record(
         schema="results.v2",
         source=Source(
@@ -101,12 +114,55 @@ def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> T
     return replace(got.tests, flaky_tests=rule, unreported=gaps)
 
 
+STOPPED = "the run was stopped before it ended"
+
+
+def _stopped(tests: Tests) -> Tests:
+    """Return the tests of a run that was stopped: there may have been more."""
+    if tests.state not in (TestsState.COUNTED, TestsState.NONE_FOUND):
+        return tests
+    return replace(tests, state=TestsState.PARTIAL, reason=STOPPED.capitalize())
+
+
+def _unfinished(given: Given, coverage: Coverage) -> Coverage:
+    """Return no figure for a run that was stopped: its files hold only a part."""
+    known = (CoverageState.MEASURED, CoverageState.NOTHING_TO_MEASURE)
+    if coverage.state not in known:
+        return coverage
+    reason = f"There is no complete coverage: {STOPPED}"
+    found = replace(
+        coverage,
+        state=CoverageState.MISSING,
+        reason=reason,
+        metrics=None,
+        thresholds=(),
+    )
+    return evidence.marked(given, found.judged(evidence.minimums(given, found)))
+
+
+def raw_coverage(given: Given) -> dict[str, bytes]:
+    """Return the coverage files of a shard, which ``report`` merges.
+
+    Totals of shards overlap, so its record alone is not enough. The files lose the
+    workspace of this runner: another one may have another.
+    """
+    shard = place(given).group is Group.SHARDS and given.flag("COVERAGE")
+    if not shard or given.flag("INTERRUPTED"):
+        return {}
+    found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+    folders = Folders(given)
+    return {
+        f"{number}-{name.rpartition('/')[2]}": folders.relative(raw)
+        for number, (name, raw) in enumerate(found.files, 1)
+    }
+
+
 def place(given: Given) -> Leg:
     """Return the place of this job among the jobs of its call."""
     leg = given.jobs()
     if leg.group is None:
         return leg
-    name = "SHARD_INDEX" if leg.group is Group.SHARDS else "MATRIX_VALUE"
+    name = "MATRIX_VALUE" if leg.key else "SHARD_INDEX"
     value = given.need(name, "which of the jobs this is")
     if value not in leg.members:
         raise Misuse(
