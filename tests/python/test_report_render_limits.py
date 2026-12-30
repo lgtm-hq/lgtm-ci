@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import fields, is_dataclass, replace
-from typing import Any, get_args, get_type_hints
+from typing import Any, cast, get_args, get_type_hints
 
 import pytest
 import report_build as sample
@@ -197,8 +197,7 @@ def test_text_of_a_run_neither_acts_nor_breaks_the_report(kind: str) -> None:
     among = view.line_up([poisoned(full_record(place), text) for place in places])
     for entries in (alone, among):
         report = render.render(entries, options)
-        first = entries[0].record
-        assert first is not None
+        first = cast("model.Record", entries[0].record)
         codec.dumps(first)  # such a record can really arrive
         assert_that(faults(report)).described_as(report).is_empty()
         assert_that(report).does_not_contain("<!-- lgtm-ci")
