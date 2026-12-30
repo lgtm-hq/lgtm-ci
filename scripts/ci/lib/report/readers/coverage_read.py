@@ -6,7 +6,8 @@ The format is told from the content of a file, never from its name:
 - text that starts with ``TN:`` or ``SF:`` is an LCOV tracefile, with ``mode:``
   Go's cover profile;
 - JSON with ``meta`` and ``totals`` is coverage.py's, with figures under
-  ``total`` Istanbul's summary, with a ``statementMap`` per file its full report.
+  ``total`` Istanbul's summary, with a ``statementMap`` per file its full report;
+- XML with the root ``<coverage>`` is Cobertura, with ``<report>`` JaCoCo.
 
 Anything else is unreadable and gives no number. So does a file that is not of
 the format the caller named: a name is a promise, and a broken one is said.
@@ -18,20 +19,24 @@ yet.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 
 from ..declare import CoverageState, Word, bounded
 from ..measured import Coverage
 from . import (
+    coverage_cobertura,
     coverage_go,
     coverage_istanbul,
+    coverage_jacoco,
     coverage_lcov,
     coverage_py,
 )
 from .coverage_units import Held, coverage
 from .values import MAX_JSON_BYTES, Unreadable, load
 
-FORMATS = "LCOV, Go's cover profile, coverage.py and Istanbul"
+FORMATS = "LCOV, Go's cover profile, coverage.py, Istanbul, Cobertura and JaCoCo"
+_ROOT = re.compile(rb"<([A-Za-z_][A-Za-z0-9_.:-]*)")
 
 
 class Format(Word):
@@ -41,6 +46,8 @@ class Format(Word):
     GO = "go-cover"
     COVERAGE_PY = "coverage.py"
     ISTANBUL = "istanbul"
+    COBERTURA = "cobertura"
+    JACOCO = "jacoco"
 
 
 def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
@@ -77,6 +84,14 @@ def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
         return Format.GO, lambda: coverage_go.read(raw)
     if head.startswith(b"{"):
         return _json(raw)
+    if head.startswith(b"<"):
+        root = _ROOT.search(head)
+        name = root.group(1).decode("ascii") if root else ""
+        if name == "coverage":
+            return Format.COBERTURA, lambda: coverage_cobertura.read(raw)
+        if name == "report":
+            return Format.JACOCO, lambda: coverage_jacoco.read(raw)
+        raise Unreadable(f"XML with the root <{name[:40]}> is no coverage report")
     raise Unreadable(f"no coverage report: the formats are {FORMATS}")
 
 

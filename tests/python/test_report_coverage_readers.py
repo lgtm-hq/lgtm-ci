@@ -22,14 +22,17 @@ RUNNERS = report_build.ROOT / "tests" / "fixtures" / "runners"
 ALL_FOUR = "lines branches functions statements"
 #: Tool and file name: the format, and the metrics such a file can hold.
 HELD = {
+    ("bats", "cobertura.xml"): ("cobertura", "lines"),
     ("bun-test", "lcov.info"): ("lcov", "lines functions"),
     ("go", "cover.out"): ("go-cover", "statements"),
     ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("jest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("jest", "lcov.info"): ("lcov", "lines branches functions"),
+    ("junit-maven", "jacoco.xml"): ("jacoco", "lines branches functions instructions"),
     ("node-test", "lcov.info"): ("lcov", "lines branches functions"),
     ("pytest", "coverage.json"): ("coverage.py", "lines branches lines_and_branches"),
     ("pytest", "coverage.lcov"): ("lcov", "lines branches functions"),
+    ("pytest", "coverage.xml"): ("cobertura", "lines branches"),
     ("vitest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("vitest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("vitest", "lcov.info"): ("lcov", "lines branches functions"),
@@ -40,10 +43,12 @@ HELD = {
 BEYOND = {("pytest", "coverage.lcov"): {"functions": [2, 3]}}
 #: The tool's own percentage of one metric in one file, digit by digit.
 DIGITS = {
+    ("bats/passed/cobertura.xml", "lines"): "57.1",
     ("go/passed/cover.out", "statements"): None,
     ("jest/passed/coverage/lcov.info", "lines"): None,
     ("pytest/passed/coverage.json", "lines"): "75.0",
     ("pytest/passed/coverage.json", "lines_and_branches"): "70.0",
+    ("pytest/passed/coverage.xml", "branches"): "50",
     ("vitest/passed/coverage/coverage-summary.json", "functions"): "66.66",
 }
 #: The metrics a file gives as totals and not unit by unit, where it holds them:
@@ -51,6 +56,8 @@ DIGITS = {
 TOTALS_ONLY = {
     ("bun-test", "lcov.info"): "functions",
     ("jest", "coverage-summary.json"): "lines, branches, functions, statements",
+    ("junit-maven", "jacoco.xml"): "branches, instructions",
+    ("pytest", "coverage.xml"): "branches",
     ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
 }
 FILES = sorted(
@@ -83,6 +90,18 @@ def _truth(path: Path) -> dict[str, list[int]]:
     said = json.loads((RUNNERS / tool / state / "expected.json").read_text("utf-8"))
     known = {**said["coverage"], **BEYOND.get(_kind(path), {})}
     return {name: known[name] for name in HELD[_kind(path)][1].split() if name in known}
+
+
+def test_every_measured_case_has_a_file_that_is_read() -> None:
+    """No case with coverage in its truth is left without a read file."""
+    measured = {
+        path.parent.relative_to(RUNNERS)
+        for path in RUNNERS.glob("*/*/expected.json")
+        if "coverage" in json.loads(path.read_text("utf-8"))
+    }
+    read = {Path(*path.relative_to(RUNNERS).parts[:2]) for path in FILES}
+    assert_that(read).is_equal_to(measured)
+    assert_that(len(FILES)).is_greater_than(25)
 
 
 @pytest.mark.parametrize("path", FILES, ids=IDS)

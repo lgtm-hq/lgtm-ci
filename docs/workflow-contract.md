@@ -218,6 +218,8 @@ steps:
 
 ### [What a file does not say](contract/results-v2-readers.md#what-a-file-does-not-say)
 
+### [Coverage files](contract/results-v2-readers.md#coverage-files)
+
 ## [Related docs](contract/related.md)
 
 ## [Release failure reporting](contract/release-reporting.md)
