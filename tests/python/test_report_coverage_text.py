@@ -32,11 +32,23 @@ UNREADABLE = [
         "line 5: a.c: the record counts 1 of 2 lines and holds 1 of 1",
     ),
     (lines("SF:a.c", "LF:2", END), "line 3: a.c: half a count of lines"),
-    (lines("SF:a.c", "LF:1", "LH:2", END), "lines: 2 covered of 1"),
+    (lines("SF:a.c", "LF:1", "LH:2", END), "line 4: a.c: 2 hit of 1 lines"),
+    # A wrong count hides behind no other record, and none is dropped.
+    (lines("SF:a.c", "LF:5", "LH:10", END, "SF:b.c", "DA:1,0", END), "10 hit of 5"),
+    (lines("SF:a.c", "FNF:0", "FNH:1", END), "a.c: 1 hit of 0 functions"),
+    # Counts cannot be merged, so a source file that is only counted counts once.
+    (
+        lines("SF:a.c", "LF:2", "LH:1", END, "SF:a.c", "LF:2", "LH:1", END),
+        "two records",
+    ),
+    (lines("SF:a.c", "DA:1,1", END, "SF:a.c", "LF:2", "LH:1", END), "two records"),
+    # A line of a record that lost its record would be lost with its numbers.
+    (lines("TN:", "DA:1,1", END, "SF:b.c", "DA:1,0", END), "DA stands outside every"),
+    (lines("SF:a.c", "DA:1,1", END, END), "end_of_record stands outside every"),
     (lines("mode: set", "a.go:1.1,2.2 1"), "line 2 is no block of a cover profile"),
     (
         lines("mode: set", "a.go:1.1,2.2 1 1", "a.go:1.1,2.2 2 1"),
-        "line 3 gives a block another size than before",
+        "line 3: statements: a block is given two sizes",
     ),
     (lines("mode: maybe"), "a cover profile starts with mode: set, count or atomic"),
 ]
@@ -161,6 +173,15 @@ def test_a_file_over_a_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.undo()
     units = import_module("report.readers.coverage_units")
     monkeypatch.setattr(units, "MAX_UNITS", 1)
-    sample.refused(
-        lines("mode: set", "a.go:1.1,2.2 2 1"), "more than 1 lines, branches"
+    two = lines("mode: set", "a.go:1.1,2.2 2 1", "a.go:3.1,4.2 2 1")
+    sample.refused(two, "line 3: more than 1 lines, branches and functions")
+
+
+def test_large_blocks_of_go_take_no_room_and_are_bounded() -> None:
+    """A block weighs its statements: 300 lines stay 300 units, and a sum is checked."""
+    blocks = [f"a.go:{line}.1,{line}.9 99999 {line % 2}" for line in range(300)]
+    sample.counted(
+        lines("mode: set", *blocks), {"statements": (150 * 99999, 300 * 99999, None)}
     )
+    huge = [f"a.go:{line}.1,{line}.9 999999999 1" for line in range(2)]
+    sample.refused(lines("mode: set", *huge), "more than 999999999 statements")

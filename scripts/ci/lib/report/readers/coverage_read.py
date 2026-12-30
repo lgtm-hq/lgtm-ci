@@ -36,7 +36,7 @@ from .coverage_units import Held, coverage
 from .values import MAX_JSON_BYTES, Unreadable, load
 
 FORMATS = "LCOV, Go's cover profile, coverage.py, Istanbul, Cobertura and JaCoCo"
-_ROOT = re.compile(rb"<([A-Za-z_][A-Za-z0-9_.:-]*)")
+_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
 
 
 class Format(Word):
@@ -64,6 +64,20 @@ def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
     raise Unreadable(f"JSON that is no coverage report: the formats are {FORMATS}")
 
 
+def _root(head: bytes) -> str:
+    """Return the name of the root element, after declarations and comments."""
+    at = head.find(b"<")
+    while at >= 0:
+        ends = {b"<?": b"?>", b"<!--": b"-->", b"<!": b">"}
+        end = next((ends[start] for start in ends if head.startswith(start, at)), b"")
+        if not end:
+            name = _NAME.match(head, at + 1)
+            return name.group().decode("ascii") if name else ""
+        at = head.find(end, at)
+        at = head.find(b"<", at) if at >= 0 else at
+    return ""
+
+
 def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
     """Tell the format of a file from its content.
 
@@ -85,8 +99,7 @@ def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
     if head.startswith(b"{"):
         return _json(raw)
     if head.startswith(b"<"):
-        root = _ROOT.search(head)
-        name = root.group(1).decode("ascii") if root else ""
+        name = _root(raw[:65536])
         if name == "coverage":
             return Format.COBERTURA, lambda: coverage_cobertura.read(raw)
         if name == "report":
@@ -126,7 +139,7 @@ def read(
             if found not in (None, kind):
                 raise Unreadable(f"this is a {kind} file, not {found}")
             found = kind
-            parts.append(reader())
+            parts.append(reader().settle())
         except Unreadable as error:
             return _unreadable(name, error)
     try:

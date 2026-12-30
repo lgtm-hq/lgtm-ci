@@ -10,7 +10,12 @@
   covered lines and branches of all lines and branches. It is no line coverage.
 
 The report holds the lines of each function, and no count of covered functions,
-so it gives none. Totals that do not fit the files are a contradiction.
+so it gives none.
+
+Every count is compared with what the files name: the totals, the ``summary``
+of each file, and the number of missing lines and branches. A report that holds
+branches and says that it measured none contradicts itself. The percentages of
+single files and the parts for functions and classes are not compared.
 """
 
 from __future__ import annotations
@@ -18,9 +23,9 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from ..declare import MetricName
+from ..declare import SHORT, MetricName, bounded
 from ..measured import Tool
-from .coverage_units import Held, counted, digits
+from .coverage_units import Held, digits, whole
 from .values import Unreadable, may, need
 
 LINES, BRANCHES, BOTH = (
@@ -28,6 +33,16 @@ LINES, BRANCHES, BOTH = (
     MetricName.BRANCHES,
     MetricName.LINES_AND_BRANCHES,
 )
+#: The keys of a count: covered, total, and what is missing between them.
+KEYS = {
+    LINES: ("covered_lines", "num_statements", "missing_lines"),
+    BRANCHES: ("covered_branches", "num_branches", "missing_branches"),
+}
+#: The lists of a file: what ran and what did not.
+LISTS = {
+    LINES: ("executed_lines", "missing_lines"),
+    BRANCHES: ("executed_branches", "missing_branches"),
+}
 
 
 def held(data: dict[str, Any]) -> Held:
@@ -40,43 +55,84 @@ def held(data: dict[str, Any]) -> Held:
         Lines, and with branch coverage also branches and the combined figure.
     """
     meta, totals = need(data, "meta", dict), need(data, "totals", dict)
-    found = Held(tool=Tool(name="coverage.py", version=may(meta, "version", str)))
+    version = bounded(may(meta, "version", str) or "", SHORT)[0] or None
     branching = bool(may(meta, "branch_coverage", bool))
-    for path, entry in (may(data, "files", dict) or {}).items():
+    names = (LINES, BRANCHES, BOTH) if branching else (LINES,)
+    found = Held(tool=Tool(name="coverage.py", version=version), measures=names)
+    found.units = {name: {} for name in names}
+    for path, entry in need(data, "files", dict).items():
         if not isinstance(entry, dict):
             raise Unreadable(f"files: {path[:80]} is not an object")
         _file(found, path, entry, branching)
-    lines = need(totals, "covered_lines", int), need(totals, "num_statements", int)
-    percent = may(totals, "percent_statements_covered", Decimal)
-    if percent is None and not branching:  # before 7.10 there was one percentage
-        percent = may(totals, "percent_covered", Decimal)
-    _total(found, LINES, lines, percent)
-    if branching:
-        branches = (
-            need(totals, "covered_branches", int),
-            need(totals, "num_branches", int),
-        )
-        percent = may(totals, "percent_branches_covered", Decimal)
-        _total(found, BRANCHES, branches, percent)
-        both = (lines[0] + branches[0], lines[1] + branches[1])
-        _total(found, BOTH, both, need(totals, "percent_covered", Decimal))
+    lines = _count(totals, LINES, "totals")
+    percents = ["percent_statements_covered"]
+    percents += [] if branching else ["percent_covered"]  # the same without branches
+    for key in percents:
+        found.say(LINES, *lines, digits(may(totals, key, Decimal), key), "totals")
+    if not branching:
+        _no_branches(totals, "totals")
+        return found
+    branches = _count(totals, BRANCHES, "totals")
+    percent = digits(may(totals, "percent_branches_covered", Decimal), "its percentage")
+    found.say(BRANCHES, *branches, percent, "totals")
+    both = (lines[0] + branches[0], lines[1] + branches[1])
+    percent = digits(need(totals, "percent_covered", Decimal), "percent_covered")
+    found.say(BOTH, *both, percent, "totals")
     return found
 
 
+def _count(summary: dict[str, Any], metric: MetricName, where: str) -> tuple[int, int]:
+    """Return covered and total of a summary, checked against its own rest."""
+    covered, total, missing = (
+        whole(summary.get(key), f"{key} of {where}") if key in summary else None
+        for key in KEYS[metric]
+    )
+    if covered is None or total is None:
+        raise Unreadable(f"{KEYS[metric][covered is not None]} is missing in {where}")
+    if missing is not None and missing != total - covered:
+        raise Unreadable(
+            f"{where}: {missing} {metric} are missing, and {covered} of {total} "
+            "are covered"
+        )
+    return covered, total
+
+
+def _no_branches(item: dict[str, Any], where: str) -> None:
+    """Refuse branches in a report that says it measured none."""
+    held_ones = [key for key in (*KEYS[BRANCHES], *LISTS[BRANCHES][:1]) if key in item]
+    if held_ones:
+        raise Unreadable(
+            f"{where} holds {held_ones[0]}, and the report says that it measured "
+            "no branches"
+        )
+
+
 def _file(found: Held, path: str, entry: dict[str, Any], branching: bool) -> None:
-    """Add the lines and branches of one source file."""
-    for key, hits in (("executed_lines", 1), ("missing_lines", 0)):
-        for line in may(entry, key, list) or []:
-            for metric in (LINES, BOTH) if branching else (LINES,):
-                found.hit(metric, (path, _whole(line)), hits)
+    """Add the lines and branches of one source file, checked with its summary."""
+    summary = may(entry, "summary", dict)
     if not branching:
-        return
-    for key, hits in (("executed_branches", 1), ("missing_branches", 0)):
-        for branch in may(entry, key, list) or []:
-            if not isinstance(branch, list):
-                raise Unreadable(f"{key} of {path[:80]} holds no pair of lines")
-            for metric in (BRANCHES, BOTH):
-                found.hit(metric, (path, *map(_whole, branch)), hits)
+        _no_branches(entry, path[:80])
+        _no_branches(summary or {}, path[:80])
+    for metric in (LINES, BRANCHES) if branching else (LINES,):
+        ran, all_of_them = set(), set()
+        for key, hits in zip(LISTS[metric], (1, 0), strict=True):
+            for unit in may(entry, key, list) or []:
+                pair = isinstance(unit, list) and len(unit) == 2
+                if metric is BRANCHES and not pair:
+                    raise Unreadable(f"{key} of {path[:80]} holds no pair of lines")
+                parts = unit if metric is BRANCHES else [unit]
+                place = (path, *map(_whole, parts))
+                all_of_them.add(place)
+                if hits:
+                    ran.add(place)
+                for name in (metric, BOTH) if branching else (metric,):
+                    found.hit(name, place, hits)
+        own = (len(ran), len(all_of_them))
+        if summary is not None and _count(summary, metric, path[:80]) != own:
+            raise Unreadable(
+                f"{path[:80]}: its summary does not fit the {own[0]} of {own[1]} "
+                f"{metric} that it names"
+            )
 
 
 def _whole(value: Any) -> int:
@@ -84,17 +140,3 @@ def _whole(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise Unreadable("a line number is not a whole number")
     return value
-
-
-def _total(
-    found: Held, metric: MetricName, figure: tuple[int, int], percent: Decimal | None
-) -> None:
-    """Keep a figure of ``totals`` after checking it against the files."""
-    units = found.units.get(metric)
-    own = counted(units) if units else None
-    if own and (own.covered, own.total) != figure:
-        raise Unreadable(
-            f"totals say {figure[0]} of {figure[1]} {metric.value.replace('_', ' ')} "
-            f"and the files hold {own.covered} of {own.total}"
-        )
-    found.total(metric, *figure, digits(percent, f"the percentage of {metric}"))

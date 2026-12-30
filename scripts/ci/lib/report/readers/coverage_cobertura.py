@@ -3,33 +3,43 @@
 
 The root element gives the figures: ``lines-covered`` of ``lines-valid`` with
 ``line-rate``, and the same for branches. They are kept as written. A rate is a
-fraction, so ``0.571`` is the percentage 57.1.
+fraction, so ``0.571`` is the percentage 57.1. Every Cobertura report has a
+``line-rate``; a ``<coverage>`` without one is another format.
 
-The ``<line>`` elements of every class give the hits of single lines. They are
-what files of several shards are merged by. Branches are a count per line
-(``condition-coverage``) that does not say which branch ran, so reports with
-branches cannot be merged. A root without counts gets its lines counted; with
-neither counts nor lines, the rate alone is the figure.
+The ``<line>`` elements of every class give the hits of single lines, and
+``condition-coverage`` the branches on a line. The root's figures are compared
+with them: each line of a source file counts once, however often it is listed.
+Lines are also what files of several shards are merged by. Branches are a count
+per line that does not say which branch ran, so reports with branches cannot be
+merged.
+
+A root without counts gets its lines counted. With neither counts nor lines,
+a rate between 0 and 1 alone is the figure; a rate of exactly 0 or 1 is what
+tools write for no code and is no figure.
 
 Cobertura has no functions and no statements. kcov writes 0 branches of 0,
-which is no figure.
+which is no figure. The rates and counts of single packages and classes are not
+compared.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+import re
+from decimal import Decimal
 
 from ..declare import MetricName
 from ..measured import Metric
-from .coverage_units import Held, count, digits
+from .coverage_units import Held, Key, count, digits
 from .coverage_xml import COBERTURA, walk
-from .values import Unreadable
+from .values import Unreadable, number
 
+LINES, BRANCHES = MetricName.LINES, MetricName.BRANCHES
 #: Root attributes by metric: covered, total and rate.
 ROOT = {
-    MetricName.LINES: ("lines-covered", "lines-valid", "line-rate"),
-    MetricName.BRANCHES: ("branches-covered", "branches-valid", "branch-rate"),
+    LINES: ("lines-covered", "lines-valid", "line-rate"),
+    BRANCHES: ("branches-covered", "branches-valid", "branch-rate"),
 }
+_CONDITIONS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
 
 
 def read(raw: bytes) -> Held:
@@ -42,29 +52,46 @@ def read(raw: bytes) -> Held:
         The figures of the root element and the hits of every line.
     """
     held, root, source = Held(), {}, [""]
+    conditions: dict[Key, tuple[int, int]] = {}
 
     def visit(path: list[str], attributes: dict[str, str]) -> None:
         """Take the root's figures and the lines of each class."""
         if len(path) == 1:
             if "clover" in attributes:
                 raise Unreadable("this is a Clover report, which is not read yet")
-            if path[0] != "coverage":
-                raise Unreadable("the root element is not Cobertura's <coverage>")
+            if path[0] != "coverage" or "line-rate" not in attributes:
+                raise Unreadable("no Cobertura report: <coverage> with a line-rate")
             root.update(attributes)
         elif path[-1] == "class":
             source[0] = attributes.get("filename") or attributes.get("name") or ""
         elif path[-3:] == ["class", "lines", "line"]:
             key = (source[0], count(attributes.get("number"), "number of a line"))
-            held.hit(MetricName.LINES, key, count(attributes.get("hits"), "hits"))
+            held.hit(LINES, key, count(attributes.get("hits"), "hits"))
+            said = _CONDITIONS.search(attributes.get("condition-coverage", "(0/0)"))
+            if said is None:
+                raise Unreadable("condition-coverage of a line is not like 50% (1/2)")
+            if "condition-coverage" in attributes:
+                conditions[key] = (int(said.group(1)), int(said.group(2)))
 
     walk(raw, COBERTURA, visit, lambda _path, _attributes: None)
+    named = {
+        LINES: held.count(LINES),
+        BRANCHES: Metric(
+            covered=sum(covered for covered, _ in conditions.values()),
+            total=sum(total for _, total in conditions.values()),
+        ),
+    }
     for metric, (covered, total, rate) in ROOT.items():
-        percent = _percent(root.get(rate), rate)
+        percent, own = _percent(root.get(rate), rate), named[metric]
+        figure = (own.covered or 0, own.total or 0)
         if covered in root or total in root:
-            figure = count(root.get(covered), covered), count(root.get(total), total)
-            held.total(metric, *figure, percent)
-        elif percent is not None and metric not in held.units:
-            held.totals[metric] = Metric(percent=percent)
+            said = count(root.get(covered), covered), count(root.get(total), total)
+            held.say(metric, *said, percent, "the root")
+            held.say(metric, *figure, None, "the lines of the classes")
+        elif own.total:
+            held.say(metric, *figure, percent, "the lines of the classes")
+        elif percent is not None and 0 < Decimal(percent) < 100:
+            held.said[metric] = Metric(percent=percent)
     return held
 
 
@@ -72,7 +99,7 @@ def _percent(rate: str | None, name: str) -> str | None:
     """Return a rate from 0 to 1 as a percentage with the same digits."""
     if rate is None:
         return None
-    try:
-        return digits(Decimal(rate.strip()).scaleb(2), name)
-    except InvalidOperation:
-        raise Unreadable(f"{name} is not a number") from None
+    value = number(rate.strip())
+    if value is None:
+        raise Unreadable(f"{name} is not a number")
+    return digits(value.scaleb(2), name)

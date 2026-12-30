@@ -17,15 +17,17 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import MetricName
-from .coverage_units import Held, digits
+from .coverage_units import Held, digits, whole
 from .values import Unreadable, may, need
 
-LINES, BRANCHES, FUNCTIONS, STATEMENTS = (
+LINES, BRANCHES, FUNCTIONS, STATEMENTS = FOUR = (
     MetricName.LINES,
     MetricName.BRANCHES,
     MetricName.FUNCTIONS,
     MetricName.STATEMENTS,
 )
+#: The hits of a full report, and the map that names the same things.
+MAPS = {"s": "statementMap", "f": "fnMap", "b": "branchMap"}
 
 
 def is_summary(data: dict[str, Any]) -> bool:
@@ -43,41 +45,82 @@ def is_final(data: dict[str, Any]) -> bool:
 
 
 def summary(data: dict[str, Any]) -> Held:
-    """Return the figures of a summary, exactly as Istanbul wrote them."""
+    """Return the figures of a summary, exactly as Istanbul wrote them.
+
+    ``total`` is the sum of the files beside it, and is compared with them.
+    """
     held, total = Held(), need(data, "total", dict)
-    for metric in (LINES, BRANCHES, FUNCTIONS, STATEMENTS):
-        figure = may(total, metric.value, dict)
-        if figure is None:
-            continue
-        percent = figure.get("pct")
-        if isinstance(percent, str):  # "Unknown" when there is nothing to count
-            percent = None
-        elif percent is not None:
-            percent = may(figure, "pct", Decimal)
-        covered, whole = need(figure, "covered", int), need(figure, "total", int)
-        held.total(metric, covered, whole, digits(percent, f"pct of {metric}"))
+    files = [(path[:80], entry) for path, entry in data.items() if path != "total"]
+    for metric in FOUR:
+        covered = whole_of = 0
+        for path, entry in files:
+            if not isinstance(entry, dict):
+                raise Unreadable(f"{path} is not an object")
+            part = _figure(entry, metric, path) or (0, 0, None)
+            covered, whole_of = covered + part[0], whole_of + part[1]
+        figure = _figure(total, metric, "total")
+        if figure:
+            held.say(metric, *figure, "total")
+        elif whole_of:
+            raise Unreadable(f"the files have {metric}, and the total has none")
+        if figure and files:
+            held.say(metric, covered, whole_of, None, "the sum of the files")
     return held
 
 
+def _figure(
+    item: dict[str, Any], metric: MetricName, where: str
+) -> tuple[int, int, str | None] | None:
+    """Return covered, total and percentage of one metric, or None without it."""
+    figure = may(item, metric.value, dict)
+    if figure is None:
+        return None
+    name = f"{metric} of {where}"
+    percent = figure.get("pct")
+    if isinstance(percent, str):  # "Unknown" when there is nothing to count
+        percent = None
+    elif percent is not None:
+        percent = may(figure, "pct", Decimal)
+    covered = whole(figure.get("covered"), f"covered of {name}")
+    total = whole(figure.get("total"), f"total of {name}")
+    found = (covered, total, digits(percent, f"pct of {name}"))
+    Held().say(metric, *found, where)  # the percentage must fit also in a file
+    return found
+
+
 def final(data: dict[str, Any]) -> Held:
-    """Return every statement, function, branch and line of the files."""
+    """Return every statement, function, branch and line of the files.
+
+    A file names each statement, function and branch twice: in a map with its
+    place, and with its hits. Both must name the same ones.
+    """
     held = Held()
     for path, entry in data.items():
         if not isinstance(entry, dict):
             raise Unreadable(f"{path[:80]} is not an object")
-        starts = may(entry, "statementMap", dict) or {}
-        for name, hits in need(entry, "s", dict).items():
-            held.hit(STATEMENTS, (path, name), _hits(hits))
-            line = _start(starts.get(name))
+        maps = {hit: need(entry, mapped, dict) for hit, mapped in MAPS.items()}
+        hits = {hit: need(entry, hit, dict) for hit in MAPS}
+        for hit, mapped in MAPS.items():
+            if maps[hit].keys() != hits[hit].keys():
+                why = f"{path[:80]}: {mapped} and {hit} do not name the same"
+                raise Unreadable(why)
+        for name, ran in hits["s"].items():
+            held.hit(STATEMENTS, (path, name), _hits(ran))
+            line = _start(maps["s"][name])
             if line is not None:
-                held.hit(LINES, (path, line), _hits(hits))
-        for name, hits in need(entry, "f", dict).items():
-            held.hit(FUNCTIONS, (path, name), _hits(hits))
-        for name, arms in need(entry, "b", dict).items():
-            if not isinstance(arms, list):
-                raise Unreadable(f"branch {name[:40]} of {path[:80]} is no list")
-            for index, hits in enumerate(arms):
-                held.hit(BRANCHES, (path, name, index), _hits(hits))
+                held.hit(LINES, (path, line), _hits(ran))
+        for name, ran in hits["f"].items():
+            held.hit(FUNCTIONS, (path, name), _hits(ran))
+        for name, arms in hits["b"].items():
+            places = maps["b"][name]
+            places = places.get("locations") if isinstance(places, dict) else None
+            if not isinstance(arms, list) or (
+                isinstance(places, list) and len(places) != len(arms)
+            ):
+                why = f"branch {name[:40]} of {path[:80]} does not fit its map"
+                raise Unreadable(why)
+            for index, ran in enumerate(arms):
+                held.hit(BRANCHES, (path, name, index), _hits(ran))
     return held
 
 

@@ -13,16 +13,22 @@ import report_coverage as sample
 
 ENTITY = '<!DOCTYPE coverage [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
 FOREIGN = '<!DOCTYPE coverage SYSTEM "http://example.test/x.dtd"><coverage/>'
-KCOV = 'lines-valid="3" lines-covered="3" line-rate="1.0" '
+ALL = 'line-rate="1" lines-valid="{0}" lines-covered="{0}" '
 NO_BRANCHES = 'branches-valid="0" branches-covered="0" branch-rate="1.0"'
-COUNTERS = (
-    '<counter type="INSTRUCTION" missed="1" covered="3"/>'
-    '<counter type="COMPLEXITY" missed="1" covered="1"/>'
-    '<counter type="CLASS" missed="0" covered="1"/>'
-)
+HALF = 'branches-valid="2" branches-covered="1" branch-rate="0.5"'
+HIT = '<line number="{}" hits="1"/>'
+UNSURE = '<line number="1" hits="1" condition-coverage="half"/>'
+WAYS = '<line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
+INSTRUCTIONS = '<counter type="INSTRUCTION" missed="1" covered="3"/>'
+RAN = '<counter type="{}" missed="0" covered="1"/>'
+METHOD = f'<method name="m" desc="()V">{INSTRUCTIONS}{RAN.format("METHOD")}</method>'
+SOURCE = '<sourcefile name="C.java"><line nr="1" mi="1" ci="3"/></sourcefile>'
+TOTALS = INSTRUCTIONS + RAN.format("LINE") + RAN.format("METHOD")
+IGNORED = '<counter type="COMPLEXITY" missed="1" covered="1"/>'
+LINES = '<counter type="LINE" missed="1" covered="2"/>'
 
 
-def cobertura(root: str = "", inside: str = "") -> str:
+def cobertura(root: str = 'line-rate="0"', inside: str = "") -> str:
     """Return a made-up Cobertura report: root attributes and lines of a class."""
     one = f'<class filename="a.py"><lines>{inside}</lines></class>'
     packages = f"<packages><package><classes>{one}</classes></package></packages>"
@@ -35,46 +41,111 @@ def jacoco(inside: str, root: str = "report") -> str:
     return f'<?xml version="1.0"?>{doctype}<report name="r">{inside}</report>'
 
 
+def one_class(source: str = 'sourcefilename="C.java"', inside: str = METHOD) -> str:
+    """Return a made-up JaCoCo package with one class."""
+    one = f'<class name="p/C" {source}>{inside}</class>'
+    return f'<package name="p">{one}{SOURCE}</package>'
+
+
 UNREADABLE = [
     ("<testsuites/>", "XML with the root <testsuites> is no coverage report"),
     ('<coverage clover="4.4"/>', "this is a Clover report, which is not read yet"),
-    ("<!-- <coverage> --><other/>", "the root element is not Cobertura's <coverage>"),
-    ("<!-- <report> --><other/>", "the root element is not JaCoCo's <report>"),
+    # Another tool's <coverage> or <report> is no report of nothing.
+    ("<coverage><project/></coverage>", "no Cobertura report: <coverage> with a"),
+    ("<report><table/></report>", "no JaCoCo report: it holds <table>"),
     (cobertura()[:40], "not well-formed XML"),
     (cobertura(inside="<a>" * 70 + "</a>" * 70), "elements nested deeper than 64"),
     (ENTITY + "<coverage>&x;</coverage>", "a DOCTYPE that is not the format's own"),
     (FOREIGN, "a DOCTYPE that is not the format's own"),
     (jacoco("", root="coverage"), "a DOCTYPE that is not the format's own"),
-    (cobertura('lines-valid="2"'), "lines-covered is not a whole number"),
-    (cobertura('lines-valid="2" lines-covered="3"'), "lines: 3 covered of 2"),
+    (cobertura('line-rate="1" lines-valid="2"'), "lines-covered is not a whole number"),
+    (
+        cobertura('line-rate="1" lines-valid="2" lines-covered="3"'),
+        "lines: the root says 3 covered of 2",
+    ),
     (
         cobertura('lines-valid="2" lines-covered="1" line-rate="0.9"'),
         "lines: 90% does not fit 1 of 2",
     ),
     (cobertura('line-rate="1.5"'), "line-rate is no percentage from 0 to 100"),
     (cobertura('line-rate="half"'), "line-rate is not a number"),
+    (cobertura('line-rate="1e999999999"'), "line-rate is not a number"),
     (cobertura(inside='<line number="x" hits="1"/>'), "number of a line is not"),
+    # The root's figures are compared with the lines of the classes.
+    (
+        cobertura(ALL.format(100), '<line number="1" hits="0"/>'),
+        "the lines of the classes says 0 of 1, and elsewhere the file says 100 of 100",
+    ),
+    (
+        cobertura(
+            ALL.format(1) + 'branches-valid="10" branches-covered="4"', HIT.format(1)
+        ),
+        "branches: the lines of the classes says 0 of 0, and elsewhere the file says 4",
+    ),
+    (
+        cobertura(ALL.format(1), UNSURE),
+        "condition-coverage of a line is not like 50% (1/2)",
+    ),
     (jacoco('<counter type="LINE" missed="x" covered="1"/>'), "missed LINE is not"),
+    # JaCoCo's totals are compared with its lines and its methods.
+    (jacoco(LINES), "the lines of the source files says 0 of 0, and elsewhere the"),
+    (jacoco(INSTRUCTIONS), "instructions: the methods says 0 of 0, and elsewhere"),
+    (jacoco(one_class() + one_class() + TOTALS), "functions: the methods says 2 of 2"),
 ]
 NOTHING = [
     (cobertura('lines-valid="0" lines-covered="0" line-rate="0"'), "cobertura"),
+    # A rate of exactly 0 or 1 without a line is what tools write for no code.
+    ('<coverage line-rate="0"/>', "cobertura"),
+    ('<coverage line-rate="1.0" branch-rate="1.0"/>', "cobertura"),
+    # A comment before the root element changes nothing.
+    ('<!-- by <tool> --><coverage line-rate="0"/>', "cobertura"),
     (jacoco('<sessioninfo id="s" start="1" dump="2"/>'), "jacoco"),
+    ("<!-- <coverage> --><report/>", "jacoco"),
 ]
 COUNTED: list[tuple[str, sample.Figures]] = [
     # Without counts in the root the lines are counted; a rate alone is kept.
     (
         cobertura(
             'line-rate="0.5" branch-rate="0.25"',
-            '<line number="1" hits="2"/><line number="2" hits="0"/>',
+            HIT.format(1) + '<line number="2" hits="0"/>',
         ),
-        {"lines": (1, 2, None), "branches": (None, None, "25")},
+        {"lines": (1, 2, "50"), "branches": (None, None, "25")},
     ),
     (cobertura('line-rate="0.8125"'), {"lines": (None, None, "81.25")}),
     (cobertura('line-rate="1.234e-05"'), {"lines": (None, None, "0.001234")}),
     # kcov's 0 branches of 0 are no figure beside real lines.
-    (cobertura(KCOV + NO_BRANCHES), {"lines": (3, 3, "100")}),
-    # JaCoCo: only its own totals; complexity and classes are no metric.
-    (jacoco(COUNTERS), {"instructions": (3, 4, None)}),
+    (
+        cobertura(ALL.format(3) + NO_BRANCHES, "".join(map(HIT.format, (1, 2, 3)))),
+        {"lines": (3, 3, "100")},
+    ),
+    # A line that is listed twice is one line; its branches are counted once.
+    (
+        cobertura(ALL.format(1) + HALF, WAYS + WAYS),
+        {"lines": (1, 1, "100"), "branches": (1, 2, "50")},
+    ),
+    # JaCoCo: its own totals; complexity and classes are no metric.
+    (
+        jacoco(one_class() + TOTALS + IGNORED),
+        {
+            "lines": (1, 1, None),
+            "functions": (1, 1, None),
+            "instructions": (3, 4, None),
+        },
+    ),
+    # A class without the name of its source file has no lines but its counter.
+    (
+        jacoco(
+            one_class("", METHOD + LINES).replace(SOURCE, "")
+            + LINES
+            + INSTRUCTIONS
+            + RAN.format("METHOD")
+        ),
+        {
+            "lines": (2, 3, None),
+            "functions": (1, 1, None),
+            "instructions": (3, 4, None),
+        },
+    ),
 ]
 
 

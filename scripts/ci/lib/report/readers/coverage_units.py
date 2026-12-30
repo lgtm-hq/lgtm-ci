@@ -6,13 +6,16 @@ A reader fills ``Held`` with two kinds of facts and judges neither:
 - ``units``: every line, branch, function or statement the file names, with its
   hits. They are counted here, and they can be merged: the same unit in two
   files of two shards is one unit, covered when either covered it.
-- ``totals``: a figure the file gives as written, covered and total or only a
-  percentage. One file keeps the tool's own figure. Totals of shards overlap, so
-  they are never added: files that give a metric as a total only are refused
+- ``said``: every figure the file gives about itself, covered and total or only
+  a percentage. One file keeps the tool's own figure. Totals of shards overlap,
+  so they are never added: files that give a metric as a total only are refused
   together, with the reason.
 
-A total of 0 is not a figure. A percentage that does not fit its own counts is
-refused. No metric is worked out from another one.
+One law holds for all formats: **every number a file gives about itself is
+compared with what was read, and a difference is a reason, never a number.**
+``say`` refuses a figure that cannot be true or that the file gives twice in two
+ways, and ``settle`` refuses one that does not fit the units. A total of 0 is not
+a figure, and no metric is worked out from another one.
 """
 
 from __future__ import annotations
@@ -30,8 +33,8 @@ from .values import Unreadable, inside
 
 #: What identifies a unit: the file and, for example, the line.
 Key = tuple[Any, ...]
-#: Units of all files together. A report with more is not one a person reads.
-MAX_UNITS = 20_000_000
+#: Units of all files together, looked at while reading: memory stays bounded.
+MAX_UNITS = 5_000_000
 _COUNT = re.compile(r"[0-9]{1,9}")
 _ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
 
@@ -41,26 +44,87 @@ class Held:
     """What one coverage file holds."""
 
     units: dict[MetricName, dict[Key, int]] = field(default_factory=dict)
-    totals: dict[MetricName, Metric] = field(default_factory=dict)
+    #: Units that stand for more than one: the statements of a block of Go.
+    weights: dict[Key, int] = field(default_factory=dict)
+    said: dict[MetricName, Metric] = field(default_factory=dict)
+    #: The metrics the tool says it measured, where a format says so.
+    measures: tuple[MetricName, ...] | None = None
     tool: Tool | None = None
+    size: int = 0
 
-    def hit(self, metric: MetricName, key: Key, hits: int) -> None:
+    def room(self, more: int = 0) -> None:
+        """Refuse a file that names more units than a report may hold."""
+        if self.size + more > MAX_UNITS:
+            raise Unreadable(f"more than {MAX_UNITS} lines, branches and functions")
+
+    def hit(self, metric: MetricName, key: Key, hits: int, weight: int = 1) -> None:
         """Add the hits of one unit; a unit named twice is one unit."""
         units = self.units.setdefault(metric, {})
+        if key not in units:
+            self.size += 1
+            self.room()
+            if weight != 1:
+                self.weights[key] = weight
+        elif self.weights.get(key, 1) != weight:
+            raise Unreadable(f"{words(metric)}: a block is given two sizes")
         units[key] = min(units.get(key, 0) + hits, MAX_COUNT)
 
-    def total(
-        self, metric: MetricName, covered: int, total: int, percent: str | None = None
+    def count(self, metric: MetricName) -> Metric:
+        """Count the units of a metric: covered are those with a hit."""
+        units = self.units.get(metric, {})
+        sizes = [(self.weights.get(key, 1), hits) for key, hits in units.items()]
+        total = sum(size for size, _ in sizes)
+        if total > MAX_COUNT:
+            raise Unreadable(f"more than {MAX_COUNT} {words(metric)}")
+        return Metric(covered=sum(size for size, hits in sizes if hits), total=total)
+
+    def say(
+        self,
+        metric: MetricName,
+        covered: int,
+        total: int,
+        percent: str | None = None,
+        where: str = "the file",
     ) -> None:
-        """Keep a figure as the file gives it; one that cannot be true is refused."""
+        """Keep a figure the file gives; one that cannot be true is refused.
+
+        Args:
+            metric: The metric the figure is of.
+            covered: How much the file says is covered.
+            total: How much it says there is.
+            percent: Its own percentage, when it writes one.
+            where: The place of the figure, for the reason.
+        """
         name = words(metric)
-        if covered > total:
-            raise Unreadable(f"{name}: {covered} covered of {total}")
+        if not 0 <= covered <= total <= MAX_COUNT:
+            raise Unreadable(f"{name}: {where} says {covered} covered of {total}")
         found = Metric(covered=covered, total=total, percent=percent if total else None)
         if not figures.agrees(found):
             why = f"{name}: {percent}% does not fit {covered} of {total}"
             raise Unreadable(why)
-        self.totals[metric] = found
+        before = self.said.get(metric)
+        if before and before.total is not None and (covered, total) != _pair(before):
+            raise Unreadable(
+                f"{name}: {where} says {covered} of {total}, and elsewhere the "
+                f"file says {before.covered} of {before.total}"
+            )
+        self.said[metric] = found if percent or not before else before
+
+    def settle(self) -> Held:
+        """Refuse a file whose own figure differs from what it names."""
+        for metric, figure in self.said.items():
+            own = self.count(metric) if metric in self.units else None
+            if own and figure.total is not None and _pair(figure) != _pair(own):
+                raise Unreadable(
+                    f"{words(metric)}: the file says {figure.covered} of "
+                    f"{figure.total} and names {own.covered} of {own.total}"
+                )
+        return self
+
+
+def _pair(metric: Metric) -> tuple[int | None, int | None]:
+    """Return covered and total of a figure."""
+    return metric.covered, metric.total
 
 
 def words(metric: MetricName) -> str:
@@ -75,6 +139,15 @@ def count(text: str | None, name: str) -> int:
     return int(text)
 
 
+def whole(value: Any, name: str) -> int:
+    """Return a count of a JSON file: a whole number from 0 to the limit."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise Unreadable(f"{name} is not a whole number")
+    if not 0 <= value <= MAX_COUNT:
+        raise Unreadable(f"{name} is {str(value)[:20]}, outside 0 to {MAX_COUNT}")
+    return value
+
+
 def digits(value: Decimal | int | None, name: str) -> str | None:
     """Return a percentage in the tool's own digits, or None when there is none."""
     if value is None:
@@ -83,11 +156,6 @@ def digits(value: Decimal | int | None, name: str) -> str | None:
     if not re.fullmatch(PERCENT, text):
         raise Unreadable(f"{name} is no percentage from 0 to 100: {text[:40]}")
     return text
-
-
-def counted(units: dict[Key, int]) -> Metric:
-    """Count the units: covered are those with a hit."""
-    return Metric(covered=sum(1 for hits in units.values() if hits), total=len(units))
 
 
 def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
@@ -100,21 +168,30 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     """
     if len(parts) == 1:
         return parts[0]
+    start = f"{len(parts)} {form} files cannot be merged: "
     lone = {
         name
         for part in parts
-        for name, metric in part.totals.items()
+        for name, metric in part.said.items()
         if figures.measured(metric) and name not in part.units
     }
     if lone:
         names = ", ".join(words(name) for name in MetricName if name in lone)
         raise Unreadable(
-            f"{len(parts)} {form} files cannot be merged: they give {names} only "
-            "as totals, and the totals of shards overlap",
+            f"{start}they give {names} only as totals, and the totals of shards "
+            "overlap",
             "Merge the tool's own data and hand in one report.",
         )
+    kinds = {part.measures for part in parts}
+    if len(kinds) > 1:
+        told = sorted(", ".join(map(words, kind or ())) or "nothing" for kind in kinds)
+        raise Unreadable(
+            f"{start}they do not measure the same. One measures "
+            f"{', another '.join(told)}"
+        )
     merged = Held(
-        tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None
+        measures=parts[0].measures,
+        tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
     )
     outside: list[set[str]] = []
     short: dict[str, str] = {}
@@ -128,13 +205,14 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
                 source = short[source]
                 if _ABSOLUTE.match(source):
                     outside[-1].add(source)
-                merged.hit(name, (source, *key[1:]), hits)
+                unit = (source, *key[1:])
+                merged.hit(name, unit, hits, part.weights.get(key, 1))
     odd = set.union(*outside) - set.intersection(*outside)
     if odd:
         raise Unreadable(
-            f"{len(parts)} {form} files cannot be merged: "
-            f"{figures.number(len(odd), 'absolute path')} not named by every "
-            f"file, such as {min(odd)[:200]}, so one source file could count twice",
+            f"{start}{figures.number(len(odd), 'absolute path')} not named by "
+            f"every file, such as {min(odd)[:200]}, so one source file could count "
+            "twice",
             "Hand in the workspace of the job, so that paths can be compared.",
         )
     return merged
@@ -152,12 +230,10 @@ def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Cover
         The figures, or that there was nothing to measure.
     """
     held = joined(parts, form, root)
-    if sum(map(len, held.units.values())) > MAX_UNITS:
-        raise Unreadable(f"more than {MAX_UNITS} lines, branches and functions")
     found = {
-        name: held.totals.get(name) or counted(held.units[name])
+        name: held.said.get(name) or held.count(name)
         for name in MetricName
-        if name in held.totals or name in held.units
+        if name in held.said or name in held.units
     }
     measured = {
         name.value: metric for name, metric in found.items() if figures.measured(metric)
