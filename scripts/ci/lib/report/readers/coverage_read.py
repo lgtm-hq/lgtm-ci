@@ -4,7 +4,9 @@
 The format is told from the content of a file, never from its name:
 
 - text that starts with ``TN:`` or ``SF:`` is an LCOV tracefile, with ``mode:``
-  Go's cover profile.
+  Go's cover profile;
+- JSON with ``meta`` and ``totals`` is coverage.py's, with figures under
+  ``total`` Istanbul's summary, with a ``statementMap`` per file its full report.
 
 Anything else is unreadable and gives no number. So does a file that is not of
 the format the caller named: a name is a promise, and a broken one is said.
@@ -20,11 +22,16 @@ from collections.abc import Callable, Sequence
 
 from ..declare import CoverageState, Word, bounded
 from ..measured import Coverage
-from . import coverage_go, coverage_lcov
+from . import (
+    coverage_go,
+    coverage_istanbul,
+    coverage_lcov,
+    coverage_py,
+)
 from .coverage_units import Held, coverage
-from .values import MAX_JSON_BYTES, Unreadable
+from .values import MAX_JSON_BYTES, Unreadable, load
 
-FORMATS = "LCOV and Go's cover profile"
+FORMATS = "LCOV, Go's cover profile, coverage.py and Istanbul"
 
 
 class Format(Word):
@@ -32,6 +39,22 @@ class Format(Word):
 
     LCOV = "lcov"
     GO = "go-cover"
+    COVERAGE_PY = "coverage.py"
+    ISTANBUL = "istanbul"
+
+
+def _json(raw: bytes) -> tuple[Format, Callable[[], Held]]:
+    """Tell which JSON report a file is."""
+    data = load(raw)
+    if "meta" in data and "totals" in data:
+        return Format.COVERAGE_PY, lambda: coverage_py.held(data)
+    if coverage_istanbul.is_summary(data):
+        return Format.ISTANBUL, lambda: coverage_istanbul.summary(data)
+    if coverage_istanbul.is_final(data):
+        return Format.ISTANBUL, lambda: coverage_istanbul.final(data)
+    if str(data.get("type", "")).startswith("llvm.coverage"):
+        raise Unreadable("llvm-cov's JSON is not read yet", "Export LCOV instead.")
+    raise Unreadable(f"JSON that is no coverage report: the formats are {FORMATS}")
 
 
 def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
@@ -52,6 +75,8 @@ def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
         return Format.LCOV, lambda: coverage_lcov.read(raw)
     if head.startswith(b"mode:"):
         return Format.GO, lambda: coverage_go.read(raw)
+    if head.startswith(b"{"):
+        return _json(raw)
     raise Unreadable(f"no coverage report: the formats are {FORMATS}")
 
 
@@ -79,6 +104,9 @@ def read(
     parts, found = [], form
     for name, raw in files:
         try:
+            if form is Format.ISTANBUL and raw.strip() == b"{}":
+                parts.append(Held())  # Istanbul's full report of no file at all
+                continue
             kind, reader = recognise(raw)
             if found not in (None, kind):
                 raise Unreadable(f"this is a {kind} file, not {found}")

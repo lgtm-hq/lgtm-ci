@@ -19,13 +19,19 @@ import report_coverage as sample
 from assertpy import assert_that
 
 RUNNERS = report_build.ROOT / "tests" / "fixtures" / "runners"
+ALL_FOUR = "lines branches functions statements"
 #: Tool and file name: the format, and the metrics such a file can hold.
 HELD = {
     ("bun-test", "lcov.info"): ("lcov", "lines functions"),
     ("go", "cover.out"): ("go-cover", "statements"),
+    ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
+    ("jest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("jest", "lcov.info"): ("lcov", "lines branches functions"),
     ("node-test", "lcov.info"): ("lcov", "lines branches functions"),
+    ("pytest", "coverage.json"): ("coverage.py", "lines branches lines_and_branches"),
     ("pytest", "coverage.lcov"): ("lcov", "lines branches functions"),
+    ("vitest", "coverage-final.json"): ("istanbul", ALL_FOUR),
+    ("vitest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("vitest", "lcov.info"): ("lcov", "lines branches functions"),
 }
 #: What a file holds and the tool's terminal does not show, counted by hand in
@@ -36,11 +42,16 @@ BEYOND = {("pytest", "coverage.lcov"): {"functions": [2, 3]}}
 DIGITS = {
     ("go/passed/cover.out", "statements"): None,
     ("jest/passed/coverage/lcov.info", "lines"): None,
+    ("pytest/passed/coverage.json", "lines"): "75.0",
+    ("pytest/passed/coverage.json", "lines_and_branches"): "70.0",
+    ("vitest/passed/coverage/coverage-summary.json", "functions"): "66.66",
 }
 #: The metrics a file gives as totals and not unit by unit, where it holds them:
 #: with these, the files of two shards cannot be merged.
 TOTALS_ONLY = {
     ("bun-test", "lcov.info"): "functions",
+    ("jest", "coverage-summary.json"): "lines, branches, functions, statements",
+    ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
 }
 FILES = sorted(
     path
