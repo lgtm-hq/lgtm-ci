@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import codecs
 import re
-import shlex
 from itertools import takewhile
 from pathlib import PurePosixPath
 
@@ -48,27 +47,27 @@ _OTHER = {
     ".yaml",
     ".yml",
 }
-_SHELLS = {"bash", "dash", "ksh", "zsh", "sh"}
+# bash-static, bash-5.2 and ksh93 are shells too; shfmt is not.
+_SHELL = re.compile(r"(?:bash|dash|ksh|zsh|sh)(?![a-z_])")
+_WRAPPERS = {"env", "sudo", "busybox"}
+_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}
 _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
 
 
 def _shell_interpreter(line: bytes) -> bool:
-    """Check the executable selected by the shebang, ignoring its arguments."""
-    try:
-        words = iter(shlex.split(line[2:].decode("utf-8", errors="replace")))
-    except ValueError:
-        return False
-    command = PurePosixPath(next(words, "")).name
-    if command == "env":
-        for word in words:
-            if word in {"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}:
-                next(words, None)
-            elif not word.startswith("-") and "=" not in word:
-                command = PurePosixPath(word).name
-                break
-    if command == "busybox":
-        command = next(words, "")
-    return command in _SHELLS
+    """Check the program a shebang starts, ignoring that program's arguments."""
+    text = line[2:].decode("utf-8", errors="replace")
+    # env takes a whole command as one value: -S "bash -e", --split-string=bash.
+    text = re.sub(r"\s(?:-S|--split-string)[\s=]*", " ", text)
+    words = iter(re.split(r"[\s'\"]+", text.strip()))
+    for word in words:
+        if word in _WITH_VALUE:
+            next(words, None)
+        elif word and not word.startswith("-") and "=" not in word:
+            command = PurePosixPath(word).name
+            if command not in _WRAPPERS:
+                return bool(_SHELL.match(command))
+    return False
 
 
 def is_bash(path: str, text: bytes) -> bool:
