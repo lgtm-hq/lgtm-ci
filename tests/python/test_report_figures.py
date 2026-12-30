@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import figures, measured
+from report import declare, figures, measured
 
 
 def shown(covered: int, total: int) -> Decimal:
@@ -64,7 +64,7 @@ def test_a_missed_threshold_never_looks_met() -> None:
         assert_that(seen <= exact < seen + Decimal("0.01")).is_true()
         met = covered * 100_000 >= int(minimum.replace(".", "")) * total
         verdict = figures.judge(metric, minimum)
-        assert_that(verdict is figures.Verdict.MET).is_equal_to(met)
+        assert_that(verdict is declare.Verdict.MET).is_equal_to(met)
         if not met:
             assert_that(seen).is_less_than(Decimal(minimum))
 
@@ -73,11 +73,11 @@ def test_the_verdict_uses_the_exact_value() -> None:
     """84.999% misses 85, and 85% exactly meets it."""
     judge = figures.judge
     missed = judge(measured.Metric(covered=84_999, total=100_000), "85")
-    assert_that(missed).is_equal_to(figures.Verdict.MISSED)
+    assert_that(missed).is_equal_to(declare.Verdict.MISSED)
     met = judge(measured.Metric(covered=17, total=20), "85.0")
-    assert_that(met).is_equal_to(figures.Verdict.MET)
+    assert_that(met).is_equal_to(declare.Verdict.MET)
     given = judge(measured.Metric(percent="84.999"), "85")
-    assert_that(given).is_equal_to(figures.Verdict.MISSED)
+    assert_that(given).is_equal_to(declare.Verdict.MISSED)
 
 
 @pytest.mark.parametrize("metric", [None, measured.Metric(covered=0, total=0)])
@@ -86,7 +86,7 @@ def test_a_metric_that_was_not_measured_is_never_met(
 ) -> None:
     """Not even by a threshold of 0."""
     verdict = figures.judge(metric, "0")
-    assert_that(verdict).is_equal_to(figures.Verdict.NOT_MEASURED)
+    assert_that(verdict).is_equal_to(declare.Verdict.NOT_MEASURED)
 
 
 @pytest.mark.parametrize(
@@ -98,6 +98,7 @@ def test_a_metric_that_was_not_measured_is_never_met(
         ("66.66666666666667", True),
         ("66.6", True),
         ("66.65", False),
+        ("66", True),
         ("68", False),
     ],
 )
@@ -127,6 +128,42 @@ def test_durations_in_words(milliseconds: int, words: str) -> None:
 def test_counts_in_words() -> None:
     """Only what happened is mentioned, one test is singular."""
     counts = sample.counted(5, 1, 0, flaky=2, unexpected_passes=0).counts
-    assert_that(figures.tally(counts)).is_equal_to("5 passed, 1 failed, 2 flaky")
+    assert_that(figures.tally(counts)).is_equal_to(
+        "5 passed, 1 failed, 2 passed on a retry"
+    )
     assert_that(figures.number(1, "test")).is_equal_to("1 test")
     assert_that(figures.number(0, "test")).is_equal_to("0 tests")
+
+
+def test_a_figure_beside_the_half_does_not_agree() -> None:
+    """49.49% rounds to 49, so a tool that wrote 50 meant something else."""
+    metric = measured.Metric(covered=4949, total=10_000, percent="50")
+    assert_that(figures.agrees(metric)).is_false()
+    half = measured.Metric(covered=4950, total=10_000, percent="50")
+    assert_that(figures.agrees(half)).is_true()
+
+
+def test_nothing_measured_has_no_exact_value() -> None:
+    """Some tools write 100 for 0 of 0; that is no figure."""
+    metric = measured.Metric(covered=0, total=0, percent="100")
+    assert_that(figures.percentage(metric)).is_none()
+    with pytest.raises(ValueError, match="has no percentage"):
+        figures.exact(metric)
+
+
+@pytest.mark.parametrize(
+    ("choice", "flaky", "verdict"),
+    [
+        ("pass", 2, "met"),
+        ("pass", None, "met"),
+        ("fail", 0, "met"),
+        ("fail", 2, "missed"),
+        ("fail", None, "not-measured"),
+    ],
+)
+def test_flaky_tests_are_judged_by_the_callers_choice(
+    choice: str, flaky: int | None, verdict: str
+) -> None:
+    """A tool that reports no retries can never prove there were none."""
+    judged = figures.judge_flaky(declare.FlakyTests(choice), flaky)
+    assert_that(str(judged)).is_equal_to(verdict)

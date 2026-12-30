@@ -2,27 +2,20 @@
 """How results.v2 shows and judges numbers: one function for each kind (#2123).
 
 A percentage is covered divided by total in whole numbers, cut to two decimals
-and never rounded up. The exact values stay in the document; these functions
-only make words of them.
+and never rounded up. The exact values stay in the record; these functions only
+make words of them, and judge by the exact value.
 """
 
 from __future__ import annotations
 
-from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from .declare import FlakyTests, Verdict
+
 if TYPE_CHECKING:
     from .measured import Metric
-    from .model import Counts
-
-
-class Verdict(StrEnum):
-    """What a gate says about a threshold."""
-
-    MET = "met"
-    MISSED = "missed"
-    NOT_MEASURED = "not-measured"
+    from .tested import Counts
 
 
 def measured(metric: Metric | None) -> bool:
@@ -31,7 +24,9 @@ def measured(metric: Metric | None) -> bool:
 
 
 def exact(metric: Metric) -> Fraction:
-    """Return the exact percentage: from the counts, else as the tool wrote it."""
+    """Return the exact percentage: from the counts, else in the tool's digits."""
+    if not measured(metric):
+        raise ValueError("a total of 0 has no percentage")
     if metric.covered is not None and metric.total:
         return Fraction(metric.covered * 100, metric.total)
     return Fraction(metric.percent or 0)
@@ -59,6 +54,13 @@ def judge(metric: Metric | None, minimum: str) -> Verdict:
     return Verdict.MET if exact(metric) >= Fraction(minimum) else Verdict.MISSED
 
 
+def judge_flaky(choice: FlakyTests, flaky: int | None) -> Verdict:
+    """Judge tests that passed on a retry by the caller's choice."""
+    if choice is FlakyTests.ALLOW or flaky == 0:
+        return Verdict.MET
+    return Verdict.NOT_MEASURED if flaky is None else Verdict.MISSED
+
+
 def agrees(metric: Metric) -> bool:
     """Tell whether the tool's own percentage fits its counts.
 
@@ -67,9 +69,10 @@ def agrees(metric: Metric) -> bool:
     if metric.percent is None or not metric.total:
         return True
     unit = Fraction(1, 10 ** min(len(metric.percent.partition(".")[2]), 9))
+    # Tools round binary numbers, so a half may lie a trace beside the half.
+    trace = min(unit / 100, Fraction(1, 100_000))
     rest = exact(metric) - Fraction(metric.percent)
-    # A little over half a unit: tools round binary numbers.
-    return -unit * Fraction(51, 100) <= rest < unit
+    return -unit / 2 - trace <= rest < unit
 
 
 def duration(milliseconds: int) -> str:
@@ -95,7 +98,7 @@ def tally(counts: Counts) -> str:
         (counts.passed, "passed"),
         (counts.failed, "failed"),
         (counts.skipped, "skipped"),
-        (counts.flaky, "flaky"),
+        (counts.flaky, "passed on a retry"),
         (counts.expected_failures, "failed as expected"),
         (counts.unexpected_passes, "passed unexpectedly"),
         (counts.other, "with another outcome"),

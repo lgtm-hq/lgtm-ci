@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""The coverage in a results.v2 document: figures and judged thresholds (#2123)."""
+"""The coverage in a results.v2 record: figures and judged thresholds (#2123)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import Annotated
 
 from . import figures
@@ -14,7 +15,9 @@ from .declare import (
     SHORT,
     CoverageState,
     MetricName,
+    OnEmpty,
     Say,
+    Verdict,
     refuse,
 )
 
@@ -37,7 +40,7 @@ class Metric:
     total: Annotated[int | None, Say("Total", max=MAX_COUNT)] = None
     percent: Annotated[
         str | None,
-        Say("Percentage exactly as the tool wrote it", max=30, pattern=PERCENT),
+        Say("Percentage in the tool's own digits", max=40, pattern=PERCENT),
     ] = None
 
     def __post_init__(self) -> None:
@@ -68,8 +71,8 @@ class Threshold:
     """A threshold of the caller and the verdict of the gate that judged it."""
 
     metric: Annotated[MetricName, Say("The metric it is for")]
-    minimum: Annotated[str, Say("As the caller wrote it", max=30, pattern=PERCENT)]
-    verdict: Annotated[figures.Verdict, Say("The gate's verdict")]
+    minimum: Annotated[str, Say("Percentage from 0 to 100", max=40, pattern=PERCENT)]
+    verdict: Annotated[Verdict, Say("The gate's verdict")]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,17 +86,19 @@ class Coverage:
         str | None, Say("Format of the file, such as lcov", max=SHORT)
     ] = None
     metrics: Annotated[Metrics | None, Say("The figures")] = None
+    on_empty: Annotated[
+        OnEmpty | None, Say("The caller's coverage-on-empty, where there is one")
+    ] = None
     thresholds: Annotated[
         tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
     ] = ()
 
     def __post_init__(self) -> None:
         """Check the state against the figures, and each verdict against its figure."""
-        values = [getattr(self.metrics, name, None) for name in MetricName]
-        measured = any(value and figures.measured(value) for value in values)
+        values = [self.figure(name) for name in MetricName]
         state = self.state
         refuse(
-            measured != (state is CoverageState.MEASURED),
+            any(map(figures.measured, values)) != (state is CoverageState.MEASURED),
             "the state is measured exactly when there is a figure",
         )
         refuse(
@@ -106,8 +111,33 @@ class Coverage:
         names = [threshold.metric for threshold in self.thresholds]
         refuse(len(set(names)) < len(names), "two thresholds for one metric")
         for threshold in self.thresholds:
-            value = getattr(self.metrics, threshold.metric, None)
+            verdict = self.verdict(threshold.metric, threshold.minimum)
             refuse(
-                figures.judge(value, threshold.minimum) is not threshold.verdict,
+                verdict is not threshold.verdict,
                 f"the verdict on {threshold.metric} contradicts its figure",
             )
+
+    def figure(self, name: MetricName) -> Metric | None:
+        """Return the figure of a metric, if the file holds it."""
+        metric: Metric | None = getattr(self.metrics, name.value, None)
+        return metric
+
+    def verdict(self, name: MetricName, minimum: str) -> Verdict:
+        """Judge a threshold. The one place where a gate gets its verdict."""
+        nothing = self.state is CoverageState.NOTHING_TO_MEASURE
+        if nothing and self.on_empty is OnEmpty.NOT_APPLICABLE:
+            return Verdict.SKIPPED
+        return figures.judge(self.figure(name), minimum)
+
+    def judged(self, minimums: Mapping[MetricName, str]) -> Coverage:
+        """Return this coverage with a verdict on each of the caller's thresholds."""
+        thresholds = tuple(
+            Threshold(
+                metric=name,
+                minimum=minimums[name],
+                verdict=self.verdict(name, minimums[name]),
+            )
+            for name in MetricName
+            if name in minimums
+        )
+        return replace(self, thresholds=thresholds)

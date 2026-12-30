@@ -12,29 +12,29 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, merge, model
+from report import codec, declare, measured, merge, model, tested
 
 THREE = ("1", "2", "3")
 
 
-def shards(documents: Any, coverage: Any = None) -> Any:
+def shards(records: Any, coverage: Any = None) -> Any:
     """Return the merged shards, untyped: the tests know what is there."""
-    return merge.shards(documents, coverage=coverage)
+    return merge.shards(records, coverage=coverage)
 
 
-def collect(documents: Any) -> Any:
+def collect(records: Any) -> Any:
     """Return the jobs of a matrix, untyped as above."""
-    return merge.collect(documents)
+    return merge.collect(records)
 
 
 def shard(name: str, tests: Any = None, **more: Any) -> Any:
-    """Return the document of one of three shards."""
+    """Return the record of one of three shards."""
     return sample.leg(name, THREE, tests, group="shards", **more)
 
 
 def random_tests(dice: random.Random) -> Any:
     """Return tests with random counts and some of the failed ones named."""
-    counts = model.Counts(
+    counts = tested.Counts(
         passed=dice.randint(1, 99),
         failed=dice.randint(0, 80),
         skipped=dice.randint(0, 9),
@@ -42,13 +42,13 @@ def random_tests(dice: random.Random) -> Any:
         other=dice.choice([None, 2]),
     )
     listed = min(counts.failed, dice.randint(0, 50))
-    names = tuple(model.Test(id=f"t{dice.random()}") for _ in range(listed))
-    named = model.Named(tests=names, omitted=counts.failed - listed)
-    return model.Tests(
+    names = tuple(tested.Test(id=f"t{dice.random()}") for _ in range(listed))
+    named = tested.Named(tests=names, omitted=counts.failed - listed)
+    return tested.Tests(
         state=declare.TestsState.COUNTED,
         counts=counts,
         failed=dice.choice([None, named]),
-        errors=dice.choice([None, model.Errors(tests=(), omitted=3, counted=1)]),
+        errors=dice.choice([None, tested.Errors(tests=(), omitted=3, counted=1)]),
     )
 
 
@@ -58,7 +58,7 @@ def test_shards_add_up_and_their_order_never_matters() -> None:
     for _ in range(100):
         parts = [shard(name, random_tests(dice)) for name in THREE]
         whole = shards(parts)
-        for item in fields(model.Counts):
+        for item in fields(tested.Counts):
             added = sum(getattr(p.tests.counts, item.name) or 0 for p in parts)
             assert_that(getattr(whole.tests.counts, item.name) or 0).is_equal_to(added)
         if whole.tests.failed:
@@ -98,20 +98,97 @@ def test_shards_without_any_test_are_none_found() -> None:
 
 def test_coverage_of_shards_is_never_added() -> None:
     """The totals are left out with a reason; merged raw files are taken."""
-    figures = sample.coverage(lines=measured.Metric(covered=1, total=2))
-    parts = [shard(name, coverage=figures) for name in THREE]
+    figure = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    parts = [shard(name, coverage=figure) for name in THREE]
     left_out = shards(parts).coverage
     assert_that(left_out.state).is_equal_to(declare.CoverageState.MISSING)
     assert_that(left_out.metrics).is_none()
-    assert_that(shards(parts, coverage=figures).coverage).is_equal_to(figures)
+    assert_that(shards(parts, coverage=figure).coverage).is_equal_to(figure)
     plain = shards([shard(name) for name in THREE]).coverage
     assert_that(plain.state).is_equal_to(declare.CoverageState.NOT_REQUESTED)
+
+
+def test_the_thresholds_outlive_the_merge() -> None:
+    """Judged by the merged figure, and unmet without one."""
+    figure = measured.Metric(covered=1, total=2)
+    parts = [
+        shard(name, coverage=sample.coverage("60", lines=figure)) for name in THREE
+    ]
+    unmet = shards(parts).coverage.thresholds[0]
+    assert_that(unmet.verdict).is_equal_to(declare.Verdict.NOT_MEASURED)
+    merged = sample.coverage(lines=measured.Metric(covered=3, total=4))
+    judged = shards(parts, coverage=merged).coverage.thresholds[0]
+    assert_that((judged.minimum, judged.verdict)).is_equal_to(
+        ("60", declare.Verdict.MET)
+    )
+    other = shard("1", coverage=sample.coverage("70", lines=figure))
+    with pytest.raises(merge.MergeError, match="differ in the lines threshold"):
+        shards([other, *parts[1:]])
+
+
+def test_shards_without_code_to_measure_keep_the_callers_choice() -> None:
+    """Nothing to measure in every shard is nothing to measure at all."""
+    empty = measured.Coverage(
+        state=declare.CoverageState.NOTHING_TO_MEASURE,
+        on_empty=declare.OnEmpty.NOT_APPLICABLE,
+    ).judged({declare.MetricName.LINES: "80"})
+    whole = shards([shard(name, coverage=empty) for name in THREE])
+    assert_that(whole.coverage).is_equal_to(empty)
+
+
+def test_the_choice_for_flaky_tests_is_judged_on_the_whole() -> None:
+    """One shard with a flaky test is enough, and the choice must be one."""
+    clean = sample.flaky_rule(sample.counted(1, flaky=0), "fail")
+    flaky = sample.flaky_rule(sample.counted(1, flaky=1), "fail")
+    whole = shards([shard("1", clean), shard("2", flaky), shard("3", clean)])
+    assert_that(whole.tests.flaky_tests.verdict).is_equal_to(declare.Verdict.MISSED)
+    allowed = sample.flaky_rule(sample.counted(1, flaky=1), "pass")
+    with pytest.raises(merge.MergeError, match="differ in flaky-tests"):
+        shards([shard("1", clean), shard("2", allowed)])
+
+
+def test_a_missing_shard_leaves_what_only_the_whole_has_unknown() -> None:
+    """No exit code 0, no time and no plan for a run of which a part is missing."""
+    tests = replace(sample.counted(3), plan=tested.Plan(planned=3, reported=3))
+    parts = [
+        replace(timed(name, "2026-12-30T01:00:00Z"), exit_code=0, tests=tests)
+        for name in THREE
+    ]
+    whole = shards(parts)
+    assert_that((whole.exit_code, whole.tests.plan.planned)).is_equal_to((0, 9))
+    short = shards(parts[:2])
+    assert_that((short.exit_code, short.timing, short.tests.plan)).is_equal_to(
+        (None, None, None)
+    )
+
+
+def test_too_many_files_are_refused_not_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller learns it, instead of a list that looks complete."""
+    monkeypatch.setattr(merge, "MAX_FILES", 2)
+    files = (model.Artifact(kind="tap", path="a"),)
+    with pytest.raises(merge.MergeError, match="more than 2 files"):
+        shards([shard(name, artifacts=files) for name in THREE])
+
+
+def test_a_conflict_in_a_replaced_attempt_does_not_matter() -> None:
+    """Only the attempt that counts must be clear, in any order."""
+    parts = [
+        shard("1"),
+        shard("1", sample.counted(4)),
+        shard("1", sample.counted(5), attempt=2),
+    ]
+    for order in permutations(parts):
+        jobs = collect(order)
+        assert_that(jobs.records[0].tests.counts.passed).is_equal_to(5)
 
 
 def timed(name: str, start: str | None, clock: str | None = "wall-clock") -> Any:
     """Return a shard that ran for ten seconds."""
     timing = model.Timing(
         started=start,
+        finished=start and start.replace("T01:", "T02:"),
         duration_ms=10_000,
         measures=declare.Clock(clock) if clock else None,
     )
@@ -127,6 +204,7 @@ def test_shards_take_the_time_from_first_start_to_last_end() -> None:
     ]
     timing = shards(parts).timing
     assert_that(timing.started).is_equal_to("2026-12-30T01:00:00.5Z")
+    assert_that(timing.finished).is_equal_to("2026-12-30T02:00:05Z")
     assert_that(timing.duration_ms).is_equal_to(14_500)
 
 
@@ -143,7 +221,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     """The first failure counts, and every file is listed."""
     file = model.Artifact(kind="tap", path="a.tap")
     step = model.FailedStep(name="Tests")
-    tests = replace(sample.counted(3), plan=model.Plan(planned=4, reported=3))
+    tests = replace(sample.counted(3), plan=tested.Plan(planned=4, reported=3))
     parts = [
         shard("1", tests, exit_code=0, artifacts=(file,)),
         shard("2", tests, exit_code=2, artifacts=(file,), failed_step=step),
@@ -153,7 +231,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     assert_that(whole.exit_code).is_equal_to(2)
     assert_that(whole.failed_step).is_equal_to(step)
     assert_that(whole.artifacts).is_equal_to((file, file))
-    assert_that(whole.tests.plan).is_equal_to(model.Plan(planned=12, reported=9))
+    assert_that(whole.tests.plan).is_equal_to(tested.Plan(planned=12, reported=9))
     assert_that(shards([parts[0], shard("2")]).exit_code).is_none()
 
 
@@ -198,7 +276,10 @@ def test_a_later_rerun_does_not_stretch_the_time() -> None:
 def test_shards_of_a_coverage_job_and_without_a_run() -> None:
     """Jobs without tests stay such, and a run is not needed."""
     none = sample.without_counts("not-a-test-job", None)
-    whole = shards([replace(shard(name, none), run=None) for name in THREE])
+    figure = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    whole = shards(
+        [replace(shard(name, none, coverage=figure), run=None) for name in THREE]
+    )
     assert_that(whole.tests.state).is_equal_to(declare.TestsState.NOT_A_TEST_JOB)
     assert_that(whole.run).is_none()
 
@@ -218,10 +299,10 @@ def test_matrix_jobs_stay_separate_in_the_expected_order() -> None:
     """Nothing is added, and a job that did not report is listed."""
     names = ("3.9", "3.10", "3.11")
     jobs = collect([sample.leg("3.11", names), sample.leg("3.9", names)])
-    assert_that([d.leg.leg_id for d in jobs.documents]).is_equal_to(["3.9", "3.11"])
+    assert_that([d.leg.leg_id for d in jobs.records]).is_equal_to(["3.9", "3.11"])
     assert_that(jobs.missing).is_equal_to(("3.10",))
     with pytest.raises(merge.MergeError, match="matrix jobs stay separate"):
-        shards(jobs.documents)
+        shards(jobs.records)
 
 
 def test_a_failure_is_joined_only_when_id_and_message_are_equal() -> None:
@@ -231,7 +312,7 @@ def test_a_failure_is_joined_only_when_id_and_message_are_equal() -> None:
         sample.leg("2", THREE, sample.failing("a", "b", message="bang")),
         sample.leg("3", THREE, sample.failing("b", "a")),
     ]
-    joined = merge.joined(collect(parts).documents)
+    joined = merge.joined(collect(parts).records)
     found = {(one.test.id, one.test.message): one.legs for one in joined}
     assert_that(found).is_equal_to(
         {
@@ -242,12 +323,13 @@ def test_a_failure_is_joined_only_when_id_and_message_are_equal() -> None:
         }
     )
     assert_that(merge.joined(parts, "flaky")).is_empty()
+    assert_that(merge.joined(parts, "errors")).is_empty()
 
 
 def test_a_cut_message_and_a_repeated_test_are_not_joined() -> None:
     """What cannot be compared, or happened twice in one job, stays separate."""
-    cut = model.Test(id="a", message="boo", cut=("message",))
-    named = model.Named(tests=(cut,), omitted=0)
+    cut = tested.Test(id="a", message="boo", cut=("message",))
+    named = tested.Named(tests=(cut,), omitted=0)
     tests = replace(sample.counted(1, 1), failed=named)
     parts = [sample.leg(name, THREE, tests) for name in ("1", "2")]
     assert_that(merge.joined(parts)).is_length(2)
@@ -255,14 +337,14 @@ def test_a_cut_message_and_a_repeated_test_are_not_joined() -> None:
     assert_that(merge.joined(twice)).is_length(2)
 
 
-def other_run(document: Any) -> Any:
-    """Return the document as one of another run."""
-    return replace(document, run=replace(document.run, id=8))
+def other_run(record: Any) -> Any:
+    """Return the record as one of another run."""
+    return replace(record, run=replace(record.run, id=8))
 
 
-def other_commit(document: Any) -> Any:
-    """Return the document as one of another commit."""
-    return replace(document, run=replace(document.run, head_commit="f" * 40))
+def other_commit(record: Any) -> Any:
+    """Return the record as one of another commit."""
+    return replace(record, run=replace(record.run, head_commit="f" * 40))
 
 
 @pytest.mark.parametrize(
@@ -273,7 +355,7 @@ def other_commit(document: Any) -> Any:
         (lambda d: replace(d, leg=None), "without a leg"),
         (lambda d: replace(d, tool=measured.Tool(name="x")), "different tools"),
         (lambda d: sample.leg("2", ("2", "3"), group="shards"), "of one group, got 2"),
-        (lambda d: shard("1", sample.counted(4)), "two different documents for '1'"),
+        (lambda d: shard("1", sample.counted(4)), "two different records for '1'"),
     ],
 )
 def test_documents_that_do_not_belong_together_are_refused(

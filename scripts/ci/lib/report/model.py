@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: MIT
-"""The results.v2 document: everything one test job reports (#2123).
+"""The results.v2 record: everything one job reports about its tests (#2123).
 
-These classes are the one definition of the document: ``codec.py`` reads and
+These classes are the one definition of the record: ``codec.py`` reads and
 writes them and generates ``schemas/results.v2.json`` from them. A field that is
 None was not reported and is left out of the file; it is never 0, "n/a" or "".
 Values are kept as the tool wrote them. A class refuses values that contradict
-each other, so no document with such values can be read, built or written.
+each other, so no record with such values can be read, built or written.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
-from datetime import datetime
+from dataclasses import dataclass
 from typing import Annotated
 
 from . import figures
@@ -19,25 +18,31 @@ from .declare import (
     COMMIT,
     LONG,
     MAX_COUNT,
+    MAX_FILES,
     MAX_ID,
-    MAX_LISTED,
     MAX_MEMBERS,
+    REPOSITORY,
+    SERVER,
     SHORT,
     TIME,
     URL,
     Clock,
+    CoverageState,
     Group,
     MetricName,
+    Phase,
     Say,
     TestsState,
+    instant,
     refuse,
 )
 from .measured import Coverage, Tool
+from .tested import Tests
 
 
 @dataclass(frozen=True, kw_only=True)
 class Source:
-    """The lgtm-ci script that wrote the document."""
+    """The lgtm-ci script that wrote the record."""
 
     runner: Annotated[str, Say("Script id, such as run-pytest", max=SHORT)]
     version: Annotated[str, Say("Revision of lgtm-ci", max=SHORT)]
@@ -49,18 +54,36 @@ class Run:
 
     id: Annotated[int, Say("Run id", max=MAX_ID)]
     attempt: Annotated[int, Say("Run attempt, from 1", min=1, max=MAX_COUNT)]
+    server_url: Annotated[
+        str | None, Say("Such as https://github.com", max=SHORT, pattern=SERVER)
+    ] = None
+    repository: Annotated[
+        str | None, Say("Owner and name", max=SHORT, pattern=REPOSITORY)
+    ] = None
     job_url: Annotated[str | None, Say("Link to the job", max=LONG, pattern=URL)] = None
     head_commit: Annotated[
         str | None, Say("Commit of the branch", max=64, pattern=COMMIT)
     ] = None
     tested_commit: Annotated[
         str | None,
-        Say(
-            "Commit that was tested, on a pull request its merge commit",
-            max=64,
-            pattern=COMMIT,
-        ),
+        Say("Commit that was tested, maybe a merge", max=64, pattern=COMMIT),
     ] = None
+
+    @property
+    def url(self) -> str | None:
+        """Return the link to this attempt of the run."""
+        path = f"actions/runs/{self.id}/attempts/{self.attempt}"
+        return self._link(path)
+
+    def commit_url(self, commit: str) -> str | None:
+        """Return the link to a commit."""
+        return self._link(f"commit/{commit}")
+
+    def _link(self, path: str) -> str | None:
+        """Return a link into the repository when its address is known."""
+        if self.server_url is None or self.repository is None:
+            return None
+        return f"{self.server_url}/{self.repository}/{path}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -95,6 +118,7 @@ class Timing:
     """When the tests ran and for how long."""
 
     started: Annotated[str | None, Say("Start, UTC", max=30, pattern=TIME)] = None
+    finished: Annotated[str | None, Say("End, UTC", max=30, pattern=TIME)] = None
     duration_ms: Annotated[int | None, Say("Whole milliseconds", max=MAX_COUNT)] = None
     measures: Annotated[Clock | None, Say("What the duration measures, when known")] = (
         None
@@ -104,9 +128,10 @@ class Timing:
     )
 
     def __post_init__(self) -> None:
-        """Check the start."""
-        if self.started is not None:
-            datetime.fromisoformat(self.started)
+        """Check that the times exist in the calendar."""
+        for time in (self.started, self.finished):
+            if time is not None:
+                instant(time)
         refuse(
             self.duration_ms is None and self.measures is not None,
             "measures needs duration_ms",
@@ -119,153 +144,7 @@ class FailedStep:
 
     name: Annotated[str, Say("Name of the step", max=SHORT)]
     exit_code: Annotated[int | None, Say("Its exit code", max=2**32 - 1)] = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class Counts:
-    """How many tests ended how; each test is in exactly one count."""
-
-    passed: Annotated[int, Say("Passed at the first attempt", max=MAX_COUNT)]
-    failed: Annotated[int, Say("Failed", max=MAX_COUNT)]
-    skipped: Annotated[int, Say("Skipped", max=MAX_COUNT)]
-    flaky: Annotated[int | None, Say("Passed on a retry", max=MAX_COUNT)] = None
-    expected_failures: Annotated[
-        int | None, Say("Failed as declared", max=MAX_COUNT)
-    ] = None
-    unexpected_passes: Annotated[
-        int | None, Say("Declared to fail, passed", max=MAX_COUNT)
-    ] = None
-    other: Annotated[
-        int | None, Say("Any other outcome of the tool", max=MAX_COUNT)
-    ] = None
-
-    @property
-    def total(self) -> int:
-        """Return the number of tests."""
-        return sum(getattr(self, item.name) or 0 for item in fields(self))
-
-
-@dataclass(frozen=True, kw_only=True)
-class Title:
-    """What a test is called. All text is untrusted."""
-
-    id: Annotated[str, Say("Exactly as the tool wrote it, ready to paste", max=LONG)]
-    suite: Annotated[str | None, Say("File, class or suite", max=LONG)] = None
-    name: Annotated[str | None, Say("Name of the test alone", max=LONG)] = None
-    variant: Annotated[str | None, Say("Browser, parameter or project", max=SHORT)] = (
-        None
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class Test(Title):
-    """One named test, or one error outside a test."""
-
-    file: Annotated[str | None, Say("Path in the repository", max=LONG)] = None
-    line: Annotated[int | None, Say("Line, from 1", min=1, max=MAX_COUNT)] = None
-    message: Annotated[
-        str | None,
-        Say(
-            "First line of the failure as written; for an expected failure its reason",
-            max=LONG,
-        ),
-    ] = None
-    attempts: Annotated[int | None, Say("How often it ran", min=1, max=MAX_COUNT)] = (
-        None
-    )
-    cut: Annotated[
-        tuple[str, ...], Say("Fields cut at their limit", items=5, max=SHORT)
-    ] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Named:
-    """The first tests of one kind, and how many more there were."""
-
-    tests: Annotated[tuple[Test, ...], Say("In report order", items=MAX_LISTED)]
-    omitted: Annotated[int, Say("How many are not listed", max=MAX_COUNT)]
-
-    @property
-    def number(self) -> int:
-        """Return how many there are, listed or not."""
-        return len(self.tests) + self.omitted
-
-
-@dataclass(frozen=True, kw_only=True)
-class Errors(Named):
-    """Errors outside a test: a broken import, a crashed set-up."""
-
-    counted: Annotated[int, Say("How many the tool counts as tests", max=MAX_COUNT)]
-
-    def __post_init__(self) -> None:
-        """Check that no more errors are counted than there are."""
-        refuse(self.counted > self.number, "more errors counted than there are")
-
-
-@dataclass(frozen=True, kw_only=True)
-class Plan:
-    """The number of tests a TAP stream announced and the number it reported."""
-
-    planned: Annotated[int, Say("Announced", max=MAX_COUNT)]
-    reported: Annotated[int, Say("Reported", max=MAX_COUNT)]
-
-
-@dataclass(frozen=True, kw_only=True)
-class Counted:
-    """What is known about the tests, and their counts."""
-
-    state: Annotated[TestsState, Say("What is known about the tests")]
-    reason: Annotated[
-        str | None, Say("Why there are no or not all results", max=LONG)
-    ] = None
-    counts: Annotated[
-        Counts | None, Say("Present when counted, possible when partial")
-    ] = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class Tests(Counted):
-    """The tests: a state, and what was counted and named."""
-
-    failed: Annotated[Named | None, Say("Failed tests")] = None
-    flaky: Annotated[Named | None, Say("Tests that passed on a retry")] = None
-    expected_failures: Annotated[Named | None, Say("Tests that failed as declared")] = (
-        None
-    )
-    unexpected_passes: Annotated[
-        Named | None, Say("Tests declared to fail that passed")
-    ] = None
-    errors: Annotated[
-        Errors | None, Say("Errors outside a test; in none of the counts")
-    ] = None
-    plan: Annotated[Plan | None, Say("TAP plan")] = None
-
-    def __post_init__(self) -> None:
-        """Check the state against the counts, and each list against its count."""
-        state, counts = self.state, self.counts
-        refuse(state is TestsState.COUNTED and counts is None, "counted, no counts")
-        refuse(
-            counts is not None
-            and state not in (TestsState.COUNTED, TestsState.PARTIAL),
-            f"counts do not go with the state {state}",
-        )
-        refuse(
-            state is TestsState.COUNTED
-            and not (counts and counts.total)
-            and not (self.errors and self.errors.counted),
-            "nothing was counted; the state is none-found",
-        )
-        explained = (TestsState.PARTIAL, TestsState.MISSING, TestsState.UNREADABLE)
-        refuse(state in explained and not self.reason, f"{state} needs a reason")
-        for kind in NAMED:
-            listed, count = getattr(self, kind), getattr(counts, kind, None)
-            refuse(
-                listed is not None and listed.number != (count or 0),
-                f"{kind}: the list and the count disagree",
-            )
-
-
-NAMED = ("failed", "flaky", "expected_failures", "unexpected_passes")
+    phase: Annotated[Phase | None, Say("When it ran, when known")] = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -300,10 +179,10 @@ class Disagreement:
 
 @dataclass(frozen=True, kw_only=True)
 class Origin:
-    """Where a document comes from: the tools, the run and the job."""
+    """Where a record comes from: the tools, the run and the job."""
 
     schema: Annotated[str, Say("Always results.v2", max=10, pattern=r"results\.v2")]
-    source: Annotated[Source, Say("Who wrote the document")]
+    source: Annotated[Source, Say("Who wrote the record")]
     tool: Annotated[Tool, Say("The test runner; for a coverage job the coverage tool")]
     runtime: Annotated[Tool | None, Say("Language runtime, such as Python 3.13")] = None
     package_manager: Annotated[Tool | None, Say("Such as uv")] = None
@@ -312,27 +191,34 @@ class Origin:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Document(Origin):
-    """Everything one test job reports."""
+class Record(Origin):
+    """Everything one job reports about its tests."""
 
-    timing: Annotated[Timing | None, Say("Start and duration")] = None
+    timing: Annotated[Timing | None, Say("Start, end and duration")] = None
     exit_code: Annotated[
         int | None, Say("Exit code of the test runner", max=2**32 - 1)
     ] = None
     failed_step: Annotated[FailedStep | None, Say("Step that stopped the job")] = None
     tests: Annotated[Tests, Say("The tests")]
     coverage: Annotated[Coverage, Say("The coverage")]
-    artifacts: Annotated[tuple[Artifact, ...], Say("Files of the run", items=1000)] = ()
+    artifacts: Annotated[
+        tuple[Artifact, ...], Say("Files of the run", items=MAX_FILES)
+    ] = ()
     disagreements: Annotated[
         tuple[Disagreement, ...],
-        Say("Where two sources of this run differ", items=1000),
+        Say("Where two sources of this run differ", items=MAX_FILES),
     ] = ()
 
     def __post_init__(self) -> None:
         """Check that a percentage its own counts contradict is recorded as such."""
+        refuse(
+            self.tests.state is TestsState.NOT_A_TEST_JOB
+            and self.coverage.state is CoverageState.NOT_REQUESTED,
+            "a job without tests and without coverage has nothing to report",
+        )
         recorded = {item.about for item in self.disagreements}
         for name in MetricName:
-            metric = getattr(self.coverage.metrics, name, None)
+            metric = self.coverage.figure(name)
             about = f"coverage.{name}"
             refuse(
                 metric is not None

@@ -11,12 +11,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import MISSING, Field, fields, is_dataclass
-from enum import StrEnum
 from types import NoneType
 from typing import Any, NoReturn, get_args, get_origin, get_type_hints
 
-from .declare import Say
-from .model import Document
+from .declare import Say, Word
+from .model import Record
 
 MAX_BYTES = 8 * 1024 * 1024
 SCHEMA_ID = "https://github.com/lgtm-hq/lgtm-ci/schemas/results.v2.json"
@@ -32,54 +31,56 @@ JSON_NAMES = {
 }
 
 
-class DocumentError(ValueError):
-    """A document that is not results.v2; the message names the place."""
+class RecordError(ValueError):
+    """A record that is not results.v2; the message names the place."""
 
 
-def loads(text: str | bytes) -> Document:
-    """Read a document.
+def loads(text: str | bytes) -> Record:
+    """Read a record.
 
     Args:
         text: The content of a results.v2 file.
 
     Returns:
-        The document.
+        The record.
 
     Raises:
-        DocumentError: When it is too large, no JSON or no valid document.
+        RecordError: When it is too large, no JSON or no valid record.
     """
     return build(parse(text))
 
 
-def parse(text: str | bytes, **options: Any) -> Any:
+def parse(text: str | bytes) -> Any:
     """Read JSON strictly: bounded, UTF-8, no repeated key, no NaN."""
     raw = text.encode("utf-8", "surrogatepass") if isinstance(text, str) else text
     if len(raw) > MAX_BYTES:
-        raise DocumentError(f"the document is larger than {MAX_BYTES} bytes")
+        raise RecordError(f"the record is larger than {MAX_BYTES} bytes")
     try:
         return json.loads(
             raw.decode("utf-8"),
             object_pairs_hook=_unique,
             parse_constant=_no_constant,
-            **options,
         )
-    except DocumentError:
+    except RecordError:
         raise
     except (ValueError, RecursionError) as error:
-        raise DocumentError(f"the document is not readable JSON: {error}") from error
+        raise RecordError(f"the record is not readable JSON: {error}") from error
 
 
-def build(value: Any) -> Document:
-    """Turn parsed JSON into a document, or raise DocumentError."""
-    document: Document = _read(Document, value, NOTHING, "$")
-    return document
+def build(value: Any) -> Record:
+    """Turn parsed JSON into a record, or raise RecordError."""
+    record: Record = _read(Record, value, NOTHING, "$")
+    return record
 
 
-def dumps(document: Document) -> str:
-    """Write a document; one that breaks a limit is refused, not written."""
-    value = plain(document)
+def dumps(record: Record) -> str:
+    """Write a record; one that breaks a limit is refused, not written."""
+    value = plain(record)
     build(value)
-    return json.dumps(value, indent=2) + "\n"
+    text = json.dumps(value, indent=2) + "\n"
+    if len(text) > MAX_BYTES:
+        raise RecordError(f"the record is larger than {MAX_BYTES} bytes")
+    return text
 
 
 def plain(value: Any) -> Any:
@@ -92,21 +93,21 @@ def plain(value: Any) -> Any:
         }
     if isinstance(value, tuple):
         return [plain(item) for item in value]
-    return str(value) if isinstance(value, StrEnum) else value
+    return str(value) if isinstance(value, Word) else value
 
 
 def schema() -> dict[str, Any]:
-    """Return the JSON Schema of the document, derived from the model."""
+    """Return the JSON Schema of the record, derived from the model."""
     definitions: dict[str, Any] = {}
-    _describe(Document, NOTHING, definitions)
-    root = definitions.pop(Document.__name__)
+    _describe(Record, NOTHING, definitions)
+    root = definitions.pop(Record.__name__)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
         "title": "lgtm-ci results contract v2",
         **root,
         "description": "Generated from scripts/ci/lib/report/model.py by "
-        "scripts/ci/lib/report/generate.py. One document per test job. Readers "
+        "scripts/ci/lib/report/generate.py. One record per job. Readers "
         "ignore unknown fields. The model also refuses contradictory values, "
         "which a schema cannot say (docs/contract/results-v2.md).",
         "$defs": dict(sorted(definitions.items())),
@@ -127,7 +128,7 @@ def _read(kind: Any, value: Any, limits: Say, path: str) -> Any:
         )
     if is_dataclass(kind):
         return _read_object(kind, value, path)
-    if issubclass(kind, StrEnum):
+    if issubclass(kind, Word):
         _expect(value, str, path)
         if value not in list(kind):
             _fail(path, f"must be one of {', '.join(kind)}")
@@ -138,6 +139,8 @@ def _read(kind: Any, value: Any, limits: Say, path: str) -> Any:
     if kind is str:
         if not 1 <= len(value) <= limits.max:
             _fail(path, f"must have 1 to {limits.max} characters")
+        if re.search("[\ud800-\udfff]", value):
+            _fail(path, "holds half a surrogate pair, which no file can hold")
         if limits.pattern and not re.fullmatch(limits.pattern, value):
             _fail(path, f"must match {limits.pattern}")
     return value
@@ -158,7 +161,7 @@ def _read_object(kind: Any, value: Any, path: str) -> Any:
     try:
         return kind(**found)
     except ValueError as error:
-        raise DocumentError(f"{path}: {error}") from error
+        raise RecordError(f"{path}: {error}") from error
 
 
 def _describe(kind: Any, limits: Say, definitions: dict[str, Any]) -> dict[str, Any]:
@@ -173,7 +176,8 @@ def _describe(kind: Any, limits: Say, definitions: dict[str, Any]) -> dict[str, 
     if kind is str:
         text = {"type": "string", "minLength": 1, "maxLength": limits.max}
         if limits.pattern:
-            text["pattern"] = f"^({limits.pattern})$"
+            # In some engines "$" also fits before a last line break.
+            text["pattern"] = f"^({limits.pattern})$(?!\\n)"
         return text
     name = kind.__name__
     if name not in definitions:
@@ -213,23 +217,23 @@ def _present(kind: Any) -> Any:
 def _expect(value: Any, kind: type, path: str) -> None:
     """Refuse a value of another JSON type; true is no number."""
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-        wanted, got = JSON_NAMES[kind], JSON_NAMES[type(value)]
-        _fail(path, f"expected {wanted}, got {got}")
+        got = JSON_NAMES.get(type(value), type(value).__name__)
+        _fail(path, f"expected {JSON_NAMES[kind]}, got {got}")
 
 
 def _fail(path: str, why: str) -> NoReturn:
-    """Raise the error for one place in the document."""
-    raise DocumentError(f"{path}: {why}")
+    """Raise the error for one place in the record."""
+    raise RecordError(f"{path}: {why}")
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Build an object and refuse a repeated key."""
     found = dict(pairs)
     if len(found) < len(pairs):
-        raise DocumentError("the document repeats a key in one object")
+        raise RecordError("the record repeats a key in one object")
     return found
 
 
 def _no_constant(name: str) -> NoReturn:
     """Refuse NaN and Infinity, which JSON does not have."""
-    raise DocumentError(f"the document holds {name}, which is not JSON")
+    raise RecordError(f"the record holds {name}, which is not JSON")

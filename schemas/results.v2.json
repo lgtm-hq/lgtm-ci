@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/lgtm-hq/lgtm-ci/schemas/results.v2.json",
   "title": "lgtm-ci results contract v2",
-  "description": "Generated from scripts/ci/lib/report/model.py by scripts/ci/lib/report/generate.py. One document per test job. Readers ignore unknown fields. The model also refuses contradictory values, which a schema cannot say (docs/contract/results-v2.md).",
+  "description": "Generated from scripts/ci/lib/report/model.py by scripts/ci/lib/report/generate.py. One record per job. Readers ignore unknown fields. The model also refuses contradictory values, which a schema cannot say (docs/contract/results-v2.md).",
   "type": "object",
   "required": ["schema", "source", "tool", "tests", "coverage"],
   "properties": {
@@ -11,10 +11,10 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 10,
-      "pattern": "^(results\\.v2)$"
+      "pattern": "^(results\\.v2)$(?!\\n)"
     },
     "source": {
-      "description": "Who wrote the document",
+      "description": "Who wrote the record",
       "$ref": "#/$defs/Source"
     },
     "tool": {
@@ -38,7 +38,7 @@
       "$ref": "#/$defs/Leg"
     },
     "timing": {
-      "description": "Start and duration",
+      "description": "Start, end and duration",
       "$ref": "#/$defs/Timing"
     },
     "exit_code": {
@@ -62,7 +62,7 @@
     "artifacts": {
       "description": "Files of the run",
       "type": "array",
-      "maxItems": 1000,
+      "maxItems": 12800,
       "items": {
         "$ref": "#/$defs/Artifact"
       }
@@ -70,7 +70,7 @@
     "disagreements": {
       "description": "Where two sources of this run differ",
       "type": "array",
-      "maxItems": 1000,
+      "maxItems": 12800,
       "items": {
         "$ref": "#/$defs/Disagreement"
       }
@@ -87,7 +87,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 50,
-          "pattern": "^([a-z][a-z0-9-]*)$"
+          "pattern": "^([a-z][a-z0-9-]*)$(?!\\n)"
         },
         "path": {
           "description": "Path in the job's workspace",
@@ -106,7 +106,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "pattern": "^(https?://[^\\s]+)$"
+          "pattern": "^(https?://[^\\s]+)$(?!\\n)"
         }
       }
     },
@@ -212,6 +212,10 @@
           "description": "The figures",
           "$ref": "#/$defs/Metrics"
         },
+        "on_empty": {
+          "description": "The caller's coverage-on-empty, where there is one",
+          "$ref": "#/$defs/OnEmpty"
+        },
         "thresholds": {
           "description": "Judged thresholds",
           "type": "array",
@@ -254,6 +258,47 @@
         }
       }
     },
+    "Entry": {
+      "description": "An error outside a test, or what every named test has. Untrusted text.",
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "description": "Exactly as the tool wrote it, ready to paste",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "file": {
+          "description": "Path in the repository",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "line": {
+          "description": "Line, from 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "message": {
+          "description": "First line of the failure as written",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "cut": {
+          "description": "Fields whose text was cut or could not be kept",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
     "Errors": {
       "description": "Errors outside a test: a broken import, a crashed set-up.",
       "type": "object",
@@ -264,7 +309,7 @@
           "type": "array",
           "maxItems": 50,
           "items": {
-            "$ref": "#/$defs/Test"
+            "$ref": "#/$defs/Entry"
           }
         },
         "omitted": {
@@ -297,8 +342,32 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295
+        },
+        "phase": {
+          "description": "When it ran, when known",
+          "$ref": "#/$defs/Phase"
         }
       }
+    },
+    "FlakyRule": {
+      "description": "The caller's choice for flaky tests and the verdict of the gate.",
+      "type": "object",
+      "required": ["choice", "verdict"],
+      "properties": {
+        "choice": {
+          "description": "The input flaky-tests",
+          "$ref": "#/$defs/FlakyTests"
+        },
+        "verdict": {
+          "description": "Not measured: the tool reports no retries",
+          "$ref": "#/$defs/Verdict"
+        }
+      }
+    },
+    "FlakyTests": {
+      "description": "The caller's choice for tests that pass on a retry (``flaky-tests``).",
+      "type": "string",
+      "enum": ["pass", "fail"]
     },
     "Group": {
       "description": "How jobs of one group belong together.",
@@ -362,11 +431,11 @@
           "maximum": 999999999
         },
         "percent": {
-          "description": "Percentage exactly as the tool wrote it",
+          "description": "Percentage in the tool's own digits",
           "type": "string",
           "minLength": 1,
-          "maxLength": 30,
-          "pattern": "^((100(\\.0{1,20})?|[0-9]{1,2}(\\.[0-9]{1,20})?))$"
+          "maxLength": 40,
+          "pattern": "^((100(\\.0{1,30})?|[1-9]?[0-9](\\.[0-9]{1,30})?))$(?!\\n)"
         }
       }
     },
@@ -439,6 +508,16 @@
         }
       }
     },
+    "OnEmpty": {
+      "description": "The caller's choice for nothing to measure (``coverage-on-empty``).",
+      "type": "string",
+      "enum": ["fail", "not-applicable"]
+    },
+    "Phase": {
+      "description": "When a step ran.",
+      "type": "string",
+      "enum": ["before-tests", "tests", "after-tests"]
+    },
     "Plan": {
       "description": "The number of tests a TAP stream announced and the number it reported.",
       "type": "object",
@@ -475,31 +554,45 @@
           "minimum": 1,
           "maximum": 999999999
         },
+        "server_url": {
+          "description": "Such as https://github.com",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(https?://[^\\s/]+)$(?!\\n)"
+        },
+        "repository": {
+          "description": "Owner and name",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$(?!\\n)"
+        },
         "job_url": {
           "description": "Link to the job",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "pattern": "^(https?://[^\\s]+)$"
+          "pattern": "^(https?://[^\\s]+)$(?!\\n)"
         },
         "head_commit": {
           "description": "Commit of the branch",
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$"
+          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$(?!\\n)"
         },
         "tested_commit": {
-          "description": "Commit that was tested, on a pull request its merge commit",
+          "description": "Commit that was tested, maybe a merge",
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$"
+          "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$(?!\\n)"
         }
       }
     },
     "Source": {
-      "description": "The lgtm-ci script that wrote the document.",
+      "description": "The lgtm-ci script that wrote the record.",
       "type": "object",
       "required": ["runner", "version"],
       "properties": {
@@ -518,7 +611,7 @@
       }
     },
     "Test": {
-      "description": "One named test, or one error outside a test.",
+      "description": "One named test.",
       "type": "object",
       "required": ["id"],
       "properties": {
@@ -527,6 +620,34 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "file": {
+          "description": "Path in the repository",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "line": {
+          "description": "Line, from 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "message": {
+          "description": "First line of the failure as written",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "cut": {
+          "description": "Fields whose text was cut or could not be kept",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
         },
         "suite": {
           "description": "File, class or suite",
@@ -546,20 +667,8 @@
           "minLength": 1,
           "maxLength": 200
         },
-        "file": {
-          "description": "Path in the repository",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "line": {
-          "description": "Line, from 1",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 999999999
-        },
-        "message": {
-          "description": "First line of the failure as written; for an expected failure its reason",
+        "reason": {
+          "description": "Why it was skipped or was expected to fail",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
@@ -569,16 +678,6 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 999999999
-        },
-        "cut": {
-          "description": "Fields cut at their limit",
-          "type": "array",
-          "maxItems": 5,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
         }
       }
     },
@@ -601,8 +700,20 @@
           "description": "Present when counted, possible when partial",
           "$ref": "#/$defs/Counts"
         },
+        "flaky_tests": {
+          "description": "Whether flaky tests block here",
+          "$ref": "#/$defs/FlakyRule"
+        },
+        "plan": {
+          "description": "TAP plan",
+          "$ref": "#/$defs/Plan"
+        },
         "failed": {
           "description": "Failed tests",
+          "$ref": "#/$defs/Named"
+        },
+        "skipped": {
+          "description": "Skipped tests",
           "$ref": "#/$defs/Named"
         },
         "flaky": {
@@ -620,10 +731,6 @@
         "errors": {
           "description": "Errors outside a test; in none of the counts",
           "$ref": "#/$defs/Errors"
-        },
-        "plan": {
-          "description": "TAP plan",
-          "$ref": "#/$defs/Plan"
         }
       }
     },
@@ -649,11 +756,11 @@
           "$ref": "#/$defs/MetricName"
         },
         "minimum": {
-          "description": "As the caller wrote it",
+          "description": "Percentage from 0 to 100",
           "type": "string",
           "minLength": 1,
-          "maxLength": 30,
-          "pattern": "^((100(\\.0{1,20})?|[0-9]{1,2}(\\.[0-9]{1,20})?))$"
+          "maxLength": 40,
+          "pattern": "^((100(\\.0{1,30})?|[1-9]?[0-9](\\.[0-9]{1,30})?))$(?!\\n)"
         },
         "verdict": {
           "description": "The gate's verdict",
@@ -671,7 +778,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 30,
-          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z)$"
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z)$(?!\\n)"
+        },
+        "finished": {
+          "description": "End, UTC",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z)$(?!\\n)"
         },
         "duration_ms": {
           "description": "Whole milliseconds",
@@ -711,9 +825,9 @@
       }
     },
     "Verdict": {
-      "description": "What a gate says about a threshold.",
+      "description": "What a gate says about a rule of the caller.",
       "type": "string",
-      "enum": ["met", "missed", "not-measured"]
+      "enum": ["met", "missed", "not-measured", "skipped-by-choice"]
     }
   }
 }

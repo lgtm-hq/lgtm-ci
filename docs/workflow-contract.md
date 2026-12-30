@@ -22,6 +22,12 @@ steps:
       allowed-endpoints: ${{ inputs.allowed-endpoints }}
 ```
 
+## [`results.v1` from the record of a test run (#2123)](contract/results-v2-v1.md)
+
+### [What `reusable-required-check` and the aggregate see](contract/results-v2-v1.md#what-reusable-required-check-and-the-aggregate-see)
+
+### [Differences to today](contract/results-v2-v1.md#differences-to-today)
+
 ## [Action pinning policy](contract/action-pinning.md)
 
 ### [Tag verification (`verify-tags`)](contract/action-pinning.md#tag-verification-verify-tags)
@@ -234,11 +240,13 @@ steps:
 
 ### [Parsers and renderers](contract/results.md#parsers-and-renderers)
 
-## [Rules for numbers and results in test reports (#2123)](contract/results-v2-rules.md)
-
-### [Numbers](contract/results-v2-rules.md#numbers)
+## [Rules for the results of test reports (#2123)](contract/results-v2-rules.md)
 
 ### [Results](contract/results-v2-rules.md#results)
+
+### [What stands beside the headline](contract/results-v2-rules.md#what-stands-beside-the-headline)
+
+### [How a job ended](contract/results-v2-rules.md#how-a-job-ended)
 
 ### [Several jobs](contract/results-v2-rules.md#several-jobs)
 
@@ -288,7 +296,9 @@ steps:
 
 ### [Promises](contract/results-v2.md#promises)
 
-### [From and to results.v1](contract/results-v2.md#from-and-to-resultsv1)
+### [For those who write a record](contract/results-v2.md#for-those-who-write-a-record)
+
+### [Numbers in a report](contract/results-v2.md#numbers-in-a-report)
 
 ## [Tooling App credential (#1622)](contract/tooling-app.md)
 

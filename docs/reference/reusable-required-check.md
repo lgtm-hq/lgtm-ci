@@ -8,13 +8,13 @@
 
 ## Guides and examples
 
+- [`results.v1` from the record of a test run (#2123)](../contract/results-v2-v1.md)
 - [All checks gate (`reusable-all-checks-gate.yml`)](../guides/all-checks.md)
 - [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Org ruleset check names](../contract/rulesets.md)
 - [Org ruleset gate (`reusable-required-check.yml`)](../guides/ruleset-gate.md)
 - [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs
 

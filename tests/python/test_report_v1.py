@@ -17,14 +17,15 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, model, v1
+from report import codec, declare, measured, model, tested, v1
 
 PLAYWRIGHT = sample.ROOT / "tests/fixtures/playwright/reports"
 SCRIPT = """
 set -euo pipefail
 source "$LIB/testing.sh"
 """
-Counts = model.Counts
+Counts = tested.Counts
+COUNT = len(sample.pythons())
 
 
 @dataclass
@@ -32,7 +33,7 @@ class Case:
     """One run: its files, the shell call and the same run as results.v2."""
 
     call: str
-    document: Any
+    record: Any
     files: dict[str, str] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=dict)
 
@@ -57,14 +58,14 @@ def run(case: Case, folder: Path) -> str:
 
 
 def made(runner: str, tool: str, tests: Any, **more: Any) -> Any:
-    """Return a document written by one of today's runners."""
+    """Return a record written by one of today's runners."""
     source = model.Source(runner=runner, version="abc")
-    return sample.document(tests, source=source, tool=measured.Tool(name=tool), **more)
+    return sample.record(tests, source=source, tool=measured.Tool(name=tool), **more)
 
 
 def names(*tests: Any, omitted: int = 0) -> Any:
     """Return a list of named tests."""
-    return model.Named(tests=tests, omitted=omitted)
+    return tested.Named(tests=tests, omitted=omitted)
 
 
 def pytest_report(exit_code: int = 0, **summary: int) -> dict[str, str]:
@@ -126,7 +127,7 @@ CASES = {
         made(
             "run-pytest",
             "pytest",
-            model.Tests(
+            tested.Tests(
                 state=declare.TestsState.COUNTED,
                 counts=Counts(
                     passed=5,
@@ -135,11 +136,11 @@ CASES = {
                     expected_failures=1,
                     unexpected_passes=1,
                 ),
-                errors=model.Errors(tests=(), omitted=2, counted=2),
+                errors=tested.Errors(tests=(), omitted=2, counted=2),
                 expected_failures=names(
-                    model.Test(id="t.py::test_x", message="assert 1 == 2\n + where")
+                    tested.Test(id="t.py::test_x", reason="assert 1 == 2\n + where")
                 ),
-                unexpected_passes=names(model.Test(id="t.py::test_" + "y" * 600)),
+                unexpected_passes=names(tested.Test(id="t.py::test_" + "y" * 600)),
             ),
             leg=model.Leg(leg_id="3.13", key="python-version"),
             timing=model.Timing(duration_ms=5250),
@@ -188,7 +189,7 @@ CASES = {
             "cargo-nextest",
             replace(
                 sample.counted(1, 1, 1),
-                errors=model.Errors(tests=(), omitted=1, counted=1),
+                errors=tested.Errors(tests=(), omitted=1, counted=1),
             ),
             timing=model.Timing(duration_ms=1235),
             exit_code=100,
@@ -213,7 +214,7 @@ CASES = {
             "junit",
             replace(
                 sample.counted(1, 1, 1),
-                errors=model.Errors(tests=(), omitted=1, counted=1),
+                errors=tested.Errors(tests=(), omitted=1, counted=1),
             ),
             timing=model.Timing(duration_ms=1235),
             coverage=measured.Coverage(
@@ -298,7 +299,7 @@ CASES = {
                 sample.counted(2, 1, 1),
                 state=declare.TestsState.PARTIAL,
                 reason="shard 3 did not finish",
-                plan=model.Plan(planned=5, reported=4),
+                plan=tested.Plan(planned=5, reported=4),
             ),
             timing=model.Timing(duration_ms=12),
         ),
@@ -314,7 +315,7 @@ CASES = {
         made(
             "run-bats-tests",
             "bats",
-            replace(sample.counted(1), plan=model.Plan(planned=1, reported=1)),
+            replace(sample.counted(1), plan=tested.Plan(planned=1, reported=1)),
             coverage=sample.coverage("80", form="kcov", lines=figure(2, 3)),
         ),
         {"a.tap": "1..1\nok 1 a\n"},
@@ -356,7 +357,7 @@ def test_v1_equals_what_the_scripts_write(name: str, tmp_path: Path) -> None:
     """Every field is equal, and the digits of a percentage are too."""
     case = CASES[name]
     today = run(case, tmp_path)
-    derived = v1.to_v1(case.document)
+    derived = v1.to_v1(case.record)
     digits: dict[str, Any] = {"parse_float": str}
     assert_that(json.loads(derived, **digits)).is_equal_to(json.loads(today, **digits))
 
@@ -377,7 +378,7 @@ FLAKY = Case(
 def test_a_flaky_test_is_the_one_count_that_differs(tmp_path: Path) -> None:
     """Today Playwright's flaky test is a failed one; here it passed in the end."""
     today = json.loads(run(FLAKY, tmp_path))
-    derived = json.loads(v1.to_v1(FLAKY.document))
+    derived = json.loads(v1.to_v1(FLAKY.record))
     assert_that(today["counts"]).is_equal_to(
         {"passed": 1, "failed": 2, "skipped": 1, "total": 4}
     )
@@ -405,17 +406,24 @@ def script(name: str, folder: Path, **env: str) -> subprocess.CompletedProcess[s
 
 
 @pytest.mark.parametrize(
-    ("exit_code", "status", "passed"), [(0, "passed", "true"), (1, "failed", "false")]
+    ("choice", "exit_code", "status", "passed"),
+    [
+        ("pass", 0, "passed", "true"),
+        ("fail", 0, "failed", "false"),
+        ("pass", 1, "failed", "false"),
+    ],
 )
-def test_the_gate_and_the_aggregate_follow_the_tool_on_a_flaky_test(
-    exit_code: int, status: str, passed: str, tmp_path: Path
+def test_the_gate_and_the_aggregate_follow_the_callers_choice(
+    choice: str, exit_code: int, status: str, passed: str, tmp_path: Path
 ) -> None:
-    """Green stays green, and a tool told to fail on flaky tests stays red."""
-    document = sample.document(sample.counted(4, flaky=1), exit_code=exit_code)
+    """A flaky test blocks when the caller chose so, and else it does not."""
+    tests = sample.flaky_rule(sample.counted(4, flaky=1), choice)
+    record = sample.record(tests, exit_code=exit_code)
     (tmp_path / "leg").mkdir()
-    (tmp_path / "leg" / "results.json").write_text(v1.to_v1(document), "utf-8")
+    (tmp_path / "leg" / "results.json").write_text(v1.to_v1(record), "utf-8")
     gate = script("assert-required-check.sh", tmp_path, UPSTREAM_RESULT="success")
-    assert_that(gate.returncode).described_as(gate.stdout).is_equal_to(exit_code)
+    red = status == "failed"
+    assert_that(gate.returncode).described_as(gate.stdout).is_equal_to(int(red))
     (tmp_path / "output").unlink()
     merged = script("aggregate-results.sh", tmp_path)
     assert_that(merged.returncode).described_as(merged.stderr).is_equal_to(0)
@@ -425,106 +433,91 @@ def test_the_gate_and_the_aggregate_follow_the_tool_on_a_flaky_test(
     )
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_v1_survives_the_way_through_v2(name: str) -> None:
-    """from_v1 loses only the counts of an error, and its document is valid."""
-    before = json.loads(v1.to_v1(CASES[name].document))
-    if name == "coverage-unreadable":
-        before["counts"] = {"passed": 0, "failed": 0, "skipped": 0, "total": 0}
-    document: Any = v1.from_v1(json.dumps(before))
-    assert_that(codec.loads(codec.dumps(document))).is_equal_to(document)
-    after = json.loads(v1.to_v1(document))
-    assert_that(after).is_equal_to(before)
+def status_of(record: Any) -> str:
+    """Return the v1 status of a record."""
+    return str(json.loads(v1.to_v1(record))["status"])
 
 
-def old(**changes: Any) -> dict[str, Any]:
-    """Return a small results.v1 document with some fields changed."""
-    return {
-        "tool": "pytest",
-        "status": "passed",
-        "counts": {"passed": 3, "failed": 0, "skipped": 1, "total": 5},
-        "duration_ms": 0,
-        "artifacts": [{"kind": "coverage", "path": "coverage.json"}],
-        "source": {"runner": "run-pytest", "version": "abc"},
-        "coverage": {"lines": 62.5, "branches": 50},
-    } | changes
+@pytest.mark.parametrize("state", ["counted", "none-found"])
+def test_an_error_the_tool_does_not_count_makes_v1_failed(state: str) -> None:
+    """A broken import is no test, but the run is not fine."""
+    error = tested.Entry(id="tests/a.py", message="no module")
+    errors = tested.Errors(tests=(error,), omitted=0, counted=0)
+    tests = sample.counted(3) if state == "counted" else None
+    tests = tests or sample.without_counts(state, None)
+    record = sample.record(replace(tests, errors=errors))
+    assert_that(status_of(record)).is_equal_to("failed")
+    assert_that(json.loads(v1.to_v1(record))["counts"]["failed"]).is_equal_to(0)
 
 
-def test_v2_from_v1_names_what_v1_leaves_open() -> None:
-    """The rest of the total, the unknown time and the unnamed failures."""
-    given = old(
-        status="failed", counts={"passed": 1, "failed": 2, "skipped": 0, "total": 4}
+def test_the_exact_verdict_replaces_todays_rounded_one(tmp_path: Path) -> None:
+    """89.6 % of a shell run is shown as 90 and passed 90 until now."""
+    rounded = Case(
+        "tap_results_v1 a.tap >doc.json;"
+        " results_v1_set_coverage doc.json 90; cat doc.json",
+        None,
+        {"a.tap": "1..1\nok 1 a\n"},
     )
-    document: Any = v1.from_v1(json.dumps(given))
-    assert_that(document.tests.counts.other).is_equal_to(1)
-    assert_that(document.tests.failed).is_none()
-    assert_that(document.timing).is_none()
-    assert_that(document.run).is_none()
+    today = json.loads(run(rounded, tmp_path))
+    coverage = sample.coverage("90", form="kcov", lines=figure(896, 1000, "89.6"))
+    derived = json.loads(v1.to_v1(sample.record(sample.counted(1), coverage=coverage)))
+    assert_that(derived["coverage"]).is_equal_to(today["coverage"])
+    assert_that((today["status"], derived["status"])).is_equal_to(("passed", "failed"))
 
 
 @pytest.mark.parametrize(
-    ("changes", "metric"),
+    ("covered", "total", "percent", "lines"),
     [
-        ({}, "lines_and_branches"),
-        ({"artifacts": [{"kind": "coverage", "path": "c.xml"}]}, "lines"),
-        ({"coverage": {"lines": 62.5}}, "lines"),
-        ({"tool": "vitest"}, "lines"),
-        ({"artifacts": []}, None),
-        ({"source": {"runner": "aggregate-results", "version": "a"}}, None),
+        (1, 200, "0.5", 0),  # one job: printf "%.0f" takes the even neighbour
+        (1, 200, None, 1),  # merged shards: rounded half up
+        (3, 200, "1.5", 2),
+        (199, 200, None, 100),
     ],
 )
-def test_pythons_lines_get_their_true_name(
-    changes: dict[str, Any], metric: str | None
+def test_shell_coverage_is_rounded_as_today(
+    covered: int, total: int, percent: str | None, lines: int
 ) -> None:
-    """A figure whose meaning is unknown is left out with a reason."""
-    coverage: Any = v1.from_v1(json.dumps(old(**changes))).coverage
-    if metric is None:
-        assert_that(coverage.metrics).is_none()
-        assert_that(coverage.reason).is_not_empty()
-    else:
-        assert_that(getattr(coverage.metrics, metric).percent).is_equal_to("62.5")
+    """The two paths of today treat an exact half differently."""
+    coverage = sample.coverage(form="kcov", lines=figure(covered, total, percent))
+    value = json.loads(v1.to_v1(sample.record(coverage=coverage)))
+    assert_that(value["coverage"]["lines"]).is_equal_to(lines)
+
+
+def test_a_tiny_figure_keeps_plain_digits() -> None:
+    """Today's readers take a number with an exponent for unreadable."""
+    tiny = sample.coverage(form="coverage.py", lines=figure(1, 700_000_000))
+    text = v1.to_v1(sample.record(coverage=tiny))
+    assert_that(text).contains('"lines": 0.000000142857').does_not_contain("e-")
 
 
 @pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"tool": "osv-scanner"}, "an audit holds findings"),
-        ({"status": "fine"}, "'fine' is no results.v1 status"),
-        ({"status": "no-tests"}, "no-tests contradicts the counts"),
-        ({"counts": {"passed": 1}}, "$.failed: expected a whole number"),
-        ({"counts": None}, "$.passed: expected a whole number"),
-        (
-            {"counts": {"passed": 3, "failed": 0, "skipped": 0, "total": 2}},
-            "more than their total",
-        ),
-        (
-            {"counts": {"passed": 3, "failed": 1, "skipped": 0, "total": 4}},
-            "passed contradicts the counts",
-        ),
-        ({"duration_ms": -1}, "$.duration_ms"),
-        ({"coverage": {"lines": 101}}, "$.coverage.metrics.lines.percent: must match"),
-        ({"coverage": {"lines": "x"}}, "$.coverage.lines: expected a number"),
-        ({"coverage": {"lines": True}}, "$.coverage.lines: expected a number"),
-        ({"source": None}, "$.source: expected an object"),
-        ({"matrix": {"key": "a"}}, "$.leg.leg_id: expected text, got null"),
-        ({"expected_failures": {"tests": [{"id": "a"}]}}, "$.tests.expected_failures"),
-    ],
+    ("on_empty", "expected"), [("fail", 0), ("not-applicable", None)]
 )
-def test_a_wrong_v1_document_is_refused(changes: dict[str, Any], message: str) -> None:
-    """The error says what is wrong."""
-    with pytest.raises(codec.DocumentError) as caught:
-        v1.from_v1(json.dumps(old(**changes)))
-    assert_that(str(caught.value)).contains(message)
+def test_no_code_to_measure_follows_the_callers_choice(
+    on_empty: str, expected: int | None
+) -> None:
+    """0 % by default, and no figure when the caller chose so, as today."""
+    coverage = measured.Coverage(
+        state=declare.CoverageState.NOTHING_TO_MEASURE,
+        format="kcov",
+        metrics=measured.Metrics(lines=figure(0, 0)),
+        on_empty=declare.OnEmpty(on_empty),
+    ).judged({declare.MetricName.LINES: "80"})
+    value = json.loads(v1.to_v1(sample.record(coverage=coverage)))
+    assert_that(value.get("coverage", {}).get("lines")).is_equal_to(expected)
+    assert_that(value["status"]).is_equal_to("passed" if expected is None else "failed")
 
 
-def test_v1_that_is_no_object_is_refused() -> None:
-    """A list is no document."""
-    with pytest.raises(codec.DocumentError, match="expected an object"):
-        v1.from_v1("[]")
-
-
-def test_a_failure_v1_does_not_explain_keeps_the_run_red() -> None:
-    """A gate failed after the tests passed; v1 has no field for it."""
-    document: Any = v1.from_v1(json.dumps(old(status="failed")))
-    assert_that(document.failed_step.name).is_equal_to("a later check")
-    assert_that(json.loads(v1.to_v1(document))["status"]).is_equal_to("failed")
+@pytest.mark.parametrize("python", sample.pythons(), ids=["this", "3.10"][:COUNT])
+def test_the_whole_package_runs_isolated(python: str, tmp_path: Path) -> None:
+    """Merge, decide and convert as a script on a runner does."""
+    path = tmp_path / "record.json"
+    path.write_text(codec.dumps(sample.leg("1", ("1",), group="shards")), "utf-8")
+    code = (
+        "from pathlib import Path; from report import codec, merge, results, table, v1;"
+        "record = merge.shards([codec.loads(Path(sys.argv[2]).read_bytes())]);"
+        "v1.to_v1(record);"
+        "print(results.decide([table.Fact(record=record)]).headline)"
+    )
+    output = sample.isolated(python, code, str(path))
+    assert_that(output).is_equal_to("All tests passed\n")
