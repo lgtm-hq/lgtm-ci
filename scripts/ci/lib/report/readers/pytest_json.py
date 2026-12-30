@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: MIT
+"""Read the JSON report of pytest (pytest-json-report) (#2123).
+
+The file has one entry per test with the outcome of its set-up, call and
+tear-down, and one per collected module. What it leaves out stays out: the
+attempts before a rerun, and the reason of an ``xfail`` mark.
+
+Known difference to the file's own totals: a module skipped as a whole is a
+skipped test for pytest's terminal and JUnit file, and here, but is not in
+``summary``.
+"""
+
+from __future__ import annotations
+
+import ast
+import posixpath
+import re
+from collections import Counter
+from decimal import Decimal
+from typing import Any
+
+from ..declare import Clock
+from .gather import About, Found, Outcome, tool
+from .values import (
+    agree,
+    epoch,
+    first_words,
+    inside,
+    installed,
+    load,
+    may,
+    need,
+    objects,
+    timing,
+)
+
+OUTCOMES = {
+    "passed": Outcome.PASSED,
+    "failed": Outcome.FAILED,
+    "skipped": Outcome.SKIPPED,
+    "xfailed": Outcome.EXPECTED_FAILURE,
+    "xpassed": Outcome.PASSED_UNEXPECTEDLY,
+}
+STAGES = ("setup", "call", "teardown")
+XFAILED = "_pytest.outcomes.XFailed: "
+MAX_LITERAL = 10_000
+
+
+def read(raw: bytes, root: str | None = None) -> Found:
+    """Read a report.
+
+    Args:
+        raw: The content of the file.
+        root: The job's workspace; paths below it become relative to it.
+
+    Returns:
+        What the file holds.
+    """
+    data = load(raw)
+    summary = need(data, "summary", dict)
+    tests = objects(data, "tests")
+    seen = Counter(need(test, "outcome", str) for test in tests)
+    agree("summary.total", may(summary, "total", int), len(tests))
+    for outcome, count in seen.items():
+        agree(f"summary.{outcome}", may(summary, outcome, int) or 0, count)
+    about = About(retries=True, exit_code=may(data, "exitcode", int))
+    found = Found(about=about)
+    places = _Places(base=may(data, "root", str) or "", root=root)
+    for collector in objects(data, "collectors"):
+        _collector(found, collector, places)
+    for test in tests:
+        _Test(found, test, places).add()
+    found.gap = _not_run(summary, len(tests))
+    seconds = may(data, "duration", Decimal)
+    created = may(data, "created", Decimal)
+    about.timing = timing(
+        seconds=seconds,
+        reported=str(seconds),
+        finished=epoch(created * 1000) if created is not None else None,
+        measures=Clock.WALL_CLOCK,
+    )
+    _environment(about, may(data, "environment", dict) or {})
+    return found
+
+
+def _not_run(summary: dict[str, Any], ran: int) -> str:
+    """Say how many collected tests did not run, as after an import error."""
+    collected: int = may(summary, "collected", int) or 0
+    collected -= may(summary, "deselected", int) or 0
+    if collected <= ran:
+        return ""
+    return f"{collected - ran} of {collected} collected tests did not run"
+
+
+class _Places:
+    """Where a test failed: its own file first, then the crash, then its start."""
+
+    def __init__(self, base: str, root: str | None) -> None:
+        self.base = base
+        self.root = root
+
+    def path(self, name: str) -> str:
+        """Return a path of the report as a path in the repository."""
+        return inside(posixpath.join(self.base, name), self.root or self.base)
+
+    def of(
+        self, nodeid: str, stage: dict[str, Any], start: int | None
+    ) -> dict[str, Any]:
+        """Return file and line of one stage of a test."""
+        own = nodeid.partition("::")[0]
+        crash = may(stage, "crash", dict) or {}
+        for entry in [*reversed(objects(stage, "traceback")), crash]:
+            path = inside(may(entry, "path", str) or "", self.base)
+            if path and (path == own or own.endswith(f"/{path}")):
+                return {"file": self.path(own), "line": may(entry, "lineno", int)}
+        path = may(crash, "path", str) or ""
+        if path.startswith(f"{self.base}/") and not installed(path):
+            return {"file": self.path(path), "line": may(crash, "lineno", int)}
+        return {"file": self.path(own), "line": None if start is None else start + 1}
+
+
+class _Test:
+    """One test with the outcome of each of its stages."""
+
+    def __init__(self, found: Found, test: dict[str, Any], places: _Places) -> None:
+        self.found = found
+        self.places = places
+        self.outcome = need(test, "outcome", str)
+        self.start = may(test, "lineno", int)
+        nodeid = need(test, "nodeid", str)
+        suite, _, name = nodeid.rpartition("::")
+        self.names = {"id": nodeid, "suite": suite, "name": name}
+        self.stages = {name: may(test, name, dict) or {} for name in STAGES}
+
+    def add(self) -> None:
+        """Add the test, and the error of its set-up or tear-down."""
+        if self.outcome == "error":
+            self.add_error()
+            return
+        ends = [self._ended(name) for name in STAGES]
+        if self.outcome == "rerun":
+            # Only the last attempt is in the file. It passed, or ended otherwise.
+            kinds = {"failed": Outcome.FAILED, "skipped": Outcome.SKIPPED}
+            other = [kinds[end] for end in ends if end in kinds]
+            self._add(other[0] if other else Outcome.FLAKY, "call")
+            return
+        kind = OUTCOMES.get(self.outcome, Outcome.OTHER)
+        told = [name for name in STAGES if self._ended(name) in ("failed", "skipped")]
+        stage = told[0] if told else "call"
+        message = _message(self.stages[stage])
+        if kind is Outcome.SKIPPED:
+            self.found.add(kind, **self.names, **self._place({}), reason=message)
+        elif kind is Outcome.EXPECTED_FAILURE:
+            reason = may(self.stages[stage], "wasxfail", str)
+            if reason is None and message.startswith(XFAILED):
+                reason, message = message.removeprefix(XFAILED), ""
+            self._add(kind, stage, message=message, reason=reason)
+        else:
+            self._add(kind, stage, message=message)
+
+    def add_error(self) -> None:
+        """Add a test whose set-up or tear-down broke.
+
+        pytest counts it as an error. When its call failed too, it is a failed
+        test with an error beside it.
+        """
+        failed = self._ended("call") == "failed"
+        if failed:
+            message = _message(self.stages["call"])
+            self._add(Outcome.FAILED, "call", message=message)
+        broken = [
+            name for name in ("setup", "teardown") if self._ended(name) == "failed"
+        ]
+        for name in broken or ([] if failed else ["setup"]):
+            self.found.outside(
+                counted=not failed,
+                id=self.names["id"],
+                message=_message(self.stages[name]),
+                **self._place(self.stages[name]),
+            )
+            failed = True
+
+    def _ended(self, stage: str) -> str | None:
+        """Return the outcome of a stage."""
+        ended: str | None = may(self.stages[stage], "outcome", str)
+        return ended
+
+    def _place(self, stage: dict[str, Any]) -> dict[str, Any]:
+        """Return file and line of a stage."""
+        return self.places.of(self.names["id"], stage, self.start)
+
+    def _add(self, kind: Outcome, stage: str, **texts: Any) -> None:
+        """Add the test with what one of its stages says."""
+        self.found.add(kind, **self.names, **self._place(self.stages[stage]), **texts)
+
+
+def _collector(found: Found, item: dict[str, Any], places: _Places) -> None:
+    """Add a module that could not be imported, or was skipped as a whole."""
+    outcome = need(item, "outcome", str)
+    if outcome == "passed":
+        return
+    nodeid, text = need(item, "nodeid", str), _message(item)
+    file = nodeid.partition("::")[0]
+    if outcome == "skipped":
+        found.add(Outcome.SKIPPED, id=nodeid, file=places.path(file), reason=text)
+        return
+    whole = may(item, "longrepr", str) or ""
+    line = re.search(rf"^{re.escape(file)}:(\d{{1,9}}): ", whole, re.MULTILINE)
+    found.outside(
+        id=nodeid,
+        file=places.path(file) if file else "",
+        line=int(line.group(1)) if line and file else None,
+        message=text,
+    )
+
+
+def _message(stage: dict[str, Any]) -> str:
+    """Return the message of a stage: of the crash, or from the long text.
+
+    pytest starts the lines of the error itself with ``E`` and writes a skip as
+    ``(file, line, reason)``.
+    """
+    crash = may(stage, "crash", dict) or {}
+    message: str | None = may(crash, "message", str)
+    if message is not None:
+        return message
+    text = may(stage, "longrepr", str) or ""
+    if text.startswith("(") and len(text) <= MAX_LITERAL:
+        try:
+            parts = ast.literal_eval(text)
+        except (ValueError, SyntaxError, MemoryError, RecursionError):
+            parts = ()
+        if isinstance(parts, tuple) and len(parts) == 3:
+            return str(parts[2])
+    marked = re.search(r"^E {3}(\S.*)$", text, re.MULTILINE)
+    first: str = marked.group(1) if marked else first_words(text)
+    return first
+
+
+def _environment(about: About, data: dict[str, Any]) -> None:
+    """Take the versions that pytest-metadata adds to the report."""
+    packages = data.get("Packages")
+    version = packages.get("pytest") if isinstance(packages, dict) else None
+    if isinstance(version, str) and version:
+        about.tool = tool("pytest", version)
+    python = data.get("Python")
+    if isinstance(python, str) and python:
+        about.runtime = tool("Python", python)

@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT
+"""The reader of pytest's JSON report (#2123)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+import report_samples as samples
+from assertpy import assert_that
+from report import declare
+
+Change = Callable[[dict[str, Any]], object]
+
+
+def _pytest(change: Change) -> Any:
+    """Read the mixed pytest report after one change."""
+    return samples.changed("pytest", "failed/pytest-report.json", change)
+
+
+def test_pytest_says_why_and_with_which_exit_code() -> None:
+    """Reasons, messages, the end and the exit code are the file's own."""
+    got = samples.read(samples.RUNNERS / "pytest/failed/pytest-report.json")
+    tests = got.tests
+    assert_that(tests.skipped.tests[0].reason).is_equal_to(
+        "Skipped: not on this platform"
+    )
+    assert_that(tests.failed.tests[0].message).is_equal_to("assert 4 == 5")
+    assert_that(tests.errors.tests[0].message).is_equal_to(
+        "RuntimeError: the fixture could not be set up"
+    )
+    assert_that(got.exit_code).is_equal_to(1)
+    assert_that(got.timing.finished).is_equal_to("2026-12-30T08:13:15.860506Z")
+    assert_that(got.timing.duration_ms).is_equal_to(110)
+    assert_that(got.timing.reported).is_equal_to("0.10962796211242676")
+
+
+def test_pytest_takes_versions_only_when_they_are_there() -> None:
+    """pytest-metadata adds them; without it they are unknown."""
+    assert_that(_pytest(lambda data: None).tool).is_none()
+    metadata = {"Python": "3.13.1", "Packages": {"pytest": "9.2.0"}}
+    got = _pytest(lambda data: data.update(environment=metadata))
+    assert_that((got.tool.name, got.tool.version)).is_equal_to(("pytest", "9.2.0"))
+    assert_that(got.runtime.version).is_equal_to("3.13.1")
+
+
+def test_pytest_names_collected_tests_that_did_not_run() -> None:
+    """After an import error nothing ran; deselected tests are no gap."""
+    tests = samples.read(
+        samples.RUNNERS / "pytest/import-error/pytest-report.json"
+    ).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).is_equal_to("2 of 2 collected tests did not run")
+    more = _pytest(lambda data: data["summary"].update(collected=9, deselected=3))
+    assert_that(more.tests.state).is_equal_to(declare.TestsState.COUNTED)
+
+
+def test_pytest_line_is_in_the_tests_own_file() -> None:
+    """A crash in a helper names the calling line, one in a package the test."""
+
+    def helper(data: dict[str, Any]) -> None:
+        """Move the crash into a helper that the test called."""
+        call = data["tests"][2]["call"]
+        call["crash"]["path"] = "/work/helpers.py"
+        call["crash"]["lineno"] = 3
+        call["traceback"].append({"path": "helpers.py", "lineno": 3, "message": ""})
+
+    def package(data: dict[str, Any]) -> None:
+        """Leave only a place in an installed package."""
+        call = data["tests"][2]["call"]
+        call["crash"]["path"] = "/work/.venv/lib/python3.13/site-packages/x.py"
+        call["traceback"] = []
+
+    for change, line in ((helper, 25), (package, 23)):
+        test = _pytest(change).tests.failed.tests[0]
+        assert_that((test.file, test.line)).is_equal_to(("tests/test_mixed.py", line))
+
+
+def test_pytest_keeps_an_outcome_it_does_not_know() -> None:
+    """A plugin's own outcome is counted as another one, never as passed."""
+
+    def rename(data: dict[str, Any]) -> None:
+        """Give the first test the outcome of a plugin."""
+        data["tests"][0]["outcome"] = "quarantined"
+        data["summary"].update(passed=1, quarantined=1)
+
+    counts = _pytest(rename).tests.counts
+    assert_that((counts.passed, counts.other)).is_equal_to((1, 1))
+
+
+def test_a_pytest_error_is_never_lost() -> None:
+    """An error whose stage the file does not say is an error all the same."""
+
+    def silent(data: dict[str, Any]) -> None:
+        """Take the failed set-up out of the test that has it."""
+        data["tests"][5]["setup"] = {"outcome": "passed"}
+
+    errors = _pytest(silent).tests.errors
+    assert_that((errors.number, errors.counted)).is_equal_to((1, 1))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda d: d["tests"].pop(), "summary.total=6"),
+        (lambda d: d["summary"].update(failed=2), "summary.failed=2"),
+        (lambda d: d.pop("summary"), "summary is missing"),
+        (lambda d: d["tests"][0].pop("nodeid"), "nodeid is missing"),
+    ],
+)
+def test_a_report_that_contradicts_itself_is_refused(
+    change: Change, reason: str
+) -> None:
+    """The reason names the file and the total that does not fit."""
+    tests = _pytest(change).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.UNREADABLE)
+    assert_that(tests.reason).starts_with("made-up: ").contains(reason)

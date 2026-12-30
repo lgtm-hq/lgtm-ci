@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 
 from ..declare import TestsState, Word, bounded
 from ..tested import Tests
-from . import jest_json
+from . import jest_json, playwright_json, pytest_json
 from .gather import Found, Report, report
 from .values import Unreadable
 
@@ -20,11 +20,15 @@ from .values import Unreadable
 class Format(Word):
     """The formats that can be read."""
 
+    PYTEST = "pytest-json"
     JEST = "jest-json"
+    PLAYWRIGHT = "playwright-json"
 
 
 READERS: dict[Format, Callable[[bytes, str | None], Found]] = {
+    Format.PYTEST: pytest_json.read,
     Format.JEST: jest_json.read,
+    Format.PLAYWRIGHT: playwright_json.read,
 }
 
 

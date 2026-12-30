@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: MIT
+"""Read the JSON report of Playwright (#2123).
+
+Each test has a verdict of Playwright (``expected``, ``unexpected``, ``flaky``
+or ``skipped``), the status its author expected, and one result per attempt.
+The id is the one Playwright prints, ``file:line:column › suite › title``; the
+project is the variant.
+
+- ``expected`` and declared to fail: an expected failure.
+- ``unexpected`` and declared to fail: failed, because the run fails with it.
+- ``skipped`` although it was not to be skipped: Playwright did not run or did
+  not finish it, as after ``maxFailures``. That is another outcome.
+"""
+
+from __future__ import annotations
+
+import posixpath
+from collections import Counter
+from collections.abc import Iterator
+from decimal import Decimal
+from typing import Any
+
+from ..declare import SHORT, Clock
+from .gather import About, Found, Outcome, tool
+from .values import (
+    Unreadable,
+    agree,
+    first_words,
+    inside,
+    load,
+    may,
+    need,
+    objects,
+    timing,
+    utc,
+)
+
+STATUSES = ("expected", "unexpected", "flaky", "skipped")
+NO_TESTS = "Error: No tests found"
+REASONS = ("skip", "fixme", "fail")
+
+
+def read(raw: bytes, root: str | None = None) -> Found:
+    """Read a report.
+
+    Args:
+        raw: The content of the file.
+        root: The job's workspace; paths below it become relative to it.
+
+    Returns:
+        What the file holds.
+    """
+    data = load(raw)
+    config = need(data, "config", dict)
+    stats = need(data, "stats", dict)
+    need(data, "suites", list)
+    found = Found(about=About(retries=True))
+    places = _Places(config, root)
+    seen: Counter[str] = Counter()
+    for titles, spec in _specs(data):
+        for test in objects(spec, "tests"):
+            seen[_test(found, titles, spec, test, places)] += 1
+    for status in STATUSES:
+        agree(f"stats.{status}", may(stats, status, int), seen[status])
+    _errors(found, objects(data, "errors"), places)
+    version = may(config, "version", str)
+    found.about.tool = tool("Playwright", version)
+    milliseconds = may(stats, "duration", Decimal)
+    found.about.timing = timing(
+        seconds=None if milliseconds is None else milliseconds / 1000,
+        reported=str(milliseconds),
+        started=utc(may(stats, "startTime", str)),
+        measures=Clock.WALL_CLOCK,
+    )
+    return found
+
+
+class _Places:
+    """Paths of the report, which are relative to the folder of the tests."""
+
+    def __init__(self, config: dict[str, Any], root: str | None) -> None:
+        self.tests = may(config, "rootDir", str) or ""
+        file = may(config, "configFile", str)
+        self.project = posixpath.dirname(file) if file else self.tests
+        self.root = root
+
+    def shown(self, file: str) -> str:
+        """Return a path as Playwright prints it: from the project's folder."""
+        return inside(posixpath.join(self.tests, file), self.project)
+
+    def path(self, file: str) -> str:
+        """Return a path in the repository."""
+        return inside(posixpath.join(self.tests, file), self.root or self.project)
+
+
+def _specs(data: dict[str, Any]) -> Iterator[tuple[tuple[str, ...], dict[str, Any]]]:
+    """Give every spec with the titles of its suites, in the order of the file."""
+    waiting: list[tuple[tuple[str, ...], dict[str, Any]]] = [
+        ((), suite) for suite in reversed(objects(data, "suites"))
+    ]
+    while waiting:
+        titles, suite = waiting.pop()
+        for spec in objects(suite, "specs"):
+            yield titles, spec
+        waiting += [
+            ((*titles, may(inner, "title", str) or ""), inner)
+            for inner in reversed(objects(suite, "suites"))
+        ]
+
+
+def _test(
+    found: Found,
+    titles: tuple[str, ...],
+    spec: dict[str, Any],
+    test: dict[str, Any],
+    places: _Places,
+) -> str:
+    """Add one test in one project and return Playwright's verdict on it."""
+    status: str = need(test, "status", str)
+    if status not in STATUSES:
+        raise Unreadable(f"the status {status[:SHORT]!r} is not one of Playwright's")
+    declared = may(test, "expectedStatus", str)
+    results = objects(test, "results")
+    kind = {
+        "expected": Outcome.PASSED,
+        "unexpected": Outcome.FAILED,
+        "flaky": Outcome.FLAKY,
+        "skipped": Outcome.SKIPPED if declared == "skipped" else Outcome.OTHER,
+    }[status]
+    if status == "expected" and declared == "failed":
+        kind = Outcome.EXPECTED_FAILURE
+    failures = [text for text in map(_message, results) if text]
+    message = None
+    if failures:
+        message = failures[0] if kind is Outcome.FLAKY else failures[-1]
+    file, title = need(spec, "file", str), need(spec, "title", str)
+    line, column = need(spec, "line", int), need(spec, "column", int)
+    found.add(
+        kind,
+        id=" › ".join((f"{places.shown(file)}:{line}:{column}", *titles, title)),
+        suite=" › ".join(titles) or places.path(file),
+        name=title,
+        variant=may(test, "projectName", str),
+        file=places.path(file),
+        line=line,
+        message=message,
+        reason=_reason(objects(test, "annotations")),
+        attempts=len(results) if kind in (Outcome.FAILED, Outcome.FLAKY) else None,
+    )
+    return status
+
+
+def _message(result: dict[str, Any]) -> str:
+    """Return the first line of the first error of an attempt."""
+    errors = objects(result, "errors") or [may(result, "error", dict) or {}]
+    text: str = first_words(may(errors[0], "message", str) or "")
+    return text
+
+
+def _reason(annotations: list[dict[str, Any]]) -> str | None:
+    """Return why a test was skipped or declared to fail."""
+    for note in annotations:
+        text: str | None = may(note, "description", str)
+        if text and may(note, "type", str) in REASONS:
+            return text
+    return None
+
+
+def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None:
+    """Add what failed outside a test, such as a broken file or global set-up."""
+    texts = [first_words(may(error, "message", str) or "") for error in errors]
+    if not found.cases and len(texts) == 1 and texts[0].startswith(NO_TESTS):
+        found.nothing = texts[0]
+        return
+    for error, text in zip(errors, texts, strict=True):
+        location = may(error, "location", dict) or {}
+        file = may(location, "file", str)
+        found.outside(
+            id=places.shown(file) if file else text,
+            file=places.path(file) if file else None,
+            line=may(location, "line", int),
+            message=text,
+        )
