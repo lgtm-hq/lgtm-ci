@@ -26,6 +26,13 @@ contract. It drives three things in one job:
    network error); an empty `PACKAGE_MANAGER` fails with
    `package-manager is required for execution actions`.
 
+**Bun needs one more host.** With `package-manager: bun`, `setup-bun` downloads
+Bun from `release-assets.githubusercontent.com:443` whenever the Actions cache
+has no copy. The default network list contains that host. A caller that
+replaces the list with its own `allowed-endpoints` must add it, or the job fails
+with `ECONNREFUSED` on some runs and passes on others. With
+`allowed-endpoints-mode: append` the default list stays, so nothing is missing.
+
 **Test tooling is a consumer prerequisite.** The runners never install into
 the project: `vitest` (plus `@vitest/coverage-v8` or
 `@vitest/coverage-istanbul` when `coverage: true`), `@playwright/test`, and

@@ -27,7 +27,8 @@ reports 124. A step timeout signals the script while kcov may still return
 
 - the exit code is below 124 (not a ``timeout(1)`` expiry or failure, 124-127,
   and not a signal, 128 and above). A test failure (exit 1) still counts;
-- a Cobertura report exists in the coverage directory, or the shard is empty
+- a Cobertura report exists in the coverage directory and the validated reader
+  (``cobertura_rates.py``, #1720) accepts it, or the shard is empty
   (``EMPTY_SHARD`` marker).
 
 The manifest records the run that wrote it: ``GITHUB_RUN_ID``,
@@ -35,7 +36,8 @@ The manifest records the run that wrote it: ``GITHUB_RUN_ID``,
 
 ``check`` (run on the aggregate) lists the expected shard indexes that have
 no valid manifest under the downloaded coverage artifacts. It prints the
-incomplete reason on stdout and exits 1 when any is missing. It needs a
+incomplete reason on stdout, with any unreadable report that no accepted manifest
+vouches for, and exits 1 when any is missing. It needs a
 non-empty ``--run-id`` and ``--sha`` (exit 2 otherwise): without them any
 run's manifests would pass. A manifest from
 another run ID or commit counts as missing.
@@ -76,13 +78,14 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "testing"))
+cobertura = importlib.import_module("cobertura_rates")
 escape_command_data = importlib.import_module("workflow_command").escape_command_data
 
 MANIFEST_NAME = "shard-complete.json"
@@ -90,9 +93,6 @@ MANIFEST_SCHEMA = "lgtm-ci.shard-complete.v1"
 EMPTY_MARKER = "EMPTY_SHARD"
 # GNU timeout: 124 expired, 125-127 its own failure; 128+N killed by signal N.
 FIRST_ABNORMAL_EXIT = 124
-
-_COVERAGE_TAG = re.compile(r"<(?:[\w.-]+:)?coverage\b([^>]*)>", flags=re.IGNORECASE)
-_ATTR = re.compile(r'([\w:.-]+)\s*=\s*"([^"]*)"')
 
 
 class IncompleteShardError(Exception):
@@ -150,7 +150,7 @@ def find_cobertura(coverage_dir: Path) -> Path | None:
 
 
 def cobertura_lines(path: Path) -> tuple[int, int]:
-    """Read ``lines-covered`` and ``lines-valid`` from a Cobertura root tag.
+    """Read ``lines-covered`` and ``lines-valid`` of a validated report.
 
     Args:
         path: Cobertura XML file.
@@ -159,17 +159,14 @@ def cobertura_lines(path: Path) -> tuple[int, int]:
         ``(covered, valid)``.
 
     Raises:
-        IncompleteShardError: When the root tag or either count is missing,
-            as in a report kcov did not finish writing.
+        IncompleteShardError: When the report is malformed or inconsistent,
+            as one kcov did not finish writing is.
     """
-    text = path.read_text(encoding="utf-8", errors="replace")
-    tag = _COVERAGE_TAG.search(text)
-    attrs = dict(_ATTR.findall(tag.group(1))) if tag else {}
-    covered = attrs.get("lines-covered", "")
-    valid = attrs.get("lines-valid", "")
-    if not (covered.isdigit() and valid.isdigit()):
-        raise IncompleteShardError(f"{path} has no lines-covered/lines-valid counts")
-    return int(covered), int(valid)
+    try:
+        report = cobertura.read_kcov(path)
+    except cobertura.Unreadable as exc:
+        raise IncompleteShardError(f"unreadable report {path}: {exc}") from exc
+    return report.lines_covered, report.lines_valid
 
 
 def build_manifest(
@@ -327,6 +324,34 @@ def incomplete_reason(missing: list[int]) -> str:
     return f"incomplete coverage: shard(s) {shards} {tail}"
 
 
+def unreadable_reports(root: Path, expected: int, run: RunIdentity) -> str:
+    """Name each malformed report no accepted manifest vouches for (#1720).
+
+    Args:
+        root: Directory holding the downloaded shard coverage artifacts.
+        expected: Number of shards in the run.
+        run: The aggregate's run, as for ``missing_shards``.
+
+    Returns:
+        ``; unreadable: <file> (<reason>)`` per report, or an empty string.
+    """
+    named = ""
+    for shard in sorted(path for path in root.glob("*") if path.is_dir()):
+        report = find_cobertura(shard)
+        manifests = shard.rglob(MANIFEST_NAME)
+        accepted = (_manifest_index(path, expected, run) for path in manifests)
+        if report is None or any(index is not None for index in accepted):
+            continue
+        try:
+            cobertura.read_kcov(report)
+        except (cobertura.Unreadable, OSError) as exc:
+            shown = cobertura.safe_name(report.relative_to(root).as_posix())
+            text = exc.strerror if isinstance(exc, OSError) else str(exc)
+            reason = cobertura.safe_name(text or "cannot be read")
+            named += f"; unreadable: {shown} ({reason})"
+    return named
+
+
 def download_failed(outcome: str) -> bool:
     """Return whether a download step's final outcome means it failed.
 
@@ -388,7 +413,8 @@ def _write_command(args: argparse.Namespace) -> int:
 
 def _check_command(args: argparse.Namespace) -> int:
     """Run ``check``; 0 when every shard finished, 1 with the reason if not."""
-    missing = missing_shards(Path(args.dir), args.expected, _run_identity(args))
+    root, run = Path(args.dir), _run_identity(args)
+    missing = missing_shards(root, args.expected, run)
     if download_failed(args.download_outcome):
         print(
             download_failure_reason(
@@ -399,7 +425,8 @@ def _check_command(args: argparse.Namespace) -> int:
         )
         return 1
     if missing:
-        print(incomplete_reason(missing))
+        unreadable = unreadable_reports(root, args.expected, run)
+        print(incomplete_reason(missing) + unreadable)
         return 1
     print(f"shard-complete all {args.expected} shard(s) finished", file=sys.stderr)
     return 0

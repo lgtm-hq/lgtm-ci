@@ -49,7 +49,7 @@ preset so Cosign can fetch trust metadata.
 | [release-changelog.md](release-changelog.md)             | Keep a Changelog migration for `reusable-release-version-pr.yml`                                                                                               |
 | [org-rulesets.md](org-rulesets.md)                       | Org ruleset registry, required check-name contract, sync tooling                                                                                               |
 | [inline-shell.md](inline-shell.md)                       | Contributors: shell lives in script files; the two exceptions (generated copies, trivial steps) and the check that enforces them (#1624)                       |
-| [source-standard.md](source-standard.md)                 | Contributors: Python under `scripts/ci`: docstrings, the 400-line module limit and its exception list, the keyword-argument decision (#1626)                   |
+| [source-standard.md](source-standard.md)                 | Contributors: Python or Bash, untested Bash, docstrings, the 400-line module limit and its exception list, the keyword-argument decision (#1626)               |
 | [comment-fields.md](comment-fields.md)                   | Callers: `comment-fields`, labelled values on every pull request comment: format, rules and messages, limits, placement, history (#1677)                       |
 | [comment-sanitize.md](comment-sanitize.md)               | Contributors: the one sanitiser for untrusted text in pull request comments: modes, escaping rules, bash and Python use (#1676)                                |
 | [junit-artifact.md](junit-artifact.md)                   | Callers: `junit-artifact` on `reusable-publish-test-summary.yml`, counting from JUnit XML: mapping, limits, untrusted XML, replacing a counting script (#1686) |
@@ -120,7 +120,7 @@ Mirror CI locally:
 
 ```bash
 export STEP=check
-export LINTRO_IMAGE='ghcr.io/lgtm-hq/py-lintro@sha256:ba3f12983fe6cf3da890076476aad9bacb41b3840675aaab5303d84c1c3787d0'
+export LINTRO_IMAGE='ghcr.io/lgtm-hq/py-lintro@sha256:013193827d5882aadaf29b4622acef26bbe70ecdaec35bb165606e0115997f18'
 bash scripts/ci/quality/run-lintro-docker.sh
 ```
 
