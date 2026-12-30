@@ -43,8 +43,9 @@ triple; export it to override). `cargo-xwin` itself is pinned in
 committed there (`scripts/ci/release/install-cargo-xwin.sh`).
 
 The first download of the SDK takes 7 to 17 minutes, a restored cache seconds.
-GitHub shares a cache only from the default branch: a build on a tag or another
-branch cannot read what a build on a second tag or branch saved. So let the
+A build reads the caches of its own branch or tag and of the default branch, and
+a pull request also those of its base branch. A build on a tag cannot read what
+a build on another tag or branch saved. So let the
 calling workflow also run on the default branch, on `push` or on a `schedule`.
 That run saves the SDK, and every tag and branch build restores it. A new
 `cargo-xwin` pin needs one new run there.

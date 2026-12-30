@@ -181,7 +181,7 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 			FROM_REF=""
 			[[ -z "$parents" ]] || FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
 			CHANGELOG=$(generate_release_notes "$FROM_REF" "$tag_ref" "${TAG#v}")
-		elif [[ $? == 1 ]] || ! git rev-parse --git-dir >/dev/null 2>&1; then
+		elif [[ $? == 1 || "$(LC_ALL=C git rev-parse --git-dir 2>&1)" == *"not a git repository"* ]]; then
 			echo "::notice::The release tag is not in the checkout. The commit list has been left out."
 			CHANGELOG="## [${TAG#v}] - $(date +%Y-%m-%d)"
 		else

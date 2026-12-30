@@ -428,6 +428,18 @@ def test_edited_example_preserves_notes(fence: str) -> None:
         assert_that(cleaned).contains("After")
 
 
+@pytest.mark.parametrize("gap", ["\n", "\n \n", "\n\n\n", "  \n\n", "\r\n\r\n"])
+def test_blank_lines_do_not_keep_an_unverified_example(gap: str) -> None:
+    """Markdown shows the example with any number of blank lines before it."""
+    _, body = model.render(([replace(HIDDEN, private=False), VISIBLE], [], 1.0), 0.8)
+    head = f"Public example from `{HIDDEN.repository}`:"
+    assert_that(body).contains(f"{head}\n\n")
+    body = body.replace(f"{head}\n\n", head + gap)
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain("echo hidden")
+    assert_that(cleaned).does_not_contain(HIDDEN.repository)
+
+
 def test_longer_fence_inside_an_example_does_not_end_it() -> None:
     """Code after a longer fence line still belongs to the unverified example."""
     _, body = model.render(([replace(HIDDEN, private=False), VISIBLE], [], 1.0), 0.8)

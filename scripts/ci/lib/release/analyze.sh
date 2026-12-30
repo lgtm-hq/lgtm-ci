@@ -16,10 +16,11 @@ source "$SCRIPT_DIR/conventional.sh"
 # shellcheck source=../git.sh
 source "$SCRIPT_DIR/../git.sh"
 
-# Ask git to resolve both ends as commits. A tree is not an empty history.
+# Ask git to resolve both ends as commits. A tree is not an empty history. The
+# machine's display settings (color.ui, log.decorate) must not change the lines.
 _release_commits() {
 	local start="$1^{commit}"
-	_release_git "$1" "$2" log --oneline --end-of-options "${1:+$start..}$2^{commit}" --
+	_release_git "$1" "$2" log --oneline --no-color --no-decorate --no-show-signature --end-of-options "${1:+$start..}$2^{commit}" --
 }
 
 # Analyze commits between two refs to determine version bump

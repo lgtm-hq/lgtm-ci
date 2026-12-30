@@ -1427,6 +1427,7 @@ refute_map_merge() {
 				case "$arg" in --report-dir=*) dir=${arg#--report-dir=} ;; esac
 			done
 			printf "TN:\nSF:a.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n" >"$dir/lcov.info"
+			echo "nyc says why" >&2
 			exit 42 ;;
 		*) exit 91 ;;
 	'
@@ -1435,6 +1436,7 @@ refute_map_merge() {
 	run_step merge COVERAGE_FILES=a.json,b.json OUTPUT_FORMAT=lcov
 	assert_failure 1
 	assert_output --partial "Conversion failed"
+	assert_output --partial "nyc says why"
 	assert_file_not_exists "$WORK/merged-coverage.lcov"
 	refute_github_output_key "coverage-percent"
 }

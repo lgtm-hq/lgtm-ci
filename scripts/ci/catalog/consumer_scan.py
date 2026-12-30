@@ -253,10 +253,12 @@ def scan_steps(
 
 def yaml_problem(error: Exception) -> str:
     """Describe a YAML failure without quoting the caller's source excerpt."""
-    problem = getattr(error, "problem", None) or "invalid YAML"
+    # The parser quotes what it read, such as a tag: keep only the words before.
+    problem = re.split(r"['\"]", str(getattr(error, "problem", None) or ""))[0].strip()
+    problem = problem or "invalid YAML"
     mark = getattr(error, "problem_mark", None)
     if mark is None:
-        return str(problem)
+        return problem
     return f"{problem} at line {mark.line + 1}, column {mark.column + 1}"
 
 
@@ -276,7 +278,7 @@ def scan_file(
     """
     try:
         document = catalog_lib.yaml.safe_load(text)
-    except catalog_lib.yaml.YAMLError as exc:
+    except (catalog_lib.yaml.YAMLError, ValueError) as exc:
         # Skipping the file would under-report usage and still mark the row
         # verified; fail the repository's rescan instead, keeping its old row.
         raise RuntimeError(f"{path}: not valid YAML ({yaml_problem(exc)})") from None

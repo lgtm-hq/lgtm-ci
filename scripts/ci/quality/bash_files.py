@@ -60,8 +60,11 @@ _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
 
 def _shell_interpreter(line: bytes) -> bool:
     """Return whether a shebang starts a shell, directly or through a wrapper."""
-    for word in re.split(r"[\s'\"=]+", line[2:].decode("utf-8", errors="replace")):
-        name = PurePosixPath(word.removeprefix("-S")).name
+    for word in re.split(r"[\s'\"]+", line[2:].decode("utf-8", errors="replace")):
+        word = word.removeprefix("--split-string=").removeprefix("-S")
+        if re.match(r"[A-Za-z_]\w*=", word):
+            continue  # env sets a variable: its value is not a program.
+        name = PurePosixPath(word).name
         if _OTHER_PROGRAM.fullmatch(name):
             return False
         if _SHELL.search(name):

@@ -170,6 +170,22 @@ EOF
 	[[ -x "$BIN_DIR/mytool" ]]
 }
 
+@test "installer_download_binary: verbose output never shows a login or a signed query" {
+	require_bash4
+	mock_command curl "" 22
+	local login=user:FAKE_LOGIN
+
+	run bash -c "
+		export BIN_DIR='$BIN_DIR' TOOL_NAME=mytool VERBOSE=1
+		sleep() { :; }
+		source \"\$LIB_DIR/installer/binary.sh\"
+		installer_download_binary 'https://$login@example.invalid/mytool.tar.gz?sig=FAKE_VALUE' '' 'tar.gz' 'mytool' 2>&1
+	"
+	assert_failure
+	assert_output --partial "https://example.invalid/mytool.tar.gz"
+	refute_output --partial "FAKE_"
+}
+
 @test "installer_download_binary: uses TOOL_NAME as default binary name" {
 	require_bash4
 	create_mock_download_binary "defaulttool" '#!/bin/bash\necho "default"'

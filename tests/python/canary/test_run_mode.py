@@ -133,7 +133,7 @@ def env(**changes: str) -> dict[str, str]:
     } | changes
 
 
-LABELED = {"EVENT_ACTION": "labeled", "EVENT_LABEL": FORCE, "PR_LABELS": FORCE}
+LABELED = {"EVENT_ACTION": "labeled"}
 
 
 def test_dispatch_runs_in_full_without_api_calls(mode: ModuleType) -> None:
@@ -184,7 +184,7 @@ def test_current_branch_and_labels_decide(
     mode: ModuleType, github: GitHub, action: str
 ) -> None:
     """A release branch of any author, or a label the event did not know yet."""
-    found = mode.decide(github, env(EVENT_ACTION=action, PR_LABELS=""))
+    found = mode.decide(github, env(EVENT_ACTION=action))
 
     assert_that(found[0]).is_equal_to("full")
 
@@ -588,6 +588,22 @@ def test_failed_read_names_command_without_response(
     )
 
 
+@pytest.mark.parametrize("status", ["renamed", "copied"])
+@pytest.mark.parametrize("previous", [{}, {"previous_filename": None}])
+def test_a_rename_without_its_old_name_runs_in_full(
+    mode: ModuleType, status: str, previous: dict[str, None]
+) -> None:
+    """The old name can be a watched path, so its absence proves nothing."""
+    moved = {
+        "filename": "docs/moved.md",
+        "status": status,
+        "contents_url": f"{CONTENTS}docs%2Fmoved.md?ref={HEAD}",
+        **previous,
+    }
+
+    assert_that(mode.decide(GitHub(files=[moved]), env())[0]).is_equal_to("full")
+
+
 def test_ignored_label_cannot_replace_the_run(mode: ModuleType) -> None:
     """A newer run linked to the right PR can be skipped entirely (#2148)."""
 
@@ -610,6 +626,7 @@ def test_each_file_must_belong_to_the_head(
     files = [{"filename": f"docs/{i}"} for i in range(100)]
     last = {
         "filename": "docs/final",
+        "previous_filename": "docs/first" if status == "renamed" else None,
         "status": status,
         "contents_url": f"{CONTENTS}docs%2Ffinal?ref={ref}" if ref else ref,
     }

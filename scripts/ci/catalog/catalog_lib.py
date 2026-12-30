@@ -806,7 +806,11 @@ def load_rows(
         The rows; empty when the file or the key is missing.
     """
     text = read_at(repo_root=repo_root, ref=ref, relpath=relpath)
-    data = yaml.safe_load(text) if text else None
+    try:
+        data = yaml.safe_load(text) if text else None
+    except ValueError:
+        # Python's own text would quote the value, before any visibility check.
+        raise ValueError(f"{relpath}: a value does not fit its YAML tag") from None
     rows = data.get(list_key) if isinstance(data, dict) else None
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 

@@ -37,8 +37,8 @@ Ten workflows are in flight at once (`CANARY_MAX_IN_FLIGHT`), with a look every
   shared by all canaries, and 900 points a minute (a read is 1, a write 5). By
   count of the calls in the script, one canary makes about 220 requests, with about
   150 points in the first minute. When ten runs wait for a runner for the whole 25
-  minutes, it makes about 1,200. Four canaries in that state use the hour's limit up;
-  they then end as inconclusive, which blocks.
+  minutes, it makes about 1,200. Four canaries in that state use 4,800 requests, just
+  below the hour's limit. They end as inconclusive after the 25 minutes, which blocks.
 
 <!-- End guidance -->
 

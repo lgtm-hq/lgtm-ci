@@ -326,7 +326,7 @@ def _check_hits(root: _LineHits, valid: int, covered: int) -> None:
     hit = sum(count > 0 for lines in root.hits.values() for count in lines.values())
     if (listed, hit) != (valid, covered):
         raise Unreadable(
-            f"root counts {covered} of {valid} lines, the classes {hit} of {listed}",
+            f"root counts {covered} of {valid} lines but the classes {hit} of {listed}",
         )
 
 
