@@ -62,18 +62,30 @@ POLL_SECONDS = 15.0
 Api = Callable[[str], Any]
 
 
-def relevant_file(api: Api, pull: str, prefixes: tuple[str, ...]) -> str | None:
+def relevant_file(
+    api: Api, pull: str, prefixes: tuple[str, ...], expected: object
+) -> str | None:
     """Return why the changed files need the canary, or None when none does."""
+    seen: set[str] = set()
     for page in range(1, MAX_FILE_PAGES + 1):
         files = api(f"{pull}/files?per_page={PAGE}&page={page}")
         if not isinstance(files, list):
             raise TypeError("the changed files are not a list")
         for item in files:
+            if item["filename"] in seen:
+                return "GitHub repeated a changed file"
+            seen.add(item["filename"])
             # A file moved out of a watched folder counts under its old name.
             for name in (item["filename"], item.get("previous_filename") or ""):
                 if name.startswith(prefixes):
                     return f"pull request touches {name!r}"
         if len(files) < PAGE:
+            if (
+                not isinstance(expected, int)
+                or isinstance(expected, bool)
+                or len(seen) != expected
+            ):
+                return "GitHub returned an inconsistent changed file count"
             return None
     return "pull request changes more files than GitHub lists"
 
@@ -90,7 +102,12 @@ def work(
     if force in [label["name"] for label in found["labels"]]:
         return f"label {force} forces a full run"
     paths = env.get("CANARY_RELEVANT_PATHS") or RELEVANT_PATHS
-    return relevant_file(api, pull, tuple(paths.split()))
+    return relevant_file(
+        api=api,
+        pull=pull,
+        prefixes=tuple(paths.split()),
+        expected=found.get("changed_files"),
+    )
 
 
 def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
@@ -132,6 +149,15 @@ def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
     return None
 
 
+def same_pull(api: Api, repo: str, run: dict[str, Any], number: str) -> bool:
+    """Match the PR association, or its numbered decision when GitHub omits it."""
+    if pulls := run.get("pull_requests"):
+        return [pr["number"] for pr in pulls] == [int(number)]
+    jobs = verdict.jobs_of(api, repo, run["id"])
+    decision = jobs.get(DECIDE_JOB.format(number))
+    return decision is not None and decision["conclusion"] != "skipped"
+
+
 def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     """Return the mode, ``full`` or ``skip``, and the reason."""
     if env["EVENT_NAME"] != "pull_request":
@@ -150,9 +176,10 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     head = found["head"]["sha"]
     if found["state"] == "closed":
         skip = f"pull request #{number} is closed or merged"
-    # A newer run proves that the pull request moved on.
+    # A different PR can use the same commit, including a fork (#2148).
     elif head != env["HEAD_SHA"] and any(
         run["id"] > int(env["GITHUB_RUN_ID"])
+        and same_pull(api=api, repo=repo, run=run, number=number)
         for run in verdict.runs_on(api, repo, head)
     ):
         skip = "a newer commit replaced this one"
@@ -162,7 +189,7 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
         reason = work(api, pull, found, env)
     else:
         # The answer may be out of date, and so may its labels and files.
-        reason = "GitHub names another commit that has no newer run"
+        reason = "GitHub names another commit without a newer run for this pull request"
     if reason is None:
         return "skip", "no adoption-relevant changes"
     if at_work is not None:
@@ -174,9 +201,17 @@ def main(api: Api = gh_api) -> int:
     """Write the decision; fail when it cannot be made."""
     try:
         mode, reason = decide(api, os.environ)
-    except (KeyError, TypeError, ValueError, subprocess.SubprocessError) as err:
-        detail = repr(getattr(err, "stderr", None) or err)
-        print(f"::error title=external canary::cannot decide the run mode: {detail}")
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        subprocess.SubprocessError,
+        OSError,
+    ) as err:
+        print(
+            "::error title=external canary::cannot decide the run mode "
+            f"from gh api ({type(err).__name__})"
+        )
         return 1
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
         print(f"mode={mode}", file=handle)

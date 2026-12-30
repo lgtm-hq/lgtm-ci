@@ -147,7 +147,14 @@ def play(mode: ModuleType, events: list[tuple[int, str, str, str]]) -> Jobs:
         if path.endswith("/runs"):
             runs = [run for run, sha in commits.items() if sha in query]
             return {
-                "workflow_runs": [{"id": run, "status": "in_progress"} for run in runs]
+                "workflow_runs": [
+                    {
+                        "id": run,
+                        "status": "in_progress",
+                        "pull_requests": [{"number": 2073}],
+                    }
+                    for run in runs
+                ]
             }
         if path.endswith("/jobs"):
             ends = jobs.get(int(path.split("/")[-2]), {})
