@@ -42,7 +42,7 @@ FAIL_ON_ERROR="${FAIL_ON_ERROR:-true}"
 # One sanitiser call for every inserted setting, defaults applied first.
 mapfile -d '' _safe_text < <(printf '%s\0' "${LYCHEE_OUTCOME:-unknown}" "${PATHS:-.}" \
 	"${FILE_EXTENSIONS:-none specified}" "${EXCLUDE_PATTERNS:-none}" "${TIMEOUT:-default}" \
-	"$FAIL_ON_ERROR" | comment_sanitize text --nul)
+	"$FAIL_ON_ERROR" | comment_sanitize report-text --nul)
 OUTCOME_TEXT="${_safe_text[0]-}"
 PATHS_TEXT="${_safe_text[1]-}"
 EXTENSIONS_TEXT="${_safe_text[2]-}"

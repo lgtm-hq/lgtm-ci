@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import codecs
 import re
+import shlex
 from itertools import takewhile
 from pathlib import PurePosixPath
 
@@ -47,8 +48,27 @@ _OTHER = {
     ".yaml",
     ".yml",
 }
-_SHELL = re.compile(rb"#!.*\b(?:bash|dash|ksh|zsh|sh)\b")
+_SHELLS = {"bash", "dash", "ksh", "zsh", "sh"}
 _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
+
+
+def _shell_interpreter(line: bytes) -> bool:
+    """Check the executable selected by the shebang, ignoring its arguments."""
+    try:
+        words = iter(shlex.split(line[2:].decode("utf-8", errors="replace")))
+    except ValueError:
+        return False
+    command = PurePosixPath(next(words, "")).name
+    if command == "env":
+        for word in words:
+            if word in {"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}:
+                next(words, None)
+            elif not word.startswith("-") and "=" not in word:
+                command = PurePosixPath(word).name
+                break
+    if command == "busybox":
+        command = next(words, "")
+    return command in _SHELLS
 
 
 def is_bash(path: str, text: bytes) -> bool:
@@ -72,6 +92,6 @@ def is_bash(path: str, text: bytes) -> bool:
     stripped = map(bytes.strip, text.removeprefix(codecs.BOM_UTF8).splitlines())
     lines = [line for line in stripped if line]
     if lines and lines[0].startswith(b"#!"):
-        return bool(_SHELL.match(lines[0]))
+        return _shell_interpreter(lines[0])
     comments = takewhile(lambda line: line.startswith(b"#"), lines)
     return ending not in _OTHER and any(_DIRECTIVE.match(line) for line in comments)
