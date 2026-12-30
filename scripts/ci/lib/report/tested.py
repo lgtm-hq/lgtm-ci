@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, fields
-from typing import Annotated
+from typing import Annotated, Any
 
 from . import figures
 from .declare import (
@@ -46,6 +47,27 @@ class Counts:
     def total(self) -> int:
         """Return the number of tests that were counted."""
         return sum(getattr(self, item.name) or 0 for item in fields(self))
+
+    @classmethod
+    def added(
+        cls, parts: Sequence[Counts], *, whole: bool, unknown: Collection[str] = ()
+    ) -> Counts:
+        """Add the counts of shards.
+
+        ``unknown`` are the kinds the file of any shard does not tell: the sum of the
+        others would look like all there are. That none had an outcome is known only
+        when every shard gave its ``whole`` result; how many passed, failed and were
+        skipped is a sum of what has arrived.
+        """
+        sums: dict[str, Any] = {}
+        for item in fields(cls):
+            found = [getattr(counts, item.name) for counts in parts]
+            total = sum(value or 0 for value in found)
+            known = whole or item.name in ("passed", "failed", "skipped")
+            told = total or (known and None not in found)
+            sums[item.name] = total if told and item.name not in unknown else None
+        passed, failed = sums.pop("passed"), sums.pop("failed")
+        return cls(passed=passed, failed=failed, **sums)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -222,6 +244,18 @@ class Tests(Counted):
             and rule.verdict is not figures.judge_flaky(rule.choice, flaky),
             "flaky_tests: the verdict contradicts the count",
         )
+
+    @property
+    def unknown(self) -> set[str]:
+        """Return the counts the file does not tell."""
+        names = {gap.value.replace("-", "_") for gap in self.unreported}
+        return {name for name in names if getattr(self.counts, name, 0) is None}
+
+    @staticmethod
+    def gaps(parts: Sequence[Tests]) -> tuple[Unreported, ...]:
+        """Return what the files of any part leave out, in the order of the list."""
+        found = {kind for part in parts for kind in part.unreported}
+        return tuple(kind for kind in Unreported if kind in found)
 
 
 NAMED = ("failed", "skipped", "flaky", "expected_failures", "unexpected_passes")
