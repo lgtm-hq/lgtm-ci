@@ -47,26 +47,25 @@ _OTHER = {
     ".yaml",
     ".yml",
 }
-# bash-static, bash-5.2 and ksh93 are shells too; shfmt is not.
-_SHELL = re.compile(r"(?:bash|dash|ksh|zsh|sh)(?![a-z_])")
-_WRAPPERS = {"env", "sudo", "busybox"}
-_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}
+# Also bash-static, bash-5.2 and ksh93, but not shfmt.
+_SHELL = re.compile(r"\b(?:bash|dash|ksh|zsh|sh)(?![a-z_])")
+# Programs that take a script of their own: a shell named after one of them is
+# its argument. Everything else (env, sudo, nice, ...) only starts the next one.
+_OTHER_PROGRAM = re.compile(
+    r"(?:python|pypy|ipython|uv|uvx|pipx|poetry|node|deno|bun|bunx|npx|tsx|ts-node|ruby"
+    r"|perl|php|lua|Rscript|awk|gawk|sed|make|just|pwsh|osascript|expect|tclsh)[\d.]*",
+)
 _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
 
 
 def _shell_interpreter(line: bytes) -> bool:
-    """Check the program a shebang starts, ignoring that program's arguments."""
-    text = line[2:].decode("utf-8", errors="replace")
-    # env takes a whole command as one value: -S "bash -e", --split-string=bash.
-    text = re.sub(r"\s(?:-S|--split-string)[\s=]*", " ", text)
-    words = iter(re.split(r"[\s'\"]+", text.strip()))
-    for word in words:
-        if word in _WITH_VALUE:
-            next(words, None)
-        elif word and not word.startswith("-") and "=" not in word:
-            command = PurePosixPath(word).name
-            if command not in _WRAPPERS:
-                return bool(_SHELL.match(command))
+    """Return whether a shebang starts a shell, directly or through a wrapper."""
+    for word in re.split(r"[\s'\"=]+", line[2:].decode("utf-8", errors="replace")):
+        name = PurePosixPath(word.removeprefix("-S")).name
+        if _OTHER_PROGRAM.fullmatch(name):
+            return False
+        if _SHELL.search(name):
+            return True
     return False
 
 
