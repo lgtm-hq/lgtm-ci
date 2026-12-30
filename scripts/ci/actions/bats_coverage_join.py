@@ -9,6 +9,7 @@ single process would have written.
 
 from __future__ import annotations
 
+import html
 import importlib
 import re
 import sys
@@ -51,7 +52,7 @@ def merge_reports(folders: list[Path], target: Path) -> bool:
     merger.write_cobertura(
         merged=hits,
         output_path=target,
-        source=source.group(1) if source else ".",
+        source=html.unescape(source.group(1)) if source else ".",
     )
     return True
 

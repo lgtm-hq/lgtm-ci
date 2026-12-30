@@ -39,13 +39,14 @@ if "NO_REPORT" not in os.environ or hit[0]:
     (out / "cov.xml").write_text(
         f'<coverage line-rate="{sum(hit) / 2}" branch-rate="1.0"'
         f' lines-covered="{sum(hit)}" lines-valid="2">'
-        '<sources><source>/checkout/</source></sources>'
+        '<sources><source>/check &amp; out/</source></sources>'
         f'<class filename="lib.sh"><lines>{lines}</lines></class></coverage>'
     )
-if "KILLED" in os.environ and hit[0]:
+killed = os.environ.get("KILLED")
+if killed and f"{killed}.bats" in args:
     # Dies as the kernel ends a process without memory; its bats lives on.
     subprocess.Popen(args[at:])
-    while not pathlib.Path("a.seen").exists():
+    while not pathlib.Path(f"{killed}.seen").exists():
         time.sleep(0.01)
     os.kill(os.getpid(), signal.SIGKILL)
 os.execvp("bats", args[at:])
@@ -64,7 +65,7 @@ if "MEET" in os.environ:
     # Ends only when the other process is running too.
     while len(list(here.glob("*.seen"))) < 2:
         time.sleep(0.01)
-if "HANG" in os.environ or ("KILLED" in os.environ and name == "a"):
+if "HANG" in os.environ:
     time.sleep(3600)
 if "GIT" in os.environ:
     for number in range(20):
@@ -168,7 +169,7 @@ def test_results_have_the_form_of_one_process(job: Path) -> None:
     coverage = (job / "coverage" / "cov.xml").read_text("utf-8")
     assert_that(coverage).contains(
         'lines-covered="2" lines-valid="2"',
-        "<source>/checkout/</source>",
+        "<source>/check &amp; out/</source>",
     )
     report = (job / "report" / "report.tap").read_text("utf-8")
     assert_that(report).is_equal_to("1..2\nok 1 a.bats\nok 2 b.bats\n")
@@ -241,12 +242,13 @@ def test_global_git_settings_do_not_collide(job: Path) -> None:
     assert_that((job / "home" / ".gitconfig").read_text("utf-8")).is_equal_to(settings)
 
 
-def test_a_killed_kcov_does_not_leave_the_run_waiting(job: Path) -> None:
-    """Its bats would sleep for an hour with the output open; the other part ends."""
-    status, output = _run(job, 2, KILLED="1")
+@pytest.mark.parametrize("killed", ["a", "b"])
+def test_a_killed_kcov_ends_the_run_at_once(job: Path, killed: str) -> None:
+    """Both bats would sleep for an hour, whichever kcov the system ends."""
+    status, output = _run(job, 2, KILLED=killed, MEET="1", HANG="1")
 
     assert_that(status).is_equal_to(128 + signal.SIGKILL)
-    assert_that(output).contains("ended by signal 9 (out of memory?)", "ok 1 b.bats")
+    assert_that(output).contains("ended by signal 9 (out of memory?)")
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])

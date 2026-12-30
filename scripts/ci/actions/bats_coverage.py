@@ -62,6 +62,8 @@ KCOV_NOISE = b"kcov: error: ${LINENO} is not an integer"
 KCOV_TRACE = ("KCOV_BASH_XTRACEFD", "BASH_XTRACEFD", "BASH_ENV")
 # Between SIGTERM and SIGKILL; below the 30 seconds timeout(1) grants us.
 STOP_SECONDS = 20.0
+# How often to look whether a process has ended.
+LOOK_SECONDS = 0.2
 _BLOCK_START = re.compile(rb"(?:(?:not )?ok \d+|1\.\.\d+\s*$)")
 _TEST = re.compile(r"^\s*@test\s", re.MULTILINE)
 
@@ -273,6 +275,28 @@ def finish(process: subprocess.Popen[bytes]) -> int:
     return 128 - status
 
 
+def wait_for_all(processes: Sequence[subprocess.Popen[bytes]]) -> int:
+    """Wait for every process; one that a signal ended stops the others at once.
+
+    Returns:
+        0 when all passed, else the highest exit status or that of the killed one.
+    """
+    running = list(processes)
+    highest = 0
+    while running:
+        ended = [process for process in running if process.poll() is not None]
+        running = [process for process in running if process not in ended]
+        for process in ended:
+            status = finish(process)
+            if process.returncode < 0:
+                stop(running)
+                return status
+            highest = max(highest, status)
+        if running:
+            time.sleep(LOOK_SECONDS)
+    return highest
+
+
 def on_signal(signum: int, _frame: FrameType | None) -> NoReturn:
     """Leave the wait in ``run_parts``; a second signal changes nothing."""
     for name in (signal.SIGTERM, signal.SIGINT):
@@ -315,7 +339,7 @@ def run_parts(commands: list[tuple[list[str], dict[str, str]]], tap: Path) -> in
                 )
                 reader.start()
                 readers.append(reader)
-            statuses = [finish(process) for process in processes]
+            status = wait_for_all(processes)
             for reader in readers:
                 reader.join()
         except Stopped:
@@ -323,7 +347,7 @@ def run_parts(commands: list[tuple[list[str], dict[str, str]]], tap: Path) -> in
             for reader in readers:
                 reader.join(timeout=1.0)
             raise
-    return max(statuses)
+    return status
 
 
 def run(args: argparse.Namespace, scratch: Path) -> int:
