@@ -52,6 +52,25 @@ EOF
 	assert_output --partial "## [0.1.0] - 2023-01-01"
 }
 
+@test "update_changelog_file: reads an existing file under errexit (#1199)" {
+	local file="${BATS_TEST_TMPDIR}/CHANGELOG.md"
+	printf '# Changelog\n\nAll notable changes.\n\n## [0.1.0] - 2023-01-01\n' >"$file"
+
+	# A plain statement, as a caller under errexit writes it: `&&` or `if`
+	# around the call would switch errexit off inside the function.
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	run bash -e -c '
+		source "$LIB_DIR/release/fileops.sh"
+		update_changelog_file "$1" "## [1.0.0] - 2024-01-01" "1.0.0"
+		echo reached
+	' changelog "$file"
+	assert_success
+	assert_output "reached"
+	run cat "$file"
+	assert_line --index 0 "# Changelog"
+	assert_output --partial "$(printf '## [1.0.0] - 2024-01-01\n## [0.1.0] - 2023-01-01')"
+}
+
 @test "update_changelog_file: prepends when first line is version header" {
 	local file="${BATS_TEST_TMPDIR}/CHANGELOG.md"
 	cat >"$file" <<'EOF'
