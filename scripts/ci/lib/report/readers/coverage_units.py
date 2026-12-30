@@ -8,8 +8,8 @@ A reader fills ``Held`` with two kinds of facts and judges neither:
   files of two shards is one unit, covered when either covered it.
 - ``said``: every figure the file gives about itself, covered and total or only
   a percentage. One file keeps the tool's own figure. Totals of shards overlap,
-  so they are never added: files that give a metric as a total only are refused
-  together, with the reason.
+  so they are never added: a metric that a file only counts is left out when
+  several files are joined (``coverage_join``).
 
 One law holds for all formats: **every number a file gives about itself is
 compared with what was read, and a difference is a reason, never a number.**
@@ -28,7 +28,6 @@ from typing import Any
 from .. import figures
 from ..declare import MAX_COUNT, PERCENT, MetricName
 from ..measured import Metric, Tool
-from .coverage_paths import shown
 from .values import Unreadable
 
 #: What identifies a unit: the file and, for example, the line.
@@ -43,20 +42,13 @@ _HITS = re.compile(r"[0-9]{1,20}")
 class Named:
     """How one coverage file names its source files and what it counts in them."""
 
-    #: How the units of a source file are named, where a format knows two ways.
-    ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
-    #: How the counters of each source file are numbered, where units are
-    #: numbers that only a map in the same file explains: the map, in short.
-    numbered: dict[str, str] = field(default_factory=dict)
+    #: Where units are numbers that only a map in the same file explains: the
+    #: map of each metric in each source file, in short.
+    maps: dict[tuple[str, MetricName], str] = field(default_factory=dict)
     #: Why the names of its source files compare with those of no other file.
     apart: str = ""
-    #: Metrics whose units the file numbers without proof of what they are: no
-    #: other file is known to mean the same by the same number.
-    unproven: set[MetricName] = field(default_factory=set)
     #: Source files the tool lists although no test loaded them.
     standing_in: set[str] = field(default_factory=set)
-    #: What several files could not join, said in a sentence for the report.
-    unjoined: str = ""
 
 
 @dataclass
@@ -79,15 +71,6 @@ class Held:
     def size(self) -> int:
         """Return how many units are held."""
         return sum(map(len, self.units.values()))
-
-    def way(self, metric: MetricName, source: str, name: str) -> None:
-        """Keep how a source file's units are named; two ways do not add up."""
-        other = self.named.ways.setdefault((metric, source), name)
-        if other != name:
-            raise Unreadable(
-                f"{shown(source)}: its {words(metric)} are named by {other} here and "
-                f"by {name} there, so they cannot be counted together"
-            )
 
     def room(self, more: int = 0) -> None:
         """Refuse a file that names more units than a report may hold."""

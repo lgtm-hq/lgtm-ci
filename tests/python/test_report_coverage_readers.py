@@ -76,22 +76,13 @@ DIGITS = {
     ("pytest/passed/coverage.xml", "branches"): "50",
     ("vitest/passed/coverage/coverage-summary.json", "functions"): "66.66",
 }
-#: The metrics a file gives as totals and not unit by unit, where it holds them:
-#: with these, the files of two shards cannot be merged.
-REFUSED = {
-    ("coverage-py-6", "coverage.json"): "lines, branches, lines and branches",
-    ("jacoco-gradle", "jacoco.xml"): "branches, instructions",
-    ("jest", "coverage-summary.json"): "lines, branches, functions, statements",
-    ("junit-maven", "jacoco.xml"): "branches, instructions",
-    ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
+#: What the same file twice cannot join beyond the rule of its format, because
+#: the file only counts it: by the case, or by the tool for all its cases.
+ONLY_COUNTED = {
+    "coverage-py-6": "lines branches lines_and_branches",
+    "coverage-py/no-branch": "branches lines_and_branches",
 }
-#: What a person can do then: a tool with data of its own can merge that.
-OWN_DATA = "Merge the tool's own data and hand in one report."
-WAY_OUT = {
-    "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
-}
-#: What two files of a format may fail to join; their lines they always join.
-NOT_JOINED = {"branches", "functions", "lines_and_branches"}
+ORDER = [name.value for name in report_build.declare.MetricName]
 FILES = sorted(
     path
     for path in RUNNERS.glob("*/*/**/*")
@@ -170,34 +161,55 @@ def test_the_tools_own_percentage_keeps_its_digits(
     assert_that(found[place[1]][2]).is_equal_to(percent)
 
 
+def _left_out(path: Path, truth: dict[str, list[int]]) -> set[str]:
+    """Return the metrics that two files like this one cannot join."""
+    tool, form = _kind(path)[0], HELD[_kind(path)][0]
+    case = "/".join(path.relative_to(RUNNERS).parts[:2])
+    if form in ("lcov", "cobertura"):
+        return set(truth) - {"lines"}
+    if form == "jacoco" or path.name == "coverage-summary.json":
+        return set(truth)
+    counted = ONLY_COUNTED.get(case, ONLY_COUNTED.get(tool, ""))
+    return set(counted.split()) & set(truth)
+
+
+def _words(names: set[str]) -> str:
+    """Return metrics as a report lists them."""
+    combined = {"lines_and_branches": "the combined figure"}
+    known = [combined.get(name, name) for name in ORDER if name in names]
+    return " and ".join(filter(None, (", ".join(known[:-1]), known[-1])))
+
+
 @pytest.mark.parametrize("path", FILES, ids=IDS)
 def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
     """The same file twice gives the same figures, fewer of them, or none: never a sum.
 
-    Lines are always joined. What a format cannot join is left out with a
-    sentence, and a format that holds nothing but totals is refused.
+    LCOV and Cobertura join their lines, the JSON reports and Go's profile what
+    their maps identify, and every other format nothing. What is left out is
+    said in a sentence; where nothing is left, the files are refused together.
     """
     twice = sample.coverage_read.read([(path.name, path.read_bytes())] * 2)
-    lone, form = REFUSED.get(_kind(path)), HELD[_kind(path)][0]
-    if lone is None:
-        truth, shown = _truth(path), _figures(twice)
-        assert_that(truth).is_equal_to({**truth, **shown})
-        assert_that(truth.keys() - shown.keys() - NOT_JOINED).is_empty()
-        assert_that(bool(twice.reason)).is_equal_to(shown != truth)
+    truth, form = _truth(path), HELD[_kind(path)][0]
+    lost = _left_out(path, truth)
+    kept = {name: figure for name, figure in truth.items() if name not in lost}
+    if not kept:
+        assert_that(twice.state).is_equal_to(sample.STATE.UNREADABLE)
+        assert_that(twice.metrics).is_none()
+        assert_that(twice.reason).is_equal_to(sample.nothing_joins(_words(lost), form))
         return
-    assert_that(twice.state).is_equal_to(sample.STATE.UNREADABLE)
-    assert_that(twice.metrics).is_none()
-    assert_that(twice.reason).is_equal_to(
-        f"2 files: 2 {form} files cannot be merged: they give {lone} only as "
-        f"totals, and the totals of shards overlap. {WAY_OUT.get(form, OWN_DATA)}"
-    )
+    assert_that(_figures(twice)).is_equal_to(kept)
+    said = sample.left_out(_words(lost).capitalize(), form) if lost else None
+    assert_that(twice.reason).is_equal_to(said)
 
 
 def _shards(tool: str, name: str, *cases: str) -> Any:
     """Read the real files of several cases of a tool as the shards of one run."""
     paths = [RUNNERS / tool / case / name for case in cases]
-    files = [(str(path.relative_to(RUNNERS)), path.read_bytes()) for path in paths]
-    return sample.coverage_read.read(files, root="/work")
+    files = [
+        (str(path.relative_to(RUNNERS)), sample.sent(path.read_bytes(), "/work"))
+        for path in paths
+    ]
+    return sample.coverage_read.read(files)
 
 
 def test_two_packages_with_a_file_of_the_same_name_are_two_files() -> None:
@@ -215,10 +227,7 @@ def test_shards_that_istanbul_numbered_differently_are_refused() -> None:
     assert_that(together.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(together.metrics).is_none()
     assert_that(together.reason).is_equal_to(
-        "2 files: 2 istanbul files cannot be merged: shape.js: the files number "
-        "its statements, functions and branches differently, so their counts do "
-        "not add up. Instrument every shard alike, or merge them with Istanbul's "
-        "own tools and hand in one report."
+        sample.nothing_joins("lines, branches, functions and statements", "istanbul")
     )
 
 

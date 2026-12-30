@@ -314,32 +314,27 @@ def test_shards_that_name_absolute_paths_differently_are_refused(
     assert_that(coverage.metrics).is_none()
     assert_that(coverage.reason).is_equal_to(
         f"2 files: 2 lcov files cannot be merged: {odd} outside the workspace, "
-        "not named by every file, could count twice. Hand in the workspace of the "
-        "job, so that paths can be compared."
+        "not named by every file, could count twice. Measure only files of the "
+        "workspace, or merge the tool's own data and hand in one report."
     )
 
 
-def test_shards_count_a_function_once_however_each_names_it() -> None:
-    """Each test binary gives a function another name; its line is the same."""
+def test_shards_never_join_functions_however_each_names_them() -> None:
+    """One line or one name in two files does not say that a function is the same."""
     first = lines("SF:a.rs", "FN:4,one", "FNDA:0,one", "FNF:1", "FNH:0", END)
     second = lines("SF:a.rs", "FN:4,two", "FNDA:3,two", "FNF:1", "FNH:1", END)
-    merged = sample.shards(first, second)
-    assert_that(sample.figures(merged)).is_equal_to({"functions": (1, 1, None)})
-    by_name = lines("SF:a.rs", *TWINS, *BOTH, END)
-    mixed = sample.shards(first, by_name)
-    assert_that(mixed.metrics).is_none()
-    assert_that(mixed.reason).is_equal_to(
-        "2 files: 2 lcov files cannot be merged: a.rs: its functions are named by "
-        "line here and by name there, so they cannot be counted together"
-    )
-
-
-def test_functions_counted_by_name_stay_functions_that_shards_can_merge() -> None:
-    """Names of rustc that the record counts one by one are no count that stands."""
     by_name = lines("SF:a.rs", *RUSTC, *BOTH, END)
-    assert_that(sample.figures(sample.shards(by_name, by_name))).is_equal_to(
-        {"functions": (1, 2, None)}
-    )
+    for pair in ((first, second), (first, first), (by_name, by_name)):
+        only = sample.shards(*pair)
+        assert_that(only.metrics).is_none()
+        assert_that(only.reason).is_equal_to(sample.nothing_joins("functions", "lcov"))
+    with_lines = [
+        text.replace("end_of_record", "DA:4,1\nend_of_record")
+        for text in (first, second)
+    ]
+    kept = sample.shards(*with_lines)
+    assert_that(sample.figures(kept)).is_equal_to({"lines": (1, 1, None)})
+    assert_that(kept.reason).is_equal_to(sample.left_out("Functions", "lcov"))
 
 
 @pytest.mark.parametrize(

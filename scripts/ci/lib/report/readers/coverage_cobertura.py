@@ -12,9 +12,8 @@ fraction, so ``0.571`` is the percentage 57.1. Every Cobertura report has a
 The ``<line>`` elements of every class give the hits of single lines, and
 ``condition-coverage`` the branches on a line. The root's figures are compared
 with them: each line of a source file counts once, however often it is listed.
-Lines are also what files of several shards are merged by. Branches are a count
-per line that does not say which branch ran, so reports with branches cannot be
-merged.
+Lines are also what files of several shards are joined by. Branches are a count
+per line that does not say which branch ran, so across files they are left out.
 
 A root without counts gets its lines counted. With neither counts nor lines,
 a rate between 0 and 1 alone is the figure; a rate of exactly 0 or 1 is what

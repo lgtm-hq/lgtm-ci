@@ -13,8 +13,9 @@ The format is told from the content of a file, never from its name:
 Anything else is unreadable and gives no number. So does a file that is not of
 the format the caller named: a name is a promise, and a broken one is said.
 
-Several files are the shards of one run. They are merged unit by unit
-(``coverage_units``), never by adding their totals.
+Several files are the shards of one run. They are joined unit by unit
+(``coverage_join``), never by adding their totals. A worker writes every path
+of its files from its workspace before they are read (``coverage_relocate``).
 """
 
 from __future__ import annotations
@@ -127,18 +128,12 @@ def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
     raise Unreadable(f"no coverage report: the formats are {FORMATS}")
 
 
-def read(
-    files: Sequence[tuple[str, bytes]],
-    form: Format | None = None,
-    root: str | Sequence[str] | None = None,
-) -> Coverage:
+def read(files: Sequence[tuple[str, bytes]], form: Format | None = None) -> Coverage:
     """Read the coverage files of one run.
 
     Args:
         files: Name and content of each: one file, or one per shard.
         form: The format the caller named, when it named one.
-        root: The job's workspace, in every form its runner names it. A path
-            in it is a place below it, so that shards name a source file alike.
 
     Returns:
         The coverage part of a record. Without a file the state is ``missing``.
@@ -162,7 +157,7 @@ def read(
         except Unreadable as error:
             return _unreadable(name, error)
     try:
-        return coverage(parts, str(found), root)
+        return coverage(parts, str(found))
     except Unreadable as error:
         several = f"{len(files)} files" if len(files) > 1 else files[0][0]
         return _unreadable(several, error)

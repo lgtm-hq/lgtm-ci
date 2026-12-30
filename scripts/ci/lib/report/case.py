@@ -267,12 +267,12 @@ class Case:
         words = []
         coverage = self.record.coverage if self.record else None
         for threshold in coverage.thresholds if coverage else ():
-            name, minimum = METRICS[threshold.metric], threshold.minimum
+            name, minimum = METRICS[threshold.metric], figures.limit(threshold.minimum)
             if coverage and threshold.verdict is Verdict.MISSED:
                 value = figures.percentage(coverage.figure(threshold.metric))
-                words.append(f"{name} {value} is below the threshold of {minimum}%")
+                words.append(f"{name} {value} is below the threshold of {minimum}")
             if threshold.verdict is Verdict.NOT_MEASURED:
-                words.append(f"{name} was not measured (threshold {minimum}%)")
+                words.append(f"{name} was not measured (threshold {minimum})")
         return " and ".join(words)
 
     def _cause(self) -> str:

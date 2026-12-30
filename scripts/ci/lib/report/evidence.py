@@ -278,20 +278,21 @@ def coverage(given: Given, found: Found) -> Coverage:
     if not given.flag("COVERAGE"):
         return Coverage(state=CoverageState.NOT_REQUESTED)
     form = given.pick("COVERAGE_FORMAT", coverage_read.Format)
-    root = Folders(given).workspaces()
     got = _read(
         found,
         lambda why: Coverage(state=CoverageState.UNREADABLE, reason=why),
-        lambda: coverage_read.read(found.files, form, root),
+        lambda: coverage_read.read(found.files, form),
     )
     if got.state is CoverageState.MISSING and found.lost:
         why = "; ".join([got.reason or "", *found.lost])
         got = replace(got, reason=bounded(why)[0])
-    measured_by = given.name("COVERAGE_TOOL")
+    named = given.name("COVERAGE_TOOL")
+    same = got.tool and named and got.tool.name.casefold() == named.casefold()
     got = replace(
         got,
         on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty),
-        tool=Tool(name=measured_by) if measured_by else got.tool,
+        # The file knows the version; the workflow only the name.
+        tool=Tool(name=named) if named and not same else got.tool,
     )
     return marked(given, got.judged(minimums(given, got)))
 
@@ -299,22 +300,39 @@ def coverage(given: Given, found: Found) -> Coverage:
 def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:
     """Return the caller's thresholds by metric.
 
-    ``COVERAGE_THRESHOLD`` is for the figure the tool calls its coverage:
-    coverage.py's combined one where the file has it, else the lines. Its 0 means
-    that there is none; a threshold for one metric can be 0. One for lines takes its
-    place in every language, as the workflows' inputs have always promised.
+    A threshold never moves and never disappears. ``COVERAGE_THRESHOLD`` is for the
+    figure the tool calls its coverage: coverage.py's combined one where the files
+    hold it, else the lines. It stays there when several files could not join that
+    figure, and is then not measured. Its 0 means that there is none; a threshold
+    for one metric can be 0. One for lines takes its place in every language, as
+    the workflows' inputs have always promised.
+
+    ``ONLY_MEASURED`` is for a job that gets a threshold for every metric and whose
+    tool has only some. It takes one away in a single case:
+
+    - the files were read and hold no such metric: the tool never reports it;
+
+    and keeps it in the two others, where it is not measured and blocks:
+
+    - the files hold the metric, and several of them could not join it;
+    - nothing was read, so nobody knows what the tool would have reported.
     """
     wanted = {
         metric: value
         for name, metric in METRICS.items()
         if (value := given.percent(f"COVERAGE_THRESHOLD_{name}")) is not None
     }
-    if given.flag("ONLY_MEASURED"):
-        wanted = {name: least for name, least in wanted.items() if found.figure(name)}
+
+    def held(name: MetricName) -> bool:
+        """Tell whether the files hold a metric, joined or left out."""
+        return found.figure(name) is not None or name in found.left_out
+
+    if given.flag("ONLY_MEASURED") and found.state is CoverageState.MEASURED:
+        wanted = {name: least for name, least in wanted.items() if held(name)}
     single = _general(given)
     if single and MetricName.LINES not in wanted:
         combined = MetricName.LINES_AND_BRANCHES
-        wanted[combined if found.figure(combined) else MetricName.LINES] = single
+        wanted[combined if held(combined) else MetricName.LINES] = single
     return wanted
 
 

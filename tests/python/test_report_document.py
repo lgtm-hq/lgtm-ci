@@ -100,6 +100,7 @@ def full() -> Any:
             reason="why",
             tool=tool,
             on_empty=declare.OnEmpty.FAIL,
+            left_out=(declare.MetricName.BRANCHES,),
             raw_files=(measured.RawFile(name="1-a.info", sha256="0" * 64),),
         ),
         artifacts=(

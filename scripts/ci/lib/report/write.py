@@ -193,10 +193,17 @@ def each_file(given: Given, base: str) -> dict[str, Record]:
 
 
 def raw_files(given: Given) -> evidence.Found:
-    """Return the coverage files of this job as its tool left them."""
+    """Return the coverage files of this job, each path written from its workspace.
+
+    Only this job knows its workspace, so a path gets its place here, once, before
+    a file is read or leaves for the job that joins the shards.
+    """
     if not given.flag("COVERAGE"):
         return evidence.Found()
-    return evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+    found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+    here = Folders(given).workspaces()
+    files = tuple((name, relocated(raw, here)) for name, raw in found.files)
+    return replace(found, files=files)
 
 
 def left_out(given: Given, covered: evidence.Found) -> list[str]:
@@ -216,15 +223,13 @@ def named(files: Mapping[str, bytes]) -> tuple[RawFile, ...]:
 def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
     """Return the coverage files of a shard, which ``report`` merges.
 
-    Totals of shards overlap, so its record alone is not enough. Every path in the
-    files is written from the workspace of this runner: another one has another.
+    Totals of shards overlap, so its record alone is not enough.
     """
     shard = place(given).group is Group.SHARDS and given.flag("COVERAGE")
     if not shard or given.flag("INTERRUPTED"):
         return {}
-    folders = Folders(given)
     return {
-        f"{number}-{name.rpartition('/')[2]}": relocated(raw, folders.workspaces())
+        f"{number}-{name.rpartition('/')[2]}": raw
         for number, (name, raw) in enumerate(found.files, 1)
     }
 

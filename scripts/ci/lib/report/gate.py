@@ -122,9 +122,16 @@ def figures(record: Record) -> dict[str, str]:
 
 
 def main_figure(record: Record) -> Metric | None:
-    """Return the figure ``coverage-threshold`` judges."""
-    found = (record.coverage.figure(name) for name in MAIN)
-    return next((metric for metric in found if metric and measured(metric)), None)
+    """Return the figure ``coverage-threshold`` judges.
+
+    Where several files could not join that figure there is none: the lines do
+    not stand in for it.
+    """
+    for name in MAIN:
+        metric = record.coverage.figure(name)
+        if name in record.coverage.left_out or (metric and measured(metric)):
+            return metric
+    return None
 
 
 def digits(metric: Metric | None) -> str:

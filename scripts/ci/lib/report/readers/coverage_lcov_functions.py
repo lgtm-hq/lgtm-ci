@@ -6,8 +6,9 @@ A function is its name and the line it begins on. ``FN`` gives both and
 that begins on several lines is several functions, and its hit counts belong to
 them in the order of the file.
 
-Tools count functions in two ways, and the record's ``FNF`` and ``FNH`` say
-which:
+Neither a name nor a line says which function of another file is the same, so
+functions are counted in one file and never joined across files. Tools count
+them in two ways, and the record's ``FNF`` and ``FNH`` say which:
 
 - **by line**: the names that begin on one line are one function, run when one
   of them ran. llvm-cov and lcov 2 count so: a generic function has a name for
@@ -46,8 +47,6 @@ _CRATE = re.compile(r"C(?:s[0-9A-Za-z]{1,16}_)?[0-9]{1,3}[A-Za-z_]")
 #: A name of rustc for a closure or a function inside a function. Its older
 #: names do not tell, so there every function may be one.
 _NESTED = re.compile(r"_RI?N[Cv]I?N[Cv]")
-#: A name that Istanbul or c8 made up, numbered anew in every file.
-_MADE_UP = re.compile(r"\((?:anonymous_[0-9]+|empty-report)\)")
 #: What tells the crates of two test binaries apart in a name of rustc.
 _CRATE_HASH = re.compile(r"Cs[0-9A-Za-z]{1,16}_")
 #: The hash that ends a name in rustc's older mangling.
@@ -118,18 +117,6 @@ class Functions:
                 key = key if len(places) > 1 else (name, places[0], 0)
                 found[key] = min(found[key] + hits, MAX_COUNT)
         return found
-
-    def proven(self, way: str, named: dict[Key, int]) -> bool:
-        """Tell whether another file means the same functions by the same names.
-
-        Counted by line, a function is its line. Counted by name, it is its name
-        and its line, unless the tool made the name up for this one file, as
-        Istanbul's ``(anonymous_0)``.
-        """
-        made_up = any(
-            line is None or _MADE_UP.fullmatch(name) for name, line, _ in named
-        )
-        return way == "line" or not made_up
 
     def counted(
         self, named: dict[Key, int], said: list[int] | None

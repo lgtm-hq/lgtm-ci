@@ -216,10 +216,12 @@ def lcov(text: str) -> Said | None:
     ways: dict[str, str] = {}
     record: Record | None = None
     sources = 0
-    for line in text.splitlines():
+    for line in text.split("\n"):
         tag, _, rest = line.strip().partition(":")
         if tag == "SF" and record is None:
-            record, sources = Record(rest.strip()), sources + 1
+            # A name is all that follows up to the end of its line, spaces too.
+            name = line.removesuffix("\r").partition(":")[2]
+            record, sources = Record(name), sources + 1
         elif tag == "SF" or (record is None and tag in (*UNITS, "end_of_record")):
             raise Wrong(f"{tag} in the wrong place")
         elif record is None and tag in COUNTS:

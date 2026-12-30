@@ -83,7 +83,7 @@ def test_every_row_of_the_table_is_reached() -> None:
             "below-threshold",
             "failed",
             "All tests passed, but line coverage 50.00% is below the threshold "
-            "of 50.001%",
+            "of 50.00…%",
         ),
         (
             ("not-a-test-job", "unjudged"),
@@ -153,7 +153,7 @@ def test_every_row_of_the_table_is_reached() -> None:
             "below-threshold",
             "failed",
             "The results are incomplete, and line coverage 50.00% is below the "
-            "threshold of 50.001%",
+            "threshold of 50.00…%",
         ),
         (
             ("unreadable", "off", Job.FAILURE),
@@ -546,7 +546,7 @@ def test_the_table_on_the_page_is_generated(tmp_path: Path) -> None:
             [("missing", "missed", Job.FAILURE)],
             None,
             "failed",
-            "Line coverage 50.00% is below the threshold of 50.001% · "
+            "Line coverage 50.00% is below the threshold of 50.00…% · "
             "there is no test report",
         ),
         (
@@ -599,7 +599,7 @@ def test_combinations_reviewers_found(
             Job.CANCELLED,
             "failed",
             "All tests passed, but line coverage 50.00% is below the threshold of "
-            "50.001% · GitHub shows the job as cancelled · "
+            "50.00…% · GitHub shows the job as cancelled · "
             "sample ended with exit code 130",
         ),
     ],

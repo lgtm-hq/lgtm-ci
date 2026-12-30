@@ -2,9 +2,9 @@
 """Shards of real tools give what the tool's own merge gives, or say why not (#2123).
 
 Every case reads files that a real tool wrote, and its truth is the report the same
-tool wrote after it merged its own data. Where a format cannot say which branch or
-function is the same in two files, the lines are joined and the rest is not judged:
-never a pass, never a failure, and one sentence that says what to hand in instead.
+tool wrote after it merged its own data. What a format cannot join is left out and
+not judged: never a pass, never a failure, and one sentence that says what to hand
+in instead.
 """
 
 from __future__ import annotations
@@ -27,11 +27,6 @@ paths = import_module("report.readers.coverage_paths")
 relocate = import_module("report.readers.coverage_relocate")
 BRANCHES, FUNCTIONS = declare.MetricName.BRANCHES, declare.MetricName.FUNCTIONS
 NOT_MEASURED, MET = declare.Verdict.NOT_MEASURED, declare.Verdict.MET
-#: The advice that goes with LCOV files that are joined by their lines only.
-NATIVE = (
-    "Hand in the tool's own format instead: coverage-final.json of Istanbul and "
-    "c8, the JSON report of coverage.py, or one report that the tool merged itself."
-)
 
 
 def _raw(case: str) -> tuple[str, bytes]:
@@ -40,8 +35,9 @@ def _raw(case: str) -> tuple[str, bytes]:
 
 
 def _read(*cases: str, root: Any = "/work") -> Any:
-    """Read real files of the collection as the shards of one run."""
-    return sample.coverage_read.read([_raw(case) for case in cases], root=root)
+    """Read real files of the collection as shards, sent from the workspace ``root``."""
+    files = [(name, sample.sent(raw, root)) for name, raw in map(_raw, cases)]
+    return sample.coverage_read.read(files)
 
 
 def _figures(coverage: Any) -> dict[str, tuple[int, int]]:
@@ -72,59 +68,6 @@ def test_json_of_shards_is_what_the_tool_merges_itself(
     assert_that(_figures(together)).is_equal_to(_figures(_read(f"{merged}/{name}")))
 
 
-@pytest.mark.parametrize(
-    ("shards", "merged", "joined", "lost"),
-    [
-        # V8 numbers its branches anew in each run: the same number, another arm.
-        ("c8/yes c8/no", "c8/merged-yes-no", "lines functions", "Branches"),
-        # One function begins on line 1, whatever a file calls it.
-        ("c8/yes c8/none", "c8/merged-yes-none", "lines functions", "Branches"),
-        # Istanbul numbers what it instruments; one method begins on each line.
-        (
-            "istanbul-maps/first-left-out istanbul-maps/last-left-out",
-            "istanbul-maps/merged",
-            "lines functions",
-            "Branches",
-        ),
-        # All methods on one line, with numbers for names.
-        (
-            "istanbul-maps/one-line-first istanbul-maps/one-line-last",
-            "istanbul-maps/one-line-merged",
-            "lines",
-            "Branches and functions",
-        ),
-    ],
-)
-def test_lcov_of_shards_is_joined_where_the_files_prove_what_is_the_same(
-    shards: str, merged: str, joined: str, lost: str
-) -> None:
-    """Lines are joined by their number; the rest only where it is surely the same."""
-    together = _read(*(f"{case}/lcov.info" for case in shards.split()))
-    native = _figures(_read(f"{merged}/lcov.info"))
-    assert_that(together.state).is_equal_to(sample.STATE.MEASURED)
-    assert_that(_figures(together)).is_equal_to(
-        {name: native[name] for name in joined.split()}
-    )
-    assert_that(together.reason).is_equal_to(
-        f"{lost} cannot be joined across 2 lcov files and are not judged: the "
-        f"files do not say which of them is the same in both. {NATIVE}"
-    )
-    for metric in (BRANCHES, FUNCTIONS):
-        verdict = together.judged({metric: "0.01"}).thresholds[0].verdict
-        named = metric.value in joined.split()
-        assert_that(verdict).is_equal_to(MET if named else NOT_MEASURED)
-
-
-def test_lcov_of_coverage_py_names_its_branches_in_words_and_is_joined() -> None:
-    """ "jump to line 7" is the same branch in every file of coverage.py."""
-    cases = ("arm-one", "arm-two")
-    together = _read(*(f"coverage-py/{case}/coverage.lcov" for case in cases))
-    assert_that(together.reason).is_none()
-    assert_that(_figures(together)).is_equal_to(
-        _figures(_read("coverage-py/arms-combined/coverage.lcov"))
-    )
-
-
 def test_one_lcov_file_says_what_its_tool_states() -> None:
     """Istanbul's own merge and coverage.py's exempted branch are read as written."""
     merged = _read("istanbul-maps/one-line-merged/lcov.info")
@@ -136,8 +79,10 @@ def test_one_lcov_file_says_what_its_tool_states() -> None:
         {"lines": (6, 7), "branches": (2, 2), "functions": (1, 2)}
     )
     twice = _read(*["coverage-py/no-branch/coverage.lcov"] * 2)
-    assert_that(_figures(twice)).is_equal_to({"lines": (6, 7), "functions": (1, 2)})
-    assert_that(twice.reason).starts_with("Branches cannot be joined across 2 lcov")
+    assert_that(_figures(twice)).is_equal_to({"lines": (6, 7)})
+    assert_that(twice.reason).is_equal_to(
+        sample.left_out("Branches and functions", "lcov")
+    )
 
 
 def test_cobertura_of_shards_joins_its_lines_and_does_not_judge_its_branches() -> None:
@@ -145,11 +90,7 @@ def test_cobertura_of_shards_joins_its_lines_and_does_not_judge_its_branches() -
     cases = ("arm-one", "arm-two")
     together = _read(*(f"coverage-py/{case}/coverage.xml" for case in cases))
     assert_that(_figures(together)).is_equal_to({"lines": (4, 4)})
-    assert_that(together.reason).is_equal_to(
-        "Branches cannot be joined across 2 cobertura files and are not judged: "
-        "the files do not say which of them is the same in both. Merge the tool's "
-        "own data and hand in one report."
-    )
+    assert_that(together.reason).is_equal_to(sample.left_out("Branches", "cobertura"))
     verdict = together.judged({BRANCHES: "50.00"}).thresholds[0].verdict
     assert_that(verdict).is_equal_to(NOT_MEASURED)
 
@@ -184,7 +125,9 @@ def test_a_source_folder_and_a_name_are_one_place_below_the_workspace(
 ) -> None:
     """Two real reports of one util.py each, below the folders a tool could name."""
     files = [_in_folder("package-alpha", one), _in_folder("package-beta", two)]
-    together = sample.coverage_read.read(files, root=root)
+    together = sample.coverage_read.read(
+        [(name, sample.sent(raw, root)) for name, raw in files]
+    )
     assert_that(together.reason).is_none()
     assert_that(_figures(together)).is_equal_to({"lines": lines})
 
@@ -203,7 +146,9 @@ def test_a_file_outside_the_workspace_is_refused_and_never_named(
 ) -> None:
     """Two runners name a file outside in two ways: no sum, and no folder in words."""
     files = [_in_folder("package-alpha", one), _in_folder("package-beta", two)]
-    together = sample.coverage_read.read(files, root=root)
+    together = sample.coverage_read.read(
+        [(name, sample.sent(raw, root)) for name, raw in files]
+    )
     assert_that(together.metrics).is_none()
     assert_that(together.reason).contains("outside the workspace")
     for folder in (one, two, "pkg", "runner", "app"):
@@ -296,7 +241,11 @@ def test_a_path_has_one_place_below_the_workspace_or_none(
     path: str, workspaces: list[str], place: str | None
 ) -> None:
     """Roots, drives and shares; the text of a name is kept as it is."""
-    assert_that(paths.place(path, workspaces)).is_equal_to(place)
+    written = paths.written(path, workspaces)
+    assert_that(paths.place(written)).is_equal_to(place)
+    assert_that(paths.written(written, ["/joins/here"])).is_equal_to(written)
+    if place is None:
+        assert_that(written).is_equal_to(path)
 
 
 def test_what_a_tool_does_not_measure_is_not_judged_as_none() -> None:
@@ -309,3 +258,38 @@ def test_what_a_tool_does_not_measure_is_not_judged_as_none() -> None:
     assert_that(istanbul.none_of(BRANCHES)).is_true()
     verdict = istanbul.judged({BRANCHES: "100.00"}).thresholds[0].verdict
     assert_that(verdict).is_equal_to(MET)
+
+
+@pytest.mark.parametrize(
+    ("shards", "merged"),
+    [
+        # V8 numbers its branches anew in each run: the same number, another arm.
+        ("c8/yes c8/no", "c8/merged-yes-no"),
+        ("c8/yes c8/none", "c8/merged-yes-none"),
+        # Istanbul numbers what it instruments, on one line or on several.
+        (
+            "istanbul-maps/first-left-out istanbul-maps/last-left-out",
+            "istanbul-maps/merged",
+        ),
+        (
+            "istanbul-maps/one-line-first istanbul-maps/one-line-last",
+            "istanbul-maps/one-line-merged",
+        ),
+        # coverage.py names a branch in words; the rule is the same for all.
+        ("coverage-py/arm-one coverage-py/arm-two", "coverage-py/arms-combined"),
+    ],
+)
+def test_no_function_of_lcov_is_judged_across_files(shards: str, merged: str) -> None:
+    """One function per line or one name proves nothing: the lines are joined."""
+    name = "coverage.lcov" if "coverage-py" in merged else "lcov.info"
+    files = [_raw(f"{case}/{name}") for case in shards.split()]
+    together = sample.coverage_read.read(files)
+    native = sample.coverage_read.read([_raw(f"{merged}/{name}")])
+    assert_that(_figures(together)).is_equal_to({"lines": _figures(native)["lines"]})
+    assert_that(together.reason).is_equal_to(
+        sample.left_out("Branches and functions", "lcov")
+    )
+    assert_that(together.reason).contains("itself: c8 report on the raw V8 files")
+    for metric in (BRANCHES, FUNCTIONS):
+        verdict = together.judged({metric: "90.00"}).thresholds[0].verdict
+        assert_that(verdict).is_equal_to(NOT_MEASURED)

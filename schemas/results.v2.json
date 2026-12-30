@@ -216,6 +216,14 @@
           "description": "The caller's coverage-on-empty, where there is one",
           "$ref": "#/$defs/OnEmpty"
         },
+        "left_out": {
+          "description": "Metrics the files hold that several files could not join; none has a figure, and a threshold on one is not measured",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "$ref": "#/$defs/MetricName"
+          }
+        },
         "thresholds": {
           "description": "Judged thresholds",
           "type": "array",

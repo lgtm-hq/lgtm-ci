@@ -106,6 +106,14 @@ class Coverage:
     on_empty: Annotated[
         OnEmpty | None, Say("The caller's coverage-on-empty, where there is one")
     ] = None
+    left_out: Annotated[
+        tuple[MetricName, ...],
+        Say(
+            "Metrics the files hold that several files could not join; none "
+            "has a figure, and a threshold on one is not measured",
+            items=len(MetricName),
+        ),
+    ] = ()
     thresholds: Annotated[
         tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
     ] = ()
@@ -132,6 +140,10 @@ class Coverage:
         )
         explained = (CoverageState.MISSING, CoverageState.UNREADABLE)
         refuse(state in explained and not self.reason, f"{state} needs a reason")
+        refuse(
+            any(self.figure(name) for name in self.left_out),
+            "a metric that is left out has no figure",
+        )
         names = [threshold.metric for threshold in self.thresholds]
         refuse(len(set(names)) < len(names), "two thresholds for one metric")
         for threshold in self.thresholds:

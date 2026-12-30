@@ -291,27 +291,24 @@ def test_shards_of_an_older_coverage_py_join_lines_and_say_the_way_out() -> None
     twice = sample.shards(old, old)
     assert_that(sample.figures(twice)).is_equal_to({"lines": (1, 2, None)})
     assert_that(twice.reason).is_equal_to(
-        "Branches cannot be joined across 2 coverage.py files and are not judged: "
-        "the files do not say which of them is the same in both. Merge the tool's "
-        "own data and hand in one report."
+        sample.left_out("Branches and the combined figure", "coverage.py")
     )
 
 
-def test_shards_that_do_not_measure_the_same_are_refused() -> None:
-    """Lines with branches and lines without them give no figure of both."""
+def test_shards_that_do_not_measure_the_same_join_what_all_measure() -> None:
+    """Lines with branches and lines without them: the lines of both, and no more."""
     with_branches = coverage_py(
         True, {"a.py": NINE}, covered_branches=1, num_branches=4, **OLD
     )
     without = coverage_py(False, HALF, **SMALL)
     mixed = sample.shards(with_branches, without)
-    assert_that(mixed.metrics).is_none()
+    assert_that(set(sample.figures(mixed))).is_equal_to({"lines"})
     assert_that(mixed.reason).is_equal_to(
-        "2 files: 2 coverage.py files cannot be merged: they do not measure the "
-        "same. One measures lines, another lines, branches, lines and branches"
+        sample.left_out("Branches and the combined figure", "coverage.py")
     )
 
 
-def test_shards_whose_maps_of_istanbul_differ_are_refused() -> None:
+def test_shards_whose_maps_of_istanbul_differ_do_not_join_that_metric() -> None:
     """Branch 0 has its second arm on another line: it is not the same branch."""
     arms = [[{"start": {"line": 1}}, {"start": {"line": line}}] for line in (2, 3)]
     parts = [
@@ -323,12 +320,17 @@ def test_shards_whose_maps_of_istanbul_differ_are_refused() -> None:
     )
     apart = sample.shards(*parts)
     assert_that(apart.metrics).is_none()
-    assert_that(apart.reason).is_equal_to(
-        "2 files: 2 istanbul files cannot be merged: a.js: the files number its "
-        "statements, functions and branches differently, so their counts do not "
-        "add up. Instrument every shard alike, or merge them with Istanbul's own "
-        "tools and hand in one report."
+    assert_that(apart.reason).is_equal_to(sample.nothing_joins("branches", "istanbul"))
+    line = {"s": {"0": 1}, "statementMap": {"0": {"start": {"line": 1}}}}
+    stated = [
+        final({**line, "b": {"0": [1, 0]}, "branchMap": {"0": {"locations": places}}})
+        for places in arms
+    ]
+    kept = sample.shards(*stated)
+    assert_that(sample.figures(kept)).is_equal_to(
+        {"lines": (1, 1, None), "statements": (1, 1, None)}
     )
+    assert_that(kept.reason).is_equal_to(sample.left_out("Branches", "istanbul"))
 
 
 def test_shards_of_istanbul_are_merged_by_path_below_the_root() -> None:

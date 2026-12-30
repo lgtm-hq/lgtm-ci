@@ -76,7 +76,7 @@ def _none(name: MetricName, threshold: Threshold) -> dict[str, Safe]:
     return {
         "metric": bold(Safe(name.value.capitalize())),
         "covered": Safe(f"no {name.value} in this code"),
-        "threshold": Safe(f"{said} ({threshold.minimum}%)"),
+        "threshold": Safe(f"{said} ({figures.limit(threshold.minimum)})"),
     }
 
 
@@ -95,5 +95,5 @@ def _row(
     if metric.total is not None:
         row["covered"] = Safe(f"{metric.covered} / {metric.total}")
     if threshold:
-        row["threshold"] = Safe(f"{said} ({threshold.minimum}%)")
+        row["threshold"] = Safe(f"{said} ({figures.limit(threshold.minimum)})")
     return row

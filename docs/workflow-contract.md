@@ -222,6 +222,8 @@ steps:
 
 ### [Coverage files](contract/results-v2-readers.md#coverage-files)
 
+### [What is shown, and what a threshold gives](contract/results-v2-readers.md#what-is-shown-and-what-a-threshold-gives)
+
 ### [What a coverage file says twice](contract/results-v2-readers.md#what-a-coverage-file-says-twice)
 
 ### [Where a real tool counts differently](contract/results-v2-readers.md#where-a-real-tool-counts-differently)

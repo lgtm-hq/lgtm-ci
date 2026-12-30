@@ -7,8 +7,7 @@ the units. ``LF``/``LH``, ``BRF``/``BRH`` and ``FNF``/``FNH`` are the record's
 own counts of them:
 
 - with units, the counts must fit them, else the file contradicts itself;
-- without units (bun writes ``FNF`` and ``FNH`` only) the counts are the figure,
-  and files of several shards cannot be merged for that metric.
+- without units (bun writes ``FNF`` and ``FNH`` only) the counts are the figure.
 
 The same source file in two records is one file, as ``lcov`` itself reads it:
 its units are merged. Counts cannot be merged, so a source file whose metric is
@@ -20,8 +19,10 @@ llvm-cov may count beyond the lines it names, is in ``coverage_lcov_functions``.
 Where ``LF`` and ``LH`` are larger for that reason, the lines named are the
 figure.
 
-How often a line ran may be a very large number; only whether it ran matters.
-LCOV has no statements. Lines it does not know (``TN``, ``VER``) are passed over.
+The name of a source file is all that follows ``SF:`` up to the end of the
+line: a space is part of a name. How often a line ran may be a very large
+number; only whether it ran matters. LCOV has no statements. Lines it does not
+know (``TN``, ``VER``) are passed over.
 """
 
 from __future__ import annotations
@@ -52,11 +53,13 @@ SUMS = {
 
 
 DATA, END = ("DA", "BRDA", "FN", "FNDA", "FNL", "FNA"), "end_of_record"
-#: A branch named in words, as "jump to line 7", is the same in every file.
+#: coverage.py names a branch in words, as "jump to line 7".
 _WORDS = re.compile(r"[A-Za-z]{2}")
 #: Source file and metric: what its one counting record says, or None when
 #: records name the units.
 Once = dict[tuple[str, MetricName], "tuple[int, int] | None"]
+#: How the functions of each source file are counted: by line or by name.
+Ways = dict[str, str]
 
 
 @dataclass
@@ -123,15 +126,16 @@ class _Record:
         self._room(key not in units)
         units[key] = min(units.get(key, 0) + ran, MAX_COUNT)
 
-    def close(self, once: Once) -> None:
+    def close(self, once: Once, ways: Ways) -> None:
         """Check the record's counts against its units and hand both on.
 
         Args:
             once: What earlier records gave for each source file and metric. A
                 source file whose metric is only counted counts once.
+            ways: How earlier records count the functions of each source file.
         """
         source = shown(self.source)
-        self._functions()
+        self._functions(ways)
         for metric, (hit, found) in self.sums.items():
             if hit is None or found is None:
                 raise Unreadable(f"{source}: half a count of {metric}")
@@ -151,24 +155,25 @@ class _Record:
                 )
             if units is None and found:
                 self._once(once, metric, (hit, found))
-        if self.numbered and BRANCHES in self.units:
-            self.held.named.unproven.add(BRANCHES)
         for metric, units in self.units.items():
             self._once(once, metric, None)
             for key, ran in units.items():
                 self.held.hit(metric, (self.source, *key), ran)
 
-    def _functions(self) -> None:
+    def _functions(self, ways: Ways) -> None:
         """Count the functions as the record does, and its lines as llvm-cov may."""
         named = self.functions.named()
         said = [part for part in self.sums.get(FUNCTIONS, []) if part is not None]
         if named:
             way, units = self.functions.counted(named, said if len(said) == 2 else None)
+            if units is not None and ways.setdefault(self.source, way) != way:
+                raise Unreadable(
+                    f"{shown(self.source)}: its functions are named by "
+                    f"{ways[self.source]} here and by {way} there, so they cannot "
+                    "be counted together"
+                )
             if units is not None:
                 self.units[FUNCTIONS] = units
-                self.held.way(FUNCTIONS, self.source, way)
-                if not self.functions.proven(way, named):
-                    self.held.named.unproven.add(FUNCTIONS)
         counts, lines = self.sums.get(LINES), self.units.get(LINES)
         if len(said) != 2 or lines is None or counts is None or None in counts:
             return
@@ -202,18 +207,19 @@ def read(raw: bytes) -> Held:
         The lines, branches and functions it names.
     """
     held, record, records = Held(), None, 0
-    once: Once = {}
-    for number, line in enumerate(xml.decode_strict(raw).splitlines(), start=1):
+    known: tuple[Once, Ways] = ({}, {})
+    for number, line in enumerate(xml.decode_strict(raw).split("\n"), start=1):
         tag, _, rest = line.strip().partition(":")
         try:
             if tag == "SF":
                 if record is not None:
                     raise Unreadable("a record starts inside another one")
-                record, records = _Record(source=rest.strip(), held=held), records + 1
+                record = _Record(line.removesuffix("\r").partition(":")[2], held)
+                records += 1
             elif record is None and (tag in DATA or tag in SUMS or tag == END):
                 raise Unreadable(f"{tag} stands outside every record")
             elif tag == END and record is not None:
-                record.close(once)
+                record.close(*known)
                 record = None
             elif record is not None:
                 record.take(tag, rest)
@@ -224,7 +230,9 @@ def read(raw: bytes) -> Held:
     if not records:
         raise Unreadable("no record of a source file (SF:)")
     for metric in (LINES, BRANCHES, FUNCTIONS):
-        counts = [pair for (_, name), pair in once.items() if name is metric and pair]
+        counts = [
+            pair for (_, name), pair in known[0].items() if name is metric and pair
+        ]
         if counts:
             own = held.count(metric)
             held.units.pop(metric, None)

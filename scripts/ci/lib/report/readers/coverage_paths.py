@@ -3,126 +3,120 @@
 
 A report names a source file by a path, some below a source folder of their own.
 Two reports mean the same file exactly when both paths lead to the same place
-below the workspace, so every path becomes that place here, and nowhere else:
+below the workspace. Where that is, is decided once, on the worker that wrote
+the report: it knows its workspace and whether a backslash separates folders
+there. ``written`` gives what the worker writes instead of each path:
 
-- the text is kept as it is written: ``src`` and ``src `` are two folders;
-- a path starts at a root (``/``), at a drive (``C:\\``) or at a share of a
-  network (``\\\\host\\share``), or it starts nowhere and is then a path below the
-  workspace. The workspace itself is a folder like any below it;
-- a path that starts somewhere else than in the workspace has no place. It is
-  never printed: a reason names no folder of a runner.
+- a path into the workspace becomes the path from the workspace, with ``/``
+  between folders;
+- every other path stays one that visibly leads elsewhere: it starts at a root
+  (``/``), at a drive (``C:\\``) or at a share of a network
+  (``\\\\host\\share``), or it climbs out with ``..``.
 
-The worker that wrote a report knows its workspace, so it places the paths
-before the report leaves it (``relocated`` in ``coverage_relocate.py``).
+Whoever joins the reports later only reads that (``place``) and compares with
+no folder of its own. The text of a name is kept: ``src`` and ``src `` are two
+folders. A path that leads elsewhere is never printed.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 
-#: What gives a path its place, or None.
-Placed = Callable[[str], "str | None"]
 #: A share of a network: two separators, a host and a share.
 _SHARE = re.compile(r"[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)")
 _DRIVE = re.compile(r"([A-Za-z]):(?=[\\/]|$)")
+_EITHER = re.compile(r"[\\/]")
 
 
-@dataclass(frozen=True)
-class _Path:
-    """A path in parts: where it starts, and the folders down to its end."""
-
-    #: Empty for a path that starts nowhere, else the root, drive or share.
-    start: str
-    parts: tuple[str, ...]
-
-
-def _parts(rest: str, windows: bool) -> list[str]:
-    """Return the names of a path; only Windows knows two separators."""
-    return re.split(r"[\\/]", rest) if windows else rest.split("/")
-
-
-def _parsed(text: str, windows: bool = False) -> _Path | None:
-    """Return a path in parts, or None when it climbs above where it starts.
+def _parsed(text: str, windows: bool = False) -> tuple[str, tuple[str, ...]]:
+    """Return where a path starts, and its names with ``..`` taken away.
 
     Args:
         text: The path as a report writes it.
         windows: Whether a path that starts nowhere is one of Windows, where a
             backslash separates folders too.
+
+    Returns:
+        The root, drive or share, or an empty text for a path that starts
+        nowhere, and the names from there on. Only what climbs out of a path
+        that starts nowhere is left of ``..``, in front.
     """
     share, drive = _SHARE.match(text), _DRIVE.match(text)
     if share:
         start = f"//{share.group(1).casefold()}/{share.group(2).casefold()}"
-        names = _parts(text[share.end() :], True)
+        rest, windows = text[share.end() :], True
     elif drive:
-        start, names = f"{drive.group(1).upper()}:", _parts(text[2:], True)
-    elif text.startswith("/"):
-        start, names = "/", _parts(text, False)
+        start, rest, windows = f"{drive.group(1).upper()}:", text[2:], True
     else:
-        start, names = "", _parts(text, windows)
+        start, rest = ("/" if text.startswith("/") else ""), text
     kept: list[str] = []
-    for name in names:
-        if name == "..":
-            if not kept:
-                return None
+    for name in _EITHER.split(rest) if windows else rest.split("/"):
+        if name == ".." and kept and kept[-1] != "..":
             kept.pop()
-        elif name not in ("", "."):
+        elif name == ".." and not start or name not in ("", ".", ".."):
             kept.append(name)
-    return _Path(start, tuple(kept))
-
-
-def anchored(path: str) -> bool:
-    """Tell whether a path starts at a root, a drive or a share."""
-    found = _parsed(path)
-    return found is not None and bool(found.start)
+    return start, tuple(kept)
 
 
 def shown(path: str) -> str:
     """Return how a reason names a source file: never by a folder of a runner.
 
-    A path that starts at a root, a drive or a share is named by its last part.
+    A path that leads elsewhere than into the workspace is named by its last part.
     """
-    found = _parsed(path)
-    if found is None or not found.start:
+    if place(path) is not None:
         return path[:80]
-    return (found.parts[-1] if found.parts else "a source file")[:80]
+    names = [name for name in _parsed(path, True)[1] if name != ".."]
+    return (names[-1] if names else "a source file")[:80]
 
 
 def below(folder: str, name: str) -> str:
     """Return the path of a file that a report names below one of its folders.
 
-    A name that starts at a root, a drive or a share is below no folder.
+    A name that starts at a root, a drive or a share is below no folder. Any
+    other is read from the folder, ``..`` included: ``../util.js`` below
+    ``a/tests`` is ``a/util.js``.
     """
-    named = _parsed(name)
-    if not folder or named is None or named.start:
+    if not folder or _parsed(name)[0]:
         return name
-    windows = (_parsed(folder) or _Path("", ())).start not in ("", "/")
+    windows = _parsed(folder)[0] not in ("", "/")
     if folder.endswith(("/", "\\") if windows else "/"):
         return folder + name
     return folder + ("\\" if windows else "/") + name
 
 
-def place(path: str, workspaces: Sequence[str]) -> str | None:
-    """Return where a path leads below the workspace, or None when it leads out.
-
-    Args:
-        path: The path of a source file, as a report writes it.
-        workspaces: The workspace in every form its runner names it. Without
-            one, only a path that starts nowhere has a place.
+def place(path: str) -> str | None:
+    """Return where a path that a worker wrote leads below the workspace.
 
     Returns:
-        The place with ``/`` between folders, ``.`` for the workspace itself.
+        The place with ``/`` between folders, ``.`` for the workspace itself,
+        or None for a path that leads elsewhere.
     """
-    roots = [root for root in map(_parsed, workspaces) if root is not None]
-    windows = any(root.start not in ("", "/") for root in roots)
-    found = _parsed(path, windows)
-    if found is None:
+    start, names = _parsed(path)
+    if start or names[:1] == ("..",):
         return None
-    if not found.start:
-        return "/".join(found.parts) or "."
-    for root in roots:
-        depth = len(root.parts)
-        if root.start == found.start and found.parts[:depth] == root.parts:
-            return "/".join(found.parts[depth:]) or "."
-    return None
+    return "/".join(names) or "."
+
+
+def written(path: str, workspaces: Sequence[str]) -> str:
+    """Return what a worker writes instead of a path of one of its reports.
+
+    Args:
+        path: The path as the tool wrote it.
+        workspaces: The workspace in every form its runner names it.
+
+    Returns:
+        The path from the workspace where it starts in it. A path that starts
+        nowhere keeps its names, with ``/`` between them: what it is read from,
+        a source folder or the workspace, stands beside it. A path that starts
+        elsewhere stays as it is.
+    """
+    roots = [_parsed(root) for root in workspaces]
+    windows = any(start not in ("", "/") for start, _ in roots)
+    start, names = _parsed(path, windows)
+    if not start:
+        return "/".join(_EITHER.split(path)) if windows else path
+    for root, folders in roots:
+        if root == start and names[: len(folders)] == folders:
+            return "/".join(names[len(folders) :]) or "."
+    return path

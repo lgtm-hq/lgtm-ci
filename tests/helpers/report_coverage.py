@@ -11,9 +11,33 @@ from assertpy import assert_that
 
 declare = report_build.declare
 coverage_read: Any = import_module("report.readers.coverage_read")
+relocate: Any = import_module("report.readers.coverage_relocate")
+join: Any = import_module("report.readers.coverage_join")
 STATE = declare.CoverageState
 #: Covered, total and the tool's own percentage, by metric.
 Figures = dict[str, tuple[Any, Any, Any]]
+
+
+def advice(form: str) -> str:
+    """Return what a person can do when files of a format cannot be joined."""
+    said: str = join.ADVICE.get(form, join.OWN_DATA)
+    return said
+
+
+def left_out(what: str, form: str, count: int = 2) -> str:
+    """Return what a report says about metrics that several files cannot join."""
+    return (
+        f"{what} of {count} {form} files are left out and not judged: nothing in "
+        f"the files says which of them is the same in two files. {advice(form)}"
+    )
+
+
+def nothing_joins(what: str, form: str, count: int = 2) -> str:
+    """Return why files are refused together of which no metric can be joined."""
+    return (
+        f"{count} files: {count} {form} files cannot be merged: nothing in the "
+        f"files says which of their {what} is the same in two files. {advice(form)}"
+    )
 
 
 def lines(*written: str) -> str:
@@ -26,10 +50,19 @@ def read(text: str, form: Any = None) -> Any:
     return coverage_read.read([("made-up", text.encode())], form)
 
 
+def sent(raw: bytes, root: str | None) -> bytes:
+    """Return a file as the worker sends it whose workspace is ``root``."""
+    placed: bytes = relocate.relocated(raw, [root] if root else [])
+    return placed
+
+
 def shards(*texts: str, root: str | None = None) -> Any:
-    """Read made-up files as the shards of one run."""
-    files = [(f"shard-{index}", text.encode()) for index, text in enumerate(texts, 1)]
-    return coverage_read.read(files, root=root)
+    """Read made-up files as the shards of one run, sent from the workspace ``root``."""
+    files = [
+        (f"shard-{index}", sent(text.encode(), root))
+        for index, text in enumerate(texts, 1)
+    ]
+    return coverage_read.read(files)
 
 
 def figures(coverage: Any) -> Figures:

@@ -11,8 +11,8 @@ there, as its ``getLineCoverage`` has it: a line on which a statement starts,
 covered when one of these statements ran.
 
 The hits are numbered, and only the maps of the same file say what a number
-stands for. Shards are merged number by number, so the maps of a source file
-must be the same in every shard; else the shards are refused together.
+stands for. Shards are joined number by number, so a metric is joined only
+where its map of a source file is the same in every shard.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ LINES, BRANCHES, FUNCTIONS, STATEMENTS = FOUR = (
 )
 #: The hits of a full report, and the map that names the same things.
 MAPS = {"s": "statementMap", "f": "fnMap", "b": "branchMap"}
+#: The hits each metric is counted from: a line is where a statement starts.
+MAPPED = {LINES: "s", STATEMENTS: "s", FUNCTIONS: "f", BRANCHES: "b"}
 
 
 def is_summary(data: dict[str, Any]) -> bool:
@@ -111,7 +113,9 @@ def final(data: dict[str, Any]) -> Held:
             if maps[hit].keys() != hits[hit].keys():
                 why = f"{shown(path)}: {mapped} and {hit} do not name the same"
                 raise Unreadable(why)
-        held.named.numbered[path] = _digest(maps)
+        held.named.maps.update(
+            {(path, metric): _digest(maps[hit]) for metric, hit in MAPPED.items()}
+        )
         if entry.get("all") is True:  # c8 --all: listed, and never loaded
             held.named.standing_in.add(path)
         for name, ran in hits["s"].items():
@@ -136,9 +140,9 @@ def final(data: dict[str, Any]) -> Held:
     return held
 
 
-def _digest(maps: dict[str, Any]) -> str:
-    """Return the maps of one file in short: where each counter is in the source."""
-    written = json.dumps(maps, sort_keys=True, separators=(",", ":"), default=str)
+def _digest(mapped: dict[str, Any]) -> str:
+    """Return one map of a file in short: where each counter is in the source."""
+    written = json.dumps(mapped, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(written.encode("utf-8")).hexdigest()
 
 

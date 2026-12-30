@@ -254,7 +254,10 @@ def _limit(view: View) -> list[tuple[str, Safe]]:
     return [
         (
             "📏 **Threshold that counted**",
-            Safe(f"the one for lines, in place of the general one of {one}%"),
+            Safe(
+                "the one for lines, in place of the general one of "
+                f"{figures.limit(one)}"
+            ),
         )
         for one in sorted(filter(None, replaced))
     ]
