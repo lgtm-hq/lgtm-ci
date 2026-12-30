@@ -44,7 +44,6 @@ class GitHub:
     files: Any = field(default_factory=lambda: [{"filename": "README.md"}])
     runs: dict[str, dict[int, str]] = field(default_factory=dict)
     jobs: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
-    updated: str = CREATED
 
     def __call__(self, url: str) -> Any:
         """Answer an API path; an unknown one is a KeyError."""
@@ -79,7 +78,7 @@ class GitHub:
         return {
             "pulls/42": {
                 "state": self.state,
-                "updated_at": self.updated,
+                "updated_at": CREATED,
                 "changed_files": len(self.files or []),
                 "head": {"sha": self.head, "ref": self.ref},
                 "base": {"sha": BASE},
@@ -615,11 +614,13 @@ def test_a_state_from_before_the_event_decides_nothing(
     """A reopened pull request that still reads as closed must not skip (#2148)."""
     waits: list[float] = []
     monkeypatch.setattr("time.sleep", waits.append)
-    old = GitHub(state="closed", files=WATCHED, updated="2026-01-01T00:00:00Z")
 
     def api(url: str) -> Any:
         """Answer with the state before the reopening for a while."""
-        return (GitHub(files=WATCHED) if len(waits) >= fresh_after else old)(url)
+        response = GitHub(files=WATCHED)(url)
+        if len(waits) < fresh_after and "state" in response:
+            response |= {"state": "closed", "updated_at": BEFORE}
+        return response
 
     if fresh_after < mode.STALE_POLLS:
         assert_that(mode.decide(api, env(EVENT_ACTION="reopened"))[0]).is_equal_to(

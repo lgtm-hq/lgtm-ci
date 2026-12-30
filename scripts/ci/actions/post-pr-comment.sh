@@ -298,7 +298,7 @@ POSTER_ID=""
 OWN_COMMENTS_JSON="[]"
 
 # One display line for a warning: control characters become spaces, so the
-# text cannot start a workflow command on a line of its own; at most 200
+# text cannot start a workflow command on a line of its own; at most 303
 # characters.
 one_line() {
 	local text="$1"
