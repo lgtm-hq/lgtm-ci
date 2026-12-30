@@ -425,6 +425,8 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       # lgtm-ci-overlay:matrix-count-output:begin
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       # lgtm-ci-overlay:matrix-count-output:end
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
 
@@ -1518,6 +1520,7 @@ jobs:
             schemas/
             scripts/ci/
       - name: Setup Node.js
+        id: node-setup
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -1640,6 +1643,7 @@ jobs:
           # yamllint disable-line rule:line-length
           key: bun-${{ runner.os }}-${{ matrix.node-version }}-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
       - name: Install dependencies
+        id: deps
         shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
@@ -1672,6 +1676,7 @@ jobs:
           path: ${{ steps.pm-cache.outputs.path }}
           key: ${{ steps.pm-cache.outputs.key }}
       - name: Run pre-test command
+        id: pre-test
         if: inputs.pre-test-command != ''
         shell: bash
         env:
@@ -1695,6 +1700,7 @@ jobs:
           # from artifact-prefix, never from overwrite (#728/#752).
           overwrite: true
       - name: Setup vitest
+        id: vitest-setup
         shell: bash
         env:
           STEP: setup
@@ -1702,6 +1708,14 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run vitest
         id: run
         shell: bash
@@ -1866,6 +1880,7 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage.sh
       - name: Upload coverage report
+        id: upload-coverage
         if: always() && inputs.upload-coverage && inputs.coverage
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1880,6 +1895,71 @@ jobs:
           # so no continue-on-error — overwrite only, for a rerun of this same
           # call's leg. Isolation between calls comes from artifact-prefix,
           # never from overwrite (#728/#752).
+          overwrite: true
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          MATRIX_KEY: node-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.node-version }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_RUNNER: run-vitest
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: vitest
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: jest-json
+          TESTS_FILES: ${{ inputs.working-directory }}/vitest-results.json
+          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Run pre-test command | ${{ steps.pre-test.outcome }}
+            before-tests | Setup vitest | ${{ steps.vitest-setup.outcome }}
+            tests | Run vitest | ${{ steps.run.outcome }}
+            after-tests | Run post-test command | ${{ steps.post-test.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: ${{ inputs.working-directory }}/${{ inputs.coverage-summary-file }}
+          COVERAGE_FORMAT: istanbul
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
+          ARTIFACTS: >-
+            coverage | ${{ inputs.artifact-prefix }}-coverage-${{ matrix.node-version }}
+            | ${{ steps.upload-coverage.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a prefix.
+          name: ${{ inputs.artifact-prefix }}-report-${{ needs.prepare.outputs.call-id }}-${{ matrix.node-version }}
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
           overwrite: true
       # lgtm-ci-overlay:coverage-report-steps:end
       - name: Evaluate pages coverage upload gate
@@ -3331,6 +3411,14 @@ jobs:
       coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
       coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
       coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
+      # Preview of the new report (#2123); read only with the variable set.
+      # Without a matrix, when preparing it failed, there is no job to report.
+      report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
+      report-call-id: ${{ needs.prepare.outputs.call-id }}
+      report-tool: vitest
+      report-matrix-key: node-version
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
+      report-job-result: ${{ needs.test-vitest.result }}
       # lgtm-ci-overlay:summary-results-inputs:end
       # The producer's own result (#1787), in order: a failed or cancelled
       # prepare job; a failed test job, ahead of a cancelled or skipped

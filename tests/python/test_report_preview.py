@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,66 @@ import pytest
 import report_run
 from assertpy import assert_that
 
-PYTHON = "reusable-test-python.yml"
+PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
-JOBS = ((PYTHON, "test"), (publisher.PUBLISHER, "publish-test-summary"))
+RUNNERS = {
+    PYTHON: "test",
+    NODE: "test-vitest",
+    "reusable-test-node-run.yml": "test-vitest",
+}
+JOBS = (*RUNNERS.items(), (publisher.PUBLISHER, "publish-test-summary"))
 OURS = ("results_report.py", "-report-")
-MATRIX = json.dumps({"include": [{"python-version": "3.13"}]})
 CASE = report_run.samples.RUNNERS / "pytest" / "failed"
+
+
+@dataclass(frozen=True)
+class Language:
+    """How one workflow runs its tests, and a real run for it."""
+
+    workflow: str
+    key: str
+    version: str
+    prefix: str
+    case: Path
+    #: Where the workflow's tool leaves each file of the case.
+    files: dict[str, str]
+    #: What stands in the report of this run and nowhere in today's comment.
+    said: tuple[str, ...]
+
+    @property
+    def job(self) -> str:
+        """Return the job that runs the tests."""
+        return RUNNERS[self.workflow]
+
+    @property
+    def coverage(self) -> str:
+        """Return where the coverage lies."""
+        return [path for path in self.files.values() if "coverage" in path][0]
+
+
+LANGUAGES = {
+    "python": Language(
+        PYTHON,
+        "python-version",
+        "3.13",
+        "python",
+        CASE,
+        {"pytest-report.json": "pytest-results.json", "coverage.json": "coverage.json"},
+        ("test_add_wrong", "Lines and branches", "/job/99", "pytest · uv"),
+    ),
+    "node": Language(
+        NODE,
+        "node-version",
+        "22",
+        "node",
+        report_run.samples.RUNNERS / "vitest" / "failed",
+        {
+            "vitest-report.json": "vitest-results.json",
+            "coverage/coverage-summary.json": "coverage/coverage-summary.json",
+        },
+        ("adds wrongly", "Statements", "/job/99", "vitest · Node.js v22.21.0 · npm"),
+    ),
+}
 
 
 def _steps(name: str, job: str) -> list[dict[str, Any]]:
@@ -44,28 +99,37 @@ def _preview(name: str, job: str) -> list[dict[str, Any]]:
     ]
 
 
-def _context(variable: str | None = "true", **more: Any) -> dict[str, Any]:
+def _context(
+    variable: str | None = "true", language: str = "python", **more: Any
+) -> dict[str, Any]:
     """Return a finished test job of one version, as the expressions see it."""
-    found: dict[str, Any] = publisher.facade_context(PYTHON, {"inputs.coverage": True})
+    own = LANGUAGES[language]
+    found: dict[str, Any] = publisher.facade_context(
+        own.workflow, {"inputs.coverage": True}
+    )
+    matrix = json.dumps({"include": [{own.key: own.version}]})
     return found | {
         VARIABLE: variable,
         "job.check_run_id": 99.0,
         "job.status": "success",
         "job.workflow_sha": "abc",
-        "matrix.python-version": "3.13",
+        f"matrix.{own.key}": own.version,
+        f"inputs.{own.key}": own.version,
         "needs.prepare.outputs.call-id": "7",
-        "needs.prepare.outputs.matrix": MATRIX,
+        "needs.prepare.outputs.matrix": matrix,
         "needs.prepare.outputs.matrix-count": "1",
         "needs.prepare.outputs.package-manager": "uv",
         "needs.prepare.outputs.pipeline-skip": "false",
         "needs.prepare.result": "success",
-        "needs.test.result": "failure",
+        f"needs.{own.job}.result": "failure",
         "needs.aggregate.result": "failure",
+        "needs.aggregate-tests.result": "failure",
         "steps.egress.outcome": "success",
+        "steps.node-setup.outputs.node-version": "v22.21.0",
         "steps.tests-start.outputs.started-at": "1",
         "steps.run.outcome": "failure",
         "steps.run.outputs.exit-code": "1",
-        "steps.run.outputs.coverage-file": "coverage.json",
+        "steps.run.outputs.coverage-file": own.coverage,
         **more,
     }
 
@@ -88,10 +152,14 @@ def test_no_step_of_the_preview_runs_without_the_variable() -> None:
             assert_that(ran).described_as(f"{step['name']}, {variable}").is_false()
 
 
-def test_the_only_output_of_the_preview_is_empty_without_the_variable() -> None:
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_only_output_of_the_preview_is_empty_without_the_variable(
+    language: str,
+) -> None:
     """An empty output is not set, so the job has the outputs it had."""
+    name = LANGUAGES[language].workflow
     for variable, wanted in ((None, ""), ("false", ""), ("true", "99")):
-        outputs = publisher.job_outputs(PYTHON, "prepare", _context(variable))
+        outputs = publisher.job_outputs(name, "prepare", _context(variable, language))
         assert_that(outputs["needs.prepare.outputs.call-id"]).is_equal_to(wanted)
 
 
@@ -111,27 +179,28 @@ def test_a_mistake_in_the_preview_changes_no_result() -> None:
 
 def test_the_preview_needs_no_permission() -> None:
     """The jobs have the permissions they had."""
-    jobs = {job: publisher.load(name)["jobs"][job] for name, job in JOBS}
-    assert_that(jobs["test"]["permissions"]).is_equal_to({"contents": "read"})
-    assert_that(jobs["publish-test-summary"]["permissions"]).is_equal_to(
-        {"contents": "read", "pull-requests": "write"}
-    )
+    for name, job in JOBS:
+        wanted = {"contents": "read"}
+        if name == publisher.PUBLISHER:
+            wanted |= {"pull-requests": "write"}
+        found = publisher.load(name)["jobs"][job]["permissions"]
+        assert_that(found).described_as(name).is_equal_to(wanted)
 
 
-def _written(root: Path, context: dict[str, Any]) -> Path:
+def _written(root: Path, context: dict[str, Any], language: str = "python") -> Path:
     """Run the step that writes the record and return the file it uploads."""
-    checkout, temp = root / "job", root / "job-temp"
-    checkout.mkdir(parents=True)
-    temp.mkdir()
-    shutil.copy(CASE / "pytest-report.json", checkout / "pytest-results.json")
-    shutil.copy(CASE / "coverage.json", checkout / "coverage.json")
+    own, checkout, temp = LANGUAGES[language], root / "job", root / "job-temp"
+    temp.mkdir(parents=True)
+    for source, target in own.files.items():
+        (checkout / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(own.case / source, checkout / target)
     context = context | {"runner.temp": str(temp)}
-    step = publisher.step(PYTHON, "test", "Write test record")
+    step = publisher.step(own.workflow, own.job, "Write test record")
     if not publisher.admitted(step["if"], context):
         raise AssertionError("the step is skipped with the variable")
     env = {
-        k: publisher.string(publisher.render(v, context))
-        for k, v in step["env"].items()
+        key: publisher.string(publisher.render(value, context))
+        for key, value in step["env"].items()
     }
     script = report_run.ACTIONS / "results_report.py"
     done = subprocess.run(
@@ -144,23 +213,28 @@ def _written(root: Path, context: dict[str, Any]) -> Path:
         check=False,
     )
     assert_that(done.returncode).described_as(done.stdout).is_equal_to(0)
-    upload = publisher.step(PYTHON, "test", "Upload test record")
+    upload = publisher.step(own.workflow, own.job, "Upload test record")
     return Path(publisher.string(publisher.render(upload["with"]["path"], context)))
 
 
-def _published(root: Path, context: dict[str, Any]) -> tuple[publisher.Run, str]:
-    """Run the publisher after a test job; return what it did and its summary."""
-    root.mkdir()
-    record = _written(root, context | {VARIABLE: "true"})
-    today = root / "results.json"
-    name = publisher.upload_name(PYTHON, "test", "Upload test record", context)
-    artifacts = {
-        "python-results-3.13": {"results.json": today},
-        "python-coverage": {"coverage.json": CASE / "coverage.json"},
-        name: {"results.v2.json": record},
+def _artifacts(root: Path, own: Language) -> dict[str, dict[str, Path]]:
+    """Return what the test job uploads today."""
+    covered = next(key for key, path in own.files.items() if path == own.coverage)
+    return {
+        f"{own.prefix}-results-{own.version}": {"results.json": root / "results.json"},
+        f"{own.prefix}-coverage": {own.coverage: own.case / covered},
     }
-    context = context | {"inputs.python-version": "3.13"}
-    run = publisher.run_publisher(root / "publisher", PYTHON, context, artifacts)
+
+
+def _published(
+    root: Path, context: dict[str, Any], language: str = "python"
+) -> tuple[publisher.Run, str]:
+    """Run the publisher after a test job; return what it did and its summary."""
+    own = LANGUAGES[language]
+    record = _written(root, context | {VARIABLE: "true"}, language)
+    name = publisher.upload_name(own.workflow, own.job, "Upload test record", context)
+    artifacts = _artifacts(root, own) | {name: {"results.v2.json": record}}
+    run = publisher.run_publisher(root / "publisher", own.workflow, context, artifacts)
     if run is None:
         raise AssertionError("the publisher does not run")
     summary = root / "publisher" / "preview-summary.md"
@@ -172,10 +246,13 @@ def _dated(comment: str) -> str:
     return re.sub(r"\d{4}-\d\d-\d\d", "(date)", comment)
 
 
-def test_the_report_goes_to_the_summary_and_the_comment_stays(tmp_path: Path) -> None:
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_report_goes_to_the_summary_and_the_comment_stays(
+    tmp_path: Path, language: str
+) -> None:
     """With the variable there is one comment, today's, and a marked preview."""
-    before, nothing = _published(tmp_path / "off", _context(None))
-    after, summary = _published(tmp_path / "on", _context("true"))
+    before, nothing = _published(tmp_path / "off", _context(None, language), language)
+    after, summary = _published(tmp_path / "on", _context("true", language), language)
     assert_that(nothing).is_empty()
     assert_that(_dated(after.comment)).is_not_empty().is_equal_to(
         _dated(before.comment)
@@ -185,31 +262,58 @@ def test_the_report_goes_to_the_summary_and_the_comment_stays(tmp_path: Path) ->
     )
     first, _, report = summary.partition("\n\n")
     assert_that(first).starts_with("**Preview of the new test report")
-    assert_that(report).starts_with("## 🧪").contains("1 test failed", "test_add_wrong")
-    assert_that(report).contains("Lines and branches", "/job/99")
+    assert_that(report).starts_with("## 🧪").contains("1 test failed")
+    assert_that(report).contains(*LANGUAGES[language].said)
     assert_that([name for name in after.ran if name not in before.ran]).is_equal_to(
         ["Download test records", "Preview the new report"]
     )
 
 
-@pytest.mark.parametrize("broken", [{"needs.prepare.outputs.matrix": "{"}])
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_broken_preview_leaves_the_posting_job_as_it_was(
-    tmp_path: Path, broken: dict[str, Any]
+    tmp_path: Path, language: str
 ) -> None:
     """The step fails, today's comment is posted, and the job has its result."""
-    context = _context("true")
-    before, _ = _published(tmp_path / "good", context)
-    caller = publisher.publisher_job(PYTHON)
-    results = tmp_path / "good" / "results.json"
+    own, context = LANGUAGES[language], _context("true", language)
+    before, _ = _published(tmp_path / "good", context, language)
     after = publisher.run_caller(
         tmp_path / "broken",
-        caller,
-        context | broken | {"inputs.python-version": "3.13"},
-        {
-            "python-results-3.13": {"results.json": results},
-            "python-coverage": {"coverage.json": CASE / "coverage.json"},
-        },
+        publisher.publisher_job(own.workflow),
+        context | {"needs.prepare.outputs.matrix": "{"},
+        _artifacts(tmp_path / "good", own),
     )
     assert_that(after.log).contains("MATRIX_JSON is not JSON")
     assert_that(after.failed).is_equal_to(before.failed)
     assert_that(_dated(after.comment)).is_equal_to(_dated(before.comment))
+
+
+def test_a_post_test_command_that_failed_is_named(tmp_path: Path) -> None:
+    """In Node a command can run after the tests; it is what failed then."""
+    passed = {
+        "steps.run.outcome": "success",
+        "steps.run.outputs.exit-code": "0",
+        "steps.post-test.outcome": "failure",
+        "job.status": "failure",
+    }
+    language = LANGUAGES["node"]
+    case = language.case.parent / "passed"
+    context = _context("true", "node", **passed)
+    LANGUAGES["passed"] = replace(language, case=case)
+    try:
+        _, summary = _published(tmp_path / "run", context, "passed")
+    finally:
+        del LANGUAGES["passed"]
+    assert_that(summary).contains("the step “Run post-test command” failed")
+
+
+def test_without_a_matrix_there_is_no_preview() -> None:
+    """When preparing the matrix failed, the comment stays today's alone."""
+    context = _context("true", "node") | {"needs.prepare.outputs.matrix": ""}
+    given = publisher.publisher_inputs(publisher.publisher_job(NODE), context)
+    assert_that(given["inputs.report-call"]).is_empty()
+
+
+def test_the_custom_workflow_has_no_preview_yet() -> None:
+    """It shares its lines with the Node workflow and gets the preview later."""
+    text = (publisher.WORKFLOWS / "reusable-test-node-custom.yml").read_text("utf-8")
+    assert_that(text).does_not_contain("LGTM_CI_REPORT_SHADOW")

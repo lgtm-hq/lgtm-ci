@@ -27,6 +27,7 @@
 - [Runner pinning](../guides/runners.md)
 - [Test summary without results (#1787)](../guides/test-summary.md)
 - [Tests](../guides/testing.md)
+- [The preview of the new test report (#2123)](../contract/report-preview.md)
 - [Version update hook (`version-update-script`)](../guides/version-hook.md)
 
 ## Inputs

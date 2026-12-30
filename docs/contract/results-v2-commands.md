@@ -2,7 +2,7 @@
 
 <!-- Begin guidance -->
 
-Two commands stand between a test tool and its report. The Python workflow calls them in
+Two commands stand between a test tool and its report. The Python and Node workflows call them in
 [a preview](report-preview.md).
 
 ```bash

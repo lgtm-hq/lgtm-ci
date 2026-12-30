@@ -2,9 +2,10 @@
 
 <!-- Begin guidance -->
 
-`reusable-test-python.yml` can write [the new record and report](results-v2-commands.md) beside
-today's, so that both can be compared on real runs before the new one replaces the old. It is
-off unless a repository or organisation sets the variable `LGTM_CI_REPORT_SHADOW` to `true`.
+`reusable-test-python.yml` and `reusable-test-node.yml` can write [the new record and
+report](results-v2-commands.md) beside today's, so that both can be compared on real runs before
+the new one replaces the old. It is off unless a repository or organisation sets the variable
+`LGTM_CI_REPORT_SHADOW` to `true`.
 
 ## Without the variable
 
@@ -24,7 +25,9 @@ more. The steps are listed as skipped in the log of the job.
   what they leave behind. A job that is red stays red.
 
 The comment is posted on pull requests of the same repository only, and so is the preview of
-the report. The record is also written on other events and for forks.
+the report. The record is also written on other events and for forks, and by the read-only
+`reusable-test-node-run.yml`, which posts nothing. When a job before the tests could not prepare
+the matrix, there is no preview. `reusable-test-node-custom.yml` has none yet.
 
 ## Compare a run
 
@@ -58,6 +61,9 @@ needs.
 ## Workflow reference
 
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
+- [`reusable-test-node`](../reference/reusable-test-node.md)
+- [`reusable-test-node-custom`](../reference/reusable-test-node-custom.md)
+- [`reusable-test-node-run`](../reference/reusable-test-node-run.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)
