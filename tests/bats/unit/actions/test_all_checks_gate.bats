@@ -243,6 +243,9 @@ late_run() {
 	assert_output --partial "[390s] nothing pending; settling for 60s"
 	run cat "$CLOCK_FILE"
 	assert_output "1450"
+	# 14 looks from 0s to 390s, none left out, and two in the quiet period
+	run cat "$POLL_FILE"
+	assert_output "16"
 }
 
 @test "all-checks-gate: the caller's poll interval is kept while a run stays pending" {
@@ -252,6 +255,9 @@ late_run() {
 	run bash "$SCRIPT"
 	assert_success
 	assert_output --partial "[400s] nothing pending; settling for 60s"
+	# 9 looks from 0s to 400s, and two in the quiet period
+	run cat "$POLL_FILE"
+	assert_output "11"
 }
 
 @test "all-checks-gate: a late status is seen within two poll intervals" {

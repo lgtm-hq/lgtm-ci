@@ -202,7 +202,8 @@ Limitations:
   each time, up to two intervals. `GITHUB_TOKEN` allows 1,000 requests per hour
   per repository on github.com and 15,000 where an Enterprise Cloud account owns
   it, shared by every workflow. About this many requests an hour at the default
-  60 s, while the gates wait and before retry lookups:
+  60 s, while the same checks stay pending, before retry lookups and with lists of
+  up to 100 entries:
 
   | Gates waiting at once | On a workflow run | On checks or statuses only | Fits github.com | Fits Enterprise Cloud |
   | --------------------- | ----------------- | -------------------------- | --------------- | --------------------- |
@@ -210,11 +211,11 @@ Limitations:
   | Ten                   | 600               | 930                        | Yes             | Yes                   |
   | Thirty                | 1,800             | 2,790                      | No              | Yes                   |
 
-  The quiet period at the end costs three requests per interval for each gate. A
-  busy repository on github.com uses more requests than up to v0.132, whose pause
-  grew to four intervals. For thirty gates set `poll-interval-seconds: 360` (about
-  300 and 500 requests an hour), or use fewer tools that only set a status. A
-  rate-limited poll waits instead of failing.
+  While what is pending keeps changing, and in the quiet period at the end, a gate needs
+  up to 180 an hour. A busy repository on github.com uses more requests than up to
+  v0.132, whose pause grew to four intervals. For thirty gates set
+  `poll-interval-seconds: 360` (about 300 and 500 requests an hour), or use fewer tools
+  that only set a status. A rate-limited poll waits instead of failing.
 
 - **Jobs a cancelled run never started** (still waiting on `needs:`, so
   skipped or without a check run) are not compared against newer runs: if

@@ -61,7 +61,7 @@ name: Reusable All Checks Gate
         description: >-
           Seconds between API polls while a workflow run is in progress (one
           request a poll); up to twice that while only checks or statuses are
-          pending (three requests). GITHUB_TOKEN allows 1,000 requests per
+          pending (three or more). GITHUB_TOKEN allows 1,000 requests per
           hour per repository, shared by every workflow
         required: false
         type: number
