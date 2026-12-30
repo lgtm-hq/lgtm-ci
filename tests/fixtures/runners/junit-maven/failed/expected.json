@@ -1,0 +1,26 @@
+{
+  "terminal": [
+    "[ERROR] Tests run: 5, Failures: 1, Errors: 1, Skipped: 1",
+    "[ERROR]   MixedTest.addsWrongly:21 expected: <5> but was: <4>",
+    "[ERROR]   MixedTest.throwsUnexpectedly:26 » Arithmetic division by zero",
+    "BUILD FAILURE"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "errors": 1, "skipped": 1, "total": 5 },
+  "failed": [
+    {
+      "id": "sample.MixedTest.addsWrongly",
+      "file": "src/test/java/sample/MixedTest.java",
+      "line": 21
+    }
+  ],
+  "errors": [
+    {
+      "id": "sample.MixedTest.throwsUnexpectedly",
+      "file": "src/test/java/sample/MixedTest.java",
+      "line": 26
+    }
+  ],
+  "duration": true,
+  "note": "Maven stops at the failed tests, so JaCoCo writes no report for this run."
+}

@@ -1,0 +1,33 @@
+[INFO] Scanning for projects...
+[INFO] Loaded 25139 auto-discovered prefixes for remote repository central (prefixes-central.txt)
+[INFO] 
+[INFO] ----------------------------< sample:calc >-----------------------------
+[INFO] Building calc 0.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.16:prepare-agent (default) @ calc ---
+[INFO] argLine set to -javaagent:/root/.m2/repository/org/jacoco/org.jacoco.agent/0.8.16/org.jacoco.agent-0.8.16-runtime.jar=destfile=/work/target/jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ calc ---
+[INFO] skip non existing resourceDirectory /work/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ calc ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ calc ---
+[INFO] skip non existing resourceDirectory /work/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ calc ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.7.0:test (default-test) @ calc ---
+[INFO] 
+[INFO] --- jacoco:0.8.16:report (default-cli) @ calc ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  0.647 s
+[INFO] Finished at: 2026-12-30T07:41:28Z
+[INFO] ------------------------------------------------------------------------

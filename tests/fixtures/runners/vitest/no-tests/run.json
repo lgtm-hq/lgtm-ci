@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
+  "command": "npx vitest run tests/none $REPORTS",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "c12f033ca32130a31896bed9863221cc3b6e03be2b2019ddbcf60986d1173122",
+    "terminal.txt": "b8da099ee00546147a78dc2772dd840809a77b670773574a6f363227b06e1ab1",
+    "vitest-report.json": "21dd4eee45e2162b2fbee2c804d7a7a2142ba5047d2d561478c7eaf2b4dc9ed7"
+  }
+}

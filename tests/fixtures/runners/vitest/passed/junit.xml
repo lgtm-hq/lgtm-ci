@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.010694292">
+    <testsuite name="tests/passed.test.js" timestamp="2026-12-30T07:32:13.336Z" hostname="host" tests="2" failures="0" errors="0" skipped="0" time="0.010694292">
+        <testcase classname="tests/passed.test.js" name="adds" time="0.008979667">
+        </testcase>
+        <testcase classname="tests/passed.test.js" name="divides" time="0.000191">
+        </testcase>
+    </testsuite>
+</testsuites>

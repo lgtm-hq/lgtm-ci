@@ -1,0 +1,11 @@
+{
+  "terminal": [
+    "Starting 0 tests across 1 binary (2 tests skipped)",
+    "0 tests run: 0 passed, 2 skipped",
+    "error: no tests to run"
+  ],
+  "exit_code": 4,
+  "tests": { "total": 0 },
+  "duration": true,
+  "note": "The 2 skipped of the terminal are the tests the caller's filter left out, which are not skipped tests; junit.xml says 0."
+}

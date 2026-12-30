@@ -1,0 +1,13 @@
+{
+  "terminal": [
+    "FAIL TestPassesOnSecondTry",
+    "PASS TestPassesOnSecondTry (re-run 1)",
+    "calc_test.go:37: first attempt",
+    "DONE 2 runs, 3 tests, 1 failure in"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 1, "flaky": 1, "total": 2 },
+  "flaky": [{ "id": "TestPassesOnSecondTry", "file": "calc_test.go", "line": 37 }],
+  "duration": true,
+  "note": "gotestsum counts 3 tests and 1 failure over its 2 runs; the package has 2 tests and the run ends with exit code 0."
+}

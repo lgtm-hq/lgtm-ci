@@ -1,0 +1,6 @@
+{
+  "terminal": ["Starting 2 tests across 1 binary", "2 tests run: 2 passed, 0 skipped"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true
+}

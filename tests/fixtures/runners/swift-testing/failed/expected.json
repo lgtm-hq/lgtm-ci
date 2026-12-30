@@ -1,0 +1,14 @@
+{
+  "terminal": [
+    "Test run with 4 tests in 1 suite failed after",
+    "Test addsWrongly() recorded an issue at CalcTests.swift:24:9",
+    "Test isSkipped() skipped: \"not on this platform\"",
+    "Test adds() passed after",
+    "Test divides() passed after"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "total": 4 },
+  "failed": [{ "id": "addsWrongly()", "file": "Tests/CalcTests/CalcTests.swift", "line": 24 }],
+  "duration": true,
+  "note": "The result file says tests=\"3\" for these 4 tests: Swift Testing leaves the skipped test out of that count."
+}

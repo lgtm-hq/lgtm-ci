@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="1" errors="0" time="0.126664">
+	<testsuite tests="3" failures="1" time="0.003000" name="example.com/calc" timestamp="2026-12-30T07:48:09Z">
+		<properties>
+			<property name="go.version" value="go1.27.4 linux/arm64"></property>
+		</properties>
+		<testcase classname="example.com/calc" name="TestPassesOnSecondTry" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestPassesOnSecondTry&#xA;    calc_test.go:37: first attempt&#xA;--- FAIL: TestPassesOnSecondTry (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/calc" name="TestAdd" time="0.000000"></testcase>
+		<testcase classname="example.com/calc" name="TestPassesOnSecondTry" time="0.000000"></testcase>
+	</testsuite>
+</testsuites>

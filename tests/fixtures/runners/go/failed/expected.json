@@ -1,0 +1,15 @@
+{
+  "terminal": [
+    "DONE 4 tests, 1 skipped, 1 failure in",
+    "=== FAIL: . TestAddWrongly",
+    "calc_test.go:22: expected 5, got 4",
+    "=== SKIP: . TestIsSkipped",
+    "coverage: 60.0% of statements"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "total": 4 },
+  "failed": [{ "id": "TestAddWrongly", "file": "calc_test.go", "line": 22 }],
+  "duration": true,
+  "coverage": { "statements": [3, 5] },
+  "note": "The terminal gives the percentage only; see passed/expected.json for the count."
+}

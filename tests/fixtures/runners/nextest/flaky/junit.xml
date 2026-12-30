@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="ac7a4b33-0d21-4e08-9b39-3aea99990ac1" timestamp="2026-12-30T07:49:49.387+00:00" time="0.365">
+    <testsuite name="calc::flaky" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="adds" classname="calc::flaky" timestamp="2026-12-30T07:49:49.394+00:00" time="0.089"/>
+        <testcase name="passes_on_second_try" classname="calc::flaky" timestamp="2026-12-30T07:49:49.611+00:00" time="0.122">
+            <flakyFailure timestamp="2026-12-30T07:49:49.495+00:00" time="0.091" message="thread &apos;passes_on_second_try&apos; (159) panicked at tests/flaky.rs:11:5" type="test failure with exit code 101">thread &apos;passes_on_second_try&apos; (159) panicked at tests/flaky.rs:11:5:
+assertion `left != right` failed
+  left: &quot;1&quot;
+ right: &quot;1&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test passes_on_second_try ... FAILED
+
+failures:
+
+failures:
+    passes_on_second_try
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;passes_on_second_try&apos; (159) panicked at tests/flaky.rs:11:5:
+assertion `left != right` failed
+  left: &quot;1&quot;
+ right: &quot;1&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </flakyFailure>
+        </testcase>
+    </testsuite>
+</testsuites>

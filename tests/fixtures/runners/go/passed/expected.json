@@ -1,0 +1,8 @@
+{
+  "terminal": ["PASS TestAdd", "PASS TestDivide", "coverage: 60.0% of statements", "DONE 2 tests in"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "statements": [3, 5] },
+  "note": "The terminal gives the percentage only. Covered and total are counted in project/calc.go: 5 statements, of which the zero-divisor return and Unused are not run."
+}

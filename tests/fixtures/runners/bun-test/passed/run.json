@@ -1,0 +1,10 @@
+{
+  "versions": "bun 1.4.4",
+  "command": "bun test ./tests/passed.test.js $REPORTS --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=$OUT/coverage",
+  "exit_code": 0,
+  "files": {
+    "coverage/lcov.info": "e34352db316b26188745bf368efef97c296d068a4e88c92ebf70322070dc03a4",
+    "junit.xml": "2c00cb992b6f9fcba4afe266435420f4f7747f969a17fa908d6c841b0ad7ed49",
+    "terminal.txt": "fa18e7d84676d7c0076ff50e8fb302cb3d3de8c5772df7bd14b80a1236d993fc"
+  }
+}

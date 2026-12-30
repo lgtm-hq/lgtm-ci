@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0",
+  "command": "node --test $REPORTS tests/mixed.test.js",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "b0c5271626d3a8ceb9a7d64350ccc824409c80ce4cfb761de1ed5eb4f4ab6657",
+    "results.tap": "d6f9bc4cc4945e6b826ff0b899df35cb05a03bbeb1f67f7996e41552302c2732",
+    "terminal.txt": "e0d05629e11e9764dfdb28a53722a8a34d8a0a9f4689c79738b47683d5bf638b"
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="2" failures="0" skipped="0" time="0.008183">
+  <testsuite name="tests/passed.test.js" file="tests/passed.test.js" tests="2" assertions="2" failures="0" skipped="0" time="0.001644" hostname="host">
+    <testcase name="adds" classname="" time="0.000049" file="tests/passed.test.js" line="4" assertions="1" />
+    <testcase name="divides" classname="" time="0.000033" file="tests/passed.test.js" line="8" assertions="1" />
+  </testsuite>
+</testsuites>

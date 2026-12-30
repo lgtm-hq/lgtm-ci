@@ -1,0 +1,8 @@
+{
+  "terminal": [" 2 pass", " 0 fail", "Ran 2 tests across 1 file.", "calc.js   |   66.67 |   62.50 | 7,12-13"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [5, 8], "functions": [2, 3] },
+  "note": "The terminal gives percentages only. Covered and total are counted in project/calc.js: bun counts 8 lines of which 7, 12 and 13 are not run, and 3 functions."
+}

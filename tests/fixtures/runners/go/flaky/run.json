@@ -1,0 +1,10 @@
+{
+  "versions": "go version go1.27.4 linux/arm64\ngotestsum version v1.13.0",
+  "command": "run_go --rerun-fails=1 --packages=./... -- -run 'TestAdd$|TestPassesOnSecondTry'",
+  "exit_code": 0,
+  "files": {
+    "go-test.json": "9e57f030d845a93fdcc706cae8fb8793bee8bc3155865430d099d405c6146947",
+    "junit.xml": "81370494043f305fc70d57b377da855c1da794900932a5d11b19998834660eeb",
+    "terminal.txt": "66ae9a1585c714a6fbe55b46838c696d0a6562a162ee15a835a9f0912518b3ac"
+  }
+}

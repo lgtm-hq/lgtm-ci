@@ -1,0 +1,5 @@
+{"Time":"2026-12-30T08:36:05.272754+01:00","Action":"start","Package":"example.com/calc"}
+{"Time":"2026-12-30T08:36:05.391499+01:00","Action":"output","Package":"example.com/calc","Output":"testing: warning: no tests to run\n"}
+{"Time":"2026-12-30T08:36:05.391706+01:00","Action":"output","Package":"example.com/calc","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.392178+01:00","Action":"output","Package":"example.com/calc","Output":"ok  \texample.com/calc\t0.119s [no tests to run]\n"}
+{"Time":"2026-12-30T08:36:05.393222+01:00","Action":"pass","Package":"example.com/calc","Elapsed":0.12}

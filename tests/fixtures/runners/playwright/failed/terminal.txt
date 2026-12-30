@@ -1,0 +1,79 @@
+
+Running 4 tests using 1 worker
+
+(node:68) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/mixed.spec.js:3:1 › adds (6ms)
+  ✘  2 tests/mixed.spec.js:7:1 › adds wrongly (11ms)
+(node:80) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  3 tests/mixed.spec.js:7:1 › adds wrongly (retry #1) (7ms)
+(node:92) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  4 tests/mixed.spec.js:11:1 › passes on the second try (7ms)
+(node:104) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  5 tests/mixed.spec.js:11:1 › passes on the second try (retry #1) (6ms)
+  -  6 tests/mixed.spec.js:15:6 › is skipped
+
+
+  1) tests/mixed.spec.js:7:1 › adds wrongly ────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       6 |
+       7 | test("adds wrongly", () => {
+    >  8 |   expect(2 + 2).toBe(5);
+         |                 ^
+       9 | });
+      10 |
+      11 | test("passes on the second try", () => {
+        at /work/tests/mixed.spec.js:8:17
+
+    Error Context: test-results/mixed-adds-wrongly/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       6 |
+       7 | test("adds wrongly", () => {
+    >  8 |   expect(2 + 2).toBe(5);
+         |                 ^
+       9 | });
+      10 |
+      11 | test("passes on the second try", () => {
+        at /work/tests/mixed.spec.js:8:17
+
+    Error Context: test-results/mixed-adds-wrongly-retry1/error-context.md
+
+  2) tests/mixed.spec.js:11:1 › passes on the second try ───────────────────────────────────────────
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 0
+    Received:   0
+
+      10 |
+      11 | test("passes on the second try", () => {
+    > 12 |   expect(test.info().retry).toBeGreaterThan(0);
+         |                             ^
+      13 | });
+      14 |
+      15 | test.skip("is skipped", () => {
+        at /work/tests/mixed.spec.js:12:29
+
+    Error Context: test-results/mixed-passes-on-the-second-try/error-context.md
+
+  1 failed
+    tests/mixed.spec.js:7:1 › adds wrongly ─────────────────────────────────────────────────────────
+  1 flaky
+    tests/mixed.spec.js:11:1 › passes on the second try ────────────────────────────────────────────
+  1 skipped
+  1 passed (1.7s)

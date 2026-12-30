@@ -1,0 +1,14 @@
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-30 08:41:10.018
+Test Suite 'Selected tests' passed at 2026-12-30 08:41:10.018
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.4 (5ee435b15ad40ec)
+↳ Target Platform: aarch64-unknown-linux-gnu
+◇ Suite Passed started.
+◇ Test adds() started.
+✔ Test adds() passed after 0.001 seconds.
+◇ Test divides() started.
+✔ Test divides() passed after 0.001 seconds.
+✔ Suite Passed passed after 0.001 seconds.
+✔ Test run with 2 tests in 1 suite passed after 0.001 seconds.

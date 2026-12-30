@@ -1,0 +1,11 @@
+{
+  "image": "docker.io/oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4",
+  "setup": "true",
+  "versions": "echo bun $(bun --version)",
+  "each": "REPORTS=\"--reporter=junit --reporter-outfile=$OUT/junit.xml\"",
+  "cases": {
+    "passed": "bun test ./tests/passed.test.js $REPORTS --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=$OUT/coverage",
+    "failed": "bun test ./tests/mixed.test.js $REPORTS",
+    "no-tests": "bun test ./tests/none $REPORTS"
+  }
+}

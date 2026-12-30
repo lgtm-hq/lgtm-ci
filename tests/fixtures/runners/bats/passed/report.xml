@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites time="0.046">
+<testsuite name="passed.bats" tests="2" failures="0" errors="0" skipped="0" time="0.046" timestamp="2026-12-30T07:35:36" hostname="host">
+    <testcase classname="passed.bats" name="adds" time="0.021" />
+    <testcase classname="passed.bats" name="divides" time="0.025" />
+</testsuite>
+</testsuites>

@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nVersion 1.66.1",
+  "command": "npx playwright test tests/none",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "c1f55d0963e912c681764892d565a6a60cc6ddaa3e812b25e10613747d1baff1",
+    "playwright-report.json": "071ee05ac8abe063d2dc985ae4c5bde564826698879125b9d59f503dd5327c54",
+    "terminal.txt": "10430d4abdbd108757550247ef54aa526417db51010e4fcac2d0bf16fe54e830"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "terminal": ["Test adds() passed after", "Test divides() passed after", "Test run with 2 tests in 1 suite passed after"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true
+}

@@ -1,0 +1,7 @@
+1..4
+ok 1 adds # in 21 ms
+ok 2 divides # in 23 ms
+not ok 3 adds wrongly # in 22 ms
+# (in test file tests/mixed.bats, line 15)
+#   `[ "$output" = "5" ]' failed
+ok 4 is skipped # skip not on this platform

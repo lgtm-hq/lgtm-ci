@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\njest 30.5.2",
+  "command": "npx jest tests/none $REPORTS",
+  "exit_code": 1,
+  "files": {
+    "jest-report.json": "925591bf17581e73ff10db2e2cabdc12ce8c4096ceedf5d99f309bef11b0aa61",
+    "junit.xml": "5be492de75846fe204c9e8afa5b9f52c9d1b5b231569c473abf406e13deead7e",
+    "terminal.txt": "5a3a4135e2c809140b027fdd447d63593a3cef8325c9d642020f56938f3750c6"
+  }
+}

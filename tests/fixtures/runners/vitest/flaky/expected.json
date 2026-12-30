@@ -1,0 +1,10 @@
+{
+  "terminal": ["Tests  2 passed (2)"],
+  "exit_code": 0,
+  "tests": { "passed": 1, "flaky": 1, "total": 2 },
+  "flaky": [
+    { "id": "passes on the second try", "file": "tests/flaky.test.js", "line": 12 }
+  ],
+  "duration": true,
+  "note": "The terminal does not name the retry (retry: 1). Only vitest-report.json shows it, as a passed test with failure messages; junit.xml does not. The line is the failed assertion of the first attempt in those messages; no file holds the line where the test begins."
+}
