@@ -15,6 +15,7 @@ name: All Checks Gate - Refresh After Retry
     # Never include All Checks Gate or this handler: no refresh loops.
     workflows:
       - AI Review
+      - Bash Growth
       - CI
       - Security - Dependency Review
       - External Consumer Canary

@@ -16,8 +16,8 @@ files, no dependence on order. BATS stays for the Bash that stays.
 **Every Bash file under `scripts/ci`, libraries in `scripts/ci/lib` included, is tested or listed
 with a reason.** It counts as tested when one of these holds:
 
-- a `.bats` file names it, with as many folders as it takes to tell it from every other file, as in
-  `cargo/version.sh`;
+- it is named `.sh` and a `.bats` file names it, with as many folders as it takes to tell it from
+  every other file, as in `cargo/version.sh`;
 - a pytest module declares the script it runs, with exactly this line:
   `BASH_UNDER_TEST = "scripts/ci/actions/example.sh"`. `tests/helpers/bash_script.py` runs it.
 
@@ -38,6 +38,55 @@ The Python test jobs run the check. Run it alone with:
 
 ```bash
 uv run python scripts/ci/quality/validate_bash_register.py
+```
+
+### The amount of Bash does not grow
+
+The `📉 Bash Growth` job (`.github/workflows/bash-growth.yml`) fails a pull request that adds net
+Bash code under `scripts/`. It compares the pull request with the commit it is built on, so there
+is no number to update and a smaller total is the next baseline by itself.
+
+- **What counts:** lines of code in files that end in `.sh`, `.bash`, `.zsh` or `.ksh`, also before
+  `.in`. Any other file counts when its first line is a shell's `#!` line, whatever its ending is. A
+  file without a known ending also counts when the comments at its start hold a `# shellcheck shell=`
+  line. Comments and blank lines do not count, so write as many as the reader needs. A moved file is
+  no growth.
+- **Generated Bash counts twice:** a template and the script generated from it both count, because
+  nothing proves that two files belong together.
+- **Outside the check:** Bash outside `scripts/`, and Bash inside files of another language.
+- **Lines, not logic:** a wrapped line, a here-document or a revert can need the label too.
+- **The way out is Python:** move the logic, or remove as much Bash elsewhere.
+- **The exception is the label `bash-growth-approved`.** Whether growth is acceptable is a decision
+  of the owner or a maintainer. An agent never sets the label for its own pull request; it asks.
+  GitHub lets everyone with triage access set a label, so this is a rule, not a lock. After setting
+  it, re-run the failed job: the job reads the labels as they are then. A new run would not clear
+  the failed one in the all-checks gate. Removing the label takes effect with the next run.
+- **Permission:** the job has `pull-requests: read`, because in a private repository GitHub refuses
+  to show the labels of a pull request to a job that has only `contents: read`.
+- **Not judged:** a push to `main` and a merge group, because the pull request already was. The job
+  summary on `main` shows the total and the change.
+- **It fails with a reason** when the base commit is not in the checkout or the labels of a pull
+  request with growth cannot be read.
+- **Known gap:** two open pull requests that remove the same Bash lines and each add as many new
+  ones both pass, and Git merges the second without a conflict, so the total grows. The next pull
+  request is compared with that larger total. The summary on `main` shows the change.
+
+A private copy of this repository gets the job with its files, under any repository name. Create
+the label there. A pull request that brings in an upstream version usually adds Bash: give it the
+label. In a ruleset, do not make this job a required check by itself: after an edited title it
+shows as skipped, which counts as passed. Require the all-checks gate instead.
+
+To do without the check, switch the workflow off; that changes no file, so later updates merge
+cleanly:
+
+```bash
+gh workflow disable "Bash Growth"
+```
+
+Compare your own commits with the base before pushing:
+
+```bash
+uv run python scripts/ci/quality/validate_bash_growth.py --base-ref origin/main
 ```
 
 ## Shell logging and workflow commands
