@@ -31,10 +31,10 @@ report. The record is also written on other events and for forks, and by the rea
 post nothing. When a job before the tests could not prepare the matrix, there is no preview.
 `reusable-test-node-custom.yml` has none yet.
 
-`reusable-test-e2e-playwright.yml` has the preview too. `reusable-test-e2e-matrix.yml` posts no
-comment, so its report goes to the summary of the merge job, on every event, unless
-`upload-report: false` turns that job off. Every job of the matrix has a row of its own, and the
-shards of one browser are not added up yet.
+`reusable-test-e2e-playwright.yml` and `reusable-coverage.yml` have the preview too.
+`reusable-test-e2e-matrix.yml` posts no comment, so its report goes to the summary of the merge
+job, on every event, unless `upload-report: false` turns that job off. Every job of the matrix has
+a row of its own, and the shards of one browser are not added up yet.
 
 ## Compare a run
 
@@ -69,6 +69,7 @@ needs.
 
 ## Workflow reference
 
+- [`reusable-coverage`](../reference/reusable-coverage.md)
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-rust-test`](../reference/reusable-rust-test.md)
 - [`reusable-rust-test-run`](../reference/reusable-rust-test-run.md)

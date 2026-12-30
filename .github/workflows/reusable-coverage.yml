@@ -271,6 +271,8 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       # Read back from the results.v1 document this job writes (#1080).
       coverage-percent: ${{ steps.results.outputs.coverage-percent }}
       merged-coverage-file: ${{ steps.collect.outputs.merged-coverage-file }}
@@ -795,12 +797,21 @@ jobs:
             which depend on working-directory.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Download coverage artifacts
+        id: download
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "*-coverage"
           path: coverage-artifacts
           merge-multiple: true
+      - name: Note when the coverage is collected
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Collect coverage
         id: collect
         uses: ./.lgtm-ci-tooling/.github/actions/collect-coverage
@@ -876,6 +887,59 @@ jobs:
           # tolerance guard, so the upload is part of that leg's verdict — no
           # continue-on-error here. Overwrite only, so a repeated call in one
           # run publishes its latest coverage instead of 409ing.
+          overwrite: true
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: coverage
+          REPORT_CALL_ID: ${{ job.check_run_id }}
+          RESULTS_RUNNER: collect-coverage
+          TOOL: coverage
+          STEPS: |
+            before-tests | Download coverage artifacts | ${{ steps.download.outcome }}
+            before-tests | Collect coverage | ${{ steps.collect.outcome }}
+          COVERAGE: "true"
+          COVERAGE_FILES: >-
+            ${{ steps.collect.outputs.merged-coverage-file != '' && format('{0}/{1}',
+            inputs.working-directory, steps.collect.outputs.merged-coverage-file) || '' }}
+          COVERAGE_THRESHOLD: ${{ inputs.threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
+          ARTIFACTS: >-
+            coverage | ${{ inputs.coverage-artifact-name }}
+            | ${{ steps.upload-coverage.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Not ending in -coverage: a sibling call downloads every such artifact.
+          name: coverage-report-${{ job.check_run_id }}-merged
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
           overwrite: true
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -1003,6 +1067,11 @@ jobs:
       # results.v1 artifact this call wrote (#1080).
       results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results
       results-expected-count: "1"
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: ${{ needs.coverage.outputs.call-id != '' && 'coverage' || '' }}
+      report-tool: coverage
+      report-job-result: ${{ needs.coverage.result }}
+      report-call-id: ${{ needs.coverage.outputs.call-id }}
       coverage-enabled: true
       coverage-threshold: ${{ inputs.threshold }}
       coverage-threshold-lines: ${{ inputs.threshold-lines }}

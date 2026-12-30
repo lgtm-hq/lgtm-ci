@@ -25,6 +25,7 @@ from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
 RUST, SHELL = "reusable-rust-test.yml", "reusable-test-shell.yml"
+COVERAGE = "reusable-coverage.yml"
 E2E, E2E_MATRIX = "reusable-test-e2e-playwright.yml", "reusable-test-e2e-matrix.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
 RUNNERS = {
@@ -34,6 +35,7 @@ RUNNERS = {
     SHELL: "test",
     "reusable-test-shell-run.yml": "test",
     E2E: "test",
+    COVERAGE: "coverage",
     RUST: "test",
     "reusable-rust-test-run.yml": "test",
 }
@@ -77,6 +79,8 @@ class Language:
         """Return the name of today's artifact."""
         if self.workflow == E2E:
             return f"playwright-results-{publisher.RUN_ID}"
+        if self.workflow == COVERAGE:
+            return "coverage-report-results"
         return "-".join(filter(None, (self.prefix, "results", self.matrix.version)))
 
     @property
@@ -139,6 +143,14 @@ LANGUAGES = {
             "playwright",
         ),
     ),
+    "coverage": Language(
+        COVERAGE,
+        Matrix(first="coverage"),
+        "coverage",
+        report_run.samples.RUNNERS / "pytest" / "passed",
+        {"coverage.json": "coverage.json"},
+        ("Line and branch coverage 70.00% is below the threshold of 80%", "/job/99"),
+    ),
 }
 
 
@@ -194,6 +206,9 @@ def _context(
         "steps.run-coverage.outcome": "skipped",
         "steps.coverage-run.outcome": "skipped",
         "needs.shard-setup.result": "skipped",
+        "inputs.threshold": 80.0,
+        "steps.collect.outcome": "success",
+        "steps.collect.outputs.merged-coverage-file": "coverage.json",
         "steps.test.outcome": "failure",
         "steps.test.outputs.exit-code": "1",
         "steps.run.outcome": "failure",
@@ -344,7 +359,9 @@ def test_the_report_goes_to_the_summary_and_the_comment_stays(
     )
     first, _, report = summary.partition("\n\n")
     assert_that(first).starts_with("**Preview of the new test report")
-    assert_that(report).starts_with("## 🧪").contains("1 test failed")
+    assert_that(report).starts_with("## 🧪")
+    if any("results" in path for path in LANGUAGES[language].files.values()):
+        assert_that(report).contains("1 test failed")
     assert_that(report).contains(*LANGUAGES[language].said)
     assert_that(report).does_not_contain("incomplete")
     assert_that([name for name in after.ran if name not in before.ran]).is_equal_to(
