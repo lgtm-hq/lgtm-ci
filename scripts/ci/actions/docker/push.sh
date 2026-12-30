@@ -23,6 +23,7 @@ push_digest=""
 published=()
 report_previous_pushes() {
 	local previous
+	((${#published[@]})) || return 0 # Bash before 4.4 calls an empty array unbound
 	for previous in "${published[@]}"; do
 		report_publication "$previous" "$1" "$push_digest"
 	done

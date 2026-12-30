@@ -84,17 +84,20 @@ _release_git() {
 	shift 2
 	reason=$(git "$@" 2>&1 >&3) && return 0
 	for ref in "$from" "$to"; do
-		[[ -z "$ref" ]] || git rev-parse --quiet --verify --end-of-options "$ref^{commit}" >/dev/null 2>&1 || missing=true
+		[[ -z "$ref" ]] || git rev-parse --quiet --verify "$ref^{commit}" >/dev/null 2>&1 || missing=true
 	done
+	[[ ${_release_strict:-false} == true || $missing != true || $2 == -1 ]] || return 0
 	if [[ $(git rev-parse --is-shallow-repository 2>/dev/null) == true ]] || { $missing && git rev-parse --git-dir >/dev/null 2>&1; }; then
 		hint=" Check the refs and checkout history (fetch-depth: 0)."
 	fi
-	# Keep one line and strip addresses, local paths and runner commands.
+	# Keep the line with the cause, not a warning before it, and strip
+	# addresses, local paths and runner commands.
+	[[ "$reason" != *fatal:* ]] || reason="fatal:${reason#*fatal:}"
 	printf '[ERROR] Could not read the commits with git %s (%s). %s%s\n' "$1" "${from:+${from}..}$to" "${reason%%$'\n'*}" "$hint" |
 		LC_ALL=C sed -E -e 's|[^[:space:]]*://[^[:space:]]*|[URL]|g' \
 			-e 's|[^[:space:]]+@[^[:space:]]+|[address]|g' -e 's| [[:punct:]]?/[^[:space:]]*| [path]|g' \
 			-e 's/::/: :/g; s/##\[/# [/g; s/[[:cntrl:]]/ /g' >&2
-	[[ ${_release_strict:-false} != true && $missing == true && $2 != -1 ]]
+	return 1
 } 3>&1
 
 # Get the highest STABLE semver among tags reachable from HEAD matching a
@@ -143,4 +146,4 @@ tag_exists() {
 # =============================================================================
 export -f get_git_root get_current_branch get_commit_sha get_short_sha
 export -f is_git_repo is_git_clean get_git_remote_url
-export -f get_latest_tag get_tags get_latest_reachable_tag latest_stable_tag tag_exists
+export -f get_latest_tag get_tags get_latest_reachable_tag latest_stable_tag tag_exists _release_git

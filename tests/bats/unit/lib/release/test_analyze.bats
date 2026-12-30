@@ -75,8 +75,7 @@ BREAKING CHANGE: old API removed")
 }
 
 @test "analyze_commits_for_bump: returns none for invalid from_ref" {
-	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && analyze_commits_for_bump \"nonexistent-tag\" \"HEAD\""
-	[[ "$stderr" == *"[ERROR]"* ]]
+	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && analyze_commits_for_bump \"nonexistent-tag\" \"HEAD\""
 	assert_success
 	assert_output "none"
 }
@@ -133,8 +132,7 @@ BREAKING CHANGE: old API removed")
 }
 
 @test "get_commits_by_type: returns empty sections for invalid ref" {
-	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && get_commits_by_type \"nonexistent\" \"HEAD\""
-	[[ "$stderr" == *"[ERROR]"* ]]
+	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && get_commits_by_type \"nonexistent\" \"HEAD\""
 	assert_success
 	assert_output --partial "### BREAKING"
 	assert_output --partial "### FEATURES"
@@ -187,8 +185,7 @@ BREAKING CHANGE: old API removed")
 }
 
 @test "count_commits_by_type: returns zeros for invalid ref" {
-	run --separate-stderr bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && count_commits_by_type \"nonexistent\" \"HEAD\""
-	[[ "$stderr" == *"[ERROR]"* ]]
+	run bash -c "cd \"$MOCK_GIT_REPO\" && source \"\$LIB_DIR/release/analyze.sh\" && count_commits_by_type \"nonexistent\" \"HEAD\""
 	assert_success
 	assert_line "breaking=0"
 	assert_line "features=0"
