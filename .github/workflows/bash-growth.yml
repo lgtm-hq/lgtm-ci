@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
-      # Check out the two commits and read the pull request with its labels
+      # Check out the two commits
       contents: read
     steps:
       - name: Harden runner

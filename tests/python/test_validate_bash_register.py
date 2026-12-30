@@ -110,7 +110,8 @@ def test_tested_or_listed_bash_passes(
         ({GLUE: ""}, GLUE, "untested-script"),
         ({"scripts/ci/lib/x.sh": ""}, "scripts/ci/lib/x.sh", "untested-script"),
         ({"scripts/ci/x": "#!/bin/sh\n"}, "scripts/ci/x", "untested-script"),
-        ({"scripts/ci/x": "# MIT\n#!/bin/sh\n"}, "scripts/ci/x", "untested-script"),
+        ({"scripts/ci/x.SH": ""}, "scripts/ci/x.SH", "untested-script"),
+        ({"scripts/ci/x": "", REGISTER: "x # gone\n"}, REGISTER, "register-stale"),
         ({"scripts/ci/x.zsh": ""}, "scripts/ci/x.zsh", "untested-script"),
         (
             {"scripts/ci/x.sh.in": "#!/bin/sh\n"},

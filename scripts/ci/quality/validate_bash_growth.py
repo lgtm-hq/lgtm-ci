@@ -8,9 +8,9 @@ Counts the lines of Bash code in the commit under test and in the commit it is
 built on. More than before fails, unless the pull request has the label
 ``bash-growth-approved`` now. The rule is in ``docs/source-standard.md``.
 
-A file is Bash by its name or its first lines (``bash_files.py``). Comments and
-blank lines do not count. Of a template ``x.sh.in`` and the ``x.sh`` beside it
-the longer one counts. A moved file changes no total.
+``bash_files.py`` says what a Bash file is. Comments and blank lines do not
+count. A template and the script generated from it both count. A moved file
+changes no total.
 
 In a ``pull_request`` run the base is ``HEAD^1``, which needs a checkout of the
 merge commit with ``fetch-depth: 2``. Every other event shows the total and
@@ -18,7 +18,8 @@ judges nothing. Locally, ``--base-ref origin/main`` compares the last commit
 with the merge base; uncommitted changes are not seen.
 
 Environment variables (in a ``pull_request`` run with growth):
-    GH_TOKEN             token with contents: read, to read the labels
+    GH_TOKEN             token to read the labels; a private repository needs
+                         pull-requests: read
     GITHUB_REPOSITORY    owner/name
     PR_NUMBER            pull request number
 
@@ -105,16 +106,11 @@ def bash_lines(repo: Path, commit: str) -> Lines:
         if mode.startswith("100"):  # Neither a symbolic link nor a submodule.
             files[path] = name
     blobs = read_blobs(repo, sorted(set(files.values())))
-    lines = {
+    return {
         path: code_lines(blobs[name])
         for path, name in files.items()
         if is_bash(path, blobs[name])
     }
-    for template in [path for path in lines if path.endswith(".in")]:
-        output = template.removesuffix(".in")
-        if output in lines:  # Nothing proves which is generated: count the longer.
-            lines[output] = max(lines[output], lines.pop(template))
-    return lines
 
 
 def growth_per_file(
@@ -155,7 +151,7 @@ def has_label(api: Api) -> bool:
     """Return whether the pull request has the label now.
 
     A re-run gets the event of the first run, with the labels of that time, so
-    they are read from GitHub. ``contents: read`` is enough for that.
+    they are read from GitHub.
     """
     try:
         path = f"repos/{os.environ['GITHUB_REPOSITORY']}/pulls"
@@ -172,10 +168,7 @@ def has_label(api: Api) -> bool:
         what = "re-run this job"
         # GitHub answers 403 to a rate limit too.
         if re.search(r"HTTP 40[34]", detail) and "rate limit" not in detail:
-            what = (
-                "a permission is missing, the job's token needs contents: read or "
-                "pull-requests: read"
-            )
+            what = "the job's token needs the permission pull-requests: read"
         raise ValueError(f"could not read the labels, {what}: {detail}") from error
 
 

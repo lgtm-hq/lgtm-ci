@@ -41,7 +41,8 @@ fi
 # Load allowlist (comments and blank lines ignored), entries are paths
 # relative to SCRIPTS_DIR (e.g. release/create-tag.sh). Listed libraries are
 # left to validate_bash_register.py, and so are files not named *.sh: this
-# check scans neither.
+# check scans neither. No stale entry goes unseen: ci.yml always runs that
+# check (Python tests) beside this one (shell tests).
 declare -a allowlist=()
 if [[ -f "${ALLOWLIST_FILE}" ]]; then
 	while IFS= read -r line; do

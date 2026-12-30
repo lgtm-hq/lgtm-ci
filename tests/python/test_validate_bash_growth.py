@@ -122,20 +122,19 @@ def pull_request(repo: Path, files: Files) -> None:
         pytest.param({OLD: FIVE + "make\n"}, 1, id="longer-file"),
         pytest.param({"scripts/tool": FIVE}, 5, id="known-by-first-line"),
         pytest.param({"scripts/lib.sh": "make\n"}, 1, id="library-without-first-line"),
-        pytest.param({"scripts/a.sh.in": FIVE}, 5, id="template-without-output"),
-        pytest.param({"scripts/a.sh.in": FIVE, "scripts/a.sh": FIVE}, 5, id="template"),
-        pytest.param(
-            {"scripts/a.sh.in": FIVE, "scripts/a.sh": "make\n"}, 5, id="long-template"
-        ),
-        pytest.param({f"{OLD}.in": FIVE + "make\n"}, 1, id="template-beside-old-file"),
+        pytest.param({"scripts/a.sh.in": "make\n"}, 1, id="template-by-name"),
+        pytest.param({f"{OLD}.in": FIVE}, 5, id="unrelated-file-beside-a-script"),
         pytest.param({"scripts/a.zsh": "make\n"}, 1, id="zsh-by-name"),
         pytest.param({"scripts/a.ksh": "make\n"}, 1, id="ksh-by-name"),
+        pytest.param({"scripts/a.SH": "make\n"}, 1, id="upper-case-name"),
+        pytest.param({"scripts/a.Bash.IN": "make\n"}, 1, id="upper-case-template"),
+        pytest.param({"scripts/a.v2": FIVE}, 5, id="unknown-ending"),
+        pytest.param({"scripts/a.bats": FIVE}, 5, id="script-named-bats"),
         pytest.param({"scripts/a": f"\ufeff\n\n{FIVE}"}, 5, id="byte-order-mark"),
-        pytest.param({"scripts/a": f"# MIT\n\n#\n{FIVE}"}, 5, id="after-a-header"),
         pytest.param(
-            {"scripts/a": "# MIT\n#shellcheck disable=SC1 shell=bash\nmake\n"},
+            {"scripts/a": "# MIT\n" * 5 + "\n#shellcheck disable=SC1 shell=sh\nmake\n"},
             1,
-            id="directive-after-a-header",
+            id="directive-after-a-long-header",
         ),
         pytest.param({OLD: None, NEW: FIVE + "make\n"}, 1, id="moved-and-longer"),
         pytest.param({"scripts/ü b.sh": FIVE}, 5, id="unusual-name"),
@@ -162,7 +161,18 @@ def test_growth_fails(repo: Path, run: Run, files: Files, growth: int) -> None:
         pytest.param({OLD: "make\n"}, id="smaller"),
         pytest.param({OLD: None}, id="last-bash-gone"),
         pytest.param({"scripts/a.py": "#!/usr/bin/env python3\nx = 1\n"}, id="python"),
-        pytest.param({"scripts/a.md": "text\n" * 5 + FIVE}, id="quoted-further-down"),
+        pytest.param({"scripts/a.md": f"# Use\n\n{FIVE}"}, id="quoted-in-markdown"),
+        pytest.param({"scripts/a.py": f'TEXT = """\n{FIVE}'}, id="quoted-in-python"),
+        pytest.param({"scripts/a.py": FIVE}, id="known-ending-before-first-line"),
+        pytest.param({"scripts/a": f"text\n{FIVE}"}, id="quoted-without-ending"),
+        pytest.param(
+            {"scripts/a": "x = 1\n# shellcheck shell=bash\ny = 2\n"},
+            id="directive-after-code",
+        ),
+        pytest.param(
+            {"scripts/a": "#!/usr/bin/env python3\n# shellcheck shell=bash\nx = 1\n"},
+            id="other-interpreter",
+        ),
         pytest.param({"tests/bats/a.sh": FIVE}, id="outside-scripts"),
     ],
 )
@@ -219,7 +229,10 @@ def refused(answer: str) -> Exception:
     ("error", "advice"),
     [
         (refused("gh: Resource not accessible (HTTP 403)\n::warning::x"), "permission"),
-        (refused("gh: Not Found (HTTP 404)"), "permission"),
+        (
+            refused("gh: Not Found (HTTP 404)"),
+            "needs the permission pull-requests: read",
+        ),
         (refused("gh: API rate limit exceeded (HTTP 403)"), "re-run"),
         (refused("gh: Bad Gateway (HTTP 502)"), "re-run"),
         (subprocess.TimeoutExpired("gh", 60), "re-run"),
@@ -236,7 +249,7 @@ def test_unreadable_labels_fail(
     assert_that(code).is_equal_to(1)
     assert_that(printed).contains("could not read the labels", advice)
     assert_that(printed).does_not_contain("\n::warning")
-    other = {"permission": "re-run", "re-run": "permission"}[advice]
+    other = "permission" if advice == "re-run" else "re-run"
     assert_that(printed).does_not_contain(other)
 
 
@@ -321,4 +334,5 @@ def test_label_and_switch_are_documented() -> None:
     name = yaml.safe_load((ROOT / WORKFLOW).read_text(encoding="utf-8"))["name"]
     assert_that(text).contains(LABEL, f'gh workflow disable "{name}"')
     assert_that(text).contains("**Outside the check:**", "a here-document or a revert")
+    assert_that(text).contains("a template and the script generated from it both count")
     assert_that(text).contains("do not make this job a required check by itself")

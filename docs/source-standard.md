@@ -46,10 +46,12 @@ The `📉 Bash Growth` job (`.github/workflows/bash-growth.yml`) fails a pull re
 Bash code under `scripts/`. It compares the pull request with the commit it is built on, so there
 is no number to update and a smaller total is the next baseline by itself.
 
-- **What counts:** lines of code in files that end in `.sh`, `.bash`, `.zsh` or `.ksh`, or that
-  name a shell in their first five lines. Comments and blank lines do not count, so write as many
-  as the reader needs. A moved file is no growth. Of a template `x.sh.in` and the `x.sh` beside it
-  the longer one counts.
+- **What counts:** lines of code in files that end in `.sh`, `.bash`, `.zsh` or `.ksh`, also before
+  `.in`. A file without a known ending counts when it starts with a shell's `#!` line, or when the
+  comments at its start hold a `# shellcheck shell=` line. Comments and blank lines do not count, so
+  write as many as the reader needs. A moved file is no growth.
+- **Generated Bash counts twice:** a template and the script generated from it both count, because
+  nothing proves that two files belong together.
 - **Outside the check:** Bash outside `scripts/`, and Bash inside files of another language.
 - **Lines, not logic:** a wrapped line, a here-document or a revert can need the label too.
 - **The way out is Python:** move the logic, or remove as much Bash elsewhere.
