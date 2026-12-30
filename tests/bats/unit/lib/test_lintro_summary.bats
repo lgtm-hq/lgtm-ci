@@ -158,3 +158,30 @@ teardown() {
 	assert_equal "$(cat "$GITHUB_STEP_SUMMARY")" "Lintro 1.2.3 · caller override · ${IMAGE%?}2"
 	assert_equal "$(cat "$GITHUB_OUTPUT")" $'lintro-version=1.2.3\nlintro-source=caller override'
 }
+
+@test "lintro-summary: a busy registry gets three tries, and the default image shows the reason" {
+	local tries="$BATS_TEST_TMPDIR/tries" waits="$BATS_TEST_TMPDIR/waits"
+	sleep() { echo "$1" >>"$waits"; }
+	docker() {
+		[[ "$1" == pull ]] || return 1
+		echo x >>"$tries"
+		(($(grep -c x "$tries") > SUCCEED_AFTER)) && return 0
+		printf 'Error response:\nGet "https://registry.invalid/v2/?token=FAKE_VALUE": timeout\n' >&2
+		return 1
+	}
+	SUCCEED_AFTER=2
+	run lintro_pull_image "$IMAGE" "$IMAGE"
+	assert_success
+	refute_output --partial "Failed to pull"
+	assert_equal "$(cat "$waits")" $'5\n15'
+
+	: >"$tries"
+	SUCCEED_AFTER=9
+	run lintro_pull_image "$IMAGE" "$IMAGE"
+	assert_failure
+	assert_equal "$(grep -c x "$tries")" 3
+	assert_output --partial '(exit 1): Error response: Get "https://registry.invalid/…": timeout'
+	run lintro_pull_image "${IMAGE%?}2" "$IMAGE"
+	assert_failure
+	refute_output --partial "registry.invalid"
+}

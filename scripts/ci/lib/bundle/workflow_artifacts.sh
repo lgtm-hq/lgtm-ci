@@ -224,7 +224,8 @@ bundle_download_artifact() {
 		return 1
 	fi
 
-	temp_zip="$(mktemp "${TMPDIR:-/tmp}/bundle-artifact.XXXXXX.zip")"
+	# No suffix: mktemp on macOS fills only an X at the end of the name.
+	temp_zip="$(mktemp "${TMPDIR:-/tmp}/bundle-artifact.XXXXXX")"
 	if ! with_request_errors gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" >"$temp_zip"; then
 		log_error "Failed to download artifact ${artifact_id}"
 		rm -f "$temp_zip"

@@ -250,7 +250,7 @@ convert_coverage() {
 				temp_dir=$(mktemp -d) || exit 1
 				trap 'rm -rf "$temp_dir"' EXIT
 				cp "$input" "$temp_dir/coverage-final.json" &&
-					nyc report --check-coverage=false --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" 2>/dev/null &&
+					nyc report --check-coverage=false --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" >&2 &&
 					cp "$temp_dir/lcov.info" "$output"
 			)
 		else

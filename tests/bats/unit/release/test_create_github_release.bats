@@ -513,6 +513,10 @@ _sha256() {
 	BROKEN=show-ref TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
 	assert_failure
 	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	# Git refuses a checkout of another user: that is not a missing checkout.
+	GIT_TEST_ASSUME_DIFFERENT_OWNER=1 TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
 	BROKEN=tag TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
 	assert_failure
 	assert_output --partial "Could not read the commits with git tag"

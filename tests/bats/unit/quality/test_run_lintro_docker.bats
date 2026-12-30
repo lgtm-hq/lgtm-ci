@@ -41,7 +41,8 @@ if [[ "${1:-}" == pull ]]; then
 fi
 exit 0
 EOF
-	chmod +x "${mock_bin}/docker"
+	printf '#!/bin/sh\nexit 0\n' >"${mock_bin}/sleep"
+	chmod +x "${mock_bin}/docker" "${mock_bin}/sleep"
 	export PATH="${mock_bin}:${PATH}"
 
 	run env STEP=check LINTRO_IMAGE=img:tag bash "${SCRIPT}"
