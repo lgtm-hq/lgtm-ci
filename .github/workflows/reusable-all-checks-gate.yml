@@ -60,7 +60,7 @@ name: Reusable All Checks Gate
       poll-interval-seconds:
         description: >-
           Seconds between API polls while a workflow run is in progress (one
-          request a poll); twice that while only checks or statuses are
+          request a poll); up to twice that while only checks or statuses are
           pending (three requests). GITHUB_TOKEN allows 1,000 requests per
           hour per repository, shared by every workflow
         required: false

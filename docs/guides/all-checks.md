@@ -197,21 +197,24 @@ Limitations:
   a list passes 100 entries). Placeholder reconciliation also fetches immutable
   source and completed job logs once, caching them for the remaining polls.
   While a workflow run is pending the gate polls every `poll-interval-seconds`,
-  so it sees the end of the last run within one interval; while only checks or
-  statuses are pending, every two intervals. `GITHUB_TOKEN` allows 1,000
-  requests per hour per repository on github.com and 15,000 where an Enterprise
-  Cloud account owns it, shared by every workflow. Requests in any one hour at
-  the default 60 s, however long the gates wait and before retry lookups:
+  so it sees the end of the last run within one interval. While only checks or
+  statuses are pending a poll costs three requests, so the pause grows by half
+  each time, up to two intervals. `GITHUB_TOKEN` allows 1,000 requests per hour
+  per repository on github.com and 15,000 where an Enterprise Cloud account owns
+  it, shared by every workflow. About this many requests an hour at the default
+  60 s, while the gates wait and before retry lookups:
 
   | Gates waiting at once | On a workflow run | On checks or statuses only | Fits github.com | Fits Enterprise Cloud |
   | --------------------- | ----------------- | -------------------------- | --------------- | --------------------- |
-  | One                   | 60                | 30 × 3 = 90                | Yes             | Yes                   |
-  | Ten                   | 600               | 900                        | Yes             | Yes                   |
-  | Thirty                | 1,800             | 2,700                      | No              | Yes                   |
+  | One                   | 60                | 93                         | Yes             | Yes                   |
+  | Ten                   | 600               | 930                        | Yes             | Yes                   |
+  | Thirty                | 1,800             | 2,790                      | No              | Yes                   |
 
-  For thirty gates on github.com set `poll-interval-seconds: 360` (300 and 450
-  requests an hour), or use fewer tools that only set a status. A rate-limited
-  poll waits instead of failing.
+  The quiet period at the end costs three requests per interval for each gate. A
+  busy repository on github.com uses more requests than up to v0.132, whose pause
+  grew to four intervals. For thirty gates set `poll-interval-seconds: 360` (about
+  300 and 500 requests an hour), or use fewer tools that only set a status. A
+  rate-limited poll waits instead of failing.
 
 - **Jobs a cancelled run never started** (still waiting on `needs:`, so
   skipped or without a check run) are not compared against newer runs: if

@@ -261,10 +261,8 @@ late_run() {
 
 	run bash "$SCRIPT"
 	assert_success
-	# Three requests a poll, so every 60s: the one at 420s sees the end 55s after it.
-	assert_output --partial "[420s] nothing pending; settling for 60s"
-	run cat "$CLOCK_FILE"
-	assert_output "1480"
+	# polls at 0, 30, 75 and then every 60s: the one at 375s sees the end
+	assert_output --partial "[375s] nothing pending; settling for 60s"
 }
 
 @test "all-checks-gate: waits for a workflow run whose jobs have no check run yet" {
@@ -786,29 +784,20 @@ assert_cancellation_policy() {
 	assert_output --partial "workflow run CI: cancelled (may be superseded)"
 }
 
-@test "all-checks-gate: the pause follows what a poll costs, not changes in what is pending" {
-	local ci=".github/workflows/ci.yml"
+@test "all-checks-gate: backs off while only a status stays pending, up to 2x the interval" {
 	poll 1 statuses "$(status_ CodeRabbit pending)"
-	poll 2 statuses "$(status_ CodeRabbit pending)" "$(status_ Second pending)"
-	poll 3 runs "$(run_ 1 CI "$ci" in_progress null)"
-	poll 4 runs "$(run_ 1 CI "$ci" completed success)"
-	poll 4 statuses "$(status_ CodeRabbit pending)"
-	poll 5 runs "$(run_ 1 CI "$ci" completed success)"
 	poll 5 statuses "$(status_ CodeRabbit success)"
 
 	run bash "$SCRIPT"
 	assert_success
-	# 60s after each poll of three requests (1, 2 and 4), 30s after the one of
-	# one request (3): a new pending status shortens nothing.
-	assert_output --partial "[60s] waiting on 2: status CodeRabbit (pending); status Second (pending)"
-	assert_output --partial "[120s] waiting on 1: workflow run CI (in_progress)"
-	assert_output --partial "[150s] waiting on 1: status CodeRabbit (pending)"
-	assert_output --partial "[210s] nothing pending; settling for 60s"
+	# pending sleeps 30, 45, 60 (capped), 60; then settle 30 + 30
+	run cat "$CLOCK_FILE"
+	assert_output "1255"
 }
 
 @test "all-checks-gate: polls once more at the deadline instead of giving up a long sleep early" {
 	export TIMEOUT_SECONDS=100 POLL_INTERVAL=60 SETTLE_SECONDS=0
-	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml in_progress null)"
+	poll 1 statuses "$(status_ CodeRabbit pending)"
 	poll 2 statuses "$(status_ CodeRabbit success)"
 
 	run bash "$SCRIPT"
@@ -835,9 +824,9 @@ limit_in_settle() {
 	unset TIMEOUT_SECONDS
 	export TIMEOUT_MINUTES=5
 	poll 1 statuses "$(status_ CodeRabbit pending)"
-	# A pending workflow run keeps the polls 30s apart (one request each). Like
-	# every list a later poll does not name, it is gone from poll $1 on.
-	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml in_progress null)"
+	# Steady 30s polls: the pending set changes each time, so no back-off.
+	poll 2 statuses "$(status_ CodeRabbit pending)" "$(status_ Second pending)"
+	poll 3 statuses "$(status_ CodeRabbit pending)"
 	poll "$1" statuses "$(status_ CodeRabbit "${2:-success}")"
 }
 
