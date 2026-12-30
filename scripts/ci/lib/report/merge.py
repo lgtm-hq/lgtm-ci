@@ -53,18 +53,8 @@ class Joined:
     legs: tuple[str, ...]
 
 
-def collect(records: Sequence[Record]) -> Jobs:
-    """Return the latest record of each job of one group.
-
-    Args:
-        records: Records of one matrix or one set of shards, all attempts.
-
-    Returns:
-        The jobs in the order of the expected members, and the missing ones.
-
-    Raises:
-        MergeError: When they are not of one run and one group.
-    """
+def collect(records: Sequence[Record], *, expected: Run | None = None) -> Jobs:
+    """Check group and run identity, then return the latest record per expected job."""
     groups = {(_leg(d).group, _leg(d).group_name, _leg(d).members) for d in records}
     if len(groups) != 1:
         raise MergeError(f"expected records of one group, got {len(groups)}")
@@ -80,8 +70,11 @@ def collect(records: Sequence[Record]) -> Jobs:
         if record != latest[leg] and attempt == _attempt(latest[leg]):
             raise MergeError(f"two different records for {leg!r} in attempt {attempt}")
     commits = {d.run.tested_commit for d in latest.values() if d.run}
-    if _leg(records[0]).group is Group.SHARDS and len(commits - {None}) > 1:
-        raise MergeError("the shards differ in run.tested_commit")
+    if _leg(records[0]).group is Group.SHARDS:
+        if expected and commits != {expected.tested_commit}:
+            raise MergeError("it is from another run or commit (run.tested_commit)")
+        if len(commits - {None}) > 1:
+            raise MergeError("the shards differ in run.tested_commit")
     members = _leg(records[0]).members or tuple(sorted(latest))
     return Jobs(
         records=tuple(latest[leg] for leg in members if leg in latest),
@@ -90,27 +83,16 @@ def collect(records: Sequence[Record]) -> Jobs:
 
 
 def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Record:
-    """Add the shards of one test run up to one record.
+    """Combine the latest attempts, raising MergeError for incompatible records.
 
-    What one shard does not know, the whole does not know: a 0, "met", "measured",
-    a time or a plan needs the word of every shard. What is known to be bad stays:
-    the worst state and the first exit code that is not 0 win.
-
-    Args:
-        records: The records of the shards, all attempts.
-        coverage: Coverage of the merged raw files. Without it the figures of the
-            shards are left out: totals of shards overlap and cannot be added. The
-            thresholds stay and are judged here.
-
-    Returns:
-        One record. When a shard is missing or incomplete the reason of its tests
-        state names the shard.
-
-    Raises:
-        MergeError: When the records are not shards of one run, one tool and one
-            set of choices, or a sum breaks a limit of the record.
+    Missing shards stay visible. A threshold needs the merged raw coverage,
+    because adding shard totals could count the same source twice.
     """
-    jobs = collect(records)
+    return combine(collect(records), coverage)
+
+
+def combine(jobs: Jobs, coverage: Coverage | None) -> Record:
+    """Combine the latest attempts after their identities have been checked."""
     parts, first = jobs.records, jobs.records[0]
     leg = _leg(first)
     if leg.group is not Group.SHARDS:
@@ -132,7 +114,12 @@ def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Recor
         **tools,
         run=_run(jobs),
         leg=Leg(leg_id=leg.group_name, key=leg.key) if leg.group_name else None,
-        timing=None if tests.reason else _timing(parts),
+        timing=(
+            _timing(parts)
+            if tests.state
+            in (TestsState.COUNTED, TestsState.NONE_FOUND, TestsState.NOT_A_TEST_JOB)
+            else None
+        ),
         exit_code=_exit_code(jobs),
         failed_step=next((p.failed_step for p in parts if p.failed_step), None),
         tests=tests,
@@ -237,7 +224,7 @@ def _tests(jobs: Jobs) -> Tests:
         )
     return Tests(
         state=state,
-        reason=reason,
+        reason=Tests.notes(tests) if state is TestsState.COUNTED else reason,
         counts=counts,
         flaky_tests=rule,
         errors=_errors(tests),
@@ -364,7 +351,18 @@ def _run(jobs: Jobs) -> Run | None:
 
 def _exit_code(jobs: Jobs) -> int | None:
     """Return the first code that is not 0; 0 only when every shard gave it."""
-    codes = [part.exit_code for part in jobs.records]
+    some = any(part.tests.counts for part in jobs.records)
+    codes = [
+        part.exit_code
+        for part in jobs.records
+        if not (
+            some
+            and part.tool.name.casefold() == "pytest"
+            and part.tests.state is TestsState.NONE_FOUND
+            and not part.tests.errors
+            and part.exit_code == 5
+        )
+    ]
     known = not jobs.missing and None not in codes
     return next((code for code in codes if code), 0 if known else None)
 

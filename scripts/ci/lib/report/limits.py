@@ -53,6 +53,7 @@ class Limit:
 
 
 JEST_NAMES, VITEST_NAMES = ("jest", "jest-junit"), ("vitest",)
+NEXTEST_NAMES = ("nextest", "cargo-nextest", "cargo nextest")
 LIMITS = (
     Limit(
         ("xctest",),
@@ -108,7 +109,7 @@ LIMITS = (
         "Playwright's JSON report",
     ),
     Limit(
-        ("nextest", "cargo-nextest", "cargo nextest"),
+        NEXTEST_NAMES,
         (JUNIT,),
         Unreported.SKIPPED,
         "nextest",
@@ -151,6 +152,17 @@ LIMITS = (
         "the terminal and the exit code",
     ),
 )
+
+
+def with_retries(tool: str, form: str, tests: Tests) -> Tests:
+    """A complete file of a producer that marks retries can say zero."""
+    counts = tests.counts
+    known = (form == JEST and tool.casefold() in VITEST_NAMES) or (
+        form == JUNIT and tool.casefold() in NEXTEST_NAMES
+    )
+    if known and tests.state is TestsState.COUNTED and counts and counts.flaky is None:
+        return replace(tests, counts=replace(counts, flaky=0))
+    return tests
 
 
 def of(

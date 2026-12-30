@@ -132,7 +132,7 @@ def read(raw: bytes, root: str | None = None) -> Found:
                 raise Unreadable(why) from None
     if not stream.packages:
         raise Unreadable("no event of a package")
-    found = Found(about=About(timing=stream.timing()))
+    found = Found(about=About(timing=stream.timing(), retries=True))
     for name, runs in stream.packages.items():
         _package(found, name, runs, root)
         for run in runs:

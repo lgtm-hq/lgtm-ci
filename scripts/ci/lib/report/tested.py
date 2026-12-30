@@ -19,6 +19,7 @@ from .declare import (
     TestsState,
     Unreported,
     Verdict,
+    bounded,
     refuse,
 )
 
@@ -263,12 +264,25 @@ class Tests(Counted):
         return {name for name in names if getattr(self.counts, name, 0) is None}
 
     @staticmethod
+    def notes(parts: Sequence[Tests]) -> str | None:
+        """Keep notes from counted shards and say how many shards had no tests."""
+        notes = [
+            part.reason
+            for part in parts
+            if part.state is TestsState.COUNTED and part.reason
+        ]
+        empty = sum(
+            part.state is TestsState.NONE_FOUND and not part.errors for part in parts
+        )
+        if empty:
+            noun = "shard" if empty == 1 else "shards"
+            notes.append(f"{empty} {noun} held no tests")
+        return bounded("; ".join(notes))[0] or None
+
+    @staticmethod
     def gaps(parts: Sequence[Tests]) -> tuple[Unreported, ...]:
         """Return what the files of any part leave out, in the order of the list."""
         found = {kind for part in parts for kind in part.unreported}
-        retries = [part.counts.flaky for part in parts if part.counts]
-        if any(retries) and None in retries:
-            found.add(Unreported.FLAKY)
         return tuple(kind for kind in Unreported if kind in found)
 
 

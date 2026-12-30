@@ -120,17 +120,23 @@ def test_a_report_that_contradicts_itself_is_refused(
 
 
 @pytest.mark.parametrize("code", [None, 0])
-def test_a_second_pytest_file_cannot_hide_a_nonzero_exit(code: int | None) -> None:
+@pytest.mark.parametrize("failure", [1, 2, 3, 4])
+def test_a_second_pytest_file_cannot_hide_a_nonzero_exit(
+    code: int | None, failure: int
+) -> None:
     """No overall exit code can be inferred from two separate invocations."""
     folder = samples.RUNNERS / "pytest"
     files = [
         (case, (folder / case / "pytest-report.json").read_bytes())
         for case in ("no-tests", "passed")
     ]
+    empty = json.loads(files[0][1])
+    empty["exitcode"] = failure
+    files[0] = ("no-tests", json.dumps(empty).encode())
     got = samples.readers.read(samples.readers.Format.PYTEST, files, exit_code=code)
     assert_that(got.exit_code).is_none()
     assert_that(got.tests.state).is_equal_to(declare.TestsState.PARTIAL)
-    assert_that(got.tests.reason).contains("exit code 5")
+    assert_that(got.tests.reason).contains(f"exit code {failure}")
     assert_that(got.tests.counts.passed).is_greater_than(0)
 
 
@@ -148,3 +154,18 @@ def test_a_summary_without_names_explains_the_exit_code(
     tests = samples.readers.read(samples.readers.Format.PYTEST, files).tests
     state = "counted" if failed or errors else "partial"
     assert_that((str(tests.state), tests.counts.failed)).is_equal_to((state, failed))
+
+
+@pytest.mark.parametrize("code", [None, 0])
+def test_exit_five_with_three_passes_is_not_an_empty_summary(code: int | None) -> None:
+    """A second passing file cannot hide a contradictory summary without names."""
+    raw = (samples.RUNNERS / "pytest/passed/pytest-report.json").read_bytes()
+    summary = {"total": 3, "passed": 3}
+    first = json.dumps({"summary": summary, "exitcode": 5}).encode()
+    files = [("summary.json", first), ("passed.json", raw)]
+    tests = samples.readers.read(
+        samples.readers.Format.PYTEST, files, exit_code=code
+    ).tests
+    assert_that(str(tests.state)).is_equal_to("partial")
+    assert_that(tests.reason).contains("exit code 5")
+    assert_that(tests.counts.passed).is_equal_to(5)

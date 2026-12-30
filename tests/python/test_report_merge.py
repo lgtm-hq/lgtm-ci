@@ -77,6 +77,9 @@ def test_an_outcome_a_shard_does_not_know_stays_unknown() -> None:
     assert_that(shards(parts).tests.counts.flaky).is_none()
     parts[1] = shard("2", sample.counted(1, flaky=2))
     assert_that(shards(parts).tests.counts.flaky).is_equal_to(2)
+    assert_that(shards(parts).tests.unreported).is_empty()
+    silent_part = limits.without_unknown(sample.counted(1), (declare.Unreported.FLAKY,))
+    parts[2] = shard("3", silent_part)
     assert_that(shards(parts).tests.unreported).contains(declare.Unreported.FLAKY)
     known = [shard(name, sample.counted(1, flaky=0)) for name in THREE]
     assert_that(shards(known).tests.counts.flaky).is_equal_to(0)

@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 
 from ..declare import TestsState, Word, bounded
+from ..measured import Tool
 from ..tested import Tests
 from . import go_json, jest_json, junit, playwright_json, pytest_json, tap
 from .gather import Found, Report, report
@@ -26,7 +27,6 @@ class Format(Word):
     JEST = "jest-json"
     PLAYWRIGHT = "playwright-json"
     TAP = "tap"
-    BATS = "bats-tap"
     GO = "go-json"
 
 
@@ -36,7 +36,6 @@ READERS: dict[Format, Callable[[bytes, str | None], Found]] = {
     Format.JEST: jest_json.read,
     Format.PLAYWRIGHT: playwright_json.read,
     Format.TAP: tap.read,
-    Format.BATS: partial(tap.read, bats=True),
     Format.GO: go_json.read,
 }
 
@@ -46,11 +45,13 @@ def read(
     files: Sequence[tuple[str, bytes]],
     root: str | None = None,
     exit_code: int | None = None,
+    tool: Tool | None = None,
 ) -> Report:
     """Read the result files of one run.
 
     Args:
         form: The format of all the files.
+        tool: The producer, when its TAP dialect matters.
         files: Name and content of each, such as one JUnit file per class.
         root: The job's workspace. Paths below it become relative to it.
         exit_code: The exit code of the tool. Without it, two test cases with one
@@ -64,10 +65,13 @@ def read(
     if not files:
         reason = f"There is no {form} file"
         return Report(tests=Tests(state=TestsState.MISSING, reason=reason))
+    reader = READERS[form]
+    if form is Format.TAP and tool and tool.name.casefold() == "bats":
+        reader = partial(tap.read, bats=tool)
     found = []
     for name, raw in files:
         try:
-            found.append(READERS[form](raw, root))
+            found.append(reader(raw, root))
         except Unreadable as error:
             why = ". ".join(filter(None, (str(error), error.cause)))
             reason = bounded(f"{name}: {why}")[0]

@@ -20,7 +20,7 @@ from .declare import CoverageState, Group, OnEmpty, TestsState, bounded
 from .folders import Folders
 from .given import OWN_NAME, Given, Misuse
 from .measured import Coverage, Tool
-from .merge import MergeError, shards
+from .merge import MergeError, collect, combine
 from .model import Leg, Record, Run, Source
 from .table import Job
 from .tested import Tests
@@ -132,10 +132,17 @@ def _together(
     if jobs.group is Group.SHARDS:
         whole_run = whole(given, arrived, nothing)
         if whole_run:  # from here on it is the record of one job
-            alone = Leg(leg_id=given.need("REPORT_CALL", "it"), group_name=given.call())
-            whole_run = replace(whole_run, leg=alone)
-        one = Entry(record=whole_run, job=overall, name=given.text("REPORT_CALL"))
-        return (one,), overall, arrived.refused
+            whole_run = replace(
+                whole_run,
+                leg=Leg(
+                    leg_id=given.need("REPORT_CALL", "it"), group_name=given.call()
+                ),
+            )
+        return (
+            (Entry(whole_run, overall, given.text("REPORT_CALL")),),
+            overall,
+            arrived.refused,
+        )
     if given.flag("COVERAGE"):
         raise Misuse("only shards have coverage to merge; other jobs judge their own")
     records = arrived.records
@@ -237,12 +244,15 @@ def _loaded(path: Path, folders: Folders) -> Record | str:
         return str(error)
 
 
-def _here(found: Record, run: Run) -> bool:
+def _here(found: Record, run: Run, *, shards: bool = False) -> bool:
     """Tell whether a record is from this run and these commits.
 
     In a pull request the tested commit is a merge, so one head can have several.
     """
-    same = ("id", "server_url", "repository", "head_commit", "tested_commit")
+    # Compare shard commits together after choosing the latest attempts.
+    same: tuple[str, ...] = ("id", "server_url", "repository", "head_commit")
+    if not shards:
+        same += ("tested_commit",)
     own = found.run
     return own is not None and all(
         getattr(own, name) == getattr(run, name) for name in same
@@ -256,7 +266,7 @@ def _foreign(found: Record, jobs: Leg, run: Run) -> str:
         return "it does not say which job it is from"
     theirs = (leg.group_name or "").partition("#")[0]
     checks = (
-        (not _here(found, run), ELSEWHERE),
+        (not _here(found, run, shards=jobs.group is Group.SHARDS), ELSEWHERE),
         (own.attempt > run.attempt, "it is from a later attempt"),
         (
             leg.group_name != jobs.group_name,
@@ -339,18 +349,25 @@ def _raw(
 
 def whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
     """Return one record of all shards, with the coverage of their merged files."""
-    coverage = _merged(given, arrived)
-    asked = coverage.state is not CoverageState.NOT_REQUESTED
+    asked = given.flag("COVERAGE")
     if not arrived.records:
-        alone = replace(nothing, leg=None, coverage=coverage)
-        return alone if asked or arrived.refused else None
+        if asked or arrived.refused:
+            return replace(nothing, leg=None, coverage=_merged(given, arrived))
+        return None
     try:
-        found = shards(list(arrived.records.values()), coverage if asked else None)
+        jobs = collect(list(arrived.records.values()), expected=nothing.run)
+        found = combine(jobs, _merged(given, arrived) if asked else None)
     except MergeError as error:
         arrived.refused.append(str(error))
         reason = bounded(f"The shards do not fit together: {error}")[0]
         tests = Tests(state=TestsState.UNREADABLE, reason=reason)
-        return replace(nothing, leg=None, tests=tests, coverage=coverage)
+        coverage = (
+            Coverage(state=CoverageState.UNREADABLE, reason=reason)
+            if asked
+            else nothing.coverage
+        )
+        run = replace(nothing.run, tested_commit=None) if nothing.run else None
+        return replace(nothing, run=run, leg=None, tests=tests, coverage=coverage)
     found = replace(found, coverage=evidence.marked(given, found.coverage))
     if found.tests.reason and arrived.refused:
         reason = "; ".join([found.tests.reason, *arrived.refused[:MOST_NAMED]])

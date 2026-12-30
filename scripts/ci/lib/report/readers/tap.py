@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import Clock
+from ..measured import Tool
 from ..tested import Plan
 from .gather import Found, Outcome
 from .places import is_file, outside, spot, where, without_place
@@ -38,7 +39,7 @@ _INNER = re.compile(r"(\d{1,9}) subtests? failed")
 NODE = {"suites", "cancelled", "skipped", "todo"}
 
 
-def read(raw: bytes, root: str | None = None, *, bats: bool = False) -> Found:
+def read(raw: bytes, root: str | None = None, *, bats: Tool | None = None) -> Found:
     """Read a stream.
 
     Args:
@@ -53,14 +54,12 @@ def read(raw: bytes, root: str | None = None, *, bats: bool = False) -> Found:
         raise Unreadable(f"larger than {MAX_BYTES} bytes")
     stream = Stream()
     for line in plain(xml.decode_strict(raw)).split("\n"):
-        stream.line(line.rstrip("\r"))
+        stream.line(line.rstrip("\r"), bats=bats is not None)
     if not stream.points and stream.plan is None and not stream.gaps:
         raise Unreadable("no TAP: neither a plan nor a test")
     stream.end()
     found = Found()
-    passed = [point.text for point in stream.points if point.passed]
-    words = bool(passed) and all(map(_TIME_WORDS.search, passed))
-    adder = _Adder(found=found, root=root, words=words, bats=bats)
+    adder = _Adder(found, root, bats, _has_times(stream, bats))
     for point in stream.points:
         adder.add(point)
     for why in [*stream.gaps, *adder.lost(stream)]:
@@ -70,7 +69,8 @@ def read(raw: bytes, root: str | None = None, *, bats: bool = False) -> Found:
     if stream.plan is not None:
         reported = len(stream.waiting.get(0, ()))
         found.about.plan = Plan(planned=stream.plan[0], reported=reported)
-        found.nothing = stream.plan[1]
+        if not stream.points:
+            found.note = stream.plan[1]
     whole = (stream.summary or {}).get("duration_ms", "")
     milliseconds = number(whole)
     if milliseconds is not None:
@@ -81,6 +81,22 @@ def read(raw: bytes, root: str | None = None, *, bats: bool = False) -> Found:
             measures=Clock.SUM_OF_TESTS,
         )
     return found
+
+
+def _has_times(stream: Stream, bats: Tool | None) -> bool:
+    """Do the results have timings, or can a time be part of a title?"""
+    if not bats:
+        passed = [point.text for point in stream.points if point.passed]
+        return bool(passed) and all(map(_TIME_WORDS.search, passed))
+    if any(_TIME_MARK.search(point.text) for point in stream.points):
+        return True
+    # In older BATS only tests that ran have a time.
+    ran = [
+        p.text for p in stream.points if not (p.passed and _BATS_SKIP.search(p.text))
+    ]
+    if ran:
+        return all(map(_TIME_WORDS.search, ran))
+    return any(_TIME_WORDS.search(p.text) for p in stream.points)
 
 
 def _totals(stream: Stream) -> dict[str, int]:
@@ -126,28 +142,44 @@ class _Adder:
 
     found: Found
     root: str | None
-    #: Whether every passed test has a time that could be part of its title.
-    words: bool
-    bats: bool
-    titles: dict[int, str] = field(default_factory=dict)
+    bats: Tool | None
+    timed: bool
     #: How many of the tests in a test failed.
     failed: Counter[int] = field(default_factory=Counter)
     #: The milliseconds of each test that ran.
     times: list[int | None] = field(default_factory=list)
 
+    def parts(self, point: Point) -> tuple[str, int | None, re.Match[str] | None]:
+        """Read the time before discarding a directive or any part of the title."""
+        if self.bats:
+            version = (self.bats.version or "").removeprefix("v")
+            return _bats(
+                point, timed=self.timed, double_time=version.startswith("1.5.")
+            )
+        text, milliseconds = _timed(point.text, words=self.timed)
+        return text, milliseconds, _directive(point, text)
+
     def title(self, point: Point) -> str:
         """Return the title without time and directive."""
-        text, _ = _timed(point.text, words=self.words)
-        directive = _directive(point, text, bats=self.bats)
-        title = (text[: directive.start()] if directive else text).strip()
+        text, _, directive = self.parts(point)
+        title = text[: directive.start()] if directive else text
+        if self.bats:
+            return title
+        title = title.strip()
         if "type" in point.block:  # node:test escapes these two, BATS does not
             title = re.sub(r"\\([\\#])", r"\1", title)
-        return f"- {title}".rstrip() if self.bats and point.dashed else title
+        return title
 
     def add(self, point: Point) -> None:
         """Add one test, or the error of a suite or a file."""
-        text, milliseconds = _timed(point.text, words=self.words)
-        directive = _directive(point, text, bats=self.bats)
+        _, milliseconds, directive = self.parts(point)
+        if self.bats and directive and not self.timed:
+            self.found.note = (
+                "Untimed BATS TAP cannot distinguish a skip from a title containing "
+                "'# skip'. These tests are counted under Another outcome."
+            )
+            self.found.add(Outcome.OTHER, id=point.text)
+            return
         if directive is None:
             self.times.append(milliseconds)
             if not point.passed and point.parent:
@@ -188,14 +220,30 @@ class _Adder:
         return gaps
 
 
-def _directive(point: Point, text: str, *, bats: bool) -> re.Match[str] | None:
-    """Return the directive of a test, unless it can only be part of the title.
+def _bats(
+    point: Point, *, timed: bool, double_time: bool
+) -> tuple[str, int | None, re.Match[str] | None]:
+    """A time follows the whole BATS title, but precedes an actual skip."""
+    text = point.text
+    mark = _TIME_MARK.search(text)
+    if mark:
+        title = text[: mark.start()]
+        if double_time:
+            title = title.removesuffix(f" in {mark[1]}ms")
+        return title, int(mark[1]), None
+    words = _TIME_WORDS.search(text) if timed else None
+    if words and words.end() == len(text):
+        return text[: words.start()], int(words[1]), None
+    if words:
+        text = text[: words.start()] + text[words.end() :]
+    skip = (
+        _BATS_SKIP.search(text, words.start() if words else 0) if point.passed else None
+    )
+    return text, None, skip
 
-    BATS has only a skip directive on a passing point. Its titles can contain
-    the exact text that other TAP writers use for an expected failure.
-    """
-    if bats:
-        return _BATS_SKIP.search(text) if point.passed else None
+
+def _directive(point: Point, text: str) -> re.Match[str] | None:
+    """Return a TAP directive unless it can only be part of the title."""
     match = _DIRECTIVE.search(text)
     if match is None:
         return None

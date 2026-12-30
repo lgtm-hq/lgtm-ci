@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import report_samples as samples
 from assertpy import assert_that
-from report import declare
+from report import declare, measured
 from report.readers import places
 
 PARTIAL = declare.TestsState.PARTIAL
@@ -332,7 +332,11 @@ def test_bats_writes_a_dash_and_todo_as_part_of_the_title() -> None:
         "1..3\nnot ok 1 - verify # TODO in 1ms\n"
         "ok 2 - other # TODO in 2ms\nok 3 later in 0ms # skip wait\n"
     )
-    tests = samples.text("bats-tap", stream).tests
+    tests = samples.readers.read(
+        samples.readers.Format.TAP,
+        [("results.tap", stream.encode())],
+        tool=measured.Tool(name="bats"),
+    ).tests
     assert_that(tests.counts.failed).is_equal_to(1)
     assert_that(tests.counts.passed).is_equal_to(1)
     assert_that(tests.failed.tests[0].id).is_equal_to("- verify # TODO")

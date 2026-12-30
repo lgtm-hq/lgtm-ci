@@ -54,7 +54,7 @@ METRICS = {
 class Found:
     """The files of this run, why there are none, and why one cannot be read.
 
-    ``old`` names files of a glob that are left out beside others of this run.
+    ``old`` names stale files under unused alternatives on the same line.
     """
 
     files: tuple[tuple[str, bytes], ...] = ()
@@ -121,72 +121,92 @@ def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:
     """
     lines = given.options(name)
     if unknown:
-        paths = [
-            path for line in lines for part in line for path in given.regular(part)
-        ]
-        named = [f"{given.shown(path)} is not read: {unknown}" for path in paths[:1]]
-        return Found(lost=tuple(named or [unknown]))
+        return _unread(given, lines, unknown)
     files: dict[Path, tuple[str, bytes, float]] = {}
     lost: list[str] = []
+    stale: list[str] = []
     old: list[str] = []
     try:
         for line in lines:
-            own, late = _of_line(given, line, since)
-            if own:
-                old += late
-            else:
-                lost.append(" and ".join(late))
+            own, late = _of_line(given, line, since, old)
+            if not own and not late:
+                lost.append(" and ".join(given.why_none(part) for part in line))
+            stale.extend(late)
             for path, content in own.items():
                 files.setdefault(path, content)
     except Unreadable as error:
         return Found(broken=str(error))
+    if files and stale:
+        return Found(broken=_mixed(stale, files))
     if files and lost:
         return Found(broken="; ".join(lost[:MOST_LOST]))
     return Found(
         tuple((shown, raw) for shown, raw, _ in files.values()),
-        tuple(lost[:MOST_LOST]),
+        tuple([*stale, *lost][:MOST_LOST]),
         tuple(old),
         written=max((written for *_, written in files.values()), default=None),
     )
 
 
-def _of_line(
-    given: Given, options: list[str], since: float
-) -> tuple[dict[Path, tuple[str, bytes, float]], list[str]]:
-    """Return the files of this run that a line names, and why others are none.
+def _unread(given: Given, lines: list[list[str]], why: str) -> Found:
+    """Name one file without opening it when the run has no start time."""
+    for line in lines:
+        for part in line:
+            if paths := given.regular(part):
+                return Found(lost=(f"{given.shown(paths[0])} is not read: {why}",))
+    return Found(lost=(why,))
 
-    The files are those of the first name that has any. A link to a file is no
-    second one.
+
+def _mixed(stale: list[str], files: dict[Path, tuple[str, bytes, float]]) -> str:
+    """Name both sets and keep the remedy visible even for long lists."""
+    fresh = ", ".join(shown for shown, *_ in files.values())
+    advice = "Clean the folder before the run"
+    return bounded(f"{advice}. {'; '.join(stale)}. Cannot report only {fresh}")[0]
+
+
+def _of_line(
+    given: Given, options: list[str], since: float, skipped: list[str]
+) -> tuple[dict[Path, tuple[str, bytes, float]], list[str]]:
+    """Use the first option with current files, including its stale matches.
+
+    Only stale files of other options are warnings. With no current file,
+    the stale files explain why this required line supplied no result.
     """
-    whys: list[str] = []
+    found: dict[Path, tuple[str, bytes, float]] = {}
+    stale: list[str] = []
     old: list[str] = []
     for option in options:
-        paths = given.regular(option)
-        found: dict[Path, tuple[str, bytes, float]] = {}
-        for path in paths:
+        late: list[str] = []
+        chosen = bool(found)
+        for path in given.regular(option):
             shown = given.shown(path)
             try:
                 about = path.stat()
-                if about.st_size > MAX_JSON_BYTES:
-                    raise Unreadable(f"{shown}: larger than {MAX_JSON_BYTES} bytes")
-                raw = path.read_bytes()
+                made = _made(path) if given.text("STARTED_AT") == JOB else None
+                if (about.st_mtime if made is None else made) < since:
+                    late.append(f"{shown} is older than this run")
+                elif not chosen:
+                    if about.st_size > MAX_JSON_BYTES:
+                        raise Unreadable(f"{shown}: larger than {MAX_JSON_BYTES} bytes")
+                    found.setdefault(
+                        path.resolve(), (shown, path.read_bytes(), about.st_mtime)
+                    )
             except OSError as error:
-                why = f"{shown}: {error.strerror or 'cannot be read'}"
-                raise Unreadable(why) from error
-            made = _made(raw) if given.text("STARTED_AT") == JOB else None
-            if (about.st_mtime if made is None else made) < since:
-                old.append(f"{shown} is older than this run")
-                whys.append(old[-1])
-            else:
-                found.setdefault(path.resolve(), (shown, raw, about.st_mtime))
-        if found:
-            return found, old
-        if not paths:
-            whys.append(given.why_none(option))
-    return {}, whys
+                if not chosen:
+                    raise Unreadable(
+                        f"{shown}: {error.strerror or 'cannot be read'}"
+                    ) from error
+        if found and not chosen:
+            stale = late
+        else:
+            old.extend(late)
+    if not found:
+        return {}, old
+    skipped.extend(old)
+    return found, stale
 
 
-def _made(raw: bytes) -> float | None:
+def _made(path: Path) -> float | None:
     """Return when a report says that it was made, or None.
 
     A file that came with the checkout is new on the disk, whatever run it is from.
@@ -194,7 +214,8 @@ def _made(raw: bytes) -> float | None:
     a zone may be local or UTC; the later one counts, so that no file of this run is
     refused for it.
     """
-    head = raw[:HEAD]
+    with path.open("rb") as stream:
+        head = stream.read(HEAD)
     if head.lstrip().startswith(b"{"):
         match = _CREATED.search(head)
         return float(match[1]) if match else None
@@ -216,7 +237,13 @@ def tests(given: Given, found: Found, form: Format, exit_code: int | None) -> Re
     got = _read(
         found,
         lambda why: Report(tests=Tests(state=TestsState.UNREADABLE, reason=why)),
-        lambda: read(form, found.files, root, exit_code),
+        lambda: read(
+            form,
+            found.files,
+            root,
+            exit_code,
+            Tool(name=given.text("TOOL"), version=given.name("TOOL_VERSION")),
+        ),
     )
     if got.tests.state is TestsState.MISSING:
         why = "; ".join(

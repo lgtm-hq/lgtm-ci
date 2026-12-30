@@ -79,16 +79,17 @@ def record(given: Given) -> Record:
         got = evidence.tests(given, found, form, exit_code)
         if given.flag("STRICT"):
             got, exit_code = _strictly(given, got, exit_code)
+        elif exit_code == strict.NO_TESTS and got.empty_pytest:
+            exit_code = None  # one empty file cannot speak for other invocations
         got = replace(got, tests=_judged(given, got, form, exit_code))
     covered = raw_files(given)
     coverage = evidence.coverage(given, covered)
     coverage = strict.covered(given, coverage)
     if (
         leg.group is Group.SHARDS
-        and exit_code == 0
+        and _empty_shard(form, exit_code, got)
         and not covered.files
         and coverage.state is CoverageState.MISSING
-        and got.tests.state is TestsState.NONE_FOUND
     ):
         # No test fell to this shard, so it ran no code and measured none.
         coverage = Coverage(state=CoverageState.NOTHING_TO_MEASURE)
@@ -129,14 +130,24 @@ def _strictly(
     return replace(got, exit_code=ended), ended
 
 
+def _empty_shard(form: Format | None, code: int | None, got: Report) -> bool:
+    """A clean empty shard ran no code, including pytest's no-collection exit."""
+    if got.tests.state is not TestsState.NONE_FOUND or got.tests.errors:
+        return False
+    effective = got.exit_code if code is None else code
+    return effective == 0 or (form is Format.PYTEST and effective == strict.NO_TESTS)
+
+
 def _judged(given: Given, got: Report, form: Format, exit_code: int | None) -> Tests:
     """Return the tests with the caller's choice and what their file leaves out."""
     choice = given.pick("FLAKY_TESTS", FlakyTests) or FlakyTests.ALLOW
-    flaky = got.tests.counts.flaky if got.tests.counts else None
+    tool = _tool(given, got).name
+    tests = limits.with_retries(tool, form, got.tests)
+    flaky = tests.counts.flaky if tests.counts else None
     rule = FlakyRule(choice=choice, verdict=judge_flaky(choice, flaky))
     code = got.exit_code if exit_code is None else exit_code
-    gaps = limits.of(_tool(given, got).name, form, got.tests, code)
-    return replace(limits.without_unknown(got.tests, gaps), flaky_tests=rule)
+    gaps = limits.of(tool, form, tests, code)
+    return replace(limits.without_unknown(tests, gaps), flaky_tests=rule)
 
 
 STOPPED = "the run was stopped before it ended"
@@ -189,7 +200,7 @@ def raw_files(given: Given) -> evidence.Found:
 
 
 def left_out(given: Given, covered: evidence.Found) -> list[str]:
-    """Say which files of a glob are not of this run and lie beside others that are."""
+    """Name stale alternatives skipped in favour of a file of this run."""
     tests = evidence.find(given, "TESTS_FILES", *evidence.began(given))
     return [f"{why} and is not used" for why in (*tests.old, *covered.old)]
 
@@ -253,9 +264,10 @@ def _named(given: Given, name: str) -> Tool | None:
 def _tool(given: Given, got: Report) -> Tool:
     """Return the test tool; its own file knows the version best."""
     given.need("TOOL", "the test tool, such as pytest")
-    named = _named(given, "TOOL") or Tool(name="")
-    same = got.tool and got.tool.name.casefold() == named.name.casefold()
-    return replace(named, version=got.tool.version) if got.tool and same else named
+    tool = _named(given, "TOOL") or Tool(name="")
+    if got.tool and got.tool.name.casefold() == tool.name.casefold():
+        return replace(tool, version=got.tool.version)
+    return tool
 
 
 def _timing(given: Given, own: Timing | None, written: float | None) -> Timing | None:

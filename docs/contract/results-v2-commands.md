@@ -70,7 +70,8 @@ does not depend on it.
 - Every line of `TESTS_FILES` and `COVERAGE_FILES` needs a file that was written since
   `STARTED_AT`. When one line has none and another has, the result is unreadable and red, because
   the rest would be a part. `||` stands between names of which the first with such a file counts.
-  An old file of a glob beside new ones is left out, and the log says so.
+  An old file under an unused alternative only warns. If a selected glob or separate lines
+  mix old and current files, the report names both and stops. Clean the folder before the run.
 - `COVERAGE_ON_EMPTY`: `fail` or `not-applicable`.
 - `COVERAGE_THRESHOLD`: for the figure the tool calls its coverage. That is coverage.py's
   combined figure where its file has one, else the lines. 0 means that there is none. A
@@ -92,17 +93,18 @@ fell has nothing to measure.
   revision of lgtm-ci.
 - `MATRIX_VALUE` or `SHARD_INDEX`: which of the jobs this is.
 - `TESTS_FORMAT` and `TESTS_FILES`: the format, and the files. A job without tests has neither.
-  Use `bats-tap` for BATS and `tap` for other TAP streams. BATS leaves a leading dash and
-  `# TODO` in the test title. Other TAP writers use them to mark an expected failure.
+  Use `tap` for all TAP streams. With `TOOL: bats`, a leading dash and `# TODO` belong to the
+  title. Timing distinguishes a literal `# skip` from a skip. Where untimed TAP leaves both
+  possible, the report explains the ambiguity and counts the test under “Another outcome”.
 - `TESTS_ROOT`: the workspace as the tool saw it, when it ran in a container of its own.
 - `JUNIT_FILE`: for pytest, the JUnit file of the same run. It has the reasons of expected
   failures, which the JSON report lacks.
 - `EXIT_CODE`: the tool's exit code, empty when it never ran.
 - `STARTED_AT`, needed to trust a file: when the tests began, in seconds since 1970. The command
-  `start` gives it as the output `started-at`. An older file is left over from another run and is
-  not read. Without the time, or when the tests did not start, no file is read, and the report
-  says so. `job` stands for the time the job began; a file that came with the checkout is newer
-  than that and is trusted then.
+  `start` gives it as the output `started-at`. Without the time, or when the tests did not
+  start, no file is read and the report says so. `job` stands for the time the job began.
+  For a checkout file the reader uses the creation time in pytest JSON or a JUnit timestamp
+  when available, since a checkout can make old results look new.
 - `INTERRUPTED`: `true` when the tool was stopped before it ended. Its files hold only a part
   then, so the tests are incomplete and there is no coverage.
 - `JOB_STATUS`: `job.status`.

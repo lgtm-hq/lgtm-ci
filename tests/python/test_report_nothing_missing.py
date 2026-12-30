@@ -38,7 +38,7 @@ LINES = {
     "fresh": ("{0}/new.tap", True),
     "old": ("{0}/old.tap", False),
     "gone": ("{0}/gone.tap", False),
-    "a glob with both": ("{0}/*.tap", True),
+    "a glob with both": ("{0}/*.tap", False),
     "a glob with old ones": ("{0}/old*.tap", False),
     "old, else fresh": ("{0}/old.tap || {0}/new.tap", True),
     "gone, else fresh": ("{0}/gone.tap || {0}/new.tap", True),
@@ -85,11 +85,20 @@ def test_an_old_coverage_file_leaves_no_figure(tmp_path: Path) -> None:
     assert_that(workflow.outputs()["passed"]).is_equal_to("false")
 
 
-@pytest.mark.parametrize("line", ["a/*.xml", "a/old.xml || a/new.xml"])
-def test_an_old_file_beside_a_new_one_is_told(
+@pytest.mark.parametrize(
+    "line",
+    [
+        "a/*.xml",
+        "a/old.xml\na/new.xml",
+        "a/*.xml || a/new.xml",
+        "a/old.xml || a/new.xml",
+        "a/new.xml || a/old.xml",
+    ],
+)
+def test_only_an_unused_alternative_may_be_old(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str
 ) -> None:
-    """The line has a file of this run, so it is no gap, but the log says it."""
+    """An old alternative warns. A stale match among required files stops the run."""
     _lay(
         tmp_path / "a" / "new.xml",
         "<testsuite tests='1'><testcase name='a'/></testsuite>",
@@ -100,10 +109,18 @@ def test_an_old_file_beside_a_new_one_is_told(
         old=True,
     )
     workflow = run.Workflow(tmp_path, STARTED_AT=str(NOW))
-    workflow.write(TESTS_FORMAT="junit", TESTS_FILES=line, EXIT_CODE="0")
-    assert_that(workflow.outputs()["tests-total"]).is_equal_to("1")
+    record = workflow.write(TESTS_FORMAT="junit", TESTS_FILES=line, EXIT_CODE="0")
     said = "a/old.xml is older than this run"
-    assert_that(capsys.readouterr().out).contains("::warning", said)
+    if "||" in line and "*" not in line:
+        assert_that(workflow.outputs()).contains_entry(
+            {"tests-total": "1"}, {"passed": "true"}
+        )
+        assert_that(capsys.readouterr().out).contains("::warning", said)
+    else:
+        assert_that(workflow.outputs()["status"]).is_equal_to("error")
+        assert_that(record.tests.reason).contains(
+            said, "a/new.xml", "Clean the folder before the run"
+        )
 
 
 # --- the coverage files of the shards -------------------------------------------------

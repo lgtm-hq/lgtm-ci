@@ -81,7 +81,7 @@ class Found:
     unnamed_errors: int = 0
     #: Why the results are not complete, or why there are none.
     gap: str = ""
-    nothing: str = ""
+    note: str = ""  # why no tests were found, or a limit of a complete result
     about: About = field(default_factory=About)
 
     def add(self, outcome: Outcome, **texts: Any) -> None:
@@ -138,6 +138,8 @@ class Report:
     tool: Tool | None = None
     runtime: Tool | None = None
     exit_code: int | None = None
+    #: An empty pytest invocation explains code 5 beside files with tests.
+    empty_pytest: bool = False
 
 
 def entry(kind: type[Any], **texts: Any) -> Any:
@@ -247,6 +249,7 @@ def report(found: Sequence[Found], exit_code: int | None = None) -> Report:
         tool=_same([item.about.tool for item in found]),
         runtime=_same([item.about.runtime for item in found]),
         exit_code=_exit_code(found),
+        empty_pytest=state is TestsState.COUNTED and _empty_pytest(found),
     )
 
 
@@ -268,6 +271,18 @@ def _cases(found: Sequence[Found], exit_code: int | None) -> list[Case]:
     return [part for case in cases for part in case.repeats or (case,)]
 
 
+def _empty(item: Found) -> bool:
+    """Tell whether a file has neither tests nor errors."""
+    return not (
+        item.cases or item.unnamed.total() or item.errors or item.unnamed_errors
+    )
+
+
+def _empty_pytest(found: Sequence[Found]) -> bool:
+    """Did an empty invocation explain pytest's no-collection exit?"""
+    return any(item.about.exit_code == 5 and _empty(item) for item in found)
+
+
 def _state(
     found: Sequence[Found], exit_code: int | None, *, some: bool
 ) -> tuple[TestsState, str | None]:
@@ -278,13 +293,20 @@ def _state(
     """
     gaps = [item.gap for item in found if item.gap]
     code = _exit_code(found) if exit_code is None else exit_code
-    if not code:
+    if not code or (code == 5 and some and _empty_pytest(found)):
         gaps += [item.about.unexplained for item in found if item.about.unexplained]
     if gaps:
         return TestsState.PARTIAL, bounded("; ".join(gaps))[0]
     if some:
-        return TestsState.COUNTED, None
-    nothing = next((item.nothing for item in found if item.nothing), "")
+        empty = sum(map(_empty, found))
+        noun = "file" if empty == 1 else "files"
+        notes = list(
+            dict.fromkeys(item.note for item in found if item.note and not _empty(item))
+        )
+        if empty:
+            notes.append(f"{empty} {noun} held no tests")
+        return TestsState.COUNTED, bounded("; ".join(notes))[0] or None
+    nothing = next((item.note for item in found if item.note), "")
     return TestsState.NONE_FOUND, bounded(nothing)[0] or None
 
 

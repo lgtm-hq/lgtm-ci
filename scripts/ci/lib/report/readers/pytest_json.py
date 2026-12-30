@@ -67,36 +67,18 @@ def read(raw: bytes, root: str | None = None) -> Found:
         What the file holds.
     """
     data = load(raw)
-    summary = need(data, "summary", dict)
     tests = objects(data, "tests")
-    seen = Counter(need(test, "outcome", str) for test in tests)
-    total, kinds = count(summary, "total"), {*seen, *OUTCOMES, "error", "rerun"}
-    if total is None:
-        raise Unreadable(
-            "summary.total is missing; pytest-json-report always writes it"
-        )
     code = may(data, "exitcode", int)
     if code is not None and not 0 <= code <= MAX_CODE:
         raise Unreadable(f"exitcode is {str(code)[:20]}, outside 0 to {MAX_CODE}")
     about = About(retries=True, exit_code=code)
     found = Found(about=about)
-    if "tests" in data:
-        agree("summary.total", total, len(tests))
-        for outcome in kinds:
-            agree(f"summary.{outcome}", count(summary, outcome) or 0, seen[outcome])
-    else:
-        _numbers(found, summary, total)
     places = _Places(base=may(data, "root", str) or "", root=root)
     for collector in objects(data, "collectors"):
         _collector(found, collector, places)
     for test in tests:
         _Test(found, test, places).add()
-    unnamed = found.unnamed[Outcome.FAILED] or found.unnamed_errors
-    if about.exit_code and not (seen["failed"] or unnamed or found.errors):
-        about.unexplained = f"the pytest report gives exit code {about.exit_code}"
-    not_run = _not_run(summary, len(tests))
-    if not_run:
-        found.missing(not_run)
+    _summary(found, data, tests)
     seconds = may(data, "duration", Decimal)
     created = may(data, "created", Decimal)
     about.timing = timing(
@@ -107,6 +89,31 @@ def read(raw: bytes, root: str | None = None) -> Found:
     )
     _environment(about, may(data, "environment", dict) or {})
     return found
+
+
+def _summary(found: Found, data: dict[str, Any], tests: list[dict[str, Any]]) -> None:
+    """Check totals and exit status, also for a summary with no test names."""
+    about = found.about
+    summary = need(data, "summary", dict)
+    seen = Counter(need(test, "outcome", str) for test in tests)
+    total, kinds = count(summary, "total"), {*seen, *OUTCOMES, "error", "rerun"}
+    if total is None:
+        raise Unreadable(
+            "summary.total is missing; pytest-json-report always writes it"
+        )
+    if "tests" in data:
+        agree("summary.total", total, len(tests))
+        for outcome in kinds:
+            agree(f"summary.{outcome}", count(summary, outcome) or 0, seen[outcome])
+    else:
+        _numbers(found, summary, total)
+    unnamed = found.unnamed[Outcome.FAILED] or found.unnamed_errors
+    empty = about.exit_code == 5 and not total
+    if about.exit_code and not (empty or seen["failed"] or unnamed or found.errors):
+        about.unexplained = f"the pytest report gives exit code {about.exit_code}"
+    not_run = _not_run(summary, total)
+    if not_run:
+        found.missing(not_run)
 
 
 def _numbers(found: Found, summary: dict[str, Any], total: int) -> None:

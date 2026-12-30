@@ -68,7 +68,7 @@ class Stream:
         """Return the plan of the whole stream."""
         return self.plans.get(0)
 
-    def line(self, line: str) -> None:
+    def line(self, line: str, *, bats: bool = False) -> None:
         """Take the next line."""
         if self.key is not None and self._block(line):
             return
@@ -76,7 +76,7 @@ class Stream:
         plan = _PLAN.fullmatch(line)
         bail = _BAIL.fullmatch(line)
         if point and _is_test(point):
-            self._point(point)
+            self._point(point, bats=bats)
         elif self.last and line == " " * (self.last.depth + 2) + "---":
             self.key = ""
         elif plan and len(plan.group(1)) % STEP == 0:
@@ -104,10 +104,13 @@ class Stream:
                 f"{self.plan[0]} tests were planned and {reported} reported"
             )
 
-    def _point(self, match: re.Match[str]) -> None:
+    def _point(self, match: re.Match[str], *, bats: bool) -> None:
         """Take a test; the deeper ones before it are its own."""
         text = match.group(5) or ""
-        if text.endswith("{"):
+        if bats and match.group(3):
+            # BATS writes one separator, then the exact title including any dash.
+            text = match.string[match.end(3) + 1 :]
+        elif text.endswith("{"):
             raise Unreadable("tests nested in braces are not TAP; use the JSON report")
         depth = len(match.group(1))
         if depth > STEP * xml.MAX_DEPTH:
