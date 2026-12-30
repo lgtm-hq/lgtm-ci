@@ -318,25 +318,16 @@ else
 		fi
 	fi
 
-	# Extract coverage based on format (raw float values). A percentage the file
-	# does not hold as a number (absent, null, a string such as "n/a" or
-	# "Unknown", or a file that is not JSON) is unreadable (#1676), never 0.
-	# A percentage must also be from 0 to 100 (#1692): 500% is not a pass. The
-	# jq definitions are extract.sh's (_COVERAGE_JQ_DEFS), so the comment and the
-	# gate judge a report alike; without them every percentage is unreadable.
-	_pct() {
-		jq -r "${_COVERAGE_JQ_DEFS:-} $1"' | if type == "number" and . >= 0 and . <= 100 then . else "invalid" end' \
-			"$COVERAGE_FILE" 2>/dev/null || echo "invalid"
-	}
+	# Use the same JSON validation and decimal normalization as the gate.
 	case "$FORMAT" in
 	istanbul)
-		LINES_RAW=$(_pct '.total.lines.pct')
-		BRANCHES_RAW=$(_pct '.total.branches.pct')
-		FUNCTIONS_RAW=$(_pct '.total.functions.pct')
-		STATEMENTS_RAW=$(_pct '.total.statements.pct')
+		LINES_RAW=$(_summary_percent "$COVERAGE_FILE" lines)
+		BRANCHES_RAW=$(_summary_percent "$COVERAGE_FILE" branches)
+		FUNCTIONS_RAW=$(_summary_percent "$COVERAGE_FILE" functions)
+		STATEMENTS_RAW=$(_summary_percent "$COVERAGE_FILE" statements)
 		;;
 	coverage-py)
-		LINES_RAW=$(_pct '.totals.percent_covered')
+		LINES_RAW=$(_json_percent "$COVERAGE_FILE" '.totals.percent_covered')
 		BRANCHES_RAW=$(_coverage_py_branches "$COVERAGE_FILE")
 		FUNCTIONS_RAW=$LINES_RAW # Python coverage doesn't track functions separately
 		STATEMENTS_RAW=$LINES_RAW

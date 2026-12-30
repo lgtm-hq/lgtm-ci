@@ -243,17 +243,15 @@ convert_coverage() {
 	"istanbul->lcov")
 		if command -v nyc &>/dev/null; then
 			# nyc report needs coverage files in a temp directory with specific naming
-			local temp_dir
-			temp_dir=$(mktemp -d)
-			cp "$input" "$temp_dir/coverage-final.json"
-			nyc report --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" 2>/dev/null
-			if [[ -f "$temp_dir/lcov.info" ]]; then
-				cp "$temp_dir/lcov.info" "$output"
-			else
-				# Fallback to manual conversion
-				_convert_istanbul_to_lcov "$input" "$output"
-			fi
-			rm -rf "$temp_dir"
+			# The caller tests our status, so errexit cannot protect this chain.
+			(
+				local temp_dir
+				temp_dir=$(mktemp -d) || exit 1
+				trap 'rm -rf "$temp_dir"' EXIT
+				cp "$input" "$temp_dir/coverage-final.json" &&
+					nyc report --reporter=lcovonly --temp-dir="$temp_dir" --report-dir="$temp_dir" 2>/dev/null &&
+					cp "$temp_dir/lcov.info" "$output"
+			)
 		else
 			_convert_istanbul_to_lcov "$input" "$output"
 		fi
