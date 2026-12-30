@@ -546,6 +546,27 @@ def test_decision_must_run_for_this_pull_request(
     assert_that(mode.decide(github, env())[0]).is_equal_to("full")
 
 
+@pytest.mark.parametrize("starts_after", [1, 8, 9])
+def test_queued_decision_gets_a_bounded_wait(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    starts_after: int,
+) -> None:
+    """The newer decision normally still waits for a runner; two minutes suffice."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Start the newer decision after some waits."""
+        started = len(waits) >= starts_after
+        queued = [{"name": DECIDE, "status": "queued", "conclusion": None}]
+        return replacement((42,), RUNNING if started else queued)(url)
+
+    expected = "skip" if starts_after < mode.NEWER_POLLS else "full"
+    assert_that(mode.decide(api, env())[0]).is_equal_to(expected)
+    assert_that(sum(waits)).is_less_than_or_equal_to(120)
+
+
 def test_failed_read_names_command_without_response(
     mode: ModuleType,
     monkeypatch: pytest.MonkeyPatch,

@@ -59,6 +59,8 @@ MAX_FILE_PAGES = 30
 # Five minutes for older runs to decide; the job's timeout leaves room for it.
 POLLS = 20
 POLL_SECONDS = 15.0
+# Two minutes for a newer run to start deciding, instead of a needless full run.
+NEWER_POLLS = 9
 
 Api = Callable[[str], Any]
 
@@ -190,8 +192,11 @@ def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
     return None
 
 
-def same_pull(api: Api, repo: str, run: dict[str, Any], number: str) -> bool:
-    """A branch can have several PRs and an ignored label skips the whole run."""
+def takes_over(api: Api, repo: str, run: dict[str, Any], number: str) -> bool | None:
+    """Whether a newer run decides for this pull request; None while it is queued.
+
+    A branch can have several PRs and an ignored label skips the whole run.
+    """
     pulls = run.get("pull_requests")
     if run.get("conclusion") == "skipped" or (
         pulls and not any(pr["number"] == int(number) for pr in pulls)
@@ -201,10 +206,28 @@ def same_pull(api: Api, repo: str, run: dict[str, Any], number: str) -> bool:
     decision = jobs.get(DECIDE_JOB.format(number))
     if not decision:
         return False
+    if decision.get("status") in ("queued", "waiting", "pending"):
+        return None
     return (decision.get("status"), decision.get("conclusion")) in {
         ("in_progress", None),
         ("completed", "success"),
     }
+
+
+def replaced(api: Api, env: Mapping[str, str], head: str) -> bool:
+    """Whether a newer run took over; its decision normally waits for a runner."""
+    repo, own = env["GITHUB_REPOSITORY"], int(env["GITHUB_RUN_ID"])
+    for poll in range(NEWER_POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        answers = {
+            takes_over(api=api, repo=repo, run=run, number=env["PR_NUMBER"])
+            for run in verdict.runs_on(api, repo, head)
+            if run["id"] > own
+        }
+        if True in answers or None not in answers:
+            return True in answers
+    return False
 
 
 def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
@@ -226,11 +249,7 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     if found["state"] == "closed":
         skip = f"pull request #{number} is closed or merged"
     # A different PR can use the same commit, including a fork (#2148).
-    elif head != env["HEAD_SHA"] and any(
-        run["id"] > int(env["GITHUB_RUN_ID"])
-        and same_pull(api=api, repo=repo, run=run, number=number)
-        for run in verdict.runs_on(api, repo, head)
-    ):
+    elif head != env["HEAD_SHA"] and replaced(api, env, head):
         skip = "a newer commit replaced this one"
     if skip:
         return "skip", skip
