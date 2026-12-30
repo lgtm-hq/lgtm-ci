@@ -174,8 +174,8 @@ change to either file run it, then `sync-readonly-variants.sh` and
 `render.py --write`. When the number of steps changes, correct `copies` of
 `stop-on-enterprise-server` in `inline_block_registry.py`.
 
-A copy with entries of its own adds the line to each; the validator and the
-renderer print the expected line with the entry's name. When a new server
+A copy with entries of its own adds the line "On Enterprise Server" to each of
+them; the validator and the renderer print the expected line with the entry's name. When a new server
 version appears, re-read the sources and update `checked`, `server-version`
 and each row's `since`.
 

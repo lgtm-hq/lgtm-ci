@@ -31,6 +31,17 @@ test("the system dark preference picks the dark theme on a first visit", async (
   await expect(page.locator("html")).toHaveAttribute("data-theme", "catppuccin-mocha");
 });
 
+test("a catalog row says where the entry runs without sideways scrolling", async ({ page }) => {
+  await page.goto("catalog/#reusable-build-artifact");
+  const row = page.locator("tr#reusable-build-artifact");
+  for (const part of [
+    row.getByText("Enterprise Server: no"),
+    row.getByRole("link", { name: /^actions\/upload-artifact and/ }),
+  ]) {
+    await expect(part).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("catalog filters by tier, kind and text from the keyboard", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("catalog/");

@@ -231,6 +231,9 @@
       "type": "string",
       "pattern": "^[a-z0-9-]+$"
     },
+    "platform": {
+      "enum": ["yes", "untested", "no"]
+    },
     "strings": {
       "type": "array",
       "items": {
@@ -254,6 +257,8 @@
         "reason",
         "replacement",
         "evidence",
+        "platforms",
+        "enterprise_server_lacks",
         "permissions",
         "runners",
         "package_managers",
@@ -327,6 +332,43 @@
               }
             }
           ]
+        },
+        "platforms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["github.com", "enterprise-cloud", "enterprise-server"],
+          "properties": {
+            "github.com": {
+              "$ref": "#/$defs/platform"
+            },
+            "enterprise-cloud": {
+              "$ref": "#/$defs/platform"
+            },
+            "enterprise-server": {
+              "$ref": "#/$defs/platform"
+            }
+          }
+        },
+        "enterprise_server_lacks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "since", "source"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "since": {
+                "type": ["string", "null"]
+              },
+              "source": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
         },
         "permissions": {
           "type": "object",
