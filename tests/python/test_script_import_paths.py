@@ -8,6 +8,7 @@ folder does so: which one that is, and so the coverage, followed the test order.
 
 from __future__ import annotations
 
+import importlib
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -56,14 +57,31 @@ def fixture_fresh_imports(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     sys.modules.update(before)
 
 
+def load_member(script: str) -> bool:
+    """Import a module of a package by its full name; return whether it is one."""
+    path = ROOT / script
+    packages = [folder for folder in path.parents if (folder / "__init__.py").is_file()]
+    if not packages:
+        return False
+    home = packages[-1].parent
+    if str(home) not in sys.path:
+        sys.path.append(str(home))
+    name = ".".join(path.relative_to(home).with_suffix("").parts)
+    for loaded in our_modules():
+        del sys.modules[loaded]
+    importlib.import_module(name)
+    return True
+
+
 @pytest.mark.usefixtures("fresh_imports")
 @pytest.mark.parametrize("script", CHECKED)
 def test_script_loads_with_and_without_its_folder_on_the_path(
     load_script: Callable[[str], ModuleType], script: str
 ) -> None:
     """The first load adds the missing folders; the second adds none again."""
-    load_script(script)
-    load_script(script)
+    for _ in range(2):
+        if not load_member(script):
+            load_script(script)
 
     added = [entry for entry in sys.path if ours(entry)]
     assert_that(added).does_not_contain_duplicates()
