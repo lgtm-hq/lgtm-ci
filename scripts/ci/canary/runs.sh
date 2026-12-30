@@ -561,15 +561,14 @@ poll_runs() {
 	fi
 	local -A ambiguous=() dispatched=() matched_id=() matched_url=() matched_name=()
 	queue_deadline=$(($(date +%s) + CANARY_QUEUE_TIMEOUT_SECONDS))
-	local active=0 list_ok=0 now reason row_list_ok retried redispatches=0 late count
-	# next_look: when to ask next for the first job of a run that has not started;
-	# look_failed: the last such lookup failed (#2080).
-	local -A next_look=() look_failed=() sent=() results=() started=() retry_reason=() retry_since=() retry_runs=()
+	local active=0 done_count=0 list_ok=0 now reason row_list_ok retried
+	local -A sent=() results=() started=() retry_reason=() retry_since=() retry_runs=()
 	local -A first_conclusion=() first_ids=() first_urls=() first_name=()
 	# Never-started re-dispatch (#1601): runs known to have jobs, files whose
 	# re-dispatch the cap refused, and stuck first runs not yet seen to start.
 	# The host sets CANARY_REDISPATCH_AFTER_SECONDS and CANARY_MAX_REDISPATCHES;
 	# unset or a cap of 0 turns it off, and then no job is ever counted.
+	local redispatches=0 late count
 	local -A has_jobs=() cap_logged=() stuck_id=() late_cancelled=() late_first=() late_started=()
 	((${#files[@]})) || return 0
 	if [[ "${CANARY_DISPATCH:-false}" != true ]]; then
@@ -582,6 +581,7 @@ poll_runs() {
 			if [[ -n "${release[$file]:-}" && -n "$release_active" ]]; then
 				if [[ "$release_active" == blocked ]]; then
 					results[$file]="$(result_row "$file" not_dispatched "" "")"
+					done_count=$((done_count + 1))
 				fi
 				continue
 			fi
@@ -593,6 +593,7 @@ poll_runs() {
 				else
 					results[$file]="$(printf '%s\tqueued-timeout\t\t' "$file")"
 				fi
+				done_count=$((done_count + 1))
 			elif ((active < CANARY_MAX_IN_FLIGHT)); then
 				sent[$file]=1
 				[[ -z "${release[$file]:-}" ]] || release_active="$file"
@@ -653,10 +654,7 @@ poll_runs() {
 			[[ -n "${sent[$file]:-}" ]] || continue
 			row_list_ok="$list_ok"
 			if [[ -n "${retry_since[$file]:-}" ]]; then
-				if [[ -n "${results[$file]:-}" ]]; then
-					# Settled: only its slot is open, and the main snapshot shows it.
-					retry_runs[$file]="$runs"
-				elif fresh="$(list_canary_runs "$branch" "${retry_since[$file]}")"; then
+				if fresh="$(list_canary_runs "$branch" "${retry_since[$file]}")"; then
 					retry_runs[$file]="$fresh"
 					row_list_ok=1
 				else
@@ -731,29 +729,19 @@ poll_runs() {
 			elif [[ "$status" == completed ]]; then
 				conclusion="$(cut -f3 <<<"$row")"
 			else
-				# At most one job lookup per run in CANARY_JOB_LOOK_SECONDS, so runs that
-				# wait for a runner cost no more calls with a shorter poll (#2080). At
-				# the queue deadline every look asks: a stale answer must not expire a
-				# run that has started.
-				if [[ -n "$id" && -z "${started[$file]:-}" ]] && ((now >= ${next_look[$file]:-0} || now >= queue_deadline)); then
-					next_look[$file]=$((now + ${CANARY_JOB_LOOK_SECONDS:-30}))
+				if [[ -n "$id" && -z "${started[$file]:-}" ]]; then
 					if start="$(release_read "${deadline[$file]:-}" first_job_start "$id")"; then
-						unset 'look_failed[$file]'
 						[[ -z "$start" ]] || started[$file]="$start"
-					elif [[ -n "${look_failed[$file]:-}" ]]; then
-						# Failed again after a pause: it cannot prove queue pressure.
-						conclusion=monitoring_failed
 					else
-						look_failed[$file]=1
-						log_warn "job lookup of fixture run ${url} (${file}) failed; asking once more before it counts"
+						# A failed job lookup cannot prove queue pressure.
+						conclusion=monitoring_failed
 					fi
 				fi
 				now="$(date +%s)"
 				if [[ -n "${started[$file]:-}" ]]; then
 					((now - started[$file] < CANARY_TIMEOUT_SECONDS)) || conclusion="timeout"
 				elif [[ -z "$conclusion" ]] && ((now >= queue_deadline)); then
-					# After one failed job lookup, the next look decides.
-					if [[ -n "${look_failed[$file]:-}" ]]; then :; elif ((row_list_ok)); then conclusion=queued-timeout; else conclusion=monitoring_failed; fi
+					if ((row_list_ok)); then conclusion=queued-timeout; else conclusion=monitoring_failed; fi
 				elif [[ -z "$conclusion" && "$status" == queued && -n "$id" && "${CANARY_DISPATCH:-false}" == true &&
 					-n "${dispatched[$file]:-}" && -z "${retry_reason[$file]:-}${has_jobs[$file]:-}${cap_logged[$file]:-}" &&
 					-n "${CANARY_REDISPATCH_AFTER_SECONDS:-}" ]] && ((${CANARY_MAX_REDISPATCHES:-0} > 0)) &&
@@ -781,7 +769,7 @@ poll_runs() {
 						stuck_id[$file]="$id"
 						# A run that never started holds no runner: free its slot.
 						active=$((active - 1))
-						unset 'sent[$file]' 'next_look[$file]' 'look_failed[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
 						continue
 					fi
 				fi
@@ -814,6 +802,7 @@ poll_runs() {
 					results[$file]="$(result_row "$file" "${first_conclusion[$file]}" "${first_urls[$file]}" "${first_name[$file]}" \
 						"$error" "${retry_reason[$file]}" "${retry_reason[$file]}" failed "${first_urls[$file]}")"
 				else
+					reason=""
 					reason="$(retry_eligible "$file" "$conclusion" "$id")" || true
 					if ((now < queue_deadline)) && [[ "${CANARY_DISPATCH:-false}" == true && "${CANARY_RETRY_INFRA:-true}" == true && -z "${retry_reason[$file]:-}" && -n "$reason" ]]; then
 						first_conclusion[$file]="$conclusion"
@@ -821,7 +810,7 @@ poll_runs() {
 						first_urls[$file]="$url"
 						first_name[$file]="$name"
 						retry_reason[$file]="$reason"
-						unset 'sent[$file]' 'started[$file]' 'next_look[$file]' 'look_failed[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]' 'started[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
 						continue
 					fi
 					if [[ -n "${retry_reason[$file]:-}" ]]; then
@@ -841,11 +830,12 @@ poll_runs() {
 						results[$file]="$(result_row "$file" "$conclusion" "$url" "$name" "$error" "$reason")"
 					fi
 				fi
+				done_count=$((done_count + 1))
 				if [[ "$status" != completed && -n "$id" ]]; then cancel_canary_run "$id"; fi
 			fi
 		done
-		((${#results[@]} < ${#files[@]})) || break
-		log_info "waiting on fixture workflows (${#results[@]}/${#files[@]} resolved; ${active} in flight)"
+		((done_count < ${#files[@]})) || break
+		log_info "waiting on fixture workflows (${done_count}/${#files[@]} resolved; ${active} in flight)"
 		sleep "$CANARY_POLL_SECONDS"
 	done
 	for file in "${files[@]}"; do

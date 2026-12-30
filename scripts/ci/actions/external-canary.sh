@@ -32,7 +32,7 @@
 #      `workflow_dispatch` on that branch (manual ones only when asked); a
 #      negative-by-design workflow with a `<name>-probe.yml` companion is
 #      reached only through that probe (`via_probe`). The longest go first
-#      (../canary/dispatch_order.py, #2080),
+#      (../canary/durations.json, #2080),
 #   5. polls the fixture's run list until each dispatched workflow has a
 #      completed run with separate queue and execution budgets; a gate that
 #      dies at startup, demonstrably in fixture setup, or in a step whose
@@ -138,9 +138,7 @@
 #                            (contract-tested against the workflow)
 #   CANARY_STATE_DIR         owned-ref journal shared with the always-run cleanup step
 #   CANARY_CLEANUP_POLL_SECONDS  cancellation settle interval, default 5
-#   CANARY_POLL_SECONDS      poll interval, default 10
-#   CANARY_JOB_LOOK_SECONDS  least time between two job lookups of a run that
-#                            has not started, default 30
+#   CANARY_POLL_SECONDS      poll interval, default 15
 #   CANARY_SINCE_SLACK_SECONDS  clock slack subtracted from the run-list
 #                            `created>=` filter, default 120
 #   CANARY_WRITE_RETRY_SECONDS  pause before the single retry of a failed write, default 10
@@ -213,7 +211,7 @@ CANARY_SWEEP_CALL_TIMEOUT_SECONDS="${CANARY_SWEEP_CALL_TIMEOUT_SECONDS:-30}"
 CANARY_JOB_TIMEOUT_MINUTES="${CANARY_JOB_TIMEOUT_MINUTES:-55}"
 CANARY_STATE_DIR="${CANARY_STATE_DIR:-}"
 CANARY_CLEANUP_POLL_SECONDS="${CANARY_CLEANUP_POLL_SECONDS:-5}"
-CANARY_POLL_SECONDS="${CANARY_POLL_SECONDS:-10}"
+CANARY_POLL_SECONDS="${CANARY_POLL_SECONDS:-15}"
 CANARY_SINCE_SLACK_SECONDS="${CANARY_SINCE_SLACK_SECONDS:-120}"
 CANARY_WRITE_RETRY_SECONDS="${CANARY_WRITE_RETRY_SECONDS:-10}"
 CANARY_KEEP_BRANCH="${CANARY_KEEP_BRANCH:-false}"
@@ -1136,11 +1134,13 @@ main() {
 			esac
 		done
 	fi
-	# The releases come first, in their own order: the first one gets a slot
-	# immediately, and its successors share the same queue deadline, alongside
-	# the ordinary gates.
-	ordered="$(printf '%s\n' "${to_dispatch[@]}" | python3 -I "$SCRIPT_DIR/../canary/dispatch_order.py" "$CANARY_STATE_DIR/plan.json" "$CANARY_BRANCH" "${releases[@]}")" || die "cannot order the fixture workflows; refusing to dispatch"
+	# Longest first; a workflow without a record may be a long one, so it goes
+	# before them all (#2080). The releases come first, in their own order: they
+	# share the same queue deadline, alongside the ordinary gates.
+	ordered="$(jq -rn --slurpfile seconds "$SCRIPT_DIR/../canary/durations.json" '$ARGS.positional | sort_by(-($seconds[0][.] // 1e9), .)[]' --args "${to_dispatch[@]}")" ||
+		die "cannot order the fixture workflows; refusing to dispatch"
 	[[ -z "$ordered" ]] || mapfile -t to_dispatch <<<"$ordered"
+	to_dispatch=("${releases[@]}" "${to_dispatch[@]}")
 	if ((${#to_dispatch[@]} == 0)); then
 		github_annotation "::warning title=external canary::no fixture workflow was dispatched against ${sha}; nothing was exercised"
 		_write_summary "> ⚠️ No fixture workflow was dispatched against this candidate (see the not_applicable rows); nothing was exercised."

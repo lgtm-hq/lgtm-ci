@@ -16,7 +16,7 @@ setup() {
 	export CANARY_STATE_DIR="$BATS_TEST_TMPDIR/state"
 	export FIXTURE_REPO=owner/fixture CANARY_DISPATCH=false CANARY_KEEP_BRANCH=false
 	export CANARY_MAX_IN_FLIGHT=2 CANARY_QUEUE_TIMEOUT_SECONDS=10 CANARY_TIMEOUT_SECONDS=20
-	export CANARY_POLL_SECONDS=0 CANARY_CLEANUP_POLL_SECONDS=0 CANARY_JOB_LOOK_SECONDS=0
+	export CANARY_POLL_SECONDS=0 CANARY_CLEANUP_POLL_SECONDS=0
 	export STALE_SHA=1111111111111111111111111111111111111111
 	export OWNED_BRANCH="canary/${STALE_SHA}-12345-2"
 	# The sweep (#1652) runs for another candidate, so STALE_SHA refs are foreign to it.
@@ -157,9 +157,6 @@ case "$*" in
 	;;
 *'/jobs?'*)
 	[[ "${MOCK_JOBS_FAIL:-false}" != true ]] || exit 1
-	# The clock of each lookup; MOCK_JOBS_FAIL_AT lists the clocks that fail (#2080).
-	cat "$MOCK_DIR/clock" >>"$MOCK_DIR/job-looks"
-	[[ " ${MOCK_JOBS_FAIL_AT:-} " != *" $(cat "$MOCK_DIR/clock") "* ]] || exit 1
 	cat "$MOCK_DIR/jobs"
 	;;
 *'/cancel'*)
@@ -368,87 +365,7 @@ json_page() {
 	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
 	run call_fn 'poll_runs canary/test since one.yml'
 	assert_success
-	assert_output "$(printf 'job lookup of fixture run https://example/runs/11 (one.yml) failed; asking once more before it counts\none.yml\tmonitoring_failed\thttps://example/runs/11\tone.yml')"
-}
-
-@test "runs: a run that waits for a runner is asked for its jobs every 30 seconds, not at every look" {
-	export CANARY_JOB_LOOK_SECONDS=30 CANARY_QUEUE_TIMEOUT_SECONDS=70
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run call_fn 'sleep() { echo $(($(date) + 10)) >"$MOCK_DIR/clock.new"; mv "$MOCK_DIR/clock.new" "$MOCK_DIR/clock"; }
-		poll_runs canary/test since one.yml'
-	assert_success
-	assert_output "$(printf 'one.yml\tqueued-timeout\thttps://example/runs/11\tone.yml')"
-	# The clock starts at 100 and moves by 10 per look; the deadline asks once more.
-	run cat "$MOCK_DIR/job-looks"
-	assert_output $'100\n130\n160\n170'
-}
-
-@test "runs: a run that started just before the queue deadline is not expired by an old answer" {
-	export CANARY_JOB_LOOK_SECONDS=30 CANARY_QUEUE_TIMEOUT_SECONDS=10
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run_row one.yml completed success 11 >"$MOCK_DIR/runs.15"
-	run call_fn 'first_job_start() { echo look >>"$MOCK_DIR/starts"; (($(date) < 105)) || echo 105; }
-		poll_runs canary/test since one.yml'
-	assert_success
-	assert_output "$(printf 'one.yml\tsuccess\thttps://example/runs/11\tone.yml')"
-	run grep -c look "$MOCK_DIR/starts"
-	assert_output 2
-}
-
-@test "runs: one failed job lookup does not end the watch on a run" {
-	export CANARY_JOB_LOOK_SECONDS=3 MOCK_JOBS_FAIL_AT=100
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run_row one.yml completed success 11 >"$MOCK_DIR/runs.6"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_line 'job lookup of fixture run https://example/runs/11 (one.yml) failed; asking once more before it counts'
-	assert_line "$(printf 'one.yml\tsuccess\thttps://example/runs/11\tone.yml')"
-	run cat "$MOCK_DIR/job-looks"
-	assert_output $'100\n103'
-}
-
-@test "runs: a job lookup that fails again after the pause is monitoring failure" {
-	export CANARY_JOB_LOOK_SECONDS=3 MOCK_JOBS_FAIL_AT='100 103'
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_line "$(printf 'one.yml\tmonitoring_failed\thttps://example/runs/11\tone.yml')"
-	run cat "$MOCK_DIR/job-looks"
-	assert_output $'100\n103'
-}
-
-@test "runs: a job lookup that first fails at the queue deadline is asked once more" {
-	export CANARY_JOB_LOOK_SECONDS=30 CANARY_QUEUE_TIMEOUT_SECONDS=5 MOCK_JOBS_FAIL_AT=105
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_line "$(printf 'one.yml\tqueued-timeout\thttps://example/runs/11\tone.yml')"
-	run cat "$MOCK_DIR/job-looks"
-	assert_output $'100\n105\n106'
-}
-
-@test "runs: a retried workflow with a result is not listed again" {
-	export CANARY_DISPATCH=true INFRA_HR_CANARY_LABEL=agent-startup INFRA_HR_EBPF_CANARY_LABEL=agent-ebpf
-	run call_fn 'is_gate() { return 0; }
-		retry_eligible() { [[ "$2" == startup_failure ]] && echo startup_failure; }
-		workflow_role() { echo gate; }
-		list_canary_runs() {
-			local now; now=$(date)
-			if [[ "$2" != since ]]; then
-				echo "$now" >>"$MOCK_DIR/retry-lists"
-				if ((now >= 103)); then printf "one.yml\tcompleted\tsuccess\tu/12\tone.yml\t12\n"; fi
-				return 0
-			fi
-			printf "one.yml\tcompleted\tstartup_failure\tu/11\tone.yml\t11\n"
-			if ((now >= 103)); then printf "one.yml\tcompleted\tsuccess\tu/12\tone.yml\t12\n"; fi
-			if ((now >= 109)); then printf "two.yml\tcompleted\tsuccess\tu/13\ttwo.yml\t13\n"; fi
-		}
-		poll_runs canary/test since one.yml two.yml'
-	assert_success
-	assert_line --partial "$(printf 'one.yml\tsuccess\tu/12')"
-	assert_line "$(printf 'two.yml\tsuccess\tu/13\ttwo.yml')"
-	run tail -n 1 "$MOCK_DIR/retry-lists"
-	assert_output 103
+	assert_output "$(printf 'one.yml\tmonitoring_failed\thttps://example/runs/11\tone.yml')"
 }
 
 @test "runs: failed run listing cannot establish queue pressure" {

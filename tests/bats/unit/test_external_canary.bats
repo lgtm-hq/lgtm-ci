@@ -46,7 +46,7 @@ setup() {
 	export LGTM_CI_TOKEN=lgtm-ci-token
 	export FIXTURE_REPO=owner/fixture
 	export GITHUB_REPOSITORY=lgtm-hq/lgtm-ci
-	export CANARY_POLL_SECONDS=0 CANARY_JOB_LOOK_SECONDS=0
+	export CANARY_POLL_SECONDS=0
 	export CANARY_WRITE_RETRY_SECONDS=0
 	export CANARY_TIMEOUT_SECONDS=60
 	export CANARY_CLEANUP_POLL_SECONDS=0
@@ -723,9 +723,6 @@ release_fixture() {
 	assert_success
 	run grep -c 'manual .*✅ pass' "$GITHUB_STEP_SUMMARY"
 	assert_output 3
-	# The plan names them too, first and in release order (#2080).
-	run jq -r '.workflows[:3][], (.workflows | length)' "$CANARY_STATE_DIR/plan.json"
-	assert_output $'release-version-pr.yml\nrelease-benign-hook.yml\nrelease-tamper-hook.yml\n5'
 	run grep -F 'https://github.com/owner/fixture/pull/42' "$GITHUB_STEP_SUMMARY"
 	assert_success
 	run grep -E 'PATCH|/pull/43' "$MOCK_CALLS" "$GITHUB_STEP_SUMMARY"
@@ -1971,8 +1968,6 @@ _two_sweep_refs() {
 	assert_line --index 2 'rust-release-build.yml/dispatches'
 	assert_line --index 3 'python.yml/dispatches'
 	assert_equal "${#lines[@]}" 4
-	run jq -r '.branch, (.workflows | length)' "$CANARY_STATE_DIR/plan.json"
-	assert_output "$CANARY_TEST_BRANCH"$'\n4'
 }
 
 @test "external-canary: a broken order step stops the canary before it sends anything" {
@@ -1980,10 +1975,12 @@ _two_sweep_refs() {
 		run_row python.yml completed success 11
 		run_row verify-negative.yml completed failure 13
 	} >"$MOCK_RUNS_DIR/runs.1"
-	mkdir -p "$BATS_TEST_TMPDIR/no-python"
-	printf '#!/usr/bin/env bash\nexit 1\n' >"$BATS_TEST_TMPDIR/no-python/python3"
-	chmod +x "$BATS_TEST_TMPDIR/no-python/python3"
-	run env PATH="$BATS_TEST_TMPDIR/no-python:$PATH" bash "$SCRIPT" "$CANDIDATE"
+	# A jq that fails for the order alone; the script needs it elsewhere too.
+	mkdir -p "$BATS_TEST_TMPDIR/no-order"
+	printf '#!/usr/bin/env bash\n[[ "$*" != *durations.json* ]] || exit 5\nexec %q "$@"\n' "$(command -v jq)" \
+		>"$BATS_TEST_TMPDIR/no-order/jq"
+	chmod +x "$BATS_TEST_TMPDIR/no-order/jq"
+	run env PATH="$BATS_TEST_TMPDIR/no-order:$PATH" bash "$SCRIPT" "$CANDIDATE"
 	assert_failure
 	assert_output --partial 'cannot order the fixture workflows'
 	run grep -c '/dispatches' "$MOCK_CALLS"
@@ -5104,31 +5101,13 @@ $gate}"
 	done
 }
 
-# Print yes when file $1 sets variable $2 at the start of a line to the file's own
-# directory, and names it nowhere else but to read it: no second assignment, no
-# `read` or `printf -v`.
-own_dir_variable() {
-	awk -v a="${2}"'="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' \
-		-v b="${2}"'="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"' \
-		-v bare="(^|[^A-Za-z0-9_\${])${2}([^A-Za-z0-9_]|\$)" '
-		/^[[:space:]]*#/ { next }
-		{ line = $0; count += gsub(bare, "", line) }
-		{ sub(/^[[:space:]]+/, "") }
-		index($0, a) == 1 || index($0, b) == 1 { found = 1 }
-		END { if (found && count == 1) print "yes" }' "$1"
-}
-
 # Print, one per line and repository-relative, every file reachable through
 # `source` or `.` from the files given as arguments (repository-relative, under
 # root $1), the arguments included. Each line must be `source "$VAR/<path>"`
 # (or `.`) where VAR is set in the same file from dirname of BASH_SOURCE;
 # print `unclassified <file>: <line>` and return 1 for any other form.
-# `python3 -I "$VAR/<path>.py"` with such a VAR, as whole words, is followed by
-# tests/helpers/canary_python_files.py, which prints the script and the data file
-# it reads, or refuses it (#2080).
 canary_source_closure() {
-	local root file dir line var rel target own rest status=0
-	local own_python='(^|[[:space:];|&(])python3 -I "\$([A-Za-z_][A-Za-z0-9_]*)/([A-Za-z0-9_./-]+\.py)"([[:space:];|&)]|$)'
+	local root file dir line var rel target own status=0
 	root="$(cd "$1" && pwd -P)" || return 1
 	shift
 	local -a queue=("$@")
@@ -5145,7 +5124,12 @@ canary_source_closure() {
 			if [[ "$line" =~ ^[[:space:]]*(source|\.)[[:space:]]+\"\$([A-Za-z_][A-Za-z0-9_]*)/([A-Za-z0-9_./-]+)\"[[:space:]]*$ ]]; then
 				var="${BASH_REMATCH[2]}"
 				rel="${BASH_REMATCH[3]}"
-				own="$(own_dir_variable "$root/$file" "$var")"
+				# VAR must be set, in this file, to the file's own directory.
+				own="$(awk -v a="${var}"'="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' \
+					-v b="${var}"'="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"' '
+					{ sub(/^[[:space:]]+/, "") }
+					index($0, a) == 1 || index($0, b) == 1 { found = 1 }
+					END { if (found) print "yes" }' "$root/$file")"
 			fi
 			if [[ "$own" == yes ]] &&
 				target="$(cd "$root/$dir/$(dirname "$rel")" 2>/dev/null && pwd -P)/$(basename "$rel")" &&
@@ -5160,22 +5144,11 @@ canary_source_closure() {
 		# Other ways to run repository code are not followed, so they fail:
 		# eval, BASH_ENV, a shell or interpreter started on a file, jq -f, and
 		# exec of a command (exec {fd}... only moves a descriptor).
-		local other='(^|[;&|({`[:space:]])eval[[:space:]]|BASH_ENV|(^|[;&|({`[:space:]])(bash|sh|zsh|python3?|node|perl|ruby)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(["'\'']?\$|["'\'']?/|["'\'']?\./|["'\'']?\.\./|~|<\(|[A-Za-z0-9_.-]+/|[A-Za-z0-9_-]+\.(sh|py|bash|js|jq))|(^|[;&|({`[:space:]])jq[[:space:]](.*[[:space:]])?(-f|--from-file)[[:space:]]|(^|[;&|({`[:space:]])exec[[:space:]]+[^{[:space:]]'
 		while IFS= read -r line; do
-			if [[ "$line" =~ $own_python ]]; then
-				rest="${line/"${BASH_REMATCH[0]}"/ }"
-				var="${BASH_REMATCH[2]}"
-				rel="${BASH_REMATCH[3]}"
-				target="$(cd "$root/$dir/$(dirname "$rel")" 2>/dev/null && pwd -P)/$(basename "$rel")"
-				if [[ "$(own_dir_variable "$root/$file" "$var")" == yes && "$target" == "$root"/* ]] &&
-					! grep -qE "$other" <<<"$rest" &&
-					python3 -I "$PROJECT_ROOT/tests/helpers/canary_python_files.py" "$root" "$target"; then
-					continue
-				fi
-			fi
 			echo "unclassified ${file}: ${line}"
 			status=1
-		done < <(grep -vE '^[[:space:]]*#' "$root/$file" | grep -E "$other" || true)
+		done < <(grep -vE '^[[:space:]]*#' "$root/$file" |
+			grep -E '(^|[;&|({`[:space:]])eval[[:space:]]|BASH_ENV|(^|[;&|({`[:space:]])(bash|sh|zsh|python3?|node|perl|ruby)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(["'\'']?\$|["'\'']?/|["'\'']?\./|["'\'']?\.\./|~|<\(|[A-Za-z0-9_.-]+/|[A-Za-z0-9_-]+\.(sh|py|bash|js|jq))|(^|[;&|({`[:space:]])jq[[:space:]](.*[[:space:]])?(-f|--from-file)[[:space:]]|(^|[;&|({`[:space:]])exec[[:space:]]+[^{[:space:]]' || true)
 	done
 	return "$status"
 }
@@ -5191,8 +5164,7 @@ canary_source_closure() {
 	found="$output"
 	# The walker reaches the libraries the review named.
 	for file in scripts/ci/lib/annotation.sh scripts/ci/lib/log.sh scripts/ci/lib/github/output.sh scripts/ci/lib/cosign.sh \
-		scripts/ci/lib/infra-signatures.sh scripts/ci/canary/runs.sh scripts/ci/canary/prepare-gate.sh \
-		scripts/ci/canary/dispatch_order.py scripts/ci/canary/durations.json; do
+		scripts/ci/lib/infra-signatures.sh scripts/ci/canary/runs.sh scripts/ci/canary/prepare-gate.sh; do
 		grep -qxF "$file" <<<"$found"
 	done
 	watched="$(bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"')"
@@ -5215,22 +5187,6 @@ EOF
 	run canary_source_closure "$root" scripts/ci/actions/external-canary.sh
 	assert_success
 	assert_output $'scripts/ci/actions/external-canary.sh\nscripts/ci/new/helper.sh'
-	# A Python script of its own folder is followed, and must be watched too.
-	printf 'import json\n' >"$root/scripts/ci/new/order.py"
-	printf 'import os\n' >"$root/scripts/ci/new/loads.py"
-	printf 'from pathlib import Path\nPath(__file__).resolve().with_name("data.json")\n' \
-		>"$root/scripts/ci/new/reads.py"
-	echo '{}' >"$root/scripts/ci/new/data.json"
-	printf '%s\n' 'x="$(echo a | python3 -I "$SCRIPT_DIR/../new/order.py" b)"' \
-		>>"$root/scripts/ci/actions/external-canary.sh"
-	run canary_source_closure "$root" scripts/ci/actions/external-canary.sh
-	assert_success
-	assert_line 'scripts/ci/new/order.py'
-	# So is the data file it reads.
-	printf '%s\n' 'python3 -I "$SCRIPT_DIR/../new/reads.py"' >>"$root/scripts/ci/actions/external-canary.sh"
-	run canary_source_closure "$root" scripts/ci/actions/external-canary.sh
-	assert_success
-	assert_line 'scripts/ci/new/data.json'
 	# scripts/ci/new/ is not watched.
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
 	refute_output --partial 'scripts/ci/new'
@@ -5251,19 +5207,6 @@ EOF
 		'eval "$(cat "$SCRIPT_DIR/../new/helper.sh")"' \
 		'BASH_ENV="$SCRIPT_DIR/../new/helper.sh" true' \
 		'python3 "$SCRIPT_DIR/../new/helper.py"' \
-		'python3 "$SCRIPT_DIR/../new/order.py"' \
-		'python3 -I "$SCRIPT_DIR/../new/missing.py"' \
-		'python3 -I "$SCRIPT_DIR/../new/loads.py"' \
-		'python3 -I "$OTHER_DIR/../new/order.py"' \
-		'python3 -I "$SCRIPT_DIR/../new/order.py"$SUFFIX' \
-		'python3 -I "$SCRIPT_DIR/../new/order.py"x' \
-		'python3 -I -c "$SCRIPT_DIR/../new/order.py"' \
-		$'DIR="$SCRIPT_DIR/../new"\npython3 -I "$DIR/order.py"' \
-		$'# EVIL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nEVIL_DIR=/tmp\npython3 -I "$EVIL_DIR/../new/order.py"' \
-		$'SCRIPT_DIR=/tmp\npython3 -I "$SCRIPT_DIR/../new/order.py"' \
-		$'printf -v SCRIPT_DIR /tmp\npython3 -I "$SCRIPT_DIR/../new/order.py"' \
-		$'cd / && SCRIPT_DIR=/tmp\nsource "$SCRIPT_DIR/../new/helper.sh"' \
-		'python3 -I "$SCRIPT_DIR/../new/order.py"; bash "$SCRIPT_DIR/../new/helper.sh"' \
 		'jq -n -f "$SCRIPT_DIR/../new/helper.jq"' \
 		'jq -f "$SCRIPT_DIR/../new/helper.jq" "$response"' \
 		'jq --from-file "$SCRIPT_DIR/../new/helper.jq" "$response"' \

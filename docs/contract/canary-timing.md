@@ -8,18 +8,15 @@ changes what is sent, what must pass, what is retried or how the verdict is made
 
 ## Order
 
-`scripts/ci/canary/dispatch_order.py` sorts the workflows by the seconds in
-`scripts/ci/canary/durations.json`. A workflow without a record goes first,
-because it may be a long one. If the order cannot be made, the canary stops
-before it sends anything.
+`scripts/ci/actions/external-canary.sh` sorts the workflows by the seconds in
+`scripts/ci/canary/durations.json`, the median of ten canaries. A workflow without a
+record goes first, because it may be a long one. If the order cannot be made, the
+canary stops before it sends anything. An old number costs time and changes no result.
 
 ## Limits
 
 Ten workflows are in flight at once (`CANARY_MAX_IN_FLIGHT`), with a look every
-10 seconds (`CANARY_POLL_SECONDS`). A run that has not started is asked for its
-jobs at most every 30 seconds (`CANARY_JOB_LOOK_SECONDS`), and at every look once
-the queue deadline is reached. A lookup that fails counts only when the next one
-fails too. Evidence of 30 December 2026:
+15 seconds (`CANARY_POLL_SECONDS`). Evidence of 30 December 2026:
 
 - **Runners.** The fixture is a public repository of a personal account. The
   smallest [GitHub plan](https://docs.github.com/en/actions/reference/limits)
@@ -31,22 +28,17 @@ fails too. Evidence of 30 December 2026:
   | ---------------- | ---------------- | --------------------- |
   | 1                | 23 to 26         | 31 seconds            |
   | 2                | 41 to 46         | 85 seconds            |
-  | 4                | 76 to 82         | 3:38                  |
 
   The queue budget is 25 minutes, so a wait costs time and never a verdict. With the
-  Windows SDK in the cache, ten in flight take about 9 minutes and eight about 11.
+  Windows SDK in the cache, one canary takes about 10 minutes.
 
 - **API.** The fixture token has
   [5,000 requests an hour](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
   shared by all canaries, and 900 points a minute (a read is 1, a write 5). By
-  count of the calls in the script:
-
-  | Case                                      | Requests per canary | Points per minute          |
-  | ----------------------------------------- | ------------------- | -------------------------- |
-  | Calm: no retry, no old branch to sweep    | about 230           | about 125 in the first one |
-  | Ten runs wait for a runner for 25 minutes | about 730           | about 26 while they wait   |
-
-  Retries and the sweep of old branches come on top, together up to about 200.
+  count of the calls in the script, one canary makes about 220 requests, with about
+  150 points in the first minute. When ten runs wait for a runner for the whole 25
+  minutes, it makes about 1,000. More than four canaries in that state would use the
+  limit up; they then end as inconclusive, which blocks.
 
 <!-- End guidance -->
 
