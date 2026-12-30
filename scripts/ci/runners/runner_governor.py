@@ -72,7 +72,11 @@ def runner_limits(answer: Any) -> list[dict[str, Any]]:
 
 
 def paid_use_risk(limits: list[dict[str, Any]]) -> str:
-    """Say why Blacksmith could cost money or refuse jobs; empty when neither."""
+    """Say why Blacksmith could cost money or refuse jobs; empty when neither.
+
+    One clear sign is enough: another value that cannot be read must not keep
+    the jobs on a runner that could cost money.
+    """
     for limit in limits:
         # Name the condition only: the log is public.
         for name, held in (
@@ -83,6 +87,7 @@ def paid_use_risk(limits: list[dict[str, Any]]) -> str:
         ):
             if not held:
                 return f"the Blacksmith spend limit is not {name}"
+    for limit in limits:
         spending = limit.get("usage")
         if not isinstance(spending, list) or not spending:
             raise GovernorError("Unreadable Blacksmith spend")
@@ -148,7 +153,10 @@ def free_minutes_used(answer: Any, contract: Any, period: tuple[str, str]) -> fl
         used = number(total, "usage") / units
         if (answer["window"]["start"], answer["window"]["end"]) != period:
             raise GovernorError("Blacksmith usage is for another period")
-        if used == 0 and number(answer["summary"]["jobs"], "job count"):
+        jobs = number(answer["summary"]["jobs"], "job count")
+        if not jobs.is_integer():
+            raise GovernorError("Invalid job count")
+        if used == 0 and jobs:
             raise GovernorError("Blacksmith reports jobs but no minutes")
     except (ArithmeticError, KeyError, TypeError) as exc:
         raise GovernorError("Unreadable Blacksmith usage") from exc
