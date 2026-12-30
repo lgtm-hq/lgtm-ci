@@ -47,9 +47,10 @@ Bash code under `scripts/`. It compares the pull request with the commit it is b
 is no number to update and a smaller total is the next baseline by itself.
 
 - **What counts:** lines of code in files that end in `.sh`, `.bash`, `.zsh` or `.ksh`, also before
-  `.in`. A file without a known ending counts when it starts with a shell's `#!` line, or when the
-  comments at its start hold a `# shellcheck shell=` line. Comments and blank lines do not count, so
-  write as many as the reader needs. A moved file is no growth.
+  `.in`. Any other file counts when its first line is a shell's `#!` line, whatever its ending is. A
+  file without a known ending also counts when the comments at its start hold a `# shellcheck shell=`
+  line. Comments and blank lines do not count, so write as many as the reader needs. A moved file is
+  no growth.
 - **Generated Bash counts twice:** a template and the script generated from it both count, because
   nothing proves that two files belong together.
 - **Outside the check:** Bash outside `scripts/`, and Bash inside files of another language.
@@ -60,6 +61,8 @@ is no number to update and a smaller total is the next baseline by itself.
   GitHub lets everyone with triage access set a label, so this is a rule, not a lock. After setting
   it, re-run the failed job: the job reads the labels as they are then. A new run would not clear
   the failed one in the all-checks gate. Removing the label takes effect with the next run.
+- **Permission:** the job has `pull-requests: read`, because in a private repository GitHub refuses
+  to show the labels of a pull request to a job that has only `contents: read`.
 - **Not judged:** a push to `main` and a merge group, because the pull request already was. The job
   summary on `main` shows the total and the change.
 - **It fails with a reason** when the base commit is not in the checkout or the labels of a pull

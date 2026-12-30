@@ -323,7 +323,9 @@ def test_workflow_runs_the_check_with_read_access_only() -> None:
     assert_that(triggers).contains("push", "merge_group")
     assert_that(workflow["permissions"]).is_empty()
     job = workflow["jobs"]["bash-growth"]
-    assert_that(job["permissions"]).is_equal_to({"contents": "read"})
+    assert_that(job["permissions"]).is_equal_to(
+        {"contents": "read", "pull-requests": "read"}
+    )
     assert_that(job["if"]).contains("github.event.changes.base")
     checkout = next(s for s in job["steps"] if "actions/checkout@" in s.get("uses", ""))
     assert_that(checkout["with"]).is_equal_to(
