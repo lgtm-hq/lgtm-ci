@@ -111,6 +111,21 @@ def seconds_cell(alone: Sequence[float | None], shared: Sequence[float | None]) 
     return ", ".join(parts) or "-"
 
 
+def tests_cell(tests: Sequence[tuple[str, int]]) -> str:
+    """Return the test files as shown.
+
+    Args:
+        tests: The name of each test file, and how many scripts it covers.
+    """
+    shown = [
+        f"`{name}` ({scripts} scripts)" if scripts > 1 else f"`{name}`"
+        for name, scripts in tests[:SHOWN_TESTS]
+    ]
+    if len(tests) > SHOWN_TESTS:
+        shown.append(f"{len(tests) - SHOWN_TESTS} more")
+    return ", ".join(shown) or "none"
+
+
 def measure(repo: Path) -> tuple[dict[str, Row], str]:
     """Read lines, tests and seconds from the repository.
 
@@ -120,11 +135,12 @@ def measure(repo: Path) -> tuple[dict[str, Row], str]:
     Returns:
         An undecided row per script, and the commit the seconds are from.
     """
-    paths = sorted((repo / SOURCE).rglob("*.sh"))
+    paths = sorted(p for p in (repo / SOURCE).rglob("*.sh") if p.is_file())
     scripts = {path.relative_to(repo).as_posix(): path for path in paths}
     recorded = json.loads(read(repo / DURATIONS, "durations"))
     durations = recorded["durations"]
     covers = covering_tests(repo, list(scripts))
+    label = register.short_names(covers)
     tests_of = defaultdict(list)
     for test in sorted(covers, key=lambda name: (-durations.get(name, 0), name)):
         for script in covers[test]:
@@ -134,28 +150,28 @@ def measure(repo: Path) -> tuple[dict[str, Row], str]:
         tests = sorted(tests_of[script], key=lambda name: len(covers[name]) > 1)
         alone = [durations.get(name) for name in tests if len(covers[name]) == 1]
         shared = [durations.get(name) for name in tests if len(covers[name]) > 1]
-        shown = [
-            f"`{Path(name).name}`"
-            + (f" ({len(covers[name])} scripts)" if len(covers[name]) > 1 else "")
-            for name in tests[:SHOWN_TESTS]
-        ]
-        if len(tests) > SHOWN_TESTS:
-            shown.append(f"{len(tests) - SHOWN_TESTS} more")
         rows[script] = Row(
             path=script,
             lines=len(path.read_text(encoding="utf-8").splitlines()),
             seconds=seconds_cell(alone=alone, shared=shared),
-            tests=", ".join(shown) or "none",
+            tests=tests_cell([(label[name], len(covers[name])) for name in tests]),
         )
     return rows, recorded["sha"][:8]
 
 
 def parse(page: str) -> list[Row]:
-    """Read the rows of a page; raise ``ValueError`` on one with other cells."""
+    """Read the rows of a page.
+
+    Raises:
+        ValueError: A line that links to a script cannot be read as a row. Writing
+            the page then would lose what somebody wrote there.
+    """
     rows = []
     for line in page.splitlines():
-        match = _ROW.fullmatch(line)
+        match = _ROW.fullmatch(line.strip())
         if not match:
+            if line.lstrip().startswith("|") and f"](../../{SOURCE}/" in line:
+                raise ValueError(f"{PAGE}: unreadable row: {line.strip()[:80]}")
             continue
         cells = [cell.strip() for cell in match["cells"].split("|")]
         if len(cells) != len(HEADER) - 1 or not cells[0].isdecimal():
@@ -169,7 +185,11 @@ def table(header: Sequence[str], body: Sequence[Sequence[str]]) -> list[str]:
     widths = [max(map(len, column)) for column in zip(header, *body, strict=True)]
     lines = [header, ["-" * width for width in widths], *body]
     return [
-        f"| {' | '.join(map(str.ljust, cells, widths, strict=True))} |"
+        "| "
+        + " | ".join(
+            cell.ljust(width) for cell, width in zip(cells, widths, strict=True)
+        )
+        + " |"
         for cells in lines
     ]
 
@@ -257,17 +277,21 @@ def glue_reasons(repo: Path) -> dict[str, str]:
     text = read(repo / register.REGISTER, "register")
     listed, _ = register.parse_register(text, register.REGISTER)
     lines = text.splitlines()
-    return {
+    reasons = {
         f"{register.SOURCE}/{path}": lines[number - 1].partition("#")[2].strip()
         for path, number in listed.items()
     }
+    for path, reason in reasons.items():
+        if "|" in reason:
+            raise ValueError(f"{register.REGISTER}: no | in the reason of {path}")
+    return reasons
 
 
 def decide(rows: dict[str, Row], old: Sequence[Row], glue: dict[str, str]) -> list[Row]:
     """Return the measured rows with the decisions of the page and the register."""
     kept = {row.path: (row.decision, row.reason) for row in old}
-    # A script that left the register needs a new decision.
-    kept = {path: cells for path, cells in kept.items() if cells[0] != "glue"}
+    if len(kept) < len(old):
+        raise ValueError(f"{PAGE}: a script has two rows; keep one of them")
     kept |= {path: ("glue", reason) for path, reason in glue.items()}
     decided = []
     for path, row in rows.items():

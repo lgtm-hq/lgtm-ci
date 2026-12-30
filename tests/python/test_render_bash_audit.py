@@ -147,6 +147,16 @@ def test_long_test_list_is_cut(tree: Tree) -> None:
     assert_that(tree.cells(BETA)[2]).ends_with(", 2 more")
 
 
+def test_same_name_in_two_folders_is_told_apart(tree: Tree) -> None:
+    """Two test files with one name are two tests, so each shows its folder."""
+    for name in ("unit", "integration"):
+        tree.write(f"tests/bats/{name}/test_twin.bats", "run beta.sh\n")
+    tree.run("--write")
+    assert_that(tree.cells(BETA)[2]).contains(
+        "`unit/test_twin.bats`", "`integration/test_twin.bats`"
+    )
+
+
 def test_decisions_survive_a_new_write(tree: Tree) -> None:
     """Changed numbers are written; the cells written by hand stay."""
     tree.write(ALPHA, "#!/usr/bin/env bash\n")
@@ -214,14 +224,14 @@ def test_bad_decision_fails(
 
 
 def test_register_owns_the_glue_rows(tree: Tree) -> None:
-    """Reasons come from the register; a script that leaves it is undecided."""
+    """Reasons come from the register; a script that leaves it is named."""
     assert_that(tree.cells(GLUE)[3:]).is_equal_to(["glue", "runs one command"])
     tree.write(REGISTER, "release/glue.sh # runs one other command\n")
     assert_that(tree.run("--check")[1]).contains("differs from the register")
     tree.write(REGISTER, "")
     printed = tree.run("--check")[1]
     assert_that(printed).contains(f"{GLUE}: glue and", "disagree")
-    assert_that(tree.run("--write")[1]).contains(f"{GLUE}: needs a decision")
+    assert_that(tree.run("--write")[1]).contains(f"{GLUE}: glue and", "disagree")
 
 
 @pytest.mark.parametrize(
@@ -241,6 +251,9 @@ def test_second_row_fails(tree: Tree) -> None:
     row = next(line for line in tree.page.splitlines() if f"/{BETA})" in line)
     tree.write(PAGE, tree.page.replace(row, f"{row}\n{row}"))
     assert_that(tree.run("--check")[1]).contains(f"{BETA}: two rows")
+    before = tree.page
+    assert_that(tree.run("--write")[1]).contains("two rows; keep one")
+    assert_that(tree.page).is_equal_to(before)
 
 
 def test_unreadable_row_loses_nothing(tree: Tree) -> None:
@@ -250,6 +263,45 @@ def test_unreadable_row_loses_nothing(tree: Tree) -> None:
     code, printed = tree.run("--write")
     assert_that(code).is_equal_to(1)
     assert_that(printed).contains(f"unreadable row for {BETA}")
+    assert_that(tree.page).is_equal_to(before)
+
+
+def test_space_at_the_end_of_a_row_loses_nothing(tree: Tree) -> None:
+    """The row is read as if the space were not there."""
+    before = tree.page
+    tree.write(PAGE, before.replace(f"{STAYS} |", f"{STAYS} |  "))
+    assert_that(tree.run("--write")[0]).is_equal_to(0)
+    assert_that(tree.page).is_equal_to(before)
+
+
+def test_broken_row_stops_the_write(tree: Tree) -> None:
+    """A row without its last ``|`` is named, and the page stays as it is."""
+    lines = [
+        line.rstrip("|") if f"/{BETA})" in line else line
+        for line in tree.page.splitlines()
+    ]
+    tree.write(PAGE, "\n".join(lines) + "\n")
+    before = tree.page
+    code, printed = tree.run("--write")
+    assert_that(code).is_equal_to(1)
+    assert_that(printed).contains("unreadable row", "beta.sh")
+    assert_that(tree.page).is_equal_to(before)
+
+
+def test_glue_outside_the_register_is_kept_and_named(tree: Tree) -> None:
+    """The words of the person stay; the register needs the script too."""
+    tree.decide(BETA, "glue", "Runs one command.")
+    code, printed = tree.run("--write")
+    assert_that(code).is_equal_to(1)
+    assert_that(printed).contains(f"{BETA}: glue and {REGISTER} disagree")
+    assert_that(tree.cells(BETA)[-1]).is_equal_to("Runs one command.")
+
+
+def test_bar_in_a_register_reason_stops_the_write(tree: Tree) -> None:
+    """It would end the cell, and nobody could read the page again."""
+    tree.write(REGISTER, "release/glue.sh # runs a | b\n")
+    before = tree.page
+    assert_that(tree.run("--write")[1]).contains("no | in the reason")
     assert_that(tree.page).is_equal_to(before)
 
 
