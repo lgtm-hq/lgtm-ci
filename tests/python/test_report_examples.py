@@ -33,9 +33,8 @@ def test_the_page_has_one_example_of_every_state() -> None:
         jobs = view.line_up(example.records, example.ended)
         assert_that(results.decide(jobs).state).is_equal_to(example.state)
         found.append(example.state)
-    states = [row.state for row in table.ROWS]
-    assert_that(found[: len(set(found))]).is_length(len(states))
-    assert_that(set(found)).is_equal_to(set(states))
+    states = [row.state for row in table.ROWS if row.state]
+    assert_that(found[: len(states)]).is_equal_to(states)
 
 
 @pytest.mark.parametrize("python", sample.pythons())

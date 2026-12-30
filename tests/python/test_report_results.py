@@ -12,22 +12,9 @@ import pytest
 import report_build as sample
 from assertpy import assert_that
 from report import declare, generate, model, results, table, tested
-from report.table import Box, Fact, Job
-from report_states import COVERAGE, ERROR, GREEN, RED, TESTS, UNMET, made
+from report.table import Fact, Job
+from report_states import COVERAGE, ERROR, TESTS, made
 
-# What a reader must learn about the coverage, whatever else happened.
-SAID = {
-    "met": "threshold met",
-    "missed": "line coverage 50.00% is below the threshold of 50.001%",
-    "unjudged": "line coverage was not measured (threshold 50%)",
-    "unreadable": "the coverage report could not be read",
-    "unreadable-judged": "the coverage report could not be read",
-    "missing": "there is no coverage report",
-    "missing-judged": "there is no coverage report",
-    "nothing": "there was no code to measure",
-    "nothing-judged": "there was no code to measure",
-    "nothing-skipped": "the coverage threshold was skipped, as configured",
-}
 JOBS = (None, *Job)
 
 
@@ -39,51 +26,13 @@ def decided(
     return results.decide([fact])
 
 
-@pytest.mark.parametrize("tests", TESTS)
-def test_every_combination_has_a_true_sentence(tests: str) -> None:
-    """Green needs a reason, no gap is hidden, and GitHub is never contradicted."""
-    for coverage, job, code in product(COVERAGE, JOBS, (None, 0, 3)):
-        if made(tests, coverage) is None:
-            continue
-        result = decided(tests, coverage, job, exit_code=code)
-        text, box = result.headline, result.box
-        case = f"{tests}, {coverage}, {job}, {code}: {result}"
-        for wrong in ("{", "None", "n/a", "  ", "· ·"):
-            assert_that(text).described_as(case).does_not_contain(wrong)
-        if coverage in SAID:
-            assert_that(text.lower()).described_as(case).contains(SAID[coverage])
-        if tests in RED:
-            green = job in (Job.SUCCESS, Job.SKIPPED)
-            wanted = Box.ATTENTION if green else Box.FAILED
-            assert_that(box).described_as(case).is_equal_to(wanted)
-        elif job in (Job.SKIPPED, Job.CANCELLED, Job.TIMED_OUT):
-            assert_that(box).described_as(case).is_in(Box.NOTE, Box.ATTENTION)
-        if box is Box.PASSED:
-            assert_that(job in (None, Job.SUCCESS)).described_as(case).is_true()
-            assert_that(bool(code)).described_as(case).is_false()
-            gap = coverage in (*UNMET, "missing", "unreadable")
-            assert_that(gap).described_as(case).is_false()
-            fine = tests in GREEN or (tests, coverage) == ("not-a-test-job", "met")
-            assert_that(fine).described_as(case).is_true()
-        if job is Job.SUCCESS:
-            assert_that(box).described_as(case).is_not_equal_to(Box.FAILED)
-        if job is Job.FAILURE:
-            assert_that(box).described_as(case).is_in(Box.FAILED, Box.ATTENTION)
-            if box is Box.ATTENTION:
-                assert_that(text).described_as(case).contains(
-                    "GitHub shows the job as failed"
-                )
-        if "flaky" in tests:
-            assert_that(text).described_as(case).contains("7 tests passed")
-
-
 def test_every_row_of_the_table_is_reached() -> None:
     """No row is hidden behind an earlier one."""
     step = model.FailedStep(name="Install")
     reached = {decided("missing", failed_step=step).state}
     for tests, coverage, job in product(TESTS, COVERAGE, JOBS):
         reached.add(decided(tests, coverage, job).state)
-    assert_that(reached).is_equal_to({row.state for row in table.ROWS})
+    assert_that(reached).is_equal_to({row.state for row in table.ROWS} - {""})
 
 
 @pytest.mark.parametrize(
@@ -249,6 +198,10 @@ INSTALL = model.FailedStep(
 )
 INSIDE = model.FailedStep(name="Test", phase=declare.Phase.TESTS)
 LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TESTS)
+# A name with the headline's own words: it is never rewritten.
+RETRY = model.FailedStep(
+    name="Retry failed tests in the step", exit_code=1, phase=declare.Phase.TESTS
+)
 
 
 @pytest.mark.parametrize(
@@ -258,14 +211,26 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             "missing",
             Job.FAILURE,
             {"failed_step": INSTALL},
-            "The run did not finish · no test ran · "
-            "stopped at the step “Install dependencies” with exit code 1",
+            "The run did not finish · no test ran",
         ),
         (
             "missing",
             None,
             {"failed_step": INSIDE},
-            "The run did not finish · stopped at the step “Test”",
+            "The run did not finish",
+        ),
+        (
+            "passed",
+            Job.FAILURE,
+            {"failed_step": RETRY},
+            "All tests passed, but the step “Retry failed tests in the step” "
+            "failed with exit code 1",
+        ),
+        (
+            "missing",
+            Job.FAILURE,
+            {"failed_step": RETRY},
+            "The run did not finish",
         ),
         (
             "missing",
@@ -291,8 +256,7 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             "missing",
             Job.SUCCESS,
             {"failed_step": INSIDE},
-            "The run did not finish · GitHub shows the job as passed · "
-            "stopped at the step “Test”",
+            "The run did not finish · GitHub shows the job as passed",
         ),
         (
             "flaky-allowed",
@@ -300,7 +264,7 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             {"exit_code": 1},
             "All tests passed, but sample ended with exit code 1 · 7 tests passed on "
             "a retry, which does not count as a failure here, but sample itself may "
-            "fail on it",
+            "fail on them",
         ),
         (
             "failed",
@@ -393,9 +357,9 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             Job.FAILURE,
             "failed",
             "failed",
-            "Failed in all 3 jobs · coverage threshold not met in 1 of 3 jobs · "
-            "unreadable coverage report in 1 of 3 jobs · "
-            "incomplete results in 1 of 3 jobs",
+            "Failed in all 3 jobs · Coverage threshold not met in 1 of 3 jobs · "
+            "Incomplete results in 1 of 3 jobs · "
+            "Unreadable coverage report in 1 of 3 jobs",
         ),
         (
             ("passed", "passed"),
@@ -412,6 +376,14 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             "Tests passed in both jobs · GitHub shows at least one job as cancelled",
         ),
         (("-", "-"), Job.SKIPPED, "skipped", "note", "Skipped in both jobs"),
+        (("-", "-"), None, "no-report", "attention", "No test report in either job"),
+        (
+            ("-", "-", "-"),
+            None,
+            "no-report",
+            "attention",
+            "No test report in any of the 3 jobs",
+        ),
     ],
 )
 def test_the_words_of_several_jobs(
@@ -438,9 +410,8 @@ def test_github_is_counted_within_each_result() -> None:
     jobs = (Job.SUCCESS, Job.FAILURE, Job.CANCELLED, Job.TIMED_OUT)
     facts = [Fact(record=record, job=job) for job in jobs]
     assert_that(results.decide(facts).headline).is_equal_to(
-        "Failed in all 4 jobs, although GitHub shows 1 of them as passed, "
-        "and GitHub shows 1 of them as cancelled, "
-        "and GitHub shows 1 of them as timed out"
+        "Failed in all 4 jobs, although GitHub shows 1 of them as passed · "
+        "Cancelled in 1 of 4 jobs · Ran out of time in 1 of 4 jobs"
     )
     facts = [Fact(job=Job.FAILURE), Fact(record=made("unreadable"), job=Job.FAILURE)]
     assert_that(results.decide(facts, overall=Job.FAILURE).headline).is_equal_to(
@@ -518,15 +489,6 @@ def test_the_same_failures_everywhere_are_said_once() -> None:
         assert_that(failing_everywhere(one, other)).does_not_contain("same")
 
 
-def test_several_jobs_are_green_only_when_each_one_may_be() -> None:
-    """One job that is not green keeps the whole run from being green."""
-    names = [name for name in TESTS if name != "not-a-test-job"]
-    for pair in product([*names, "not-a-test-job+met"], repeat=2):
-        boxes = {several(name).box for name in pair}
-        green = several(*pair).box is Box.PASSED
-        assert_that(green).described_as(str(pair)).is_equal_to(boxes == {Box.PASSED})
-
-
 def test_no_facts_are_an_error() -> None:
     """Nothing to report is a mistake of the caller, not a green run."""
     with pytest.raises(ValueError, match="one fact per expected job"):
@@ -543,9 +505,127 @@ def test_the_table_on_the_page_is_generated(tmp_path: Path) -> None:
     text = page.read_text("utf-8")
     assert_that(text).starts_with("before\n").ends_with("after\n")
     for row in table.ROWS:
-        assert_that(text).contains(f"| `{row.state}`")
+        assert_that(text).contains(f"| `{row.state}`" if row.state else row.when)
     assert_that(text).contains("| failed (red) ").contains("| note (blue) ")
     assert_that(generate.main(["--check"], tmp_path, files)).is_equal_to(0)
     page.write_text("no markers", "utf-8")
     with pytest.raises(ValueError, match="markers of the result table are missing"):
         generate.main([], tmp_path, files)
+
+
+@pytest.mark.parametrize(
+    ("facts", "overall", "box", "headline"),
+    [
+        (
+            [("passed", "off", Job.SUCCESS), ("passed", "missed", Job.SKIPPED)],
+            None,
+            "attention",
+            "Coverage threshold not met in 1 of 2 jobs · Skipped in 1 of 2 jobs",
+        ),
+        (
+            [("unreadable", "off", Job.SKIPPED), ("passed", "off", None)],
+            None,
+            "attention",
+            "Unreadable test report in 1 of 2 jobs · Skipped in 1 of 2 jobs",
+        ),
+        (
+            [("failed", "missed", None), ("passed", "missed", None)],
+            None,
+            "failed",
+            "Tests failed in 1 of 2 jobs · Coverage threshold not met in both jobs",
+        ),
+        (
+            [("passed", "off", None), ("none-found", "off", None)],
+            Job.FAILURE,
+            "failed",
+            "No tests found in 1 of 2 jobs · GitHub shows at least one job as failed",
+        ),
+        (
+            [("missing", "missed", Job.FAILURE)],
+            None,
+            "failed",
+            "Line coverage 50.00% is below the threshold of 50.001% · "
+            "there is no test report",
+        ),
+        (
+            [("only-expected", "missing", None)],
+            None,
+            "attention",
+            "No test passed (17 expected failures), and there is no coverage report",
+        ),
+    ],
+)
+def test_combinations_reviewers_found(
+    facts: list[Any], overall: Job | None, box: str, headline: str
+) -> None:
+    """The laws cover them; here a reader sees the sentences."""
+    known = [Fact(record=made(one, two), job=job) for one, two, job in facts]
+    result = results.decide(known, overall=overall)
+    assert_that((str(result.box), result.headline)).is_equal_to((box, headline))
+
+
+@pytest.mark.parametrize(
+    ("names", "code", "job", "box", "headline"),
+    [
+        (
+            ("passed", "off"),
+            130,
+            Job.CANCELLED,
+            "attention",
+            "The job was cancelled before it finished · "
+            "sample ended with exit code 130",
+        ),
+        (
+            ("partial", "unjudged"),
+            137,
+            Job.TIMED_OUT,
+            "attention",
+            "The job ran out of time · the results are incomplete · "
+            "line coverage was not measured (threshold 50%) · "
+            "sample ended with exit code 137",
+        ),
+        (
+            ("failed", "off"),
+            143,
+            Job.CANCELLED,
+            "failed",
+            "5 tests failed · GitHub shows the job as cancelled",
+        ),
+        (
+            ("passed", "missed"),
+            130,
+            Job.CANCELLED,
+            "failed",
+            "All tests passed, but line coverage 50.00% is below the threshold of "
+            "50.001% · GitHub shows the job as cancelled · "
+            "sample ended with exit code 130",
+        ),
+    ],
+)
+def test_a_stopped_job_explains_its_exit_code(
+    names: tuple[str, str], code: int, job: Job, box: str, headline: str
+) -> None:
+    """A push that replaces a run does not make it red; what was judged stays."""
+    result = results.decide([Fact(record=made(*names, exit_code=code), job=job)])
+    assert_that((str(result.box), result.headline)).is_equal_to((box, headline))
+
+
+def test_one_word_for_all_jobs_explains_an_exit_code_too() -> None:
+    """The job with the exit code may be the cancelled one."""
+    facts = [Fact(record=made("passed", exit_code=130)), Fact(record=made("passed"))]
+    result = results.decide(facts, overall=Job.CANCELLED)
+    assert_that((str(result.box), result.headline)).is_equal_to(
+        (
+            "attention",
+            "Tests passed in both jobs · GitHub shows at least one job as cancelled",
+        )
+    )
+
+
+def test_a_run_that_broke_off_explains_what_never_came() -> None:
+    """The approved words stay when coverage and a threshold were asked for."""
+    record = made("missing", "missing-judged", failed_step=INSTALL, exit_code=None)
+    result = results.decide([Fact(record=record, job=Job.FAILURE)])
+    assert_that((str(result.box), result.headline)).is_equal_to(
+        ("attention", "The run did not finish · no test ran")
+    )

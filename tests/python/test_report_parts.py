@@ -15,9 +15,7 @@ from report_rules import tables
 
 def shown(*records: Any, most: int = 10) -> str:
     """Return the results, the failures, the folded lists and the coverage."""
-    jobs = view.View(
-        entries=view.line_up(records), overall=None, options=view.Options()
-    )
+    jobs = view.View(view.line_up(records), server="https://ci.example.com")
     room = view.Room(failed=most)
     parts = [
         show_tests.results(jobs, room),
@@ -118,6 +116,24 @@ def test_an_id_that_had_to_change_in_the_line_can_be_copied_below_it() -> None:
     assert_that(report).contains(f"\n`{name}`\n")
 
 
+@pytest.mark.parametrize(
+    ("name", "shown_as"),
+    [
+        (" :tada: ", "`  :tada:  `"),  # Markdown takes one space off each end
+        ("a :tada: b", "`a :tada: b`"),
+        (sample.COMMIT, f"`{sample.COMMIT}`"),
+    ],
+)
+def test_an_id_that_github_changes_is_shown_in_code(name: str, shown_as: str) -> None:
+    """Also where the line holds the same characters."""
+    report = shown(sample.record(sample.failing(name)))
+    assert_that(report).contains(f"\n{shown_as}\n")
+    test = tested.Test(id="the id", name=name, file="f.py")
+    listed = tested.Named(tests=(test,), omitted=0)
+    tests = replace(sample.counted(1, flaky=1), flaky=listed)
+    assert_that(shown(sample.record(tests))).contains("| `the id` | `f.py` |")
+
+
 def test_a_cut_text_is_named() -> None:
     """A reader learns that an id cannot be pasted."""
     test = tested.Test(id="a" * 2000, message="boom", cut=("id",))
@@ -147,7 +163,7 @@ def test_a_job_that_names_fewer_tests_than_failed_is_mentioned() -> None:
         sample.leg("2", members, sample.counted(1, 3)),
     ]
     report = shown(*jobs)
-    assert_that(report).contains("Failed tests (at least 1)")
+    assert_that(report).contains("Failed tests (at least 3)")
     assert_that(report).contains("**Not named in the record:** 2 (3 more)")
 
 

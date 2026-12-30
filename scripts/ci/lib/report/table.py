@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""The table of results: which facts give which state, box and headline (#2123).
+"""The table of facts: what can be true of a job, how strong it is, its words (#2123).
 
-The first row of ``ROWS`` that fits a job is its result. The table in
-docs/contract/results-v2-rules.md is generated from ``ROWS``.
+Every row that fits a job is said, and nothing else. The first one leads, the
+others stand beside it. Among several jobs each row is counted over all of them.
+So no row needs to know another one, and a new row is all a new fact needs. The
+table in docs/contract/results-v2-rules.md is generated from ``ROWS``.
 """
 
 from __future__ import annotations
@@ -10,33 +12,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import figures
-from .declare import (
-    CoverageState,
-    FlakyTests,
-    MetricName,
-    Phase,
-    TestsState,
-    Verdict,
-    Word,
-)
-from .figures import number
-from .model import FailedStep, Record
-from .tested import Counts
+from .case import Case, Fact, Job
+from .declare import CoverageState, FlakyTests, Phase, TestsState, Verdict, Word
 
-
-class Job(Word):
-    """How a job ended, in GitHub's words.
-
-    ``needs.<job>.result`` knows the first four. A job that ran out of time is
-    ``timed_out`` only as ``conclusion`` in GitHub's REST list of a run's jobs.
-    """
-
-    SUCCESS = "success"
-    FAILURE = "failure"
-    CANCELLED = "cancelled"
-    SKIPPED = "skipped"
-    TIMED_OUT = "timed_out"
+__all__ = ["ROWS", "STRENGTH", "Box", "Case", "Fact", "Job", "Row"]
 
 
 class Box(Word):
@@ -48,171 +27,35 @@ class Box(Word):
     NOTE = "note"
 
 
-@dataclass(frozen=True)
-class Fact:
-    """What is known about one job: its record and how it ended, if known."""
-
-    record: Record | None = None
-    job: Job | None = None
-
-
-NOTHING = Counts(passed=0, failed=0, skipped=0)
-METRICS = {
-    MetricName.LINES: "line coverage",
-    MetricName.BRANCHES: "branch coverage",
-    MetricName.FUNCTIONS: "function coverage",
-    MetricName.STATEMENTS: "statement coverage",
-    MetricName.REGIONS: "region coverage",
-    MetricName.INSTRUCTIONS: "instruction coverage",
-    MetricName.LINES_AND_BRANCHES: "line and branch coverage",
-}
-
-
-class Case:
-    """The facts of one job in the terms of the table."""
-
-    def __init__(self, fact: Fact) -> None:
-        self.record = fact.record
-        self.job = fact.job
-        tests = fact.record.tests if fact.record else None
-        coverage = fact.record.coverage if fact.record else None
-        self.tests = tests.state if tests else TestsState.MISSING
-        self.counts = (tests.counts if tests else None) or NOTHING
-        self.errors = tests.errors.number if tests and tests.errors else 0
-        self.coverage = coverage.state if coverage else CoverageState.NOT_REQUESTED
-        self.verdicts = {t.verdict for t in coverage.thresholds} if coverage else set()
-
-    @property
-    def step(self) -> FailedStep | None:
-        """Return the step that stopped the job."""
-        return self.record.failed_step if self.record else None
-
-    @property
-    def exit_code(self) -> int:
-        """Return the exit code of the tool; 0 when none is known."""
-        return (self.record.exit_code if self.record else None) or 0
-
-    @property
-    def tool(self) -> str:
-        """Return the tool's name, never changed in a sentence."""
-        return self.record.tool.name if self.record else "the tool"
-
-    @property
-    def bad(self) -> bool:
-        """Tell whether a test failed or something broke outside the tests."""
-        return bool(self.counts.failed or self.errors)
-
-    @property
-    def broke(self) -> bool:
-        """Tell whether the record itself knows of a failure outside the tests."""
-        return bool(self.step or self.exit_code)
-
-    @property
-    def gap(self) -> bool:
-        """Tell whether a part of the results or the coverage was lost."""
-        lost = self.coverage is CoverageState.UNREADABLE
-        return lost or self.tests is TestsState.PARTIAL
-
-    @property
-    def passed(self) -> bool:
-        """Tell whether any test passed; one that failed as declared did not."""
-        counts = self.counts
-        return bool(counts.passed or counts.flaky or counts.unexpected_passes)
-
-    @property
-    def below(self) -> bool:
-        """Tell whether a threshold was missed or could not be judged."""
-        return bool(self.verdicts & {Verdict.MISSED, Verdict.NOT_MEASURED})
-
-    @property
-    def flaky_choice(self) -> tuple[FlakyTests | None, Verdict | None]:
-        """Return the caller's choice for flaky tests and its verdict."""
-        rule = self.record.tests.flaky_tests if self.record else None
-        return (rule.choice, rule.verdict) if rule else (None, None)
-
-    @property
-    def flaky_blocks(self) -> bool:
-        """Tell whether a flaky test fails this run by the caller's choice."""
-        return self.flaky_choice[1] is Verdict.MISSED
-
-    def failures(self) -> str:
-        """Say what failed."""
-        words = []
-        if self.counts.failed:
-            words.append(f"{number(self.counts.failed, 'test')} failed")
-        if self.errors:
-            words.append(f"{number(self.errors, 'error')} outside a test")
-        return ", ".join(words)
-
-    def limits(self) -> str:
-        """Name every threshold that is not met, with its value and limit."""
-        words = []
-        coverage = self.record.coverage if self.record else None
-        for threshold in coverage.thresholds if coverage else ():
-            name, minimum = METRICS[threshold.metric], threshold.minimum
-            if coverage and threshold.verdict is Verdict.MISSED:
-                value = figures.percentage(coverage.figure(threshold.metric))
-                words.append(f"{name} {value} is below the threshold of {minimum}%")
-            if threshold.verdict is Verdict.NOT_MEASURED:
-                words.append(f"{name} was not measured (threshold {minimum}%)")
-        return " and ".join(words)
-
-    def cause(self) -> str:
-        """Say what made the job fail when no test did."""
-        if self.step:
-            code = self.step.exit_code
-            ending = "" if code is None else f" with exit code {code}"
-            return f"the step “{self.step.name}” failed{ending}"
-        if self.exit_code:
-            return self.ended()
-        return "the job failed"
-
-    def ended(self) -> str:
-        """Say how the tool ended."""
-        return f"{self.tool} ended with exit code {self.exit_code}"
-
-    def words(self) -> dict[str, str]:
-        """Return the phrases the headlines are made of."""
-        tests, tally = "", figures.tally(self.counts)
-        # A test that was interrupted, say, did not fail and did not pass.
-        passed = "No test failed" if self.counts.other else "All tests passed"
-        if self.tests is TestsState.COUNTED:
-            tests = (
-                f"{passed}, but " if self.passed else f"No test passed ({tally}), and "
-            )
-        elif self.tests is TestsState.NONE_FOUND:
-            tests = "No tests were found, and "
-        elif self.tests is TestsState.PARTIAL:
-            tests = "The results are incomplete, and "
-        return {
-            "failures": self.failures(),
-            "limits": self.limits(),
-            "cause": self.cause(),
-            "tests": tests,
-            "retried": number(self.counts.flaky or 0, "test"),
-            "tally": tally,
-            "passed": passed,
-        }
+STRENGTH = tuple(Box)
 
 
 @dataclass(frozen=True)
 class Row:
-    """One row of the table; ``among`` is its headline among several jobs."""
+    """One fact.
+
+    ``headline`` are its words when it leads, ``beside`` when another one does, and
+    ``among`` those for several jobs, where ``{where}`` is their number. A row
+    without a state never leads and changes no box; one without words for a place
+    is not said there. Rows with the same words for several jobs are one fact.
+    """
 
     state: str
     when: str
-    box: Box
+    box: Box | None
     headline: str
+    beside: str
     among: str
     fits: Callable[[Case], bool]
 
 
-ROWS = (
+FAILURES = (
     Row(
         "failed",
         "a test failed or an error happened outside a test",
         Box.FAILED,
         "{failures}",
+        "",
         "Failed",
         lambda c: c.bad,
     ),
@@ -221,22 +64,38 @@ ROWS = (
         "a test passed only on a retry and the caller chose `flaky-tests: fail`",
         Box.FAILED,
         "{retried} passed only on a retry, which counts as a failure here",
+        "{retried} passed on a retry, which counts as a failure here",
         "Blocked by flaky tests",
-        lambda c: c.flaky_blocks,
+        lambda c: c.blocked,
     ),
     Row(
-        "skipped",
-        "the job was skipped",
-        Box.NOTE,
-        "The job was skipped",
-        "Skipped",
-        lambda c: c.job is Job.SKIPPED,
+        "below-threshold",
+        "a threshold was missed, or its metric was not measured in a finished run; "
+        "in a stopped job only one missed on complete results",
+        Box.FAILED,
+        "{tests}{limits}",
+        "{limits}",
+        "Coverage threshold not met",
+        lambda c: c.below,
     ),
+    Row(
+        "job-failed",
+        "a step or the tool failed in a job that was not stopped, and no failed test "
+        "explains it; or GitHub shows the job as failed and nothing explains it",
+        Box.FAILED,
+        "{tests}{cause}",
+        "{cause}",
+        "Failed outside the tests",
+        lambda c: c.outside or (c.job is Job.FAILURE and c.unexplained),
+    ),
+)
+GAPS = (
     Row(
         "cancelled",
         "the job was cancelled",
         Box.ATTENTION,
         "The job was cancelled before it finished",
+        "GitHub shows the job as cancelled",
         "Cancelled",
         lambda c: c.job is Job.CANCELLED,
     ),
@@ -245,6 +104,7 @@ ROWS = (
         "the job ran out of time (REST list of jobs only)",
         Box.ATTENTION,
         "The job ran out of time",
+        "GitHub shows the job as timed out",
         "Ran out of time",
         lambda c: c.job is Job.TIMED_OUT,
     ),
@@ -253,6 +113,7 @@ ROWS = (
         "the test report could not be read",
         Box.ATTENTION,
         "The test report could not be read",
+        "the test report could not be read",
         "Unreadable test report",
         lambda c: c.tests is TestsState.UNREADABLE,
     ),
@@ -261,41 +122,28 @@ ROWS = (
         "there is no test report, and the step that stopped the job is known",
         Box.ATTENTION,
         "The run did not finish",
+        "the run did not finish",
         "Did not finish",
-        lambda c: c.tests is TestsState.MISSING
-        and c.step is not None
-        and c.step.phase is not Phase.AFTER_TESTS,
+        lambda c: c.unfinished,
     ),
     Row(
         "no-report",
         "there is no test report, and nothing says why",
         Box.ATTENTION,
         "There is no test report",
+        "there is no test report",
         "No test report",
-        lambda c: c.tests is TestsState.MISSING,
-    ),
-    Row(
-        "below-threshold",
-        "a threshold was missed, or its metric was not measured",
-        Box.FAILED,
-        "{tests}{limits}",
-        "Coverage threshold not met",
-        lambda c: c.below,
-    ),
-    Row(
-        "job-failed",
-        "the job, a step or the tool failed, though no test did",
-        Box.FAILED,
-        "{tests}{cause}",
-        "Failed outside the tests",
-        lambda c: c.broke or (c.job is Job.FAILURE and not c.gap),
+        lambda c: c.tests is TestsState.MISSING
+        and not c.unfinished
+        and (c.record is not None or c.job in (None, Job.SUCCESS, Job.FAILURE)),
     ),
     Row(
         "incomplete",
         "only a part of the results arrived",
         Box.ATTENTION,
         "The results are incomplete",
-        "Incomplete",
+        "the results are incomplete",
+        "Incomplete results",
         lambda c: c.tests is TestsState.PARTIAL,
     ),
     Row(
@@ -303,64 +151,172 @@ ROWS = (
         "the coverage report could not be read",
         Box.ATTENTION,
         "{tests}the coverage report could not be read",
+        "the coverage report could not be read",
         "Unreadable coverage report",
         lambda c: c.coverage is CoverageState.UNREADABLE,
     ),
     Row(
         "coverage-missing",
-        "coverage was asked for and is missing",
+        "a finished run was asked for coverage and has none",
         Box.ATTENTION,
         "{tests}there is no coverage report",
+        "there is no coverage report",
         "No coverage report",
-        lambda c: c.coverage is CoverageState.MISSING,
+        lambda c: c.coverage is CoverageState.MISSING and not c.unfinished,
     ),
     Row(
         "no-tests",
         "the tool found no tests",
         Box.ATTENTION,
         "No tests were found",
+        "no tests were found",
         "No tests found",
-        lambda c: c.tests is TestsState.NONE_FOUND,
+        lambda c: c.tests is TestsState.NONE_FOUND and not c.bad,
     ),
     Row(
         "none-passed",
         "no test failed and none passed: all skipped or failed as expected",
         Box.ATTENTION,
         "No test passed: {tally}",
+        "no test passed: {tally}",
         "No test passed",
-        lambda c: c.tests is TestsState.COUNTED and not c.passed,
-    ),
-    Row(
-        "passed",
-        "tests passed and none failed",
-        Box.PASSED,
-        "{passed}",
-        "Tests passed",
-        lambda c: c.tests is TestsState.COUNTED,
+        lambda c: c.none_passed,
     ),
     Row(
         "nothing-to-measure",
         "a job without tests had no code to measure",
         Box.ATTENTION,
         "There was no code to measure",
+        "there was no code to measure",
         "No code to measure",
-        lambda c: c.coverage is CoverageState.NOTHING_TO_MEASURE,
+        lambda c: c.coverage is CoverageState.NOTHING_TO_MEASURE
+        and c.tests is TestsState.NOT_A_TEST_JOB,
+    ),
+)
+# Without a failure and without a gap, one of these leads.
+FINE = (
+    Row(
+        "skipped",
+        "the job was skipped",
+        Box.NOTE,
+        "The job was skipped",
+        "GitHub shows the job as skipped",
+        "Skipped",
+        lambda c: c.job is Job.SKIPPED,
+    ),
+    Row(
+        "passed",
+        "tests passed and none failed",
+        Box.PASSED,
+        "{passed}",
+        "",
+        "Tests passed",
+        lambda c: c.tests is TestsState.COUNTED and c.passed and not c.bad,
     ),
     Row(
         "threshold-met",
         "a job without tests met every coverage threshold",
         Box.PASSED,
         "Coverage threshold met",
+        "",
         "Coverage threshold met",
-        lambda c: c.verdicts == {Verdict.MET},
+        lambda c: c.tests is TestsState.NOT_A_TEST_JOB and c.verdicts == {Verdict.MET},
     ),
     Row(
         "coverage-only",
         "a job without tests measured coverage, and no threshold is set",
         Box.NOTE,
         "Coverage measured; this job runs no tests",
+        "",
         "Coverage measured",
-        lambda c: c.coverage is CoverageState.MEASURED,
+        lambda c: c.tests is TestsState.NOT_A_TEST_JOB
+        and c.coverage is CoverageState.MEASURED
+        and not c.verdicts,
     ),
 )
-STRENGTH = tuple(Box)
+
+
+def _note(when: str, beside: str, among: str, fits: Callable[[Case], bool]) -> Row:
+    """Return a fact that never leads and changes no box."""
+    return Row("", when, None, "", beside, among, fits)
+
+
+NOTES = (
+    _note(
+        "a threshold is not met in a stopped job without complete results",
+        "{limits}",
+        "Coverage threshold not met",
+        lambda c: c.unmet and not c.below,
+    ),
+    _note(
+        "the run broke off before the tests",
+        "no test ran",
+        "",
+        lambda c: c.unfinished
+        and c.step is not None
+        and c.step.phase is Phase.BEFORE_TESTS,
+    ),
+    _note(
+        "a step or the tool failed, and the job was stopped or has no readable report",
+        "{cause}",
+        "",
+        lambda c: c.broke and not c.outside,
+    ),
+    _note(
+        "a test passed on a retry, and the caller chose nothing",
+        "{retried} passed on a retry",
+        "tests passed on a retry",
+        lambda c: bool(c.counts.flaky) and c.choice is None,
+    ),
+    _note(
+        "a test passed on a retry and the caller chose `flaky-tests: pass`",
+        "{retried} passed on a retry, which does not count as a failure here{own}",
+        "tests passed on a retry {where}, which does not count as a failure here",
+        lambda c: bool(c.counts.flaky) and c.choice is FlakyTests.ALLOW,
+    ),
+    _note(
+        "the caller chose `flaky-tests: fail` and the tool reports no retries",
+        "{tool} does not report retries, so flaky tests cannot be detected here",
+        "flaky tests cannot be detected",
+        lambda c: c.undetected,
+    ),
+    _note(
+        "tests failed as expected beside others",
+        "{expected}",
+        "",
+        lambda c: bool(c.counts.expected_failures) and not c.none_passed,
+    ),
+    _note(
+        "a test expected to fail passed",
+        "{surprising} expected to fail passed",
+        "tests expected to fail passed",
+        lambda c: bool(c.counts.unexpected_passes),
+    ),
+    _note(
+        "a test has another outcome, such as interrupted",
+        "{other} with another outcome",
+        "tests with another outcome",
+        lambda c: bool(c.counts.other),
+    ),
+    _note(
+        "every coverage threshold of a job with tests is met",
+        "coverage threshold met",
+        "",
+        lambda c: c.verdicts == {Verdict.MET}
+        and c.tests is not TestsState.NOT_A_TEST_JOB,
+    ),
+    _note(
+        "a job with tests had no code to measure",
+        "there was no code to measure",
+        "No code to measure",
+        lambda c: c.coverage is CoverageState.NOTHING_TO_MEASURE
+        and c.tests is not TestsState.NOT_A_TEST_JOB,
+    ),
+    _note(
+        "nothing was measured and the caller chose to skip the threshold then",
+        "the coverage threshold was skipped, as configured",
+        "coverage threshold skipped, as configured,",
+        lambda c: Verdict.SKIPPED in c.verdicts,
+    ),
+)
+ROWS = (*FAILURES, *GAPS, *FINE, *NOTES)

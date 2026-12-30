@@ -14,6 +14,7 @@ workflow writes these reports yet; that is a later step of #2123.
 - **Percentages are cut to two decimals, never rounded up.** A bar has ten squares,
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.
+- **Folded parts name what is inside**, with its number. One click opens them.
 - **Your own details** (`comment-fields`, such as environment or build) come first
   in the run details: see [comment fields](comment-fields.md).
 
@@ -112,12 +113,61 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`skipped`**: the job was skipped
+**`below-threshold`**: a threshold was missed, or its metric was not measured in a finished run; in a stopped job only one missed on complete results
 
-## 🧪 A skipped job
+## 🧪 Too little coverage
 
-> [!NOTE]
-> **ℹ️ The job was skipped**
+> [!CAUTION]
+> **❌ All tests passed, but line coverage 96.00% is below the threshold of 97%**
+
+### 📊 Results
+
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
+| :-: | :-: | :-: | :-: | :-: |
+| **1211** | 0 | 0 | 1211 | 1 min 3 s |
+
+### 📈 Coverage
+
+| Metric | Coverage | | Covered | Threshold |
+| :-- | --: | :-- | --: | :-- |
+| **Lines** | **96.00%** | 🟥🟥🟥🟥🟥🟥🟥🟥🟥⬜ | 1273 / 1326 | ❌ missed (97%) |
+| **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
+
+### 📋 Run details
+
+| | |
+| :-- | :-- |
+| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
+
+📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
+
+---
+
+**`job-failed`**: a step or the tool failed in a job that was not stopped, and no failed test explains it; or GitHub shows the job as failed and nothing explains it
+
+## 🧪 Another step failed
+
+> [!CAUTION]
+> **❌ All tests passed, but the step “Check types” failed with exit code 2**
+
+### 📊 Results
+
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
+| :-: | :-: | :-: | :-: | :-: |
+| **1211** | 0 | 0 | 1211 | 1 min 3 s |
+
+### 📋 Run details
+
+| | |
+| :-- | :-- |
+| 🛑 **Stopped at** | step “Check types”, exit code 2 |
+| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
+
+📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
 
 ---
 
@@ -135,7 +185,7 @@ ModuleNotFoundError: No module named 'httpx'
 ## 🧪 Out of time
 
 > [!WARNING]
-> **⚠️ The job ran out of time**
+> **⚠️ The job ran out of time** · there is no test report
 
 | | |
 | :-- | :-- |
@@ -173,12 +223,11 @@ ModuleNotFoundError: No module named 'httpx'
 ## 🧪 The set-up failed
 
 > [!WARNING]
-> **⚠️ The run did not finish** · no test ran · stopped at the step “Install dependencies” with exit code 1
+> **⚠️ The run did not finish** · no test ran
 
 | | |
 | :-- | :-- |
 | 🛑 **Stopped at** | step “Install dependencies”, exit code 1 |
-| 🧪 **Test results** | The tests wrote no report |
 | 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
 | 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
 | ⏱️ **Duration** | 1 min 3 s |
@@ -233,38 +282,6 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`below-threshold`**: a threshold was missed, or its metric was not measured
-
-## 🧪 Too little coverage
-
-> [!CAUTION]
-> **❌ All tests passed, but line coverage 96.00% is below the threshold of 97%**
-
-### 📊 Results
-
-| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
-| :-: | :-: | :-: | :-: | :-: |
-| **1211** | 0 | 0 | 1211 | 1 min 3 s |
-
-### 📈 Coverage
-
-| Metric | Coverage | | Covered | Threshold |
-| :-- | --: | :-- | --: | :-- |
-| **Lines** | **96.00%** | 🟥🟥🟥🟥🟥🟥🟥🟥🟥⬜ | 1273 / 1326 | ❌ missed (97%) |
-| **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
-
-### 📋 Run details
-
-| | |
-| :-- | :-- |
-| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
-| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
-| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
-
-📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
-
----
-
 **`coverage-unreadable`**: the coverage report could not be read
 
 ## 🧪 The coverage report is broken
@@ -291,33 +308,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`job-failed`**: the job, a step or the tool failed, though no test did
-
-## 🧪 Another step failed
-
-> [!CAUTION]
-> **❌ All tests passed, but the step “Check types” failed with exit code 2**
-
-### 📊 Results
-
-| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
-| :-: | :-: | :-: | :-: | :-: |
-| **1211** | 0 | 0 | 1211 | 1 min 3 s |
-
-### 📋 Run details
-
-| | |
-| :-- | :-- |
-| 🛑 **Stopped at** | step “Check types”, exit code 2 |
-| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
-| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
-| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
-
-📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
-
----
-
-**`coverage-missing`**: coverage was asked for and is missing
+**`coverage-missing`**: a finished run was asked for coverage and has none
 
 ## 🧪 The coverage is missing
 
@@ -386,6 +377,33 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
+**`nothing-to-measure`**: a job without tests had no code to measure
+
+## 🧪 No code to measure
+
+> [!WARNING]
+> **⚠️ There was no code to measure**
+
+| | |
+| :-- | :-- |
+| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| ⏱️ **Duration** | 1 min 3 s |
+| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
+
+📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
+
+---
+
+**`skipped`**: the job was skipped
+
+## 🧪 A skipped job
+
+> [!NOTE]
+> **ℹ️ The job was skipped**
+
+---
+
 **`passed`**: tests passed and none failed
 
 ## 🧪 Everything passed
@@ -448,24 +466,6 @@ Skipped: only on Windows (1)
 - `tests/test_paths.py::test_drive_letters`
 
 </details>
-
----
-
-**`nothing-to-measure`**: a job without tests had no code to measure
-
-## 🧪 No code to measure
-
-> [!WARNING]
-> **⚠️ There was no code to measure**
-
-| | |
-| :-- | :-- |
-| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
-| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
-| ⏱️ **Duration** | 1 min 3 s |
-| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
-
-📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
 
 ---
 
@@ -577,40 +577,30 @@ AssertionError: assert 90 == 89
 
 ---
 
-**`failed`**: a test failed or an error happened outside a test
+**`below-threshold`**: a threshold was missed, or its metric was not measured in a finished run; in a stopped job only one missed on complete results
 
 ## 🐍 Three versions, three results
 
 > [!CAUTION]
-> **❌ Tests failed on 1 of 3 versions** · Cancelled on 1 of 3 versions
+> **❌ Coverage threshold not met on 1 of 3 versions** · No test report on 1 of 3 versions, and GitHub shows that job as failed · tests passed on a retry on 1 of 3 versions, which does not count as a failure here
 
 ### 📊 Results
 
 | Version | Result | ✅ Passed | ❌ Failed | ⏭️ Skipped | ⏱️ Duration | |
 | :-- | :-- | --: | --: | --: | --: | :-- |
-| **Python 3.12** | ❌ 1 test failed | 1210 | 1 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
-| **Python 3.13** | ✅ All tests passed | 1211 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
+| **Python 3.12** | ✅ All tests passed · 1 test passed on a retry, which does not count as a failure here | 1210 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/1) |
+| **Python 3.13** | ❌ All tests passed, but line coverage 96.00% is below the threshold of 97% | 1211 | 0 | 0 | 1 min 3 s | [log](https://github.example.com/example/project/actions/runs/1648/job/2) |
 
 | Version | Result |
 | :-- | :-- |
-| **Python 3.14** | ⚠️ The job was cancelled before it finished |
+| **Python 3.14** | ⚠️ There is no test report · GitHub shows the job as failed |
 
-### ❌ Failed tests (1)
+### 📈 Coverage
 
-| Test | Where | Versions |
-| :-- | :-- | :-- |
-| **test_total_with_discount** | `tests/test_cart.py:41` | Python 3.12 |
-
-<details>
-<summary>Test ids and the first line of each error</summary>
-
-**1.** `tests/test_cart.py::test_total_with_discount`
-
-```text
-AssertionError: assert 90 == 89
-```
-
-</details>
+| Version | Metric | Coverage | | Covered | Threshold |
+| :-- | :-- | --: | :-- | --: | :-- |
+| **Python 3.13** | **Lines** | **96.00%** | 🟥🟥🟥🟥🟥🟥🟥🟥🟥⬜ | 1273 / 1326 | ❌ missed (97%) |
+| **Python 3.13** | **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
 
 ### 📋 Run details
 
@@ -620,6 +610,15 @@ AssertionError: assert 90 == 89
 | 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
 
 📄 [Workflow run](https://github.example.com/example/project/actions/runs/1648/attempts/1)
+
+<details>
+<summary>🔁 Tests that passed on a retry (1)</summary>
+
+| Test | Where | Versions | First line of the error | Attempts |
+| :-- | :-- | :-- | :-- | --: |
+| **test_mail_is_sent** | `tests/test_mail.py:12` | Python 3.12 | `TimeoutError: no answer after 5 s` | 2 |
+
+</details>
 
 <details>
 <summary>🔎 Details</summary>

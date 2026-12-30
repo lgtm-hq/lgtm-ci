@@ -26,6 +26,7 @@ from report_rules import faults, strange_numbers, tables
 
 APPROVED = sample.ROOT / "tests" / "fixtures" / "reports" / "approved"
 Options = view.Options
+GITHUB = "https://github.com"
 
 
 def shown(*records: Any, overall: Job | None = None, **options: Any) -> str:
@@ -59,19 +60,16 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
             f"`{SECOND}`",
             report_approved.MESSAGE,
             *FOLD,
-            "| Reason | Tests |",
+            "| Reason | Named tests |",
             "| :-- | --: |",
             "| Skipped: ffprobe not installed | 1 |",
-            "**and 412 more tests** that the record does not name",
             "Skipped: ffprobe not installed (1)",
             f"- `{report_approved.SKIPPED_FILE}::{report_approved.SKIPPED_NAME}`",
-            "[job log]()",
+            "**and 412 more skipped tests** · [job log]()",
             "</details>",
             "<details>",
             "<summary>🔎 Details</summary>",
-            "| | |",
-            "| :-- | :-- |",
-            "| 🔀 **Tested merge commit** | [`7b05ac3`]() |",
+            "🔀 **Tested merge commit** [`7b05ac3`]()",
         ],
     ),
     2: ([], []),
@@ -122,27 +120,12 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
             "📄 [Workflow run]()",
         ],
     ),
-    # A record always names the tool.
-    4: (
-        [],
-        [
-            "### 📋 Run details",
-            "| | |",
-            "| :-- | :-- |",
-            "| ⚙️ **Runner** | vitest |",
-        ],
-    ),
-    # results.py names the step in the headline too. The record says why there is
-    # no report and names the tools; no field holds a link to a step.
+    # A record always names the tool; one fact alone needs no table.
+    4: ([], ["⚙️ **Runner** vitest"]),
+    # The record names the tools; no field holds a link to a step.
     5: (
+        ["📄 [Job log at the failed step]()"],
         [
-            "> **⚠️ The run did not finish** · no test ran",
-            "📄 [Job log at the failed step]()",
-        ],
-        [
-            "> **⚠️ The run did not finish** · no test ran · stopped at the step "
-            "“Install dependencies” with exit code 1",
-            "| 🧪 **Test results** | The step before the tests failed |",
             "| 🐍 **Runner** | pytest · Python 3.13 · uv |",
             "📄 [Job log]()",
         ],
@@ -155,7 +138,7 @@ def test_the_approved_examples_come_out_of_records(number: int) -> None:
     """Every difference to the look the maintainer approved is listed above."""
     entries, options, overall = report_approved.approved()[number]
     old = lines((APPROVED / f"{number}.txt").read_text(encoding="utf-8"))
-    new = lines(render.render(entries, options, overall))
+    new = lines(render.render(entries, options, overall, server=GITHUB))
     changes = [line for line in difflib.ndiff(old, new) if line[0] in "+-"]
     removed = [line[2:] for line in changes if line[0] == "-" and line[2:]]
     added = [line[2:] for line in changes if line[0] == "+" and line[2:]]
@@ -171,7 +154,7 @@ def test_the_approved_examples_come_out_of_records(number: int) -> None:
 def test_the_rules_hold_for_the_approved_examples(number: int) -> None:
     """No gap, no empty cell, sums that fit, and no number of its own."""
     entries, options, overall = report_approved.approved()[number]
-    report = render.render(entries, options, overall)
+    report = render.render(entries, options, overall, server=GITHUB)
     records = [entry.record for entry in entries]
     assert_that(faults(report)).is_empty()
     own = strange_numbers(report.replace("**Build** | 1648", ""), records, len(entries))
@@ -283,7 +266,7 @@ def test_skipped_tests_are_listed_only_when_asked_for() -> None:
     assert_that(shown(record)).does_not_contain("Skipped tests")
     report = shown(record, comment_extras="Skipped, slowest\nslowest")
     assert_that(report).contains("Skipped tests (2)").contains("| slow | 1 |")
-    assert_that(report).contains("**and 1 more test** that the record does not name")
+    assert_that(report).contains("**and 1 more skipped test**")
     assert_that(report).contains("`slowest` is not one of: skipped")
     assert_that(report.count("slowest")).is_equal_to(1)
 

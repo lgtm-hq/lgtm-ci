@@ -24,69 +24,65 @@ from .markup import (
     text,
 )
 from .merge import Joined
-from .show_tests import REASON_LIMIT, everywhere, jobs_of, number_of, place_of
-from .tested import Test
+from .show_tests import (
+    REASON_LIMIT,
+    everywhere,
+    how_many,
+    jobs_of,
+    left_out,
+    place_of,
+)
 from .view import SKIPPED, Room, View
 
 MOST_REASONS = 50
-NO_REASON = "The tool gave no reason"
-COLUMNS = {"reason": ("Reason", LEFT), "tests": ("Tests", RIGHT)}
 
 
 def skipped(view: View, room: Room) -> Safe:
     """Return the skipped tests: their reasons, then the tests of each reason."""
     if SKIPPED not in view.options.extras:
         return NOTHING
-    found = view.joined(SKIPPED)
-    count = number_of(view.alone, SKIPPED) if view.alone else len(found)
-    groups = _by_reason(found)
+    listed = view.listed(SKIPPED)
+    groups = listed.by_reason
     kept = groups[: min(MOST_REASONS, room.of("reasons"))]
     if not kept:
         return NOTHING
+    # With more than the records name, a reason may have more tests than these.
+    tests = "Tests" if listed.exact else "Named tests"
     table = [
-        {"reason": text(reason, REASON_LIMIT), "tests": Safe(str(len(tests)))}
-        for reason, tests in kept
+        {"reason": text(reason, REASON_LIMIT), "tests": Safe(str(len(own)))}
+        for reason, own in kept
     ]
-    others = [tests for _, tests in groups[len(kept) :]]
+    shares = _shares([len(own) for _, own in kept], room.of(SKIPPED))
     parts = [
-        tables(COLUMNS, table),
-        _others(others),
-        # With more than a record can name, the reasons of the rest are unknown.
-        _unnamed(count - len(found)),
+        tables({"reason": ("Reason", LEFT), "tests": (tests, RIGHT)}, table),
+        _others([len(own) for _, own in groups[len(kept) :]]),
         *(
-            _tests(view, reason, tests, room.of(SKIPPED), alone=len(groups) == 1)
-            for reason, tests in kept
+            _tests(view, reason, own, share, alone=len(groups) == 1)
+            for (reason, own), share in zip(kept, shares, strict=True)
         ),
-        view.log() if len(found) < count or room.of(SKIPPED) < len(found) else NOTHING,
+        *left_out(view, listed, len(listed.found), "skipped test"),
+        view.log() if listed.exact and sum(shares) < len(listed.found) else NOTHING,
     ]
-    return fold(Safe(f"⏭️ Skipped tests ({count})"), joined(parts, "\n\n"))
+    title = Safe(f"⏭️ Skipped tests ({how_many(view, listed)})")
+    return fold(title, joined(parts, "\n\n"))
 
 
-def _by_reason(found: Sequence[Joined]) -> list[tuple[str, list[Joined]]]:
-    """Return the tests of each reason, the most frequent reason first."""
-    groups: dict[str, list[Joined]] = {}
-    for item in found:
-        test = item.test
-        reason = (test.reason if isinstance(test, Test) else None) or NO_REASON
-        if "reason" in test.cut:
-            reason += "…"
-        groups.setdefault(reason, []).append(item)
-    return sorted(groups.items(), key=lambda group: -len(group[1]))
+def _shares(sizes: Sequence[int], room: int) -> list[int]:
+    """Share the room out: small groups stay whole, large ones get the rest."""
+    shares = [0] * len(sizes)
+    order = sorted(range(len(sizes)), key=lambda index: sizes[index])
+    for done, index in enumerate(order):
+        shares[index] = min(sizes[index], room // (len(sizes) - done))
+        room -= shares[index]
+    return shares
 
 
-def _others(others: Sequence[Sequence[Joined]]) -> Safe:
+def _others(others: Sequence[int]) -> Safe:
     """Count the reasons that are not shown, and their tests."""
     if not others:
         return NOTHING
-    tests = number(sum(map(len, others)), "test")
+    tests = number(sum(others), "test")
     return Safe(f"**and {number(len(others), 'more reason')}** for {tests}")
-
-
-def _unnamed(count: int) -> Safe:
-    """Count the tests that the record does not name."""
-    if count <= 0:
-        return NOTHING
-    return Safe(f"**and {number(count, 'more test')}** that the record does not name")
 
 
 def _tests(

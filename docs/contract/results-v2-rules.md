@@ -6,36 +6,84 @@ These rules turn [the record of a test run](results-v2.md) into the result a
 report shows. They live in one place, `scripts/ci/lib/report/`, so every report
 says the same. No report uses them yet.
 
-## Results
+## The laws
 
-The result of a job is the first row that fits. A report gives facts to one
-function, `decide`: how each job ended and its record. It never gives a verdict.
+A report gives facts to one function, `decide`: how each job ended and its record.
+It never gives a verdict. These laws hold for every combination of facts:
+
+1. **Every fact is said.** How GitHub shows a job never hides what its record
+   holds.
+2. **The box is as strong as the strongest fact:** red, then yellow, green, blue.
+   Only where GitHub lets the pull request through (passed or skipped) does a red
+   box turn yellow.
+3. **Each fact has one sentence, and it counts all jobs it is true of.** The order
+   of the jobs never matters.
+4. **What GitHub shows is said** when no fact says or explains it. A failure on
+   GitHub that nothing explains is red, for one job and for several.
+5. **What one shard does not know, the whole does not know.** What is known to be
+   bad stays.
+
+Some things explain others, so these are no failures or gaps of their own:
+
+- A run that broke off never came to its reports. The step that stopped it
+  explains the missing test report, the missing coverage and a threshold nobody
+  could judge.
+- A job that was skipped, cancelled or ran out of time and left no record needs no
+  test report.
+
+- GitHub ends a cancelled job, or one that ran out of time, by stopping its
+  processes, and they leave an exit code. So the stop explains the exit code, a
+  step that failed and a threshold nobody could judge. They are said, and the box
+  stays yellow. What was really judged stays red: a failed test, a flaky test that
+  blocks, or a threshold missed on complete results. When GitHub has only one word
+  for several jobs, each job of unknown end may be the stopped one.
+
+A generator in the tests goes through all combinations and works out what must be
+said from these laws alone.
+
+## The facts
+
+Every row that fits a job is said, and nothing else. The first one leads and gives
+the state, the others stand beside it. Among several jobs each row is counted.
+Rows with the same words there are one fact.
 
 <!-- markdownlint-disable MD013 -- generated table -->
 
 <!-- Begin result table: scripts/ci/lib/report/generate.py -->
 
-| State                 | When                                                                   | Box                | Headline                                                         | Among several jobs         |
-| --------------------- | ---------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------- | -------------------------- |
-| `failed`              | a test failed or an error happened outside a test                      | failed (red)       | {failures}                                                       | Failed                     |
-| `flaky-blocks`        | a test passed only on a retry and the caller chose `flaky-tests: fail` | failed (red)       | {retried} passed only on a retry, which counts as a failure here | Blocked by flaky tests     |
-| `skipped`             | the job was skipped                                                    | note (blue)        | The job was skipped                                              | Skipped                    |
-| `cancelled`           | the job was cancelled                                                  | attention (yellow) | The job was cancelled before it finished                         | Cancelled                  |
-| `timed-out`           | the job ran out of time (REST list of jobs only)                       | attention (yellow) | The job ran out of time                                          | Ran out of time            |
-| `unreadable`          | the test report could not be read                                      | attention (yellow) | The test report could not be read                                | Unreadable test report     |
-| `not-finished`        | there is no test report, and the step that stopped the job is known    | attention (yellow) | The run did not finish                                           | Did not finish             |
-| `no-report`           | there is no test report, and nothing says why                          | attention (yellow) | There is no test report                                          | No test report             |
-| `below-threshold`     | a threshold was missed, or its metric was not measured                 | failed (red)       | {tests}{limits}                                                  | Coverage threshold not met |
-| `job-failed`          | the job, a step or the tool failed, though no test did                 | failed (red)       | {tests}{cause}                                                   | Failed outside the tests   |
-| `incomplete`          | only a part of the results arrived                                     | attention (yellow) | The results are incomplete                                       | Incomplete                 |
-| `coverage-unreadable` | the coverage report could not be read                                  | attention (yellow) | {tests}the coverage report could not be read                     | Unreadable coverage report |
-| `coverage-missing`    | coverage was asked for and is missing                                  | attention (yellow) | {tests}there is no coverage report                               | No coverage report         |
-| `no-tests`            | the tool found no tests                                                | attention (yellow) | No tests were found                                              | No tests found             |
-| `none-passed`         | no test failed and none passed: all skipped or failed as expected      | attention (yellow) | No test passed: {tally}                                          | No test passed             |
-| `passed`              | tests passed and none failed                                           | passed (green)     | {passed}                                                         | Tests passed               |
-| `nothing-to-measure`  | a job without tests had no code to measure                             | attention (yellow) | There was no code to measure                                     | No code to measure         |
-| `threshold-met`       | a job without tests met every coverage threshold                       | passed (green)     | Coverage threshold met                                           | Coverage threshold met     |
-| `coverage-only`       | a job without tests measured coverage, and no threshold is set         | note (blue)        | Coverage measured; this job runs no tests                        | Coverage measured          |
+| State                 | When                                                                                                                                               | Box                | Leading                                                          | Beside another                                                           | Among several jobs                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `failed`              | a test failed or an error happened outside a test                                                                                                  | failed (red)       | {failures}                                                       | not said                                                                 | Failed                                                            |
+| `flaky-blocks`        | a test passed only on a retry and the caller chose `flaky-tests: fail`                                                                             | failed (red)       | {retried} passed only on a retry, which counts as a failure here | {retried} passed on a retry, which counts as a failure here              | Blocked by flaky tests                                            |
+| `below-threshold`     | a threshold was missed, or its metric was not measured in a finished run; in a stopped job only one missed on complete results                     | failed (red)       | {tests}{limits}                                                  | {limits}                                                                 | Coverage threshold not met                                        |
+| `job-failed`          | a step or the tool failed in a job that was not stopped, and no failed test explains it; or GitHub shows the job as failed and nothing explains it | failed (red)       | {tests}{cause}                                                   | {cause}                                                                  | Failed outside the tests                                          |
+| `cancelled`           | the job was cancelled                                                                                                                              | attention (yellow) | The job was cancelled before it finished                         | GitHub shows the job as cancelled                                        | Cancelled                                                         |
+| `timed-out`           | the job ran out of time (REST list of jobs only)                                                                                                   | attention (yellow) | The job ran out of time                                          | GitHub shows the job as timed out                                        | Ran out of time                                                   |
+| `unreadable`          | the test report could not be read                                                                                                                  | attention (yellow) | The test report could not be read                                | the test report could not be read                                        | Unreadable test report                                            |
+| `not-finished`        | there is no test report, and the step that stopped the job is known                                                                                | attention (yellow) | The run did not finish                                           | the run did not finish                                                   | Did not finish                                                    |
+| `no-report`           | there is no test report, and nothing says why                                                                                                      | attention (yellow) | There is no test report                                          | there is no test report                                                  | No test report                                                    |
+| `incomplete`          | only a part of the results arrived                                                                                                                 | attention (yellow) | The results are incomplete                                       | the results are incomplete                                               | Incomplete results                                                |
+| `coverage-unreadable` | the coverage report could not be read                                                                                                              | attention (yellow) | {tests}the coverage report could not be read                     | the coverage report could not be read                                    | Unreadable coverage report                                        |
+| `coverage-missing`    | a finished run was asked for coverage and has none                                                                                                 | attention (yellow) | {tests}there is no coverage report                               | there is no coverage report                                              | No coverage report                                                |
+| `no-tests`            | the tool found no tests                                                                                                                            | attention (yellow) | No tests were found                                              | no tests were found                                                      | No tests found                                                    |
+| `none-passed`         | no test failed and none passed: all skipped or failed as expected                                                                                  | attention (yellow) | No test passed: {tally}                                          | no test passed: {tally}                                                  | No test passed                                                    |
+| `nothing-to-measure`  | a job without tests had no code to measure                                                                                                         | attention (yellow) | There was no code to measure                                     | there was no code to measure                                             | No code to measure                                                |
+| `skipped`             | the job was skipped                                                                                                                                | note (blue)        | The job was skipped                                              | GitHub shows the job as skipped                                          | Skipped                                                           |
+| `passed`              | tests passed and none failed                                                                                                                       | passed (green)     | {passed}                                                         | not said                                                                 | Tests passed                                                      |
+| `threshold-met`       | a job without tests met every coverage threshold                                                                                                   | passed (green)     | Coverage threshold met                                           | not said                                                                 | Coverage threshold met                                            |
+| `coverage-only`       | a job without tests measured coverage, and no threshold is set                                                                                     | note (blue)        | Coverage measured; this job runs no tests                        | not said                                                                 | Coverage measured                                                 |
+| never leads           | a threshold is not met in a stopped job without complete results                                                                                   | unchanged          | not said                                                         | {limits}                                                                 | Coverage threshold not met                                        |
+| never leads           | the run broke off before the tests                                                                                                                 | unchanged          | not said                                                         | no test ran                                                              | not said                                                          |
+| never leads           | a step or the tool failed, and the job was stopped or has no readable report                                                                       | unchanged          | not said                                                         | {cause}                                                                  | not said                                                          |
+| never leads           | a test passed on a retry, and the caller chose nothing                                                                                             | unchanged          | not said                                                         | {retried} passed on a retry                                              | tests passed on a retry                                           |
+| never leads           | a test passed on a retry and the caller chose `flaky-tests: pass`                                                                                  | unchanged          | not said                                                         | {retried} passed on a retry, which does not count as a failure here{own} | tests passed on a retry …, which does not count as a failure here |
+| never leads           | the caller chose `flaky-tests: fail` and the tool reports no retries                                                                               | unchanged          | not said                                                         | {tool} does not report retries, so flaky tests cannot be detected here   | flaky tests cannot be detected                                    |
+| never leads           | tests failed as expected beside others                                                                                                             | unchanged          | not said                                                         | {expected}                                                               | not said                                                          |
+| never leads           | a test expected to fail passed                                                                                                                     | unchanged          | not said                                                         | {surprising} expected to fail passed                                     | tests expected to fail passed                                     |
+| never leads           | a test has another outcome, such as interrupted                                                                                                    | unchanged          | not said                                                         | {other} with another outcome                                             | tests with another outcome                                        |
+| never leads           | every coverage threshold of a job with tests is met                                                                                                | unchanged          | not said                                                         | coverage threshold met                                                   | not said                                                          |
+| never leads           | a job with tests had no code to measure                                                                                                            | unchanged          | not said                                                         | there was no code to measure                                             | No code to measure                                                |
+| never leads           | nothing was measured and the caller chose to skip the threshold then                                                                               | unchanged          | not said                                                         | the coverage threshold was skipped, as configured                        | coverage threshold skipped, as configured,                        |
 
 <!-- End result table -->
 
@@ -53,27 +101,15 @@ function, `decide`: how each job ended and its record. It never gives a verdict.
   through the [sanitiser](../comment-sanitize.md).
 - Red and green come only from the tool's result or from what the caller chose to
   block. Blue means that nothing was judged.
-- A failure the record knows of (a test, an exit code, a step, a rule of the
-  caller) comes before a gap, so a gap never turns a red run yellow.
-
-## What stands beside the headline
-
-A report never hides a gap behind a green box, and never contradicts GitHub's
-list of checks:
-
-- **How GitHub shows the job** is said whenever the row does not say it already:
-  "5 tests failed · GitHub shows the job as cancelled". Where GitHub lets the pull
-  request through (passed or skipped), a red box turns yellow.
-- **Flaky tests** are always counted, with the caller's choice: "7 tests passed on
-  a retry, which does not count as a failure here". When the tool ends with an exit
-  code all the same, the line says that the tool itself may fail on them. For a
-  tool that reports no retries, `flaky-tests: fail` cannot work, and the line says
-  so.
-- **Coverage** without a report, unreadable or without code to measure is named,
-  and so is a threshold that was skipped as configured.
-- The step that stopped the job, an exit code no failed test explains, expected
-  failures, tests expected to fail that passed, incomplete results and a met
-  threshold are named too.
+- A gap that can explain a failure on GitHub is an unreadable, missing or
+  incomplete test report or an unreadable coverage report. The box stays yellow
+  then, and the line says how GitHub shows the job.
+- When all is well, only the good result is said: "Tests passed in both jobs".
+  Beside a failure or a gap it is left out. So are expected failures, met
+  thresholds, steps and exit codes in the headline for several jobs. The tables of
+  the report show them.
+- When the run did not finish, the headline stays short. The report's first table
+  names the step that stopped the job, with its exit code.
 
 ## How a job ended
 
@@ -88,10 +124,10 @@ job's record already explains it.
 
 ## Several jobs
 
-- **The strongest box wins, and each result is counted:** "Tests failed on 1 of 3
-  versions, although GitHub shows that job as passed · No test report on 1 of 3
-  versions". The last word of the caller's matrix key gives the name: version,
-  toolchain, system (`os`, `platform`) or browser. Anything else is a job.
+- **Every result is counted:** "Tests failed on 1 of 3 versions, although GitHub
+  shows that job as passed · No test report on 1 of 3 versions". The last word of
+  the caller's matrix key gives the name: version, toolchain, system (`os`,
+  `platform`) or browser. Anything else is a job.
 - **The same failures everywhere** are said once: "Failed on all 5 versions · the
   same 2 tests everywhere". Every job must name exactly these tests.
 - **Matrix jobs stay separate.** Their counts are never added, because each job
@@ -104,18 +140,16 @@ job's record already explains it.
 
 ## Shards
 
-Shards are parts of one run, so they are added up to one record. One rule holds
-for all of it: **joining never makes a run better.**
+Shards are parts of one run, so they are added up to one record, by the fifth law:
 
-- The worst wins: the first exit code that is not 0, an unreadable report, a flaky
-  test that blocks.
-- A 0, "met" or "measured" needs the word of every shard. While one is missing or
-  does not know, it stays unknown. "No flaky tests" is an example, and so are exit
-  code 0, the time and the TAP plan of the whole run.
+- A 0, "met", "measured", a time or a TAP plan needs the word of every shard. While
+  one is missing, incomplete or silent about it, it is unknown.
+- The first exit code that is not 0, an unreadable report and a flaky test that
+  blocks stay, whatever the other shards say.
 - Coverage is never added, because totals of shards overlap. The raw files are
   merged and the result is handed in. It counts only when every shard gave its
-  part. Else the coverage is missing or unreadable, the reason names the shard,
-  and the thresholds are not met.
+  part and the merged files could be read. Else the coverage is missing or
+  unreadable, the reason says where, and the thresholds are not met.
 - The caller gives every shard the same thresholds and choices. Shards that differ
   in them are refused. The merging job may be the only one that has them.
 - A sum over a limit of the record is refused.

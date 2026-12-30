@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: MIT
-"""The one renderer on untrusted text, foreign links and too much to show (#2123)."""
+"""The one renderer on untrusted text and on too much to show (#2123)."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import fields, is_dataclass, replace
+from functools import partial
 from typing import Any, cast, get_args, get_type_hints
 
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, model, render, tested, view
+from report import codec, declare, markup, measured, model, render, tested, view
 from report_rules import faults
 
 Options = view.Options
@@ -20,45 +22,6 @@ def shown(*records: Any, **options: Any) -> str:
     """Return the report of records."""
     text: str = render.render(view.line_up(records), Options(**options))
     return text
-
-
-# --- links ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("url", "linked"),
-    [
-        ("https://ci.example.com/report", True),
-        ("https://example.github.io/pull/12/", True),
-        ("https://github.com/o/r/actions/runs/1", True),
-        ("https://github.com/o/r/issues/1", False),
-        ("https://github.com/o/r/pull/1#issuecomment-1", False),
-        ("https://git.example.com/o/r/pull/1", False),
-        ("http://ci.example.com/report", False),
-        ("https://a@ci.example.com/", False),
-    ],
-)
-def test_a_link_never_leaves_a_mention_elsewhere(url: str, linked: bool) -> None:
-    """A record may not link to an issue on the server that shows the report."""
-    run = model.Run(id=1, attempt=1, server_url="https://git.example.com")
-    artifact = model.Artifact(kind="report", url=url)
-    report = shown(sample.record(run=run, artifacts=(artifact,)))
-    assert_that(f"🧪 [Test report]({url})" in report).is_equal_to(linked)
-    assert_that(faults(report)).is_empty()
-
-
-def test_files_of_one_kind_are_told_apart() -> None:
-    """The same address is one link; other files have their name beside it."""
-    kinds = [("trace", "a", 1), ("trace", "b|", 2), ("trace", "c", 2), ("log", None, 3)]
-    files = tuple(
-        model.Artifact(kind=kind, name=name, url=f"https://x.example/{n}")
-        for kind, name, n in kinds
-    )
-    report = shown(sample.record(artifacts=files))
-    assert_that(report).contains(
-        "📦 [Trace](https://x.example/1) · 📦 [Trace](https://x.example/2) (b\\|) · "
-        "📦 [Log](https://x.example/3)"
-    )
 
 
 # --- text that wants to act ----------------------------------------------------
@@ -245,10 +208,10 @@ def test_shortening_keeps_true_counts_and_the_worst_jobs() -> None:
     names = tuple(f"job-{n:03}" for n in range(60))
     jobs = [sample.leg(name, names, sample.counted(1)) for name in names[:-1]]
     entries = view.line_up([*jobs, sample.leg(names[-1], names, sample.counted(1, 1))])
-    report = render.render(entries, limit=3_000)
+    report = render.render(entries, limit=2_500)
     assert_that(report).contains("**job-059** | ❌ 1 test failed")
-    assert_that(report).contains("**and 10 more jobs**")
-    assert_that(faults(report, 3_000)).is_empty()
+    assert_that(report).contains("**and 35 more jobs**")
+    assert_that(faults(report, 2_500)).is_empty()
 
 
 @pytest.mark.parametrize("length", [20, 300, 2000])
@@ -264,7 +227,7 @@ def test_a_thousand_skipped_tests_are_counted_to_the_last(length: int) -> None:
     assert_that(faults(report)).is_empty()
     counts = re.findall(r"^\| reason \d \| (\d+) \|$", report, re.MULTILINE)
     assert_that(sum(map(int, counts))).is_equal_to(1000)
-    assert_that(report).contains("**and 234 more tests** that the record does not name")
+    assert_that(report).contains("**and 234 more skipped tests**")
     listed = len(re.findall(r"^- `\d{4}x", report, re.MULTILINE))
     left = re.findall(r"^\*\*and (\d+) more tests\*\*$", report, re.MULTILINE)
     if listed:
@@ -297,3 +260,83 @@ def test_the_largest_texts_still_fit() -> None:
     report = render.render(view.line_up([record]), options)
     assert_that(faults(report)).is_empty()
     assert_that(report).contains("50 tests failed")
+
+
+# --- work ----------------------------------------------------------------------
+
+
+def at_the_limits(names: tuple[str, ...]) -> list[Any]:
+    """Return jobs in which every list is long and every text its own."""
+    jobs = []
+    for name in names:
+        kinds = {"failed": 20, "flaky": 20, "expected_failures": 20, "skipped": 100}
+        lists = {
+            kind: tuple(
+                tested.Test(id=f"{name} {kind} {n}", message=f"{name} {n}")
+                for n in range(number)
+            )
+            for kind, number in kinds.items()
+        }
+        tests = replace(
+            sample.counted(1, **kinds),
+            **{k: tested.Named(tests=own, omitted=0) for k, own in lists.items()},
+        )
+        claims = tuple(model.Claim(source="s", value=f"{name} {n}") for n in range(5))
+        jobs.append(
+            sample.leg(
+                name,
+                names,
+                tests,
+                coverage=sample.coverage(lines=measured.Metric(covered=1, total=2)),
+                disagreements=(model.Disagreement(about="a", claims=claims),) * 20,
+                artifacts=tuple(
+                    model.Artifact(kind="log", url=f"https://x.example/{name}/{n}")
+                    for n in range(50)
+                ),
+            )
+        )
+    return jobs
+
+
+def cleaned(jobs: int, monkeypatch: pytest.MonkeyPatch) -> Counter[Any]:
+    """Return how often each text is cleaned for a report about so many jobs."""
+    calls: Counter[Any] = Counter()
+    entries = view.line_up(at_the_limits(tuple(f"j{n}" for n in range(jobs))))
+    with monkeypatch.context() as patch:
+        for name in ("cell", "html", "code", "cell_code", "fence"):
+            clean = getattr(markup.comment_sanitize, name)
+            if name == "cell_code":  # it cleans by way of code
+                clean = partial(_cell_code, clean, calls)
+
+            def count(
+                value: str, *, name: str = name, clean: Any = clean, **more: Any
+            ) -> Any:
+                """Count one call and pass it on."""
+                calls[name, value, more.get("max_chars")] += 1
+                return clean(value, **more)
+
+            patch.setattr(markup.comment_sanitize, name, count)
+        render.render(entries, Options(comment_extras="skipped"), limit=3_000)
+    return calls
+
+
+def _cell_code(clean: Any, calls: Counter[Any], value: str, **more: Any) -> Any:
+    """Clean a cell without counting the call it makes itself."""
+    before = calls["code", value, more.get("max_chars")]
+    done = clean(value, **more)
+    calls["code", value, more.get("max_chars")] = before
+    return done
+
+
+def test_each_text_is_cleaned_once_and_only_when_it_is_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The work grows with what is shown, not with what the records hold."""
+    calls = cleaned(40, monkeypatch)
+    assert_that(max(calls.values())).is_equal_to(1)
+    lists = Counter(value.split(" ")[1] for _, value, _ in calls if " " in value)
+    # 40 jobs name 800 tests of each kind, 4,000 skipped ones and 4,000 claims.
+    for kind, most in (("flaky", 100), ("expected_failures", 100), ("skipped", 1000)):
+        assert_that(lists[kind]).described_as(kind).is_between(1, most)
+    few = sum(cleaned(20, monkeypatch).values())
+    assert_that(sum(calls.values())).is_less_than(2 * few)

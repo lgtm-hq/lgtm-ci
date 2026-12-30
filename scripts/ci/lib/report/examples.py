@@ -132,7 +132,7 @@ class Example:
         options = Options(
             title=self.title, comment_fields=self.fields, comment_extras=self.extras
         )
-        return render(line_up(self.records, self.ended), options)
+        return render(line_up(self.records, self.ended), options, server=SITE)
 
 
 def one(state: str, title: str, job: Job | None, *args: Any, **more: Any) -> Example:
@@ -141,9 +141,16 @@ def one(state: str, title: str, job: Job | None, *args: Any, **more: Any) -> Exa
     return Example(state, title, (record(*args, **more),), ended)
 
 
-def version(name: str, tests: Mapping[str, Any], number: int) -> Record:
+def version(
+    name: str,
+    tests: Mapping[str, Any],
+    number: int,
+    metrics: Mapping[str, Any] | None = None,
+    minimums: Mapping[str, str] | None = None,
+) -> Record:
     """Return the record of one job of a matrix over Python versions."""
-    found = codec.plain(record(tests))
+    coverage = {"state": "measured", "metrics": metrics} if metrics else None
+    found = codec.plain(record(tests, coverage, minimums=minimums or {}))
     found["run"]["job_url"] = f"{RUN}/job/{number}"
     found["runtime"]["version"] = f"{name}.1"
     found["leg"] = {
@@ -282,11 +289,24 @@ def examples() -> tuple[Example, ...]:
             "coverage-only", "Coverage without a threshold", success, NO_TESTS, measured
         ),
     )
-    old, new = counted(1210, 1) | {"failed": named(WRONG)}, counted(1211)
+    order = [row.state for row in ROWS]
+    return (*sorted(alone, key=lambda one: order.index(one.state)), *several())
+
+
+def several() -> tuple[Example, ...]:
+    """Return the examples of a matrix over three Python versions."""
+    failure, success = Job.FAILURE, Job.SUCCESS
+    old = counted(1210, 1) | {"failed": named(WRONG)}
     versions = [version(name, old, at) for at, name in enumerate(VERSIONS, 1)]
-    mixed = (version("3.12", old, 1), version("3.13", new, 2))
+    retried = counted(1210, flaky=1) | {
+        "flaky": named(ON_TIME),
+        "flaky_tests": {"choice": "pass", "verdict": "met"},
+    }
+    mixed = (
+        version("3.12", retried, 1),
+        version("3.13", counted(1211), 2, FIGURES, {"lines": "97"}),
+    )
     return (
-        *alone,
         Example(
             "failed",
             "🐍 Three versions, the same failure",
@@ -294,10 +314,10 @@ def examples() -> tuple[Example, ...]:
             dict.fromkeys(VERSIONS, failure),
         ),
         Example(
-            "failed",
+            "below-threshold",
             "🐍 Three versions, three results",
             mixed,
-            {"3.12": failure, "3.13": success, "3.14": Job.CANCELLED},
+            {"3.12": success, "3.13": failure, "3.14": failure},
         ),
     )
 
@@ -319,6 +339,7 @@ workflow writes these reports yet; that is a later step of #2123.
 - **Percentages are cut to two decimals, never rounded up.** A bar has ten squares,
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.
+- **Folded parts name what is inside**, with its number. One click opens them.
 - **Your own details** (`comment-fields`, such as environment or build) come first
   in the run details: see [comment fields](comment-fields.md).
 

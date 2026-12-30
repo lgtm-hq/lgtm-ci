@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import islice
 
 import comment_fields
 
@@ -18,6 +19,9 @@ from .markup import (
     commit_link,
     fold,
     joined,
+    link,
+    on_server,
+    outside_link,
     rest,
     section,
     tables,
@@ -27,7 +31,7 @@ from .markup import (
 from .measured import Tool
 from .model import Record
 from .results import Result
-from .show_tests import DURATIONS, NAME_LIMIT, REASON_LIMIT, counted
+from .show_tests import DURATIONS, NAME_LIMIT, counted, reasons, step_of
 from .view import EXTRAS, Room, View
 
 HEADLESS = {"label": ("", LEFT), "value": ("", LEFT)}
@@ -49,8 +53,8 @@ ARTIFACTS = {
 MOST_LINKS = 10
 
 
-def details(view: View, result: Result) -> Safe:
-    """Return the table about the run, the caller's own fields first."""
+def details(view: View, result: Result) -> list[tuple[str, Safe]]:
+    """Return what is known about the run, the caller's own fields first."""
     rows = [*_fields(view), *_stop(view), *_origin(view)]
     record = view.alone
     timing = record.timing if record else None
@@ -64,20 +68,22 @@ def details(view: View, result: Result) -> Safe:
         rows.append((f"🕒 {bold(Safe(label))}", _moment(timing.finished)))
     elif timing and timing.started:
         rows.append((f"🕒 {bold(Safe('Started'))}", _moment(timing.started)))
-    return _pairs(rows)
+    return [row for row in rows if row[1]]
 
 
-def _pairs(rows: Sequence[tuple[str, Safe]]) -> Safe:
-    """Return a table of labels and values without a heading row."""
-    return tables(HEADLESS, [{"label": Safe(a), "value": b} for a, b in rows if b])
+def pairs(rows: Sequence[tuple[str, Safe]]) -> Safe:
+    """Return labels and values as a table without a heading; one stays a line."""
+    if len(rows) == 1:
+        return Safe(" ".join(rows[0]))
+    return tables(HEADLESS, [{"label": Safe(a), "value": b} for a, b in rows])
 
 
 def _fields(view: View) -> list[tuple[str, Safe]]:
     """Return the caller's own fields and the notes about lines that are wrong."""
-    url = view.run.url if view.run else None
+    url = on_server(view.run.url if view.run else None, view.server)
     parsed = comment_fields.parse(view.options.comment_fields)
     rows = []
-    for head, body in comment_fields.rows(parsed, url or ""):
+    for head, body in comment_fields.rows(parsed, url):
         icon = "🌍" if head.casefold() == "environment" else "🏷️"
         mark, _, label = with_icon(head, icon).partition(" ")
         rows.append((f"{mark} {bold(Safe(label))}" if label else head, Safe(body)))
@@ -89,16 +95,9 @@ def _stop(view: View) -> list[tuple[str, Safe]]:
     record = view.alone
     if record is None:
         return []
-    rows = []
-    if record.failed_step:
-        step = record.failed_step
-        code = "" if step.exit_code is None else f", exit code {step.exit_code}"
-        rows.append(("🛑 **Stopped at**", text(f"step “{step.name}”{code}")))
-    for label, reason in (
-        ("🧪 **Test results**", record.tests.reason),
-        ("📈 **Coverage**", record.coverage.reason),
-    ):
-        rows.append((label, text(reason, REASON_LIMIT) if reason else NOTHING))
+    rows = [("🛑 **Stopped at**", step_of(record))]
+    icons = {"Test results": "🧪", "Coverage": "📈"}
+    rows += [(f"{icons[name]} **{name}**", why) for name, why in reasons(record)]
     return rows
 
 
@@ -117,7 +116,8 @@ def _origin(view: View) -> list[tuple[str, Safe]]:
 
 def _commit(view: View, commit: str) -> Safe:
     """Return a commit of the run with its link."""
-    return commit_link(commit, view.run.commit_url(commit) if view.run else None)
+    url = view.run.commit_url(commit) if view.run else None
+    return commit_link(commit, url, view.server)
 
 
 def _tools(record: Record) -> list[Safe]:
@@ -137,36 +137,54 @@ def _moment(time: str) -> Safe:
     return Safe(f"{when.day} {when:%b %Y, %H:%M} UTC")
 
 
-def links(view: View) -> Safe:
-    """Return the line of links: the log, the reports and the files."""
+def links(view: View, single: Safe = NOTHING) -> Safe:
+    """Return the line of links: the log, the reports and the files.
+
+    Args:
+        view: The jobs of the report.
+        single: The only fact about the run, which needs no table of its own.
+    """
     log = view.log()
+    hosted = view.options.report_url.strip()
     found = [
-        Safe(f"📄 {log.replace('[job', '[Job').replace('[workflow', '[Workflow')}")
+        single,
+        (
+            Safe(
+                f"📄 {log.replace('job', 'Job', 1).replace('workflow', 'Workflow', 1)}"
+            )
+            if log
+            else NOTHING
+        ),
+        Safe(f"🌐 {outside_link('Hosted report', hosted)}") if hosted else NOTHING,
     ]
-    found = found if log else []
-    seen: dict[str, int] = {}
-    for item in view.alone.artifacts if view.alone else ():
-        known = ARTIFACTS.get(
-            item.kind, f"📦 {item.kind.replace('-', ' ').capitalize()}"
-        )
-        icon, _, label = known.partition(" ")
-        link = view.link(label, item.url)
-        if not link or link in seen:
-            continue
-        seen[link] = sum(other.startswith(f"[{label}]") for other in seen)
-        name = f" ({text(item.name, NAME_LIMIT)})" if item.name and seen[link] else ""
-        found.append(Safe(f"{icon} {link}{name}"))
-    more = rest(MOST_LINKS, len(found), "file")
-    return joined([*found[:MOST_LINKS], more])
+    files = _files(view.alone) if view.alone else {}
+    labels: dict[str, int] = {}
+    for (kind, url), name in islice(files.items(), MOST_LINKS):
+        icon, _, label = ARTIFACTS.get(
+            kind, f"📦 {kind.replace('-', ' ').capitalize()}"
+        ).partition(" ")
+        again = labels[label] = labels.get(label, 0) + 1
+        own = f" ({text(name, NAME_LIMIT)})" if name and again > 1 else ""
+        found.append(Safe(f"{icon} {link(label, url, view.server)}{own}"))
+    return joined([*found, rest(MOST_LINKS, len(files), "file")])
+
+
+def _files(record: Record) -> dict[tuple[str, str], str]:
+    """Return the name of each file of the run by its kind and address."""
+    files: dict[tuple[str, str], str] = {}
+    for item in record.artifacts:
+        if item.url:
+            files.setdefault((item.kind, item.url), item.name or "")
+    return files
 
 
 def rare(view: View, room: Room) -> list[Safe]:
     """Return what few readers need: details, and where two sources differ."""
     rows = [*_technical(view), *_unknown_extras(view)]
-    if view.several:
-        rows += _own_tools(view)
     most = room.of("details")
-    shown = _pairs(rows[:most])
+    if view.several and most:
+        rows += _own_tools(view)
+    shown = pairs(rows[:most])
     parts = [shown, rest(most, len(rows), "line")] if most else []
     return [fold(Safe("🔎 Details"), joined(parts, "\n\n")), _differences(view, room)]
 
@@ -232,25 +250,28 @@ def _differences(view: View, room: Room) -> Safe:
         "source": ("Source", LEFT),
         "says": ("Says", LEFT),
     }
-    rows, number = [], 0
-    for record in view.records:
-        for item in record.disagreements:
-            number += 1
-            for claim in item.claims:
-                row = {
-                    "about": cell_code(item.about),
-                    "source": cell_code(claim.source),
-                    "says": cell_code(claim.value),
-                }
-                if view.several and record.leg:
-                    row["name"] = text(view.label(record.leg.leg_id), NAME_LIMIT)
-                rows.append(row)
-    most = room.of("differences")
-    body = joined([tables(columns, rows[:most]), rest(most, len(rows), "line")], "\n\n")
-    return (
-        fold(Safe(f"⚖️ Values that differ between two sources ({number})"), body)
-        if most
-        else NOTHING
+    differing = [
+        (record, item) for record in view.records for item in record.disagreements
+    ]
+    number = sum(len(item.claims) for _, item in differing)
+    every = (
+        (record, item, claim) for record, item in differing for claim in item.claims
+    )
+    most, rows = room.of("differences"), []
+    for record, item, claim in islice(every, most):
+        row = {
+            "about": cell_code(item.about),
+            "source": cell_code(claim.source),
+            "says": cell_code(claim.value),
+        }
+        if view.several and record.leg:
+            row["name"] = text(view.label(record.leg.leg_id), NAME_LIMIT)
+        rows.append(row)
+    if not rows:
+        return NOTHING
+    body = joined([tables(columns, rows), rest(most, number, "line")], "\n\n")
+    return fold(
+        Safe(f"⚖️ Values that differ between two sources ({len(differing)})"), body
     )
 
 

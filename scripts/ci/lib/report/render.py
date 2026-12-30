@@ -14,10 +14,10 @@ from dataclasses import replace
 
 import comment_sanitize
 
-from .markup import NOTHING, Safe, bold, joined, text, with_icon
-from .results import Result
+from .markup import NOTHING, Safe, bold, forget, joined, text, with_icon
+from .results import Result, decide
 from .show_coverage import coverage
-from .show_run import details, headed, links, rare
+from .show_run import details, headed, links, pairs, rare
 from .show_skipped import skipped
 from .show_tests import ICONS, blocks, failed, folded, results
 from .table import Box, Job
@@ -26,6 +26,7 @@ from .view import Entry, Options, Room, View
 LIMIT = 60_000  # bytes; the budget the publishers keep under GitHub's limit
 TITLE_LIMIT = 200
 FOOTER_LIMIT = 500
+MOST_FAILED = 500  # a comment has no room for more
 ALERTS = {
     Box.FAILED: "CAUTION",
     Box.ATTENTION: "WARNING",
@@ -34,6 +35,7 @@ ALERTS = {
 }
 # What gives way when a report is too long: first what is folded, last the jobs.
 STEPS: tuple[tuple[str, str, int], ...] = (
+    ("skipped tests", "skipped", 300),
     ("skipped tests", "skipped", 100),
     ("skipped tests", "skipped", 20),
     ("skipped tests", "skipped", 0),
@@ -42,14 +44,18 @@ STEPS: tuple[tuple[str, str, int], ...] = (
     ("tests expected to fail that passed", "unexpected_passes", 0),
     ("values that differ between two sources", "differences", 0),
     ("details", "details", 0),
+    ("links to files of single jobs", "links", 1),
     ("tests that passed on a retry", "flaky", 0),
+    ("failed tests", "failed", 50),
     ("failed tests", "failed", 5),
     ("failed tests", "failed", 1),
     ("coverage", "coverage", 40),
     ("coverage", "coverage", 0),
     ("failed tests", "failed", 0),
     ("results of single jobs", "jobs", 50),
+    ("results of single jobs", "jobs", 25),
     ("results of single jobs", "jobs", 10),
+    ("results of single jobs", "jobs", 5),
     ("results of single jobs", "jobs", 0),
 )
 
@@ -58,6 +64,7 @@ def render(
     entries: Sequence[Entry],
     options: Options | None = None,
     overall: Job | None = None,
+    server: str = "",
     limit: int = LIMIT,
 ) -> str:
     """Return the report as Markdown.
@@ -66,6 +73,9 @@ def render(
         entries: One entry for each expected job, from ``view.line_up``.
         options: What the caller chose to show.
         overall: How all jobs ended together, when only that is known.
+        server: The server of the repository the report is posted in, such as
+            https://github.com. It comes from the environment of the job that posts.
+            Addresses of a record are linked only when they lie on it.
         limit: Most bytes the report may have.
 
     Returns:
@@ -75,33 +85,39 @@ def render(
     Raises:
         ValueError: When there is no entry.
     """
-    chosen = options or Options()
-    view = View(entries=tuple(entries), overall=overall, options=chosen)
-    result = view.result()
-    room = Room(failed=max(chosen.max_failed_tests, 0))
+    view = View(tuple(entries), overall, options or Options(), server)
+    try:
+        return _fitted(view, limit)
+    finally:
+        forget()
+
+
+def _fitted(view: View, limit: int) -> str:
+    """Return the report, shortened step by step until it fits."""
+    options, result = view.options, view.result()
+    room = Room(failed=min(max(options.max_failed_tests, 0), MOST_FAILED))
     parts = _compose(view, result, room)
     shortened: list[str] = []
     for name, part, most in STEPS:
-        if _size(_page(parts, shortened, chosen)) <= limit:
+        if _size(_page(parts, shortened, options)) <= limit:
             break
         room = _smaller(room, part, most)
         smaller = _compose(view, result, room)
         if smaller != parts and name not in shortened:
             shortened.append(name)
         parts = smaller
-    return _page(parts, shortened, chosen)
+    return _page(parts, shortened, options)
 
 
 def history_line(entries: Sequence[Entry], overall: Job | None = None) -> str:
     """Return the result as plain text, for the poster's ``history-summary``."""
-    view = View(entries=tuple(entries), overall=overall, options=Options())
-    result = view.result()
+    result = decide(entries, overall)
     return f"{ICONS[result.box]} {result.headline}"
 
 
 def _smaller(room: Room, part: str, most: int) -> Room:
     """Return less room for one part."""
-    if part in ("failed", "coverage", "jobs"):
+    if part in ("failed", "coverage", "jobs", "links"):
         return replace(room, **{part: min(getattr(room, part), most)})
     return replace(room, listed={**room.listed, part: most})
 
@@ -121,12 +137,14 @@ def _compose(view: View, result: Result, room: Room) -> list[Safe]:
         *folded(view, room, first),
         coverage(view, room),
     ]
+    about = details(view, result)
+    single = pairs(about) if len(about) == 1 else NOTHING
     return [
         _title(view),
         _box(result),
         *measured,
-        headed(details(view, result), first=not any(measured)),
-        links(view),
+        NOTHING if single else headed(pairs(about), first=not any(measured)),
+        links(view, single),
         *folded(view, room, [kind for kind in kinds if kind not in first]),
         skipped(view, room),
         *rare(view, room),

@@ -6,7 +6,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from . import figures, merge
-from .declare import Clock, Verdict
+from .case import Case, Fact
+from .declare import Clock, CoverageState, TestsState, Verdict
 from .markup import (
     CENTRE,
     LEFT,
@@ -24,12 +25,13 @@ from .markup import (
     summary_text,
     tables,
     text,
+    unchanged,
 )
 from .model import Record
 from .table import STRENGTH, Box
 from .tested import Entry as Named
 from .tested import Test
-from .view import Entry, Room, View
+from .view import Entry, Listed, Room, View
 
 ICONS = {Box.FAILED: "❌", Box.ATTENTION: "⚠️", Box.PASSED: "✅", Box.NOTE: "ℹ️"}
 COUNTS = {
@@ -54,6 +56,7 @@ FOLDS = {
 }
 NAME_LIMIT = 200
 REASON_LIMIT = 500
+MOST_NAMES = 10
 
 
 def results(view: View, room: Room) -> Safe:
@@ -63,7 +66,9 @@ def results(view: View, room: Room) -> Safe:
         row = _counts(record, alone=True) if record and counted(record) else {}
         return section("📊 Results", tables(_columns(view, CENTRE), [row]))
     entries = _strongest(view, room.jobs)
-    table = tables(_columns(view, RIGHT), [_row(view, entry) for entry in entries])
+    table = tables(
+        _columns(view, RIGHT), [_row(view, entry, room.links) for entry in entries]
+    )
     left = rest(len(entries), len(view.entries), view.kind, view.log())
     return section("📊 Results", joined([table, left], "\n\n"))
 
@@ -91,27 +96,56 @@ def _columns(view: View, align: str) -> dict[str, tuple[str, str]]:
 def _strongest(view: View, number: int) -> list[Entry]:
     """Return the jobs that fit; those with the strongest box stay the longest."""
     order = sorted(
-        view.entries, key=lambda entry: STRENGTH.index(view.result_of(entry).box)
+        view.entries, key=lambda entry: STRENGTH.index(view.results[entry.name].box)
     )
     kept = {entry.name for entry in order[:number]}
     return [entry for entry in view.entries if entry.name in kept]
 
 
-def _row(view: View, entry: Entry) -> dict[str, Safe]:
+def _row(view: View, entry: Entry, links: int) -> dict[str, Safe]:
     """Return the row of one job; its result says what has no column of its own."""
-    result = view.result_of(entry)
+    result = view.results[entry.name]
     row = {
         "name": bold(text(view.label(entry.name), NAME_LIMIT)),
         "result": Safe(f"{ICONS[result.box]} {text(result.headline)}"),
     }
     if entry.record:
-        coverage, tests = entry.record.coverage, entry.record.tests
-        reasons = [
-            text(why, REASON_LIMIT) for why in (tests.reason, coverage.reason) if why
-        ]
         row |= _counts(entry.record, alone=False)
-        row |= {"why": joined(reasons), "links": view.job_links(entry.record)}
+        why = [stopped_at(entry.record), *(why for _, why in reasons(entry.record))]
+        row |= {"why": joined(why), "links": view.job_links(entry.record, links)}
     return row
+
+
+def stopped_at(record: Record) -> Safe:
+    """Name the step that stopped the job before it had a test report."""
+    if not Case(Fact(record)).unfinished:
+        return NOTHING
+    return Safe(f"stopped at {step_of(record)}")
+
+
+def step_of(record: Record) -> Safe:
+    """Return the step that failed, with its exit code when known."""
+    step = record.failed_step
+    if step is None:
+        return NOTHING
+    ending = "" if step.exit_code is None else f", exit code {step.exit_code}"
+    return text(f"step “{step.name}”{ending}")
+
+
+def reasons(record: Record) -> list[tuple[str, Safe]]:
+    """Return why the test results or the coverage are missing or not whole.
+
+    The step that stopped a job explains both, so they are not said again.
+    """
+    known = Case(Fact(record)).unfinished
+    found = []
+    for name, part, missing in (
+        ("Test results", record.tests, TestsState.MISSING),
+        ("Coverage", record.coverage, CoverageState.MISSING),
+    ):
+        if part.reason and not (known and part.state is missing):
+            found.append((name, text(part.reason, REASON_LIMIT)))
+    return found
 
 
 def _counts(record: Record, *, alone: bool) -> dict[str, Safe]:
@@ -150,13 +184,33 @@ def failed(view: View, room: Room) -> Safe:
 
 def _failed_alone(view: View, kind: str, title: str, noun: str, most: int) -> Safe:
     """Return each failure of one job with its id, place and message."""
-    record = view.alone
-    number = number_of(record, kind) if record else 0
-    listed = getattr(record.tests, kind) if record else None
-    tests: Sequence[Named] = listed.tests[:most] if listed else ()
-    parts = [_failure(index, test) for index, test in enumerate(tests, 1)]
-    parts.append(rest(len(tests), number, noun, view.log()))
-    return section(f"{title} ({number})", joined(parts, "\n\n"))
+    listed = view.listed(kind)
+    kept = listed.found[:most]
+    parts = [_failure(index, item.test) for index, item in enumerate(kept, 1)]
+    parts += left_out(view, listed, len(kept), noun)
+    return section(f"{title} ({how_many(view, listed)})", joined(parts, "\n\n"))
+
+
+def how_many(view: View, listed: Listed) -> str:
+    """Return the number of tests of a kind for a heading, as far as it is known."""
+    if view.several and not listed.exact:
+        return f"at least {listed.least}"
+    return str(listed.least)
+
+
+def left_out(view: View, listed: Listed, shown: int, noun: str) -> list[Safe]:
+    """Say what a list does not show: what was cut, and what no record names."""
+    if not view.several:
+        return [rest(shown, listed.least, noun, view.log())]
+    parts = [rest(shown, len(listed.found), noun)]
+    if listed.unnamed:
+        names = [
+            Safe(f"{text(view.label(name), NAME_LIMIT)} ({left} more)")
+            for name, left in listed.unnamed[:MOST_NAMES]
+        ]
+        few = _few(names, len(listed.unnamed))
+        parts.append(Safe(f"**Not named in the record:** {few}"))
+    return [*parts, view.log()] if any(parts) else []
 
 
 def _failure(index: int, test: Named) -> Safe:
@@ -167,15 +221,15 @@ def _failure(index: int, test: Named) -> Safe:
     parts = [Safe(f"<b>{index}. {title}</b>")]
     if place:
         parts.append(Safe(f"<code>{summary_text(place)}</code>"))
-    body = _evidence(test, named=title == test.id)
+    body = _evidence(test, named=title == test.id and unchanged(test.id))
     return fold(joined(parts), body)
 
 
 def _evidence(test: Named, *, named: bool = False) -> Safe:
     """Return the id, ready to paste, and the first line of the error as written.
 
-    A name in a line may be changed so that it cannot act; this id never is. It
-    is left out only when the line already has it unchanged.
+    A name in a line may be changed, by us so that it cannot act or by GitHub; this
+    id never is. It is left out only when the line shows it exactly as it is.
     """
     parts = [] if named and test.message else [code(test.id)]
     if test.message:
@@ -187,8 +241,8 @@ def _evidence(test: Named, *, named: bool = False) -> Safe:
 
 def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Safe:
     """Return each failure once, with the jobs it happened in."""
-    found = view.joined(kind)
-    kept, short = found[:most], _unnamed(view, kind)
+    listed = view.listed(kind)
+    kept = listed.found[:most]
     evidence = [
         Safe(f"**{index}.** {_evidence(item.test)}")
         for index, item in enumerate(kept, 1)
@@ -197,33 +251,19 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     parts = [
         _table(view, kept, errors=False),
         fold(ids, joined(evidence, "\n\n")),
-        rest(len(kept), len(found), noun),
-        Safe(f"**Not named in the record:** {_few(short)}") if short else NOTHING,
-        view.log() if short or len(found) > most else NOTHING,
+        *left_out(view, listed, len(kept), noun),
     ]
-    if found:
-        same = all(everywhere(view, test) for test in found)
-        where = f", {_all_of(view)}" if same and not short else ""
-        title += f" ({'at least ' if short else ''}{len(found)}{where})"
-    return section(title, joined(parts, "\n\n"))
+    same = listed.exact and all(everywhere(view, test) for test in listed.found)
+    where = f", {_all_of(view)}" if same else ""
+    heading = f"{title} ({how_many(view, listed)}{where})"
+    return section(heading, joined(parts, "\n\n"))
 
 
-def _unnamed(view: View, kind: str) -> list[Safe]:
-    """Return the jobs whose record counts more than it names, with the number."""
-    found = []
-    for record in view.records:
-        listed = getattr(record.tests, kind)
-        left = number_of(record, kind) - (len(listed.tests) if listed else 0)
-        if record.leg and left > 0:
-            name = text(view.label(record.leg.leg_id), NAME_LIMIT)
-            found.append(Safe(f"{name} ({left} more)"))
-    return found
-
-
-def _few(names: Sequence[Safe]) -> Safe:
-    """Return up to ten names, and how many more there are."""
-    more = [Safe(f"and {len(names) - 10} more")] if len(names) > 10 else []
-    return joined([*names[:10], *more], ", ")
+def _few(names: Sequence[Safe], number: int) -> Safe:
+    """Return the names that are shown, and how many more there are."""
+    left = number - len(names)
+    more = [Safe(f"and {left} more")] if left else []
+    return joined([*names, *more], ", ")
 
 
 def folded(view: View, room: Room, kinds: Sequence[str]) -> list[Safe]:
@@ -233,18 +273,13 @@ def folded(view: View, room: Room, kinds: Sequence[str]) -> list[Safe]:
 
 def _folded(view: View, kind: str, most: int) -> Safe:
     """Return one folded list with its true number."""
-    found = view.joined(kind)
-    number = number_of(view.alone, kind) if view.alone else len(found)
-    if not found or not most:
+    listed = view.listed(kind)
+    kept = listed.found[:most]
+    if not kept:
         return NOTHING
-    body = joined(
-        [
-            _table(view, found[:most]),
-            rest(min(most, len(found)), number, "test", view.log()),
-        ],
-        "\n\n",
-    )
-    return fold(Safe(f"{FOLDS[kind]} ({number})"), body)
+    parts = [_table(view, kept), *left_out(view, listed, len(kept), "test")]
+    title = Safe(f"{FOLDS[kind]} ({how_many(view, listed)})")
+    return fold(title, joined(parts, "\n\n"))
 
 
 def blocks(view: View, kind: str) -> bool:
@@ -267,8 +302,9 @@ def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) ->
     rows = []
     for item in found:
         test, place = item.test, place_of(item.test)
-        name = test.name if isinstance(test, Test) and place else None
-        row = {"test": bold(text(name, NAME_LIMIT)) if name else cell_code(test.id)}
+        name = (test.name if isinstance(test, Test) and place else None) or ""
+        short = len(name) <= NAME_LIMIT and unchanged(name)
+        row = {"test": bold(text(name)) if name and short else cell_code(test.id)}
         if place:
             row["where"] = cell_code(place)
         if spread:
@@ -287,7 +323,8 @@ def jobs_of(view: View, item: merge.Joined) -> Safe:
     """Name the jobs of a test, or say that it is all of them."""
     if everywhere(view, item):
         return Safe(_all_of(view))
-    return _few([text(view.label(leg), NAME_LIMIT) for leg in item.legs])
+    few = item.legs[:MOST_NAMES]
+    return _few([text(view.label(leg), NAME_LIMIT) for leg in few], len(item.legs))
 
 
 def everywhere(view: View, item: merge.Joined) -> bool:
@@ -298,13 +335,6 @@ def everywhere(view: View, item: merge.Joined) -> bool:
 def _all_of(view: View) -> str:
     """Say that something is so in every job."""
     return f"{'in' if view.kind == 'job' else 'on'} every {view.kind}"
-
-
-def number_of(record: Record, kind: str) -> int:
-    """Return how many there are, named or not."""
-    if kind == "errors":
-        return record.tests.errors.number if record.tests.errors else 0
-    return getattr(record.tests.counts, kind, None) or 0
 
 
 def place_of(test: Named) -> str:

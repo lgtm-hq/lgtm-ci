@@ -5,17 +5,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from . import merge
 from .declare import MAX_MEMBERS, Group
-from .markup import NOTHING, Safe, joined, link
+from .markup import Safe, joined, link
 from .model import Record, Run
-from .results import GREEN, Result, decide, kind_of
+from .results import Result, among, decide, kind_of
 from .table import Fact, Job
-from .tested import most
+from .tested import Test, most
 
 SKIPPED = "skipped"
 EXTRAS = (SKIPPED,)
+NO_REASON = "The tool gave no reason"
 
 
 @dataclass(frozen=True)
@@ -27,12 +29,16 @@ class Entry(Fact):
 
 @dataclass(frozen=True, kw_only=True)
 class Options:
-    """What the caller chooses; the names are those of the workflow inputs."""
+    """What the caller chooses; the names are those of the workflow inputs.
+
+    ``report_url`` is a report the caller hosts, on any server.
+    """
 
     title: str = ""
     comment_fields: str = ""
     comment_extras: str = ""
     max_failed_tests: int = 10
+    report_url: str = ""
     footer: str = ""
 
     @property
@@ -49,7 +55,8 @@ class Room:
     listed: Mapping[str, int] = field(default_factory=dict)
     failed: int = 10
     coverage: int = MAX_MEMBERS * 10
-    jobs: int = MAX_MEMBERS
+    jobs: int = MAX_MEMBERS * 2
+    links: int = 5
 
     def of(self, part: str) -> int:
         """Return how many entries of a folded list are shown."""
@@ -57,26 +64,50 @@ class Room:
 
 
 @dataclass(frozen=True)
+class Listed:
+    """The tests of one kind in all jobs: how many there are and which are named.
+
+    The number comes from what the jobs count, never from the length of a list. The
+    jobs of a matrix run the same tests, so their counts are not added: when a job
+    names fewer tests than it counts, only the least possible number is known.
+    """
+
+    found: tuple[merge.Joined, ...]
+    least: int
+    unnamed: tuple[tuple[str, int], ...]
+
+    @property
+    def exact(self) -> bool:
+        """Tell whether every counted test is named."""
+        return not self.unnamed
+
+    @cached_property
+    def by_reason(self) -> list[tuple[str, list[merge.Joined]]]:
+        """Return the named tests of each reason, the most frequent reason first."""
+        groups: dict[str, list[merge.Joined]] = {}
+        for item in self.found:
+            test = item.test
+            reason = (test.reason if isinstance(test, Test) else None) or NO_REASON
+            if "reason" in test.cut:
+                reason += "…"
+            groups.setdefault(reason, []).append(item)
+        return sorted(groups.items(), key=lambda group: -len(group[1]))
+
+
+@dataclass(frozen=True)
 class View:
     """The jobs of one report, their result and what the caller chose."""
 
     entries: tuple[Entry, ...]
-    overall: Job | None
-    options: Options
-    _joined: dict[str, tuple[merge.Joined, ...]] = field(
-        default_factory=dict, compare=False, repr=False
-    )
+    overall: Job | None = None
+    options: Options = field(default_factory=Options)
+    server: str = ""
+    _listed: dict[str, Listed] = field(default_factory=dict, compare=False, repr=False)
 
-    @property
+    @cached_property
     def records(self) -> list[Record]:
         """Return the records that arrived, in the order of the jobs."""
         return [entry.record for entry in self.entries if entry.record]
-
-    @property
-    def alone(self) -> Record | None:
-        """Return the record of a job on its own."""
-        several = len(self.entries) > 1
-        return None if several else self.entries[0].record
 
     @property
     def several(self) -> bool:
@@ -84,35 +115,57 @@ class View:
         return len(self.entries) > 1
 
     @property
+    def alone(self) -> Record | None:
+        """Return the record of a job on its own."""
+        return None if self.several else self.entries[0].record
+
+    @cached_property
     def kind(self) -> str:
         """Return what the jobs are called, such as version."""
         return kind_of(self.records)
 
-    @property
+    @cached_property
     def run(self) -> Run | None:
         """Return the run; the jobs of a report share it."""
         return next((record.run for record in self.records if record.run), None)
 
-    def joined(self, kind: str) -> tuple[merge.Joined, ...]:
-        """Return the named tests of a kind, each once with its jobs."""
-        if kind not in self._joined:
-            if self.several:
-                found = merge.joined(self.records, kind)
-            else:
-                named = getattr(self.alone.tests, kind) if self.alone else None
+    def listed(self, kind: str) -> Listed:
+        """Return the tests of a kind, or the errors. Every count is made here."""
+        if kind not in self._listed:
+            found = merge.joined(self.records, kind) if self.several else ()
+            counts, unnamed = [0], []
+            for record in self.records:
+                named = getattr(record.tests, kind)
                 tests = named.tests if named else ()
-                found = tuple(merge.Joined(test=test, legs=()) for test in tests)
-            self._joined[kind] = found
-        return self._joined[kind]
+                counts.append(_number(record, kind))
+                if counts[-1] > len(tests):
+                    name = record.leg.leg_id if record.leg else ""
+                    unnamed.append((name, counts[-1] - len(tests)))
+                if not self.several:
+                    found = tuple(merge.Joined(test=test, legs=()) for test in tests)
+            least = max(len(found), *counts)
+            self._listed[kind] = Listed(found, least, tuple(unnamed))
+        return self._listed[kind]
+
+    @cached_property
+    def results(self) -> dict[str, Result]:
+        """Return the result of each job, in the words it would have alone."""
+        return {entry.name: among(entry, self.overall) for entry in self.entries}
 
     def result(self) -> Result:
         """Return the result of all jobs together."""
         return decide(self.entries, self.overall)
 
-    def result_of(self, entry: Entry) -> Result:
-        """Return the result of one job, in the words it would have alone."""
-        # These two words are true of each job, the others of at least one.
-        return decide([entry], self.overall if self.overall in GREEN else None)
+    @cached_property
+    def _runtime(self) -> str:
+        """Return the runtime whose versions the jobs are, in its own spelling."""
+        keys = {record.leg.key or "" for record in self.records if record.leg}
+        runtimes = {record.runtime.name for record in self.records if record.runtime}
+        if self.kind != "version" or len(runtimes) != 1:
+            return ""
+        runtime = runtimes.pop()
+        first = keys.pop().lower().replace("_", "-").partition("-")[0]
+        return runtime if first == runtime.lower().removesuffix(".js") else ""
 
     def label(self, name: str) -> str:
         """Return a job's name; a version gets the name of its runtime.
@@ -120,63 +173,69 @@ class View:
         "3.12" of the matrix key ``python-version`` is "Python 3.12", in the
         spelling of the runtime itself. Any other key leaves the name as it is.
         """
-        keys = {record.leg.key or "" for record in self.records if record.leg}
-        runtimes = {record.runtime.name for record in self.records if record.runtime}
-        if self.kind == "version" and len(runtimes) == 1:
-            runtime = runtimes.pop()
-            first = keys.pop().lower().replace("_", "-").partition("-")[0]
-            plain = runtime.lower().removesuffix(".js")
-            if first == plain and not name.lower().startswith(plain):
-                return f"{runtime} {name}"
-        return name
-
-    def link(self, label: str, url: str | None) -> Safe:
-        """Return a link to an address of the run."""
-        return link(Safe(label), url, self.run.server_url if self.run else None)
+        plain = self._runtime.lower().removesuffix(".js")
+        if not plain or name.lower().startswith(plain):
+            return name
+        return f"{self._runtime} {name}"
 
     def log(self) -> Safe:
         """Return the link to the job's log, else to the run."""
         job = self.alone.run if self.alone else None
-        found = self.link("job log", job.job_url) if job else NOTHING
-        return found or self.link("workflow run", self.run.url if self.run else None)
+        if job and job.job_url:
+            return link("job log", job.job_url, self.server)
+        return link("workflow run", self.run.url if self.run else None, self.server)
 
-    def job_links(self, record: Record) -> Safe:
-        """Return the links of one job among several."""
-        found = [self.link("log", record.run.job_url)] if record.run else []
-        kinds = [(item.kind.replace("-", " "), item.url) for item in record.artifacts]
-        found += [self.link(kind, url) for kind, url in dict.fromkeys(kinds)][:5]
-        return joined(found)
+    def job_links(self, record: Record, number: int) -> Safe:
+        """Return the first links of one job among several, its log before all."""
+        run = record.run
+        urls = {("log", run.job_url if run else None): None}
+        for item in record.artifacts:
+            if len(urls) >= number:
+                break
+            if item.url:
+                urls.setdefault((item.kind.replace("-", " "), item.url))
+        return joined([link(kind, url, self.server, cell=True) for kind, url in urls])
+
+
+def _number(record: Record, kind: str) -> int:
+    """Return how many a job counts, named or not."""
+    if kind == "errors":
+        return record.tests.errors.number if record.tests.errors else 0
+    return getattr(record.tests.counts, kind, None) or 0
 
 
 def line_up(
     records: Sequence[Record], ended: Mapping[str, Job] | None = None
 ) -> tuple[Entry, ...]:
-    """Return one entry for each expected job, one that did not report included.
+    """Return one entry for each job that is known, from a record or from GitHub.
 
     Args:
         records: One record on its own, the merged record of shards
             (``merge.shards``), or the records of a matrix, all attempts.
-        ended: How each job ended, by its ``leg_id``, where that is known.
+        ended: How each job ended, by its ``leg_id``, where that is known. Each
+            name gets its place, also one that no record mentions. A single name
+            may be any word when the only record has no ``leg_id``.
 
     Returns:
-        The jobs in the order of the matrix.
+        The jobs in the order of the matrix, else in that of ``ended``.
 
     Raises:
-        ValueError: When nothing is known, or shards were not merged.
+        ValueError: When nothing is known, when shards were not merged, or when
+            a record cannot be told from the jobs in ``ended``.
     """
-    ended = ended or {}
-    group = records[0].leg.group if records and records[0].leg else None
-    if group is Group.SHARDS:
+    ended = dict(ended or {})
+    if any(record.leg and record.leg.group is Group.SHARDS for record in records):
         raise ValueError("merge the shards first (merge.shards)")
-    if group is None and len(records) == 1:
-        leg = records[0].leg
-        name = leg.leg_id if leg else ""
-        job = ended.get(name) or (next(iter(ended.values())) if ended else None)
-        return (Entry(record=records[0], job=job, name=name),)
-    jobs = merge.collect(records) if records else merge.Jobs((), tuple(ended))
-    found = {record.leg.leg_id: record for record in jobs.records if record.leg}
-    first = jobs.records[0].leg if jobs.records else None
-    names = (first.members if first else ()) or (*found, *jobs.missing)
+    if len(records) == 1 and records[0].leg is None:
+        if len(ended) > 1:
+            raise ValueError("a record without a leg_id fits none of several jobs")
+        return (Entry(record=records[0], job=next(iter(ended.values()), None)),)
+    found, members = {}, []
+    if records:
+        jobs = merge.collect(records)
+        found = {record.leg.leg_id: record for record in jobs.records if record.leg}
+        members = [name for r in jobs.records if r.leg for name in r.leg.members]
+    names = tuple(dict.fromkeys((*members, *ended, *found)))
     if not names:
         raise ValueError("no job to report on; pass a record or how a job ended")
     return tuple(

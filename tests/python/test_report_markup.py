@@ -89,7 +89,7 @@ def test_a_version_gets_only_its_own_name(
         leg_id=name, key=key, group=declare.Group.MATRIX, members=(name, "z")
     )
     job = sample.record(runtime=measured.Tool(name=runtime), leg=leg)
-    jobs = view.View(entries=view.line_up([job]), overall=None, options=view.Options())
+    jobs = view.View(view.line_up([job]))
     assert_that(jobs.label(name)).is_equal_to(wanted)
 
 
@@ -111,6 +111,56 @@ def test_every_expected_job_has_its_place() -> None:
     assert_that(found).is_equal_to(
         [("a", True, None), ("b", False, Job.CANCELLED), ("c", True, Job.SUCCESS)]
     )
+
+
+@pytest.mark.parametrize(
+    ("places", "ended", "names"),
+    [
+        (("a", "b"), {"a": Job.SUCCESS, "c": Job.FAILURE}, ["a", "c", "b"]),
+        (("a",), {"b": Job.FAILURE}, ["b", "a"]),
+        (("a",), {"a": Job.FAILURE}, ["a"]),
+        (("a",), {}, ["a"]),
+    ],
+)
+def test_no_job_the_caller_knows_is_left_out(
+    places: tuple[str, ...], ended: dict[str, Job], names: list[str]
+) -> None:
+    """Merged runs of shards know nothing of each other; GitHub knows them all."""
+    records = [sample.record(leg=model.Leg(leg_id=name)) for name in places]
+    jobs = view.line_up(records, ended)
+    assert_that([job.name for job in jobs]).is_equal_to(names)
+    assert_that([job.job for job in jobs]).is_equal_to([*map(ended.get, names)])
+
+
+def test_a_record_without_a_name_belongs_to_the_only_job() -> None:
+    """Which of several jobs it is would be a guess."""
+    (job,) = view.line_up([sample.record()], {"tests": Job.FAILURE})
+    assert_that(job.job).is_equal_to(Job.FAILURE)
+    with pytest.raises(ValueError, match="fits none of several jobs"):
+        view.line_up([sample.record()], {"a": Job.FAILURE, "b": Job.SUCCESS})
+
+
+@pytest.mark.parametrize(
+    ("value", "same"),
+    [
+        ("tests/test_a.py::test_b[1-x]", True),
+        ("adds two numbers", True),
+        ("a :tada: b", False),
+        ("run::tada::fast", False),
+        ("costs $5 or $6", False),
+        ("0123456789abcdef0123456789abcdef01234567", False),
+        ("fix 0123abc", False),
+        ("defaced", False),
+        ("@team", False),
+        ("a#1", False),
+        ("www.example.com", False),
+        ("two  spaces", False),
+        (" a", False),
+    ],
+)
+def test_text_that_github_changes_in_a_line_is_known(value: str, same: bool) -> None:
+    """An emoji, a formula, a commit or a mention would hide the exact id."""
+    assert_that(markup.unchanged(value)).is_equal_to(same)
 
 
 def test_jobs_are_known_even_when_no_record_arrived() -> None:

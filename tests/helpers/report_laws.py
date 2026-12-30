@@ -1,0 +1,426 @@
+# SPDX-License-Identifier: MIT
+"""The laws of docs/contract/results-v2-rules.md, worked out from a record (#2123).
+
+Nothing here uses ``results.py``, ``table.py`` or ``merge.py``: what a headline must
+say is told from the record and from how GitHub shows the job, and then compared
+with the sentence that was written.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from functools import cached_property, lru_cache
+from itertools import product
+from typing import Any
+
+import report_build as sample
+from report_build import declare, measured, model, tested
+
+RED, YELLOW, GREEN, BLUE = "failed", "attention", "passed", "note"
+ORDER = (RED, YELLOW, GREEN, BLUE)
+SHOWN = {
+    "success": "passed",
+    "failure": "failed",
+    "cancelled": "cancelled",
+    "skipped": "skipped",
+    "timed_out": "timed out",
+}
+PASSES = ("success", "skipped")
+STOPS = ("cancelled", "timed_out")
+
+
+@dataclass(eq=False)
+class One:
+    """A record, if there is one, and GitHub's word for its job, if known."""
+
+    record: Any = None
+    job: str | None = None
+    maybe: bool = False  # one word for all jobs says that one was stopped
+
+    @property
+    def stopped(self) -> bool:
+        """Tell whether GitHub ended the job by stopping its processes, or may have."""
+        return self.job in STOPS or (self.job is None and self.maybe)
+
+    @cached_property
+    def facts(self) -> dict[str, str]:
+        """Return what is true of the job; every pair asks for it again."""
+        return worked_out(self)
+
+
+def facts(one: One) -> dict[str, str]:
+    """Return what is true of one job and how strong it is; "" changes no box."""
+    return one.facts
+
+
+def worked_out(one: One) -> dict[str, str]:
+    """Work out from the record and GitHub's word what is true of a job."""
+    found: dict[str, str] = {}
+    if one.job in ("cancelled", "timed_out", "skipped"):
+        found[one.job] = BLUE if one.job == "skipped" else YELLOW
+    if one.record is None:
+        return found or {"no report": YELLOW}
+    known = facts_of_tests(one.record) | facts_of_the_rest(one.record, one.stopped)
+    found |= {name: box for name, (true, box) in known.items() if true}
+    if one.job == "failure" and not explains(found):
+        found["outside"] = RED  # GitHub is red, and nothing says why
+    return found
+
+
+def broke_off(record: Any) -> bool:
+    """Tell whether a step stopped the job before it had a test report."""
+    step = record.failed_step
+    after = step is not None and str(step.phase) == "after-tests"
+    return record.tests.state == "missing" and step is not None and not after
+
+
+def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
+    """Return what can be true of the tests, and whether it is."""
+    tests, state = record.tests, str(record.tests.state)
+    counts = tests.counts or tested.Counts(passed=0, failed=0, skipped=0)
+    bad = bool(counts.failed or tests.errors)
+    good = counts.passed + (counts.flaky or 0) + (counts.unexpected_passes or 0)
+    blocks = tests.flaky_tests is not None and tests.flaky_tests.choice == "fail"
+    counted, unfinished = state == "counted", broke_off(record)
+    return {
+        "failed": (bad, RED),
+        "blocked": (bool(counts.flaky) and blocks, RED),
+        "unreadable": (state == "unreadable", YELLOW),
+        "unfinished": (unfinished, YELLOW),
+        "no report": (state == "missing" and not unfinished, YELLOW),
+        "partial": (state == "partial", YELLOW),
+        "no tests": (state == "none-found" and not bad, YELLOW),
+        "none passed": (counted and not bad and not good, YELLOW),
+        "retried": (bool(counts.flaky) and not blocks, ""),
+        "undetected": (counted and blocks and counts.flaky is None, ""),
+        "surprising": (bool(counts.unexpected_passes), ""),
+        "other": (bool(counts.other), ""),
+        "expected": (bool(counts.expected_failures) and (bad or bool(good)), ""),
+        "none ran": (unfinished and record.failed_step.phase == "before-tests", ""),
+    }
+
+
+def facts_of_the_rest(record: Any, stopped: bool) -> dict[str, tuple[bool, str]]:
+    """Return what can be true of the coverage and of how the run ended."""
+    tests, state = record.tests, str(record.coverage.state)
+    failed = bool((tests.counts and tests.counts.failed) or tests.errors)
+    explained = failed and tests.state == "counted"
+    dark = tests.state in ("missing", "unreadable")
+    ended = bool(record.failed_step or (record.exit_code and not explained))
+    verdicts = {str(item.verdict) for item in record.coverage.thresholds}
+    # A run that broke off never came to its coverage.
+    came = not broke_off(record)
+    unmet = "missed" in verdicts or ("not-measured" in verdicts and came)
+    alone = tests.state == "not-a-test-job"
+    # A threshold was really judged when it was missed on complete results.
+    judged = "missed" in verdicts and not dark and tests.state != "partial"
+    return {
+        "limit": (unmet, RED if judged or not stopped else ""),
+        "outside": (ended and not dark and not stopped, RED),
+        "no figures": (state == "unreadable", YELLOW),
+        "no coverage": (state == "missing" and came, YELLOW),
+        "no code": (state == "nothing-to-measure", YELLOW if alone else ""),
+        "no limit": ("skipped-by-choice" in verdicts, ""),
+        "met": (verdicts == {"met"} and not alone, ""),
+        "broke": (
+            (dark or stopped)
+            and bool(
+                (record.exit_code and not explained) or (record.failed_step and came)
+            ),
+            "",
+        ),
+    }
+
+
+def explains(found: dict[str, str]) -> bool:
+    """Tell whether facts of a job say why GitHub shows it as failed."""
+    gaps = {"unreadable", "unfinished", "no report", "partial", "no figures"}
+    return RED in found.values() or bool(gaps & set(found))
+
+
+def box_of(one: One) -> str:
+    """Return the box of one job: that of its strongest fact."""
+    boxes = {box for box in facts(one).values() if box}
+    if RED in boxes:
+        return YELLOW if one.job in PASSES else RED
+    if boxes:
+        return YELLOW if YELLOW in boxes else BLUE
+    judged = (
+        one.record.tests.state != "not-a-test-job" or one.record.coverage.thresholds
+    )
+    return GREEN if judged else BLUE
+
+
+def contradicted(one: One) -> str | None:
+    """Return GitHub's word when no fact of the job says or explains it."""
+    found = facts(one)
+    failed = RED in found.values() or "unfinished" in found
+    if one.job == "success" and failed:
+        return "passed"
+    return "failed" if one.job == "failure" and not failed else None
+
+
+def expected_box(ones: Sequence[One], overall: str | None) -> str:
+    """Return the box of several jobs: the strongest, and GitHub's word for all."""
+    box = min(map(box_of, ones), key=ORDER.index)
+    if overall == "failure" and not told(ones, overall):
+        gaps = [one for one in ones if one.job is None and explains(facts(one))]
+        return box if gaps else RED
+    if overall in ("cancelled", "timed_out") and not told(ones, overall):
+        return min(box, YELLOW, key=ORDER.index)
+    return box
+
+
+def told(ones: Sequence[One], overall: str) -> bool:
+    """Tell whether single jobs already show the one word GitHub has for all."""
+    if any(one.job == overall for one in ones):
+        return True
+    unknown = [facts(one) for one in ones if one.job is None]
+    return overall == "failure" and any(
+        RED in found.values() or "unfinished" in found for found in unknown
+    )
+
+
+# --- reading sentences ------------------------------------------------------------
+# How each fact is said: for one job, and the words before "in 1 of 2 jobs".
+ALONE = {
+    "cancelled": r"the job was cancelled|GitHub shows the job as cancelled",
+    "timed_out": r"the job ran out of time|GitHub shows the job as timed out",
+    "skipped": r"the job was skipped|GitHub shows the job as skipped",
+    "failed": r"\d+ tests? failed|\d+ errors? outside a test",
+    "blocked": r"on a retry, which counts as a failure here",
+    "limit": r"is below the threshold of|was not measured \(threshold",
+    "outside": r"the step “.+” failed|ended with exit code|the job failed",
+    "unreadable": r"the test report could not be read",
+    "unfinished": r"the run did not finish",
+    "no report": r"there is no test report",
+    "partial": r"the results are incomplete",
+    "no figures": r"the coverage report could not be read",
+    "no coverage": r"there is no coverage report",
+    "no tests": r"no tests were found",
+    "none passed": r"no test passed",
+    "no code": r"there was no code to measure",
+    "retried": r"passed on a retry(?!, which counts)",
+    "undetected": r"flaky tests cannot be detected",
+    "surprising": r"expected to fail passed",
+    "other": r"with another outcome",
+    "no limit": r"the coverage threshold was skipped, as configured",
+    "expected": r"· \d+ expected failures?",
+    "none ran": r"no test ran",
+    "met": r"· coverage threshold met",
+    "broke": r"the step “.+” failed|ended with exit code",
+}
+# The tables of the report show these; a headline for several jobs leaves them out.
+ONLY_ALONE = {"expected", "none ran", "met", "broke"}
+AMONG = {
+    "cancelled": "cancelled",
+    "timed_out": "ran out of time",
+    "skipped": "skipped",
+    "failed": "(?:tests )?failed",
+    "blocked": "blocked by flaky tests",
+    "limit": "coverage threshold not met",
+    "outside": "failed outside the tests",
+    "unreadable": "unreadable test report",
+    "unfinished": "did not finish",
+    "no report": "no test report",
+    "partial": "incomplete(?: results)?",
+    "no figures": "unreadable coverage report",
+    "no coverage": "no coverage report",
+    "no tests": "no tests found",
+    "none passed": "no test passed",
+    "no code": "no code to measure",
+    "retried": "tests passed on a retry",
+    "undetected": "flaky tests cannot be detected",
+    "surprising": "tests expected to fail passed",
+    "other": "tests with another outcome",
+    "no limit": "coverage threshold skipped, as configured,",
+}
+FINE = "tests passed|no test failed|coverage threshold met|coverage measured"
+WHERE = re.compile(
+    r"^(?P<what>.+?) (?:in|on) (?:(?P<two>both|either)|(?:all|any of the) (?P<all>\d+)|"
+    r"(?P<some>\d+) of (?P<of>\d+)) \w+(?P<rest>, .*)?$"
+)
+SHOWS = re.compile(r"GitHub shows (that job|them|\d+ of them) as (passed|failed)")
+AT_LEAST = "GitHub shows at least one job as "
+
+
+@lru_cache(maxsize=None)
+def names_of(what: str) -> list[str]:
+    """Return the fact that words for several jobs stand for, if any."""
+    return [key for key, words in AMONG.items() if re.fullmatch(words, what)]
+
+
+def said_alone(text: str) -> set[str]:
+    """Return the facts a headline for one job names."""
+    return {
+        name for name, words in ALONE.items() if re.search(words, text, re.IGNORECASE)
+    }
+
+
+def wrong_alone(one: One, headline: str, box: str) -> Iterator[str]:
+    """Compare the result of one job with the laws."""
+    found, said = facts(one), said_alone(headline)
+    if box != box_of(one):
+        yield f"box {box}, not {box_of(one)}"
+    # One and the same sentence: with a test report it is a failure of its own.
+    said -= {"outside"} if "broke" in found else {"broke"}
+    if said != set(found):
+        yield f"said {sorted(said)}, true is {sorted(found)}"
+    word = contradicted(one)
+    shown = re.findall(r"GitHub shows the job as (passed|failed)", headline)
+    if shown != ([word] if word else []):
+        yield f"GitHub: said {shown}, true is {word}"
+    yield from wrong_numbers(one, headline)
+    parts = headline.split(" · ")
+    if len({part.lower() for part in parts}) < len(parts):
+        yield "something is said twice"
+
+
+NUMBERS = {
+    "failed": r"(\d+) tests? failed",
+    "flaky": r"(\d+) tests? passed (?:only )?on a retry",
+    "expected_failures": r"(\d+) expected failures?",
+    "unexpected_passes": r"(\d+) tests? expected to fail passed",
+    "other": r"(\d+) with another outcome",
+    "skipped": r"(\d+) skipped",
+}
+
+
+def wrong_numbers(one: One, headline: str) -> Iterator[str]:
+    """Compare every number with its fact; each fact has a number of its own."""
+    rest = re.sub(
+        r"(?:threshold|coverage)(?: of)? [0-9.]+%|exit code [23]", "", headline
+    )
+    counts = one.record.tests.counts if one.record else None
+    errors = one.record.tests.errors if one.record else None
+    outside = len(errors.tests) + errors.omitted if errors else 0
+    rest = re.sub(rf"\b{outside} errors? outside a test", "", rest)
+    for name, words in NUMBERS.items():
+        for number in re.findall(words, rest):
+            if int(number) != getattr(counts, name, None):
+                yield f"{number} is not the number of {name}"
+        rest = re.sub(words, "", rest)
+    if re.search(r"\d", rest):
+        yield f"a number without a fact in {rest!r}"
+
+
+def wrong_among(
+    ones: Sequence[One], overall: str | None, headline: str, box: str
+) -> Iterator[str]:
+    """Compare the result of several jobs with the laws."""
+    if overall in PASSES:
+        ones = [One(one.record, one.job or overall) for one in ones]
+    if overall in STOPS:
+        ones = [One(one.record, one.job, maybe=True) for one in ones]
+    known = [(one, facts(one)) for one in ones]
+    if box != expected_box(ones, overall):
+        yield f"box {box}, not {expected_box(ones, overall)}"
+    seen: list[str] = []
+    word = None
+    for part in headline.split(" · "):
+        if part.startswith("the same "):
+            continue
+        if part.startswith(AT_LEAST):
+            word = part.removeprefix(AT_LEAST)
+            continue
+        match = WHERE.match(part)
+        what = match["what"].lower() if match else ""
+        names = names_of(what)
+        if match is None or not (names or re.fullmatch(FINE, what)):
+            yield f"unknown words: {part}"
+            continue
+        count = int(match["all"] or match["some"] or 2)
+        seen += names
+        if names:
+            own = [one for one, found in known if names[0] in found]
+            if count != len(own) or int(match["of"] or count) != len(ones):
+                yield f"{part}: true of {len(own)} of {len(ones)}"
+            yield from wrong_github(own, names[0], count, match["rest"] or "", part)
+    true = {name for _, found in known for name in found} - ONLY_ALONE
+    if sorted(seen) != sorted(true):
+        yield f"said {sorted(seen)}, true is {sorted(true)}"
+    want = None
+    if overall and overall not in PASSES and not told(ones, overall):
+        want = SHOWN[overall]
+    if word != want:
+        yield f"GitHub for all: said {word}, true is {want}"
+
+
+def wrong_github(
+    own: Sequence[One], name: str, count: int, rest: str, part: str
+) -> Iterator[str]:
+    """Compare what a sentence says about GitHub with the jobs it speaks of."""
+    said = {}
+    for who, word in SHOWS.findall(rest):
+        said[word] = {"that job": 1, "them": count}.get(who) or int(who.split()[0])
+    want: dict[str, int] = {}
+    for one in own:
+        word = contradicted(one)
+        red = facts(one)[name] == RED or name == "unfinished"
+        gap = name in ("unreadable", "no report", "partial", "no figures")
+        if word and (red if word == "passed" else gap):
+            want[word] = want.get(word, 0) + 1
+    if said != want:
+        yield f"{part}: GitHub shows {want}"
+
+
+# --- every record -------------------------------------------------------------------
+LINES = declare.MetricName.LINES
+STEPS = tuple(
+    model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase(phase))
+    for phase in ("before-tests", "tests", "after-tests")
+)
+
+
+def all_tests() -> dict[str, Any]:
+    """Return the tests of a job in every state, with every kind of count."""
+    error = tested.Errors(tests=(tested.Entry(id="a.py"),), omitted=0, counted=0)
+    found: dict[str, Any] = {}
+    for name in ("none-found", "not-a-test-job", "partial", "missing", "unreadable"):
+        open_state = name not in ("none-found", "not-a-test-job")
+        found[name] = sample.without_counts(name, "why" if open_state else None)
+    found["error"] = replace(found["none-found"], errors=error)
+    rest: dict[str, dict[str, int]] = {
+        "good": {"passed": 31, "skipped": 11},
+        "none good": {"skipped": 11, "expected_failures": 17},
+        "odd": {"passed": 31, "other": 19, "unexpected_passes": 13},
+        "only odd": {"other": 19},
+    }
+    for (name, counts), failed in product(rest.items(), (0, 5)):
+        for flaky, choice in product((None, 0, 7), (None, "pass", "fail")):
+            more = {} if flaky is None else {"flaky": flaky}
+            tests = sample.counted(failed=failed, **counts, **more)
+            tests = sample.flaky_rule(tests, choice) if choice else tests
+            found[f"{name}, {failed} failed, {flaky} flaky, {choice}"] = tests
+    partial = found["good, 5 failed, None flaky, None"]
+    found["partial, failed"] = replace(
+        partial, state=declare.TestsState.PARTIAL, reason="why"
+    )
+    return found
+
+
+def all_coverage() -> dict[str, Any]:
+    """Return coverage in every state with every verdict it can have."""
+    figure = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    found = {"not-requested": sample.NO_COVERAGE, "measured": figure}
+    found |= {
+        "met": figure.judged({LINES: "50"}),
+        "missed": figure.judged({LINES: "51"}),
+    }
+    for name in ("missing", "unreadable", "nothing-to-measure"):
+        plain = measured.Coverage(state=declare.CoverageState(name), reason="why")
+        found |= {name: plain, f"{name}, judged": plain.judged({LINES: "80"})}
+    skipped = replace(
+        found["nothing-to-measure"], on_empty=declare.OnEmpty.NOT_APPLICABLE
+    )
+    return found | {"skipped": skipped.judged({LINES: "80"})}
+
+
+def records(tests: Iterable[Any], coverage: Iterable[Any], ends: Iterable[Any]) -> Any:
+    """Return every record made of these parts; ends are exit codes and steps."""
+    for one, two, (code, step) in product(tests, coverage, ends):
+        if one.state == "not-a-test-job" and two.state == "not-requested":
+            continue  # a job with nothing to report cannot have a record
+        yield sample.record(one, coverage=two, exit_code=code, failed_step=step)
