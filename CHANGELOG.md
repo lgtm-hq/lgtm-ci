@@ -19,6 +19,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.133.0] - 2026-12-30
+
+### Added
+
+- **reports**: read the test results of Jest and Vitest (#2145) (05c86ce)
+- **reports**: join the records of several jobs and add up shards (#2144) (9ffdc57)
+- **reports**: add the record of a test run and its rules for numbers (#2139) (54ecfc4)
+- **site**: show in the catalogue where each entry runs (#2134) (582ec3a)
+- **catalog**: stop early with a clear message on GitHub Enterprise Server (#2129)
+  (4df6b6c)
+- **catalog**: say on which GitHub setups each workflow and action runs (#2113)
+  (bb88cb4)
+
+### Changed
+
+- **quality**: record a decision for every shell script (#2138) (8258113)
+- **release**: add the release tag protection policy and inventory (#2132) (a197285)
+- **node**: name the host Bun needs in a custom network list (#2117) (9bb0b58)
+- **gate**: notice the end of the last check within one or two looks (#2147) (a844317)
+- **canary**: start the longest sample workflows first and ten at once (#2146) (bfa7bb7)
+- **reports**: add real result files of ten more test tools (#2136) (98b2b77)
+- **quality**: fail pull requests that add net Bash without a label (#2135) (88779ca)
+- **reports**: add real pytest result files with a hand-written truth (#2133) (90fa800)
+- **quality**: write down the script language rule and check untested Bash (#2127)
+  (daf4002)
+- **deps**: update dependency nextest-rs/nextest (#2126) (82dc576)
+- **deps**: update peter-evans/create-pull-request action to v8.1.5 (patch) (#2068)
+  (a0e0ec7)
+- **deps**: catch up on Renovate updates (#2119) (c85e066)
+- **deps**: update dependency lgtm-hq/lgtm-ci to 0.132.0 (minor) (#2094) (5d79cd6)
+- **deps**: update dependency ajv to 8.21.0 (minor) (#2105) (fbcb675)
+
+### Fixed
+
+- **ci**: retry the Lintro image and name the cause of three failures (#2158) (b614307)
+- **ci**: remove signed links from errors and unconfirmed examples from issues (#2157)
+  (1e3bfe5)
+- **canary**: check the deciding job and the commit behind each changed file (#2155)
+  (2a5eed5)
+- **release**: stop when the history cannot be read and check every pushed image tag
+  (#2154) (af4ba5f)
+- **coverage**: reject contradictory reports and incomplete conversions (#2151)
+  (7323545)
+- **ci**: refuse impossible runner readings and run the real Enterprise Server stops
+  (#2150) (21aed68)
+- **ci**: correct the Bash checks and keep dollar signs readable in reports (#2152)
+  (5878467)
+- **gate**: require proof before the outside test is skipped (#2149) (919a7aa)
+- **tests**: stop two checks from failing at random (#2142) (58a0b96)
+- **comments**: show dollar signs as written instead of as a formula (#2137) (766d2e2)
+- **gate**: finish the quiet period when the time limit is reached with nothing pending
+  (#2130) (3e61816)
+- **test-shell**: read shard coverage through the validated reader (#2124) (8ff266e)
+- **coverage**: make Istanbul merge counter safe under errexit (#2121) (bea9de9)
+- **deps**: update lintro (#2116) (18088c2)
+- close the gaps found in the review of 29 December (#2114) (fc54adc)
+- **docker**: check out the caller repository in the per-platform health job (#2111)
+  (942ed4c)
+- **gate**: refuse a cancelled run that never started its jobs in this repository
+  (#2109) (8c94f07)
+
 ## [0.132.0] - 2026-12-29
 
 ### Added
@@ -4360,7 +4421,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...HEAD
+[0.133.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.133.0
 [0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
 [0.131.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...v0.131.1
 [0.131.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.130.1...v0.131.0
